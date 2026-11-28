@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{Credit, CreditJustify, CreditStyle};
 
-use crate::layout::{text_em, text_run_width, PageSpec};
+use crate::layout::{text_em, text_ink_bounds, text_run_width, PageSpec};
 use crate::style::SP;
 
 /// One drawn line of a credit, in page coordinates (1/1024 staff space).
@@ -82,27 +82,31 @@ impl Block {
         self.em
     }
 
-    fn width(&self) -> i32 {
-        self.lines
-            .iter()
-            .map(|line| text_run_width(line, self.em, false))
-            .max()
-            .unwrap_or(0)
-    }
-
     /// Horizontal ink interval of the whole block, at the page's margins.
+    ///
+    /// Alignment is based on the advance width (as `place_text` does), but
+    /// the collision test uses the glyph ink bounds so two blocks whose
+    /// advances only touch do not overlap on the page.
     fn x_range(&self, spec: &PageSpec) -> (i32, i32) {
-        let width = self.width();
-        match self.align {
-            1 => {
-                let centre = spec.margin_left + spec.printable_width / 2;
-                (centre - width / 2, centre + (width - width / 2))
-            }
-            2 => {
-                let right = spec.margin_left + spec.printable_width;
-                (right - width, right)
-            }
-            _ => (spec.margin_left, spec.margin_left + width),
+        let centre = spec.margin_left + spec.printable_width / 2;
+        let right = spec.margin_left + spec.printable_width;
+        let mut left = i32::MAX;
+        let mut end = i32::MIN;
+        for line in &self.lines {
+            let width = text_run_width(line, self.em, false);
+            let pen = match self.align {
+                1 => centre - width / 2,
+                2 => right - width,
+                _ => spec.margin_left,
+            };
+            let (ink_left, ink_right) = text_ink_bounds(line, self.em, false);
+            left = left.min(pen + ink_left);
+            end = end.max(pen + ink_right);
+        }
+        if left == i32::MAX {
+            (spec.margin_left, spec.margin_left)
+        } else {
+            (left, end)
         }
     }
 }
