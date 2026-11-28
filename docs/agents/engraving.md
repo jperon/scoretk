@@ -3153,3 +3153,68 @@ settings pass.
 nix develop -c cargo test -j 2 -p scoretk-engrave
 nix develop -c cargo test -j 2 -p scoretk --test credits_layout --features engrave
 ```
+
+## 39. Review of the private score: one instrument-name line per voice (2026-11-28)
+
+The choir staves showed "S   A" and "T   B" as single lines in front of the
+first staff of each part, instead of the stacked names MuseScore draws. The
+input was not two merged parts: in `Minuit.xml`, P13 (Women) and P14 (Men) are
+**one staff each** holding two voices, and MuseScore's MusicXML writer puts
+the name of each voice on its own line of the part name:
+
+```xml
+<score-part id="P13">
+  <part-name>S 
+A</part-name>
+  <part-abbreviation>S
+A</part-abbreviation>
+</score-part>
+```
+
+`read_musicxml` keeps that `\n` in `Part::long_name`/`short_name`, which is
+correct; `place_instrument_names` then handed the whole string to one
+`place_text_kind` run, and `text_advance` gives an unknown character half an em
+(`scoretk-smufl/src/lib.rs:74-78`): the newline became the visible gap of
+"S   A". MuseScore instead treats the string as a `RichText` block
+(`TextBase::createBlocks`), one line per block.
+
+The oracle is MuseScore 4.7.4 itself, rendered headless on the same file
+(`mscore -o page-%n.png -r 300`). Its SVG puts the two name glyphs of P13 at
+y 2209.4–2334.9 and 2409.9–2532.8, i.e. **exactly 200 units apart**, for an em
+of 200 (12 pt at spatium 1.75 mm = 2.42 sp; one staff space is 82.68 units).
+The block is centred on the part, as `longInstrumentAlign`
+`Align(RIGHT, VCENTER)` and `layoutInstrumentNames`
+(`systemlayout.cpp:2770-2793`, `styledef.cpp:1070`) prescribe; a test render
+with `<part-name>S</part-name>` alone puts the single line at the staff
+centre, which confirms the single-line offset the engraver already used.
+
+The engraver now splits the name into lines: `decor::name_lines` drops
+trailing blanks (invisible, but they would shift a right-aligned line), the
+left indent is the widest line (as `instrumentNamesWidth`,
+`systemlayout.cpp:2192-2210`, reads the text item's width) instead of the
+sum of the lines, and `place_instrument_names` emits one line per block,
+right-aligned at the same x and spread symmetrically around the existing
+single-line vertical position. All lines share the font-wide cap height `M`
+rather than their own tallest glyph (`TextBase::baseLine`,
+`dom/textbase.cpp:1903-1906`), so consecutive lines are exactly one em apart.
+`StaffInfo::from_score_with_options` also turns `<br/>` into a line break
+instead of a space, matching the `.mscx` spelling of the same `RichText`
+block; no corpus file carries a multi-line name.
+
+Tests: `decor::tests::a_multi_line_instrument_name_is_one_line_per_voice`
+asserts the one-em baseline distance, the right-aligned edge and the widest
+line indent; `scoretk/tests/engrave_svg.rs` (fixture reduced from the private
+score: P13 with `S \nA`, plus one other part so names are visible) reads the
+MusicXML through the facade and asserts that the S and A baselines are more
+than two staff spaces apart. Both fail on the parent commit (A and S on the
+same baseline, 11521) and pass after. `cargo test -p scoretk-engrave`,
+`cargo test -p scoretk --features engrave --test engrave_svg`,
+`cargo clippy` and `cargo fmt --check` pass on the two touched crates.
+
+The 56-file geometric oracle was not re-run: it does not extract instrument
+names, and no corpus file has a multi-line part name, so no figure of §9–§15
+is affected. On the private score through `scoretk-engrave-serve`
+(`set scale 0.35`, `set text 0.7`, `open 600 800`, `page 0`) the page count
+stays 40 and page 1 now shows "S" over "A" and "T" over "B", each pair
+centred on its staff as in the 4.7.4 page. Images: `m-choeur.png` (before),
+`m-choeur-after.png`, `m-choeur-ref.png` (4.7.4) in the external scratchpad.
