@@ -3505,3 +3505,45 @@ identity. Tests: 103 `scoretk-engrave` unit tests plus its integration/doc
 test, and 28 `scoretk-cli` tests. Headless side-by-side PNGs (Verovio / before
 / after) are `~/tmp/scoretk/shots/lyric-size-single-verovio-before-after.png`
 and `~/tmp/scoretk/shots/lyric-size-multistaff-verovio-before-after.png`.
+
+## 43. Verovio lyric size through the cantus wasm path (2026-11-28)
+
+A report of oversized, touching syllables in cantus (Rutter, 14 staves, zoom
+35 %, text size 110 % → `lyricSize` 4.95, automatic layout, empty staves
+hidden) was measured through the real consumer instead of the CLI. The exact
+`renderOptions`/`loadMovement` object of `worker.coffee` was sent to the built
+`esm/scoretk_engrave.js` of `nix build .#wasm`: 1900 × 1060 px, `pageWidth`
+5429 and `pageHeight` 3029 (100 % units), `scale` 35, `lyricSize` 4.95,
+`adjustPageHeight`, `condense` and `partSizes`. The fixture
+`crates/scoretk-wasm/tests/fixtures/dense-14.musicxml` is synthetic: 14 staves,
+SATB on two staves with two voices and two verses of eighth notes, no score
+material. `scripts/oracle/engrave/lyrics_check.py` finds 0 same-verse overlaps
+on all three pages; the em read from the SVG's verse baselines is 2.474 sp,
+against Verovio 4.5.1's `font-size` 445 / staff space 180 = 2.472 sp on the
+same input (0.1 % difference). The §36 and §42 fixes therefore do reach the
+initial wasm layout.
+
+The defect is on the **option-update path**. `engrave_options` wrote
+`options.lyric_size` when JS sent `lyricSize`, but left `lyric_size_mei`
+untouched when an option object did not carry a Verovio name. Since
+`PageSpec::from_score_with_options` only derives `lyric_em_override` from
+`lyric_size_mei`, a partial `relayout({lyricSize})` — which the worker API
+allows (`EngraveOptions` fields are all optional) — kept the em of the first
+layout. Starting at `lyricSize` 7 and updating to 4.95 drew a 3.500 sp em
+(41.4 % too large) while the atoms and every page kept that stale size.
+`set_lyric_size` now updates both fields; the value is declared in Verovio MEI
+units in the TypeScript contract, so both the initial and the partial paths
+derive the same em. After the fix the same update draws 2.474 sp, i.e. 0.04 %
+from Verovio's 2.475 sp.
+
+`crates/scoretk-wasm/tests/node-lyrics-cantus.mjs` engraves the fixture with
+the exact cantus options, applies the horizontal-mode relayout and two partial
+`lyricSize` updates, asserts that the SVG em follows `lyricSize / 2` within 2 %
+at 4.95, 7 and 4.5, and checks all rendered pages with `lyrics_check.py`
+(0 same-verse overlaps, 0 word gaps below 0.25 sp). It fails before the fix at
+the first partial update (2.474 sp instead of 3.500 sp, 29.3 % off) and passes
+after. A unit test pins `set_lyric_size` itself. Only `scoretk-wasm` was
+tested (`cargo test -p scoretk-wasm --features engrave`, `cargo fmt`); no
+workspace or e2e run. Headless PNGs of the cantus path before and after the
+partial update are `~/tmp/scoretk/shots/lyrcantus-before.png` and
+`lyrcantus-after.png` (1900 × 1060 px).
