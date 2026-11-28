@@ -554,6 +554,36 @@ fn erreur_de_lecture_reste_un_echec_ordinaire() {
 }
 
 #[test]
+fn verovio_lyric_size_est_en_unites_de_demi_portee() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/corpus/v3/layout_elements.mscx");
+    let svg = |extra: &[&str]| -> String {
+        let output = binary()
+            .arg(&file)
+            .args([
+                "--to",
+                "svg",
+                "--page-width-px",
+                "800",
+                "--page-height-px",
+                "600",
+                "--verovio-units",
+            ])
+            .args(extra)
+            .output()
+            .expect("exécution");
+        assert!(output.status.success(), "{:?}", output.stderr);
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    // Le chemin par défaut et l'ancien `--lyric-size` restent identiques.
+    assert_eq!(svg(&[]), svg(&["--lyric-size", "4.5"]));
+    // L'unité MEI de Verovio n'est pas notre style 10 pt : le SVG change.
+    let verovio = svg(&["--verovio-lyric-size", "4.5"]);
+    assert_ne!(verovio, svg(&["--lyric-size", "4.5"]));
+    assert_ne!(verovio, svg(&["--verovio-lyric-size", "9.0"]));
+}
+
+#[test]
 fn aide_documente_les_codes_de_sortie() {
     let output = binary().arg("--help").output().expect("exécution");
     assert!(output.status.success());

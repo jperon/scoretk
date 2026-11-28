@@ -214,6 +214,10 @@ struct Cli {
     #[arg(long, value_name = "U", default_value_t = 4.5)]
     lyric_size: f64,
 
+    /// Gravure : `lyricSize` Verovio explicite (1 unité = 1/2 portée)
+    #[arg(long, value_name = "U")]
+    verovio_lyric_size: Option<f64>,
+
     /// Gravure : masquer les portées vides sauf sur le premier système
     #[arg(long)]
     hide_empty_staves: bool,
@@ -408,6 +412,10 @@ fn main() -> ExitCode {
         transpose_semitones: cli.transpose_semitones,
         ..scoretk::EngraveOptions::default()
     };
+    if let Some(size) = cli.verovio_lyric_size {
+        engrave_options.lyric_size = size;
+        engrave_options.lyric_size_mei = Some(size);
+    }
     for value in &cli.part_mag {
         match parse_part_mag(value) {
             Ok(entry) => engrave_options.part_mag_percent.push(entry),
