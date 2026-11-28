@@ -2968,3 +2968,67 @@ of the engraving module (fresh Node instance, `moonlight.mscx`) is
 before this fix: no increase. The conversion package is byte-identical
 (2 958 092 raw bytes); the optional engraving module grows by 780 raw bytes
 (3 424 092, 1 312 098 gzip).
+
+## 36. Lyrics spacing at independent note and text scales (2026-11-28)
+
+The Kobo renderer showed overlapping syllables with `set scale 0.35` (notes)
+and `set text 0.7` (text): the last syllable of a word overlapped the first
+one of the next word. Reproduction: `paroles.abc` (two 4/4 measures of eight
+eighth notes, "Glo-ri-a in ex-cel-sis De-o et in ter-ra pax ho-mi-ni-bus
+bo-nae") through `scoretk-engrave-serve`, `open 600 800`, page 0. The note
+zoom and the text zoom are independent on purpose: the notes fit more music
+per screen while the lyrics stay readable.
+
+### 36.1 Causes
+
+1. **The atom pass measured text with the print spatium.** `atoms.rs`
+   converted the 10 pt lyric style into staff spaces with
+   `score.engraving.style.spatium_mm` (1.75 mm), while the page pass derives
+   its em from `PageSpec::spatium_mm`, i.e. the screen's staff space
+   (`screen_staff_px × 0.127 mm`): 0.635 mm at `scale 0.35`. The measured
+   lyric em was 1.41 sp where 3.89 sp were drawn, a factor of 2.76; the
+   pair distance `(previous_width + width) / 2 + padding`
+   (`horizontalspacing.cpp:1216-1266`) therefore reserved a fraction of the
+   printed syllables and the shapes overlapped. At `scale 1` the two
+   spatiums are 1.75 and 1.778 mm (1.6 %), which hid the defect.
+2. **Justification could shrink a spring below its natural width.**
+   `breaking.rs::collect_systems` applied `available / stretch_sum` even when
+   it was below 1. MuseScore only stretches (`if (force > spring2.preTension)`,
+   `horizontalspacing.cpp:1107-1110`) and returns early when the target width
+   is not positive (`:1089-1092`). At 1.5 zoom with text 1.0 the single
+   measure overflowed the page, the force fell to 0.72 and squeezed the
+   lyric gap to 0.2 sp, too short for the 0.4 sp hyphen.
+
+### 36.2 Fix
+
+`atoms::TextMetrics` carries the lyric/harmony/tempo ems of the page;
+`TextMetrics::from_page(&PageSpec)` uses `spec.spatium_mm` and
+`spec.lyric_font_size`, exactly the values `layout::text_em` draws with.
+`Engraver::build` passes it to `atoms::compute_with_metrics`; the public
+`compute_with_options` keeps the print path through
+`TextMetrics::from_style` (score spatium, style font size), so a default
+`Engraver::from_score` measures the same widths as before. `collect_systems`
+clamps the spring force at 1024: an overfull system keeps its natural width
+and overflows instead of compressing lyric minima.
+
+### 36.3 Test and measurements
+
+`crates/scoretk-engrave/tests/lyrics_spacing.rs` engraves the reproduction
+scene at 600 × 800 for (scale, text) = (0.35, 0.7), (1, 1) and (1.5, 1). It
+groups the lyric glyphs by the stable note id of their chord, checks that
+consecutive syllable ink boxes are in reading order and at least 0.1 sp apart
+(`horizontalspacing.cpp:1218`), and that every `Begin`/`Middle` pair carries a
+hyphen at least 0.25 sp long strictly between the two boxes. On the
+unfixed tree the first pair fails at (0.35, 0.7): "Glo" and "ri" overlap by
+2 073 fixed units (−2.02 sp). After the fix the same gap is +9 780 fixed
+units (9.55 sp); every pair of the three settings keeps at least 0.76 sp, and
+the hyphens are 0.6 sp long inside their pair.
+
+The real `paroles.abc` was rendered through `scoretk-engrave-serve` with the
+reported protocol: page 0 draws "Glo-ri-a in ex-cel-sis De-o et in ter-ra
+pax" on its first system and "ho-mi-ni-bus bo-nae" on the second, with visible
+hyphens and word gaps. The print path keeps the score's own spatium, so its
+default geometry is unchanged; the force clamp can only affect a system whose
+natural width exceeds the printable width, which MuseScore likewise leaves
+overflowing. The 56-file oracle was not re-run for this fix (only the
+`scoretk-engrave` tests were required and run).

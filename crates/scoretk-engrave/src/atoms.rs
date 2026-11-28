@@ -41,6 +41,7 @@ use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
 use crate::identity::{NoteIdentity, NoteSourceRange};
+use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
 
 use crate::style::{
@@ -1273,13 +1274,57 @@ pub const TEXT_WIDTH_SPACING: bool = false;
 /// `computePadding`/`computeLyricsPadding` (`:1438-1460`, `:1572-1604`).
 pub const LYRIC_SHAPE_SPACING: bool = true;
 
+/// Em sizes, in fixed staff spaces, of the text shapes that take part in
+/// horizontal spacing. They must be the sizes the page pass will *draw*
+/// (`layout::text_em`): a point size converted with the score's print
+/// spatium is wrong on a screen whose staff space is not the print one, and
+/// a zoomed-out staff then reserves far less than the drawn syllable width
+/// (§ 36 of `docs/agents/engraving.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextMetrics {
+    /// Lyric syllable em (`styledef.cpp:878`, `lyricsPosBelow` family).
+    pub lyric_em: i32,
+    /// Harmony symbol em (`computePadding`, `:1567-1581`).
+    pub harmony_em: i32,
+    /// Tempo text em (`computePadding`, `:1567-1581`).
+    pub tempo_em: i32,
+}
+
 /// Font em in fixed staff spaces for a point size (`styledef.cpp:1209-1223`).
 /// `text_scale` is the caller multiplier (see `EngraveOptions::text_scale`):
 /// lyric and annotation shapes must reserve the space they will actually draw.
-fn text_em(style: &StyleSettings, font_size: f64, text_scale: f64) -> i32 {
-    let spatium = style.spatium_mm.max(0.1);
+fn text_em(spatium_mm: f64, font_size: f64, text_scale: f64) -> i32 {
+    let spatium = spatium_mm.max(0.1);
     let em = ((font_size * 25.4 / 72.0) / spatium * SP as f64) as i32;
     (em as f64 * text_scale.max(0.1)) as i32
+}
+
+impl TextMetrics {
+    /// Metrics of the score's print geometry: the default path, identical to
+    /// the pre-screen layout because `PageSpec::from_score` keeps the score's
+    /// own spatium and lyric font size.
+    pub fn from_style(style: &StyleSettings, text_scale: f64) -> Self {
+        Self {
+            lyric_em: text_em(
+                style.spatium_mm,
+                style.lyricist_font_size.max(10.0),
+                text_scale,
+            ),
+            harmony_em: text_em(style.spatium_mm, 12.0, text_scale),
+            tempo_em: text_em(style.spatium_mm, 12.0, text_scale),
+        }
+    }
+
+    /// Metrics of the page actually engraved. `PageSpec::spatium_mm` is the
+    /// staff space that reaches the display list, so a 0.35 zoomed screen
+    /// measures each point in many more staff spaces than the print page.
+    pub fn from_page(spec: &PageSpec) -> Self {
+        Self {
+            lyric_em: crate::layout::text_em(spec, spec.lyric_font_size),
+            harmony_em: crate::layout::text_em(spec, 12.0),
+            tempo_em: crate::layout::text_em(spec, 12.0),
+        }
+    }
 }
 
 /// Widths of the three text families attached to a chord/rest segment:
@@ -1291,12 +1336,8 @@ fn text_em(style: &StyleSettings, font_size: f64, text_scale: f64) -> i32 {
 /// previously moved 17 of 44 system breaks away from the oracle; even adding
 /// the measured full width to the segment still moved 3 of 44, because
 /// MuseScore only separates *neighbouring* shapes that would overlap.
-fn attached_text_widths(
-    segment: &scoretk_core::model::Segment,
-    style: &StyleSettings,
-    text_scale: f64,
-) -> [i32; 3] {
-    let lyric_em = text_em(style, style.lyricist_font_size.max(10.0), text_scale);
+fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMetrics) -> [i32; 3] {
+    let lyric_em = metrics.lyric_em;
     let mut widths = [0; 3];
     if segment.kind == SegmentType::ChordRest {
         for (_, item) in segment.iter_elements() {
@@ -1308,8 +1349,8 @@ fn attached_text_widths(
             }
         }
     }
-    let harmony_em = text_em(style, 12.0, text_scale);
-    let tempo_em = text_em(style, 12.0, text_scale);
+    let harmony_em = metrics.harmony_em;
+    let tempo_em = metrics.tempo_em;
     for annotation in &segment.annotations {
         let index = match &annotation.annotation {
             Annotation::Harmony(_) => Some(1),
@@ -1331,10 +1372,9 @@ fn attached_text_widths(
 /// (`horizontalspacing.cpp:1223-1243`).
 fn lyric_shape_widths(
     segment: &scoretk_core::model::Segment,
-    style: &StyleSettings,
-    text_scale: f64,
+    metrics: TextMetrics,
 ) -> Vec<(usize, i32, LyricsSyllabic)> {
-    let lyric_em = text_em(style, style.lyricist_font_size.max(10.0), text_scale);
+    let lyric_em = metrics.lyric_em;
     let mut shapes: Vec<(usize, i32, LyricsSyllabic)> = Vec::new();
     if segment.kind == SegmentType::ChordRest {
         for (_, item) in segment.iter_elements() {
@@ -1424,7 +1464,7 @@ fn compute_staff(
     score: &Score,
     staff_index: usize,
     extra: Option<Transpose>,
-    text_scale: f64,
+    metrics: TextMetrics,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
     let mut clef = initial_clef(score, staff_index)
@@ -1698,7 +1738,7 @@ fn compute_staff(
                 // dot and `minNoteDistance` widths (`:1216-1276`).
                 let mut segment_width = SEGMENT_WIDTH;
                 let text_widths = if TEXT_WIDTH_SPACING {
-                    attached_text_widths(segment, style, text_scale)
+                    attached_text_widths(segment, metrics)
                 } else {
                     [0; 3]
                 };
@@ -1727,7 +1767,7 @@ fn compute_staff(
                 // §12.4 attempt) widened every measure and changed the
                 // oracle's system breaks 34 → 33.
                 if LYRIC_SHAPE_SPACING {
-                    for (verse, width, syllabic) in lyric_shape_widths(segment, style, text_scale) {
+                    for (verse, width, syllabic) in lyric_shape_widths(segment, metrics) {
                         if prev_lyrics.len() <= verse {
                             prev_lyrics.resize(verse + 1, None);
                         }
@@ -2241,7 +2281,21 @@ pub fn compute(score: &Score) -> Vec<Vec<MeasureAtom>> {
 
 /// Same pass with rendering options. Transposition and other option-driven
 /// changes are applied to the compact atoms, never to the pivot model.
+///
+/// The text metrics come from the score's print style; an engraver whose
+/// page geometry differs (a screen page, a zoom) calls
+/// [`compute_with_metrics`] with [`TextMetrics::from_page`] instead.
 pub fn compute_with_options(score: &Score, options: &EngraveOptions) -> Vec<Vec<MeasureAtom>> {
+    let metrics = TextMetrics::from_style(&score.engraving.style, options.text_scale);
+    compute_with_metrics(score, options, metrics)
+}
+
+/// Atom pass with the exact text ems the page pass will draw.
+pub fn compute_with_metrics(
+    score: &Score,
+    options: &EngraveOptions,
+    metrics: TextMetrics,
+) -> Vec<Vec<MeasureAtom>> {
     let semitones = options.transpose_semitones;
     let diatonic = if semitones >= 0 {
         (semitones * 7 + 6) / 12
@@ -2251,7 +2305,7 @@ pub fn compute_with_options(score: &Score, options: &EngraveOptions) -> Vec<Vec<
     let extra = (semitones != 0).then(|| Transpose::new(diatonic, semitones));
     let all: Vec<Vec<MeasureAtom>> = visible_staves(score)
         .into_iter()
-        .map(|index| compute_staff(score, index, extra, options.text_scale))
+        .map(|index| compute_staff(score, index, extra, metrics))
         .collect();
     align_staves(all)
 }
@@ -2439,12 +2493,13 @@ mod tests {
             score.add_measure(measure);
             score
         };
-        let plain = compute_staff(&score_with(false), 0, None, 1.0);
-        let with_lyrics = compute_staff(&score_with(true), 0, None, 1.0);
+        let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
+        let plain = compute_staff(&score_with(false), 0, None, metrics);
+        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics);
         let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
-        let em = text_em(style, style.lyricist_font_size.max(10.0), 1.0);
+        let em = metrics.lyric_em;
         let needed = lyric_pair_distance(
             LyricsSyllabic::Begin,
             text_width("Mi", em, false),
@@ -2554,7 +2609,8 @@ mod tests {
         );
         measure.add_segment(segment);
         score.add_measure(measure);
-        let atoms = compute_staff(&score, 0, None, 1.0);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics);
         assert!(
             atoms[0]
                 .events
@@ -2589,7 +2645,8 @@ mod tests {
         }
         measure.add_segment(segment);
         score.add_measure(measure);
-        let atoms = compute_staff(&score, 0, None, 1.0);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics);
         let atom = &atoms[0];
         let right = atom
             .events

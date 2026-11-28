@@ -133,7 +133,15 @@ fn collect_systems(
             // shape widths. Solving it against the measured natural segment
             // widths, rather than `3.5 sp * spring`, keeps a short or dotted
             // note from stretching the system past the right margin.
-            available * 1024 / stretch_sum
+            //
+            // MuseScore only ever *stretches* a spring (`force >
+            // spring.preTension`, `:1107-1110`) and the `width <= 0` early
+            // return (`:1089-1092`) leaves an overfull system at its natural
+            // width. A force below 1 shrank the segments instead, below the
+            // lyric shapes' minimum distance, and adjacent syllables touched
+            // when the text was larger than the notes (e.g. 1.5 zoom, text
+            // 1.0).
+            (available * 1024 / stretch_sum).max(1024)
         } else {
             1024
         };

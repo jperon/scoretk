@@ -200,11 +200,12 @@ impl Engraver {
             return Err(EngraveError::NoStaff);
         }
         // The page spec is authoritative for the caller's text multiplier
-        // (a caller may pass a hand-built spec to `new`); the atoms reserve
-        // the same lyric/annotation widths that `page(n)` will draw.
-        let mut atom_options = options.clone();
-        atom_options.text_scale = spec.user_text_scale;
-        let atoms = atoms::compute_with_options(score, &atom_options);
+        // (a caller may pass a hand-built spec to `new`): the atoms reserve
+        // the lyric/annotation widths measured with the *page's* text em,
+        // the same size `page(n)` draws, so a zoomed-out staff cannot reserve
+        // less than the syllable it prints.
+        let metrics = atoms::TextMetrics::from_page(&spec);
+        let atoms = atoms::compute_with_metrics(score, options, metrics);
         let credits = score.engraving.credits.clone();
         let (_, height) = staffs::system_geometry(&staffs, &spec);
         // One height per system: spacers are not modelled yet, but the
