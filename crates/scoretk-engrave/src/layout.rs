@@ -709,10 +709,20 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                     }
                     let sx = stem_x(run[0]);
                     let ex = stem_x(*run.last().unwrap());
+                    // // Port of `BeamLayout::createBeamSegment`
+                    // (`beamlayout.cpp:1218-1248`): level 0 stays on the stem
+                    // tips, higher levels move *toward the noteheads* by
+                    // `beamDist * level`. Upstream computes
+                    // `upValue = up ? -1 : 1` and then subtracts
+                    // `verticalOffset = beamDist * (level - adjust) * upValue`
+                    // from startY/endY; page y grows downward in both
+                    // engines, hence `+` for up stems and `-` for down stems.
+                    // The former sign drew the 16th beam outside the primary
+                    // one (past the stem tips).
                     let offset = if up {
-                        -(level as i32) * BEAM_DIST
-                    } else {
                         (level as i32) * BEAM_DIST
+                    } else {
+                        -(level as i32) * BEAM_DIST
                     };
                     plan.items.push(DisplayItem::beam(
                         ItemKind::Beam,
@@ -722,20 +732,29 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                         system_y + beam_y(ex) + offset - BEAM_WIDTH / 2,
                         BEAM_WIDTH,
                     ));
-                    for &index in run.iter() {
-                        if events[index].1.chord.is_some() {
-                            // `place_chord` measures the stem from the same
-                            // anchor line used here; its far end is the beam's
-                            // centre line at the stem's x (`tdraw.cpp:920-936`
-                            // draws the thickness symmetrically around it).
-                            let note_y = anchor_line(index) * HALF_SP;
-                            let far_end = beam_y(stem_x(index)) + offset;
-                            let length = if up {
-                                (note_y - far_end).max(0)
-                            } else {
-                                (far_end - note_y).max(0)
-                            };
-                            plan.stems[index] = Some((up, length));
+                    // // Port of `beamlayout.cpp:1262-1307`: level 0 calls
+                    // `extendStem(chord, 0.0)`, so every stem stops on the
+                    // primary beam. For level > 0 with `frenchStyleBeams`
+                    // off, `computeStemLengthAdjustmentSteps` returns 0:
+                    // the inner 16th beam must *not* lengthen or shorten the
+                    // stem (the old code overwrote it at every level).
+                    if level == 0 {
+                        for &index in run.iter() {
+                            if events[index].1.chord.is_some() {
+                                // `place_chord` measures the stem from the same
+                                // anchor line used here; its far end is the
+                                // beam's centre line at the stem's x
+                                // (`tdraw.cpp:920-936` draws the thickness
+                                // symmetrically around it).
+                                let note_y = anchor_line(index) * HALF_SP;
+                                let far_end = beam_y(stem_x(index));
+                                let length = if up {
+                                    (note_y - far_end).max(0)
+                                } else {
+                                    (far_end - note_y).max(0)
+                                };
+                                plan.stems[index] = Some((up, length));
+                            }
                         }
                     }
                     run.clear();
