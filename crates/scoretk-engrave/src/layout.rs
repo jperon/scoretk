@@ -30,9 +30,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use scoretk_core::model::{
-    BeamMode, Credit, CreditJustify, CreditStyle, LyricsSyllabic, Score, StemDirection,
-};
+use scoretk_core::model::{BeamMode, Credit, LyricsSyllabic, Score, StemDirection};
 use scoretk_smufl::{anchor, glyph, text_advance, text_glyph, units_to_fixed, UPEM};
 
 use crate::atoms::{flag_name, rest_name, Atom, AtomKind, ChordAtom, LyricAtom, MeasureAtom};
@@ -1680,70 +1678,13 @@ fn plan_lyric_lines(
     }
 }
 
-fn frame_text_em(spec: &PageSpec, font_size: f64) -> i32 {
-    // `text_em` already carries the caller multiplier; the automatic screen
-    // fit of frame credits applies on top of it.
-    (text_em(spec, font_size) as f64 * spec.text_scale) as i32
-}
-
 /// Title-frame texts (`VBox` in the .mscx, `score.engraving.credits` in the
 /// pivot model), laid out at the top of the page.
 /// // Port of `boxlayout.cpp` and `textlayout.cpp`, with the style defaults
 /// of `styledef.cpp` (title centred, subtitle centred, composer right).
 fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
-    let top = spec.margin_top;
-    let visible: Vec<_> = credits
-        .iter()
-        .filter(|credit| credit.page as usize == page + 1 && !credit.text.plain().is_empty())
-        .collect();
-    // The VBox lists the subtitle before the title in `Beam-CrossM1`; they
-    // must be placed in reading order, not in source order.
-    let title_em = visible
-        .iter()
-        .find(|credit| matches!(credit.style, CreditStyle::Title))
-        .map(|credit| {
-            frame_text_em(
-                spec,
-                credit
-                    .font_size
-                    .unwrap_or_else(|| credit.style.default_font_size()),
-            )
-        })
-        .unwrap_or(SP * 4);
-    for credit in &visible {
-        let text = credit.text.plain();
-        let size = credit
-            .font_size
-            .unwrap_or_else(|| credit.style.default_font_size());
-        let em = frame_text_em(spec, size);
-        let (x, align) = match credit.justify {
-            CreditJustify::Left => (spec.margin_left, 0),
-            CreditJustify::Right => (spec.margin_left + spec.printable_width, 2),
-            CreditJustify::Center => (spec.margin_left + spec.printable_width / 2, 1),
-        };
-        let y = match credit.style {
-            CreditStyle::Title => top,
-            CreditStyle::Subtitle => top + title_em + SP / 2,
-            CreditStyle::Composer | CreditStyle::Lyricist => {
-                top + spec.title_frame_height.saturating_sub(7 * SP + em)
-            }
-            CreditStyle::Other(_) => top,
-        };
-        // A VBox text can hold several lines separated by `<br/>`
-        // (`TextBase::createBlocks`). Each line keeps its style's horizontal
-        // alignment; bottom-aligned styles stack their lines upward from the
-        // frame's bottom edge.
-        let lines: alloc::vec::Vec<_> = text.split('\n').filter(|line| !line.is_empty()).collect();
-        let count = lines.len().max(1) as i32;
-        for (index, line) in lines.iter().enumerate() {
-            let line_y = match credit.style {
-                CreditStyle::Composer | CreditStyle::Lyricist => {
-                    y - (count - 1 - index as i32) * em
-                }
-                _ => y + index as i32 * em,
-            };
-            place_text(out, line, x, line_y, em, false, align);
-        }
+    for line in crate::credits::layout_credits(credits, spec, page).lines {
+        place_text(out, &line.text, line.x, line.y, line.em, false, line.align);
     }
 }
 
@@ -2742,6 +2683,7 @@ mod tests {
 
     use crate::atoms::NoteAtom;
     use crate::identity::NoteIdentity;
+    use scoretk_core::model::{CreditJustify, CreditStyle};
 
     fn page(atoms: &[MeasureAtom], spec: &PageSpec, number: usize) -> DisplayList {
         let systems = crate::breaking::compute(atoms, spec);

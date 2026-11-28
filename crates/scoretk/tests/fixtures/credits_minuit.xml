@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Reduced reproduction of the private "Minuit chrétien" title frame: a title,
+  a right-aligned composer credit and a left-aligned lyricist credit that are
+  wider than half the page. Both bottom-aligned credits used to be drawn on
+  the same line and overlapped. Kept to one part and one measure so the test
+  only exercises the credit layout.
+-->
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <credit page="1">
+    <credit-type>title</credit-type>
+    <credit-words default-x="600.17" default-y="1611.01" justify="center" valign="top" font-size="22">Minuit chrétien</credit-words>
+    </credit>
+  <credit page="1">
+    <credit-type>composer</credit-type>
+    <credit-words default-x="1114.62" default-y="1511.01" justify="right" valign="bottom">Adolphe AdamArrangement : John Rutter</credit-words>
+    </credit>
+  <credit page="1">
+    <credit-type>lyricist</credit-type>
+    <credit-words default-x="85.71" default-y="1511.01" justify="left" valign="bottom">Strophe 1 : Placide Cappeau de RoquemaureStrophes 2 et 3 : Jacques Pelois / Orchestration : Jean-René André</credit-words>
+    </credit>
+  <part-list>
+    <score-part id="P1">
+      <part-name>Chœur</part-name>
+      <part-abbreviation>Ch.</part-abbreviation>
+    </score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><fifths>0</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef>
+      </attributes>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration>
+        <type>whole</type>
+      </note>
+    </measure>
+  </part>
+</score-partwise>

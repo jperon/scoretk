@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This file is original: it lays out the title-frame credits on the page.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Title-frame credits (`Score::engraving::credits`).
+//!
+//! A credit is drawn in the vertical frame above the first system. Its style
+//! sets a preferred horizontal alignment (`justify`) and a preferred vertical
+//! anchor (`valign`), but the text itself can be wider than the printable
+//! width or share its anchor with another credit (composer on the right,
+//! lyricist on the left). Drawing every credit at its preferred anchor made
+//! the runs overlap as soon as their combined width exceeded the page, and
+//! the overlap grew with the text scale.
+//!
+//! [`layout_credits`] wraps every text at the printable width, keeps the
+//! preferred anchors when they are compatible, and otherwise stacks the
+//! bottom-aligned credits upward (or the top-aligned ones downward) so that
+//! every pair of text boxes is disjoint. The returned boxes drive both the
+//! drawing pass and the height reserved for the frame.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use scoretk_core::model::{Credit, CreditJustify, CreditStyle};
+
+use crate::layout::{text_em, text_run_width, PageSpec};
+use crate::style::SP;
+
+/// One drawn line of a credit, in page coordinates (1/1024 staff space).
+pub(crate) struct CreditLine {
+    pub text: String,
+    /// Left edge, centre or right edge of the line, according to `align`.
+    pub x: i32,
+    /// Top of the text box; the baseline is `y + cap height`.
+    pub y: i32,
+    pub em: i32,
+    /// 0 = left, 1 = centre, 2 = right (same convention as `place_text`).
+    pub align: u8,
+}
+
+/// The title-frame texts of one page, in drawing order.
+pub(crate) struct CreditLayout {
+    pub lines: Vec<CreditLine>,
+}
+
+/// Height of one text line at the page's text scale.
+///
+/// `text_em` already carries the caller's text multiplier; the automatic
+/// screen fit of a title frame applies on top of it.
+pub(crate) fn frame_text_em(spec: &PageSpec, font_size: f64) -> i32 {
+    (text_em(spec, font_size) as f64 * spec.text_scale) as i32
+}
+
+struct Block {
+    lines: Vec<String>,
+    em: i32,
+    align: u8,
+    /// Desired top for a top-aligned block.
+    top: i32,
+    /// Distance from the block's top to its bottom.
+    height: i32,
+    bottom_aligned: bool,
+}
+
+impl Block {
+    fn line_height(&self) -> i32 {
+        self.em
+    }
+
+    fn width(&self) -> i32 {
+        self.lines
+            .iter()
+            .map(|line| text_run_width(line, self.em, false))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Horizontal ink interval of the whole block, at the page's margins.
+    fn x_range(&self, spec: &PageSpec) -> (i32, i32) {
+        let width = self.width();
+        match self.align {
+            1 => {
+                let centre = spec.margin_left + spec.printable_width / 2;
+                (centre - width / 2, centre + (width - width / 2))
+            }
+            2 => {
+                let right = spec.margin_left + spec.printable_width;
+                (right - width, right)
+            }
+            _ => (spec.margin_left, spec.margin_left + width),
+        }
+    }
+}
+
+fn justify_align(justify: CreditJustify) -> u8 {
+    match justify {
+        CreditJustify::Left => 0,
+        CreditJustify::Center => 1,
+        CreditJustify::Right => 2,
+    }
+}
+
+/// Splits one logical line so that every output line fits `max_width`.
+fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
+    let line = line.trim_end();
+    if line.trim().is_empty() {
+        return Vec::new();
+    }
+    if max_width <= 0 || text_run_width(line, em, false) <= max_width {
+        return alloc::vec![line.to_string()];
+    }
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for word in line.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_string()
+        } else {
+            let mut candidate = current.clone();
+            candidate.push(' ');
+            candidate.push_str(word);
+            candidate
+        };
+        if text_run_width(&candidate, em, false) <= max_width {
+            current = candidate;
+            continue;
+        }
+        if !current.is_empty() {
+            out.push(core::mem::take(&mut current));
+        }
+        if text_run_width(word, em, false) <= max_width {
+            current = word.to_string();
+            continue;
+        }
+        // A single word longer than the page: break it on a character
+        // boundary so no line can overflow the printable width.
+        let mut chunk = String::new();
+        for character in word.chars() {
+            let mut candidate = chunk.clone();
+            candidate.push(character);
+            if !chunk.is_empty() && text_run_width(&candidate, em, false) > max_width {
+                out.push(core::mem::take(&mut chunk));
+            }
+            chunk.push(character);
+        }
+        current = chunk;
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    if out.is_empty() {
+        out.push(line.to_string());
+    }
+    out
+}
+
+fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Block> {
+    let text = credit.text.plain();
+    let size = credit
+        .font_size
+        .unwrap_or_else(|| credit.style.default_font_size());
+    let em = frame_text_em(spec, size);
+    if em <= 0 {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        lines.extend(wrap_line(line, em, spec.printable_width));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let height = lines.len() as i32 * em;
+    let top = match credit.style {
+        CreditStyle::Title => spec.margin_top,
+        CreditStyle::Subtitle => subtitle_top,
+        CreditStyle::Other(_) => spec.margin_top,
+        CreditStyle::Composer | CreditStyle::Lyricist => spec.margin_top,
+    };
+    Some(Block {
+        lines,
+        em,
+        align: justify_align(credit.justify),
+        top,
+        height,
+        bottom_aligned: credit.valign == scoretk_core::model::CreditValign::Bottom,
+    })
+}
+
+fn build_blocks(credits: &[Credit], spec: &PageSpec, page: usize) -> Vec<Block> {
+    let visible: Vec<&Credit> = credits
+        .iter()
+        .filter(|credit| credit.page as usize == page + 1 && !credit.text.plain().is_empty())
+        .collect();
+    // Title first, so a subtitle starts below the title's real height even
+    // when the title wraps over several lines.
+    let title_em = visible
+        .iter()
+        .find(|credit| matches!(credit.style, CreditStyle::Title))
+        .map(|credit| {
+            frame_text_em(
+                spec,
+                credit
+                    .font_size
+                    .unwrap_or_else(|| credit.style.default_font_size()),
+            )
+        })
+        .unwrap_or(SP * 4);
+    let subtitle_top = spec.margin_top + title_em + SP / 2;
+    visible
+        .iter()
+        .filter_map(|credit| block_for(credit, spec, subtitle_top))
+        .collect()
+}
+
+fn is_top_aligned(block: &Block) -> bool {
+    !block.bottom_aligned
+}
+
+/// Lays out the visible credits and returns their disjoint text lines.
+///
+/// The preferred top/bottom anchors of the styles are honoured whenever the
+/// boxes do not collide; otherwise the credits sharing an anchor are stacked
+/// on successive lines and the frame grows by the same amount.
+pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -> CreditLayout {
+    let mut blocks = build_blocks(credits, spec, page);
+    if blocks.is_empty() {
+        return CreditLayout { lines: Vec::new() };
+    }
+    let gap = SP / 2;
+    let top = spec.margin_top;
+    let frame_bottom = top
+        + spec
+            .title_frame_height
+            .saturating_sub(spec.frame_system_distance);
+
+    // Top-aligned credits flow downward from their preferred top.
+    let mut cursor = top;
+    for block in blocks.iter_mut().filter(|block| is_top_aligned(block)) {
+        let y = block.top.max(cursor);
+        block.top = y;
+        cursor = y + block.height + gap;
+    }
+    let top_bottom = blocks
+        .iter()
+        .filter(|block| is_top_aligned(block))
+        .map(|block| block.top + block.height)
+        .max()
+        .unwrap_or(top);
+
+    let bottom_count = blocks.iter().filter(|block| !is_top_aligned(block)).count();
+    if bottom_count > 0 {
+        let tallest = blocks
+            .iter()
+            .filter(|block| !is_top_aligned(block))
+            .map(|block| block.height)
+            .max()
+            .unwrap_or(0);
+        // A bottom-aligned block may not reach into the top group.
+        let mut bottom = frame_bottom.max(top_bottom + gap + tallest);
+        let overlap = {
+            let ranges: Vec<(i32, i32)> = blocks
+                .iter()
+                .filter(|block| !is_top_aligned(block))
+                .map(|block| block.x_range(spec))
+                .collect();
+            ranges.iter().enumerate().any(|(index, left)| {
+                ranges[index + 1..]
+                    .iter()
+                    .any(|right| left.0 < right.1 && right.0 < left.1)
+            })
+        };
+        if overlap {
+            // Composer and lyricist share the bottom edge: stack them on
+            // successive lines instead of letting their runs cross.
+            let total: i32 = blocks
+                .iter()
+                .filter(|block| !is_top_aligned(block))
+                .map(|block| block.height)
+                .sum::<i32>()
+                + gap * (bottom_count as i32 - 1);
+            bottom = bottom.max(top_bottom + gap + total);
+            let mut cursor = bottom;
+            for block in blocks
+                .iter_mut()
+                .filter(|block| !is_top_aligned(block))
+                .rev()
+            {
+                block.top = cursor - block.height;
+                cursor = block.top - gap;
+            }
+        } else {
+            for block in blocks.iter_mut().filter(|block| !is_top_aligned(block)) {
+                block.top = bottom - block.height;
+            }
+        }
+    }
+
+    let mut lines = Vec::new();
+    for block in &blocks {
+        let line_height = block.line_height();
+        for (index, text) in block.lines.iter().enumerate() {
+            lines.push(CreditLine {
+                text: text.clone(),
+                x: match block.align {
+                    1 => spec.margin_left + spec.printable_width / 2,
+                    2 => spec.margin_left + spec.printable_width,
+                    _ => spec.margin_left,
+                },
+                y: block.top + index as i32 * line_height,
+                em: block.em,
+                align: block.align,
+            });
+        }
+    }
+    CreditLayout { lines }
+}
+
+/// Height the title frame needs so that every credit stays above the first
+/// system at the current text scale.
+pub(crate) fn title_frame_height(credits: &[Credit], spec: &PageSpec) -> i32 {
+    if credits
+        .iter()
+        .all(|credit| credit.page != 1 || credit.text.plain().is_empty())
+    {
+        return spec.title_frame_height;
+    }
+    let layout = layout_credits(credits, spec, 0);
+    let bottom = layout
+        .lines
+        .iter()
+        .map(|line| line.y + line.em)
+        .max()
+        .unwrap_or(spec.margin_top);
+    let required = (bottom - spec.margin_top + spec.frame_system_distance).max(0);
+    spec.title_frame_height.max(required)
+}

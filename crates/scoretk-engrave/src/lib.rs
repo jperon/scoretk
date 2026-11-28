@@ -56,6 +56,7 @@ use scoretk_core::model::{Credit, Score};
 
 pub mod atoms;
 pub mod breaking;
+mod credits;
 pub mod decor;
 pub mod display;
 pub mod identity;
@@ -207,6 +208,11 @@ impl Engraver {
         let metrics = atoms::TextMetrics::from_page(&spec);
         let atoms = atoms::compute_with_metrics(score, options, metrics);
         let credits = score.engraving.credits.clone();
+        // The style's VBox height is a print-size constant; wrapped credits at
+        // a larger text scale need a taller frame, otherwise they run into
+        // the first system.
+        let mut spec = spec;
+        spec.title_frame_height = credits::title_frame_height(&credits, &spec);
         let (_, height) = staffs::system_geometry(&staffs, &spec);
         // One height per system: spacers are not modelled yet, but the
         // skylines below can widen each staff and system independently.
@@ -255,7 +261,6 @@ impl Engraver {
             &heights,
             options.ignore_encoded_breaks,
         );
-        let mut spec = spec;
         // A preliminary layout gives the shapes of every drawn item; their
         // skylines then set the minimum staff and system distances before
         // the final page is laid out (`systemlayout.cpp:2485-2581, 2900-2989`).
