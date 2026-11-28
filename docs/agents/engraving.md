@@ -3547,3 +3547,34 @@ tested (`cargo test -p scoretk-wasm --features engrave`, `cargo fmt`); no
 workspace or e2e run. Headless PNGs of the cantus path before and after the
 partial update are `~/tmp/scoretk/shots/lyrcantus-before.png` and
 `lyrcantus-after.png` (1900 × 1060 px).
+
+## 44. Secondary beams on the notehead side (2026-11-28)
+
+A cantus report on `~/tmp/scoretk/shots/beam-side.ly` showed the 16th-level
+beam outside the primary one: above it with up stems, below it with down
+stems, with the stems lengthened past the primary beam to reach it.
+`BeamLayout::createBeamSegment` keeps level 0 on the stem tips and offsets
+higher levels *toward the noteheads* by `beamDist * level`
+(`beamlayout.cpp:1218-1248`: `upValue = up ? -1 : 1` followed by
+`startY -= verticalOffset * grow`). Page y grows downward in both engines, so
+the offset is `+level * beamDist` for up stems and `-` for down stems;
+`plan_beams` had the sign reversed. For level > 0 with `frenchStyleBeams`
+off, `computeStemLengthAdjustmentSteps` returns 0 (`:1262-1307`), so a stem
+stops on the primary beam: the old code overwrote it at every level.
+
+`crates/scoretk-engrave/tests/beamside.rs` builds explicit up/down beam
+groups (mixed eighths/sixteenths, all sixteenths, dotted eighth + sixteenths)
+and checks that every level-1 slab lies between the primary beam and the
+noteheads and that every stem ends on the primary beam. The five tests fail
+on the parent commit (e.g. `primary 9728 < 16th 8960 < noteheads 13313`, the
+reverse of the required order) and pass after the fix; the crate's 107 unit,
+one `lyrics_spacing` integration and one doc test still pass. `cargo fmt -p
+scoretk-engrave -- --check` passes; no workspace or e2e run.
+
+`scripts/oracle/engrave` extracts noteheads, stems and bar lines but **not**
+beams, so it yields no beam figure. A direct geometric check of the same SVG
+repro (wasm `engrave(bytes, { from: 'ly', pageWidth: 2100, pageHeight: 800,
+scale: 100 })`, page 0) counts secondary beams between the primary beam and
+the noteheads: **0/7 before, 7/7 after**. Headless PNGs rendered from the
+pre-fix and rebuilt wasm packages are `~/tmp/scoretk/shots/beamside-before.png`
+and `beamside-after.png` (1600 × 610 px); `nix build .#wasm` succeeds.
