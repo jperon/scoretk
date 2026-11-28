@@ -3035,7 +3035,7 @@ overflowing. The 56-file oracle was not re-run for this fix (only the
 
 ## 37. Brace height in the raster backend (2026-11-28)
 
-### 36.1 Reproduction
+### 37.1 Reproduction
 
 On the Kobo, via `scoretk-engrave-serve`, a choir + organ score showed the
 organ's brace tiny and next to the bass staff alone, while the choir's square
@@ -3046,7 +3046,7 @@ parts and five staves, no bracket at all), so the defect was reproduced on
 `open 600 800` / `page 0`: the brace covered only the lower quarter of the
 pair, ending at the bass staff.
 
-### 36.2 Root cause
+### 37.2 Root cause
 
 `Geometry::Scaled`'s `sx`/`sy` are computed in `decor::place_brackets` from
 `units_to_fixed(...)`, i.e. they scale **fixed-point staff spaces** (1/1024
@@ -3061,7 +3061,7 @@ scales the glyph to exactly that height; only the square bracket adds
 `bd = 0.5 sp` (`tdraw.cpp:1118`). The bottom also uses the end staff's own
 `height()` (small staves), not the default `STAFF_HEIGHT`.
 
-### 36.3 Fix and tests
+### 37.3 Fix and tests
 
 `scoretk-render-raster` converts each edge with `units_to_fixed` before
 `scale`, and `display::DisplayItem::bbox` does the same for `Scaled`.
