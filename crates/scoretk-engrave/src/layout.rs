@@ -377,6 +377,9 @@ impl PageSpec {
 /// beams (`beamSpacing = 3`, `beamlayout.cpp:328-331`: 3/4 sp).
 const BEAM_WIDTH: i32 = 512;
 const BEAM_DIST: i32 = 768;
+/// // Port of style `beamMinLen` = 1.1 sp (`styledef.cpp:258`): the length of
+/// a beamlet, measured from the stem anchor (`beamlayout.cpp:1323-1325`).
+const BEAMLET_LEN: i32 = 1126;
 /// // Port of `beamtremololayout.cpp:48` (`_maxSlopes`): the maximum slant
 /// in quarter spaces for a given note interval (seconds, thirds, …).
 const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -409,6 +412,90 @@ fn beam_mode_mid(mode: BeamMode) -> bool {
     matches!(mode, BeamMode::Mid | BeamMode::Begin16 | BeamMode::Begin32)
 }
 
+/// // Port of `Beam::calcBeamBreaks` (`beam.cpp:186-231` in the 4.7.4
+/// source): an explicit or time-signature `Begin16`/`Begin32` breaks the
+/// corresponding beam levels. Rests with `Mid` never break a level; our
+/// automatic `beam_mode` is already the `Groups` result, so no second
+/// lookup is needed. Tuplets are not part of the reduced atom model.
+fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
+    let mode = event.beam_mode;
+    if matches!(event.kind, AtomKind::Rest { .. })
+        && matches!(mode, BeamMode::Mid | BeamMode::Begin16 | BeamMode::Begin32)
+    {
+        return match mode {
+            BeamMode::Begin16 => (level > 0, false),
+            BeamMode::Begin32 => (false, level > 1),
+            _ => (false, false),
+        };
+    }
+    (
+        level >= 1 && mode == BeamMode::Begin16,
+        level >= 2 && mode == BeamMode::Begin32,
+    )
+}
+
+/// // Port of `BeamLayout::calcIsBeamletBefore` (`beamlayout.cpp:1059-1145`):
+/// first chord → forward, last chord → backward; a following beam break or
+/// a chord with fewer strokes on one side points toward that side; otherwise
+/// a lone note that ends a beat subdivision hooks back. Our atoms carry no
+/// tuplet, so that branch of the port is not represented here.
+fn is_beamlet_before(
+    events: &[(i32, &Atom)],
+    group: &[usize],
+    position: usize,
+    level: i32,
+) -> bool {
+    if position == 0 {
+        return false;
+    }
+    if position + 1 == group.len() {
+        return true;
+    }
+    let current = events[group[position]].1;
+    let next = events[group[position + 1]].1;
+    let previous = events[group[position - 1]].1;
+    let (next_break16, next_break32) = calc_beam_breaks(next, level);
+    let (current_break16, _) = calc_beam_breaks(current, i32::from(previous.beams));
+    if (next_break16 && level >= 1) || (!current_break16 && next_break32 && level >= 2) {
+        return true;
+    }
+    let mut previous_level = -1;
+    for &index in group[..position].iter().rev() {
+        if matches!(events[index].1.kind, AtomKind::Chord) {
+            previous_level = i32::from(events[index].1.beams);
+            break;
+        }
+    }
+    let mut next_level = -1;
+    for &index in &group[position + 1..] {
+        if matches!(events[index].1.kind, AtomKind::Chord) {
+            next_level = i32::from(events[index].1.beams);
+            break;
+        }
+    }
+    let (after16, after32) = calc_beam_breaks(current, i32::from(previous.beams));
+    if after16 {
+        previous_level = previous_level.min(1);
+    } else if after32 {
+        previous_level = previous_level.min(2);
+    }
+    let difference = next_level - previous_level;
+    if difference != 0 {
+        return difference < 0;
+    }
+    // `tickNext` is measured from the measure's start tick; atom ticks are
+    // already relative to it (`atoms.rs:1700`). `timeStretch` is 1 without
+    // tuplets (`beamlayout.cpp:1123-1141`).
+    let large = current.ticks * 2;
+    if large > 0 {
+        let remainder = next.tick % large;
+        if remainder <= 6 || (large - remainder) <= 6 {
+            return true;
+        }
+    }
+    false
+}
+
 /// // Port of `BeamLayout::createBeams` (`beamlayout.cpp:622-809`) and
 /// `beamGraceNotes` (`:546-619`): walk the events of one voice and split
 /// them at beam boundaries. `beamNoContinue` ends a group, `beamModeMid`
@@ -430,6 +517,13 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32) -> Vec<Vec<usize>> {
             }
         };
         if beam_no_continue(mode) {
+            // // Port of `BeamLayout::createBeams` (`beamlayout.cpp:753-770`):
+            // an `End` chord still joins the open beam before it is laid
+            // out; only `None` discards the chord. Our former code dropped
+            // every `End` chord, so a two-note MusicXML beam had no slab.
+            if mode == BeamMode::End && event.beams > 0 {
+                current.push(index);
+            }
             close(&mut current, &mut groups);
             continue;
         }
@@ -700,30 +794,63 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                 .unwrap_or(0);
             for level in 0..max_beams {
                 // One beam segment per maximal run of chords carrying this
-                // level (`createBeamSegment`, beamlayout.cpp:1215-1216).
-                let mut run: Vec<usize> = Vec::new();
-                let flush = |run: &mut Vec<usize>, plan: &mut BeamPlan| {
-                    if run.len() < 2 {
+                // level; a run of one chord becomes a beamlet
+                // (`createBeamSegments`, beamlayout.cpp:947-1057).
+                // Each run holds (group position, event index).
+                let mut run: Vec<(usize, usize)> = Vec::new();
+                // // Port of `beamlayout.cpp:1218-1248`: level 0 stays on the
+                // stem tips, higher levels move *toward the noteheads* by
+                // `beamDist * level`. Upstream computes
+                // `upValue = up ? -1 : 1` and subtracts
+                // `verticalOffset = beamDist * (level - adjust) * upValue`
+                // from startY/endY; page y grows downward in both engines,
+                // hence `+` for up stems and `-` for down stems.
+                let offset = if up {
+                    (level as i32) * BEAM_DIST
+                } else {
+                    -(level as i32) * BEAM_DIST
+                };
+                let flush = |run: &mut Vec<(usize, usize)>, plan: &mut BeamPlan| {
+                    if run.is_empty() {
+                        return;
+                    }
+                    if run.len() == 1 {
+                        // A lone chord at this level gets a beamlet of
+                        // `beamMinLen` (`createBeamletSegment`,
+                        // beamlayout.cpp:1316-1325): it starts at the stem
+                        // and extends backward or forward along the beam's
+                        // slope, on the notehead side of the primary beam.
+                        // `extraBeamAdjust` counts overlapping higher-level
+                        // segments upstream; none exist for level 1 here.
+                        let (position, index) = run[0];
+                        if events[index].1.chord.is_none() {
+                            run.clear();
+                            return;
+                        }
+                        let before = is_beamlet_before(events, &group, position, level as i32);
+                        let stem = stem_x(index);
+                        let (x1, x2) = if before {
+                            (stem - BEAMLET_LEN, stem)
+                        } else {
+                            (stem, stem + BEAMLET_LEN)
+                        };
+                        plan.items.push(DisplayItem::beam(
+                            ItemKind::Beam,
+                            x1,
+                            system_y + beam_y(x1) + offset - BEAM_WIDTH / 2,
+                            x2,
+                            system_y + beam_y(x2) + offset - BEAM_WIDTH / 2,
+                            BEAM_WIDTH,
+                        ));
                         run.clear();
                         return;
                     }
-                    let sx = stem_x(run[0]);
-                    let ex = stem_x(*run.last().unwrap());
+                    let sx = stem_x(run[0].1);
+                    let ex = stem_x(run.last().unwrap().1);
                     // // Port of `BeamLayout::createBeamSegment`
-                    // (`beamlayout.cpp:1218-1248`): level 0 stays on the stem
-                    // tips, higher levels move *toward the noteheads* by
-                    // `beamDist * level`. Upstream computes
-                    // `upValue = up ? -1 : 1` and then subtracts
-                    // `verticalOffset = beamDist * (level - adjust) * upValue`
-                    // from startY/endY; page y grows downward in both
-                    // engines, hence `+` for up stems and `-` for down stems.
-                    // The former sign drew the 16th beam outside the primary
-                    // one (past the stem tips).
-                    let offset = if up {
-                        (level as i32) * BEAM_DIST
-                    } else {
-                        -(level as i32) * BEAM_DIST
-                    };
+                    // (`beamlayout.cpp:1165-1314`): one slab from the first
+                    // to the last chord of the run, at the level's offset
+                    // computed above.
                     plan.items.push(DisplayItem::beam(
                         ItemKind::Beam,
                         sx,
@@ -739,7 +866,7 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                     // the inner 16th beam must *not* lengthen or shorten the
                     // stem (the old code overwrote it at every level).
                     if level == 0 {
-                        for &index in run.iter() {
+                        for &(_, index) in run.iter() {
                             if events[index].1.chord.is_some() {
                                 // `place_chord` measures the stem from the same
                                 // anchor line used here; its far end is the
@@ -759,11 +886,18 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                     }
                     run.clear();
                 };
-                for &index in &group {
-                    if events[index].1.beams as usize > level {
-                        run.push(index);
+                for (position, &index) in group.iter().enumerate() {
+                    let event = events[index].1;
+                    let (broken16, broken32) = calc_beam_breaks(event, level as i32);
+                    if event.beams as usize > level && !(broken16 || broken32) {
+                        run.push((position, index));
                     } else {
                         flush(&mut run, &mut plan);
+                        if event.beams as usize > level && (broken16 || broken32) {
+                            // `createBeamSegments` restarts the run on the
+                            // breaking chord (`beamlayout.cpp:1034-1036`).
+                            run.push((position, index));
+                        }
                     }
                 }
                 flush(&mut run, &mut plan);

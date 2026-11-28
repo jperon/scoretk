@@ -140,6 +140,13 @@ pub struct Atom {
     /// Number of beam strokes carried by this chord/rest: `beams()` in
     /// `engraving/dom/chordrest.cpp`, i.e. `duration - quarter`.
     pub beams: u8,
+    /// Absolute tick of this event in its measure, in 1/480 quarters. Used by
+    /// `BeamLayout::calcIsBeamletBefore` (`beamlayout.cpp:1123-1141`) to tell
+    /// whether a lone beam ends a beat subdivision.
+    pub tick: i32,
+    /// Duration of this event in the same ticks (`ChordRest::ticks()`), for
+    /// the subdivision test above.
+    pub ticks: i32,
     /// `BeamMode` of the event, used to group beamed chords
     /// (`beamlayout.cpp:622-809`, `beamNoContinue`/`beamModeMid`).
     pub beam_mode: BeamMode,
@@ -212,6 +219,8 @@ impl Atom {
             voice: 0,
             measure: 0,
             beams: 0,
+            tick: 0,
+            ticks: 0,
             beam_mode: BeamMode::Auto,
             beam_start: false,
             beam_dir: None,
@@ -1951,6 +1960,7 @@ fn compute_staff(
                                         segment: seg,
                                         lyrics: Vec::new(),
                                         id: grace_id,
+                                        ..Default::default()
                                     });
                                 }
                                 grace_x -= grace_w + MIN_NOTE_DISTANCE * 7 / 10;
@@ -2027,6 +2037,7 @@ fn compute_staff(
                                     })
                                     .collect(),
                                 id: event_identity,
+                                ..Default::default()
                             };
                             let voice = track;
                             let prev = prev_beam
@@ -2034,6 +2045,8 @@ fn compute_staff(
                                 .rev()
                                 .find(|(track, _)| *track == voice)
                                 .map_or(0, |&(_, ticks)| ticks);
+                            chord_event.tick = tick;
+                            chord_event.ticks = duration_ticks(duration, cr.duration.dots);
                             if !chord_event.grace {
                                 chord_event.beam_mode = beam_mode_for(
                                     chord_event.beam_mode,
@@ -2072,6 +2085,8 @@ fn compute_staff(
                             rest.id =
                                 NoteIdentity::note(ordinal, staff_raw, track as u8, chord_rank, 0);
                             rest.beams = duration.saturating_sub(4);
+                            rest.tick = tick;
+                            rest.ticks = duration_ticks(duration, cr.duration.dots);
                             let prev = prev_beam
                                 .iter()
                                 .rev()

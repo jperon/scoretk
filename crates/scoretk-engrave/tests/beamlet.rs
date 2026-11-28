@@ -169,14 +169,9 @@ fn check_hook(durations: &[(DurationType, u8)], up: bool, explicit: bool, side: 
     }
 }
 
-const DOT8_16: &[(DurationType, u8)] = &[
-    (DurationType::Eighth, 1),
-    (DurationType::Sixteenth, 0),
-];
-const SIXTEENTH_DOT8: &[(DurationType, u8)] = &[
-    (DurationType::Sixteenth, 0),
-    (DurationType::Eighth, 1),
-];
+const DOT8_16: &[(DurationType, u8)] = &[(DurationType::Eighth, 1), (DurationType::Sixteenth, 0)];
+const SIXTEENTH_DOT8: &[(DurationType, u8)] =
+    &[(DurationType::Sixteenth, 0), (DurationType::Eighth, 1)];
 const EIGHTH_16_EIGHTH: &[(DurationType, u8)] = &[
     (DurationType::Eighth, 0),
     (DurationType::Sixteenth, 0),
