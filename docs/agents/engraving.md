@@ -3032,3 +3032,45 @@ default geometry is unchanged; the force clamp can only affect a system whose
 natural width exceeds the printable width, which MuseScore likewise leaves
 overflowing. The 56-file oracle was not re-run for this fix (only the
 `scoretk-engrave` tests were required and run).
+
+## 37. Brace height in the raster backend (2026-11-28)
+
+### 36.1 Reproduction
+
+On the Kobo, via `scoretk-engrave-serve`, a choir + organ score showed the
+organ's brace tiny and next to the bass staff alone, while the choir's square
+bracket was correct. The supplied ABC `%%score [A S] {RH LH}` does not
+reproduce: the ABC reader has no `%%score` grouping yet (it produced three
+parts and five staves, no bracket at all), so the defect was reproduced on
+`tests/corpus/v3/voices.mscx` (Piano, two braced staves, plus a Trombone) with
+`open 600 800` / `page 0`: the brace covered only the lower quarter of the
+pair, ending at the bass staff.
+
+### 36.2 Root cause
+
+`Geometry::Scaled`'s `sx`/`sy` are computed in `decor::place_brackets` from
+`units_to_fixed(...)`, i.e. they scale **fixed-point staff spaces** (1/1024
+sp). The SVG backend multiplies the fixed outline by them (correct); the
+raster backend multiplied the **raw CFF font units** (upem 1000) by the same
+factors, 4.096× too small. `DisplayItem::bbox` made the same mistake, so the
+box (used by tests and by the serve content height) also reported a quarter of
+the brace. Removing the `± SP/2` margin from the brace is a separate fidelity
+fix: `layoutBracketsVertical` (`systemlayout.cpp:2736-2744`) spans the first
+staff's top line to the last staff's bottom line, and `tdraw.cpp:1096-1112`
+scales the glyph to exactly that height; only the square bracket adds
+`bd = 0.5 sp` (`tdraw.cpp:1118`). The bottom also uses the end staff's own
+`height()` (small staves), not the default `STAFF_HEIGHT`.
+
+### 36.3 Fix and tests
+
+`scoretk-render-raster` converts each edge with `units_to_fixed` before
+`scale`, and `display::DisplayItem::bbox` does the same for `Scaled`.
+`decor::tests::a_brace_covers_the_first_to_last_staff_of_its_group` asserts
+the box from the group's top line to the last staff's bottom line, at `mag`
+1024 and 512; `scoretk-render-raster/tests/brace.rs` rasterises the real
+`place_brackets` output at 5, 14 and 28 px per staff space (`set scale` 0.35
+to 2) and asserts the ink height covers at least 90 % of the group. Both fail
+on the parent commit (brace top at 20108 instead of 9216; first ink row 64 for
+a group starting at 10) and pass after. `voices.mscx` was re-rendered through
+the serve at scales 1.0, 0.35 and 2.0: the brace spans both piano staves in
+each. The square bracket of `barline01.mscx` (three Flutes) is unchanged.
