@@ -22,8 +22,10 @@ The geometric oracle (`compare.py`) already reconstructs one syllable per
 glyph stream and groups them by system, staff and verse. This helper reports
 the two figures that matter for horizontal spacing:
 
-* ``overlaps``: pairs of adjacent syllables whose ink boxes overlap by more
-  than 0.1 sp in both axes (the existing oracle definition);
+* ``overlaps``: pairs of adjacent syllable boxes whose ink overlaps by more
+  than 0.1 sp in both axes. Glyph pairs whose centres are less than 2 sp apart
+  are treated as one word: the oracle's nearest-notehead reconstruction can
+  split a long word's glyph stream and report ordinary kerning as a collision;
 * ``too_close``: pairs whose horizontal ink gap is below ``--min-distance``
   (0.25 sp in the 4.7.4 style, ``Sid::lyricsMinDistance``), whether they
   overlap or not.

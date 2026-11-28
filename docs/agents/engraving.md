@@ -3249,3 +3249,79 @@ is affected. On the private score through `scoretk-engrave-serve`
 stays 40 and page 1 now shows "S" over "A" and "T" over "B", each pair
 centred on its staff as in the 4.7.4 page. Images: `m-choeur.png` (before),
 `m-choeur-after.png`, `m-choeur-ref.png` (4.7.4) in the external scratchpad.
+
+## 40. Independent collision check for dense cantus lyrics (2026-11-28)
+
+Section 36 already ports the page-spec lyric em into horizontal spacing. This
+section records an independent reproduction of the same cantus report ("est
+char-mant qu'il…" and "Jouez haut-bois résonnez" unreadable) and the
+measurements added after that fix landed. It was reproduced with a synthetic
+four-staff, two-verse score of eighth notes and long syllables (`/tmp/scoretk-englyr-test/dense-lyrics.musicxml`,
+built locally from no score material), rendered in cantus' 600 × 800 Verovio
+geometry with `lyricSize` 7 (1.56 × the 4.7.4 default). In that geometry
+**65 same-verse syllable overlaps** were counted on page 1 by the new
+`scripts/oracle/engrave/lyrics_check.py`, which reuses the oracle's per-system,
+per-staff, per-verse syllable reconstruction (`compare.py::lyric_syllables`,
+`::lyric_collision_pairs`) and ignores glyph pairs less than 2 sp apart (the
+ink of one long word can be split across two note keys by that helper).
+
+§36 keeps the same upstream mechanism; the citations below are the ones the
+checker and the test verify (no new switch is introduced):
+
+* `HorizontalSpacing::minHorizontalDistance` walks the **shapes** of two
+  neighbouring segments, floors `computePadding` at 0.1 sp and keeps
+  same-verse lyrics `NON_KERNING` (`horizontalspacing.cpp:1216-1266,
+  1785-1796`). The pitch-dependent `lyricsMinDistance` row of the padding
+  table and the note/melisma entry are at `paddingtable.cpp:207-213`.
+* `computeLyricsPadding` reserves `lyricsDashMinLength + 2 *
+  lyricsDashPad` for a `Begin`/`Middle` syllable when `lyricsDashForce`
+  is set, and the melisma equivalent when `lyricsMelismaForce` is set
+  (`horizontalspacing.cpp:1583-1601`; `styledef.cpp:78,80,83,89,90,95-96`).
+  All these style values are read from the score into `StyleSettings`.
+* `Segment::createShape` adds lyrics to the staff's shape even when
+  `addToSkyline()` is false (`segment.cpp:2569-2608`), which is why an
+  annotation cannot be used as a substitute for the lyric shape.
+* The demand belongs to the preceding segment and survives justification as
+  `Spring::widthOffset` (`:1073-1111`); `spaceAgainstPreviousSegments`
+  (`:343-417`) keeps the largest span at a tick, and `align_staves` /
+  `shared_measures` give that width to **every staff** of the system.
+
+`TextMetrics::from_page` (§36.2) supplies the lyric em actually drawn;
+`layout::text_em` is the same helper used by `place_lyrics`. The new unit test
+`lyric_shapes_use_the_page_spec_font_size` pins that a 7/4.5 `lyricSize`
+widens the reserved segment gap and covers the pair distance computed with
+the larger em. The font advances are the real Edwin ones already in use;
+`LYRIC_SHAPE_SPACING` stays on, `TEXT_WIDTH_SPACING` stays off (§9.23).
+
+| Check (4 staves, 2 verses, eighth notes, `lyricSize` 7) | Pre-§36 tree | dev 66947571 | this branch |
+| --- | ---: | ---: | ---: |
+| Same-verse overlaps, 600 × 800 Verovio px, page 1 | 65 | 0 | **0** |
+| Word gaps < 0.25 sp, page 1 | 0/8 (merged) | 0/56 | 0/56 |
+| Default print geometry | 0 | 0 | 0 |
+| `copypastesymbollist-lyrics.mscx`, default size | 0 | 0 | 0 (SVG SHA-256 unchanged) |
+
+Dev and this branch produce byte-identical page SVGs on all six rendered
+pages of that score: the rebased commits add the checker and a regression
+test, not a second spacing implementation. The word-gap column is a
+diagnostic only: before §36 the colliding words were merged into 8 ink
+clusters, after it the same staff/verse has 56 separated clusters. The
+residual tight spacing of the synthetic score's second verse at large
+`lyricSize` (ink gaps ≈ 0.2 sp between words while
+`LYRIC_WORD_SPACE` reserves 0.6 sp of *advance*) remains reported as debt.
+
+| Geometric oracle, 56 files | dev 66947571 (`oracle-rebase-dev`) | This branch (`oracle-rebase-englyr`) |
+| --- | ---: | ---: |
+| Files / failures / elements | 56 / 0 / 2 346 | 56 / 0 / 2 346 |
+| Within 0.1 sp, both axes | 396/2 346 | 396/2 346 |
+| Measure widths within 0.1 sp | 90/394 | 90/394 |
+| Files with identical system breaks | 37/56 | 37/56 |
+| Files with the oracle page count | 53/56 | 53/56 |
+| Pages with identical system breaks | 51/59 | 51/59 |
+| Overlapping lyric syllables (reference / ours) | 0 / 0 | 0 / 0 |
+
+Every page-0 SVG of the 56 corpus files and every SVG of the two lyric corpus
+files is byte-identical to dev 66947571: with default options the spec's lyric
+em equals the style's, so no non-lyric output moves. `cargo test -p
+scoretk-engrave` after the rebase: 102 unit tests, the one
+`lyrics_spacing.rs` integration test and the doc test pass. Headless before/after PNGs of the synthetic
+score are `~/tmp/scoretk/shots/englyr-before.png` and `englyr-after.png` (1400 px).
