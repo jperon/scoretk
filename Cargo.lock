@@ -995,6 +995,7 @@ dependencies = [
 name = "scoretk-render-raster"
 version = "0.1.0"
 dependencies = [
+ "scoretk-core",
  "scoretk-engrave",
  "scoretk-smufl",
  "tiny-skia",

@@ -158,6 +158,12 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
                 origin.y + to_pixels(y, staff_px),
             );
             let scale = |value: i32, factor: i32| value * factor / 1024;
+            // `sx`/`sy` were computed against fixed-point staff spaces
+            // (1/1024 sp), like `Geometry::Glyph`'s `mag`; the CFF edges are
+            // in font units, so they must be converted first. Without this the
+            // brace was drawn at a quarter of the group's height (the SVG
+            // backend already scaled fixed units, which hid the defect there).
+            let fixed = |units: i16, factor: i32| scale(units_to_fixed(units), factor);
             let mut path = Path::new();
             let mut cursor = base;
             let start = usize::from(g.edges.0);
@@ -166,27 +172,27 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
                 match *edge {
                     Edge::Move(gx, gy) => {
                         cursor = Point::new(
-                            base.x + to_pixels(scale(i32::from(gx), sx), staff_px),
-                            base.y - to_pixels(scale(i32::from(gy), sy), staff_px),
+                            base.x + to_pixels(fixed(gx, sx), staff_px),
+                            base.y - to_pixels(fixed(gy, sy), staff_px),
                         );
                         path.move_to(cursor);
                     }
                     Edge::Line(dx, dy) => {
                         let next = Point::new(
-                            cursor.x + to_pixels(scale(i32::from(dx), sx), staff_px),
-                            cursor.y - to_pixels(scale(i32::from(dy), sy), staff_px),
+                            cursor.x + to_pixels(fixed(dx, sx), staff_px),
+                            cursor.y - to_pixels(fixed(dy, sy), staff_px),
                         );
                         path.line_to(next);
                         cursor = next;
                     }
                     Edge::Quad(qx, qy, x, y) => {
                         let control = Point::new(
-                            cursor.x + to_pixels(scale(i32::from(qx), sx), staff_px),
-                            cursor.y - to_pixels(scale(i32::from(qy), sy), staff_px),
+                            cursor.x + to_pixels(fixed(qx, sx), staff_px),
+                            cursor.y - to_pixels(fixed(qy, sy), staff_px),
                         );
                         let next = Point::new(
-                            cursor.x + to_pixels(scale(i32::from(x), sx), staff_px),
-                            cursor.y - to_pixels(scale(i32::from(y), sy), staff_px),
+                            cursor.x + to_pixels(fixed(x, sx), staff_px),
+                            cursor.y - to_pixels(fixed(y, sy), staff_px),
                         );
                         path.quad_to(control, next);
                         cursor = next;

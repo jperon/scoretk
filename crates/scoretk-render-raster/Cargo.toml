@@ -13,6 +13,7 @@ scoretk-engrave = { path = "../scoretk-engrave" }
 scoretk-smufl = { path = "../scoretk-smufl" }
 
 [dev-dependencies]
+scoretk-core = { path = "../scoretk-core" }
 tiny-skia = "0.11"
 
 [[bench]]
