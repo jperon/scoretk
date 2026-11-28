@@ -2419,6 +2419,63 @@ mod tests {
     use scoretk_core::model::tpc;
 
     #[test]
+    fn lyric_shapes_use_the_page_spec_font_size() {
+        use scoretk_core::model::{
+            Chord, ChordRest, Clef, ClefType, Duration, Lyrics, Measure, Note, Part, Segment,
+            SegmentItem, SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Voice", "V."));
+        score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        for (index, text) in ["est", "char-mant"].into_iter().enumerate() {
+            let note = score.add_note(Note::new(67, 14));
+            let mut cr = ChordRest::chord(Duration::half());
+            cr.lyrics.push(Lyrics::new(0, LyricsSyllabic::Single, text));
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(Chord {
+                notes: alloc::vec![note],
+                ..Default::default()
+            });
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(index as i64, 2), 1);
+            seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        // `Engraver::build` measures with the page spec, not with the
+        // score's print style: reproduce that path for both settings.
+        let metrics = |options: &EngraveOptions| {
+            let spec = crate::layout::PageSpec::from_score_with_options(&score, options);
+            compute_with_metrics(&score, options, TextMetrics::from_page(&spec))
+        };
+        let default = metrics(&EngraveOptions::default());
+        let big_options = EngraveOptions {
+            lyric_size: 7.0,
+            ..EngraveOptions::default()
+        };
+        let big = metrics(&big_options);
+        let plain_gap = default[0][0].segment_bases[2] - default[0][0].segment_bases[1];
+        let big_gap = big[0][0].segment_bases[2] - big[0][0].segment_bases[1];
+        // The drawn glyphs are 7/4.5 times larger: the reserved gap must grow
+        // with them, not with the style's fixed 10 pt em as before.
+        let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
+        let em = crate::layout::text_em(&spec, spec.lyric_font_size);
+        let needed = lyric_pair_distance(
+            LyricsSyllabic::Single,
+            text_width("est", em, false),
+            text_width("char-mant", em, false),
+            &score.engraving.style,
+        );
+        assert!(big_gap >= needed, "gap {big_gap} must reserve {needed}");
+        assert!(big_gap > plain_gap, "{big_gap} must exceed {plain_gap}");
+    }
+
+    #[test]
     fn same_verse_lyrics_reserve_the_shape_and_dash_padding() {
         // Two 2 sp syllables need their two half-shapes plus the table
         // padding. A word boundary keeps a real space; `Begin`/`Middle`

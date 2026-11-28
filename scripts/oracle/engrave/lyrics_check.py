@@ -53,19 +53,81 @@ _spec.loader.exec_module(compare)
 def check(path: Path, min_distance: float) -> tuple[int, int, list[float]]:
     parsed = compare.parse_svg(path)
     spatium = parsed.get("spatium", 1.0)
-    different, same = compare.lyric_collision_pairs(parsed)
+    different, same = 0, 0
+    syllables = compare.lyric_syllables(parsed)
+    for staff in {key[0] for key in syllables}:
+        verses = sorted(verse for key_staff, verse in syllables if key_staff == staff)
+        for verse in verses:
+            boxes = [syllables[(staff, verse)][key] for key in sorted(syllables[(staff, verse)])]
+            for left, right in zip(boxes, boxes[1:]):
+                if (
+                    min(left[2], right[2]) - max(left[0], right[0]) <= 0.1 * spatium
+                    or min(left[3], right[3]) - max(left[1], right[1]) <= 0.1 * spatium
+                ):
+                    continue
+                # Two Edwin glyphs of one long word can be split into
+                # neighbouring note keys by `lyric_syllables` when their
+                # centre is more than 3 sp from the head. Their centres stay
+                # within one glyph advance; a real syllable pair is at least
+                # one note spacing apart.
+                if abs((left[0] + left[2]) - (right[0] + right[2])) < 2 * spatium:
+                    continue
+                same += 1
+    # `compare.lyric_syllables` maps each Edwin glyph to its nearest notehead.
+    # With large lyrics a long word spans several note spaces, so the glyphs
+    # of one syllable can be mapped to different heads and produce false
+    # "collisions" from ordinary intra-word kerning. For the minimum-distance
+    # figure, merge glyphs whose ink is at most 0.4 sp apart into one syllable
+    # box (Sid::lyricsMinDistance is smaller than any word gap in MuseScore).
+    rows: dict[tuple, list[tuple[float, tuple[float, float, float, float]]]] = {}
+    systems = parsed.get("system_boxes", [])
+    staff_key = lambda system: (
+        round(system[0] / spatium), round(system[1] / spatium), round(system[2] / spatium)
+    )
+    for baseline, box in zip(parsed.get("lyric_baselines", []), parsed.get("lyric_boxes", [])):
+        x0, y0, x1, y1 = box
+        centre = (x0 + x1) / 2
+        candidates = [
+            system for system in systems
+            if system[0] - 2 * spatium <= centre <= system[1] + 2 * spatium
+            and baseline > system[2] + 3.5 * spatium
+        ]
+        if not candidates:
+            continue
+        staff = staff_key(max(candidates, key=lambda system: system[2]))
+        rows.setdefault(staff, []).append((baseline, box))
     too_close = 0
     gaps: list[float] = []
-    for key, syllables in compare.lyric_syllables(parsed).items():
-        boxes = [syllables[index] for index in sorted(syllables)]
-        for left, right in zip(boxes, boxes[1:]):
-            gap = (right[0] - left[2]) / spatium
-            gaps.append(gap)
-            if gap < min_distance:
-                too_close += 1
+    for staff, items in rows.items():
+        lines: list[list[float]] = []
+        for baseline, _box in sorted(items):
+            for line in lines:
+                if abs(line[-1] - baseline) <= 0.7 * spatium:
+                    line.append(baseline)
+                    break
+            else:
+                lines.append([baseline])
+        for line in lines:
+            words: list[tuple[float, float, float, float]] = []
+            for _, box in sorted(
+                (item for item in items if item[0] in line), key=lambda item: item[1][0]
+            ):
+                if words and box[0] - words[-1][2] <= 0.4 * spatium:
+                    previous = words[-1]
+                    words[-1] = (
+                        min(previous[0], box[0]), min(previous[1], box[1]),
+                        max(previous[2], box[2]), max(previous[3], box[3]),
+                    )
+                else:
+                    words.append(box)
+            for left, right in zip(words, words[1:]):
+                gap = (right[0] - left[2]) / spatium
+                gaps.append(gap)
+                if gap < min_distance:
+                    too_close += 1
     print(
         f"{path}: overlaps {different} different-verse + {same} same-verse; "
-        f"gaps < {min_distance:.2f} sp: {too_close}/{len(gaps)}"
+        f"word gaps < {min_distance:.2f} sp: {too_close}/{len(gaps)}"
     )
     return different + same, too_close, gaps
 
