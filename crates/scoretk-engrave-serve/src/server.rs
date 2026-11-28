@@ -18,7 +18,7 @@
 //! Line protocol of the persistent engraving process.
 //!
 //! Commands: `version`, `set <key> <value>`, `open <width> <height> <path>`,
-//! `page <n>`, `close`, `quit`. Replies are `ok …` or `err <one-line
+//! `parts`, `page <n>`, `close`, `quit`. Replies are `ok …` or `err <one-line
 //! message>`; a `page` reply is `ok <bytes> <height>` followed by exactly
 //! `<bytes> = width × height` raw grey bytes. `height` is the screen height
 //! given to `open`, unless the page's content is taller: it is then the
@@ -34,6 +34,20 @@
 //! to 3.0; `set scale` goes down to 0.07, `set text` to 0.1. Out-of-range or
 //! non-finite values are `err` replies and leave the current setting
 //! unchanged.
+//!
+//! `set part <index> <percent>` and `set parts reset` fill
+//! `EngraveOptions::part_mag_percent`, the **same** runtime part size cantus
+//! sends as `partSizes` (0-based part index, percentage): 10 to 300, and 100
+//! removes the override. Like `set scale` they apply to the next `open`, and
+//! they are kept between two opens of the same path but dropped when another
+//! path is opened. An unknown index is accepted and simply has no effect,
+//! exactly as in the wasm wrapper.
+//!
+//! `parts` replies `ok <n>` followed by `n` lines `<index>\t<name>`, in
+//! `Score::parts` order. `index` is the key of `set part`/`partSizes`;
+//! `name` is the long name, else the abbreviation, else `Part <index>`, with
+//! `RichText` line breaks collapsed to spaces (the protocol is line-based).
+//! It requires an open document, since a part list belongs to a score.
 
 use std::any::Any;
 use std::io::{self, BufRead, Write};
@@ -51,6 +65,10 @@ const SCALE_MIN: f64 = 0.07;
 const TEXT_SCALE_MIN: f64 = 0.1;
 /// Upper bound shared by `set scale` and `set text`.
 const SCALE_MAX: f64 = 3.0;
+/// Bounds of `set part <index> <percent>` (a percentage of the part's
+/// model size). 100 removes the override.
+const PART_MAG_MIN: i32 = 10;
+const PART_MAG_MAX: i32 = 300;
 
 /// The line protocol, owning one optional document at a time.
 pub struct Server<W: Write> {
@@ -60,6 +78,12 @@ pub struct Server<W: Write> {
     scale: f64,
     /// Text-style multiplier used by the next `open`.
     text_scale: f64,
+    /// Path of the last successfully opened document: the part sizes below
+    /// belong to it and are dropped when another path is opened.
+    path: Option<String>,
+    /// Runtime part sizes for the next `open`: `(0-based part index, percent)`,
+    /// exactly `EngraveOptions::part_mag_percent` / wasm `partSizes`.
+    part_sizes: Vec<(usize, i32)>,
 }
 
 impl<W: Write> Server<W> {
@@ -69,6 +93,8 @@ impl<W: Write> Server<W> {
             doc: None,
             scale: 1.0,
             text_scale: 1.0,
+            path: None,
+            part_sizes: Vec::new(),
         }
     }
 
@@ -83,6 +109,7 @@ impl<W: Write> Server<W> {
             "version" => Self::reply(&mut self.out, &format!("ok {}", env!("CARGO_PKG_VERSION")))?,
             "set" => self.set(rest)?,
             "open" => self.open(rest)?,
+            "parts" => self.parts()?,
             "page" => self.page(rest)?,
             "close" => {
                 self.doc = None;
@@ -117,6 +144,20 @@ impl<W: Write> Server<W> {
         };
         let key = key.trim();
         let value = value.trim();
+        match key {
+            "part" => return self.set_part(value),
+            "parts" => {
+                if value != "reset" {
+                    return Self::reply(
+                        &mut self.out,
+                        "err unknown setting (expected: set parts reset)",
+                    );
+                }
+                self.part_sizes.clear();
+                return Self::reply(&mut self.out, "ok");
+            }
+            _ => {}
+        }
         let (text, min) = match key {
             // `scale` sizes notes, `text` sizes every text style: the two
             // settings do not share the same lower bound.
@@ -141,6 +182,56 @@ impl<W: Write> Server<W> {
         Self::reply(&mut self.out, "ok")
     }
 
+    /// `set part <index> <percent>`: fills `EngraveOptions::part_mag_percent`
+    /// for the next `open` (the same field cantus fills from `partSizes`).
+    /// 100 removes the override, like an absent key.
+    fn set_part(&mut self, value: &str) -> io::Result<()> {
+        let mut fields = value.split_whitespace();
+        let (Some(index), Some(percent), None) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Self::reply(
+                &mut self.out,
+                "err invalid part setting (expected: set part <index> <percent>)",
+            );
+        };
+        let Ok(index) = index.parse::<usize>() else {
+            return Self::reply(&mut self.out, "err invalid part index");
+        };
+        let Ok(percent) = percent.parse::<i32>() else {
+            return Self::reply(&mut self.out, "err invalid set value");
+        };
+        if !(PART_MAG_MIN..=PART_MAG_MAX).contains(&percent) {
+            return Self::reply(
+                &mut self.out,
+                &format!("err set value out of range (expected {PART_MAG_MIN}..={PART_MAG_MAX})"),
+            );
+        }
+        if percent == 100 {
+            self.part_sizes.retain(|(part, _)| *part != index);
+        } else if let Some(entry) = self.part_sizes.iter_mut().find(|(part, _)| *part == index) {
+            entry.1 = percent;
+        } else {
+            self.part_sizes.push((index, percent));
+            self.part_sizes.sort_unstable_by_key(|(part, _)| *part);
+        }
+        Self::reply(&mut self.out, "ok")
+    }
+
+    /// `parts`: `ok <n>` then one `<index>\t<name>` line per part of the open
+    /// document. The index is the key of `set part` and of wasm `partSizes`.
+    fn parts(&mut self) -> io::Result<()> {
+        let Some(document) = self.doc.as_ref() else {
+            return Self::reply(&mut self.out, "err no document open");
+        };
+        let parts = document.parts();
+        let mut text = format!("ok {}", parts.len());
+        for part in parts {
+            text.push('\n');
+            text.push_str(&format!("{}\t{}", part.index, one_line(&part.name)));
+        }
+        Self::reply_block(&mut self.out, &text)
+    }
+
     fn open(&mut self, rest: &str) -> io::Result<()> {
         // A new document always replaces (and therefore frees) the old one.
         self.doc = None;
@@ -160,13 +251,24 @@ impl<W: Write> Server<W> {
         };
         let path = path.trim_start();
         let (scale, text_scale) = (self.scale, self.text_scale);
+        // Part sizes belong to one document: opening another path drops them.
+        // A failed open leaves both the previous path and its sizes in place.
+        let part_sizes = if self.path.as_deref() == Some(path) {
+            self.part_sizes.clone()
+        } else {
+            Vec::new()
+        };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            Document::open_with(path, width, height, scale, text_scale)
+            Document::open_with(path, width, height, scale, text_scale, &part_sizes)
         }));
         match outcome {
             Ok(Ok(document)) => {
                 let pages = document.page_count();
                 self.doc = Some(document);
+                if self.path.as_deref() != Some(path) {
+                    self.part_sizes.clear();
+                    self.path = Some(path.to_owned());
+                }
                 Self::reply(&mut self.out, &format!("ok {pages}"))
             }
             Ok(Err(message)) => Self::reply(&mut self.out, &format!("err {}", one_line(&message))),
@@ -203,6 +305,13 @@ impl<W: Write> Server<W> {
 
     fn reply(out: &mut W, text: &str) -> io::Result<()> {
         writeln!(out, "{}", one_line(text))?;
+        out.flush()
+    }
+
+    /// Multi-line reply (`parts`): the caller expects the header and its
+    /// lines as one block, flushed once.
+    fn reply_block(out: &mut W, text: &str) -> io::Result<()> {
+        writeln!(out, "{text}")?;
         out.flush()
     }
 

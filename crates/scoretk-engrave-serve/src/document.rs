@@ -17,7 +17,7 @@
 
 //! One engraved score, its screen geometry and a reusable 8-bit grey buffer.
 
-use scoretk_engrave::{screen_staff_px_at, Engraver, PageSpec, SP};
+use scoretk_engrave::{screen_staff_px_at, EngraveOptions, Engraver, PageSpec, PartInfo, SP};
 use scoretk_render_raster::display::draw_display_list;
 use scoretk_render_raster::{Gray8, Point};
 
@@ -40,6 +40,9 @@ pub struct Document {
     /// Bottom margin (1/1024 staff space), symmetric with the top margin of
     /// the page geometry.
     bottom_margin: i32,
+    /// Parts of the score, collected before the `Score` is dropped: the
+    /// `parts` command must name them without keeping the model alive.
+    parts: Vec<PartInfo>,
 }
 
 /// Pixel length of a layout distance (1/1024 staff space), rounded up so the
@@ -52,19 +55,22 @@ fn length_px(fixed: i32, staff_px: i32) -> usize {
 impl Document {
     /// Reads a score and prepares it for a `width × height` screen.
     pub fn open(path: &str, width: u32, height: u32) -> Result<Self, String> {
-        Self::open_with(path, width, height, 1.0, 1.0)
+        Self::open_with(path, width, height, 1.0, 1.0, &[])
     }
 
-    /// Same as [`Self::open`], with the caller's staff zoom and text
-    /// multiplier. `scale` multiplies the pixels per staff space (the stored
-    /// `staff_px` is the effective, rounded value); `text_scale` multiplies
-    /// every text style and never changes the staff size.
+    /// Same as [`Self::open`], with the caller's staff zoom, text
+    /// multiplier and runtime part sizes. `scale` multiplies the pixels per
+    /// staff space (the stored `staff_px` is the effective, rounded value);
+    /// `text_scale` multiplies every text style and never changes the staff
+    /// size. `part_mag_percent` is exactly
+    /// [`EngraveOptions::part_mag_percent`]: `(0-based part index, percent)`.
     pub fn open_with(
         path: &str,
         width: u32,
         height: u32,
         scale: f64,
         text_scale: f64,
+        part_mag_percent: &[(usize, i32)],
     ) -> Result<Self, String> {
         if width == 0 || height == 0 {
             return Err("invalid page size: width and height must be positive".to_owned());
@@ -75,15 +81,20 @@ impl Document {
         let bytes = (width as usize)
             .checked_mul(height as usize)
             .ok_or_else(|| "page size overflow".to_owned())?;
-        let (engraver, staff_px) = {
+        let (engraver, staff_px, parts) = {
             // Both the input bytes and the `Score` die at the end of this
             // block; `Engraver` keeps atoms, breaks, staves and credits only.
             let score = reader::read_score(path)?;
+            let parts = scoretk_engrave::part_infos(&score);
             let staff_px = screen_staff_px_at(width, height, scale);
             let spec = PageSpec::for_screen_with_score_at(width, height, &score, scale, text_scale);
-            let engraver = Engraver::new(&score, spec)
+            let options = EngraveOptions {
+                part_mag_percent: part_mag_percent.to_vec(),
+                ..EngraveOptions::default()
+            };
+            let engraver = Engraver::new_with_options(&score, spec, &options)
                 .map_err(|error| format!("cannot engrave {path}: {error}"))?;
-            (engraver, staff_px)
+            (engraver, staff_px, parts)
         };
         let bottom_margin = engraver.spec().margin_top;
         Ok(Self {
@@ -93,7 +104,14 @@ impl Document {
             height: height as usize,
             staff_px,
             bottom_margin,
+            parts,
         })
+    }
+
+    /// Parts of the open score, indexed like `EngraveOptions::part_mag_percent`
+    /// and the wasm `partSizes`.
+    pub fn parts(&self) -> &[PartInfo] {
+        &self.parts
     }
 
     pub fn page_count(&self) -> usize {

@@ -110,6 +110,30 @@ impl Peer {
         (bytes, height)
     }
 
+    /// Sends `parts` and returns the `(index, name)` pairs of the reply.
+    fn parts(&mut self) -> Vec<(usize, String)> {
+        self.send("parts");
+        let header = self.line();
+        assert!(header.starts_with("ok "), "unexpected {header:?}");
+        let count: usize = header[3..]
+            .parse()
+            .unwrap_or_else(|_| panic!("invalid part count in {header:?}"));
+        (0..count)
+            .map(|_| {
+                let line = self.line();
+                let (index, name) = line
+                    .split_once('\t')
+                    .unwrap_or_else(|| panic!("expected <index>\\t<name>, got {line:?}"));
+                (
+                    index
+                        .parse()
+                        .unwrap_or_else(|_| panic!("invalid part index in {line:?}")),
+                    name.to_owned(),
+                )
+            })
+            .collect()
+    }
+
     fn finish(mut self) -> ExitStatus {
         drop(self.stdin);
         self.child.wait().unwrap()
@@ -148,6 +172,48 @@ fn staff_pitch(rows: &[usize]) -> usize {
         .filter(|gap| *gap > 1)
         .min()
         .unwrap_or(0)
+}
+
+/// Pitch (pixels per staff space) of every staff on one page, in top-to-bottom
+/// order.
+///
+/// Rows of one staff are four gaps of the staff pitch apart; the gap between
+/// two staves is at least the staff distance, far larger than the smallest
+/// pitch found on the page. A group is therefore one staff when its rows stay
+/// within three times that smallest pitch.
+fn staff_pitches(bytes: &[u8]) -> Vec<usize> {
+    // A staff line is about one pixel thick and can land on two rows: keep
+    // one centre per line before measuring the pitch.
+    let mut lines: Vec<usize> = Vec::new();
+    for row in staff_line_rows(bytes) {
+        match lines.last_mut() {
+            Some(previous) if row - *previous <= 1 => *previous = (row + *previous) / 2,
+            _ => lines.push(row),
+        }
+    }
+    let smallest = staff_pitch(&lines);
+    assert!(smallest > 1, "no staff line found");
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for row in lines {
+        match groups.last_mut() {
+            Some(group) => {
+                let previous = *group.last().unwrap();
+                if row - previous <= 3 * smallest {
+                    group.push(row);
+                } else {
+                    groups.push(vec![row]);
+                }
+            }
+            None => groups.push(vec![row]),
+        }
+    }
+    groups
+        .iter()
+        .map(|group| {
+            assert_eq!(group.len(), 5, "one staff must have five lines: {group:?}");
+            (group[4] - group[0]) / 4
+        })
+        .collect()
 }
 
 #[test]
@@ -508,6 +574,182 @@ fn errors_do_not_kill_the_process() {
 #[test]
 fn end_of_stdin_exits_zero() {
     let peer = Peer::start();
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn parts_lists_the_part_names_with_the_part_sizes_index() {
+    let path = corpus("v3/voices.mscx");
+    let mut peer = Peer::start();
+
+    peer.send("parts");
+    assert_eq!(peer.line(), "err no document open");
+
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    assert!(peer.line().starts_with("ok "));
+    assert_eq!(
+        peer.parts(),
+        vec![(0, "Piano".to_owned()), (1, "Trombone".to_owned())],
+        "index 0/1 are the keys of partSizes/set part"
+    );
+
+    // The list belongs to the open document.
+    peer.send("close");
+    assert_eq!(peer.line(), "ok");
+    peer.send("parts");
+    assert_eq!(peer.line(), "err no document open");
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn a_part_size_at_fifty_halves_only_that_parts_staff_pitch() {
+    let path = corpus("v3/voices.mscx");
+    let mut peer = Peer::start();
+
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let (plain_page, plain_height) = peer.page(0);
+    assert_eq!(plain_page.len(), WIDTH * plain_height);
+    let plain = staff_pitches(&plain_page);
+    assert_eq!(
+        plain.len(),
+        3,
+        "voices.mscx has a two-staff piano and a trombone"
+    );
+    assert_eq!(plain[0], plain[1]);
+    assert_eq!(plain[1], plain[2]);
+
+    // `set part` reaches the next `open`, exactly like `set scale`.
+    peer.send("set part 0 50");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let (half_page, half_height) = peer.page(0);
+    assert_eq!(half_page.len(), WIDTH * half_height);
+    let half = staff_pitches(&half_page);
+    assert_eq!(half.len(), 3);
+    // Part 0 is the two-staff Piano: both staves are at half size.
+    for (reduced, full) in [(&half[0], &plain[0]), (&half[1], &plain[1])] {
+        let expected = full / 2;
+        assert!(
+            reduced.abs_diff(expected) <= 1,
+            "piano staff pitch {reduced} is not half of {full}"
+        );
+    }
+    // The Trombone part is untouched.
+    assert_eq!(half[2], plain[2], "the other part changed size");
+
+    // 100 removes the override, like an absent `partSizes` key.
+    peer.send("set part 0 100");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    assert!(peer.line().starts_with("ok "));
+    let (reset_page, reset_height) = peer.page(0);
+    assert_eq!(reset_page.len(), WIDTH * reset_height);
+    assert_eq!(staff_pitches(&reset_page), plain);
+
+    // `set parts reset` clears every part at once.
+    peer.send("set part 0 50");
+    assert_eq!(peer.line(), "ok");
+    peer.send("set part 1 200");
+    assert_eq!(peer.line(), "ok");
+    peer.send("set parts reset");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    assert!(peer.line().starts_with("ok "));
+    let (cleared_page, cleared_height) = peer.page(0);
+    assert_eq!(cleared_page.len(), WIDTH * cleared_height);
+    assert_eq!(staff_pitches(&cleared_page), plain);
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn part_sizes_survive_a_reopen_of_the_same_path_and_drop_on_another() {
+    let voices = corpus("v3/voices.mscx");
+    let other = corpus("v3/lyricsline01.mscx");
+    let voices_path = voices.to_str().unwrap();
+    let other_path = other.to_str().unwrap();
+    let mut peer = Peer::start();
+
+    peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
+    assert!(peer.line().starts_with("ok "));
+    peer.send("set part 1 50");
+    assert_eq!(peer.line(), "ok");
+
+    // Same path: the override is kept between two opens.
+    for _ in 0..2 {
+        peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
+        assert!(peer.line().starts_with("ok "));
+        let (bytes, height) = peer.page(0);
+        assert_eq!(bytes.len(), WIDTH * height);
+        let pitches = staff_pitches(&bytes);
+        assert_eq!(pitches[0], pitches[1]);
+        assert!(
+            pitches[2].abs_diff(pitches[0] / 2) <= 1,
+            "the trombone override must survive a reopen: {pitches:?}"
+        );
+    }
+
+    // Another path drops them: the next open of `voices` is plain again.
+    peer.send(&format!("open {WIDTH} {HEIGHT} {other_path}"));
+    assert!(peer.line().starts_with("ok "));
+    peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
+    assert!(peer.line().starts_with("ok "));
+    let (plain_page, plain_height) = peer.page(0);
+    assert_eq!(plain_page.len(), WIDTH * plain_height);
+    let pitches = staff_pitches(&plain_page);
+    assert_eq!(
+        pitches[0], pitches[2],
+        "opening another path must drop the part sizes: {pitches:?}"
+    );
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn invalid_part_settings_are_rejected_without_changing_the_size() {
+    let path = corpus("v3/voices.mscx");
+    let mut peer = Peer::start();
+
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    assert!(peer.line().starts_with("ok "));
+    peer.send("set part 0 50");
+    assert_eq!(peer.line(), "ok");
+    for command in [
+        "set part",
+        "set part 0",
+        "set part 0 50 60",
+        "set part x 50",
+        "set part 0 nope",
+        "set part 0 9",
+        "set part 0 301",
+        "set parts",
+        "set parts nope",
+    ] {
+        peer.send(command);
+        let answer = peer.line();
+        assert!(answer.starts_with("err "), "{command}: {answer}");
+    }
+
+    // The rejected commands left the 50 % override in place.
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    assert!(peer.line().starts_with("ok "));
+    let (bytes, height) = peer.page(0);
+    assert_eq!(bytes.len(), WIDTH * height);
+    let pitches = staff_pitches(&bytes);
+    assert!(
+        pitches[0].abs_diff(pitches[2] / 2) <= 1,
+        "a rejected setting changed the part size: {pitches:?}"
+    );
+
+    peer.send("quit");
     assert!(peer.finish().success());
 }
 
