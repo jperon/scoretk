@@ -3578,3 +3578,53 @@ scale: 100 })`, page 0) counts secondary beams between the primary beam and
 the noteheads: **0/7 before, 7/7 after**. Headless PNGs rendered from the
 pre-fix and rebuilt wasm packages are `~/tmp/scoretk/shots/beamside-before.png`
 and `beamside-after.png` (1600 × 610 px); `nix build .#wasm` succeeds.
+
+## 45. Beamlets on isolated sixteenths (2026-11-28)
+
+In bar 3 of `~/tmp/scoretk/shots/beam-side.ly`
+(`e8. e16 e8 e8 c8. d16 e4`) each sixteenth after a dotted eighth showed
+only the primary beam: the level-1 *beamlet* was missing. The loss is in the
+engraver, not in the LilyPond import. Re-reading that file through the CLI
+and exporting it back to MusicXML preserves both the dots and the upstream
+hook labels: `<type>eighth</type><dot/>` followed by `<type>16th</type>` with
+`<beam number="1">end</beam>` and `<beam number="2">backward hook</beam>`
+(twice, once per dotted eighth). Feeding equivalent hand-written MusicXML
+showed the same defect: `e8 e16 e8` drew its primary beam only, and the
+two-note groups `e8. e16` / `e16 e8.` with explicit `<Beam>` begin/end drew
+**no beam at all**, because `beam_groups` dropped the `End` chord.
+
+`plan_beams` kept only maximal runs of chords carrying a beam level and
+discarded runs of one chord. Upstream `BeamLayout::createBeamSegments`
+(`beamlayout.cpp:947-1057`) turns such a run into a beamlet via
+`createBeamletSegment` (`:1316-1325`): a slab of `beamMinLen` = 1.1 sp
+(`styledef.cpp:258`, 1126 fixed units at 1024/sp) starting at the stem and
+following the beam slope. Its side comes from `calcIsBeamletBefore`
+(`:1059-1145`): first chord → forward, last chord → backward, a following
+beam break or a neighbour with fewer strokes → that neighbour, otherwise a
+subdivision test on the next chord's tick. We port the level breaks of
+`Beam::calcBeamBreaks` (`beam.cpp:186-231` in the 4.7.4 sources; the local
+`ref-musescore-474` snapshot has no `src/engraving/dom/`), and
+add `tick`/`ticks` to `Atom` for the subdivision test. The hook uses the
+same notehead-side offset as other level-1 beams (§44), so it stays inside
+the primary beam. Following `createBeams` (`:753-770`), an `End` chord now
+joins the open group before it is laid out.
+
+`crates/scoretk-engrave/tests/beamlet.rs` pins dotted-8th + 16th (backward),
+16th + dotted-8th (forward), 8th + 16th + 8th (forward, the upstream
+subdivision default) and the third bar of `beam-side.ly`, for up and down
+stems and for both automatic (LilyPond-like) and explicit (MusicXML-like)
+beam modes. It checks one hook per case, length 1126 ± 1, the touching stem
+end, and placement between primary beam and noteheads. All seven tests fail
+on the parent commit (`0` hooks, or no primary beam for two-note explicit
+groups) and pass after the port; the 107 `scoretk-engrave` unit tests, five
+`beamside` tests, one `lyrics_spacing` test and the doc test still pass.
+`cargo fmt -p scoretk-engrave -- --check` passes; no workspace or e2e run.
+
+Geometric check on `beam-side.ly` (CLI, page 0, 1600 × 610 px): the SVG has
+**13 slabs / 0 beamlets before, 15 slabs / 2 beamlets after**, each hook
+1126 units long and ending on the sixteenth's stem. For the MusicXML
+fixtures the before/after counts are 0/1 per two-note group and 0/1 for
+`e8 e16 e8`, with the hook on the expected side. Headless PNGs are
+`~/tmp/scoretk/shots/hook16-before.png` and `hook16-after.png` (1600 × 610
+px); the cost is one extra beam slab per isolated sixteenth, with no new
+allocation beyond the existing per-page display list.
