@@ -3439,3 +3439,69 @@ centre), `atoms::tests::a_reduced_part_reserves_its_lyrics_at_its_own_size`
 nix develop -c cargo test -p scoretk-engrave
 nix develop -c cargo test -p scoretk-engrave-serve
 ```
+
+## 42. Verovio `lyricSize` in staff spaces (lyrsize, 2026-11-28)
+
+Cantus passes the same `lyricSize` (4.5 by default) to both engines. Verovio's
+option is documented as "The lyrics size in MEI units"
+(`src/options.cpp:1382-1384`, default 4.5, range 2–8), and its `unit` option as
+"The MEI unit (1⁄2 of the distance between the staff lines)"
+(`src/options.cpp:1375-1378`; `DEFAULT_UNIT` 9 × `DEFINITION_FACTOR` 10 =
+90 internal units, staff space = 2 × 90 = 180 units; Verovio 4.5.1 sources:
+<https://github.com/rism-digital/verovio/tree/version-4.5.1>). The font size is
+`m_drawingLyricFontSize = m_options->m_unit.GetValue() *
+m_options->m_lyricSize.GetValue()` (`src/doc.cpp:2213`), and
+`Doc::GetDrawingLyricFont(staffSize)` multiplies it by `staffSize / 100`
+(`src/doc.cpp:1952-1955`) just as `GetDrawingUnit` does (`:1849-1852`): the
+lyric font em is therefore **`lyricSize / 2` staff spaces at every staff size,
+zoom and spatium** (2.25 sp at the 4.5 default).
+
+Section 33.3 mapped 4.5 onto our 10 pt MuseScore style by
+`10 * lyric_size / 4.5`. That is not the Verovio ratio: on a Verovio-sized
+page (`for_verovio_px`, 7.2 px/sp, screen pitch 0.127 mm/px) our 10 pt style
+gives an em of 3.86 sp, 71 % larger than Verovio's 2.25 sp. The fix is
+additive and confined to the Verovio path: `EngraveOptions::from_verovio`
+records the explicit MEI value in `lyric_size_mei`, and `PageSpec`
+stores `lyric_em_override = 512 * lyricSize` fixed units (1/1024 sp).
+`lyric_em(spec)` uses it for glyphs, baselines, dashes and atom widths;
+with no option the 10 pt style and every default SVG are unchanged.
+The legacy `--lyric-size` path still scales 10 pt by `lyric_size / 4.5`;
+`--verovio-lyric-size` selects the MEI-unit path.
+
+Measurement: identical options (pageWidth 3000 × 2000 100 % units, `scale` 40,
+`lyricSize` 4.5, `breaks: auto`, displayed 1200 × 800 px) through the Verovio
+4.5.1 Node toolkit and our CLI (`--page-width-px 1200 --page-height-px 800
+--verovio-units --engrave-scale 1`), headless Inkscape rasterisation, staff
+space from the staff lines, ink bbox of the first "Gloria" at a 160/255
+threshold. Same input: one staff with eight syllables, and three staves at
+100/70/130 % (`<staff-details><staff-size>`).
+
+| Single staff, scale 40, `lyricSize` 4.5 | Verovio | scoretk before | scoretk after |
+| --- | ---: | ---: | ---: |
+| Font size / staff space | **2.250** | 3.86 | **2.250** |
+| "Gloria" ink height / staff space | 1.79 | 2.90 | 1.66 |
+| "Gloria" ink width / staff space | 5.79 | 8.83 | 6.35 |
+
+The font-size ratio now matches exactly (0 % difference, well inside 2 % and
+linear in `lyricSize`: 9.0 gives 4.5 sp). Ink boxes keep a residual difference
+because Verovio renders lyrics as Times text while we draw Edwin outlines:
+height is 7 % smaller and width 10 % larger after the fix, against +62 % / +25 %
+before. SVG outline boxes (which avoid raster rounding) give 6.41 sp wide ×
+1.69 sp high after the fix.
+
+Staff sizes: Verovio emits lyric `font-size` 405 / 283.5 / 526.5 SVG units
+against staff spaces 180 / 126 / 234 for 100 / 70 / 130 % — the same 2.25
+ratio, and its "Gloria" ink is 5.79 sp wide on all three. Our em scales with
+the staff magnitude too (ink height 1.69 sp for all three), but the glyph
+*advances* stay on the shared segment grid (`DisplayItem::scale_staff` scales
+`y` and `size`, not `x`, §33.1): the ink width is 6.41 / 8.68 / 5.19 sp
+respectively. That width difference at part sizes ≠ 100 % is known and
+unchanged by this fix; matching it would require scaling syllable x positions
+around each staff's origin, which would break the shared tick alignment.
+
+Default output is byte-identical: the pre-fix and post-fix SVGs made with
+`--lyric-size 4.5` (no MEI override) compare equal, and a CLI test pins that
+identity. Tests: 103 `scoretk-engrave` unit tests plus its integration/doc
+test, and 28 `scoretk-cli` tests. Headless side-by-side PNGs (Verovio / before
+/ after) are `~/tmp/scoretk/shots/lyric-size-single-verovio-before-after.png`
+and `~/tmp/scoretk/shots/lyric-size-multistaff-verovio-before-after.png`.
