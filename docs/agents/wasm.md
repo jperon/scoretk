@@ -738,7 +738,7 @@ interface EngraveOptions {
   oneSystemPerPage?: boolean;
   hideEmptyStaves?: boolean;
   transposeSemitones?: number;
-  partSizes?: Record<string, number>; // part index → percent
+  partSizes?: Record<string, number>; // 0-based part index → percent
   // Verovio-style names, converted through EngraveOptions::from_verovio:
   pageWidth?: number;         // 100 % units, e.g. innerWidth * 100 / scale
   pageHeight?: number;
@@ -770,9 +770,12 @@ system limit, while 0 means unlimited. `breaks: "auto"` (the Verovio default,
 also implicit when another Verovio field is present) discards the encoded
 `<print new-system>`/`new-page` breaks so systems fill the printable width;
 `"encoded"` keeps them. Verovio page dimensions use 7.2 px per staff space at
-40 % zoom, not the e-ink screen size. `partSizes` uses the part index
-as key, e.g. `{ "1": 70 }`. Options not listed are ignored. The cantus use case
-and its measurements are recorded in `docs/agents/engraving.md` § 35.
+40 % zoom, not the e-ink screen size. `partSizes` uses the **0-based** part
+index (`Score::parts`, the same index the serve protocol's `set part` takes,
+see `docs/agents/engraving.md` § 41) as key, e.g. `{ "1": 70 }` for the second
+part; `100` (or an absent key) keeps the part's model size. Options not listed
+are ignored. The cantus use case and its measurements are recorded in
+`docs/agents/engraving.md` § 35.
 
 The note ids in the SVG (`<g class="note" id="…">`, and in `layout().notes`)
 are exactly the `id`/`xml:id` of `convertWithTimeline`'s MusicXML and its

@@ -3325,3 +3325,112 @@ em equals the style's, so no non-lyric output moves. `cargo test -p
 scoretk-engrave` after the rebase: 102 unit tests, the one
 `lyrics_spacing.rs` integration test and the doc test pass. Headless before/after PNGs of the synthetic
 score are `~/tmp/scoretk/shots/englyr-before.png` and `englyr-after.png` (1400 px).
+## 41. Runtime part sizes shared by cantus and the KOReader helper (2026-11-28)
+
+The per-part size has exactly **one** mechanism: `EngraveOptions::part_mag_percent:
+Vec<(usize, i32)>` (§ 33.1). Both consumers fill that field and nothing else:
+
+| Consumer | Surface | Field |
+| --- | --- | --- |
+| cantus (wasm) | `partSizes: { "<index>": percent }` | `EngraveOptions::part_mag_percent` (`crates/scoretk-wasm/src/engrave.rs`, `part_sizes`) |
+| liseuse (`scoretk-engrave-serve`) | `set part <index> <percent>`, `set parts reset` | same field (`Document::open_with`) |
+
+### 41.1 Key and semantics
+
+The key is the **0-based position in `Score::parts`**. Verified in the wasm
+wrapper: `part_sizes` parses each JS object key as `usize` and the engraver
+compares it with `Staff::part.index()`, itself an index into `Score::parts`
+(`staffs.rs::from_score_with_options`). Both examples of `docs/agents/wasm.md`
+(`{ "1": 70 }` and `{ 0: 70 }`) are therefore 0-based: `1` is the second part.
+The listing helper `scoretk_engrave::part_infos(&Score)` (new file
+`crates/scoretk-engrave/src/parts.rs`) returns that same index with the part's
+long name, else its abbreviation, else `Part <index>`; `RichText` line breaks
+(`<br/>` in `.mscx`, `\n` in MusicXML) are collapsed to spaces because the
+serve protocol is line-based. It lives in `scoretk-engrave`, not in a
+consumer, so the wasm module can expose the same names later.
+
+The value is a percentage of the part's model size (`100` = unchanged,
+`mag_fixed` clamps 1–400). The serve protocol accepts 10–300 and treats `100`
+as "no override" (the entry is removed, like an absent `partSizes` key); an
+unknown part index is accepted and has no effect, exactly as in wasm. Like
+`set scale`, `set part` applies to the next `open`, never to the document
+already open; the sizes are kept between two opens of the same path and
+cleared when another path is opened (a failed `open` keeps them).
+
+### 41.2 Engine fixes when `set scale` meets a reduced part
+
+`set scale` changes the page's staff space (`PageSpec::spatium_mm`) while a
+part keeps its own magnitude. Five places assumed a full-size staff and were
+wrong once the two combined; all are no-ops at `mag == 1024`, so the default
+output is byte-identical (checked on page 0 of `v3/voices.mscx` and
+`v3/lyricsline01.mscx`):
+
+1. **Vertical layout.** `vertical.rs` (`apply_skylines`, `page_gaps`,
+   `spread_page`, `distribute_without_spread`, `system_gap`) used the constant
+   `STAFF_HEIGHT` to find a staff's bottom line and the unscaled
+   `akkoladeDistance`/`staffDistance`. They now use `StaffInfo::height()`
+   (`staffHeight × staffMag`) and the new `staffs::staff_gap`: inside a part
+   `akkoladeDistance × upper staff mag`, between parts the unscaled
+   `staffDistance` (`systemlayout.cpp:2506-2513`); `system_gap` subtracts the
+   real height of the upper system's last staff (`:2954-2955`).
+2. **Instrument names** (noms de partie). An instrument name is a system
+   child whose font size is `style size × largestStaffSpatium /
+   defaultSpatium` (`dom/instrumentname.cpp:86-106`,
+   `TextFragment::font` in `dom/textbase.cpp:868-873`), i.e. the largest
+   `staffMag` of its part. `decor::part_mag` supplies it: the drawn em and the
+   indent (`system_left_indent`) follow it, and the name block is centred on
+   the part's real last bottom line instead of `STAFF_HEIGHT`. On
+   `voices.mscx` with part 0 (Piano) at 50 %, the Piano name glyphs halve
+   (974/1002/… fixed units → 485/500/…) and their baseline moves from
+   `31410` to `30058`, the Trombone staying at `53024`; the initial bar line
+   of a bracketed group uses the same real bottom.
+3. **Square-bracket overhang.** `tdraw.cpp:1119` makes `bd = spatium × .5`,
+   and a bracket's `spatium()` is its staff's (magnitude-scaled). The
+   `SP / 2` constant is now multiplied by the first staff's mag. The piano
+   brace was already correct: its height is the group's real staff range
+   (§ 37) and its width does not depend on the staff magnitude
+   (`Bracket::magx`, span-based).
+4. **Lyrics (paroles).** A lyric syllable is a staff item, so its point size
+   carries the staff magnitude (`TextFragment::font`, `dom/textbase.cpp:
+   859-925`) and its shape width does too. The atom pass measured every
+   kicker with the page em, so a 50 % part reserved full-size syllables on
+   the shared segment grid. `TextMetrics::with_lyric_mag` scales only
+   `lyric_em` per staff (`compute_with_metrics`); `align_staves` then takes
+   the widest staff's demand as before. Harmony and tempo widths are left at
+   the page em because they are system objects.
+5. **Credits** (crédits, § 36–39) need no change: the title frame and its
+   texts are page-level, independent of any part, and § 38's wrapping,
+   em clearance and frame height therefore hold whatever the part sizes are.
+
+Known limit, unchanged: horizontal distances *inside* one staff (a second
+interval between noteheads, a lyric dash length) are not scaled, because the
+display list only knows the segment x it shares with the other staves. The
+staff pitch, notehead outlines, stems, beams, ledgers, lyrics and vertical
+distances are scaled.
+
+### 41.3 Tests
+
+`crates/scoretk-engrave-serve/tests/serve.rs`:
+
+- `parts_lists_the_part_names_with_the_part_sizes_index`: `ok 2` then
+  `0\tPiano`, `1\tTrombone` on `v3/voices.mscx`, and `err no document open`
+  without an `open`;
+- `a_part_size_at_fifty_halves_only_that_parts_staff_pitch`: page-0 staff
+  pitches measured from the raster (staff-line rows grouped into five-line
+  staves) — both Piano staves halve, the Trombone is unchanged; `set part 0
+  100` and `set parts reset` restore the plain page;
+- `part_sizes_survive_a_reopen_of_the_same_path_and_drop_on_another`;
+- `invalid_part_settings_are_rejected_without_changing_the_size`
+  (`9`, `301`, a non-index, a non-number, a third field, bare `set parts`).
+
+`crates/scoretk-engrave`: `parts::tests` (long name → abbreviation →
+`Part <index>`, multi-line names), `decor::tests::
+a_reduced_part_gets_a_smaller_name_centred_on_its_staves` (half em and part
+centre), `atoms::tests::a_reduced_part_reserves_its_lyrics_at_its_own_size`
+(half-width measurement, identical through `user_mag_percent` and
+`part_mag_percent`), and the existing vertical/skyline tests. Commands:
+
+```sh
+nix develop -c cargo test -p scoretk-engrave
+nix develop -c cargo test -p scoretk-engrave-serve
+```
