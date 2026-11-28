@@ -127,6 +127,10 @@ pub struct PageSpec {
     /// Point size of the lyricist text style (`styledef.cpp:878`, default
     /// 10 pt). // Port of `LyricsLayout::layout`.
     pub lyric_font_size: f64,
+    /// Verovio `lyricSize` converted to a fixed em (1/1024 staff space).
+    /// Overrides `lyric_font_size` in the lyric em only; `None` keeps the
+    /// MuseScore 10 pt style byte for byte.
+    pub lyric_em_override: Option<i32>,
     /// Screen-only scale of frame text (titles, composer, subtitle). Print
     /// geometry keeps 1.0; a small screen scales credit runs down to its own
     /// printable width so a 22 pt title cannot overrun a 600 px page.
@@ -186,6 +190,7 @@ impl Default for PageSpec {
             lyrics_dash_width: LYRIC_LINE_WIDTH,
             lyrics_melisma_pad: LYRIC_MELISMA_PAD,
             lyric_font_size: 10.0,
+            lyric_em_override: None,
             text_scale: 1.0,
             user_text_scale: 1.0,
             hide_empty_staves: false,
@@ -214,6 +219,7 @@ impl PageSpec {
             && options.page_height_px.is_none()
             && options.scale == 1.0
             && options.lyric_size == crate::options::VEROVIO_LYRIC_SIZE
+            && options.lyric_size_mei.is_none()
             && options.text_scale == 1.0
             && !options.hide_empty_staves
             && options.transpose_semitones == 0
@@ -256,9 +262,15 @@ impl PageSpec {
                 }
             }
         };
-        // Verovio's `lyricSize` is in MEI units (default 4.5); our style is
-        // a 10 pt text size, so the factor keeps the default byte-identical.
-        if options.lyric_size != crate::options::VEROVIO_LYRIC_SIZE {
+        if let Some(mei) = options.lyric_size_mei {
+            // Verovio compatibility: one MEI unit is half a staff space, and
+            // `GetDrawingLyricFont(staffSize)` scales both the lyric font and
+            // the staff space by the staff size, so the ratio is constant.
+            // Set the em directly, before `user_text_scale`, to keep the exact
+            // ratio at any spatium, zoom or text scale.
+            spec.lyric_em_override = Some(crate::options::lyric_em_mei(mei));
+        } else if options.lyric_size != crate::options::VEROVIO_LYRIC_SIZE {
+            // Legacy scoretk-name path: scale the 10 pt MuseScore style.
             spec.lyric_font_size =
                 print.lyric_font_size * options.lyric_size / crate::options::VEROVIO_LYRIC_SIZE;
         }
@@ -325,6 +337,7 @@ impl PageSpec {
             lyrics_dash_width: (style.lyrics_dash_line_thickness_sp * SP as f64) as i32,
             lyrics_melisma_pad: (style.lyrics_melisma_pad_sp * SP as f64) as i32,
             lyric_font_size: style.lyricist_font_size,
+            lyric_em_override: None,
             // // Port of `boxlayout.cpp` and `systemlayout.cpp`: a VBox on
             // page 1 pushes the first system down by its own height plus
             // `frameSystemDistance` (7 sp, styledef.cpp:139).
@@ -1299,6 +1312,14 @@ fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32,
 pub(crate) fn text_em(spec: &PageSpec, font_size: f64) -> i32 {
     let em = ((font_size * 25.4 / 72.0) / spec.spatium_mm * SP as f64) as i32;
     (em as f64 * spec.user_text_scale.max(0.1)) as i32
+}
+
+/// Lyric font em: the Verovio MEI override when present, else the MuseScore
+/// style converted from points. // Port of `Doc::GetDrawingLyricFont`
+/// (`doc.cpp:1952-1955`), which takes the same em for every staff size.
+pub fn lyric_em(spec: &PageSpec) -> i32 {
+    spec.lyric_em_override
+        .unwrap_or_else(|| text_em(spec, spec.lyric_font_size))
 }
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
@@ -2343,7 +2364,7 @@ pub fn build_page_with_skylines(
     let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; on_page];
     place_credits(&mut out, credits, spec, page);
     let (staff_y, _) = crate::staffs::system_geometry(staffs, spec);
-    let lyrics_em = text_em(spec, spec.lyric_font_size);
+    let lyrics_em = lyric_em(spec);
     for (system_index, system) in systems
         .iter()
         .filter(|system| system.page == page)

@@ -29,7 +29,7 @@
 //! | `pageWidth`, `pageHeight` (units at 100 %) | `page_width_px`, `page_height_px` (display px) |
 //! | `scale` (percent, default 40) | `scale = verovio_scale / 40` (1.0 at 40 %) |
 //! | `adjustPageHeight` | `adjust_page_height` |
-//! | `lyricSize` (MEI units, default 4.5) | `lyric_size` (same unit) |
+//! | `lyricSize` (MEI units, default 4.5) | `lyric_size_mei` (same unit, via `from_verovio`) |
 //! | `condense: "auto"`, `condenseFirstPage: false` | `hide_empty_staves` (first system kept) |
 //! | `systemMaxPerPage: 0` (unlimited) / `1` | `max_systems_per_page` / `one_system_per_page` |
 //! | `breaks: "auto"` (the Verovio default) | `ignore_encoded_breaks` |
@@ -47,6 +47,12 @@ use alloc::vec::Vec;
 
 /// Verovio's default `lyricSize` in MEI units; our 10 pt style is 1.0.
 pub const VEROVIO_LYRIC_SIZE: f64 = 4.5;
+/// Verovio's `unit` option: one MEI unit is half a staff space
+/// (`options.cpp`, `m_unit.SetInfo("Unit", "The MEI unit (1⁄2 of the distance
+/// between the staff lines)")`; `doc.cpp`:
+/// `m_drawingLyricFontSize = m_options->m_unit.GetValue() * m_options->m_lyricSize.GetValue()`).
+/// The lyric font em is therefore `lyricSize / 2` staff spaces.
+pub const VEROVIO_UNITS_PER_STAFF_SPACE: f64 = 2.0;
 /// Verovio's default zoom. `scale = verovio_scale / 40` keeps our default at 1.0.
 pub const VEROVIO_DEFAULT_SCALE_PERCENT: u32 = 40;
 /// Pixels per staff space at `scale = 1.0` on the reference short side
@@ -57,6 +63,15 @@ pub const REFERENCE_STAFF_PX: i32 = 14;
 /// Measured on Verovio 4.5.1: an A4 viewBox of 30 000 units in a 1 200 px
 /// page has staff lines 180 units apart.
 pub const VEROVIO_STAFF_PX_AT_100: f64 = 18.0;
+
+/// Lyric font em in fixed staff spaces (1/1024) for a Verovio MEI size.
+///
+/// `doc.cpp:2213` sets the lyric point size to `unit * lyricSize`, where one
+/// `unit` is half a staff space (`options.cpp`, option `unit`). The em is
+/// therefore `lyricSize / 2` staff spaces at any staff size, zoom or spatium.
+pub fn lyric_em_mei(lyric_size: f64) -> i32 {
+    ((lyric_size / VEROVIO_UNITS_PER_STAFF_SPACE) * crate::style::SP as f64).round() as i32
+}
 
 /// Interpretation of `page_width_px`/`page_height_px`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,9 +110,15 @@ pub struct EngraveOptions {
     /// Put one system on each page (Verovio's horizontal scroll mode,
     /// `systemMaxPerPage: 1`).
     pub one_system_per_page: bool,
-    /// Lyric size in Verovio MEI units (default 4.5). The lyric point size is
+    /// Lyric size in Verovio MEI units (legacy scoretk-name path). Without
+    /// `lyric_size_mei` it scales the MuseScore 10 pt style as
     /// `10 pt * lyric_size / 4.5`.
     pub lyric_size: f64,
+    /// Verovio `lyricSize` given explicitly (through `from_verovio`). Its MEI
+    /// unit is half a staff space, so the lyric em is `lyric_size_mei / 2`
+    /// staff spaces — independent of the score's spatium and screen pitch.
+    /// `None` keeps the MuseScore-faithful default style.
+    pub lyric_size_mei: Option<f64>,
     /// Multiplier of every text style (credits, lyrics, measure numbers,
     /// instrument names), applied on top of `PageSpec::text_scale` for frame
     /// credits. 1.0 keeps the print size; it never changes the staff size.
@@ -126,6 +147,7 @@ impl Default for EngraveOptions {
             adjust_page_height: false,
             one_system_per_page: false,
             lyric_size: VEROVIO_LYRIC_SIZE,
+            lyric_size_mei: None,
             text_scale: 1.0,
             hide_empty_staves: false,
             transpose_semitones: 0,
@@ -140,7 +162,10 @@ impl EngraveOptions {
     /// `page_width`/`page_height` are the Verovio page dimensions in 100 %
     /// units (i.e. `innerWidth * 100 / scale`); `scale_percent` is Verovio's
     /// zoom. The displayed pixels are recovered by multiplying back, and our
-    /// zoom is the ratio to the reference 40 %.
+    /// zoom is the ratio to the reference 40 %. `lyric_size` is carried in
+    /// MEI units (one unit = half a staff space, see
+    /// `VEROVIO_UNITS_PER_STAFF_SPACE`); the MuseScore default style is kept
+    /// only when this conversion is not used.
     #[allow(clippy::too_many_arguments)] // mirrors the Verovio option set
     pub fn from_verovio(
         page_width: u32,
@@ -169,6 +194,7 @@ impl EngraveOptions {
             adjust_page_height,
             one_system_per_page: systems_per_page == 1,
             lyric_size,
+            lyric_size_mei: Some(lyric_size),
             hide_empty_staves,
             transpose_semitones,
             ..Self::default()
@@ -198,6 +224,7 @@ mod tests {
         let options = EngraveOptions::default();
         assert_eq!(options.scale, 1.0);
         assert_eq!(options.lyric_size, VEROVIO_LYRIC_SIZE);
+        assert_eq!(options.lyric_size_mei, None);
         assert_eq!(options.text_scale, 1.0);
         assert!(options.page_width_px.is_none() && options.page_height_px.is_none());
         assert_eq!(options.page_units, PageUnits::Score);
@@ -222,8 +249,14 @@ mod tests {
         assert!(options.adjust_page_height && options.hide_empty_staves);
         assert!(options.one_system_per_page);
         assert_eq!(options.transpose_semitones, 2);
-        // Doubling the zoom halves the displayed page in 100 % units but
-        // doubles our pixels per staff space.
+        // cantus always passes its lyricSize: the MEI unit is half a staff
+        // space, not our default 10 pt style.
+        assert_eq!(options.lyric_size_mei, Some(4.5));
+        assert_eq!(lyric_em_mei(4.5), 2304); // 2.25 sp
+        assert_eq!(lyric_em_mei(2.0), 1024); // 1 sp
+        assert_eq!(lyric_em_mei(9.0), 4608); // 4.5 sp, linear
+                                             // Doubling the zoom halves the displayed page in 100 % units but
+                                             // doubles our pixels per staff space.
         let zoomed = EngraveOptions::from_verovio(1500, 1000, 80, 4.5, false, false, 0, 0);
         assert_eq!(zoomed.page_width_px, Some(1200));
         assert_eq!(zoomed.scale, 2.0);

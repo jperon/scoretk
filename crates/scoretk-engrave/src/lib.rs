@@ -509,6 +509,30 @@ mod tests {
     }
 
     #[test]
+    fn verovio_lyric_size_matches_half_a_staff_space_per_mei_unit() {
+        let score = one_staff_score();
+        let print = Engraver::from_score(&score).unwrap();
+        // cantus passes 4.5 (Verovio's default) explicitly: this must use the
+        // Verovio mapping, while an unchanged default stays MuseScore-faithful.
+        let options = EngraveOptions::from_verovio(3000, 2000, 40, 4.5, false, false, 0, 0);
+        let verovio = Engraver::from_score_with_options(&score, &options).unwrap();
+        assert_eq!(verovio.spec().lyric_em_override, Some(2304));
+        assert_eq!(crate::layout::lyric_em(verovio.spec()), 2304);
+        let print_em = crate::layout::lyric_em(print.spec());
+        assert_ne!(print_em, 2304, "the MuseScore 10 pt default must not move");
+        assert_eq!(print.spec().lyric_font_size, 10.0);
+        // One MEI unit = half a staff space; doubling lyricSize doubles the em.
+        let bigger = EngraveOptions::from_verovio(3000, 2000, 40, 9.0, false, false, 0, 0);
+        let bigger = Engraver::from_score_with_options(&score, &bigger).unwrap();
+        assert_eq!(crate::layout::lyric_em(bigger.spec()), 2 * 2304);
+        assert_eq!(bigger.staffs()[0].mag, print.staffs()[0].mag);
+        // A VEROVIO_STAFF_PX_AT_100 page keeps the ratio at any zoom.
+        let zoomed = EngraveOptions::from_verovio(1500, 1000, 80, 4.5, false, false, 0, 0);
+        let zoomed = Engraver::from_score_with_options(&score, &zoomed).unwrap();
+        assert_eq!(crate::layout::lyric_em(zoomed.spec()), 2304);
+    }
+
+    #[test]
     fn adjust_page_height_shrinks_the_viewbox_to_the_content() {
         let score = one_staff_score();
         let print = Engraver::from_score(&score).unwrap();

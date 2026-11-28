@@ -1320,7 +1320,7 @@ impl TextMetrics {
     /// measures each point in many more staff spaces than the print page.
     pub fn from_page(spec: &PageSpec) -> Self {
         Self {
-            lyric_em: crate::layout::text_em(spec, spec.lyric_font_size),
+            lyric_em: crate::layout::lyric_em(spec),
             harmony_em: crate::layout::text_em(spec, 12.0),
             tempo_em: crate::layout::text_em(spec, 12.0),
         }
