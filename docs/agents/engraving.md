@@ -2380,7 +2380,8 @@ a long-lived library handle.
 crates/scoretk-engrave-serve/
   src/main.rs      stdin/stdout loop; stdout is a BufWriter, flushed per reply
   src/server.rs    line protocol, catch_unwind, one-line error formatting
-  src/document.rs  Engraver + one reusable 600x800 grey buffer; page rendering
+  src/document.rs  Engraver + one reusable grey buffer (screen height, grown
+                   per page when the content is taller); page rendering
   src/reader.rs    the CLI's format detection and LilyPond include resolver
   examples/heap_cycle.rs  dhat measurement (feature `memory-report`)
   tests/serve.rs   dialog tests driving the real binary
@@ -2413,11 +2414,20 @@ output, if any, goes to stderr.
 | `version` | `ok <version>` |
 | `set <key> <value>` | `ok`, or `err <message>`; applies to the next `open` calls |
 | `open <width> <height> <path>` | `ok <page_count>` or `err <message>` |
-| `page <n>` | `ok <bytes>` then exactly `<bytes> = width × height` raw grey bytes (0 black, 255 white, row by row, no stride), or `err <message>` |
+| `page <n>` | `ok <bytes> <height>` then exactly `<bytes> = width × height` raw grey bytes (0 black, 255 white, row by row, no stride), or `err <message>` |
 | `close` | `ok` (releases the document) |
 | `quit` | process exits 0, no reply |
 | EOF on stdin | process exits 0 |
 | unknown command | `err unknown command` |
+
+`page` renders the **whole** page, never a viewport: scoretk knows neither a
+view nor scrolling. `height` is the exact row count of this page's image and
+`bytes` is `width × height`. It is the screen height given to `open` when the
+page's content fits it; a page whose content is taller (a system that does not
+fit the screen is laid out whole on a page of its own, `breaking::repaginate`)
+grows to the bottom of the lowest drawn item plus the page's bottom margin,
+rounded up to the next pixel. Nothing is ever clipped at the screen height, and
+there is no offset or scroll parameter.
 
 `set` takes two settings, both multipliers defaulting to 1.0 and bounded to
 3.0 above (out-of-range, non-finite or unknown values are `err` and leave the
@@ -2513,6 +2523,47 @@ Measured after the fix, on the same file: 1 page at 0.7, 2 at 1.0, 6 at 1.5,
 8 at 2.0, every page filled (three systems per page at 1.5, two at 2.0) and
 systems justified to the right margin. `tests/serve.rs` pins the page-count
 bounds (0.7 ≤ 1.0, 1.5 ≤ 2 × 1.0, 2.0 ≤ 3 × 1.0) and rejects blank pages.
+
+### Full-height pages (2026-11-28)
+
+A page was always rasterised into the fixed `width × height` screen buffer, so
+anything below the screen height was silently cut. The engraver itself never
+clips: `breaking::repaginate` gives a system that does not fit the page a page
+of its own and keeps its full `height` (`a_system_taller_than_the_page_is_kept_whole_on_its_own_page`
+pins this). The server now reports the real page height instead of assuming
+the screen's.
+
+`Document::page` scans the display list, takes the bottom of the lowest drawn
+item (glyph and path boxes included, not only bars and stems) and converts it
+to pixels. `H = height` when that bottom is at most the screen height; the
+screen height already contains its bottom margin. Otherwise
+`H = ceil(bottom + margin_top)`, rounded up so the lowest row is inside the
+image. `H` is returned in the new `page` reply (`ok <bytes> <H>`); the buffer
+grows once to the tallest page seen and is reused, so memory still does not
+grow with the number of pages. No layout coordinate changes: a fitting page is
+byte-identical to the previous output.
+
+Measurements at 600 × 800 (`screen_staff_px` 14, margins 56 px):
+
+| File and page | Lowest dark row | `H` | Note |
+| --- | ---: | ---: | --- |
+| `v3/voices.mscx` page 0 (3 staves, the corpus maximum) | 760 px | 800 | fits: the 3-staff system is ~450 px |
+| `ode_to_joy.abc` pages 0–1 (1 staff, 4 systems) | 764 px | **800** | fits; the screen height already holds the margin |
+| `v3/layout_elements.mscx` page 1 (2 staves, 2 systems, lyrics) | 811 px | **868** | content taller than the screen |
+| `v3/voices.mscx` page 0 at `set scale 2.0` | 1 299 px | **1435** | 3-staff system taller than the screen |
+
+The corpus has at most three staves (`voices`, `barline01`), so at the screen's
+14 px per staff space no corpus system exceeds 800 px: the 1.0 page that does
+grow is `layout_elements` page 1, whose *content* (lyrics of the second system)
+passes the screen. `tests/serve.rs` covers all cases:
+`a_page_whose_content_fits_keeps_the_screen_height` checks `v3/voices.mscx`,
+`v3/layout_elements.mscx` page 0 and every page of `ode_to_joy.abc` at
+`H == 800`; `a_page_whose_content_is_taller_than_the_screen_grows` checks
+`layout_elements` page 1 (`H > 800`, ink below row 800);
+`a_system_taller_than_the_screen_is_delivered_whole` opens `v3/voices.mscx` at
+`set scale 2.0` (`H > 800`, ink below row 800, and the third staff's five lines
+at rows 1174–1288, so the system is whole and not clipped). `Peer::page`
+parses and checks the new reply in every dialog test.
 
 ## 32. Element identity and structured output (engid, 2026-11-27)
 
