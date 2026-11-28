@@ -82,17 +82,32 @@ impl Peer {
         line.trim_end_matches(['\n', '\r']).to_owned()
     }
 
-    fn page(&mut self, index: usize) -> Vec<u8> {
+    /// Sends `page index` and returns its bytes and pixel height.
+    ///
+    /// The reply is `ok <bytes> <height>`: `height` is at least the screen
+    /// height and grows to the page content, so the caller must not assume
+    /// `WIDTH * HEIGHT` bytes.
+    fn page(&mut self, index: usize) -> (Vec<u8>, usize) {
         self.send(&format!("page {index}"));
         let header = self.line();
-        assert_eq!(
-            header,
-            format!("ok {}", WIDTH * HEIGHT),
-            "unexpected {header:?}"
-        );
-        let mut bytes = vec![0u8; WIDTH * HEIGHT];
+        let mut fields = header.split(' ');
+        assert_eq!(fields.next(), Some("ok"), "unexpected {header:?}");
+        let count: usize = fields
+            .next()
+            .unwrap_or_else(|| panic!("missing byte count in {header:?}"))
+            .parse()
+            .unwrap();
+        let height: usize = fields
+            .next()
+            .unwrap_or_else(|| panic!("missing height in {header:?}"))
+            .parse()
+            .unwrap();
+        assert_eq!(fields.next(), None, "trailing field in {header:?}");
+        assert!(height >= HEIGHT, "page shorter than the screen: {header:?}");
+        assert_eq!(count, WIDTH * height, "inconsistent byte count: {header:?}");
+        let mut bytes = vec![0u8; count];
         self.stdout.read_exact(&mut bytes).unwrap();
-        bytes
+        (bytes, height)
     }
 
     fn finish(mut self) -> ExitStatus {
@@ -180,9 +195,10 @@ fn the_smallest_scales_open_and_render_without_panicking() {
     let pages: usize = answer[3..].parse().unwrap();
     assert!(pages >= 1, "scale 0.07 must still produce pages");
     for page in 0..pages {
+        let (bytes, height) = peer.page(page);
         assert_eq!(
-            peer.page(page).len(),
-            WIDTH * HEIGHT,
+            bytes.len(),
+            WIDTH * height,
             "scale 0.07: page {page} of {pages} is incomplete"
         );
     }
@@ -197,7 +213,8 @@ fn the_smallest_scales_open_and_render_without_panicking() {
     peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
     let answer = peer.line();
     assert!(answer.starts_with("ok "), "text 0.1: {answer}");
-    assert_eq!(peer.page(0).len(), WIDTH * HEIGHT);
+    let (bytes, height) = peer.page(0);
+    assert_eq!(bytes.len(), WIDTH * height);
 
     peer.send("quit");
     assert!(peer.finish().success());
@@ -211,7 +228,8 @@ fn a_larger_staff_scale_fits_fewer_systems_per_page() {
 
     peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
     let plain: usize = peer.line()[3..].parse().unwrap();
-    let plain_pitch = staff_pitch(&staff_line_rows(&peer.page(0)));
+    let (plain_page, _) = peer.page(0);
+    let plain_pitch = staff_pitch(&staff_line_rows(&plain_page));
     peer.send("close");
     assert_eq!(peer.line(), "ok");
 
@@ -219,7 +237,8 @@ fn a_larger_staff_scale_fits_fewer_systems_per_page() {
     assert_eq!(peer.line(), "ok");
     peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
     let zoomed: usize = peer.line()[3..].parse().unwrap();
-    let zoomed_pitch = staff_pitch(&staff_line_rows(&peer.page(0)));
+    let (zoomed_page, _) = peer.page(0);
+    let zoomed_pitch = staff_pitch(&staff_line_rows(&zoomed_page));
 
     assert!(
         plain > 0 && zoomed > plain,
@@ -247,7 +266,7 @@ fn pages_at(peer: &mut Peer, path: &str, scale: &str) -> usize {
     assert!(answer.starts_with("ok "), "scale {scale}: {answer}");
     let pages: usize = answer[3..].parse().unwrap();
     for page in 0..pages {
-        let bytes = peer.page(page);
+        let (bytes, _) = peer.page(page);
         assert!(
             bytes.iter().any(|value| *value < 128),
             "scale {scale}: page {page} of {pages} is blank"
@@ -299,7 +318,7 @@ fn the_text_scale_does_not_change_the_pixels_per_staff_space() {
 
     peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
     assert!(peer.line().starts_with("ok "));
-    let plain_bytes = peer.page(0);
+    let (plain_bytes, _) = peer.page(0);
     let plain = staff_pitch(&staff_line_rows(&plain_bytes));
     assert!(plain > 1, "no staff line found");
 
@@ -309,7 +328,7 @@ fn the_text_scale_does_not_change_the_pixels_per_staff_space() {
     assert_eq!(peer.line(), "ok");
     peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
     assert!(peer.line().starts_with("ok "));
-    let scaled_bytes = peer.page(0);
+    let (scaled_bytes, _) = peer.page(0);
     let scaled = staff_pitch(&staff_line_rows(&scaled_bytes));
     assert_eq!(
         scaled, plain,
@@ -328,19 +347,19 @@ fn page_zero_has_staff_lines_stems_and_margins() {
     peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
     let answer = peer.line();
     assert!(answer.starts_with("ok "), "{answer}");
-    let bytes = peer.page(0);
+    let (bytes, height) = peer.page(0);
 
     // The screen geometry leaves room for tall clefs instead of clipping
     // the first system or letting it touch the left edge.
     for x in 0..WIDTH {
         assert_eq!(bytes[x], 255, "ink on the first row at x={x}");
         assert_eq!(
-            bytes[(HEIGHT - 1) * WIDTH + x],
+            bytes[(height - 1) * WIDTH + x],
             255,
             "ink on the last row at x={x}"
         );
     }
-    for y in 0..HEIGHT {
+    for y in 0..height {
         assert_eq!(bytes[y * WIDTH], 255, "ink on the first column at y={y}");
         assert_eq!(
             bytes[y * WIDTH + WIDTH - 1],
@@ -366,7 +385,7 @@ fn page_zero_has_staff_lines_stems_and_margins() {
     // Stems and bar lines are vertical strokes through the staff, distinct
     // from the five thin staff lines themselves.
     let stem_columns = (0..WIDTH)
-        .filter(|x| (0..HEIGHT).filter(|y| bytes[y * WIDTH + x] < 128).count() >= 16)
+        .filter(|x| (0..height).filter(|y| bytes[y * WIDTH + x] < 128).count() >= 16)
         .count();
     assert!(
         stem_columns >= 10,
@@ -384,15 +403,15 @@ fn moonlight_page_zero_has_a_title_frame_and_no_clipped_credits() {
     peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
     let answer = peer.line();
     assert!(answer.starts_with("ok "), "{answer}");
-    let bytes = peer.page(0);
+    let (bytes, height) = peer.page(0);
 
     // A scaled-down title fits inside the screen: no ink on the outermost
     // rows or columns, even though the 3.x VBox holds long credit texts.
     for x in 0..WIDTH {
         assert_eq!(bytes[x], 255, "ink on the first row at x={x}");
-        assert_eq!(bytes[(HEIGHT - 1) * WIDTH + x], 255, "ink on the last row");
+        assert_eq!(bytes[(height - 1) * WIDTH + x], 255, "ink on the last row");
     }
-    for y in 0..HEIGHT {
+    for y in 0..height {
         assert_eq!(bytes[y * WIDTH], 255, "ink on the first column at y={y}");
         assert_eq!(bytes[y * WIDTH + WIDTH - 1], 255, "ink on the last column");
     }
@@ -439,8 +458,8 @@ fn opens_every_corpus_format_and_renders_page_zero() {
         let pages: usize = answer[3..].parse().unwrap();
         assert!(pages > 0, "{file}: no page");
 
-        let bytes = peer.page(0);
-        assert_eq!(bytes.len(), WIDTH * HEIGHT);
+        let (bytes, height) = peer.page(0);
+        assert_eq!(bytes.len(), WIDTH * height);
         assert!(
             bytes.iter().any(|value| *value < 128),
             "{file}: no dark pixel"
@@ -507,4 +526,137 @@ fn paths_with_spaces_are_accepted() {
     peer.send("quit");
     assert!(peer.finish().success());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Dark pixels in the rows the old fixed-height buffer used to cut, if any.
+fn ink_below_the_screen(bytes: &[u8], height: usize) -> usize {
+    if height <= HEIGHT {
+        return 0;
+    }
+    bytes[HEIGHT * WIDTH..height * WIDTH]
+        .iter()
+        .filter(|value| **value < 128)
+        .count()
+}
+
+#[test]
+fn a_page_whose_content_is_taller_than_the_screen_grows() {
+    // `layout_elements` page 1 holds two systems of two staves and their
+    // lyrics; the lyrics of the last system reach below the 800-row screen.
+    let file = corpus("v3/layout_elements.mscx");
+    let path = file.to_str().unwrap();
+    let mut peer = Peer::start();
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    assert!(answer[3..].parse::<usize>().unwrap() > 1);
+
+    let (bytes, height) = peer.page(1);
+    assert!(
+        height > HEIGHT,
+        "page 1 content reaches past the screen, got {height}"
+    );
+    assert_eq!(bytes.len(), WIDTH * height);
+    assert!(
+        ink_below_the_screen(&bytes, height) > 0,
+        "the content below row {HEIGHT} was cut from the image"
+    );
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn a_system_taller_than_the_screen_is_delivered_whole() {
+    // The corpus has at most three staves (`voices`, `barline01`). At the
+    // 600 × 800 screen's 14 px per staff space a three-staff system is about
+    // 450 px tall, so it fits the page: the zoom is what makes the system
+    // taller than the screen, which is the case this protocol must serve.
+    // A 2.0 zoom gives a system of ~900 px inside a 800 px screen.
+    let file = corpus("v3/voices.mscx");
+    let path = file.to_str().unwrap();
+    let mut peer = Peer::start();
+
+    peer.send("set scale 2.0");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let (bytes, height) = peer.page(0);
+    assert!(
+        height > HEIGHT,
+        "a system taller than the screen must grow the page image ({height} <= {HEIGHT})"
+    );
+    assert_eq!(bytes.len(), WIDTH * height);
+    // The part below the screen carries notation instead of being cut off.
+    assert!(
+        ink_below_the_screen(&bytes, height) > 0,
+        "nothing is drawn below row {HEIGHT} of a {height}-row page"
+    );
+    // All three staves of the system are present and complete: five staff
+    // lines each, including the ones below the old 800-row cut.
+    let staff_rows: Vec<usize> = bytes
+        .as_chunks::<WIDTH>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| longest_dark_run(row.as_slice()) >= WIDTH / 4)
+        .map(|(row, _)| row)
+        .collect();
+    assert!(
+        staff_rows.len() >= 15,
+        "expected 3 staves x 5 staff lines, found {} rows: {staff_rows:?}",
+        staff_rows.len()
+    );
+    assert!(
+        staff_rows.last().copied().unwrap_or(0) > HEIGHT,
+        "the last staff line must be below the old cut: {staff_rows:?}"
+    );
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn a_page_whose_content_fits_keeps_the_screen_height() {
+    // The corpus has no page whose content reaches past the screen at 1.0, so
+    // both cases must stay exactly the screen height: the bottom margin is
+    // not added again on top of a page that already fits.
+    let mut peer = Peer::start();
+    for file in ["v3/voices.mscx", "v3/layout_elements.mscx"] {
+        let file = corpus(file);
+        peer.send(&format!("open {WIDTH} {HEIGHT} {}", file.to_str().unwrap()));
+        let answer = peer.line();
+        assert!(answer.starts_with("ok "), "{answer}");
+        let (bytes, height) = peer.page(0);
+        assert_eq!(height, HEIGHT, "{}: page 0 grew", file.display());
+        assert_eq!(bytes.len(), WIDTH * HEIGHT);
+    }
+
+    // `ode_to_joy.abc`, 16 measures on one staff: every system of both pages
+    // fits the 600 × 800 screen.
+    let path = "/home/jacques/programmes/liseuse/koreader/custom_plugins/score.koplugin/samples/ode_to_joy.abc";
+    if !std::path::Path::new(path).exists() {
+        eprintln!("skipping {path}: not available on this machine");
+        peer.send("quit");
+        assert!(peer.finish().success());
+        return;
+    }
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let pages: usize = answer[3..].parse().unwrap();
+    assert!(pages >= 1);
+    for page in 0..pages {
+        let (bytes, height) = peer.page(page);
+        assert_eq!(height, HEIGHT, "page {page} of {pages} grew to {height}");
+        assert_eq!(bytes.len(), WIDTH * HEIGHT);
+        assert!(
+            bytes.iter().any(|value| *value < 128),
+            "page {page} of {pages} is blank"
+        );
+    }
+
+    peer.send("quit");
+    assert!(peer.finish().success());
 }

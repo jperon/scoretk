@@ -17,7 +17,7 @@
 
 //! One engraved score, its screen geometry and a reusable 8-bit grey buffer.
 
-use scoretk_engrave::{screen_staff_px_at, Engraver, PageSpec};
+use scoretk_engrave::{screen_staff_px_at, Engraver, PageSpec, SP};
 use scoretk_render_raster::display::draw_display_list;
 use scoretk_render_raster::{Gray8, Point};
 
@@ -30,11 +30,23 @@ use crate::reader;
 /// inside that function before the handle is returned.
 pub struct Document {
     engraver: Engraver,
-    /// Allocated once per document, reused by every page render.
+    /// Allocated once per document and grown to the tallest page rendered so
+    /// far; reused by every page render.
     buffer: Vec<u8>,
     width: usize,
+    /// Screen height: the minimum height of every page image.
     height: usize,
     staff_px: i32,
+    /// Bottom margin (1/1024 staff space), symmetric with the top margin of
+    /// the page geometry.
+    bottom_margin: i32,
+}
+
+/// Pixel length of a layout distance (1/1024 staff space), rounded up so the
+/// lowest drawn row stays inside the buffer.
+fn length_px(fixed: i32, staff_px: i32) -> usize {
+    let value = i64::from(fixed.max(0)) * i64::from(staff_px);
+    ((value + i64::from(SP) - 1) / i64::from(SP)) as usize
 }
 
 impl Document {
@@ -73,12 +85,14 @@ impl Document {
                 .map_err(|error| format!("cannot engrave {path}: {error}"))?;
             (engraver, staff_px)
         };
+        let bottom_margin = engraver.spec().margin_top;
         Ok(Self {
             engraver,
             buffer: vec![255; bytes],
             width: width as usize,
             height: height as usize,
             staff_px,
+            bottom_margin,
         })
     }
 
@@ -90,11 +104,20 @@ impl Document {
         (self.width, self.height)
     }
 
-    /// Draws a 0-based page into the reusable buffer and returns its bytes.
+    /// Draws a 0-based page into the reusable buffer and returns its bytes and
+    /// pixel height.
+    ///
+    /// The image is `width × height`. When the page's content fits the screen
+    /// (its lowest drawn item is at most `height` pixels down), the image is
+    /// exactly the screen: its bottom margin is already inside that height.
+    /// When the content does not fit, the engraver has laid a system taller
+    /// than the screen out whole on a page of its own, and the image grows to
+    /// the bottom of the content plus the page's bottom margin, rounded up to
+    /// the next pixel, so nothing below the screen is clipped.
     ///
     /// The display list is local to this call: no page is cached between
     /// renders, so memory does not grow with the number of pages.
-    pub fn page(&mut self, page: usize) -> Result<&[u8], String> {
+    pub fn page(&mut self, page: usize) -> Result<(&[u8], usize), String> {
         if page >= self.page_count() {
             return Err(format!(
                 "page {page} out of range (document has {} pages)",
@@ -102,14 +125,33 @@ impl Document {
             ));
         }
         let list = self.engraver.page(page);
+        let content_bottom = list
+            .items
+            .iter()
+            .filter_map(|item| item.bbox(&list))
+            .map(|(_, _, _, bottom)| bottom)
+            .max()
+            .unwrap_or(0);
+        let content = length_px(content_bottom, self.staff_px);
+        let height = if content > self.height {
+            length_px(content_bottom + self.bottom_margin, self.staff_px)
+        } else {
+            self.height
+        };
+        let Some(bytes) = self.width.checked_mul(height) else {
+            return Err("page size overflow".to_owned());
+        };
+        if self.buffer.len() < bytes {
+            self.buffer.resize(bytes, 255);
+        }
         // The protocol has no padding, so the row pitch is exactly `width`.
         let Some(mut gray) =
-            Gray8::new_with_stride(&mut self.buffer, self.width, self.height, self.width)
+            Gray8::new_with_stride(&mut self.buffer, self.width, height, self.width)
         else {
             return Err("invalid page buffer".to_owned());
         };
         draw_display_list(&list, &mut gray, Point::new(0, 0), self.staff_px);
-        Ok(&self.buffer)
+        Ok((&self.buffer[..bytes], height))
     }
 }
 

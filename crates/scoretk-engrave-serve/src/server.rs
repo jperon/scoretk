@@ -19,8 +19,14 @@
 //!
 //! Commands: `version`, `set <key> <value>`, `open <width> <height> <path>`,
 //! `page <n>`, `close`, `quit`. Replies are `ok …` or `err <one-line
-//! message>`; a `page` reply is followed by exactly `width × height` raw grey
-//! bytes. Every reply is flushed. Nothing is written to stdout except replies.
+//! message>`; a `page` reply is `ok <bytes> <height>` followed by exactly
+//! `<bytes> = width × height` raw grey bytes. `height` is the screen height
+//! given to `open`, unless the page's content is taller: it is then the
+//! bottom of the lowest drawn item plus the bottom margin, in pixels. A
+//! system taller than the screen is thus delivered whole instead of being
+//! clipped. The engraver knows neither a viewport nor scrolling: it always
+//! renders the whole page. Every reply is flushed. Nothing is written to
+//! stdout except replies.
 //!
 //! `set` changes the next `open` calls, never the document already open:
 //! `set scale <f>` is the staff-size multiplier (notes), `set text <f>` the
@@ -183,9 +189,9 @@ impl<W: Write> Server<W> {
         // buffer can be borrowed straight into the caller's writer: no copy
         // of 480 KB is made per page.
         let outcome = catch_unwind(AssertUnwindSafe(|| match document.page(index) {
-            Ok(bytes) => {
+            Ok((bytes, height)) => {
                 let count = bytes.len();
-                Self::write_page(out, count, bytes)
+                Self::write_page(out, count, height, bytes)
             }
             Err(message) => Self::reply(out, &format!("err {}", one_line(&message))),
         }));
@@ -200,8 +206,8 @@ impl<W: Write> Server<W> {
         out.flush()
     }
 
-    fn write_page(out: &mut W, count: usize, bytes: &[u8]) -> io::Result<()> {
-        writeln!(out, "ok {count}")?;
+    fn write_page(out: &mut W, count: usize, height: usize, bytes: &[u8]) -> io::Result<()> {
+        writeln!(out, "ok {count} {height}")?;
         out.write_all(bytes)?;
         out.flush()
     }

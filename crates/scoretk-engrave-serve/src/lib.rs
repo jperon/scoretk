@@ -26,6 +26,8 @@
 //! A document owns only an `Engraver` plus one reusable page buffer: source
 //! bytes and the pivot `Score` are dropped as soon as the engraver is built,
 //! and a page's display list is built and dropped inside each `page` call.
+//! The page buffer is white-filled for the screen height `open` was given and
+//! grows when a page's content is taller than that screen.
 //!
 //! The protocol also has `set scale <f>` and `set text <f>` (default 1.0,
 //! bounded above to 3.0) to size notes and text of the next documents;
