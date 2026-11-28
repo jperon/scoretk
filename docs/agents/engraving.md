@@ -3154,6 +3154,37 @@ nix develop -c cargo test -j 2 -p scoretk-engrave
 nix develop -c cargo test -j 2 -p scoretk --test credits_layout --features engrave
 ```
 
+### 38.4 Minimum clearance between credits on one line (2026-11-28)
+
+Section 38.2 accepted two bottom-aligned credits as soon as their ink boxes
+were disjoint, so a composer whose last glyph ended exactly where the
+lyricist's first glyph began still shared the line: disjoint is not the same
+as legible. `layout_credits` now requires one em of horizontal clearance
+(the larger of the two credit font sizes) and stacks the pair like an
+overlap when it is not available. The reserved frame height follows from the
+same layout, so nothing else changes.
+
+The reduced fixture crosses that boundary at scale 1 / text 0.69: the
+composer ink box ends at `x = 31087` and the lyricist box starts at
+`x = 31063`, 24 units apart against an em of 529. The parent commit keeps
+both runs on the bottom line; the fix stacks them. `credits_layout` now
+asserts the em clearance for every pair of runs sharing a page row and adds
+that near-fit setting, so it fails on the parent commit (24 < 529) and
+passes after. The `H` values at (0.35, 0.7), (1, 1) and (1, 2) are unchanged.
+
+The private header's remaining concatenation is a different defect and is
+**not** caused by the layout: `Minuit.xml` holds
+`Adolphe AdamArrangement : John Rutter` as a single `<credit-words>`. The
+`.mscz` source has `Adolphe Adam<br/>Arrangement : John Rutter<br/>` and
+`Strophe 1 : …<br/>Strophes 2 et 3 : …`; MuseScore 4.7.4's MusicXML export
+writes the blocks of one `Text` as one fragment with no separator, so the
+break is gone before the engraver runs. `scoretk`'s own writer emits one
+`<credit-words>` per line and its reader keeps the `\n`: converting the same
+`.mscz` through `scoretk` yields the four expected credit lines. The
+clearance rule protects genuinely distinct credits (the composer and
+lyricist of `layout_elements.ref.musicxml` share a line with a wide gap); it
+cannot recreate a break absent from the input.
+
 ## 39. Review of the private score: one instrument-name line per voice (2026-11-28)
 
 The choir staves showed "S   A" and "T   B" as single lines in front of the

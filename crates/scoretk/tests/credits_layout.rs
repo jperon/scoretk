@@ -28,6 +28,9 @@
 //! A text run is one line of one credit: the display list emits its glyphs
 //! consecutively, so a new run starts when the baseline changes or the pen
 //! moves back to the left (next line, or next credit's left-aligned run).
+//! Two runs on the same line must keep one em of horizontal clearance: merely
+//! disjoint ink boxes let "Adolphe Adam" and "Arrangement : John Rutter" read
+//! as a single word.
 
 #![cfg(feature = "engrave")]
 
@@ -39,6 +42,9 @@ use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
 /// Ink box of one drawn credit line `(left, top, right, bottom)`.
 type Bbox = (i32, i32, i32, i32);
 
+/// Ink box and font em of one drawn credit line.
+type Run = (Bbox, i32);
+
 fn fixture_score() -> scoretk_core::model::Score {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/credits_minuit.xml");
     let bytes = std::fs::read(&path).expect("fixture lisible");
@@ -46,14 +52,14 @@ fn fixture_score() -> scoretk_core::model::Score {
 }
 
 /// Splits the text drawn inside the title frame into one box per line.
-fn credit_runs(list: &DisplayList, frame_bottom: i32) -> Vec<Bbox> {
+fn credit_runs(list: &DisplayList, frame_bottom: i32) -> Vec<Run> {
     let mut runs = Vec::new();
-    let mut current: Option<(i32, i32, Bbox)> = None;
+    let mut current: Option<(i32, i32, Bbox, i32)> = None;
     for item in &list.items {
         if item.kind != ItemKind::Text {
             continue;
         }
-        let Geometry::Text { x, y, .. } = item.geometry else {
+        let Geometry::Text { x, y, size, .. } = item.geometry else {
             continue;
         };
         let Some((left, top, right, bottom)) = item.bbox(list) else {
@@ -65,35 +71,44 @@ fn credit_runs(list: &DisplayList, frame_bottom: i32) -> Vec<Bbox> {
             continue;
         }
         match current {
-            Some((baseline, last_x, (l, t, r, b))) if y == baseline && x >= last_x => {
+            Some((baseline, last_x, (l, t, r, b), em)) if y == baseline && x >= last_x => {
                 current = Some((
                     baseline,
                     x,
                     (l.min(left), t.min(top), r.max(right), b.max(bottom)),
+                    em.max(size),
                 ));
             }
             _ => {
-                if let Some((_, _, bbox)) = current.take() {
-                    runs.push(bbox);
+                if let Some((_, _, bbox, em)) = current.take() {
+                    runs.push((bbox, em));
                 }
-                current = Some((y, x, (left, top, right, bottom)));
+                current = Some((y, x, (left, top, right, bottom), size));
             }
         }
     }
-    if let Some((_, _, bbox)) = current {
-        runs.push(bbox);
+    if let Some((_, _, bbox, em)) = current {
+        runs.push((bbox, em));
     }
     runs
 }
 
-fn disjoint(a: Bbox, b: Bbox) -> bool {
-    a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1
+/// True when the two boxes share at least one page row.
+fn same_line(a: Bbox, b: Bbox) -> bool {
+    a.1 < b.3 && b.1 < a.3
+}
+
+/// Horizontal clearance between two boxes; negative when they overlap.
+fn clearance(a: Bbox, b: Bbox) -> i32 {
+    (b.0 - a.2).max(a.0 - b.2)
 }
 
 #[test]
 fn credit_text_boxes_stay_disjoint_at_every_text_scale() {
     let score = fixture_score();
-    for (scale, text) in [(0.35, 0.7), (1.0, 1.0), (1.0, 2.0)] {
+    // The last setting is the near fit where the composer and the lyricist
+    // still fit on one line, but with less than one em between them.
+    for (scale, text) in [(0.35, 0.7), (1.0, 1.0), (1.0, 2.0), (1.0, 0.69)] {
         let spec = PageSpec::for_screen_with_score_at(600, 800, &score, scale, text);
         let engraver = Engraver::new(&score, spec).expect("gravure");
         let spec = engraver.spec();
@@ -104,7 +119,7 @@ fn credit_text_boxes_stay_disjoint_at_every_text_scale() {
             "scale {scale}, text {text}: expected title plus wrapped credits, got {} runs",
             runs.len()
         );
-        for (index, a) in runs.iter().enumerate() {
+        for (index, (a, a_em)) in runs.iter().enumerate() {
             // Wrapping keeps every line inside the printable width; the
             // tolerance absorbs glyph side bearings.
             assert!(
@@ -112,11 +127,16 @@ fn credit_text_boxes_stay_disjoint_at_every_text_scale() {
                     && a.2 <= spec.margin_left + spec.printable_width + 2 * SP,
                 "scale {scale}, text {text}: run {index} {a:?} leaves the printable width"
             );
-            for (other_index, b) in runs.iter().enumerate().skip(index + 1) {
-                assert!(
-                    disjoint(*a, *b),
-                    "scale {scale}, text {text}: credit runs {index} {a:?} and {other_index} {b:?} overlap"
-                );
+            for (other_index, (b, b_em)) in runs.iter().enumerate().skip(index + 1) {
+                if same_line(*a, *b) {
+                    let gap = clearance(*a, *b);
+                    let needed = (*a_em).max(*b_em);
+                    assert!(
+                        gap >= needed,
+                        "scale {scale}, text {text}: credit runs {index} {a:?} and \
+                         {other_index} {b:?} are {gap} apart, less than one em ({needed})"
+                    );
+                }
             }
         }
     }

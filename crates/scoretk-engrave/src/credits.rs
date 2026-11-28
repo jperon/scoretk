@@ -30,8 +30,9 @@
 //! [`layout_credits`] wraps every text at the printable width, keeps the
 //! preferred anchors when they are compatible, and otherwise stacks the
 //! bottom-aligned credits upward (or the top-aligned ones downward) so that
-//! every pair of text boxes is disjoint. The returned boxes drive both the
-//! drawing pass and the height reserved for the frame.
+//! every pair of text boxes is disjoint and horizontally separated by at
+//! least one em. The returned boxes drive both the drawing pass and the
+//! height reserved for the frame.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -238,8 +239,9 @@ fn is_top_aligned(block: &Block) -> bool {
 /// Lays out the visible credits and returns their disjoint text lines.
 ///
 /// The preferred top/bottom anchors of the styles are honoured whenever the
-/// boxes do not collide; otherwise the credits sharing an anchor are stacked
-/// on successive lines and the frame grows by the same amount.
+/// boxes keep a full em of horizontal clearance; otherwise the credits
+/// sharing an anchor are stacked on successive lines and the frame grows by
+/// the same amount.
 pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -> CreditLayout {
     let mut blocks = build_blocks(credits, spec, page);
     if blocks.is_empty() {
@@ -276,21 +278,27 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             .unwrap_or(0);
         // A bottom-aligned block may not reach into the top group.
         let mut bottom = frame_bottom.max(top_bottom + gap + tallest);
-        let overlap = {
-            let ranges: Vec<(i32, i32)> = blocks
-                .iter()
-                .filter(|block| !is_top_aligned(block))
-                .map(|block| block.x_range(spec))
-                .collect();
-            ranges.iter().enumerate().any(|(index, left)| {
-                ranges[index + 1..]
-                    .iter()
-                    .any(|right| left.0 < right.1 && right.0 < left.1)
+        // Two credits may share the bottom edge only if their ink boxes keep
+        // one em of horizontal clearance. A mere non-intersection is not
+        // enough: "Adolphe Adam" followed by "Arrangement : John Rutter" would
+        // then read as a single word.
+        let ranges: Vec<(i32, i32, i32)> = blocks
+            .iter()
+            .filter(|block| !is_top_aligned(block))
+            .map(|block| {
+                let (left, right) = block.x_range(spec);
+                (left, right, block.em)
             })
-        };
-        if overlap {
+            .collect();
+        let conflict = ranges.iter().enumerate().any(|(index, left)| {
+            ranges[index + 1..].iter().any(|right| {
+                let gap = left.2.max(right.2);
+                left.0 < right.1 + gap && right.0 < left.1 + gap
+            })
+        });
+        if conflict {
             // Composer and lyricist share the bottom edge: stack them on
-            // successive lines instead of letting their runs cross.
+            // successive lines instead of letting their runs touch.
             let total: i32 = blocks
                 .iter()
                 .filter(|block| !is_top_aligned(block))
