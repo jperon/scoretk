@@ -76,7 +76,10 @@ impl StaffInfo {
             .map(|index| {
                 let staff = &score.staves[index];
                 let part = &score.parts[staff.part.index()];
-                let clean = |name: &str| name.replace("<br/>", " ");
+                // `RichText` line breaks: `.mscx` stores them as `<br/>`,
+                // MusicXML as a plain `\n` in the text. `TextBase::createBlocks`
+                // turns both into one text block per line.
+                let clean = |name: &str| name.replace("<br/>", "\n").replace("<br>", "\n");
                 let percent = options
                     .part_mag(staff.part.index())
                     .unwrap_or(staff.user_mag_percent);

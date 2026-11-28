@@ -90,3 +90,52 @@ fn layout_json_is_joignable_au_temps_et_a_la_page() {
         None
     );
 }
+
+/// Reduced from the private choral score: two voices share one staff and
+/// MuseScore's MusicXML writer names them on two lines of `<part-name>`
+/// (`<part-name>S \nA</part-name>`). The engraver must draw two lines, as
+/// MuseScore does, not one run "S   A".
+const SHARED_STAFF_MUSICXML: &str = "\
+<score-partwise version=\"4.0\">
+<part-list>
+<score-part id=\"P1\"><part-name>S \nA</part-name><part-abbreviation>S\nA</part-abbreviation></score-part>
+<score-part id=\"P2\"><part-name>Org</part-name></score-part>
+</part-list>
+<part id=\"P1\"><measure number=\"1\">
+<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+<note><rest measure=\"yes\"/><duration>4</duration><voice>1</voice></note>
+</measure></part>
+<part id=\"P2\"><measure number=\"1\">
+<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>F</sign><line>4</line></clef></attributes>
+<note><rest measure=\"yes\"/><duration>4</duration><voice>1</voice></note>
+</measure></part>
+</score-partwise>";
+
+#[cfg(feature = "musicxml-import")]
+#[test]
+fn a_part_name_with_a_newline_keeps_one_line_per_voice() {
+    use scoretk_engrave::{Geometry, ItemKind, SP};
+
+    let score = read(SHARED_STAFF_MUSICXML.as_bytes(), Format::MusicXml).expect("lecture MusicXML");
+    let engraver = scoretk::engrave(score, &scoretk::EngraveOptions::default()).expect("gravure");
+    let list = engraver.page(0);
+    let baseline = |wanted: u8| {
+        list.items
+            .iter()
+            .find_map(|item| match item.geometry {
+                Geometry::Text { codepoint, y, .. }
+                    if item.kind == ItemKind::InstrumentName && codepoint == u16::from(wanted) =>
+                {
+                    Some(y)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("glyphe {} absent du nom de portée", wanted as char))
+    };
+    let s = baseline(b'S');
+    let a = baseline(b'A');
+    assert!(
+        a - s >= 2 * SP,
+        "S and A must be two lines (MuseScore puts each voice of a shared staff on its own line), got baselines {s} and {a}"
+    );
+}

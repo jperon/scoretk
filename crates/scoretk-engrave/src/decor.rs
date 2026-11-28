@@ -28,7 +28,7 @@
 use alloc::vec::Vec;
 
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::layout::{place_text_kind, text_em, text_run_width};
+use crate::layout::{place_text_kind, text_cap_height, text_em, text_run_width};
 use crate::staffs::StaffInfo;
 use crate::style::{
     AKKOLADE_BAR_DISTANCE, AKKOLADE_WIDTH, BRACKET_DISTANCE, BRACKET_WIDTH, SP, STAFF_HEIGHT,
@@ -76,6 +76,18 @@ pub fn instrument_names_visible(staffs: &[StaffInfo]) -> bool {
             .get(index.wrapping_sub(1))
             .is_some_and(|previous| previous.part != staff.part)
     })
+}
+
+/// Lines of an instrument name. // Port of `TextBase::createBlocks`
+/// (`dom/textbase.cpp`): a `\n` (or a `<br/>` in the model, turned into `\n`
+/// by `StaffInfo::from_score_with_options`) ends a text block. MuseScore's
+/// MusicXML writer puts the name of each voice of a shared staff on its own
+/// line (`Minuit.xml`: `<part-name>S \nA</part-name>`), and the instrument
+/// name is then a multi-line `InstrumentName` centred on its staff.
+/// Trailing blanks are dropped: they are invisible and would shift a
+/// right-aligned line.
+fn name_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(str::trim_end)
 }
 
 /// Total width of the visible brackets/braces of a system, including the gap
@@ -132,7 +144,13 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
             } else {
                 &staff.short_name
             };
-            text_run_width(text, em, false)
+            // `SystemLayout::instrumentNamesWidth` reads the width of the
+            // text item (`systemlayout.cpp:2192-2210`); a multi-line name is
+            // as wide as its widest line, not as the sum of its lines.
+            name_lines(text)
+                .map(|line| text_run_width(line, em, false))
+                .max()
+                .unwrap_or(0)
         })
         .max()
         .unwrap_or(0);
@@ -215,6 +233,11 @@ pub fn place_brackets(out: &mut DisplayList, staffs: &[StaffInfo], system: &Syst
 /// Instrument names are drawn to the left of the first staff of each part;
 /// the first system shows the long name, later systems the short one
 /// (`systemlayout.cpp:2748-2805`, `setInstrumentNames` at `:2812-2865`).
+/// A name holding several lines is one text block: `longInstrumentAlign` is
+/// `Align(RIGHT, VCENTER)` (`styledef.cpp:1070`), so the block is centred on
+/// the part's staff range and every line is right-aligned at the same x.
+/// MuseScore's own MusicXML export uses one line per voice sharing a staff
+/// (`Minuit.xml`: `S \nA`), which is why such a part shows "S" above "A".
 pub fn place_instrument_names(
     out: &mut DisplayList,
     spec: &PageSpec,
@@ -261,8 +284,27 @@ pub fn place_instrument_names(
             }
         });
         let x = left - bracket - spec.instrument_name_offset;
-        let y = (top + bottom) / 2 - em * 2 / 5;
-        place_text_kind(out, ItemKind::InstrumentName, text, x, y, em, false, 2);
+        // `layoutInstrumentNames` (`systemlayout.cpp:2770-2793`) centres the
+        // text block on the staff range; the line step is one em: a 12 pt
+        // name in the 4.7.4 SVG of `Minuit.xml` has its two lines exactly
+        // 200 units apart for an em of 200 (spatium 1.75 mm). The existing
+        // single-line offset, validated against the same SVG, is kept and
+        // the extra lines are spread symmetrically around it.
+        let lines: Vec<&str> = name_lines(text).collect();
+        let count = lines.len().max(1) as i32;
+        let first_top = (top + bottom) / 2 - em * 2 / 5 - (count - 1) * em / 2;
+        // MuseScore places every line on the font's ascent, not on the
+        // tallest glyph of the line (`TextBase::baseLine`,
+        // `dom/textbase.cpp:1903-1906`): a font-wide cap height keeps the
+        // lines exactly one em apart.
+        let cap = text_cap_height("M", em, false);
+        for (index, line) in lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let line_y = first_top + index as i32 * em + cap - text_cap_height(line, em, false);
+            place_text_kind(out, ItemKind::InstrumentName, line, x, line_y, em, false, 2);
+        }
     }
 }
 
@@ -376,6 +418,63 @@ mod tests {
                 "the brace covers the whole group, not a fraction of it"
             );
         }
+    }
+
+    #[test]
+    fn a_multi_line_instrument_name_is_one_line_per_voice() {
+        // MuseScore's MusicXML export puts the name of each voice sharing a
+        // staff on its own line (`Minuit.xml`: `<part-name>S \nA</part-name>`).
+        // The `InstrumentName` is one text block, right-aligned and centred
+        // on its staff (`styledef.cpp:1070`, `systemlayout.cpp:2770-2793`);
+        // its lines are one em apart. Treating the newline as one text run
+        // drew "S   A" on the staff's single line, because the text backend
+        // gives an unknown character a half-em advance.
+        let mut staffs = vec![staff(0, 0, 1, false), staff(1, 0, 1, false)];
+        staffs[0].long_name = "S \nA".into();
+        let spec = PageSpec::default();
+        let em = text_em(&spec, spec.long_instrument_font_size);
+        let system = system(2);
+        let left = spec.margin_left + 20 * SP;
+        let mut out = DisplayList::new(0);
+        place_instrument_names(&mut out, &spec, &staffs, &system, left, true);
+
+        let text_item = |codepoint: u8| {
+            out.items
+                .iter()
+                .find_map(|item| match item.geometry {
+                    Geometry::Text {
+                        codepoint: found,
+                        x,
+                        y,
+                        ..
+                    } if found == u16::from(codepoint) => Some((x, y)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("glyphe {} absent", codepoint as char))
+        };
+        let (s_x, s_y) = text_item(b'S');
+        let (a_x, a_y) = text_item(b'A');
+        assert_eq!(
+            a_y - s_y,
+            em,
+            "S and A must be one line apart, not on one baseline"
+        );
+        let staff_centre = system.y + STAFF_HEIGHT / 2;
+        assert!(s_y < staff_centre && a_y > staff_centre);
+        // Both lines are right-aligned on the same edge.
+        use scoretk_smufl::text_advance;
+        assert_eq!(
+            s_x + text_advance(u16::from(b'S'), em, false),
+            a_x + text_advance(u16::from(b'A'), em, false)
+        );
+
+        // The indent is the widest line, not the sum of the lines.
+        let mut single = staffs.clone();
+        single[0].long_name = "A".into();
+        assert_eq!(
+            system_left_indent(&spec, &staffs, true),
+            system_left_indent(&spec, &single, true)
+        );
     }
 
     #[test]
