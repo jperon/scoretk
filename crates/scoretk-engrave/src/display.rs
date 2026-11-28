@@ -364,15 +364,19 @@ impl DisplayItem {
             } => {
                 let g = GLYPHS.get(usize::from(glyph))?;
                 let b = g.bbox;
-                let left = x + i32::from(b[0]) * sx / 1024;
-                let right = x + i32::from(b[2]) * sx / 1024;
+                // `sx`/`sy` scale fixed-point staff spaces (1/1024 sp), so the
+                // font units must go through `units_to_fixed` first; applying
+                // them to raw units made the box 4.096× too small (the brace
+                // covered a quarter of its group).
+                let left = x + units_to_fixed(b[0]) * sx / 1024;
+                let right = x + units_to_fixed(b[2]) * sx / 1024;
                 // SMuFL y is up-positive: the translated outline's lowest
                 // point is `y - b[1] * sy`.
                 Some((
                     left,
-                    y - i32::from(b[3]) * sy / 1024,
+                    y - units_to_fixed(b[3]) * sy / 1024,
                     right,
-                    y - i32::from(b[1]) * sy / 1024,
+                    y - units_to_fixed(b[1]) * sy / 1024,
                 ))
             }
             Geometry::Text {

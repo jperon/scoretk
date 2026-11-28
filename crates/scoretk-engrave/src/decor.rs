@@ -147,11 +147,15 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
 
 /// Draws the brackets and braces starting on a system's staves.
 ///
-/// // Port of `layoutBracketsVertical` (`systemlayout.cpp:2714-2767`): the
-/// bracket spans from the top line of its first visible staff to the bottom
-/// line of its last one. The brace is the SMuFL `brace` symbol scaled to
-/// that height (`tdraw.cpp:1088-1105`); a normal bracket is a thin vertical
-/// rule with the two SMuFL hook glyphs (`tdraw.cpp:1119-1139`).
+/// // Port of `layoutBracketsVertical` (`systemlayout.cpp:2714-2746`): the
+/// bracket spans from the top of `SysStaff::bbox()` of its first visible
+/// staff to the bottom of its last one — the staff's own height, not the
+/// default `STAFF_HEIGHT`, so a small staff ends at its real bottom line.
+/// The brace is the SMuFL `brace` symbol scaled to that height
+/// (`tdraw.cpp:1096-1112`: `mag = h / glyphHeight`, drawn from `0` to
+/// `glyphHeight`); a normal bracket adds `0.5 sp` above and below
+/// (`tdraw.cpp:1114-1127`, the Leland `bd`) for a thin vertical rule with
+/// the two SMuFL hook glyphs.
 pub fn place_brackets(out: &mut DisplayList, staffs: &[StaffInfo], system: &SystemPlan, left: i32) {
     let y_at =
         |staff: usize| -> i32 { system.y + system.staff_offsets.get(staff).copied().unwrap_or(0) };
@@ -160,9 +164,8 @@ pub fn place_brackets(out: &mut DisplayList, staffs: &[StaffInfo], system: &Syst
             continue;
         };
         let end = (start + span.saturating_sub(1)).min(staffs.len().saturating_sub(1));
-        let top = y_at(start) - SP / 2;
-        let bottom = y_at(end) + STAFF_HEIGHT + SP / 2;
-        let height = bottom - top;
+        let group_top = y_at(start);
+        let group_bottom = y_at(end) + staffs.get(end).map_or(STAFF_HEIGHT, StaffInfo::height);
         if kind == 1 {
             let Some(index) = glyph_index("brace") else {
                 continue;
@@ -176,24 +179,26 @@ pub fn place_brackets(out: &mut DisplayList, staffs: &[StaffInfo], system: &Syst
             // `akkoladeWidth` is the distance between the brace's right edge
             // and the system's staff lines (`tlayout.cpp:1426-1429`).
             let sx = (AKKOLADE_WIDTH.max(1)) * 1024 / width;
-            let sy = height * 1024 / glyph_height;
+            let sy = (group_bottom - group_top).max(1) * 1024 / glyph_height;
             let x =
                 left - AKKOLADE_BAR_DISTANCE - AKKOLADE_WIDTH - units_to_fixed(bbox[0]) * sx / 1024;
-            let y = top + units_to_fixed(bbox[3]) * sy / 1024;
+            let y = group_top + units_to_fixed(bbox[3]) * sy / 1024;
             out.push(DisplayItem::scaled(index, x, y, sx, sy));
         } else {
             // A choir square bracket: a line plus two short hooks, inside
             // `bracketWidth` (`tdraw.cpp:1120-1135`).
             let x = left - BRACKET_DISTANCE - BRACKET_WIDTH / 2;
             let bd = SP / 2;
+            let top = group_top - bd;
+            let bottom = group_bottom + bd;
             out.push(DisplayItem::rect(
                 ItemKind::Bracket,
                 x - BRACKET_WIDTH / 2,
-                top - bd,
+                top,
                 BRACKET_WIDTH,
-                height + 2 * bd,
+                bottom - top,
             ));
-            for (name, y) in [("bracketTop", top - bd), ("bracketBottom", bottom + bd)] {
+            for (name, y) in [("bracketTop", top), ("bracketBottom", bottom)] {
                 if let Some(index) = glyph_index(name) {
                     out.push(DisplayItem::glyph(
                         ItemKind::Bracket,
@@ -289,6 +294,7 @@ pub fn place_initial_barline(
 mod tests {
     use super::*;
     use crate::breaking::SystemPlan;
+    use crate::display::Geometry;
     use crate::style::SP;
     use alloc::vec;
     use scoretk_core::model::StaffBracket;
@@ -335,6 +341,41 @@ mod tests {
             staff(1, 0, 1, false),
         ];
         assert_eq!(barline_groups(&staffs), vec![(0, 1)]);
+    }
+
+    #[test]
+    fn a_brace_covers_the_first_to_last_staff_of_its_group() {
+        // `layoutBracketsVertical` (`systemlayout.cpp:2736-2744`): the brace
+        // goes from the top of the first staff of the group to the bottom of
+        // the last one, whatever the height of that staff.
+        for end_mag in [1024, 512] {
+            let mut staffs = vec![staff(0, 1, 2, false), staff(0, 0, 1, false)];
+            staffs[1].mag = end_mag;
+            let system = system(2);
+            let mut out = DisplayList::new(0);
+            place_brackets(&mut out, &staffs, &system, 20 * SP);
+            let brace = out
+                .items
+                .iter()
+                .find(|item| matches!(item.geometry, Geometry::Scaled { .. }))
+                .expect("one scaled brace glyph");
+            let (x0, y0, x1, y1) = brace.bbox(&out).expect("a brace box");
+            let group_bottom = system.y + 10 * SP + staffs[1].height();
+            assert!(x0 < x1, "the brace has a width: {x0}..{x1}");
+            assert!(
+                (y0 - system.y).abs() <= SP / 8,
+                "brace top {y0} must be the group's top line {}",
+                system.y
+            );
+            assert!(
+                (y1 - group_bottom).abs() <= SP / 8,
+                "brace bottom {y1} must be the last staff's bottom line {group_bottom}"
+            );
+            assert!(
+                y1 - y0 >= group_bottom - system.y,
+                "the brace covers the whole group, not a fraction of it"
+            );
+        }
     }
 
     #[test]
