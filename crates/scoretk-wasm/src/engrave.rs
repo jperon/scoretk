@@ -220,7 +220,7 @@ fn engrave_options(value: &JsValue, fallback: Option<&RustEngraveOptions>) -> Ru
         }
     }
     if let Some(lyric) = number(value, "lyricSize") {
-        options.lyric_size = lyric;
+        set_lyric_size(&mut options, lyric);
     }
     if let Some(semitones) = i32_opt(value, "transposeSemitones") {
         options.transpose_semitones = semitones;
@@ -232,6 +232,20 @@ fn engrave_options(value: &JsValue, fallback: Option<&RustEngraveOptions>) -> Ru
         options.part_mag_percent = part_sizes(value);
     }
     options
+}
+
+/// Applies the JavaScript `lyricSize`, which the TypeScript contract declares
+/// in **Verovio MEI units** (one unit = half a staff space).
+///
+/// `PageSpec::from_score_with_options` only derives a lyric em from
+/// `lyric_size_mei`; `lyric_size` is the legacy multiplier of the MuseScore
+/// 10 pt style. Updating one without the other leaves every later layout at
+/// the em of the first one: a partial `relayout({lyricSize})` silently kept the
+/// old size. Both fields are therefore set together, including on the
+/// non-Verovio option path.
+fn set_lyric_size(options: &mut RustEngraveOptions, lyric: f64) {
+    options.lyric_size = lyric;
+    options.lyric_size_mei = Some(lyric);
 }
 
 /// `condense: "auto"`/`true` is Verovio's hide-empty-staves option.
@@ -278,4 +292,33 @@ fn part_sizes(value: &JsValue) -> Vec<(usize, i32)> {
         }
     }
     sizes.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lyric_size_keeps_the_mei_override_in_sync() {
+        // The JS field is in MEI units: setting it must be enough to change
+        // the em used by `PageSpec` and by the atom pass on every relayout.
+        let mut options = RustEngraveOptions::default();
+        set_lyric_size(&mut options, 4.95);
+        assert_eq!(options.lyric_size, 4.95);
+        assert_eq!(options.lyric_size_mei, Some(4.95));
+        set_lyric_size(&mut options, 7.0);
+        assert_eq!(options.lyric_size, 7.0);
+        assert_eq!(options.lyric_size_mei, Some(7.0));
+
+        // An explicit Verovio layout already carries the MEI value; applying
+        // the same JS field again must not clear it.
+        let mut options = RustEngraveOptions::from_verovio(5429, 3029, 35, 4.5, true, true, 1, 0);
+        assert_eq!(options.lyric_size_mei, Some(4.5));
+        set_lyric_size(&mut options, 4.95);
+        assert_eq!(options.lyric_size_mei, Some(4.95));
+        // Verovio's ratio: lyricSize / 2 staff spaces, i.e. 2534/1024 fixed
+        // units at 4.95. `PageSpec::from_score_with_options` derives it via
+        // `lyric_em_mei`; this test pins the option that feeds that helper.
+        assert_eq!(scoretk::VEROVIO_LYRIC_SIZE, 4.5);
+    }
 }
