@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use crate::breaking::SystemPlan;
 use crate::layout::PageSpec;
 use crate::skyline::Skyline;
-use crate::staffs::StaffInfo;
+use crate::staffs::{staff_gap, StaffInfo};
 use crate::style::STAFF_HEIGHT;
 
 /// One gap above a staff. Values are 1/1024 staff space; factors are also
@@ -169,10 +169,16 @@ fn page_gaps(
                     Some((0 | 3, _)) => (spec.spread_square_bracket, spec.max_staff_spread),
                     _ => (1024, spec.max_staff_spread),
                 };
+                // The gap runs from the previous staff's *bottom* line: a
+                // reduced staff is shorter than `STAFF_HEIGHT`, so the
+                // distance between the two top lines would overstate it.
+                let previous_height = staffs
+                    .get(staff_index - 1)
+                    .map_or(STAFF_HEIGHT, StaffInfo::height);
                 (
                     system.staff_offsets[staff_index]
                         - system.staff_offsets[staff_index - 1]
-                        - STAFF_HEIGHT,
+                        - previous_height,
                     factor,
                     max_spacing * 1024 / factor.max(1),
                 )
@@ -278,12 +284,14 @@ fn spread(gaps: &mut [Gap], mut remaining: i32, spec: &PageSpec) {
 /// (`systemlayout.cpp:2485-2581`) and `SystemLayout::minDistance`
 /// (`:2900-2989`): the style distance is a floor, and any item protruding
 /// past the staff lines adds `minVerticalDistance` to it.
-fn system_gap(upper: &Skyline, lower: &Skyline, spec: &PageSpec) -> i32 {
-    // `sld -= sysStaff->bbox().height() - minVerticalDistance`
-    // (`systemlayout.cpp:2954-2955`). Both skylines are staff-local, so the
-    // upper one's south already includes the staff height.
+///
+/// `upper_height` is the height of the upper system's last staff: the
+/// skyline is staff-local, so `sld -= sysStaff->bbox().height()` must use the
+/// real (magnitude-scaled) height, not `STAFF_HEIGHT`
+/// (`systemlayout.cpp:2954-2955`).
+fn system_gap(upper: &Skyline, upper_height: i32, lower: &Skyline, spec: &PageSpec) -> i32 {
     let skyline_gap =
-        upper.south().max() - STAFF_HEIGHT + spec.min_vertical_distance - lower.north().max();
+        upper.south().max() - upper_height + spec.min_vertical_distance - lower.north().max();
     // `minDistance` picks `minSystemSpread` when vertical spreading is on
     // (`systemlayout.cpp:2932`).
     let style_gap = if spec.enable_vertical_spread {
@@ -304,24 +312,21 @@ pub fn apply_skylines(
     spec: &PageSpec,
 ) {
     for (page, page_skylines) in skylines.iter().enumerate() {
-        let mut previous: Option<(i32, i32, Skyline)> = None;
+        let mut previous: Option<(i32, i32, Skyline, i32)> = None;
         let on_page = systems.iter_mut().filter(|system| system.page == page);
         for (system, staff_skylines) in on_page.zip(page_skylines.iter()) {
             let mut top = 0;
             for staff_index in 1..system.staff_offsets.len().min(staff_skylines.len()) {
-                let same_part = staffs
-                    .get(staff_index)
-                    .zip(staffs.get(staff_index - 1))
-                    .is_some_and(|(staff, previous)| staff.part == previous.part);
-                let style_distance = if same_part {
-                    spec.akkolade_distance
-                } else {
-                    spec.staff_distance
+                let upper = staffs.get(staff_index - 1);
+                let lower = staffs.get(staff_index);
+                // `dist = staffHeight + distance`: a reduced staff is shorter
+                // than `STAFF_HEIGHT` and its akkolade distance scales with
+                // its own magnitude (`systemlayout.cpp:2506-2513`).
+                let (upper_height, style_distance) = match (upper, lower) {
+                    (Some(upper), Some(lower)) => (upper.height(), staff_gap(upper, lower, spec)),
+                    _ => (STAFF_HEIGHT, spec.staff_distance),
                 };
-                // `dist = staffHeight + distance` then
-                // `dist = max(dist, d + minVerticalDistance)`: top-line to
-                // top-line, hence `STAFF_HEIGHT` is included in the base.
-                let base = top + STAFF_HEIGHT + style_distance;
+                let base = top + upper_height + style_distance;
                 // // Port of `SystemLayout::layoutSystem`
                 // (`systemlayout.cpp:2567-2574`): `SysStaff` skylines are in
                 // system coordinates, so `minDistance` already contains the
@@ -337,16 +342,24 @@ pub fn apply_skylines(
                 top = d.map_or(base, |d| base.max(d));
                 system.staff_offsets[staff_index] = top;
             }
-            system.height = system.staff_offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT;
-            if let Some((previous_y, previous_height, previous_skyline)) = &previous {
+            let last_height = system
+                .staff_offsets
+                .len()
+                .checked_sub(1)
+                .and_then(|last| staffs.get(last))
+                .map_or(STAFF_HEIGHT, StaffInfo::height);
+            system.height = system.staff_offsets.last().copied().unwrap_or(0) + last_height;
+            if let Some((previous_y, previous_height, previous_skyline, previous_staff_height)) =
+                &previous
+            {
                 if let Some(first_staff) = staff_skylines.first() {
                     system.y = previous_y
                         + previous_height
-                        + system_gap(previous_skyline, first_staff, spec);
+                        + system_gap(previous_skyline, *previous_staff_height, first_staff, spec);
                 }
             }
             if let Some(last_staff) = staff_skylines.last() {
-                previous = Some((system.y, system.height, last_staff.clone()));
+                previous = Some((system.y, system.height, last_staff.clone(), last_height));
             }
         }
     }
@@ -357,7 +370,12 @@ pub fn apply_skylines(
 /// systems with the free page height, but never exceed `maxSystemDistance`.
 /// Systems with a VBox or a fixed down distance are left untouched
 /// (`pagelayout.cpp:542-545`); neither occurs in this page-local model yet.
-fn distribute_without_spread(systems: &mut [SystemPlan], spec: &PageSpec, page: usize) {
+fn distribute_without_spread(
+    systems: &mut [SystemPlan],
+    staffs: &[StaffInfo],
+    spec: &PageSpec,
+    page: usize,
+) {
     let on_page: alloc::vec::Vec<usize> = systems
         .iter()
         .enumerate()
@@ -375,10 +393,16 @@ fn distribute_without_spread(systems: &mut [SystemPlan], spec: &PageSpec, page: 
         on_page.iter().map(|&index| systems[index].height).collect();
     let last = *on_page.last().unwrap();
     let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
+    let last_staff_height = systems[last]
+        .staff_offsets
+        .len()
+        .checked_sub(1)
+        .and_then(|index| staffs.get(index))
+        .map_or(STAFF_HEIGHT, StaffInfo::height);
     let mut remaining = bottom
         - (systems[last].y
             + systems[last].staff_offsets.last().copied().unwrap_or(0)
-            + STAFF_HEIGHT);
+            + last_staff_height);
     if remaining <= 0 {
         return;
     }
@@ -440,7 +464,15 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
         .iter()
         .rev()
         .find(|system| system.page == page)
-        .map(|system| system.y + system.staff_offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT);
+        .map(|system| {
+            let last_staff_height = system
+                .staff_offsets
+                .len()
+                .checked_sub(1)
+                .and_then(|index| staffs.get(index))
+                .map_or(STAFF_HEIGHT, StaffInfo::height);
+            system.y + system.staff_offsets.last().copied().unwrap_or(0) + last_staff_height
+        });
     let Some(last_bottom) = last_bottom else {
         return;
     };
@@ -470,13 +502,23 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
             gap_index += 1;
             // A gap is measured from the previous staff's *bottom* line to
             // this staff's top line: the offsets are top-line to top-line,
-            // so the staff height must be added as well. The old code used
-            // the gap alone, putting the staves 4 sp too close.
-            offset += STAFF_HEIGHT + gap.distance();
+            // so the previous staff's real height must be added as well. The
+            // old code used the constant `STAFF_HEIGHT`, putting a reduced
+            // staff's neighbour one staff-height too far.
+            let previous_height = staffs
+                .get(staff_index - 1)
+                .map_or(STAFF_HEIGHT, StaffInfo::height);
+            offset += previous_height + gap.distance();
             system.staff_offsets[staff_index] = offset;
         }
-        system.height = offset + STAFF_HEIGHT;
-        y += offset + STAFF_HEIGHT;
+        let last_height = system
+            .staff_offsets
+            .len()
+            .checked_sub(1)
+            .and_then(|index| staffs.get(index))
+            .map_or(STAFF_HEIGHT, StaffInfo::height);
+        system.height = offset + last_height;
+        y += offset + last_height;
     }
 }
 
@@ -491,7 +533,7 @@ pub fn distribute_page(
     if spec.enable_vertical_spread {
         spread_page(systems, staffs, spec, page);
     } else {
-        distribute_without_spread(systems, spec, page);
+        distribute_without_spread(systems, staffs, spec, page);
     }
 }
 

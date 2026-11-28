@@ -90,6 +90,24 @@ fn name_lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().map(str::trim_end)
 }
 
+/// Magnitude of the largest staff of a part, in 1/1024.
+///
+/// // Port of `InstrumentName::largestStaffSpatium`
+/// (`dom/instrumentname.cpp:86-106`): an instrument name is a system child,
+/// not a staff child, so its font size is `style size * largestStaffSpatium /
+/// defaultSpatium` — the largest `Staff::staffMag` of its part, not the
+/// magnitude of the staff it happens to be attached to. A part reduced by
+/// `part_mag_percent` therefore gets a smaller name and a smaller indent,
+/// while a part whose two staves have different magnitudes uses the larger.
+pub fn part_mag(staffs: &[StaffInfo], part: usize) -> i32 {
+    staffs
+        .iter()
+        .filter(|staff| staff.part == part)
+        .map(|staff| staff.mag)
+        .max()
+        .unwrap_or(1024)
+}
+
 /// Total width of the visible brackets/braces of a system, including the gap
 /// to the staff lines (`SystemLayout::totalBracketOffset`,
 /// `systemlayout.cpp:2215-2277`).
@@ -144,6 +162,9 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
             } else {
                 &staff.short_name
             };
+            // The name's point size follows the part's largest staff
+            // (`InstrumentName::largestStaffSpatium`, see [`part_mag`]).
+            let em = em * part_mag(staffs, staff.part) / 1024;
             // `SystemLayout::instrumentNamesWidth` reads the width of the
             // text item (`systemlayout.cpp:2192-2210`); a multi-line name is
             // as wide as its widest line, not as the sum of its lines.
@@ -204,9 +225,11 @@ pub fn place_brackets(out: &mut DisplayList, staffs: &[StaffInfo], system: &Syst
             out.push(DisplayItem::scaled(index, x, y, sx, sy));
         } else {
             // A choir square bracket: a line plus two short hooks, inside
-            // `bracketWidth` (`tdraw.cpp:1120-1135`).
+            // `bracketWidth` (`tdraw.cpp:1120-1135`). `bd` is half the
+            // *staff's* spatium (`tdraw.cpp:1119`), so a reduced part gets a
+            // proportionally shorter overhang.
             let x = left - BRACKET_DISTANCE - BRACKET_WIDTH / 2;
-            let bd = SP / 2;
+            let bd = SP / 2 * staffs.get(start).map_or(1024, |staff| staff.mag) / 1024;
             let top = group_top - bd;
             let bottom = group_bottom + bd;
             out.push(DisplayItem::rect(
@@ -261,13 +284,16 @@ pub fn place_instrument_names(
             end += 1;
         }
         let top = system.y + system.staff_offsets.get(index).copied().unwrap_or(0);
-        let bottom = system.y + system.staff_offsets.get(end).copied().unwrap_or(0) + STAFF_HEIGHT;
+        let bottom = system.y
+            + system.staff_offsets.get(end).copied().unwrap_or(0)
+            + staffs.get(end).map_or(STAFF_HEIGHT, StaffInfo::height);
         let size = if first_system {
             spec.long_instrument_font_size
         } else {
             spec.short_instrument_font_size
         };
-        let em = text_em(spec, size);
+        // `InstrumentName::largestStaffSpatium` (`dom/instrumentname.cpp:86-106`).
+        let em = text_em(spec, size) * part_mag(staffs, staff.part) / 1024;
         let text = if first_system {
             &staff.long_name
         } else {
@@ -320,7 +346,9 @@ pub fn place_initial_barline(
 ) {
     for &(first, last) in groups {
         let top = system.y + system.staff_offsets.get(first).copied().unwrap_or(0);
-        let bottom = system.y + system.staff_offsets.get(last).copied().unwrap_or(0) + STAFF_HEIGHT;
+        let bottom = system.y
+            + system.staff_offsets.get(last).copied().unwrap_or(0)
+            + staffs.get(last).map_or(STAFF_HEIGHT, StaffInfo::height);
         out.push(DisplayItem::rect(
             ItemKind::BarLine,
             left - THIN_BARLINE_WIDTH / 2,
@@ -329,7 +357,6 @@ pub fn place_initial_barline(
             bottom - top,
         ));
     }
-    let _ = staffs;
 }
 
 #[cfg(test)]
@@ -338,6 +365,7 @@ mod tests {
     use crate::breaking::SystemPlan;
     use crate::display::Geometry;
     use crate::style::SP;
+    use alloc::string::String;
     use alloc::vec;
     use scoretk_core::model::StaffBracket;
 
@@ -534,6 +562,89 @@ mod tests {
         // leaves only the first-system indentation.
         let one = vec![staff(0, 0, 1, false), staff(0, 0, 1, false)];
         assert_eq!(system_left_indent(&spec, &one, false), 0);
+    }
+
+    #[test]
+    fn a_reduced_part_gets_a_smaller_name_centred_on_its_staves() {
+        // `InstrumentName::largestStaffSpatium` (`dom/instrumentname.cpp:
+        // 86-106`): the name of a part follows the largest `staffMag` of that
+        // part, and `layoutInstrumentNames` (`systemlayout.cpp:2770-2793`)
+        // centres it on the part's real staff range, not on a default staff
+        // height.
+        let spec = PageSpec::default();
+        let mut staffs = vec![
+            staff(0, 0, 1, false),
+            staff(0, 0, 1, false),
+            staff(1, 0, 1, false),
+        ];
+        staffs[0].long_name = "Piano".into();
+        staffs[1].long_name = String::new();
+        staffs[2].long_name = String::new();
+        let system = |staffs: &[StaffInfo]| {
+            let offsets = crate::staffs::system_offsets(staffs, &[0, 1, 2], &spec);
+            SystemPlan {
+                first: 0,
+                count: 1,
+                scale: 1024,
+                y: 9 * SP,
+                page: 0,
+                height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
+                staff_offsets: offsets,
+            }
+        };
+        let drawn = |staffs: &[StaffInfo]| {
+            let plan = system(staffs);
+            let mut out = DisplayList::new(0);
+            place_instrument_names(&mut out, &spec, staffs, &plan, 20 * SP, true);
+            let items: Vec<(i32, i32)> = out
+                .items
+                .iter()
+                .filter(|item| item.kind == ItemKind::InstrumentName)
+                .filter_map(|item| match item.geometry {
+                    Geometry::Text { y, size, .. } => Some((y, size)),
+                    _ => None,
+                })
+                .collect();
+            assert!(!items.is_empty(), "the piano name is drawn");
+            items
+        };
+
+        let full = drawn(&staffs);
+        let full_size = full.iter().map(|(_, size)| *size).max().unwrap_or(0);
+        let full_baseline = full.iter().map(|(y, _)| *y).max().unwrap_or(0);
+        staffs[0].mag = 512;
+        staffs[1].mag = 512;
+        let reduced = drawn(&staffs);
+        let reduced_size = reduced.iter().map(|(_, size)| *size).max().unwrap_or(0);
+        let reduced_baseline = reduced.iter().map(|(y, _)| *y).max().unwrap_or(0);
+        assert_eq!(
+            reduced_size,
+            full_size / 2,
+            "a 50 % part must draw its name at half the point size"
+        );
+        // The part's staff range is [0, offsets[1] + height(1)] around `y`.
+        let plan = system(&staffs);
+        let centre = plan.y + (plan.staff_offsets[1] + staffs[1].height()) / 2;
+        assert!(
+            (reduced_baseline - centre).abs() <= reduced_size,
+            "the name baseline {reduced_baseline} must stay near the part centre {centre}"
+        );
+        assert!(
+            reduced_baseline < full_baseline,
+            "the shortened part pulls its name up ({reduced_baseline} >= {full_baseline})"
+        );
+
+        // The indent reserves the scaled name: a part with the long name must
+        // not keep the full-size width once it is reduced.
+        let mut named = vec![staff(0, 0, 1, false), staff(1, 0, 1, false)];
+        named[0].long_name = "A very long instrument name".into();
+        let wide = system_left_indent(&spec, &named, true);
+        named[0].mag = 512;
+        let narrow = system_left_indent(&spec, &named, true);
+        assert!(
+            narrow < wide,
+            "the indent must follow the reduced name ({narrow} >= {wide})"
+        );
     }
 
     #[test]

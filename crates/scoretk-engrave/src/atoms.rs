@@ -1325,6 +1325,25 @@ impl TextMetrics {
             tempo_em: crate::layout::text_em(spec, 12.0),
         }
     }
+
+    /// Lyric em of one staff whose magnitude is `mag` (1024 = 1.0).
+    ///
+    /// // Port of `TextFragment::font` (`dom/textbase.cpp:859-925`): a lyric
+    /// syllable is a staff item, so `t->spatium()` already carries
+    /// `Staff::staffMag` (`staff.cpp:977-1004`) and the point size it draws
+    /// with is `style size * mag`. The atom pass must reserve that width, or a
+    /// reduced part keeps the full-size syllable spacing while its glyphs are
+    /// drawn at half size. Harmony and tempo widths are left untouched: they
+    /// belong to the system (`systemFlag`) and keep the page's em.
+    pub fn with_lyric_mag(self, mag: i32) -> Self {
+        if mag == 1024 {
+            return self;
+        }
+        Self {
+            lyric_em: self.lyric_em * mag / 1024,
+            ..self
+        }
+    }
 }
 
 /// Widths of the three text families attached to a chord/rest segment:
@@ -2291,6 +2310,11 @@ pub fn compute_with_options(score: &Score, options: &EngraveOptions) -> Vec<Vec<
 }
 
 /// Atom pass with the exact text ems the page pass will draw.
+///
+/// Each staff reserves the lyric widths of its own magnitude: a part reduced
+/// by `part_mag_percent` draws its syllables smaller (`TextFragment::font`,
+/// `dom/textbase.cpp:859-925`), so measuring them at the page em would keep
+/// the whole system wider than MuseScore does.
 pub fn compute_with_metrics(
     score: &Score,
     options: &EngraveOptions,
@@ -2303,9 +2327,10 @@ pub fn compute_with_metrics(
         (semitones * 7 - 6) / 12
     };
     let extra = (semitones != 0).then(|| Transpose::new(diatonic, semitones));
-    let all: Vec<Vec<MeasureAtom>> = visible_staves(score)
-        .into_iter()
-        .map(|index| compute_staff(score, index, extra, metrics))
+    let staffs = crate::staffs::StaffInfo::from_score_with_options(score, options);
+    let all: Vec<Vec<MeasureAtom>> = staffs
+        .iter()
+        .map(|staff| compute_staff(score, staff.index, extra, metrics.with_lyric_mag(staff.mag)))
         .collect();
     align_staves(all)
 }
@@ -2579,6 +2604,72 @@ mod tests {
             "the extra lyric demand must be recorded as fixed segment width"
         );
         assert!(needed >= plain_gap);
+    }
+
+    #[test]
+    fn a_reduced_part_reserves_its_lyrics_at_its_own_size() {
+        // A lyric syllable is drawn with `style size * staffMag`
+        // (`TextFragment::font`, `dom/textbase.cpp:859-925`), so a reduced
+        // part must not reserve the full-size syllable on the shared segment
+        // grid either. `compute_with_metrics` reads the magnitude of every
+        // staff through `EngraveOptions`/`Staff::user_mag_percent`.
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, Lyrics, Measure, Note, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Voice", "V."));
+        let first = score.add_staff_with(part, Staff::new(part));
+        let second = score.add_staff(part);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        for (index, tick) in [Fraction::ZERO, Fraction::QUARTER].into_iter().enumerate() {
+            for (staff, lyrics) in [(first, false), (second, true)] {
+                let note = score.add_note(Note::new(67, 14));
+                let mut chord = Chord::default();
+                chord.notes.push(note);
+                let mut rest = ChordRest::chord(Duration::quarter());
+                rest.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+                if lyrics {
+                    let text = if index == 0 { "Gloriaaa" } else { "ri-aaaaa" };
+                    rest.lyrics = vec![Lyrics::new(
+                        0,
+                        if index == 0 {
+                            LyricsSyllabic::Begin
+                        } else {
+                            LyricsSyllabic::End
+                        },
+                        text,
+                    )];
+                }
+                let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+                segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(rest));
+                measure.add_segment(segment);
+            }
+        }
+        score.add_measure(measure);
+        let options = EngraveOptions::default();
+        let metrics = TextMetrics::from_page(&crate::layout::PageSpec::default());
+        let width = |atoms: &[Vec<MeasureAtom>]| -> i32 { atoms[1][0].width };
+        let plain = width(&compute_with_metrics(&score, &options, metrics));
+        score.staves[1].user_mag_percent = 50;
+        let reduced = width(&compute_with_metrics(&score, &options, metrics));
+        assert!(
+            reduced < plain,
+            "a 50 % lyric part must reserve less than the full-size one \
+             ({reduced} >= {plain})"
+        );
+        assert!(reduced > 0);
+        // A runtime override reaches the atom pass through the same field.
+        score.staves[1].user_mag_percent = 100;
+        let overridden = EngraveOptions {
+            part_mag_percent: vec![(0, 50)],
+            ..EngraveOptions::default()
+        };
+        assert_eq!(
+            width(&compute_with_metrics(&score, &overridden, metrics)),
+            reduced,
+            "part_mag_percent must size lyrics like the model magnitude"
+        );
     }
 
     #[test]

@@ -134,21 +134,31 @@ pub fn system_geometry(staffs: &[StaffInfo], spec: &PageSpec) -> (Vec<i32>, i32)
     (ys, height)
 }
 
+/// Gap from the bottom line of `upper` to the top line of `lower`, without the
+/// staff heights themselves.
+///
+/// // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2506-2513`):
+/// `dist = staff->staffHeight() + akkoladeDistance * staffMag(tick)` when the
+/// next visible staff belongs to the same part, `+ staffDistance` (unscaled)
+/// otherwise. The magnitude is the *upper* staff's, not the lower one's.
+pub fn staff_gap(upper: &StaffInfo, lower: &StaffInfo, spec: &PageSpec) -> i32 {
+    if upper.part == lower.part {
+        spec.akkolade_distance * upper.mag / 1024
+    } else {
+        spec.staff_distance
+    }
+}
+
 /// Top-line y of a subset of the system's staves (used when empty staves are
 /// condensed). Distances stay the style's staff/akkolade distance times the
-/// *next visible* staff's mag (`systemlayout.cpp:2488-2582`).
+/// *upper* visible staff's mag (`systemlayout.cpp:2488-2582`).
 pub fn system_offsets(staffs: &[StaffInfo], indices: &[usize], spec: &PageSpec) -> Vec<i32> {
     let mut ys = Vec::with_capacity(indices.len());
     let mut cursor = 0;
     for (position, &index) in indices.iter().enumerate() {
         ys.push(cursor);
         if let (Some(staff), Some(&next)) = (staffs.get(index), indices.get(position + 1)) {
-            let distance = if staff.part == staffs[next].part {
-                spec.akkolade_distance
-            } else {
-                spec.staff_distance
-            };
-            cursor += staff.height() + distance * staffs[next].mag / 1024;
+            cursor += staff.height() + staff_gap(staff, &staffs[next], spec);
         }
     }
     ys
