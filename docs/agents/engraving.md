@@ -3074,3 +3074,82 @@ on the parent commit (brace top at 20108 instead of 9216; first ink row 64 for
 a group starting at 10) and pass after. `voices.mscx` was re-rendered through
 the serve at scales 1.0, 0.35 and 2.0: the brace spans both piano staves in
 each. The square bracket of `barline01.mscx` (three Flutes) is unchanged.
+
+## 38. Title-frame credits at independent note and text scales (2026-11-28)
+
+The private "Minuit chrétien" header drew its composer and lyricist credits on
+top of each other: "Strophe 1 : Placide Cappeau", "Adolphe Adam",
+"Arrangement : John Rutter" and "Strophes 2 et 3 : …" all crossed on one
+line. The reproduction is `Minuit.xml` through `scoretk-engrave-serve` with
+`set scale 0.35`, `set text 0.7`, `open 600 800`, `page 0`.
+
+### 38.1 Causes
+
+The MusicXML `<credit>` positions are not the cause. The file holds
+`default-y="1511.01"` for **both** the composer and the lyricist (only their
+`default-x` differs, `1114.62` right and `85.71` left), and both carry
+`valign="bottom"`; honouring those tenths on a page would still put the two
+runs on the same baseline. `default-x`/`default-y` are print-page hints and
+the pivot model deliberately does not keep them (the engraver derives the
+same anchors from `justify`/`valign` and the style, as `boxlayout.cpp` and
+`textlayout.cpp` do).
+
+Two layout facts combined instead:
+
+1. **No width check.** `place_credits` drew every credit as one run at its
+   style anchor. A right-aligned composer and a left-aligned lyricist can
+   share the bottom line only while their combined width fits the printable
+   width. In the private score the texts are longer than the page at
+   `text 0.7` (and at `1.0`), so the left run overflowed into the right one.
+   No wrapping and no collision test existed.
+2. **A print-size frame at a user text scale.** `title_frame_height` is
+   `vbox_height` (10 sp in the file) plus `frameSystemDistance` (7 sp), both
+   fixed in staff spaces, while the drawn em carries `set text`. At
+   `text 0.7` the 22 pt title reached 8.55 sp and the 10 pt credits 3.89 sp:
+   the title's ink already touched the credit line inside the 10 sp VBox, and
+   larger values overlapped it outright.
+
+### 38.2 Fix
+
+The new `crates/scoretk-engrave/src/credits.rs` owns the whole title-frame
+layout, used both by the drawing pass (`place_credits`) and by the height
+reservation in `Engraver::build`:
+
+- every logical line (separated by `<br/>`/newline) is word-wrapped at
+  `printable_width`, falling back to a character break for a single word
+  longer than the page;
+- `justify` still selects the left margin, page centre or right margin;
+- top-aligned credits stack downward from their style anchors, each one after
+  the previous block's real height; bottom-aligned credits keep their common
+  bottom edge **only if their horizontal ranges do not intersect**. When the
+  composer and lyricist would cross, they are stacked on successive lines
+  (reverse source order, upward from the frame bottom), like wrapped lines of
+  one credit;
+- the required frame height is recomputed from the laid-out boxes, so the
+  first system moves down instead of receiving the credits. It never shrinks
+  below the style's own `vbox_height` + `frameSystemDistance`, so scores whose
+  credits already fit keep their previous geometry.
+
+The private page grows from `H = 976` to `H = 1032` pixels at scale 0.35 /
+text 0.7: the title stays centred, "Adolphe AdamArrangement : John Rutter"
+is right-aligned on its own line, and the two wrapped lyricist lines sit
+below it, left-aligned, with no crossing. At `text 2.0` the title wraps into
+two centred lines and the credits into five right/left lines, still disjoint.
+
+### 38.3 Test
+
+`crates/scoretk/tests/fixtures/credits_minuit.xml` is a one-part, one-measure
+reduction of the private header with the same three credits and their
+`justify`/`valign`/`font-size`. `crates/scoretk/tests/credits_layout.rs`
+engraves it at (scale, text) = (0.35, 0.7), (1, 1) and (1, 2), splits the text
+glyphs of the title frame into one box per drawn line (new baseline or a pen
+moving back to the left), requires at least three runs, keeps every box inside
+the printable width and asserts every pair disjoint. On the parent commit it
+fails at (0.35, 0.7): the title box `(28789, 4096, 94125, 10683)` overlaps the
+first credit box `(39799, 10355, 120796, 14096)`; after the fix all three
+settings pass.
+
+```sh
+nix develop -c cargo test -j 2 -p scoretk-engrave
+nix develop -c cargo test -j 2 -p scoretk --test credits_layout --features engrave
+```
