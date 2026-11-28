@@ -670,43 +670,50 @@ fn a_part_size_at_fifty_halves_only_that_parts_staff_pitch() {
 }
 
 #[test]
-fn part_sizes_survive_a_reopen_of_the_same_path_and_drop_on_another() {
+fn a_part_size_set_before_the_first_open_applies_to_it_and_later_opens() {
+    // The reader restores its per-file sizes before opening the score:
+    // `set parts reset`, its `set part …` lines, then `open`. The very first
+    // `open` must already honour them, and a size must survive a change of
+    // file, like `set scale` and `set text`; only `set parts reset` clears it.
     let voices = corpus("v3/voices.mscx");
     let other = corpus("v3/lyricsline01.mscx");
     let voices_path = voices.to_str().unwrap();
     let other_path = other.to_str().unwrap();
     let mut peer = Peer::start();
 
-    peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
-    assert!(peer.line().starts_with("ok "));
-    peer.send("set part 1 50");
+    peer.send("set part 0 50");
     assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let (first_page, first_height) = peer.page(0);
+    assert_eq!(first_page.len(), WIDTH * first_height);
+    let first = staff_pitches(&first_page);
+    assert_eq!(first.len(), 3);
+    assert_eq!(first[0], first[1], "both Piano staves halve: {first:?}");
+    assert!(
+        first[2].abs_diff(first[0] * 2) <= 1,
+        "the first open ignored the part size: {first:?}"
+    );
 
-    // Same path: the override is kept between two opens.
-    for _ in 0..2 {
-        peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
-        assert!(peer.line().starts_with("ok "));
-        let (bytes, height) = peer.page(0);
-        assert_eq!(bytes.len(), WIDTH * height);
-        let pitches = staff_pitches(&bytes);
-        assert_eq!(pitches[0], pitches[1]);
-        assert!(
-            pitches[2].abs_diff(pitches[0] / 2) <= 1,
-            "the trombone override must survive a reopen: {pitches:?}"
-        );
-    }
-
-    // Another path drops them: the next open of `voices` is plain again.
+    // Another path: the size in force still applies (no automatic reset).
     peer.send(&format!("open {WIDTH} {HEIGHT} {other_path}"));
     assert!(peer.line().starts_with("ok "));
-    peer.send(&format!("open {WIDTH} {HEIGHT} {voices_path}"));
+    let (reduced_page, reduced_height) = peer.page(0);
+    assert_eq!(reduced_page.len(), WIDTH * reduced_height);
+    let reduced = staff_pitches(&reduced_page);
+    assert_eq!(reduced.len(), 1);
+    peer.send("set parts reset");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {other_path}"));
     assert!(peer.line().starts_with("ok "));
     let (plain_page, plain_height) = peer.page(0);
     assert_eq!(plain_page.len(), WIDTH * plain_height);
-    let pitches = staff_pitches(&plain_page);
-    assert_eq!(
-        pitches[0], pitches[2],
-        "opening another path must drop the part sizes: {pitches:?}"
+    let plain = staff_pitches(&plain_page);
+    assert_eq!(plain.len(), 1);
+    assert!(
+        reduced[0].abs_diff(plain[0] / 2) <= 1,
+        "the size survived the path change and a reset restored the model size: {reduced:?} vs {plain:?}"
     );
 
     peer.send("quit");

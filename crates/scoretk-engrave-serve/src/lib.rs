@@ -34,8 +34,10 @@
 //! `set scale` accepts down to 0.07, `set text` down to 0.1. `set part
 //! <index> <percent>` and `set parts reset` fill the same
 //! `EngraveOptions::part_mag_percent` cantus fills from `partSizes` (10 to
-//! 300 %, 100 removes the override, 0-based part index); `parts` lists the
-//! parts of the open document. The full syntax is in the `server` module.
+//! 300 %, 100 removes the override, 0-based part index); like `set scale` and
+//! `set text` these sizes apply to every `open` and only `set parts reset`
+//! clears them; `parts` lists the parts of the open document. The full syntax
+//! is in the `server` module.
 
 mod document;
 mod reader;

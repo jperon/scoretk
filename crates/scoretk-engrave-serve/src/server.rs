@@ -38,10 +38,10 @@
 //! `set part <index> <percent>` and `set parts reset` fill
 //! `EngraveOptions::part_mag_percent`, the **same** runtime part size cantus
 //! sends as `partSizes` (0-based part index, percentage): 10 to 300, and 100
-//! removes the override. Like `set scale` they apply to the next `open`, and
-//! they are kept between two opens of the same path but dropped when another
-//! path is opened. An unknown index is accepted and simply has no effect,
-//! exactly as in the wasm wrapper.
+//! removes the override. Like `set scale` and `set text`, the sizes in force
+//! apply to every `open`, whatever its path; only `set parts reset` clears
+//! them. An unknown index is accepted and simply has no effect, exactly as in
+//! the wasm wrapper.
 //!
 //! `parts` replies `ok <n>` followed by `n` lines `<index>\t<name>`, in
 //! `Score::parts` order. `index` is the key of `set part`/`partSizes`;
@@ -78,9 +78,6 @@ pub struct Server<W: Write> {
     scale: f64,
     /// Text-style multiplier used by the next `open`.
     text_scale: f64,
-    /// Path of the last successfully opened document: the part sizes below
-    /// belong to it and are dropped when another path is opened.
-    path: Option<String>,
     /// Runtime part sizes for the next `open`: `(0-based part index, percent)`,
     /// exactly `EngraveOptions::part_mag_percent` / wasm `partSizes`.
     part_sizes: Vec<(usize, i32)>,
@@ -93,7 +90,6 @@ impl<W: Write> Server<W> {
             doc: None,
             scale: 1.0,
             text_scale: 1.0,
-            path: None,
             part_sizes: Vec::new(),
         }
     }
@@ -251,13 +247,10 @@ impl<W: Write> Server<W> {
         };
         let path = path.trim_start();
         let (scale, text_scale) = (self.scale, self.text_scale);
-        // Part sizes belong to one document: opening another path drops them.
-        // A failed open leaves both the previous path and its sizes in place.
-        let part_sizes = if self.path.as_deref() == Some(path) {
-            self.part_sizes.clone()
-        } else {
-            Vec::new()
-        };
+        // Part sizes are a runtime setting like `scale` and `text_scale`: they
+        // apply to whichever document `open` builds, whatever its path. Only
+        // `set parts reset` clears them.
+        let part_sizes = self.part_sizes.clone();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             Document::open_with(path, width, height, scale, text_scale, &part_sizes)
         }));
@@ -265,10 +258,6 @@ impl<W: Write> Server<W> {
             Ok(Ok(document)) => {
                 let pages = document.page_count();
                 self.doc = Some(document);
-                if self.path.as_deref() != Some(path) {
-                    self.part_sizes.clear();
-                    self.path = Some(path.to_owned());
-                }
                 Self::reply(&mut self.out, &format!("ok {pages}"))
             }
             Ok(Err(message)) => Self::reply(&mut self.out, &format!("err {}", one_line(&message))),

@@ -3353,9 +3353,10 @@ The value is a percentage of the part's model size (`100` = unchanged,
 `mag_fixed` clamps 1–400). The serve protocol accepts 10–300 and treats `100`
 as "no override" (the entry is removed, like an absent `partSizes` key); an
 unknown part index is accepted and has no effect, exactly as in wasm. Like
-`set scale`, `set part` applies to the next `open`, never to the document
-already open; the sizes are kept between two opens of the same path and
-cleared when another path is opened (a failed `open` keeps them).
+`set scale` and `set text`, the sizes in force apply to every `open`, whatever
+its path — the first one included, since the reader sends `set parts reset`,
+its `set part` lines and only then the `open`; never to the document already
+open. Only `set parts reset` clears them (a failed `open` keeps them).
 
 ### 41.2 Engine fixes when `set scale` meets a reduced part
 
@@ -3419,7 +3420,11 @@ distances are scaled.
   pitches measured from the raster (staff-line rows grouped into five-line
   staves) — both Piano staves halve, the Trombone is unchanged; `set part 0
   100` and `set parts reset` restore the plain page;
-- `part_sizes_survive_a_reopen_of_the_same_path_and_drop_on_another`;
+- `a_part_size_set_before_the_first_open_applies_to_it_and_later_opens`: a
+  `set part 0 50` sent before any `open` already halves the Piano in the first
+  `open` of `v3/voices.mscx`, still halves part 0 of
+  `v3/lyricsline01.mscx` after a change of file, and `set parts reset` alone
+  restores the model size;
 - `invalid_part_settings_are_rejected_without_changing_the_size`
   (`9`, `301`, a non-index, a non-number, a third field, bare `set parts`).
 
