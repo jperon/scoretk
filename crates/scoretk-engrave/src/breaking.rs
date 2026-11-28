@@ -505,6 +505,42 @@ mod tests {
     }
 
     #[test]
+    fn a_system_taller_than_the_page_is_kept_whole_on_its_own_page() {
+        // The server sizes its page image from the lowest item it draws, so
+        // the breaking pass must never shrink or clip a system that does not
+        // fit: it gets a page of its own and keeps its full height.
+        let spec = PageSpec::default();
+        let system = |y: i32, height: i32| SystemPlan {
+            first: 0,
+            count: 1,
+            scale: 1024,
+            y,
+            page: 0,
+            height,
+            staff_offsets: vec![0],
+        };
+        let first = spec.margin_top + spec.title_frame_height;
+        let tall = spec.page_height;
+        let mut systems = vec![
+            system(first, 4 * SP),
+            system(first + 12 * SP, 4 * SP),
+            system(first + 40 * SP, tall),
+        ];
+        repaginate(&mut systems, &spec);
+        assert_eq!(
+            systems[..2].iter().map(|s| s.page).collect::<Vec<_>>(),
+            [0, 0]
+        );
+        assert_eq!(systems[2].page, 1);
+        assert_eq!(systems[2].y, spec.margin_top + spec.staff_upper_border);
+        assert_eq!(systems[2].height, tall);
+        assert!(
+            systems[2].y + systems[2].height > spec.page_height - spec.margin_top,
+            "the tall system must overflow the page instead of being clipped"
+        );
+    }
+
+    #[test]
     fn auto_breaks_discard_encoded_system_breaks() {
         let spec = PageSpec::default();
         let atoms: Vec<_> = (0..6)
