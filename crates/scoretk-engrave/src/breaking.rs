@@ -385,6 +385,121 @@ pub fn page_count(systems: &[SystemPlan]) -> usize {
     systems.last().map_or(1, |system| system.page + 1)
 }
 
+/// The systems drawn on one page: a *range* of the canonical system list, not
+/// a property of a `SystemPlan`, because an overlapped system belongs to two
+/// pages. `ys` holds the top-line y of each drawn system, in page order; with
+/// no overlap it is exactly the canonical `SystemPlan::y` of the range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageRange {
+    /// 0-based page index.
+    pub page: usize,
+    /// Index of the first drawn system in `systems`.
+    pub first: usize,
+    /// Number of drawn systems (the range is `first..first + count`).
+    pub count: usize,
+    /// Recomputed top-line y of every drawn system, one entry per system.
+    pub ys: Vec<i32>,
+}
+
+/// Groups the canonical pages after `assign_pages`/`repaginate`. Kept as the
+/// overlap-0 path: no system moves and every `ys` entry is its canonical y.
+fn canonical_ranges(systems: &[SystemPlan]) -> Vec<PageRange> {
+    if systems.is_empty() {
+        return alloc::vec![PageRange {
+            page: 0,
+            first: 0,
+            count: 0,
+            ys: Vec::new(),
+        }];
+    }
+    let mut ranges = Vec::new();
+    for (index, system) in systems.iter().enumerate() {
+        if index == 0 || system.page != systems[index - 1].page {
+            ranges.push(PageRange {
+                page: system.page,
+                first: index,
+                count: 1,
+                ys: alloc::vec![system.y],
+            });
+        } else {
+            let range = ranges.last_mut().expect("a page was just pushed");
+            range.count += 1;
+            range.ys.push(system.y);
+        }
+    }
+    ranges
+}
+
+/// Measured distance between two consecutive systems (the same floor as
+/// `repaginate`, `pagelayout.cpp:140-265`), used only to place repeated
+/// systems and to decide how many following systems still fit.
+fn system_gap(systems: &[SystemPlan], spec: &PageSpec, before: usize, next: usize) -> i32 {
+    (systems[next].y - systems[before].y - systems[before].height).max(spec.min_system_distance)
+}
+
+/// Builds the pages drawn by `Engraver::page`, after the normal pagination.
+///
+/// With `overlap = n > 0`, page k+1 starts with the last
+/// `min(n, systems_on_page_k - 1)` systems of page k, redrawn from the top
+/// margin, then fills the remaining height with the following systems under
+/// `repaginate`'s height rule. A one-system page repeats nothing, so at least
+/// one new system is drawn on every page and the walk always terminates.
+/// A last page that would contain only repeats is not emitted.
+pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> Vec<PageRange> {
+    let canonical = canonical_ranges(systems);
+    if overlap == 0 || canonical.len() == 1 && canonical[0].count == 0 {
+        return canonical;
+    }
+    let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
+    let mut ranges = alloc::vec![canonical[0].clone()];
+    let first = canonical[0].first;
+    let mut previous: Vec<usize> = (first..first + canonical[0].count).collect();
+    for page in 1.. {
+        let last = *previous.last().expect("a page always draws a system");
+        let next = last + 1;
+        if next >= systems.len() {
+            // Everything that would remain is already on the previous page.
+            break;
+        }
+        let count = overlap.min(previous.len() - 1);
+        let mut drawn = previous[previous.len() - count..].to_vec();
+        let mut ys = Vec::with_capacity(drawn.len() + 1);
+        let mut y = spec.margin_top + spec.staff_upper_border;
+        for (index, &system) in drawn.iter().enumerate() {
+            if index > 0 {
+                y += system_gap(systems, spec, drawn[index - 1], system);
+            }
+            ys.push(y);
+            y += systems[system].height;
+        }
+        // Like `collect_systems`, at least one new system is drawn even if it
+        // alone crosses the bottom margin.
+        y += system_gap(systems, spec, last, next);
+        ys.push(y);
+        y += systems[next].height;
+        drawn.push(next);
+        while next + drawn.len() - count < systems.len() {
+            let candidate = next + drawn.len() - count;
+            let gap = system_gap(systems, spec, candidate - 1, candidate);
+            if y + gap + systems[candidate].height > bottom {
+                break;
+            }
+            y += gap;
+            ys.push(y);
+            y += systems[candidate].height;
+            drawn.push(candidate);
+        }
+        ranges.push(PageRange {
+            page,
+            first: drawn[0],
+            count: drawn.len(),
+            ys,
+        });
+        previous = drawn;
+    }
+    ranges
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,6 +688,53 @@ mod tests {
         assert!(page_count(&systems) > 1);
         assert!(systems.iter().any(|s| s.page == 1));
     }
+
+    #[test]
+    fn overlap_one_repeats_the_last_system_of_the_previous_page() {
+        let spec = PageSpec::default();
+        // One short measure per system: several systems share every page and
+        // the score spans several pages.
+        let atoms: Vec<_> = (0..40)
+            .map(|i| {
+                let mut atom = quarter(1280);
+                atom.width = 12 * 1024;
+                atom.line_break = true;
+                atom.number = i;
+                atom
+            })
+            .collect();
+        let systems = compute(&atoms, &spec);
+        let plain = page_ranges(&systems, &spec, 0);
+        assert!(plain.len() > 1 && plain[0].count > 1, "test score must have several systems per page");
+
+        // Without overlap, every range is exactly the canonical page.
+        for (page, range) in plain.iter().enumerate() {
+            assert_eq!(range.page, page);
+            let drawn = &systems[range.first..range.first + range.count];
+            assert!(drawn.iter().all(|system| system.page == page));
+            assert_eq!(
+                range.ys,
+                drawn.iter().map(|system| system.y).collect::<Vec<_>>()
+            );
+        }
+
+        let overlap = page_ranges(&systems, &spec, 1);
+        assert_eq!(overlap[0], plain[0], "the first page is unchanged");
+        let last_on_first = plain[0].first + plain[0].count - 1;
+        // The repeated system is the last system of page 0, identified by its
+        // measure range, and it is redrawn at the top of page 1.
+        assert_eq!(overlap[1].first, last_on_first);
+        assert_eq!(
+            (systems[overlap[1].first].first, systems[overlap[1].first].count),
+            (systems[last_on_first].first, systems[last_on_first].count)
+        );
+        assert_eq!(
+            overlap[1].ys[0],
+            spec.margin_top + spec.staff_upper_border,
+            "a repeated system starts at the top of the new page"
+        );
+        assert_eq!(overlap[1].count, overlap[1].ys.len());
+    }
 }
 
 /// Horizontal mode: one system per page. Cantus sets Verovio's
@@ -706,6 +868,31 @@ mod option_tests {
             content_height(&systems, &spec),
             2 * spec.margin_top + spec.staff_upper_border + 4 * SP
         );
+    }
+
+    #[test]
+    fn a_page_with_one_system_neither_overlaps_nor_adds_a_page() {
+        // m = min(overlap, s_k - 1) is 0 for a one-system page: the cursor
+        // always advances, so an overlap of 8 cannot loop or add a last page
+        // made only of systems already drawn on the previous one.
+        let spec = PageSpec::default();
+        let systems: Vec<_> = (0..3)
+            .map(|page| {
+                let mut system = system(page);
+                system.page = page;
+                system.y = spec.margin_top + spec.title_frame_height + (page as i32) * (100 * SP);
+                // A system too tall to share a page with another one.
+                system.height = 80 * SP;
+                system
+            })
+            .collect();
+        let ranges = page_ranges(&systems, &spec, 8);
+        assert_eq!(ranges.len(), 3);
+        for (page, range) in ranges.iter().enumerate() {
+            assert_eq!(range.page, page);
+            assert_eq!(range.count, 1);
+            assert_eq!(range.first, page);
+        }
     }
 
     fn breaking_page_count(systems: &[SystemPlan]) -> usize {
