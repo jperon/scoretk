@@ -27,7 +27,7 @@
 use alloc::vec::Vec;
 
 use crate::layout::PageSpec;
-use crate::style::{BARLINE_SEPARATION, STAFF_HEIGHT, THICK_BARLINE_WIDTH};
+use crate::style::{BARLINE_SEPARATION, THICK_BARLINE_WIDTH};
 use crate::MeasureAtom;
 
 /// One system, described entirely by atom indices and one scale factor.
@@ -45,8 +45,18 @@ pub struct SystemPlan {
     pub page: usize,
     /// Height of all staves of the system, top line to bottom line.
     pub height: i32,
-    /// Top-line y of each staff, relative to `y` (the first staff's top line).
+    /// Top-line y of each **visible** staff, relative to `y` (the first
+    /// visible staff's top line), indexed like `visible_staves`.
     pub staff_offsets: Vec<i32>,
+    /// Staves that take part in this system's vertical spacing, in visual
+    /// order. // Port of `SystemLayout::layoutSystem`'s `visibleStaves`
+    /// (`systemlayout.cpp:2472-2483`): MuseScore keeps only staves with
+    /// `Staff::show() && SysStaff::show()`, gives the others an empty bbox,
+    /// measures distances only between adjacent visible staves
+    /// (`:2499-2579`) and sets the system height from the last visible one
+    /// (`:2583`). Decided once here, so skylines, page filling and drawing all
+    /// agree on the same subset.
+    pub visible_staves: Vec<usize>,
 }
 
 /// // Port of `SystemLayout::collectSystem` (`:206-225`): append measures
@@ -153,30 +163,56 @@ fn collect_systems(
             page: 0,
             height: 0,
             staff_offsets: alloc::vec![0],
+            visible_staves: alloc::vec![0],
         });
         first += count;
     }
     systems
 }
 
+/// Decides once which staves of a system are shown. The rule is the former
+/// page-pass rule (Verovio's `condense: "auto"` with
+/// `condenseFirstPage: false`): never hide a staff on the first system, never
+/// hide all of them. It is the counterpart of MuseScore's `visibleStaves`
+/// (`systemlayout.cpp:2472-2483`), where `SysStaff::show()` already encodes
+/// `showIfEntireSystemEmpty`.
+fn visible_staves(
+    system: &SystemPlan,
+    all: &[Vec<MeasureAtom>],
+    spec: &PageSpec,
+) -> Vec<usize> {
+    if !spec.hide_empty_staves || system.first == 0 {
+        return (0..all.len()).collect();
+    }
+    let kept: Vec<usize> = (0..all.len())
+        .filter(|&index| {
+            crate::atoms::staff_has_notes(&all[index], system.first, system.count)
+        })
+        .collect();
+    if kept.is_empty() {
+        (0..all.len()).collect()
+    } else {
+        kept
+    }
+}
+
 /// // Port of `PageLayout::collectPage` (`pagelayout.cpp:140-265`): systems
 /// are placed from the top margin with `minDistance` between them
 /// (`systemlayout.cpp:2900-2991`: 8.5 sp for one staff with no spacers) and
 /// a page break once the next system would cross the bottom margin.
-fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec, heights: &[i32]) -> usize {
+fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     let mut page = 0;
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
     let bottom = spec.page_height - spec.margin_top;
-    for (index, system) in systems.iter_mut().enumerate() {
+    for system in systems.iter_mut() {
         let mut distance = if system.y == 0 && system.first == 0 {
             0
         } else {
             spec.min_system_distance
         };
-        let height = heights.get(index).copied().unwrap_or(STAFF_HEIGHT);
-        system.height = height;
+        let height = system.height;
         if y + distance + height > bottom && system.first > 0 {
             page += 1;
             // // Port of `pagelayout.cpp:179`: the first system of a page
@@ -319,7 +355,6 @@ pub fn compute_with_atoms(
     all: &[Vec<MeasureAtom>],
     spec: &PageSpec,
     staffs: &[crate::staffs::StaffInfo],
-    system_heights: &[i32],
     ignore_encoded_breaks: bool,
 ) -> (Vec<SystemPlan>, Vec<Vec<MeasureAtom>>) {
     let mut augmented = all.to_vec();
@@ -354,28 +389,32 @@ pub fn compute_with_atoms(
             ignore_encoded_breaks,
         );
     }
+    // One visibility decision per system, before any height, skyline or
+    // display-list pass: the same `visibleStaves` list is used everywhere
+    // (`systemlayout.cpp:2472-2483`). Before skylines are known, adjacent
+    // visible staves use the style distances (`:2485-2532`); the skyline pass
+    // in `Engraver::new` can only widen them, never narrow them.
     for system in &mut systems {
-        system.staff_offsets = alloc::vec![0; all.len()];
+        system.visible_staves = visible_staves(system, &augmented, spec);
+        let subset: alloc::vec::Vec<crate::staffs::StaffInfo> = system
+            .visible_staves
+            .iter()
+            .filter_map(|&index| staffs.get(index).cloned())
+            .collect();
+        let positions: alloc::vec::Vec<usize> = (0..system.visible_staves.len()).collect();
+        let (offsets, height) =
+            crate::staffs::system_offsets_and_height(&subset, &positions, spec);
+        system.staff_offsets = offsets;
+        system.height = height;
     }
-    // Before any skyline is known, every staff of a system uses the style
-    // distances (`systemlayout.cpp:2485-2532`). The skyline pass in
-    // `Engraver::new` can only widen these offsets, never narrow them.
-    let (mut offsets, _) = crate::staffs::system_geometry(staffs, spec);
-    if offsets.is_empty() {
-        offsets.push(0);
-    }
-    for system in &mut systems {
-        system.staff_offsets = offsets.clone();
-    }
-    assign_pages(&mut systems, spec, system_heights);
+    assign_pages(&mut systems, spec);
     (systems, augmented)
 }
 
 /// Computes all systems and pages from one staff's atoms (used by the unit
 /// tests and by callers that already collapsed the staves).
 pub fn compute(atoms: &[MeasureAtom], spec: &PageSpec) -> Vec<SystemPlan> {
-    let heights = alloc::vec![STAFF_HEIGHT; atoms.len()];
-    let mut systems = compute_with_atoms(&[atoms.to_vec()], spec, &[], &heights, false).0;
+    let mut systems = compute_with_atoms(&[atoms.to_vec()], spec, &[], false).0;
     crate::vertical::spread_all(&mut systems, &[], spec);
     systems
 }
@@ -619,6 +658,7 @@ mod tests {
             page: 0,
             height,
             staff_offsets: vec![0],
+            visible_staves: vec![0],
         };
         let mut systems = vec![system(spec.margin_top, 20 * SP), system(200 * SP, 4 * SP)];
         repaginate(&mut systems, &spec);
@@ -641,6 +681,7 @@ mod tests {
             page: 0,
             height,
             staff_offsets: vec![0],
+            visible_staves: vec![0],
         };
         let first = spec.margin_top + spec.title_frame_height;
         let tall = spec.page_height;
@@ -674,8 +715,7 @@ mod tests {
             })
             .collect();
         assert_eq!(compute(&atoms, &spec).len(), 6);
-        let heights = vec![STAFF_HEIGHT; atoms.len()];
-        let (auto, _) = compute_with_atoms(&[atoms], &spec, &[], &heights, true);
+        let (auto, _) = compute_with_atoms(&[atoms], &spec, &[], true);
         assert_eq!(auto.len(), 1, "Verovio auto fills the system to the width");
         assert_eq!(auto[0].count, 6);
     }
@@ -815,6 +855,7 @@ mod option_tests {
             page: 0,
             height: 4 * SP,
             staff_offsets: alloc::vec![0],
+            visible_staves: alloc::vec![0],
         }
     }
 

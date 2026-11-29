@@ -224,52 +224,13 @@ impl Engraver {
         // the first system.
         let mut spec = spec;
         spec.title_frame_height = credits::title_frame_height(&credits, &spec);
-        let (_, height) = staffs::system_geometry(&staffs, &spec);
-        // One height per system: spacers are not modelled yet, but the
-        // skylines below can widen each staff and system independently.
-        // With `condense`, a measure's height only counts its sounding staves
-        // (the first measure keeps them all, like `condenseFirstPage: false`).
-        let measure_count = atoms.first().map_or(0, Vec::len);
-        let heights: Vec<i32> = if spec.hide_empty_staves {
-            (0..measure_count)
-                .map(|measure| {
-                    let visible: Vec<usize> = (0..staffs.len())
-                        .filter(|&index| {
-                            measure == 0
-                                || atoms[index].get(measure).is_some_and(|atom| {
-                                    atom.events.iter().any(|event| {
-                                        event
-                                            .chord
-                                            .as_ref()
-                                            .is_some_and(|chord| !chord.notes.is_empty())
-                                    })
-                                })
-                        })
-                        .collect();
-                    let subset: Vec<StaffInfo> = visible
-                        .iter()
-                        .filter_map(|&index| staffs.get(index).cloned())
-                        .collect();
-                    if subset.is_empty() {
-                        height
-                    } else {
-                        let positions: Vec<usize> = (0..subset.len()).collect();
-                        let offsets = crate::staffs::system_offsets(&subset, &positions, &spec);
-                        offsets.last().copied().unwrap_or(0)
-                            + subset
-                                .last()
-                                .map_or(crate::style::STAFF_HEIGHT, StaffInfo::height)
-                    }
-                })
-                .collect()
-        } else {
-            alloc::vec![height; measure_count]
-        };
+        // Visibility and the resulting system heights are decided once in
+        // `breaking::compute_with_atoms`, before pages are assigned; the
+        // skylines below can only widen them.
         let (mut systems, atoms) = breaking::compute_with_atoms(
             &atoms,
             &spec,
             &staffs,
-            &heights,
             options.ignore_encoded_breaks,
         );
         // A preliminary layout gives the shapes of every drawn item; their

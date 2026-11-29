@@ -2542,24 +2542,13 @@ pub fn build_page_with_skylines(
     let lyrics_em = lyric_em(spec);
     for (system_index, system) in drawn.iter().enumerate() {
         let sy = range.ys.get(system_index).copied().unwrap_or(system.y);
-        // // Port of Verovio's `condense: "auto"` with
-        // `condenseFirstPage: false`: skip staves with no note in this
-        // system, but never on the first system and never all of them.
-        let visible: Vec<usize> = if spec.hide_empty_staves && system.first != 0 {
-            let kept: Vec<usize> = (0..atoms.len())
-                .filter(|&index| {
-                    crate::atoms::staff_has_notes(&atoms[index], system.first, system.count)
-                })
-                .collect();
-            if kept.is_empty() {
-                (0..atoms.len()).collect()
-            } else {
-                kept
-            }
-        } else {
-            (0..atoms.len()).collect()
-        };
-        let hidden = visible.len() != atoms.len();
+        // Visibility is decided once per system in `breaking`: MuseScore's
+        // `visibleStaves` (`systemlayout.cpp:2472-2483`) is the only list of
+        // staves that take part in spacing, skylines and drawing. The plan's
+        // offsets are already indexed by that list, so no second style-only
+        // offset pass is needed here.
+        let visible = &system.visible_staves;
+        let hidden = visible.len() != staffs.len();
         let subset: Vec<crate::staffs::StaffInfo> = if hidden {
             visible
                 .iter()
@@ -2568,20 +2557,12 @@ pub fn build_page_with_skylines(
         } else {
             Vec::new()
         };
-        let staff_offsets_local: Vec<i32> = if hidden {
-            let positions: Vec<usize> = (0..subset.len()).collect();
-            crate::staffs::system_offsets(&subset, &positions, spec)
-        } else {
-            system.staff_offsets.clone()
-        };
+        let staff_offsets_local = &system.staff_offsets;
         // Brackets, braces and instrument names read `system.y`: a repeated
         // system must place them at its new top-of-page position too.
-        let decor_system = if hidden || sy != system.y {
+        let decor_system = if sy != system.y {
             let mut plan = system.clone();
             plan.y = sy;
-            if hidden {
-                plan.staff_offsets = staff_offsets_local.clone();
-            }
             Some(plan)
         } else {
             None
@@ -3227,6 +3208,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             staff_offsets: vec![0, 0],
+            visible_staves: vec![0, 1],
         };
         let grids = shared_measures(&[vec![first], vec![second]], &system);
         assert_eq!(fixed + stretch, grids[0].end());

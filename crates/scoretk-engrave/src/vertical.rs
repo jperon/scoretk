@@ -128,8 +128,15 @@ fn page_gaps(
         .filter(|system| system.page == page)
         .collect();
     for (index, system) in on_page.iter().enumerate() {
-        for staff_index in 0..system.staff_offsets.len() {
-            if index == 0 && staff_index == 0 {
+        // Gaps and brackets follow the visible staves, as in MuseScore's
+        // `visibleStaves` loop (`systemlayout.cpp:2472-2483, 2499-2579`).
+        for position in 0..system.staff_offsets.len() {
+            let staff_index = system
+                .visible_staves
+                .get(position)
+                .copied()
+                .unwrap_or(position);
+            if index == 0 && position == 0 {
                 // `VerticalGapData` for the first staff on a page has
                 // `m_fixedHeight` set (`pagelayout.cpp:629,179`,
                 // `verticalgapdata.cpp:35-39`).
@@ -153,7 +160,7 @@ fn page_gaps(
             // The gap is the *measured* one, after the skyline pass. Spreading
             // only ever adds space: a skyline-forced distance is never shrunk
             // back to the nominal style distance (`verticalgapdata.cpp:35-54`).
-            let (normalised, factor, maximum) = if staff_index == 0 {
+            let (normalised, factor, maximum) = if position == 0 {
                 let previous = on_page[index - 1];
                 (
                     system.y - previous.y - previous.height,
@@ -169,15 +176,17 @@ fn page_gaps(
                     Some((0 | 3, _)) => (spec.spread_square_bracket, spec.max_staff_spread),
                     _ => (1024, spec.max_staff_spread),
                 };
-                // The gap runs from the previous staff's *bottom* line: a
-                // reduced staff is shorter than `STAFF_HEIGHT`, so the
+                // The gap runs from the previous *visible* staff's bottom
+                // line: a reduced staff is shorter than `STAFF_HEIGHT`, so the
                 // distance between the two top lines would overstate it.
-                let previous_height = staffs
-                    .get(staff_index - 1)
+                let previous_height = system
+                    .visible_staves
+                    .get(position - 1)
+                    .copied()
+                    .and_then(|index| staffs.get(index))
                     .map_or(STAFF_HEIGHT, StaffInfo::height);
                 (
-                    system.staff_offsets[staff_index]
-                        - system.staff_offsets[staff_index - 1]
+                    system.staff_offsets[position] - system.staff_offsets[position - 1]
                         - previous_height,
                     factor,
                     max_spacing * 1024 / factor.max(1),
@@ -315,10 +324,21 @@ pub fn apply_skylines(
         let mut previous: Option<(i32, i32, Skyline, i32)> = None;
         let on_page = systems.iter_mut().filter(|system| system.page == page);
         for (system, staff_skylines) in on_page.zip(page_skylines.iter()) {
+            // MuseScore only compares skylines of two *adjacent visible*
+            // staves (`systemlayout.cpp:2472-2483, 2554-2579`). Our skyline
+            // slots are keyed by visible position, not by absolute staff
+            // index, so a hidden staff's empty skyline cannot widen a gap.
+            let count = system
+                .staff_offsets
+                .len()
+                .min(system.visible_staves.len())
+                .min(staff_skylines.len());
             let mut top = 0;
-            for staff_index in 1..system.staff_offsets.len().min(staff_skylines.len()) {
-                let upper = staffs.get(staff_index - 1);
-                let lower = staffs.get(staff_index);
+            for position in 1..count {
+                let upper_index = system.visible_staves[position - 1];
+                let lower_index = system.visible_staves[position];
+                let upper = staffs.get(upper_index);
+                let lower = staffs.get(lower_index);
                 // `dist = staffHeight + distance`: a reduced staff is shorter
                 // than `STAFF_HEIGHT` and its akkolade distance scales with
                 // its own magnitude (`systemlayout.cpp:2506-2513`).
@@ -335,20 +355,25 @@ pub fn apply_skylines(
                 // verse push the *next* staff down instead of intersecting
                 // it. Omitting it left the T B lyrics of the private score
                 // touching the organ staff.
-                let d = staff_skylines[staff_index - 1]
+                let d = staff_skylines[position - 1]
                     .south()
-                    .min_distance(staff_skylines[staff_index].north(), spec.skyline_clearance)
+                    .min_distance(staff_skylines[position].north(), spec.skyline_clearance)
                     .map(|d| d + spec.min_vertical_distance + top);
                 top = d.map_or(base, |d| base.max(d));
-                system.staff_offsets[staff_index] = top;
+                system.staff_offsets[position] = top;
             }
+            let last_position = count.saturating_sub(1);
             let last_height = system
-                .staff_offsets
-                .len()
-                .checked_sub(1)
-                .and_then(|last| staffs.get(last))
+                .visible_staves
+                .get(last_position)
+                .and_then(|&index| staffs.get(index))
                 .map_or(STAFF_HEIGHT, StaffInfo::height);
-            system.height = system.staff_offsets.last().copied().unwrap_or(0) + last_height;
+            system.height = system
+                .staff_offsets
+                .get(last_position)
+                .copied()
+                .unwrap_or(0)
+                + last_height;
             if let Some((previous_y, previous_height, previous_skyline, previous_staff_height)) =
                 &previous
             {
@@ -358,7 +383,7 @@ pub fn apply_skylines(
                         + system_gap(previous_skyline, *previous_staff_height, first_staff, spec);
                 }
             }
-            if let Some(last_staff) = staff_skylines.last() {
+            if let Some(last_staff) = staff_skylines.get(last_position) {
                 previous = Some((system.y, system.height, last_staff.clone(), last_height));
             }
         }
@@ -394,10 +419,9 @@ fn distribute_without_spread(
     let last = *on_page.last().unwrap();
     let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
     let last_staff_height = systems[last]
-        .staff_offsets
-        .len()
-        .checked_sub(1)
-        .and_then(|index| staffs.get(index))
+        .visible_staves
+        .last()
+        .and_then(|&index| staffs.get(index))
         .map_or(STAFF_HEIGHT, StaffInfo::height);
     let mut remaining = bottom
         - (systems[last].y
@@ -466,10 +490,9 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
         .find(|system| system.page == page)
         .map(|system| {
             let last_staff_height = system
-                .staff_offsets
-                .len()
-                .checked_sub(1)
-                .and_then(|index| staffs.get(index))
+                .visible_staves
+                .last()
+                .and_then(|&index| staffs.get(index))
                 .map_or(STAFF_HEIGHT, StaffInfo::height);
             system.y + system.staff_offsets.last().copied().unwrap_or(0) + last_staff_height
         });
@@ -505,17 +528,18 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
             // so the previous staff's real height must be added as well. The
             // old code used the constant `STAFF_HEIGHT`, putting a reduced
             // staff's neighbour one staff-height too far.
-            let previous_height = staffs
+            let previous_height = system
+                .visible_staves
                 .get(staff_index - 1)
+                .and_then(|&index| staffs.get(index))
                 .map_or(STAFF_HEIGHT, StaffInfo::height);
             offset += previous_height + gap.distance();
             system.staff_offsets[staff_index] = offset;
         }
         let last_height = system
-            .staff_offsets
-            .len()
-            .checked_sub(1)
-            .and_then(|index| staffs.get(index))
+            .visible_staves
+            .last()
+            .and_then(|&index| staffs.get(index))
             .map_or(STAFF_HEIGHT, StaffInfo::height);
         system.height = offset + last_height;
         y += offset + last_height;
@@ -567,6 +591,7 @@ mod tests {
             page: 0,
             height: STAFF_HEIGHT,
             staff_offsets: vec![0],
+            visible_staves: vec![0],
         }
     }
 
@@ -578,6 +603,7 @@ mod tests {
             y,
             page: 0,
             height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
+            visible_staves: (0..offsets.len()).collect(),
             staff_offsets: offsets,
         }
     }
@@ -629,6 +655,33 @@ mod tests {
             10 * SP + 16 * SP + SP / 2,
             "staff 3 must clear the protrusion of staff 2 in system coordinates"
         );
+    }
+
+    #[test]
+    fn skylines_compare_only_adjacent_visible_staves() {
+        // Staff 1 is hidden, so staff 2 is staff 0's neighbour
+        // (`systemlayout.cpp:2472-2483, 2554-2579`): its empty skyline slot
+        // must not widen the gap between them.
+        let spec = PageSpec {
+            staff_distance: 6 * SP,
+            min_vertical_distance: SP / 2,
+            skyline_clearance: SP / 4,
+            hide_empty_staves: true,
+            ..PageSpec::default()
+        };
+        let mut systems = vec![plan(0, vec![0, 8 * SP])];
+        systems[0].visible_staves = vec![0, 2];
+        systems[0].height = 8 * SP + STAFF_HEIGHT;
+        let mut hidden = staff_skyline();
+        hidden.add(SP, STAFF_HEIGHT, SP + 100, 40 * SP, STAFF_HEIGHT, 0);
+        let mut upper = staff_skyline();
+        upper.add(SP, STAFF_HEIGHT, SP + 100, 8 * SP, STAFF_HEIGHT, 0);
+        let skylines = vec![vec![upper, hidden, staff_skyline()]];
+        apply_skylines(&mut systems, &[skylines], &[], &spec);
+        // Style floor: 4 sp staff height + 6 sp distance. The hidden staff's
+        // 40 sp protrusion would have pushed staff 2 far below that.
+        assert_eq!(systems[0].staff_offsets[1], 10 * SP);
+        assert_eq!(systems[0].height, 10 * SP + STAFF_HEIGHT);
     }
 
     #[test]

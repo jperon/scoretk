@@ -128,9 +128,26 @@ impl StaffInfo {
 /// skyline and spacer corrections are not yet ported (P4); `userDist` is.
 pub fn system_geometry(staffs: &[StaffInfo], spec: &PageSpec) -> (Vec<i32>, i32) {
     let indices: Vec<usize> = (0..staffs.len()).collect();
-    let ys = system_offsets(staffs, &indices, spec);
-    let height =
-        ys.last().copied().unwrap_or(0) + staffs.last().map_or(STAFF_HEIGHT, StaffInfo::height);
+    system_offsets_and_height(staffs, &indices, spec)
+}
+
+/// Top-line offsets and total height of a subset of the system's staves.
+///
+/// // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2495-2508,
+/// :2583`): the system height is the bottom line of the **last shown staff**,
+/// never of a hidden one. The offsets are indexed by shown-staff position, as
+/// in MuseScore's `visibleStaves` vector.
+pub fn system_offsets_and_height(
+    staffs: &[StaffInfo],
+    indices: &[usize],
+    spec: &PageSpec,
+) -> (Vec<i32>, i32) {
+    let ys = system_offsets(staffs, indices, spec);
+    let height = ys.last().copied().unwrap_or(0)
+        + indices
+            .last()
+            .and_then(|&index| staffs.get(index))
+            .map_or(STAFF_HEIGHT, StaffInfo::height);
     (ys, height)
 }
 

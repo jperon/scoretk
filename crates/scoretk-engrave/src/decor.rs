@@ -397,6 +397,7 @@ mod tests {
             staff_offsets: (0..staff_count)
                 .map(|index| (index as i32) * 10 * SP)
                 .collect(),
+            visible_staves: (0..staff_count).collect(),
         }
     }
 
@@ -590,6 +591,7 @@ mod tests {
                 page: 0,
                 height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
                 staff_offsets: offsets,
+                visible_staves: vec![0, 1, 2],
             }
         };
         let drawn = |staffs: &[StaffInfo]| {
