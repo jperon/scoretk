@@ -147,7 +147,11 @@ impl Peer {
                 .parse()
                 .unwrap()
         };
-        let values = (parse(fields.next()), parse(fields.next()), parse(fields.next()));
+        let values = (
+            parse(fields.next()),
+            parse(fields.next()),
+            parse(fields.next()),
+        );
         assert_eq!(fields.next(), None, "trailing field in {answer:?}");
         values
     }
@@ -982,9 +986,9 @@ fn a_page_whose_content_fits_keeps_the_screen_height() {
 
 #[test]
 fn measures_cover_every_page_in_order() {
-    // One measure per system at most on this score, so the drawn ordinals
-    // partition 1..=total and consecutive pages follow each other.
-    let path = corpus("v3/change.mscx");
+    // The drawn ordinals partition 1..=total and consecutive pages follow
+    // each other when no overlap is requested.
+    let path = corpus("v4/voiceswitching.mscx");
     let mut peer = Peer::start();
 
     peer.send("measures 0");
@@ -1005,7 +1009,10 @@ fn measures_cover_every_page_in_order() {
             "page {page} does not follow the previous one"
         );
         assert!(end >= first, "page {page} ends before it starts");
-        assert_eq!(count, total.max(count), "total changed on page {page}");
+        if total == 0 {
+            total = count;
+        }
+        assert_eq!(count, total, "total changed on page {page}");
         (last, total) = (end, count);
         expected_first = end + 1;
     }
@@ -1021,7 +1028,9 @@ fn measures_cover_every_page_in_order() {
 
 #[test]
 fn measures_with_overlap_repeats_the_tail_and_rejects_bad_indices() {
-    let path = corpus("v3/change.mscx");
+    // Page 0 holds several systems, so overlap 1 redraws its last measure at
+    // the head of page 1.
+    let path = corpus("v4/voiceswitching.mscx");
     let mut peer = Peer::start();
 
     peer.send("set overlap 1");
