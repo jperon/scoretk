@@ -372,11 +372,12 @@ impl Engraver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::{HALF_SP, SP};
+    use crate::style::{HALF_SP, SP, STAFF_HEIGHT};
     use alloc::vec;
     use scoretk_core::model::{
-        Chord, ChordRest, Clef, ClefType, Credit, CreditStyle, Duration, Fraction, Key, KeySig,
-        Measure, Note, Part, RichText, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
+        Chord, ChordRest, ChordRestKind, Clef, ClefType, Credit, CreditStyle, Duration, Fraction,
+        Key, KeySig, Lyrics, LyricsSyllabic, Measure, Note, Part, Rest, RichText, Segment,
+        SegmentItem, SegmentType, Staff, TimeSig, Track,
     };
 
     /// Top line of the first staff, in fixed-point staff spaces. Staff lines
@@ -766,6 +767,132 @@ mod tests {
             staff_lines(&condensed),
             3 * 5,
             "the first system keeps both staves, the second keeps one"
+        );
+    }
+
+    /// Three-staff synthetic score: staves 0 and 2 sound throughout, staff 1
+    /// has only a rest on the second system, and staff 0 carries three lyric
+    /// verses there. The encoded break puts that system after the first one.
+    fn three_staff_score_with_lyrics() -> Score {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Choir", "Ch."));
+        let upper = score.add_staff_with(part, Staff::new(part));
+        let middle = score.add_staff(part);
+        let lower = score.add_staff(part);
+        for measure_index in 0..2 {
+            let mut measure = Measure::new(
+                measure_index,
+                Fraction::new(measure_index as i64, 1),
+                Fraction::new(1, 1),
+            );
+            for staff in [upper, middle, lower] {
+                let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+                clef.set_element(
+                    Track::new(staff, 0),
+                    SegmentItem::Clef(Clef::new(ClefType::G)),
+                );
+                measure.add_segment(clef);
+                let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+                time.set_element(
+                    Track::new(staff, 0),
+                    SegmentItem::TimeSig(TimeSig::new(4, 4)),
+                );
+                measure.add_segment(time);
+            }
+            for (position, staff) in [upper, middle, lower].into_iter().enumerate() {
+                let mut cr = ChordRest::chord(Duration::whole());
+                cr.kind = if position == 1 && measure_index == 1 {
+                    ChordRestKind::Rest(Rest::default())
+                } else {
+                    let note = score.add_note(Note::new(67, 14));
+                    let mut chord = Chord::default();
+                    chord.notes.push(note);
+                    ChordRestKind::Chord(chord)
+                };
+                if measure_index == 1 && staff == upper {
+                    for (verse, text) in ["la", "le", "li"].into_iter().enumerate() {
+                        cr.lyrics
+                            .push(Lyrics::new(verse, LyricsSyllabic::Single, text));
+                    }
+                }
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+                measure.add_segment(segment);
+            }
+            if measure_index == 0 {
+                measure.line_break = true;
+            }
+            score.add_measure(measure);
+        }
+        score
+    }
+
+    #[test]
+    fn a_condensed_system_reserves_only_the_visible_staves_height() {
+        // `systemlayout.cpp:2472-2483, 2583`: only `show()` staves enter
+        // `visibleStaves`, and the system height is the last one's bottom.
+        let score = three_staff_score_with_lyrics();
+        let options = EngraveOptions {
+            hide_empty_staves: true,
+            ..EngraveOptions::default()
+        };
+        let plain = Engraver::from_score(&score).unwrap();
+        let condensed = Engraver::from_score_with_options(&score, &options).unwrap();
+        assert_eq!(plain.systems()[1].staff_offsets.len(), 3);
+        assert_eq!(
+            condensed.systems()[1].staff_offsets.len(),
+            2,
+            "the empty middle staff must not occupy an offset on system 2"
+        );
+        assert_eq!(
+            condensed.systems()[1].height,
+            condensed.systems()[1].staff_offsets[1] + STAFF_HEIGHT
+        );
+        assert!(
+            condensed.systems()[1].height < plain.systems()[1].height,
+            "a shorter system must not leave the hidden staff's height behind"
+        );
+    }
+
+    #[test]
+    fn lyrics_of_the_upper_staff_clear_the_next_visible_staff() {
+        // `systemlayout.cpp:2554-2578`: `minDistance` is measured between two
+        // *adjacent visible* staves. The hidden middle staff must not become a
+        // neighbour of the lower staff, nor may its empty skyline be compared.
+        let score = three_staff_score_with_lyrics();
+        let options = EngraveOptions {
+            hide_empty_staves: true,
+            ..EngraveOptions::default()
+        };
+        let engraver = Engraver::from_score_with_options(&score, &options).unwrap();
+        let page = engraver.page(0);
+        let on_second_system = |item: &DisplayItem| item.source.system_index() == Some(1);
+        let lyric_bottom = page
+            .items
+            .iter()
+            .filter(|item| on_second_system(item) && item.kind == ItemKind::Lyrics)
+            .filter_map(|item| item.bbox(&page))
+            .map(|(_, _, _, y1)| y1)
+            .max()
+            .expect("lyrics on the upper staff of system 2");
+        let lower_top = page
+            .items
+            .iter()
+            .filter(|item| {
+                on_second_system(item)
+                    && item.kind == ItemKind::StaffLine
+                    && item.source.staff() == Some(2)
+            })
+            .filter_map(|item| match item.geometry {
+                crate::display::Geometry::Rect { y, .. } => Some(y),
+                _ => None,
+            })
+            .min()
+            .expect("the lower staff of system 2")
+            + crate::style::STAFF_LINE_WIDTH / 2;
+        assert!(
+            lower_top > lyric_bottom,
+            "the visible lower staff starts at {lower_top}, above lyric ink at {lyric_bottom}"
         );
     }
 
