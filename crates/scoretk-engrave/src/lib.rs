@@ -88,6 +88,7 @@ pub use style::SP;
 type BuiltLayout = (
     Vec<Vec<MeasureAtom>>,
     Vec<SystemPlan>,
+    Vec<breaking::PageRange>,
     PageSpec,
     Vec<StaffInfo>,
     Vec<Credit>,
@@ -121,6 +122,9 @@ pub struct Engraver {
     /// One atom sequence per visible staff, indexed like `staffs`.
     atoms: Vec<Vec<MeasureAtom>>,
     systems: Vec<SystemPlan>,
+    /// Pages to draw: ranges of `systems`, each with its own y positions.
+    /// Different from `SystemPlan::page` once an overlap is requested.
+    pages: Vec<breaking::PageRange>,
     spec: PageSpec,
     staffs: Vec<StaffInfo>,
     /// Title-frame texts copied once: `page(n)` never borrows the `Score`.
@@ -144,10 +148,11 @@ impl Engraver {
         spec: PageSpec,
         options: &EngraveOptions,
     ) -> Result<Self, EngraveError> {
-        let (atoms, systems, spec, staffs, credits) = Self::build(score, spec, options)?;
+        let (atoms, systems, pages, spec, staffs, credits) = Self::build(score, spec, options)?;
         Ok(Self {
             atoms,
             systems,
+            pages,
             spec,
             staffs,
             credits,
@@ -160,10 +165,11 @@ impl Engraver {
     /// proportional to the score.
     pub fn owned(score: Score, options: &EngraveOptions) -> Result<Self, EngraveError> {
         let spec = layout::PageSpec::from_score_with_options(&score, options);
-        let (atoms, systems, spec, staffs, credits) = Self::build(&score, spec, options)?;
+        let (atoms, systems, pages, spec, staffs, credits) = Self::build(&score, spec, options)?;
         Ok(Self {
             atoms,
             systems,
+            pages,
             spec,
             staffs,
             credits,
@@ -180,14 +186,16 @@ impl Engraver {
         };
         self.atoms.clear();
         self.systems.clear();
+        self.pages.clear();
         self.staffs.clear();
         self.credits.clear();
         let spec = layout::PageSpec::from_score_with_options(&score, options);
         let built = Self::build(&score, spec, options);
         self.score = Some(score);
-        let (atoms, systems, spec, staffs, credits) = built?;
+        let (atoms, systems, pages, spec, staffs, credits) = built?;
         self.atoms = atoms;
         self.systems = systems;
+        self.pages = pages;
         self.spec = spec;
         self.staffs = staffs;
         self.credits = credits;
@@ -267,7 +275,11 @@ impl Engraver {
         // A preliminary layout gives the shapes of every drawn item; their
         // skylines then set the minimum staff and system distances before
         // the final page is laid out (`systemlayout.cpp:2485-2581, 2900-2989`).
-        let skylines = layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits);
+        // The vertical passes below use the canonical pages, never the
+        // overlaps: an overlap only changes which systems are redrawn.
+        let canonical_pages = breaking::page_ranges(&systems, &spec, 0);
+        let skylines =
+            layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits, &canonical_pages);
         vertical::apply_skylines(&mut systems, &skylines, &staffs, &spec);
         breaking::repaginate(&mut systems, &spec);
         vertical::distribute_all(&mut systems, &staffs, &spec);
@@ -280,7 +292,8 @@ impl Engraver {
             spec.page_height = breaking::content_height(&systems, &spec)
                 .clamp(spec.margin_top * 2, spec.page_height);
         }
-        Ok((atoms, systems, spec, staffs, credits))
+        let pages = breaking::page_ranges(&systems, &spec, options.overlap);
+        Ok((atoms, systems, pages, spec, staffs, credits))
     }
 
     /// Builds an engraver whose page geometry comes from the score's
@@ -300,15 +313,23 @@ impl Engraver {
         Self::new_with_options(score, spec, options)
     }
 
-    /// Engraves one page from the cached atoms and breaking plan.
+    /// Engraves one page from the cached atoms and page ranges. An empty
+    /// range is returned for an out-of-range page, as before.
     pub fn page(&self, page: usize) -> DisplayList {
+        let empty = breaking::PageRange {
+            page,
+            first: 0,
+            count: 0,
+            ys: Vec::new(),
+        };
+        let range = self.pages.get(page).unwrap_or(&empty);
         layout::build_page(
             &self.atoms,
             &self.spec,
             &self.systems,
             &self.staffs,
             &self.credits,
-            page,
+            range,
         )
     }
 
@@ -317,9 +338,9 @@ impl Engraver {
         &self.staffs
     }
 
-    /// Total number of pages.
+    /// Total number of pages, including those created by an overlap.
     pub fn page_count(&self) -> usize {
-        breaking::page_count(&self.systems)
+        self.pages.len()
     }
 
     /// The cached system breaks (read-only), one record per system.
@@ -918,6 +939,72 @@ mod tests {
         // The same written G sits on the treble staff's middle line but
         // three ledger lines above the bass staff.
         assert!(first_head_y(&bass) < first_head_y(&treble));
+    }
+
+    fn score_with_one_measure_per_system(pages: usize) -> Score {
+        let mut score = one_staff_score();
+        let first = score.measures[0].clone();
+        score.measures[0].line_break = true;
+        for index in 1..pages {
+            let mut measure = first.clone();
+            measure.number = index;
+            measure.line_break = true;
+            score.add_measure(measure);
+        }
+        score
+    }
+
+    /// After normal pagination, an overlap repeats the last system of page 0
+    /// at the top of page 1; with 0 the layout is byte for byte unchanged.
+    #[test]
+    fn overlap_repeats_a_system_and_zero_keeps_the_plain_layout() {
+        let score = score_with_one_measure_per_system(40);
+        let plain = Engraver::from_score(&score).unwrap();
+        let zero = Engraver::from_score_with_options(
+            &score,
+            &EngraveOptions {
+                overlap: 0,
+                ..EngraveOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(plain.page_count() > 1);
+        assert_eq!(zero.page_count(), plain.page_count());
+        for page in 0..plain.page_count() {
+            assert_eq!(zero.page(page), plain.page(page));
+        }
+
+        let overlapped = Engraver::from_score_with_options(
+            &score,
+            &EngraveOptions {
+                overlap: 1,
+                ..EngraveOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            overlapped.page(0),
+            plain.page(0),
+            "the title frame and the first page stay unchanged"
+        );
+        assert!(overlapped.page_count() >= plain.page_count());
+        // The measure range that ended page 0 is redrawn at the head of
+        // page 1; it is absent from the plain page 1.
+        let last_on_first = plain
+            .systems()
+            .iter()
+            .rfind(|system| system.page == 0)
+            .expect("a system on page 0");
+        let repeated = last_on_first.first;
+        let first_measure = |page: &layout_data::PageLayout| {
+            page.measures.iter().map(|measure| measure.ordinal).min()
+        };
+        assert_eq!(first_measure(&overlapped.page_layout(1)), Some(repeated));
+        assert!(!plain
+            .page_layout(1)
+            .measures
+            .iter()
+            .any(|measure| measure.ordinal == repeated));
     }
 
     #[test]

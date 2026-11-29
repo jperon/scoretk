@@ -2520,28 +2520,28 @@ fn lyric_verse_moves(
     offsets
 }
 
-/// Builds the display list of one page and the skylines of its systems.
-/// `page(n)` only reads the systems assigned to that page.
+/// Builds the display list and skylines of one page range. The range may
+/// repeat a system from the previous page: it is redrawn from the top margin
+/// at the y recorded in `range.ys`.
 pub fn build_page_with_skylines(
     atoms: &[Vec<MeasureAtom>],
     spec: &PageSpec,
     systems: &[crate::breaking::SystemPlan],
     staffs: &[crate::staffs::StaffInfo],
     credits: &[Credit],
-    page: usize,
+    range: &crate::breaking::PageRange,
 ) -> (DisplayList, Vec<Vec<Skyline>>) {
+    let page = range.page;
     let mut out = DisplayList::new(page);
-    let on_page = systems.iter().filter(|system| system.page == page).count();
-    let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; on_page];
+    let drawn = systems
+        .get(range.first..range.first + range.count)
+        .unwrap_or(&[]);
+    let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; drawn.len()];
     place_credits(&mut out, credits, spec, page);
     let (staff_y, _) = crate::staffs::system_geometry(staffs, spec);
     let lyrics_em = lyric_em(spec);
-    for (system_index, system) in systems
-        .iter()
-        .filter(|system| system.page == page)
-        .enumerate()
-    {
-        let sy = system.y;
+    for (system_index, system) in drawn.iter().enumerate() {
+        let sy = range.ys.get(system_index).copied().unwrap_or(system.y);
         // // Port of Verovio's `condense: "auto"` with
         // `condenseFirstPage: false`: skip staves with no note in this
         // system, but never on the first system and never all of them.
@@ -2574,11 +2574,15 @@ pub fn build_page_with_skylines(
         } else {
             system.staff_offsets.clone()
         };
-        let decor_system = if hidden {
-            Some(crate::breaking::SystemPlan {
-                staff_offsets: staff_offsets_local.clone(),
-                ..system.clone()
-            })
+        // Brackets, braces and instrument names read `system.y`: a repeated
+        // system must place them at its new top-of-page position too.
+        let decor_system = if hidden || sy != system.y {
+            let mut plan = system.clone();
+            plan.y = sy;
+            if hidden {
+                plan.staff_offsets = staff_offsets_local.clone();
+            }
+            Some(plan)
         } else {
             None
         };
@@ -2623,7 +2627,7 @@ pub fn build_page_with_skylines(
             decor_staffs,
             system_for_decor,
             left,
-            system.first == 0 && system.page == 0,
+            system.first == 0 && page == 0,
         );
         crate::decor::place_initial_barline(
             &mut out,
@@ -2822,17 +2826,17 @@ pub fn build_page_with_skylines(
     (out, skylines)
 }
 
-/// Builds the display list of one page from the atoms and the precomputed
-/// breaking plan. `page(n)` only reads the systems assigned to that page.
+/// Builds the display list of one page range from the atoms and the
+/// precomputed breaking plan. `page(n)` only reads that range.
 pub fn build_page(
     atoms: &[Vec<MeasureAtom>],
     spec: &PageSpec,
     systems: &[crate::breaking::SystemPlan],
     staffs: &[crate::staffs::StaffInfo],
     credits: &[Credit],
-    page: usize,
+    range: &crate::breaking::PageRange,
 ) -> DisplayList {
-    build_page_with_skylines(atoms, spec, systems, staffs, credits, page).0
+    build_page_with_skylines(atoms, spec, systems, staffs, credits, range).0
 }
 
 /// Skylines of every system of every page, keyed by `(system index on page,
@@ -2844,14 +2848,16 @@ pub fn all_skylines(
     systems: &[crate::breaking::SystemPlan],
     staffs: &[crate::staffs::StaffInfo],
     credits: &[Credit],
+    ranges: &[crate::breaking::PageRange],
 ) -> Vec<Vec<Vec<Skyline>>> {
-    (0..crate::breaking::page_count(systems))
-        .map(|page| build_page_with_skylines(atoms, spec, systems, staffs, credits, page).1)
+    ranges
+        .iter()
+        .map(|range| build_page_with_skylines(atoms, spec, systems, staffs, credits, range).1)
         .collect()
 }
 
 /// Iterates over all items of a page in deterministic order (used by tests
-/// and the oracles).
+/// and the oracles). Callers that own an `Engraver` use `Engraver::page`.
 pub fn items(
     atoms: &[Vec<MeasureAtom>],
     spec: &PageSpec,
@@ -2859,7 +2865,11 @@ pub fn items(
     staffs: &[crate::staffs::StaffInfo],
     page: usize,
 ) -> Vec<DisplayItem> {
-    build_page(atoms, spec, systems, staffs, &[], page).items
+    let ranges = crate::breaking::page_ranges(systems, spec, 0);
+    ranges
+        .get(page)
+        .map(|range| build_page(atoms, spec, systems, staffs, &[], range).items)
+        .unwrap_or_default()
 }
 
 /// Exposed for the raster backend: the quadratic outline of a display item.
@@ -2879,7 +2889,15 @@ mod tests {
 
     fn page(atoms: &[MeasureAtom], spec: &PageSpec, number: usize) -> DisplayList {
         let systems = crate::breaking::compute(atoms, spec);
-        build_page(&[atoms.to_vec()], spec, &systems, &[], &[], number)
+        let ranges = crate::breaking::page_ranges(&systems, spec, 0);
+        let empty = crate::breaking::PageRange {
+            page: number,
+            first: 0,
+            count: 0,
+            ys: Vec::new(),
+        };
+        let range = ranges.get(number).unwrap_or(&empty);
+        build_page(&[atoms.to_vec()], spec, &systems, &[], &[], range)
     }
 
     fn page_count(atoms: &[MeasureAtom], spec: &PageSpec) -> usize {

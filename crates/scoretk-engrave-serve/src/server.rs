@@ -33,7 +33,9 @@
 //! multiplier of every text style. Both default to 1.0 and are bounded above
 //! to 3.0; `set scale` goes down to 0.07, `set text` to 0.1. Out-of-range or
 //! non-finite values are `err` replies and leave the current setting
-//! unchanged.
+//! unchanged. `set overlap <n>` repeats the last `n` systems of each page at
+//! the top of the next one (0 by default, bounded to 0..=8); a non-integer or
+//! out-of-range value is likewise an `err` reply that changes nothing.
 //!
 //! `set part <index> <percent>` and `set parts reset` fill
 //! `EngraveOptions::part_mag_percent`, the **same** runtime part size cantus
@@ -69,6 +71,8 @@ const SCALE_MAX: f64 = 3.0;
 /// model size). 100 removes the override.
 const PART_MAG_MIN: i32 = 10;
 const PART_MAG_MAX: i32 = 300;
+/// Bounds of `set overlap <n>`: number of systems repeated on the next page.
+const OVERLAP_MAX: usize = 8;
 
 /// The line protocol, owning one optional document at a time.
 pub struct Server<W: Write> {
@@ -81,6 +85,9 @@ pub struct Server<W: Write> {
     /// Runtime part sizes for the next `open`: `(0-based part index, percent)`,
     /// exactly `EngraveOptions::part_mag_percent` / wasm `partSizes`.
     part_sizes: Vec<(usize, i32)>,
+    /// Systems of the previous page repeated on the next one for the next
+    /// `open`, exactly `EngraveOptions::overlap`.
+    overlap: usize,
 }
 
 impl<W: Write> Server<W> {
@@ -91,6 +98,7 @@ impl<W: Write> Server<W> {
             scale: 1.0,
             text_scale: 1.0,
             part_sizes: Vec::new(),
+            overlap: 0,
         }
     }
 
@@ -142,6 +150,19 @@ impl<W: Write> Server<W> {
         let value = value.trim();
         match key {
             "part" => return self.set_part(value),
+            "overlap" => {
+                let Ok(value) = value.parse::<usize>() else {
+                    return Self::reply(&mut self.out, "err invalid set value");
+                };
+                if value > OVERLAP_MAX {
+                    return Self::reply(
+                        &mut self.out,
+                        &format!("err set value out of range (expected 0..={OVERLAP_MAX})"),
+                    );
+                }
+                self.overlap = value;
+                return Self::reply(&mut self.out, "ok");
+            }
             "parts" => {
                 if value != "reset" {
                     return Self::reply(
@@ -246,13 +267,13 @@ impl<W: Write> Server<W> {
             return Self::reply(&mut self.out, "err invalid height");
         };
         let path = path.trim_start();
-        let (scale, text_scale) = (self.scale, self.text_scale);
+        let (scale, text_scale, overlap) = (self.scale, self.text_scale, self.overlap);
         // Part sizes are a runtime setting like `scale` and `text_scale`: they
         // apply to whichever document `open` builds, whatever its path. Only
         // `set parts reset` clears them.
         let part_sizes = self.part_sizes.clone();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            Document::open_with(path, width, height, scale, text_scale, &part_sizes)
+            Document::open_with(path, width, height, scale, text_scale, &part_sizes, overlap)
         }));
         match outcome {
             Ok(Ok(document)) => {

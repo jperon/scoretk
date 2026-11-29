@@ -243,6 +243,58 @@ fn invalid_set_commands_are_rejected_without_changing_the_setting() {
 }
 
 #[test]
+fn overlap_adds_pages_and_rejects_invalid_values() {
+    let file = corpus("v3/change.mscx");
+    let path = file.to_str().unwrap();
+    let mut peer = Peer::start();
+
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let plain: usize = peer.line()[3..].parse().unwrap();
+    let (plain_bytes, _) = peer.page(0);
+    peer.send("close");
+    assert_eq!(peer.line(), "ok");
+
+    for command in [
+        "set overlap 9",
+        "set overlap -1",
+        "set overlap x",
+        "set overlap 1.5",
+    ] {
+        peer.send(command);
+        assert!(peer.line().starts_with("err "), "{command}");
+    }
+    peer.send("set overlap 1");
+    assert_eq!(peer.line(), "ok");
+    // A refused value must leave the accepted setting in force for the next
+    // `open`, just like `set scale`.
+    for command in ["set overlap 9", "set overlap x"] {
+        peer.send(command);
+        assert!(peer.line().starts_with("err "), "{command}");
+    }
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let overlapped: usize = answer[3..].parse().unwrap();
+    assert!(
+        overlapped > plain,
+        "overlap 1 must add pages ({plain} -> {overlapped})"
+    );
+    let (first_bytes, _) = peer.page(0);
+    assert_eq!(first_bytes, plain_bytes, "the first page is unchanged");
+
+    // Like scale/text, the new setting only applies to the next `open`.
+    peer.send("set overlap 0");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    assert_eq!(answer[3..].parse::<usize>().unwrap(), plain);
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
 fn the_smallest_scales_open_and_render_without_panicking() {
     // Floors of `set scale` (0.07) and `set text` (0.1). On this 600 × 800
     // screen the auto staff size is 14 px/sp, so 14 * 0.07 rounds down to the

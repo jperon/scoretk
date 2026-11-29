@@ -110,6 +110,10 @@ pub struct EngraveOptions {
     /// Put one system on each page (Verovio's horizontal scroll mode,
     /// `systemMaxPerPage: 1`).
     pub one_system_per_page: bool,
+    /// Number of systems of the previous page repeated at the top of each
+    /// following page, for easier turns on an e-ink reader. 0 keeps the
+    /// ordinary pagination byte for byte; the server accepts 0..=8.
+    pub overlap: usize,
     /// Lyric size in Verovio MEI units (legacy scoretk-name path). Without
     /// `lyric_size_mei` it scales the MuseScore 10 pt style as
     /// `10 pt * lyric_size / 4.5`.
@@ -146,6 +150,7 @@ impl Default for EngraveOptions {
             max_systems_per_page: 0,
             adjust_page_height: false,
             one_system_per_page: false,
+            overlap: 0,
             lyric_size: VEROVIO_LYRIC_SIZE,
             lyric_size_mei: None,
             text_scale: 1.0,
@@ -231,6 +236,7 @@ mod tests {
         assert!(!options.ignore_encoded_breaks);
         assert_eq!(options.max_systems_per_page, 0);
         assert!(!options.adjust_page_height && !options.one_system_per_page);
+        assert_eq!(options.overlap, 0);
         assert!(!options.hide_empty_staves);
         assert_eq!(options.transpose_semitones, 0);
         assert!(options.part_mag_percent.is_empty());
