@@ -3628,3 +3628,24 @@ fixtures the before/after counts are 0/1 per two-note group and 0/1 for
 `~/tmp/scoretk/shots/hook16-before.png` and `hook16-after.png` (1600 × 610
 px); the cost is one extra beam slab per isolated sixteenth, with no new
 allocation beyond the existing per-page display list.
+
+## 14. Page overlap for the reader (2026-11-29)
+
+`EngraveOptions::overlap` (default 0) repeats systems on consecutive pages so
+a turn on the Kobo shows familiar material at the top of the new page. The
+canonical `SystemPlan` still carries one `page`: the drawn pages are now
+`breaking::PageRange`s — a range of system indices with one y per drawn
+system — built **after** the normal breaking, skyline, spread and repagination
+passes. Page k+1 starts with the last `min(n, s_k - 1)` systems of page k,
+redrawn from the top border; following systems are added while they fit under
+the same bottom-margin rule as `repaginate`. A one-system page repeats
+nothing, so the cursor advances and no trailing page of pure repeats is
+emitted. Credits and instrument names stay on page 0, and `page_count`
+reflects the new pagination. `n = 0` keeps the canonical ranges and the exact
+same bytes as before.
+
+`scoretk-engrave-serve` exposes this as `set overlap <n>` (0..=8, integers
+only); like `set scale`/`set text`, a rejected value is an `err` reply that
+leaves the setting unchanged, and the accepted value applies to subsequent
+`open` calls only. `Document::open_with` forwards it through
+`EngraveOptions::overlap`.

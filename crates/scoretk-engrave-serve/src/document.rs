@@ -55,15 +55,17 @@ fn length_px(fixed: i32, staff_px: i32) -> usize {
 impl Document {
     /// Reads a score and prepares it for a `width × height` screen.
     pub fn open(path: &str, width: u32, height: u32) -> Result<Self, String> {
-        Self::open_with(path, width, height, 1.0, 1.0, &[])
+        Self::open_with(path, width, height, 1.0, 1.0, &[], 0)
     }
 
     /// Same as [`Self::open`], with the caller's staff zoom, text
-    /// multiplier and runtime part sizes. `scale` multiplies the pixels per
-    /// staff space (the stored `staff_px` is the effective, rounded value);
-    /// `text_scale` multiplies every text style and never changes the staff
-    /// size. `part_mag_percent` is exactly
+    /// multiplier, runtime part sizes and page overlap. `scale` multiplies
+    /// the pixels per staff space (the stored `staff_px` is the effective,
+    /// rounded value); `text_scale` multiplies every text style and never
+    /// changes the staff size. `part_mag_percent` is exactly
     /// [`EngraveOptions::part_mag_percent`]: `(0-based part index, percent)`.
+    /// `overlap` is [`EngraveOptions::overlap`]: systems repeated at the top
+    /// of the next page (0 keeps the ordinary pagination).
     pub fn open_with(
         path: &str,
         width: u32,
@@ -71,6 +73,7 @@ impl Document {
         scale: f64,
         text_scale: f64,
         part_mag_percent: &[(usize, i32)],
+        overlap: usize,
     ) -> Result<Self, String> {
         if width == 0 || height == 0 {
             return Err("invalid page size: width and height must be positive".to_owned());
@@ -90,6 +93,7 @@ impl Document {
             let spec = PageSpec::for_screen_with_score_at(width, height, &score, scale, text_scale);
             let options = EngraveOptions {
                 part_mag_percent: part_mag_percent.to_vec(),
+                overlap,
                 ..EngraveOptions::default()
             };
             let engraver = Engraver::new_with_options(&score, spec, &options)
