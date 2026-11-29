@@ -134,6 +134,24 @@ impl Peer {
             .collect()
     }
 
+    /// Sends `measures index` and returns `(first, last, total)`.
+    /// The reply has no payload, so no bytes follow the header.
+    fn measures(&mut self, index: usize) -> (usize, usize, usize) {
+        self.send(&format!("measures {index}"));
+        let answer = self.line();
+        assert!(answer.starts_with("ok "), "unexpected {answer:?}");
+        let mut fields = answer[3..].split(' ');
+        let parse = |field: Option<&str>| {
+            field
+                .unwrap_or_else(|| panic!("missing field in {answer:?}"))
+                .parse()
+                .unwrap()
+        };
+        let values = (parse(fields.next()), parse(fields.next()), parse(fields.next()));
+        assert_eq!(fields.next(), None, "trailing field in {answer:?}");
+        values
+    }
+
     fn finish(mut self) -> ExitStatus {
         drop(self.stdin);
         self.child.wait().unwrap()
@@ -957,6 +975,80 @@ fn a_page_whose_content_fits_keeps_the_screen_height() {
             "page {page} of {pages} is blank"
         );
     }
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn measures_cover_every_page_in_order() {
+    // One measure per system at most on this score, so the drawn ordinals
+    // partition 1..=total and consecutive pages follow each other.
+    let path = corpus("v3/change.mscx");
+    let mut peer = Peer::start();
+
+    peer.send("measures 0");
+    assert_eq!(peer.line(), "err no document open");
+
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let pages: usize = answer[3..].parse().unwrap();
+    assert!(pages > 1, "the sample must span several pages: {pages}");
+
+    let mut expected_first = 1;
+    let (mut last, mut total) = (0, 0);
+    for page in 0..pages {
+        let (first, end, count) = peer.measures(page);
+        assert_eq!(
+            first, expected_first,
+            "page {page} does not follow the previous one"
+        );
+        assert!(end >= first, "page {page} ends before it starts");
+        assert_eq!(count, total.max(count), "total changed on page {page}");
+        (last, total) = (end, count);
+        expected_first = end + 1;
+    }
+    assert!(total > 0, "no measures reported");
+    assert_eq!(
+        last, total,
+        "the last page must end at the score's last measure"
+    );
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+#[test]
+fn measures_with_overlap_repeats_the_tail_and_rejects_bad_indices() {
+    let path = corpus("v3/change.mscx");
+    let mut peer = Peer::start();
+
+    peer.send("set overlap 1");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {}", path.to_str().unwrap()));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let pages: usize = answer[3..].parse().unwrap();
+    assert!(pages > 1, "the sample must span several pages: {pages}");
+
+    let (_, first_page_last, total) = peer.measures(0);
+    let (second_page_first, second_page_last, second_total) = peer.measures(1);
+    assert!(
+        second_page_first <= first_page_last,
+        "overlap 1 must repeat the last system: page 1 starts at {second_page_first}, page 0 ends at {first_page_last}"
+    );
+    assert_eq!(second_total, total, "the total does not depend on the page");
+    assert!(second_page_last >= second_page_first);
+
+    peer.send("measures 999");
+    assert!(peer.line().starts_with("err page"), "out-of-range page");
+    peer.send("measures x");
+    assert_eq!(peer.line(), "err invalid page index");
+    peer.send("close");
+    assert_eq!(peer.line(), "ok");
+    peer.send("measures 0");
+    assert_eq!(peer.line(), "err no document open");
 
     peer.send("quit");
     assert!(peer.finish().success());
