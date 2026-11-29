@@ -85,12 +85,19 @@ pub struct ChordAtom {
 pub enum AtomKind {
     Clef {
         name: &'static str,
+        /// Clef type in force, selecting the staff line of the glyph origin
+        /// (`tlayout.cpp:1694-1724`, `ClefInfo::line`).
+        clef: ClefType,
     },
     KeySig {
         fifths: i8,
         /// Previous key, used to draw cancellation naturals
         /// (`measurelayout.cpp:2597-2660`, `keysig.cpp`).
         prev_fifths: i8,
+        /// Clef in force at this key signature: `TLayout::layout(KeySig*)`
+        /// reads its fourteen accidental lines from this type
+        /// (`tlayout.cpp:3443`, `ClefInfo::lines`).
+        clef: ClefType,
     },
     TimeSig {
         numerator: u8,
@@ -196,6 +203,7 @@ impl Default for MeasureAtom {
             end_bar: BarCode(0),
             line_break: false,
             clef_name: "gClef",
+            clef: ClefType::G,
             key_fifths: 0,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
@@ -257,6 +265,10 @@ pub struct MeasureAtom {
     /// Clef in force at this measure, repeated as a system header when the
     /// measure opens a system (`measurelayout.cpp:2530-2590`, `genClef`).
     pub clef_name: &'static str,
+    /// Clef type paired with `clef_name`; the generated system header needs
+    /// it for the glyph's staff line and for the key signature's 14 lines
+    /// (`tlayout.cpp:1696`, `:3443`).
+    pub clef: ClefType,
     /// Key signature in force at this measure, repeated as a system header
     /// when non-C (`measurelayout.cpp:2597-2660`, `genKeysig`).
     pub key_fifths: i8,
@@ -301,6 +313,7 @@ impl MeasureAtom {
             CLEF_LEFT_MARGIN,
             AtomKind::Clef {
                 name: self.clef_name,
+                clef: self.clef,
             },
         ));
         if self.key_fifths != 0 {
@@ -315,6 +328,7 @@ impl MeasureAtom {
                 AtomKind::KeySig {
                     fifths: self.key_fifths,
                     prev_fifths: self.key_fifths,
+                    clef: self.clef,
                 },
             ));
             header_width += self.key_fifths.unsigned_abs().min(7) as i32
@@ -1653,7 +1667,7 @@ fn compute_staff(
             // where the key signature segment can start.
             let name = clef_name(clef);
             let clef_x = CLEF_LEFT_MARGIN;
-            events.push(Atom::at_segment(clef_x, AtomKind::Clef { name }, 0));
+            events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, 0));
             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             has_clef = true;
         }
@@ -2177,12 +2191,18 @@ fn compute_staff(
                 .filter(|(track, _)| segment_staff(*track))
             {
                 match item {
-                    SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() && !has_clef => {
+                    // The header pass already drew the clef at the measure's
+                    // start tick; the other clef segments of the measure are
+                    // real clef changes and must be kept.
+                    SegmentItem::Clef(new_clef)
+                        if segment.kind.is_clef_type()
+                            && !(has_clef && segment.tick == measure.start_tick) =>
+                    {
                         clef = new_clef.concert;
                         bottom = bottom_line_note(clef);
                         let name = clef_name(clef);
                         let clef_x = x + CLEF_LEFT_MARGIN;
-                        events.push(Atom::at_segment(clef_x, AtomKind::Clef { name }, seg));
+                        events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, seg));
                         x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
                         has_clef = true;
                     }
@@ -2197,6 +2217,7 @@ fn compute_staff(
                                 AtomKind::KeySig {
                                     fifths,
                                     prev_fifths: previous,
+                                    clef,
                                 },
                                 seg,
                             ));
@@ -2252,6 +2273,7 @@ fn compute_staff(
             end_bar: bar_code(measure.end_bar_line),
             line_break,
             clef_name: clef_name(clef),
+            clef,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,

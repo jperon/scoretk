@@ -56,6 +56,7 @@ use scoretk_core::model::{Credit, Score};
 
 pub mod atoms;
 pub mod breaking;
+mod clef;
 mod credits;
 pub mod decor;
 pub mod display;
@@ -480,8 +481,7 @@ mod tests {
         let flat = flats_page
             .items
             .iter()
-            .filter(|item| item.kind == ItemKind::Accidental)
-            .next_back()
+            .rfind(|item| item.kind == ItemKind::Accidental)
             .expect("seven flats");
         assert_eq!(flat.origin().1, top + 7 * HALF_SP);
     }
@@ -503,7 +503,7 @@ mod tests {
         rest.kind = scoretk_core::model::ChordRestKind::Rest(scoretk_core::model::Rest::default());
         seg.set_element(track, SegmentItem::ChordRest(rest));
         measure.add_segment(seg);
-        let mut seg = Segment::new(SegmentType::Clef, Fraction::new(1, 2), 1);
+        let mut seg = Segment::new(SegmentType::Clef, Fraction::new(1, 4), 1);
         seg.set_element(track, SegmentItem::Clef(Clef::new(ClefType::F)));
         measure.add_segment(seg);
         let mut seg = Segment::new(SegmentType::KeySig, Fraction::new(1, 2), 1);

@@ -30,7 +30,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use scoretk_core::model::{BeamMode, Credit, LyricsSyllabic, Score, StemDirection};
+use scoretk_core::model::{BeamMode, ClefType, Credit, LyricsSyllabic, Score, StemDirection};
 use scoretk_smufl::{anchor, glyph, text_advance, text_glyph, units_to_fixed, UPEM};
 
 use crate::atoms::{flag_name, rest_name, Atom, AtomKind, ChordAtom, LyricAtom, MeasureAtom};
@@ -1171,7 +1171,7 @@ fn measure_header_end(
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
         let width = match event.kind {
-            AtomKind::Clef { name } => glyph(name)
+            AtomKind::Clef { name, .. } => glyph(name)
                 .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
                 .unwrap_or(SP),
             AtomKind::KeySig { fifths, .. } => {
@@ -1316,13 +1316,24 @@ fn place_barline(out: &mut DisplayList, code: crate::atoms::BarCode, x: i32, y: 
     }
 }
 
-/// SMuFL key-signature positions on a five-line treble staff, in half-space
-/// line units (top line = 0). // Port of `keysig.cpp`'s sharp/flat order and
-/// `tdraw.cpp:2099` (`TDraw::draw(const KeySig*)`).
-const SHARP_LINES: [i32; 7] = [0, 3, -1, 2, 5, 1, 4];
-const FLAT_LINES: [i32; 7] = [4, 1, 5, 2, 6, 3, 0];
-
-fn place_key_sig(out: &mut DisplayList, fifths: i8, prev_fifths: i8, x: i32, y: i32) {
+/// SMuFL key-signature positions, in half-space line units (top line = 0).
+///
+/// // Port of `tlayout.cpp:3443` (`ClefInfo::lines(clef)`) and
+/// `tdraw.cpp:2106-2113` (`y = ks.line * step`, `step = spatium / 2`): the
+/// fourteen positions depend on the clef in force, in sharp order then flat
+/// order. The former table hardcoded the G row for every clef (and had `0`
+/// instead of `7` for its seventh flat).
+fn place_key_sig(
+    out: &mut DisplayList,
+    fifths: i8,
+    prev_fifths: i8,
+    clef: ClefType,
+    x: i32,
+    y: i32,
+) {
+    let lines = crate::clef::key_signature_lines(clef);
+    let sharp_line = |index: usize| i32::from(lines[index.min(6)]);
+    let flat_line = |index: usize| i32::from(lines[7 + index.min(6)]);
     let mut gx = x;
     // // Port of `KeySig::layout` / `measurelayout.cpp:2597-2660`: when the
     // key changes, naturals cancel the accidentals that are no longer in
@@ -1334,7 +1345,7 @@ fn place_key_sig(out: &mut DisplayList, fifths: i8, prev_fifths: i8, x: i32, y: 
         0
     };
     for index in (fifths.max(0) as usize)..(fifths.max(0) as usize + cancel_sharps) {
-        let width = cancel_glyph(out, SHARP_LINES[index.min(6)], gx, y);
+        let width = cancel_glyph(out, sharp_line(index), gx, y);
         gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
     }
     let cancel_flats = if prev_fifths < 0 {
@@ -1345,15 +1356,15 @@ fn place_key_sig(out: &mut DisplayList, fifths: i8, prev_fifths: i8, x: i32, y: 
     for index in (fifths.min(0).unsigned_abs() as usize)
         ..(fifths.min(0).unsigned_abs() as usize + cancel_flats)
     {
-        let width = cancel_glyph(out, FLAT_LINES[index.min(6)], gx, y);
+        let width = cancel_glyph(out, flat_line(index), gx, y);
         gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
     }
     let count = fifths.unsigned_abs().min(7) as usize;
     for index in 0..count {
         let (line, name) = if fifths > 0 {
-            (SHARP_LINES[index], "accidentalSharp")
+            (sharp_line(index), "accidentalSharp")
         } else {
-            (FLAT_LINES[index], "accidentalFlat")
+            (flat_line(index), "accidentalFlat")
         };
         out.glyph(ItemKind::Accidental, name, gx, y + line * HALF_SP);
         // // Port of `styledef.cpp:241` (`keysigAccidentalDistance` 0.3 sp):
@@ -2289,15 +2300,22 @@ fn place_event(
     rest_merged: bool,
 ) {
     match event.kind {
-        AtomKind::Clef { name } => {
-            // Leland's clef origin sits near the second staff line; the
-            // horizontal margin is `clefLeftMargin` (styledef.cpp:174).
-            out.glyph(ItemKind::Clef, name, x, y + 2 * SP);
+        AtomKind::Clef { name, clef } => {
+            // // Port of `tlayout.cpp:1694-1727`: the table's line fixes the
+            // glyph origin; `lineDist` is 1.0 on our five-line staff, so the
+            // offset from the top line is `(5 - line) * spatium`.
+            out.glyph(
+                ItemKind::Clef,
+                name,
+                x,
+                y + crate::clef::origin_offset(clef, SP),
+            );
         }
         AtomKind::KeySig {
             fifths,
             prev_fifths,
-        } => place_key_sig(out, fifths, prev_fifths, x, y),
+            clef,
+        } => place_key_sig(out, fifths, prev_fifths, clef, x, y),
         AtomKind::TimeSig {
             numerator,
             denominator,
@@ -3700,7 +3718,13 @@ mod tests {
         };
         let mut with_header = atom(4);
         with_header.events = vec![
-            Atom::simple(SP, AtomKind::Clef { name: "clefG" }),
+            Atom::simple(
+                SP,
+                AtomKind::Clef {
+                    name: "clefG",
+                    clef: ClefType::G,
+                },
+            ),
             Atom::simple(
                 4 * SP,
                 AtomKind::TimeSig {
@@ -3815,12 +3839,19 @@ mod tests {
             width: note_x + SEGMENT_WIDTH,
             spring: 1024,
             events: vec![
-                Atom::simple(clef_x, AtomKind::Clef { name: "gClef" }),
+                Atom::simple(
+                    clef_x,
+                    AtomKind::Clef {
+                        name: "gClef",
+                        clef: ClefType::G,
+                    },
+                ),
                 Atom::simple(
                     key_x,
                     AtomKind::KeySig {
                         fifths: 4,
                         prev_fifths: 4,
+                        clef: ClefType::G,
                     },
                 ),
                 Atom::simple(
