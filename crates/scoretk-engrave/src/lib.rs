@@ -350,27 +350,43 @@ impl Engraver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::{HALF_SP, SP};
+    use alloc::vec;
     use scoretk_core::model::{
-        Chord, ChordRest, Clef, ClefType, Credit, CreditStyle, Duration, Fraction, KeySig, Measure,
-        Note, Part, RichText, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
+        Chord, ChordRest, Clef, ClefType, Credit, CreditStyle, Duration, Fraction, Key, KeySig,
+        Measure, Note, Part, RichText, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
     };
 
+    /// Top line of the first staff, in fixed-point staff spaces. Staff lines
+    /// are pixel-snapped rectangles centred on their y (`tdraw.cpp`), so the
+    /// origin is the rectangle's top edge plus half its width.
+    fn staff_top(page: &DisplayList) -> i32 {
+        page.items
+            .iter()
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .filter_map(|item| match item.geometry {
+                crate::display::Geometry::Rect { y, .. } => Some(y),
+                _ => None,
+            })
+            .min()
+            .expect("a staff line")
+            + crate::style::STAFF_LINE_WIDTH / 2
+    }
+
     fn one_staff_score() -> Score {
+        one_staff_score_with(ClefType::G, Key::G)
+    }
+
+    fn one_staff_score_with(clef: ClefType, key: Key) -> Score {
         let mut score = Score::new();
         let part = score.add_part(Part::new("Piano", "Pno."));
         score.add_staff_with(part, Staff::new(part));
         let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
         let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
-        seg.set_element(
-            Track::from_raw(0),
-            SegmentItem::Clef(Clef::new(ClefType::G)),
-        );
+        seg.set_element(Track::from_raw(0), SegmentItem::Clef(Clef::new(clef)));
         measure.add_segment(seg);
         let mut seg = Segment::new(SegmentType::KeySig, Fraction::ZERO, 1);
-        seg.set_element(
-            Track::from_raw(0),
-            SegmentItem::KeySig(KeySig::new(scoretk_core::model::Key::G)),
-        );
+        seg.set_element(Track::from_raw(0), SegmentItem::KeySig(KeySig::new(key)));
         measure.add_segment(seg);
         let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
         seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
@@ -392,6 +408,125 @@ mod tests {
         }
         score.add_measure(measure);
         score
+    }
+
+    /// Clef glyph origin on the staff line declared by its `ClefType`.
+    ///
+    /// // Port of `tlayout.cpp:1696`: `yoff = lineDist * (5 - ClefInfo::line)`
+    /// before the `spatium` scale, and `clef.cpp:51` gives line 2 to G,
+    /// `clef.cpp:73` line 4 to F, `clef.cpp:62` line 3 to C3. On a five-line
+    /// staff the top line is y = 0, so G, F and C3 sit 3, 1 and 2 sp below it.
+    #[test]
+    fn clef_glyph_origin_follows_the_staff_line_of_its_type() {
+        for (clef, offset) in [
+            (ClefType::G, 3 * SP),
+            (ClefType::F, SP),
+            (ClefType::C3, 2 * SP),
+        ] {
+            let score = one_staff_score_with(clef, Key::C);
+            let engraver = Engraver::from_score(&score).unwrap();
+            let page = engraver.page(0);
+            let top = staff_top(&page);
+            let glyph = page
+                .items
+                .iter()
+                .find(|item| item.kind == ItemKind::Clef)
+                .expect("one header clef");
+            assert_eq!(glyph.origin().1, top + offset, "{clef:?}");
+        }
+    }
+
+    /// A key signature follows the lines of the clef in force.
+    ///
+    /// // Port of `tlayout.cpp:3443` (`ClefInfo::lines(clef)`) and
+    /// `tdraw.cpp:2106-2113` (`y = ks.line * step`, `step = spatium / 2`).
+    /// `clef.cpp:73` puts the first F-clef sharp on line 2, i.e. the second
+    /// line from the top, one staff space below the top line.
+    #[test]
+    fn bass_clef_key_signature_uses_the_bass_clef_lines() {
+        let score = one_staff_score_with(ClefType::F, Key::G);
+        let engraver = Engraver::from_score(&score).unwrap();
+        let page = engraver.page(0);
+        let top = staff_top(&page);
+        let sharp = page
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Accidental)
+            .expect("one sharp");
+        assert_eq!(sharp.origin().1, top + SP);
+    }
+
+    /// Treble is the witness: its key-signature positions must not move.
+    /// The seventh flat of C-flat major sits on line 7 of the G row
+    /// (`clef.cpp:51`, last entry `7`), not on the top line.
+    #[test]
+    fn treble_key_signature_positions_are_unchanged() {
+        let sharp_page = {
+            let score = one_staff_score_with(ClefType::G, Key::G);
+            Engraver::from_score(&score).unwrap().page(0).clone()
+        };
+        let top = staff_top(&sharp_page);
+        let sharp = sharp_page
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Accidental)
+            .expect("one sharp");
+        assert_eq!(sharp.origin().1, top, "first G-clef sharp stays on line 0");
+
+        let flats_page = {
+            let score = one_staff_score_with(ClefType::G, Key::C_FLAT);
+            Engraver::from_score(&score).unwrap().page(0).clone()
+        };
+        let flat = flats_page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Accidental)
+            .next_back()
+            .expect("seven flats");
+        assert_eq!(flat.origin().1, top + 7 * HALF_SP);
+    }
+
+    /// A clef change inside a measure moves both the clef glyph and the key
+    /// signature that follows it (`atoms.rs`'s per-segment `clef`).
+    #[test]
+    fn a_mid_measure_clef_change_moves_the_following_key_signature() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let track = Track::from_raw(0);
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        let mut rest = ChordRest::chord(Duration::whole());
+        rest.kind = scoretk_core::model::ChordRestKind::Rest(scoretk_core::model::Rest::default());
+        seg.set_element(track, SegmentItem::ChordRest(rest));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::Clef, Fraction::new(1, 2), 1);
+        seg.set_element(track, SegmentItem::Clef(Clef::new(ClefType::F)));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::KeySig, Fraction::new(1, 2), 1);
+        seg.set_element(track, SegmentItem::KeySig(KeySig::new(Key::G)));
+        measure.add_segment(seg);
+        score.add_measure(measure);
+
+        let engraver = Engraver::from_score(&score).unwrap();
+        let page = engraver.page(0);
+        let top = staff_top(&page);
+        let clefs: Vec<i32> = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Clef)
+            .map(|item| item.origin().1)
+            .collect();
+        assert_eq!(clefs, vec![top + 3 * SP, top + SP], "G then F");
+        let sharp = page
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Accidental)
+            .expect("one sharp after the clef change");
+        assert_eq!(sharp.origin().1, top + SP, "the sharp follows F, not G");
     }
 
     /// A 70 % staff has 70 % noteheads (and stems, ledgers and lyrics),
