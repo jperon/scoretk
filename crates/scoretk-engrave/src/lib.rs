@@ -227,12 +227,8 @@ impl Engraver {
         // Visibility and the resulting system heights are decided once in
         // `breaking::compute_with_atoms`, before pages are assigned; the
         // skylines below can only widen them.
-        let (mut systems, atoms) = breaking::compute_with_atoms(
-            &atoms,
-            &spec,
-            &staffs,
-            options.ignore_encoded_breaks,
-        );
+        let (mut systems, atoms) =
+            breaking::compute_with_atoms(&atoms, &spec, &staffs, options.ignore_encoded_breaks);
         // A preliminary layout gives the shapes of every drawn item; their
         // skylines then set the minimum staff and system distances before
         // the final page is laid out (`systemlayout.cpp:2485-2581, 2900-2989`).

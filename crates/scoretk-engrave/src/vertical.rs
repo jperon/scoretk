@@ -186,7 +186,8 @@ fn page_gaps(
                     .and_then(|index| staffs.get(index))
                     .map_or(STAFF_HEIGHT, StaffInfo::height);
                 (
-                    system.staff_offsets[position] - system.staff_offsets[position - 1]
+                    system.staff_offsets[position]
+                        - system.staff_offsets[position - 1]
                         - previous_height,
                     factor,
                     max_spacing * 1024 / factor.max(1),

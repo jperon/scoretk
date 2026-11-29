@@ -176,18 +176,12 @@ fn collect_systems(
 /// hide all of them. It is the counterpart of MuseScore's `visibleStaves`
 /// (`systemlayout.cpp:2472-2483`), where `SysStaff::show()` already encodes
 /// `showIfEntireSystemEmpty`.
-fn visible_staves(
-    system: &SystemPlan,
-    all: &[Vec<MeasureAtom>],
-    spec: &PageSpec,
-) -> Vec<usize> {
+fn visible_staves(system: &SystemPlan, all: &[Vec<MeasureAtom>], spec: &PageSpec) -> Vec<usize> {
     if !spec.hide_empty_staves || system.first == 0 {
         return (0..all.len()).collect();
     }
     let kept: Vec<usize> = (0..all.len())
-        .filter(|&index| {
-            crate::atoms::staff_has_notes(&all[index], system.first, system.count)
-        })
+        .filter(|&index| crate::atoms::staff_has_notes(&all[index], system.first, system.count))
         .collect();
     if kept.is_empty() {
         (0..all.len()).collect()
@@ -402,8 +396,7 @@ pub fn compute_with_atoms(
             .filter_map(|&index| staffs.get(index).cloned())
             .collect();
         let positions: alloc::vec::Vec<usize> = (0..system.visible_staves.len()).collect();
-        let (offsets, height) =
-            crate::staffs::system_offsets_and_height(&subset, &positions, spec);
+        let (offsets, height) = crate::staffs::system_offsets_and_height(&subset, &positions, spec);
         system.staff_offsets = offsets;
         system.height = height;
     }
