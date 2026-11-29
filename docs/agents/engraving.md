@@ -2415,6 +2415,7 @@ output, if any, goes to stderr.
 | `set <key> <value>` | `ok`, or `err <message>`; applies to the next `open` calls |
 | `open <width> <height> <path>` | `ok <page_count>` or `err <message>` |
 | `page <n>` | `ok <bytes> <height>` then exactly `<bytes> = width × height` raw grey bytes (0 black, 255 white, row by row, no stride), or `err <message>` |
+| `measures <n>` | `ok <first> <last> <total>` (1-based ordinals drawn on page `n`), or `err <message>` |
 | `close` | `ok` (releases the document) |
 | `quit` | process exits 0, no reply |
 | EOF on stdin | process exits 0 |
@@ -2428,6 +2429,12 @@ fit the screen is laid out whole on a page of its own, `breaking::repaginate`)
 grows to the bottom of the lowest drawn item plus the page's bottom margin,
 rounded up to the next pixel. Nothing is ever clipped at the screen height, and
 there is no offset or scroll parameter.
+
+`measures <n>` uses the same 0-based page numbering as `page`; an overlap
+repeats a measure on the next page, so the next page can start before the
+previous one ends. It reads `Engraver::page_measures` (page ranges and atoms)
+without rendering a page; errors are `err no document open`, `err invalid page
+index` and the same out-of-range message as `page`.
 
 `set` takes two settings, both multipliers defaulting to 1.0 and bounded to
 3.0 above (out-of-range, non-finite or unknown values are `err` and leave the
