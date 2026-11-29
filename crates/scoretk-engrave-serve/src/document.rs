@@ -122,6 +122,13 @@ impl Document {
         self.engraver.page_count()
     }
 
+    /// 1-based ordinals of the first and last measure drawn on a page and
+    /// the score's total measures. Reads the plan only: no page is rendered,
+    /// so the reusable grey buffer is left untouched.
+    pub fn page_measures(&self, page: usize) -> Option<(usize, usize, usize)> {
+        self.engraver.page_measures(page)
+    }
+
     pub fn dimensions(&self) -> (usize, usize) {
         (self.width, self.height)
     }

@@ -18,8 +18,8 @@
 //! Line protocol of the persistent engraving process.
 //!
 //! Commands: `version`, `set <key> <value>`, `open <width> <height> <path>`,
-//! `parts`, `page <n>`, `close`, `quit`. Replies are `ok …` or `err <one-line
-//! message>`; a `page` reply is `ok <bytes> <height>` followed by exactly
+//! `parts`, `page <n>`, `measures <n>`, `close`, `quit`. Replies are `ok …` or
+//! `err <one-line message>`; a `page` reply is `ok <bytes> <height>` followed by exactly
 //! `<bytes> = width × height` raw grey bytes. `height` is the screen height
 //! given to `open`, unless the page's content is taller: it is then the
 //! bottom of the lowest drawn item plus the bottom margin, in pixels. A
@@ -50,6 +50,13 @@
 //! `name` is the long name, else the abbreviation, else `Part <index>`, with
 //! `RichText` line breaks collapsed to spaces (the protocol is line-based).
 //! It requires an open document, since a part list belongs to a score.
+//!
+//! `measures <n>` replies `ok <first> <last> <total>`: 1-based ordinals of
+//! the first and last measure drawn on page `n` (numbered like `page`, so
+//! `set overlap` repeats a measure on the next page), and the score's total
+//! number of measures. It reads the cached layout plan only: no page is
+//! rendered. Errors are `err no document open`, `err invalid page index` and
+//! the same `err page … out of range` as `page`.
 
 use std::any::Any;
 use std::io::{self, BufRead, Write};
@@ -115,6 +122,7 @@ impl<W: Write> Server<W> {
             "open" => self.open(rest)?,
             "parts" => self.parts()?,
             "page" => self.page(rest)?,
+            "measures" => self.measures(rest)?,
             "close" => {
                 self.doc = None;
                 Self::reply(&mut self.out, "ok")?;
@@ -311,6 +319,25 @@ impl<W: Write> Server<W> {
             Ok(result) => result,
             Err(payload) => Self::reply(out, &format!("err {}", internal_error(payload))),
         }
+    }
+
+    /// `measures <n>`: measure ordinals of the page, from the cached plan.
+    /// The single reply has no payload; no page is drawn.
+    fn measures(&mut self, rest: &str) -> io::Result<()> {
+        let Ok(index) = rest.trim().parse::<usize>() else {
+            return Self::reply(&mut self.out, "err invalid page index");
+        };
+        let Some(document) = self.doc.as_ref() else {
+            return Self::reply(&mut self.out, "err no document open");
+        };
+        let text = match document.page_measures(index) {
+            Some((first, last, total)) => format!("ok {first} {last} {total}"),
+            None => format!(
+                "err page {index} out of range (document has {} pages)",
+                document.page_count()
+            ),
+        };
+        Self::reply(&mut self.out, &text)
     }
 
     fn reply(out: &mut W, text: &str) -> io::Result<()> {
