@@ -290,6 +290,23 @@ impl Engraver {
         )
     }
 
+    /// 1-based ordinals of the first and last measure drawn on a page, and
+    /// the total number of measures in the score. Reads the cached page
+    /// range, systems and atoms only: no display list is built and the score
+    /// is not re-read. `None` for an out-of-range page or a page that draws
+    /// no system.
+    pub fn page_measures(&self, page: usize) -> Option<(usize, usize, usize)> {
+        let range = self.pages.get(page)?;
+        let drawn = self
+            .systems
+            .get(range.first..range.first.checked_add(range.count)?)?;
+        let (first_system, last_system) = (drawn.first()?, drawn.last()?);
+        let first = first_system.first + 1;
+        let last = last_system.first + last_system.count;
+        let total = self.atoms.first().map_or(last, |atoms| atoms.len());
+        Some((first, last, total))
+    }
+
     /// The visible staves engraved by this instance.
     pub fn staffs(&self) -> &[StaffInfo] {
         &self.staffs
