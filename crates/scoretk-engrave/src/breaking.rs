@@ -705,7 +705,10 @@ mod tests {
             .collect();
         let systems = compute(&atoms, &spec);
         let plain = page_ranges(&systems, &spec, 0);
-        assert!(plain.len() > 1 && plain[0].count > 1, "test score must have several systems per page");
+        assert!(
+            plain.len() > 1 && plain[0].count > 1,
+            "test score must have several systems per page"
+        );
 
         // Without overlap, every range is exactly the canonical page.
         for (page, range) in plain.iter().enumerate() {
@@ -725,7 +728,10 @@ mod tests {
         // measure range, and it is redrawn at the top of page 1.
         assert_eq!(overlap[1].first, last_on_first);
         assert_eq!(
-            (systems[overlap[1].first].first, systems[overlap[1].first].count),
+            (
+                systems[overlap[1].first].first,
+                systems[overlap[1].first].count
+            ),
             (systems[last_on_first].first, systems[last_on_first].count)
         );
         assert_eq!(

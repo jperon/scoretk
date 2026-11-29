@@ -277,14 +277,8 @@ impl Engraver {
         // The vertical passes below use the canonical pages, never the
         // overlaps: an overlap only changes which systems are redrawn.
         let canonical_pages = breaking::page_ranges(&systems, &spec, 0);
-        let skylines = layout::all_skylines(
-            &atoms,
-            &spec,
-            &systems,
-            &staffs,
-            &credits,
-            &canonical_pages,
-        );
+        let skylines =
+            layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits, &canonical_pages);
         vertical::apply_skylines(&mut systems, &skylines, &staffs, &spec);
         breaking::repaginate(&mut systems, &spec);
         vertical::distribute_all(&mut systems, &staffs, &spec);
@@ -864,8 +858,7 @@ mod tests {
         let last_on_first = plain
             .systems()
             .iter()
-            .filter(|system| system.page == 0)
-            .last()
+            .rfind(|system| system.page == 0)
             .expect("a system on page 0");
         let repeated = last_on_first.first;
         let first_measure = |page: &layout_data::PageLayout| {
