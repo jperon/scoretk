@@ -670,17 +670,19 @@ mod tests {
             hide_empty_staves: true,
             ..PageSpec::default()
         };
-        let mut systems = vec![plan(0, vec![0, 8 * SP])];
+        // One offset per original staff, as before the fix, with the middle
+        // slot empty (`build_page_with_skylines` only fills visible slots)
+        // and the plan declaring only staves 0 and 2 visible.
+        let mut systems = vec![plan(0, vec![0, 8 * SP, 16 * SP])];
         systems[0].visible_staves = vec![0, 2];
-        systems[0].height = 8 * SP + STAFF_HEIGHT;
-        let mut hidden = staff_skyline();
-        hidden.add(SP, STAFF_HEIGHT, SP + 100, 40 * SP, STAFF_HEIGHT, 0);
+        systems[0].height = 16 * SP + STAFF_HEIGHT;
         let mut upper = staff_skyline();
         upper.add(SP, STAFF_HEIGHT, SP + 100, 8 * SP, STAFF_HEIGHT, 0);
-        let skylines = vec![vec![upper, hidden, staff_skyline()]];
+        let skylines = vec![vec![upper, staff_skyline(), Skyline::new()]];
         apply_skylines(&mut systems, &[skylines], &[], &spec);
-        // Style floor: 4 sp staff height + 6 sp distance. The hidden staff's
-        // 40 sp protrusion would have pushed staff 2 far below that.
+        // Style floor: 4 sp staff height + 6 sp distance. The old loop also
+        // compared the empty middle slot and charged the hidden staff's
+        // height, leaving a 24 sp system height instead of 14 sp.
         assert_eq!(systems[0].staff_offsets[1], 10 * SP);
         assert_eq!(systems[0].height, 10 * SP + STAFF_HEIGHT);
     }
