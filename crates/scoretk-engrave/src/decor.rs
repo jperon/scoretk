@@ -108,6 +108,30 @@ pub fn part_mag(staffs: &[StaffInfo], part: usize) -> i32 {
         .unwrap_or(1024)
 }
 
+/// Em of an instrument name, in fixed staff spaces, for a part whose largest
+/// staff magnitude is `part_mag` (see [`part_mag`]).
+///
+/// In Verovio mode (`PageSpec::lyric_em_override`, set by `cantus`'s
+/// "Taille du texte" setting) Verovio draws every instrument label with the
+/// lyric font's point size at the staff size; `verovio/src/view_page.cpp`,
+/// `View::DrawLabels`:
+///
+/// ```text
+/// FontInfo labelTxt = m_doc->GetDrawingTextFont(staffSize, textStyle);
+/// labelTxt.SetPointSize(m_doc->GetDrawingLyricFont(staffSize)->GetPointSize());
+/// ```
+///
+/// so the label em is the lyric em scaled by the part's staff magnitude, as
+/// a lyric syllable is (`TextMetrics::with_lyric_mag`). Without the override
+/// (MuseScore/CLI default) the `longInstrumentFontSize` /
+/// `shortInstrumentFontSize` style size is kept, byte for byte.
+fn instrument_name_em(spec: &PageSpec, style_size: f64, part_mag: i32) -> i32 {
+    let em = spec
+        .lyric_em_override
+        .unwrap_or_else(|| text_em(spec, style_size));
+    em * part_mag / 1024
+}
+
 /// Total width of the visible brackets/braces of a system, including the gap
 /// to the staff lines (`SystemLayout::totalBracketOffset`,
 /// `systemlayout.cpp:2215-2277`).
@@ -147,7 +171,6 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
     } else {
         spec.short_instrument_font_size
     };
-    let em = text_em(spec, size);
     let names_width = staffs
         .iter()
         .enumerate()
@@ -164,7 +187,7 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
             };
             // The name's point size follows the part's largest staff
             // (`InstrumentName::largestStaffSpatium`, see [`part_mag`]).
-            let em = em * part_mag(staffs, staff.part) / 1024;
+            let em = instrument_name_em(spec, size, part_mag(staffs, staff.part));
             // `SystemLayout::instrumentNamesWidth` reads the width of the
             // text item (`systemlayout.cpp:2192-2210`); a multi-line name is
             // as wide as its widest line, not as the sum of its lines.
@@ -293,7 +316,7 @@ pub fn place_instrument_names(
             spec.short_instrument_font_size
         };
         // `InstrumentName::largestStaffSpatium` (`dom/instrumentname.cpp:86-106`).
-        let em = text_em(spec, size) * part_mag(staffs, staff.part) / 1024;
+        let em = instrument_name_em(spec, size, part_mag(staffs, staff.part));
         let text = if first_system {
             &staff.long_name
         } else {
@@ -647,6 +670,109 @@ mod tests {
             narrow < wide,
             "the indent must follow the reduced name ({narrow} >= {wide})"
         );
+    }
+
+    #[test]
+    fn verovio_lyric_size_is_the_instrument_name_em() {
+        // Verovio mode (`spec.lyric_em_override`, `cantus`): instrument labels
+        // take the lyric font's point size at the staff size
+        // (`verovio/src/view_page.cpp`, `View::DrawLabels`:
+        // `labelTxt.SetPointSize(m_doc->GetDrawingLyricFont(staffSize)->GetPointSize())`),
+        // so the "Taille du texte" setting must grow the names with the
+        // syllables. The label is a system child and follows the part's
+        // largest staff magnitude (`InstrumentName::largestStaffSpatium`).
+        let mut staffs = vec![staff(0, 0, 1, false), staff(1, 0, 1, false)];
+        staffs[0].long_name = "Violon".into();
+        staffs[0].short_name = "Vln.".into();
+        staffs[1].short_name = "Alt.".into();
+        let system = system(2);
+        let drawn_sizes = |staffs: &[StaffInfo], spec: &PageSpec, first: bool| {
+            let mut out = DisplayList::new(0);
+            place_instrument_names(&mut out, spec, staffs, &system, 20 * SP, first);
+            let sizes: Vec<i32> = out
+                .items
+                .iter()
+                .filter(|item| item.kind == ItemKind::InstrumentName)
+                .filter_map(|item| match item.geometry {
+                    Geometry::Text { size, .. } => Some(size),
+                    _ => None,
+                })
+                .collect();
+            assert!(!sizes.is_empty(), "the names are drawn");
+            sizes
+        };
+        let mut spec = PageSpec::default();
+        for (lyric_size, expected) in [(3.0, 1536), (6.0, 3072)] {
+            spec.lyric_em_override = Some(crate::options::lyric_em_mei(lyric_size));
+            assert_eq!(crate::layout::lyric_em(&spec), expected);
+            // Both the long name (first system) and the short one (later
+            // systems) use the lyric em.
+            for first in [true, false] {
+                assert!(
+                    drawn_sizes(&staffs, &spec, first)
+                        .iter()
+                        .all(|size| *size == expected),
+                    "lyricSize {lyric_size}: every instrument name must be {expected} \
+                     (the lyric em), first system: {first}"
+                );
+            }
+            // The reserved indent follows the same em.
+            let indent = system_left_indent(&spec, &staffs, true);
+            let em = expected;
+            assert!(
+                indent >= text_run_width("Violon", em, false) + spec.instrument_name_offset,
+                "the indent must reserve the lyric-sized name"
+            );
+        }
+        // The name still follows `part_mag`: half a staff, half the em.
+        spec.lyric_em_override = Some(crate::options::lyric_em_mei(6.0));
+        staffs[0].mag = 512;
+        assert_eq!(
+            drawn_sizes(&staffs, &spec, true)[0],
+            3072 / 2,
+            "a 50 % part must draw its lyric-sized name at half the em"
+        );
+    }
+
+    #[test]
+    fn muse_score_instrument_name_em_ignores_the_lyric_size_without_override() {
+        // The MuseScore/CLI default (`lyric_em_override == None`) keeps the
+        // instrument-name text styles byte for byte: the legacy lyric-size
+        // path (`lyric_font_size`) and any lyric override must not move them.
+        let mut staffs = vec![staff(0, 0, 1, false), staff(1, 0, 1, false)];
+        staffs[0].long_name = "Violon".into();
+        staffs[1].long_name = "Alto".into();
+        let system = system(2);
+        let drawn_sizes = |spec: &PageSpec, first: bool| {
+            let mut out = DisplayList::new(0);
+            place_instrument_names(&mut out, spec, &staffs, &system, 20 * SP, first);
+            let sizes: Vec<i32> = out
+                .items
+                .iter()
+                .filter(|item| item.kind == ItemKind::InstrumentName)
+                .filter_map(|item| match item.geometry {
+                    Geometry::Text { size, .. } => Some(size),
+                    _ => None,
+                })
+                .collect();
+            assert!(!sizes.is_empty(), "the names are drawn");
+            sizes
+        };
+        let spec = PageSpec::default();
+        assert_eq!(spec.lyric_em_override, None);
+        let long = text_em(&spec, spec.long_instrument_font_size);
+        let short = text_em(&spec, spec.short_instrument_font_size);
+        assert!(drawn_sizes(&spec, true).iter().all(|size| *size == long));
+        assert!(drawn_sizes(&spec, false).iter().all(|size| *size == short));
+        // Even when the style itself asks for a different lyric size, the
+        // names keep their own styles.
+        // Only the override switches the name to the lyric em, never the
+        // lyric style on its own.
+        let other = PageSpec {
+            lyric_font_size: 20.0,
+            ..spec
+        };
+        assert!(drawn_sizes(&other, true).iter().all(|size| *size == long));
     }
 
     #[test]
