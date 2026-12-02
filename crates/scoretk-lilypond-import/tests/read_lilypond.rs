@@ -6497,6 +6497,117 @@ fn score_midi_unfold_identique_garde_la_partition_gravee() {
     assert!(score.playback.unfold_repeats, "dépliage de lecture");
 }
 
+/// Cas réel (Morandi, « Courons à la fête ») : dans le score MIDI,
+/// `\unfoldRepeats` enveloppe **toute** une variable — un `\transpose` puis un
+/// `\new ChoirStaff` — et non la musique de chaque voix. La comparaison doit
+/// retirer l'enveloppe où qu'elle soit au-dessus des voix.
+#[test]
+fn score_midi_unfold_autour_d_un_transpose_et_d_un_choirstaff() {
+    let source = r#"\version "2.24.0"
+\language "english"
+soprano = \fixed c'' {
+  c'1 \repeat volta 2 { d'1 e'1 f'1 }
+}
+musique = { \transpose g e
+  <<
+    \new ChoirStaff <<
+      \new Staff = "sa" <<
+        \new Voice = "soprano" { \voiceOne \soprano }
+      >>
+      \new Lyrics \lyricsto "soprano" { la la la }
+    >>
+  >>
+}
+\score { \musique \layout { } }
+\score { \unfoldRepeats \musique \midi { } }
+"#;
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(score.measures.len(), 4, "mesures de la partition gravée");
+    assert_eq!(score.measures[3].repeat_count, 2, "reprise conservée");
+    assert!(score.playback.unfold_repeats, "dépliage de lecture");
+}
+
+/// Même exigence quand le `\unfoldRepeats` du score MIDI est posé plus bas,
+/// au-dessus de la musique de chaque voix plutôt qu'autour de la variable
+/// entière : la comparaison doit le retirer où qu'il soit au-dessus des voix.
+#[test]
+fn score_midi_unfold_au_dessus_de_chaque_voix() {
+    let source = r#"\version "2.24.0"
+\language "english"
+soprano = \fixed c'' { c'1 \repeat volta 2 { d'1 e'1 f'1 } }
+alto = \fixed c' { g1 \repeat volta 2 { a1 b1 c'1 } }
+\score {
+  \transpose g e <<
+    \new ChoirStaff <<
+      \new Staff = "sa" <<
+        \new Voice = "soprano" { \voiceOne \soprano }
+        \new Voice = "alto" { \voiceTwo \alto }
+      >>
+      \new Lyrics \lyricsto "soprano" { la la la }
+    >>
+  >>
+  \layout { }
+}
+\score {
+  \transpose g e <<
+    \new ChoirStaff <<
+      \new Staff = "sa" <<
+        \new Voice = "soprano" { \voiceOne \unfoldRepeats \soprano }
+        \new Voice = "alto" { \voiceTwo \unfoldRepeats \alto }
+      >>
+      \new Lyrics \lyricsto "soprano" { la la la }
+    >>
+  >>
+  \midi { }
+}
+"#;
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(score.measures.len(), 4, "mesures de la partition gravée");
+    assert_eq!(score.measures[3].repeat_count, 2, "reprise conservée");
+    assert!(score.playback.unfold_repeats, "dépliage de lecture");
+}
+
+/// `\unfoldRepeats` autour de la simultanée qui ouvre les voix d'une portée :
+/// l'enveloppe est alors au-dessus des `\new Voice`, pas dans leur musique.
+#[test]
+fn score_midi_unfold_autour_des_voix_d_une_portee() {
+    let source = r#"\version "2.24.0"
+\language "english"
+soprano = \fixed c'' { c'1 \repeat volta 2 { d'1 e'1 f'1 } }
+alto = \fixed c' { g1 \repeat volta 2 { a1 b1 c'1 } }
+\score {
+  \transpose g e <<
+    \new ChoirStaff <<
+      \new Staff = "sa" <<
+        \new Voice = "soprano" { \voiceOne \soprano }
+        \new Voice = "alto" { \voiceTwo \alto }
+      >>
+      \new Lyrics \lyricsto "soprano" { la la la }
+    >>
+  >>
+  \layout { }
+}
+\score {
+  \transpose g e <<
+    \new ChoirStaff <<
+      \new Staff = "sa" <<
+        \unfoldRepeats <<
+          \new Voice = "soprano" { \voiceOne \soprano }
+          \new Voice = "alto" { \voiceTwo \alto }
+        >>
+      >>
+      \new Lyrics \lyricsto "soprano" { la la la }
+    >>
+  >>
+  \midi { }
+}
+"#;
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(score.measures.len(), 4, "mesures de la partition gravée");
+    assert_eq!(score.measures[3].repeat_count, 2, "reprise conservée");
+    assert!(score.playback.unfold_repeats, "dépliage de lecture");
+}
+
 /// `\\keepWithTag` filtre le résultat d'un `\\relative` : la conversion
 /// relative parcourt **toutes** les branches, y compris celles que le filtre
 /// retire ensuite. Le lecteur filtrait d'abord, changeant l'octave de la

@@ -30,8 +30,10 @@
 //! On ne retient un intervalle que si, après avoir retiré les enveloppes
 //! `\transpose` de tête, les voix des deux partitions sont **structurellement
 //! égales** (mêmes variables, mêmes notes, mêmes durées). Toute autre
-//! différente — une note changée, `\unfoldRepeats` non transparent, un nombre
-//! de portées différent — fait renoncer à l'enregistrement.
+//! différence — une note changée, un nombre de portées différent — fait
+//! renoncer à l'enregistrement. `\unfoldRepeats`, lui, ne change que la
+//! lecture : il est retiré partout au-dessus des voix avant la comparaison
+//! (`same_music_except_unfold`).
 
 use crate::ast::{Context, GroupKind, Music, PitchSpec, ScoreAst};
 
@@ -76,27 +78,83 @@ fn voices(score: &ScoreAst) -> Vec<&Music> {
         .collect()
 }
 
-/// Retire les enveloppes de tête d'une musique de voix : `\transpose`
-/// (écart cumulé) et, si `unfold` est posé, `\unfoldRepeats` (signalé par le
-/// troisième élément). Les enveloppes `\fixed` et `\relative` sont conservées
-/// à leur place : ce sont les seules que `parser::score_groups_in` empile avec
-/// `\transpose` et `\unfoldRepeats` autour d'une voix de `\score`.
-fn strip_wrappers(music: &Music, unfold: bool) -> (i32, Music, bool) {
+/// Retire les `\transpose` de tête d'une musique de voix et renvoie leur écart
+/// cumulé. Les enveloppes `\fixed` et `\relative` sont conservées à leur
+/// place : ce sont les seules que `parser::score_groups_in` empile avec
+/// `\transpose` autour d'une voix de `\score`.
+fn strip_transposes(music: &Music) -> (i32, Music) {
     match music {
-        Music::Context(Context::UnfoldRepeats { music }) if unfold => {
-            let (ecart, interieur, _) = strip_wrappers(music, unfold);
-            (ecart, interieur, true)
-        }
         Music::Context(Context::Transpose {
             from, to, music, ..
         }) => {
-            let (reste, interieur, trouve) = strip_wrappers(music, unfold);
-            (delta(from, to) + reste, interieur, trouve)
+            let (reste, interieur) = strip_transposes(music);
+            (delta(from, to) + reste, interieur)
         }
         Music::Context(Context::Fixed { reference, music }) => {
-            let (ecart, interieur, trouve) = strip_wrappers(music, unfold);
+            let (ecart, interieur) = strip_transposes(music);
             (
                 ecart,
+                Music::Context(Context::Fixed {
+                    reference: *reference,
+                    music: Box::new(interieur),
+                }),
+            )
+        }
+        Music::Context(Context::Relative {
+            reference,
+            chain,
+            music,
+        }) => {
+            let (ecart, interieur) = strip_transposes(music);
+            (
+                ecart,
+                Music::Context(Context::Relative {
+                    reference: *reference,
+                    chain: *chain,
+                    music: Box::new(interieur),
+                }),
+            )
+        }
+        _ => (0, music.clone()),
+    }
+}
+
+/// Retire **tous** les `\unfoldRepeats` d'une musique de voix et signale s'il
+/// en existait un. `unfold-repeats` (`scm/music-functions.scm:408-438`) ne
+/// réécrit que la lecture, jamais la musique écrite : pour comparer deux
+/// partitions à l'identique, l'enveloppe doit disparaître où qu'elle soit
+/// au-dessus des voix. Elle ne l'est pas toujours en tête de la musique de
+/// voix : `\new Voice { \voiceOne \unfoldRepeats \soprano }` la place après
+/// `\voiceOne`, donc dans une séquence, et `\unfoldRepeats << \new Voice … >>`
+/// dans une portée. On descend donc à travers les séquences, les simultanées
+/// et les enveloppes transparentes (`\transpose`, `\fixed`, `\relative`,
+/// `\tag`, filtres).
+fn strip_unfold(music: &Music) -> (Music, bool) {
+    match music {
+        Music::Context(Context::UnfoldRepeats { music }) => {
+            let (interieur, _) = strip_unfold(music);
+            (interieur, true)
+        }
+        Music::Context(Context::Transpose {
+            from,
+            to,
+            absolute,
+            music,
+        }) => {
+            let (interieur, trouve) = strip_unfold(music);
+            (
+                Music::Context(Context::Transpose {
+                    from: *from,
+                    to: *to,
+                    absolute: *absolute,
+                    music: Box::new(interieur),
+                }),
+                trouve,
+            )
+        }
+        Music::Context(Context::Fixed { reference, music }) => {
+            let (interieur, trouve) = strip_unfold(music);
+            (
                 Music::Context(Context::Fixed {
                     reference: *reference,
                     music: Box::new(interieur),
@@ -109,9 +167,8 @@ fn strip_wrappers(music: &Music, unfold: bool) -> (i32, Music, bool) {
             chain,
             music,
         }) => {
-            let (ecart, interieur, trouve) = strip_wrappers(music, unfold);
+            let (interieur, trouve) = strip_unfold(music);
             (
-                ecart,
                 Music::Context(Context::Relative {
                     reference: *reference,
                     chain: *chain,
@@ -120,15 +177,100 @@ fn strip_wrappers(music: &Music, unfold: bool) -> (i32, Music, bool) {
                 trouve,
             )
         }
-        _ => (0, music.clone(), false),
+        Music::Context(Context::Harmonic { semitones, music }) => {
+            let (interieur, trouve) = strip_unfold(music);
+            (
+                Music::Context(Context::Harmonic {
+                    semitones: *semitones,
+                    music: Box::new(interieur),
+                }),
+                trouve,
+            )
+        }
+        Music::Context(Context::NonRelative { music }) => {
+            let (interieur, trouve) = strip_unfold(music);
+            (
+                Music::Context(Context::NonRelative {
+                    music: Box::new(interieur),
+                }),
+                trouve,
+            )
+        }
+        // `\unfoldRepeats { … }` et `\unfoldRepeats << … >>` laissent après
+        // retrait une séquence ou une simultanée imbriquée dans une autre :
+        // les deux constructions sont associatives (`sequential_music`,
+        // `simultaneous_music` de `lily/parser.yy`), donc on aplatit pour que
+        // la comparaison retrouve la forme de l'autre partition.
+        Music::Seq(items) => {
+            let (items, trouve) = strip_unfold_list(items);
+            let mut aplatis = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Music::Seq(interieur) => aplatis.extend(interieur),
+                    other => aplatis.push(other),
+                }
+            }
+            (Music::Seq(aplatis), trouve)
+        }
+        Music::Sim(items) => {
+            let (items, trouve) = strip_unfold_list(items);
+            let mut aplatis = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Music::Sim(interieur) => aplatis.extend(interieur),
+                    other => aplatis.push(other),
+                }
+            }
+            (Music::Sim(aplatis), trouve)
+        }
+        Music::SimVoices(items) => {
+            let (items, trouve) = strip_unfold_list(items);
+            (Music::SimVoices(items), trouve)
+        }
+        Music::Tag { tags, music } => {
+            let (interieur, trouve) = strip_unfold(music);
+            (
+                Music::Tag {
+                    tags: tags.clone(),
+                    music: Box::new(interieur),
+                },
+                trouve,
+            )
+        }
+        Music::Filtered {
+            filter,
+            wanted,
+            groups,
+            music,
+        } => {
+            let (interieur, trouve) = strip_unfold(music);
+            (
+                Music::Filtered {
+                    filter: *filter,
+                    wanted: wanted.clone(),
+                    groups: groups.clone(),
+                    music: Box::new(interieur),
+                },
+                trouve,
+            )
+        }
+        // `<< \new Voice … >>` dans une portée reste une musique de voix
+        // contenant les groupes imbriqués : l'enveloppe peut se trouver dans
+        // la musique d'un de ces groupes.
+        Music::New(group) => {
+            let mut group = (**group).clone();
+            let mut trouve = false;
+            for staff in &mut group.staves {
+                for voice in &mut staff.voices {
+                    let (music, vu) = strip_unfold(&voice.music);
+                    voice.music = music;
+                    trouve |= vu;
+                }
+            }
+            (Music::New(Box::new(group)), trouve)
+        }
+        other => (other.clone(), false),
     }
-}
-
-/// Retire les `\transpose` de tête d'une musique de voix et renvoie leur écart
-/// cumulé, sans toucher aux autres enveloppes (notamment `\unfoldRepeats`).
-fn strip_transposes(music: &Music) -> (i32, Music) {
-    let (ecart, music, _) = strip_wrappers(music, false);
-    (ecart, music)
 }
 
 /// Intervalle de lecture d'un couple « partition gravée / partition MIDI ».
@@ -174,10 +316,25 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<i32> {
     }
 }
 
+/// [`strip_unfold`] sur une liste de musiques (séquence ou simultanée).
+fn strip_unfold_list(items: &[Music]) -> (Vec<Music>, bool) {
+    let mut trouve = false;
+    let items = items
+        .iter()
+        .map(|item| {
+            let (item, vu) = strip_unfold(item);
+            trouve |= vu;
+            item
+        })
+        .collect();
+    (items, trouve)
+}
+
 /// Vrai si la partition MIDI est exactement la partition gravée, à un
 /// `\unfoldRepeats` englobant près (`ly/music-functions-init.ly:2616-2625`,
 /// `scm/music-functions.scm:408-438`) : même forme, mêmes paroles, même
-/// musique et même transposition après retrait de l'enveloppe. Les deux
+/// musique et même transposition après retrait de l'enveloppe, où qu'elle soit
+/// au-dessus des voix (score, portée, voix ou enveloppe `\fixed`). Les deux
 /// partitions ont alors les mêmes hauteurs écrites ; LilyPond joue la seconde
 /// dépliée (NR §24.3, `scm/midi.scm`), mais la gravure (et donc le MusicXML)
 /// garde ses reprises.
@@ -195,8 +352,10 @@ pub(crate) fn same_music_except_unfold(engraved: &ScoreAst, midi: &ScoreAst) -> 
     }
     let mut unfold_trouve = false;
     for (grave, joue) in graves.into_iter().zip(joues) {
-        let (ecart_grave, nu_grave) = strip_transposes(grave);
-        let (ecart_joue, nu_joue, unfold) = strip_wrappers(joue, true);
+        let (grave, _) = strip_unfold(grave);
+        let (joue, unfold) = strip_unfold(joue);
+        let (ecart_grave, nu_grave) = strip_transposes(&grave);
+        let (ecart_joue, nu_joue) = strip_transposes(&joue);
         unfold_trouve |= unfold;
         if ecart_grave != ecart_joue || nu_grave != nu_joue {
             return false;

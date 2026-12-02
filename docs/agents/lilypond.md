@@ -2743,8 +2743,20 @@ A later refinement covers a MIDI-only score that is the engraved music
 under `\unfoldRepeats` (`scm/music-functions.scm:408-438`, NR §24.3): the
 engraved score stays the model, its repeats remain in the MusicXML, and
 `score.playback.unfold_repeats` carries the unfolding for the MIDI
-(`scm/midi.scm`). The reduced test added with it failed before the fix;
-Morandi now exports 25 measures instead of 33.
+(`scm/midi.scm`). `playback::same_music_except_unfold` strips the wrapper
+before comparing the voices, and must do so **wherever it sits above them**:
+a score-level `\unfoldRepeats \musique` (Morandi, « Courons à la fête »:
+25 measures and a segno instead of 33 unfolded), but also
+`\new Voice { \voiceOne \unfoldRepeats \soprano }`, where the wrapper lands
+inside a `Seq` after `\voiceOne`, and `\unfoldRepeats << \new Voice … >>` in a
+staff, which nests the voices in `Music::New`. The comparison therefore walks
+sequences, simultaneities, `\transpose`/`\fixed`/`\relative` and the nested
+`\new` groups, instead of only the head of each voice. Reduced tests
+`score_midi_unfold_identique_garde_la_partition_gravee`,
+`score_midi_unfold_autour_d_un_transpose_et_d_un_choirstaff` (the real
+structure), `score_midi_unfold_au_dessus_de_chaque_voix` and
+`score_midi_unfold_autour_des_voix_d_une_portee` (nested wrappers, both failed
+before the generalisation) guard the behaviour.
 
 Because the reading oracle's cached MIDI came from `pre.ly` (which injects
 `\midi` into the engraved score), the cached MIDI of the 191 files whose
