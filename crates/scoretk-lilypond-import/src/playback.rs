@@ -76,26 +76,32 @@ fn voices(score: &ScoreAst) -> Vec<&Music> {
         .collect()
 }
 
-/// Retire les `\transpose` de tête d'une musique de voix et renvoie leur écart
-/// cumulé. Les enveloppes `\fixed` et `\relative` sont conservées à leur place
-/// : ce sont les seules que `parser::score_groups_in` empile avec `\transpose`
-/// autour d'une voix de `\score`.
-fn strip_transposes(music: &Music) -> (i32, Music) {
+/// Retire les enveloppes de tête d'une musique de voix : `\transpose`
+/// (écart cumulé) et, si `unfold` est posé, `\unfoldRepeats` (signalé par le
+/// troisième élément). Les enveloppes `\fixed` et `\relative` sont conservées
+/// à leur place : ce sont les seules que `parser::score_groups_in` empile avec
+/// `\transpose` et `\unfoldRepeats` autour d'une voix de `\score`.
+fn strip_wrappers(music: &Music, unfold: bool) -> (i32, Music, bool) {
     match music {
+        Music::Context(Context::UnfoldRepeats { music }) if unfold => {
+            let (ecart, interieur, _) = strip_wrappers(music, unfold);
+            (ecart, interieur, true)
+        }
         Music::Context(Context::Transpose {
             from, to, music, ..
         }) => {
-            let (reste, interieur) = strip_transposes(music);
-            (delta(from, to) + reste, interieur)
+            let (reste, interieur, trouve) = strip_wrappers(music, unfold);
+            (delta(from, to) + reste, interieur, trouve)
         }
         Music::Context(Context::Fixed { reference, music }) => {
-            let (ecart, interieur) = strip_transposes(music);
+            let (ecart, interieur, trouve) = strip_wrappers(music, unfold);
             (
                 ecart,
                 Music::Context(Context::Fixed {
                     reference: *reference,
                     music: Box::new(interieur),
                 }),
+                trouve,
             )
         }
         Music::Context(Context::Relative {
@@ -103,7 +109,7 @@ fn strip_transposes(music: &Music) -> (i32, Music) {
             chain,
             music,
         }) => {
-            let (ecart, interieur) = strip_transposes(music);
+            let (ecart, interieur, trouve) = strip_wrappers(music, unfold);
             (
                 ecart,
                 Music::Context(Context::Relative {
@@ -111,10 +117,18 @@ fn strip_transposes(music: &Music) -> (i32, Music) {
                     chain: *chain,
                     music: Box::new(interieur),
                 }),
+                trouve,
             )
         }
-        _ => (0, music.clone()),
+        _ => (0, music.clone(), false),
     }
+}
+
+/// Retire les `\transpose` de tête d'une musique de voix et renvoie leur écart
+/// cumulé, sans toucher aux autres enveloppes (notamment `\unfoldRepeats`).
+fn strip_transposes(music: &Music) -> (i32, Music) {
+    let (ecart, music, _) = strip_wrappers(music, false);
+    (ecart, music)
 }
 
 /// Intervalle de lecture d'un couple « partition gravée / partition MIDI ».
@@ -158,4 +172,35 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<i32> {
     } else {
         None
     }
+}
+
+/// Vrai si la partition MIDI est exactement la partition gravée, à un
+/// `\unfoldRepeats` englobant près (`ly/music-functions-init.ly:2616-2625`,
+/// `scm/music-functions.scm:408-438`) : même forme, mêmes paroles, même
+/// musique et même transposition après retrait de l'enveloppe. Les deux
+/// partitions ont alors les mêmes hauteurs écrites ; LilyPond joue la seconde
+/// dépliée (NR §24.3, `scm/midi.scm`), mais la gravure (et donc le MusicXML)
+/// garde ses reprises.
+pub(crate) fn same_music_except_unfold(engraved: &ScoreAst, midi: &ScoreAst) -> bool {
+    if engraved.groups.is_empty()
+        || engraved.lyrics != midi.lyrics
+        || shape(engraved) != shape(midi)
+    {
+        return false;
+    }
+    let graves = voices(engraved);
+    let joues = voices(midi);
+    if graves.is_empty() || graves.len() != joues.len() {
+        return false;
+    }
+    let mut unfold_trouve = false;
+    for (grave, joue) in graves.into_iter().zip(joues) {
+        let (ecart_grave, nu_grave) = strip_transposes(grave);
+        let (ecart_joue, nu_joue, unfold) = strip_wrappers(joue, true);
+        unfold_trouve |= unfold;
+        if ecart_grave != ecart_joue || nu_grave != nu_joue {
+            return false;
+        }
+    }
+    unfold_trouve
 }

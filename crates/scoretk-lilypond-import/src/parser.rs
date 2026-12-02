@@ -607,8 +607,32 @@ impl<'a> Parser<'a> {
                 .partitions
                 .iter()
                 .position(|partition| partition.has_midi);
-            let chosen = first_midi.unwrap_or(engraved);
-            document.playback_transposition = if chosen == engraved { detected } else { None };
+            // Un score MIDI qui n'est que la partition gravée sous un
+            // `\unfoldRepeats` englobant ne fournit pas une musique différente
+            // : `unfold-repeats` (`scm/music-functions.scm:408-438`) ne change
+            // que la lecture. On garde donc la gravure (avec ses reprises)
+            // pour le modèle et on porte le dépliage dans `playback`, que
+            // l'écrivain MIDI applique (NR §24.3, `scm/midi.scm`).
+            let midi_unfold = first_midi
+                .filter(|index| *index != engraved)
+                .and_then(|index| {
+                    self.partitions.get(engraved).and_then(|partition| {
+                        let midi = &self.partitions[index];
+                        crate::playback::same_music_except_unfold(&partition.score, &midi.score)
+                            .then_some(midi.unfold_repeats)
+                    })
+                })
+                .unwrap_or(false);
+            let chosen = if midi_unfold {
+                engraved
+            } else {
+                first_midi.unwrap_or(engraved)
+            };
+            document.playback_transposition = if chosen == engraved && !midi_unfold {
+                detected
+            } else {
+                None
+            };
             for (index, partition) in self.partitions.iter().enumerate() {
                 if index != chosen {
                     self.warnings.push(
@@ -620,7 +644,7 @@ impl<'a> Parser<'a> {
             }
             if self.partitions.get(chosen).is_some() {
                 let partition = self.partitions.swap_remove(chosen);
-                document.playback_unfold_repeats = partition.unfold_repeats;
+                document.playback_unfold_repeats = partition.unfold_repeats || midi_unfold;
                 document.playback_articulate = partition.articulate;
                 document.score = Some(partition.score);
             }

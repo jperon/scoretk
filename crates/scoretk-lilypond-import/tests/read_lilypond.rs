@@ -6478,6 +6478,25 @@ fn score_grave_avec_midi_preval_sur_les_scores_midi_suivants() {
     assert_eq!(hauteurs(&seul), vec![64, 65]);
 }
 
+/// Un second `\score` qui ne diffère de la gravure que par un `\unfoldRepeats`
+/// englobant ne doit pas remplacer la partition gravée par sa musique dépliée :
+/// le MusicXML garde les marques de reprise et le MIDI les joue dépliées.
+/// `\unfoldRepeats` est une fonction musicale qui ne déplie que son argument
+/// (`ly/music-functions-init.ly:2616-2625`, `scm/music-functions.scm:408-438`).
+#[test]
+fn score_midi_unfold_identique_garde_la_partition_gravee() {
+    let source = r#"\version "2.24.0"
+\language "english"
+\score { { c'1 \repeat volta 2 { d'1 } e'1 } \layout { } }
+\score { \unfoldRepeats { c'1 \repeat volta 2 { d'1 } e'1 } \midi { } }
+"#;
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(score.measures.len(), 3, "mesures de la partition gravée");
+    assert_eq!(hauteurs(&score), vec![60, 62, 64], "reprise non dépliée");
+    assert_eq!(score.measures[1].repeat_count, 2, "reprise conservée");
+    assert!(score.playback.unfold_repeats, "dépliage de lecture");
+}
+
 /// `\\keepWithTag` filtre le résultat d'un `\\relative` : la conversion
 /// relative parcourt **toutes** les branches, y compris celles que le filtre
 /// retire ensuite. Le lecteur filtrait d'abord, changeant l'octave de la
