@@ -7566,6 +7566,128 @@ fn repeat_segno_ne_decale_pas_la_suite() {
     );
 }
 
+/// Marques de reprise d'une mesure, sous une forme lisible en cas d'échec.
+fn marques_de_reprise(score: &scoretk_core::model::Score, mesure: usize) -> Vec<String> {
+    score.measures[mesure]
+        .repeat_marks
+        .iter()
+        .map(|mark| match mark {
+            scoretk_core::model::RepeatMark::Marker(marker) => {
+                format!("Marker:{:?}:{}", marker.kind, marker.label)
+            }
+            scoretk_core::model::RepeatMark::Jump(jump) => {
+                format!("Jump:{:?}:{}:{}", jump.kind, jump.jump_to, jump.play_until)
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn repeat_segno_marque_segno_fine_et_ds() {
+    // `lily/repeat-styler.cc:108-220` (`Segno_repeat_styler`) : un
+    // `\repeat segno n` pose un `SegnoMarkEvent` au début du corps, garde le
+    // `FineEvent` de `\fine` tel quel et émet un `DalSegnoEvent` à la fin ;
+    // `lily/jump-engraver.cc:154-158` ajoute « al Fine » quand un Fine a déjà
+    // été gravé. `\repeat segno` ne grave ni barre de reprise ni crochet de
+    // volta (`derived_report...` renvoie faux quand les fins deviennent des
+    // marques de coda, `lily/repeat-styler.cc:144-158`).
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 2/4 c2 | \\repeat segno 2 { d2 | e2 \\volta 2 \\fine \\volta 1 { f2 | g2 } } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    assert_eq!(score.measures.len(), 5);
+    for measure in &score.measures {
+        assert!(!measure.start_bar_line.is_repeat_start(), "{measure:?}");
+        assert!(!measure.end_bar_line.is_repeat_end(), "{measure:?}");
+    }
+    assert_eq!(marques_de_reprise(&score, 0), Vec::<String>::new());
+    assert_eq!(marques_de_reprise(&score, 1), ["Marker:Segno:segno"]);
+    assert_eq!(marques_de_reprise(&score, 2), ["Marker:Fine:fine"]);
+    assert_eq!(marques_de_reprise(&score, 3), Vec::<String>::new());
+    assert_eq!(marques_de_reprise(&score, 4), ["Jump:DsAlFine:segno:fine"]);
+    // Le texte gravé est `fineText`, « Fine » par défaut
+    // (`ly/engraver-init.ly:924`).
+    let scoretk_core::model::RepeatMark::Marker(fine) = &score.measures[2].repeat_marks[0] else {
+        panic!("marqueur Fine attendu");
+    };
+    assert_eq!((fine.label.as_str(), fine.text.as_str()), ("fine", "Fine"));
+}
+
+#[test]
+fn repeat_segno_sans_fine_ecrit_ds() {
+    // Sans `\fine` gravé avant la fin, `lily/jump-engraver.cc:154-158` laisse
+    // le texte du saut à « D.S. » et le jeu va jusqu'à la fin.
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 2/4 c2 | \\repeat segno 2 { d2 | e2 } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    assert_eq!(score.measures.len(), 3);
+    assert_eq!(marques_de_reprise(&score, 1), ["Marker:Segno:segno"]);
+    assert_eq!(marques_de_reprise(&score, 2), ["Jump:Ds:segno:end"]);
+
+    // `lily/repeat-styler.cc:131-136` : `repeat-count` inférieur à 2 ne
+    // grave ni segno ni D.S.
+    let une_fois = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 2/4 c2 | \\repeat segno 1 { d2 | e2 } }\n";
+    let score = read_lilypond(une_fois).expect("lecture");
+    for measure in &score.measures {
+        assert!(measure.repeat_marks.is_empty(), "{measure:?}");
+    }
+
+    // Forme coda (`\alternative` en fin de corps) : LilyPond grave des
+    // `CodaMarkEvent` et un « D.S. al Coda » détaillé
+    // (`lily/repeat-styler.cc:138-206`), que le modèle ne représente pas ; la
+    // reprise à barres est conservée telle quelle.
+    let coda = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 2/4 \\repeat segno 2 { c2 \\alternative { { d2 } { e2 } } } }\n";
+    let score = read_lilypond(coda).expect("lecture");
+    assert_eq!(score.measures[0].start_bar_line, BarLineType::StartRepeat);
+    assert_eq!(score.measures[1].end_bar_line, BarLineType::EndRepeat);
+    for measure in &score.measures {
+        assert!(measure.repeat_marks.is_empty(), "{measure:?}");
+    }
+}
+
+#[test]
+fn repeat_segno_deplie_joue_ds_al_fine() {
+    // `DalSegnoEvent` est déroulé par `RepeatList::unwind`
+    // (`engraving/dom/repeatlist.cpp`) : après « c d e f g », le saut reprend
+    // au segno et s'arrête sur le Fine, donc « c d e f g d e ».
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 2/4 c2 | \\repeat segno 2 { d2 | e2 \\volta 2 \\fine \\volta 1 { f2 | g2 } } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    let octets = scoretk_midi_export::write_midi(&score).expect("écriture MIDI");
+    let smf = midly::Smf::parse(&octets).expect("SMF valide");
+    let jouees: Vec<u8> = smf
+        .tracks
+        .iter()
+        .flat_map(|piste| piste.iter())
+        .filter_map(|evenement| match evenement.kind {
+            midly::TrackEventKind::Midi {
+                message: midly::MidiMessage::NoteOn { key, vel },
+                ..
+            } if vel > 0 => Some(u8::from(key)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(jouees, vec![60, 62, 64, 65, 67, 62, 64]);
+}
+
+#[test]
+fn repeat_segno_unfold_repeats_garde_l_ordre() {
+    // `scm/music-functions.scm:408-436` (`unfold-repeats`) remplace le
+    // `SegnoRepeatedMusic` par un `UnfoldedRepeatedMusic`, que
+    // `lily/unfolded-repeat-iterator.cc` déroule avec le filtre `\volta` :
+    // « c d e f g d e », sans marque de reprise.
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\unfoldRepeats { \\time 2/4 c2 | \\repeat segno 2 { d2 | e2 \\volta 2 \\fine \\volta 1 { f2 | g2 } } } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    assert_eq!(hauteurs_attaques(&score), vec![60, 62, 64, 65, 67, 62, 64]);
+    for measure in &score.measures {
+        assert!(measure.repeat_marks.is_empty(), "{measure:?}");
+        assert!(!measure.start_bar_line.is_repeat_start(), "{measure:?}");
+        assert!(!measure.end_bar_line.is_repeat_end(), "{measure:?}");
+    }
+}
+
 #[test]
 fn make_clusters_ne_joue_pas_de_notes() {
     // `scm/music-functions.scm::note-to-cluster` remplace les `NoteEvent` par

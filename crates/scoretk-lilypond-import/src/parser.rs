@@ -4976,8 +4976,13 @@ impl<'a> Parser<'a> {
             // `allowBreak` sont des `LineBreakEvent` sans argument. Une durée
             // nue qui suit reste de la musique (`allow-break.ly`).
             "oneVoice" | "autoBeamOff" | "autoBeamOn" | "noBeam" | "beamUp" | "beamDown"
-            | "beamNeutral" | "allowBreak" | "startStaff" | "stopStaff" | "fine" | "breathe"
-            | "caesura" => Music::Empty,
+            | "beamNeutral" | "allowBreak" | "startStaff" | "stopStaff" | "breathe" | "caesura" => {
+                Music::Empty
+            }
+            // `ly/declarations-init.ly:68` : `\fine = #(make-music 'FineEvent)`.
+            // Le `Jump_engraver` le grave comme « Fine »
+            // (`lily/jump-engraver.cc:179-192`).
+            "fine" => context(Context::Fine),
             "startMeasureCount" | "stopMeasureCount" => {
                 // `ly/spanners-init.ly:36-37` : événements de portée sans
                 // argument ; une durée nue qui suit reste de la musique.

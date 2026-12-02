@@ -5559,6 +5559,46 @@ gains, 0 exact losses**, 5 files become exact (`repeat-dc-then-*`,
 files lose a few N2 points (their D.C. section is absent from the reference
 MIDI); none was exact.
 
+### `\repeat segno` engraved: segno, Fine and D.S., not a repeat section
+
+Without `\unfoldRepeats`, `SegnoRepeatedMusic` is *not* engraved through the
+volta path: `Segno_repeat_styler` (`lily/repeat-styler.cc:108-220`) reports a
+`SegnoMarkEvent` at the start of the body and a `DalSegnoEvent` at its end,
+and `Jump_engraver` (`lily/jump-engraver.cc:108-209`) prints « Fine » for a
+`FineEvent` and adds « al Fine » to the D.S. when a Fine was already engraved
+(`printed_fine_`, `:151-158`). No repeat barline and no volta bracket are
+written (`derived_report_alternative_group_start` returns false when the
+alternatives become coda marks); marks are suppressed entirely for
+`repeat-count < 2` (`:131-136`).
+
+The reader now has its own `RepeatKind::Segno`: marker `segno` at the start of
+the body, the body once (every `\volta` branch, cursor unchanged), the `\fine`
+as a `Fine` marker (text `Fine`, `ly/engraver-init.ly:924`) and a
+`Jump` (`D.S. al Fine`, `jump_to`=`segno`, `play_until`=`fine`; `D.S.` with
+`play_until`=`end` without a Fine). Stop-side marks go on the measure that
+*ends* at their tick (`repeatAtMeasureStop`), otherwise the MIDI jump would
+include one measure too many. Failing reduced tests
+`repeat_segno_marque_segno_fine_et_ds`, `repeat_segno_sans_fine_ecrit_ds`,
+`repeat_segno_deplie_joue_ds_al_fine`, `repeat_segno_unfold_repeats_garde_l_ordre`
+first.
+
+`RepeatList` already unwinds the modelled jump: on the reduced case the MIDI
+plays `c d e f g d e`, like LilyPond (`repeat-ds-al-fine.ly`). Under
+`\unfoldRepeats`, `unfold-repeats` (`scm/music-functions.scm:408-436`) swaps in
+an `UnfoldedRepeatedMusic` and the volta unfold path gives the same seven notes
+without any mark. Coda-form alternatives (`\alternative` at the tail of the
+body) are left untouched: `Segno_repeat_styler` would emit `CodaMarkEvent`s and
+a detailed « D.S. al Coda » (`lily/repeat-styler.cc:138-206`), which the model
+does not represent, so those files keep the previous repeat-bar engraving
+(`repeat_section`) and are signalled here rather than half-transcribed.
+
+Measured: the reduced score is 5 measures (was 5 + repeat barlines) with one
+`<segno>`, one `<words>Fine</words>`/`<sound fine="yes">` and one
+`<sound dalsegno="segno">`. On `R-P-Morandi-Courons-à-la-fête.ly` the reader
+keeps the second `\score` (`\unfoldRepeats \musique \midi`: 33 measures, no
+mark, as before); its engraved `\score` alone gives 25 measures with the segno
+at m. 9, « Fine » at m. 17 and « D.S. al Fine » at m. 25.
+
 ### `ra` next groups — causes 2–4 (measured)
 
 2. **`\makeClusters` staff** (`scm/music-functions.scm::note-to-cluster`):

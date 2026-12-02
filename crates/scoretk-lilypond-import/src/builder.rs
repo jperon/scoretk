@@ -35,11 +35,11 @@ use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, ArticulationType, BarLine, BarLineType, Chord,
     ChordEngraving, ChordRest, ChordRestEngraving, ChordRestKind, Clef, Credit, CreditStyle,
     Duration, Dynamic, Fermata, Fingering, Fraction, Glissando, GlissandoType, GraceChord, Hairpin,
-    HairpinType, Instrument, Jump, LineStyle, Lyrics, LyricsSyllabic, Marker, Measure, Note,
-    NoteId, Part, PartId, PedalInfo, Placement, RehearsalMark, RepeatMark, Rest, RichText, Score,
-    ScoreMetadata, Segment, SegmentAnnotation, SegmentItem, SegmentType, Spanner, SpannerAnchor,
-    SpannerNotation, SpannerType, Staff, StaffBracket, StaffId, TboxText, Tempo, Track, Transpose,
-    Trill, TrillType, Tuplet, TupletId, VOICES,
+    HairpinType, Instrument, Jump, LineStyle, Lyrics, LyricsSyllabic, Marker, MarkerType, Measure,
+    Note, NoteId, Part, PartId, PedalInfo, Placement, RehearsalMark, RepeatMark, Rest, RichText,
+    Score, ScoreMetadata, Segment, SegmentAnnotation, SegmentItem, SegmentType, Spanner,
+    SpannerAnchor, SpannerNotation, SpannerType, Staff, StaffBracket, StaffId, TboxText, Tempo,
+    Track, Transpose, Trill, TrillType, Tuplet, TupletId, VOICES,
 };
 use scoretk_lilypond_common::midi_instruments;
 
@@ -3363,21 +3363,46 @@ fn add_spanner(
 
 /// Place une annotation sur le segment du tick.
 fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation: &AnnotationEvent) {
-    let Some(measure_index) = score
-        .measures
-        .partition_point(|measure| measure.start_tick <= tick)
-        .checked_sub(1)
-    else {
-        return;
+    // Un marqueur de fin (`Fine`, `To Coda`…) ou un saut est gravé à la fin de
+    // sa mesure (`repeatAtMeasureStop`) : au tick de la nouvelle mesure, il
+    // appartient à la mesure qui se termine là, sinon le saut ou le « Fine »
+    // décalerait la lecture d'une mesure (`lily/jump-engraver.cc` place le
+    // texte sur la barre).
+    let stop_side = match annotation {
+        AnnotationEvent::Marker { kind, .. } => kind.is_stop_marker(),
+        AnnotationEvent::Jump { .. } => true,
+        _ => false,
+    };
+    let measure_index = if stop_side {
+        score
+            .measures
+            .partition_point(|measure| measure.start_tick < tick)
+            .saturating_sub(1)
+    } else {
+        let Some(measure_index) = score
+            .measures
+            .partition_point(|measure| measure.start_tick <= tick)
+            .checked_sub(1)
+        else {
+            return;
+        };
+        measure_index
     };
     match annotation {
         AnnotationEvent::Marker { label, kind } => {
+            // `\fine` grave le texte `fineText`, « Fine » par défaut
+            // (`ly/engraver-init.ly:924`, `lily/jump-engraver.cc:177-191`).
+            let text = if *kind == MarkerType::Fine {
+                "Fine".to_owned()
+            } else {
+                label.clone()
+            };
             score.measures[measure_index]
                 .repeat_marks
                 .push(RepeatMark::Marker(Marker {
                     kind: *kind,
                     label: label.clone(),
-                    text: label.clone(),
+                    text,
                     placement: Placement::Above,
                     track,
                     visible: true,

@@ -510,6 +510,10 @@ pub(crate) struct Interpreter<'a> {
     /// `\repeat tremolo n { a b }` en cours : nombre de barres MuseScore et
     /// phase (0 = premier accord `Start`, 1 = second `Stop`).
     repeat_tremolo: Option<(u8, u8)>,
+    /// Vrai pendant la lecture du corps d'un `\repeat segno` non déplié :
+    /// `\fine` y est gravé et retenu pour choisir « D.S. al Fine »
+    /// (`lily/repeat-styler.cc:108-220`, `lily/jump-engraver.cc:154-158`).
+    segno_fine: Option<bool>,
     /// Pile des tags des expressions tag traversees.
     tag_stack: Vec<Vec<String>>,
     /// Pile des filtres keepWithTag/removeWithTag actifs.
@@ -576,6 +580,7 @@ impl<'a> Interpreter<'a> {
             // dépliée aussi (`repeat-unfold-all.ly`).
             unfold_repeats: false,
             repeat_tremolo: None,
+            segno_fine: None,
             tag_stack: Vec::new(),
             filter_stack: Vec::new(),
             order: 0,
@@ -979,6 +984,7 @@ impl<'a> Interpreter<'a> {
             cue: self.cue,
             repeat_pass: self.repeat_pass,
             repeat_start: self.repeat_start,
+            segno_fine: self.segno_fine,
             invisible_notes: self.invisible_notes,
             silent_notes: self.silent_notes,
             skip_event_emission: self.skip_event_emission,
@@ -1091,6 +1097,20 @@ impl<'a> Interpreter<'a> {
             }
             Context::Section => self.meta(MetaEvent::Section),
             Context::Break => self.meta(MetaEvent::Break),
+            // Hors d'un `\repeat segno`, le `Jump_engraver` ne grave un
+            // « Fine » que s'il n'est pas à la fin de la musique
+            // (`finalFineTextVisibility`, `lily/jump-engraver.cc:222-239`) :
+            // sans cette règle, un `\fine` final resterait invisible, donc on
+            // ne l'émet que dans le corps d'un segno.
+            Context::Fine => {
+                if let Some(vu) = self.segno_fine.as_mut() {
+                    *vu = true;
+                    self.annotation(AnnotationEvent::Marker {
+                        kind: MarkerType::Fine,
+                        label: "fine".to_owned(),
+                    });
+                }
+            }
             Context::Tempo {
                 text,
                 beats_per_minute,
@@ -1632,100 +1652,165 @@ impl<'a> Interpreter<'a> {
                 }
             }
             RepeatKind::Volta => {
-                let start_octave = self.octave;
-                let blocks = alternatives.len();
                 if self.unfold_repeats {
-                    // `\unfoldRepeats` : le MIDI de LilyPond joue les N
-                    // passages ; on les déroule dans le modèle, chaque corps
-                    // repartant de la même référence relative. Les
-                    // alternatives sont relatives **séquentiellement** :
-                    // `make-volta-set` (scm/define-music-callbacks.scm)
-                    // renvoie le corps puis un `SequentialAlternativeMusic`,
-                    // et le parcours par défaut prend la fin de l'alternative
-                    // précédente comme référence de la suivante.
-                    let plays = count.max(2);
-                    let threshold = plays.saturating_sub(blocks as u32) + 1;
-                    let mut alt_ends: Vec<OctaveState> = Vec::new();
-                    for pass in 1..=plays {
-                        self.octave = start_octave;
-                        let passage_sauve = self.repeat_pass.replace(pass);
-                        self.walk(body);
-                        let body_end = self.octave;
-                        if blocks > 0 {
-                            let index = if pass <= threshold {
-                                0
-                            } else {
-                                (pass - threshold) as usize
-                            };
-                            let index = index.min(blocks - 1);
-                            if let Some(alternative) = alternatives.get(index) {
-                                self.octave = if index == 0 {
-                                    body_end
-                                } else {
-                                    alt_ends.get(index - 1).copied().unwrap_or(body_end)
-                                };
-                                self.walk(alternative);
-                                let end = self.octave;
-                                if alt_ends.len() == index {
-                                    alt_ends.push(end);
-                                } else if let Some(slot) = alt_ends.get_mut(index) {
-                                    *slot = end;
-                                }
-                            }
-                        }
-                        self.repeat_pass = passage_sauve;
-                    }
+                    self.repeat_unfolded(count, body, alternatives);
                 } else {
-                    // Sans `\unfoldRepeats`, le MIDI joue le corps et les
-                    // endings une fois, mais la partition gravée garde ses
-                    // marques de reprise : on les modélise pour l'export.
-                    // `\volta` appartient à la reprise **innermost** : on
-                    // annule le passage hérité d'un `\repeat unfold`
-                    // englobant, sinon ses numéros filtreraient les branches
-                    // de cette reprise non dépliée
-                    // (`volta-spec-volta-in-unfold`).
+                    self.repeat_section(count, body, alternatives);
+                }
+            }
+            // `SegnoRepeatedMusic` (`scm/define-music-types.scm:684-691`)
+            // n'utilise pas l'itérateur volta pour la gravure : son
+            // `Repeat_styler` (`lily/repeat-styler.cc:108-220`) pose un segno
+            // au début du corps et « D.S. » à la fin, et
+            // `lily/jump-engraver.cc:154-158` précise « al Fine » quand un
+            // `\fine` a été gravé avant. Le corps n'est écrit qu'une fois,
+            // sans barre de reprise. Sous `\unfoldRepeats`, `unfold-repeats`
+            // (`scm/music-functions.scm:408-436`) le remplace par un
+            // `UnfoldedRepeatedMusic`, déroulé comme un volta.
+            RepeatKind::Segno => {
+                if self.unfold_repeats {
+                    self.repeat_unfolded(count, body, alternatives);
+                } else if !alternatives.is_empty() {
+                    // Variantes coda : `Segno_repeat_styler` grave alors des
+                    // `CodaMarkEvent` et un « D.S. al Coda » détaillé
+                    // (`lily/repeat-styler.cc:138-206`), que le modèle ne
+                    // représente pas ; on laisse ces fichiers en reprise à
+                    // barres comme avant (limite signalée dans
+                    // `docs/agents/lilypond.md`).
+                    self.repeat_section(count, body, alternatives);
+                } else {
+                    // Le corps est gravé entier (toutes les branches `\volta`),
+                    // comme pour un volta non déplié : leurs numéros
+                    // appartiennent à cette reprise, pas à un `\repeat unfold`
+                    // englobant.
                     let passage_sauve = self.repeat_pass.take();
-                    let debut_sauve = self.repeat_start.replace(self.cursor);
-                    let start = self.cursor;
-                    self.walk(body);
-                    self.repeat_start = debut_sauve;
-                    let body_end = self.cursor;
-                    let body_octave = self.octave;
-                    let mut sections = Vec::new();
-                    let mut end = body_end;
-                    let mut alt_octave = body_octave;
-                    // `\repeat volta n` avec plus de n alternatives :
-                    // « More alternatives than repeats. Junking excess
-                    // alternatives » (`lily/parser.yy` REPEAT ALTERNATIVE) ;
-                    // les surnuméraires ne sont ni gravées ni jouées.
-                    let gardees = alternatives.len().min(count.max(1) as usize);
-                    for (index, alternative) in alternatives.iter().take(gardees).enumerate() {
-                        // Le `Tie_performer` reçoit les liaisons des endings
-                        // au même instant que le corps, même sans dépliage.
-                        let alt_start = self.cursor;
-                        self.octave = alt_octave;
-                        self.walk(alternative);
-                        alt_octave = self.octave;
-                        let alt_end = self.cursor;
-                        if index == 0 {
-                            end = alt_end;
-                        }
-                        sections.push(AlternativeSection {
-                            start: alt_start,
-                            end: alt_end,
-                            number: u8::try_from(index + 1).unwrap_or(u8::MAX),
+                    let fine_sauve = self.segno_fine.replace(false);
+                    // `lily/repeat-styler.cc:131-136` : « repeat_count » < 2 ne
+                    // grave ni segno ni D.S. ; le `FineEvent` reste un
+                    // « Fine » (`lily/jump-engraver.cc:177-191`).
+                    if count >= 2 {
+                        self.annotation(AnnotationEvent::Marker {
+                            kind: MarkerType::Segno,
+                            label: "segno".to_owned(),
                         });
                     }
-                    self.voice.repeats.push(RepeatSection {
-                        start,
-                        end,
-                        count: u8::try_from(count.clamp(1, 255)).unwrap_or(2),
-                        alternatives: sections,
-                    });
+                    self.walk(body);
                     self.repeat_pass = passage_sauve;
+                    let fine = self.segno_fine.unwrap_or(false);
+                    self.segno_fine = fine_sauve;
+                    if count >= 2 {
+                        // `lily/jump-engraver.cc:108-209` : sans Fine gravé, le
+                        // saut va jusqu'à la fin (`end`) et le texte reste
+                        // « D.S. ».
+                        let (text, play_until) = if fine {
+                            ("D.S. al Fine", "fine")
+                        } else {
+                            ("D.S.", "end")
+                        };
+                        self.annotation(AnnotationEvent::Jump {
+                            text: text.to_owned(),
+                            jump_to: "segno".to_owned(),
+                            play_until: play_until.to_owned(),
+                            continue_at: String::new(),
+                        });
+                    }
                 }
             }
         }
+    }
+
+    /// Déroule un `\repeat` sous `\unfoldRepeats` (`volta` et `segno`).
+    fn repeat_unfolded(&mut self, count: u32, body: &Music, alternatives: &[Music]) {
+        let start_octave = self.octave;
+        let blocks = alternatives.len();
+        // `\unfoldRepeats` : le MIDI de LilyPond joue les N passages ; on les
+        // déroule dans le modèle, chaque corps repartant de la même référence
+        // relative. Les alternatives sont relatives **séquentiellement** :
+        // `make-volta-set` (scm/define-music-callbacks.scm) renvoie le corps
+        // puis un `SequentialAlternativeMusic`, et le parcours par défaut
+        // prend la fin de l'alternative précédente comme référence de la
+        // suivante.
+        let plays = count.max(2);
+        let threshold = plays.saturating_sub(blocks as u32) + 1;
+        let mut alt_ends: Vec<OctaveState> = Vec::new();
+        for pass in 1..=plays {
+            self.octave = start_octave;
+            let passage_sauve = self.repeat_pass.replace(pass);
+            self.walk(body);
+            let body_end = self.octave;
+            if blocks > 0 {
+                let index = if pass <= threshold {
+                    0
+                } else {
+                    (pass - threshold) as usize
+                };
+                let index = index.min(blocks - 1);
+                if let Some(alternative) = alternatives.get(index) {
+                    self.octave = if index == 0 {
+                        body_end
+                    } else {
+                        alt_ends.get(index - 1).copied().unwrap_or(body_end)
+                    };
+                    self.walk(alternative);
+                    let end = self.octave;
+                    if alt_ends.len() == index {
+                        alt_ends.push(end);
+                    } else if let Some(slot) = alt_ends.get_mut(index) {
+                        *slot = end;
+                    }
+                }
+            }
+            self.repeat_pass = passage_sauve;
+        }
+    }
+
+    /// Gravure non dépliée d'un `\repeat` à barres : le corps et ses fins une
+    /// fois, avec les marques de reprise du modèle.
+    fn repeat_section(&mut self, count: u32, body: &Music, alternatives: &[Music]) {
+        // Sans `\unfoldRepeats`, le MIDI joue le corps et les endings une fois,
+        // mais la partition gravée garde ses marques de reprise : on les
+        // modélise pour l'export. `\volta` appartient à la reprise
+        // **innermost** : on annule le passage hérité d'un `\repeat unfold`
+        // englobant, sinon ses numéros filtreraient les branches de cette
+        // reprise non dépliée (`volta-spec-volta-in-unfold`).
+        let passage_sauve = self.repeat_pass.take();
+        let debut_sauve = self.repeat_start.replace(self.cursor);
+        let start = self.cursor;
+        self.walk(body);
+        self.repeat_start = debut_sauve;
+        let body_end = self.cursor;
+        let body_octave = self.octave;
+        let mut sections = Vec::new();
+        let mut end = body_end;
+        let mut alt_octave = body_octave;
+        // `\repeat volta n` avec plus de n alternatives : « More alternatives
+        // than repeats. Junking excess alternatives » (`lily/parser.yy` REPEAT
+        // ALTERNATIVE) ; les surnuméraires ne sont ni gravées ni jouées.
+        let gardees = alternatives.len().min(count.max(1) as usize);
+        for (index, alternative) in alternatives.iter().take(gardees).enumerate() {
+            // Le `Tie_performer` reçoit les liaisons des endings au même
+            // instant que le corps, même sans dépliage.
+            let alt_start = self.cursor;
+            self.octave = alt_octave;
+            self.walk(alternative);
+            alt_octave = self.octave;
+            let alt_end = self.cursor;
+            if index == 0 {
+                end = alt_end;
+            }
+            sections.push(AlternativeSection {
+                start: alt_start,
+                end: alt_end,
+                number: u8::try_from(index + 1).unwrap_or(u8::MAX),
+            });
+        }
+        self.voice.repeats.push(RepeatSection {
+            start,
+            end,
+            count: u8::try_from(count.clamp(1, 255)).unwrap_or(2),
+            alternatives: sections,
+        });
+        self.repeat_pass = passage_sauve;
     }
 
     /// Émet un accord, un silence ou un ornement.
@@ -2559,6 +2644,7 @@ impl<'a> Interpreter<'a> {
             cue: self.cue,
             repeat_pass: self.repeat_pass,
             repeat_start: self.repeat_start,
+            segno_fine: self.segno_fine,
             invisible_notes: self.invisible_notes,
             silent_notes: self.silent_notes,
             skip_event_emission: self.skip_event_emission,

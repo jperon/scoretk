@@ -208,6 +208,9 @@ pub(crate) enum Context {
     Section,
     /// `\break`.
     Break,
+    /// `\fine` : `FineEvent` (`ly/declarations-init.ly:68`), gravé par
+    /// `Jump_engraver` (`lily/jump-engraver.cc:177-191`).
+    Fine,
     /// `\tempo`.
     Tempo {
         text: String,
@@ -432,6 +435,9 @@ pub(crate) enum RepeatKind {
     Volta,
     /// `\repeat unfold n`.
     Unfold,
+    /// `\repeat segno n` : `SegnoRepeatedMusic`, gravé avec un segno, un
+    /// éventuel Fine et un D.S. (`lily/repeat-styler.cc`).
+    Segno,
     /// `\repeat percent n` : lue une fois (pas dépliée dans les références MIDI).
     Ignored,
     /// `\repeat tremolo n { a b }` : durées étirées d'un facteur n, sans
@@ -445,10 +451,11 @@ impl RepeatKind {
         match word {
             "volta" => Self::Volta,
             // `scm/music-functions.scm::make-repeat` maps `segno` to
-            // `SegnoRepeatedMusic`, whose iterator is the volta one
-            // (`scm/define-music-types.scm`) : play the body once when not
-            // unfolding, without advancing the cursor for the skipped passes.
-            "segno" => Self::Volta,
+            // `SegnoRepeatedMusic` (`scm/define-music-types.scm:684-691`),
+            // whose `Repeat_styler` is `Segno_repeat_styler`
+            // (`lily/repeat-styler.cc:108-220`) : without unfolding, the body
+            // is engraved once, framed by a segno mark and a D.S. instruction.
+            "segno" => Self::Segno,
             "unfold" => Self::Unfold,
             "tremolo" => Self::Tremolo,
             _ => Self::Ignored,
