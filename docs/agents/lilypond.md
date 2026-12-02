@@ -2739,6 +2739,13 @@ cached reference. The `\clef "treble_8"`/`"G_8"` cause of §20 is therefore the
 same root cause: a control test `clef_treble_8_ne_change_pas_la_hauteur`
 confirms the clef itself never shifts pitch (NR §1.1.3/§1.3.3).
 
+A later refinement covers a MIDI-only score that is the engraved music
+under `\unfoldRepeats` (`scm/music-functions.scm:408-438`, NR §24.3): the
+engraved score stays the model, its repeats remain in the MusicXML, and
+`score.playback.unfold_repeats` carries the unfolding for the MIDI
+(`scm/midi.scm`). The reduced test added with it failed before the fix;
+Morandi now exports 25 measures instead of 33.
+
 Because the reading oracle's cached MIDI came from `pre.ly` (which injects
 `\midi` into the engraved score), the cached MIDI of the 191 files whose
 model changed was removed from a hard-linked copy of the refs tree. The driver
