@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Repeat marks (`Measure::repeat_marks`) must be engraved, not only exported:
+//! a segno/coda marker is a SMuFL glyph at the start of its measure, and the
+//! text markers and jumps (`Fine`, `D.S. al Fine`…) are Edwin text right
+//! aligned on the measure's end bar line, above the top staff of the system.
+//!
+//! Regression scene: two 1/1 measures, a segno in the first, `Fine` and
+//! `D.S. al Fine` in the second, over the final bar line.
+
+use scoretk_core::model::{
+    BarLineType, ChordRest, Clef, ClefType, Fraction, Jump, KeySig, Marker, MarkerType,
+    Measure, Part, Placement, RepeatMark, Score, Segment, SegmentItem, SegmentType, Staff, TimeSig,
+    Track,
+};
+use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
+
+fn header_segments(measure: &mut Measure) {
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(
+        Track::from_raw(0),
+        SegmentItem::Clef(Clef::new(ClefType::G)),
+    );
+    measure.add_segment(clef);
+    let mut key = Segment::new(SegmentType::KeySig, Fraction::ZERO, 1);
+    key.set_element(
+        Track::from_raw(0),
+        SegmentItem::KeySig(KeySig::new(scoretk_core::model::Key::C)),
+    );
+    measure.add_segment(key);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(1, 1)));
+    measure.add_segment(time);
+}
+
+fn rest_measure(number: usize) -> Measure {
+    let mut measure = Measure::new(
+        number,
+        Fraction::new(number as i64, 1),
+        Fraction::new(1, 1),
+    );
+    header_segments(&mut measure);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(
+        Track::from_raw(0),
+        SegmentItem::ChordRest(ChordRest::full_measure_rest()),
+    );
+    measure.add_segment(segment);
+    measure
+}
+
+fn marker(kind: MarkerType, text: &str) -> RepeatMark {
+    RepeatMark::Marker(Marker {
+        kind,
+        label: match kind {
+            MarkerType::Segno => "segno".to_owned(),
+            MarkerType::Fine => "fine".to_owned(),
+            _ => String::new(),
+        },
+        text: text.to_owned(),
+        placement: Placement::Above,
+        track: Track::from_raw(0),
+        visible: true,
+    })
+}
+
+fn repeat_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut first = rest_measure(0);
+    first.repeat_marks.push(marker(MarkerType::Segno, ""));
+    score.add_measure(first);
+
+    let mut last = rest_measure(1);
+    last.end_bar_line = BarLineType::End;
+    last.repeat_marks.push(marker(MarkerType::Fine, "Fine"));
+    last.repeat_marks.push(RepeatMark::Jump(Jump::new(
+        "D.S. al Fine",
+        "segno",
+        "fine",
+        "",
+        Placement::Above,
+        Track::from_raw(0),
+    )));
+    score.add_measure(last);
+    score
+}
+
+/// Bar-line centre of the last drawn bar line (the final one of the system).
+fn end_bar_x(list: &DisplayList) -> i32 {
+    list.items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, w, h, .. }
+                if item.kind == ItemKind::BarLine && h >= 3 * scoretk_engrave::SP =>
+            {
+                Some(x + w / 2)
+            }
+            _ => None,
+        })
+        .max()
+        .expect("final bar line")
+}
+
+/// Top line of the first (and only) staff.
+fn staff_top(list: &DisplayList) -> i32 {
+    list.items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } if item.kind == ItemKind::StaffLine => Some(y),
+            _ => None,
+        })
+        .expect("staff lines")
+}
+
+fn items_of_kind<'a>(
+    list: &'a DisplayList,
+    class: &str,
+) -> Vec<&'a scoretk_engrave::DisplayItem> {
+    list.items
+        .iter()
+        .filter(|item| item.kind.as_str() == class)
+        .collect()
+}
+
+#[test]
+fn a_segno_marker_is_a_glyph_at_the_start_of_its_measure() {
+    let score = repeat_score();
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let marker = items_of_kind(&list, "Marker");
+
+    let segno = marker
+        .iter()
+        .find(|item| list.glyph_name(item) == Some("segno"))
+        .expect("segno glyph in class Marker");
+    let (left, top, right, bottom) = segno.bbox(&list).expect("segno box");
+    assert!(left > 0, "segno must sit inside the page, got x={left}");
+    assert!(right - left > 0);
+    assert!(
+        bottom < staff_top(&list),
+        "segno must be above the staff, bottom={bottom} staff={}",
+        staff_top(&list)
+    );
+}
+
+#[test]
+fn text_markers_and_jumps_are_right_aligned_on_the_end_bar_line() {
+    let score = repeat_score();
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let bar = end_bar_x(&list);
+    let staff = staff_top(&list);
+
+    for class in ["Marker", "Jump"] {
+        let texts: Vec<_> = items_of_kind(&list, class)
+            .into_iter()
+            .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+            .collect();
+        assert!(
+            !texts.is_empty(),
+            "no text drawn with class {class}: repeat marks stay unengraved"
+        );
+        let right = texts
+            .iter()
+            .filter_map(|item| item.bbox(&list).map(|box_| box_.2))
+            .max()
+            .expect("text box");
+        assert!(
+            (right - bar).abs() <= scoretk_engrave::SP / 2,
+            "{class} text must end on the bar line: right={right}, bar={bar}"
+        );
+        for item in &texts {
+            let (_, _, _, bottom) = item.bbox(&list).expect("text box");
+            assert!(
+                bottom < staff,
+                "{class} text must be above the staff: bottom={bottom}, staff={staff}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_double_bar_line_is_not_drawn_like_a_final_one() {
+    let mut score = repeat_score();
+    score.measures[0].end_bar_line = BarLineType::Double;
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let mut thin = 0;
+    let mut thick = 0;
+    for item in &list.items {
+        if item.kind != ItemKind::BarLine {
+            continue;
+        }
+        if let Geometry::Rect { w, .. } = item.geometry {
+            if w == scoretk_engrave::style::THIN_BARLINE_WIDTH {
+                thin += 1;
+            } else if w == scoretk_engrave::style::THICK_BARLINE_WIDTH {
+                thick += 1;
+            }
+        }
+    }
+    assert_eq!(thick, 1, "a final bar line carries one thick stroke");
+    assert!(
+        thin >= 3,
+        "the double bar line and the final thin stroke must stay distinct, got {thin} thin strokes"
+    );
+}
