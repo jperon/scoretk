@@ -55,6 +55,10 @@ pub enum ItemKind {
     Bracket,
     /// Short or long instrument name at the left of a system.
     InstrumentName,
+    /// Repeat marker: a segno/coda glyph or a text such as `Fine`/`To Coda`.
+    Marker,
+    /// Jump text such as `D.S.`, `D.C.` or `D.S. al Fine`.
+    Jump,
 }
 
 impl ItemKind {
@@ -76,6 +80,8 @@ impl ItemKind {
             Self::Lyrics => "Lyrics",
             Self::Bracket => "Bracket",
             Self::InstrumentName => "InstrumentName",
+            Self::Marker => "Marker",
+            Self::Jump => "Jump",
         }
     }
 }

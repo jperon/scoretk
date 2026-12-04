@@ -60,7 +60,11 @@ FAMILIES = (
     "pedal", "hairpin", "ornament", "fingering", "harmonic", "mordent",
     "arpeggio", "glissando", "repeat",
 )
-EXPLICIT = frozenset(("augmentationDot", "metAugmentationDot"))
+EXPLICIT = frozenset((
+    "augmentationDot", "metAugmentationDot",
+    # Repeat markers: SMuFL keeps them outside the `repeat` family.
+    "segno", "segnoSerpent1", "segnoSerpent2", "coda", "codaSquare",
+))
 
 
 def keep(name: str) -> bool:

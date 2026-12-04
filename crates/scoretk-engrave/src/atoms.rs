@@ -33,8 +33,9 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, ChordRestKind, ClefType,
-    DurationType, Fraction, GraceType, LyricsSyllabic, NoteHeadType, Score, SegmentItem,
-    SegmentType, StaffId, StemDirection, StyleSettings, Track, Transpose,
+    DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType, Placement,
+    RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection, StyleSettings, Track,
+    Transpose,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -131,6 +132,106 @@ pub struct LyricAtom {
     pub melisma_end: Option<(usize, u16)>,
 }
 
+/// Which display-list class a repeat mark belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepeatClass {
+    /// Segno/coda symbol or a text marker (`Fine`, `To Coda`…).
+    Marker,
+    /// Jump text (`D.S.`, `D.C.`, `D.S. al Fine`…).
+    Jump,
+}
+
+/// One repeat mark reduced to what the page pass draws.
+///
+/// // Port of `Marker::symbolString()` (`dom/marker.cpp:245-265`) and the
+/// `repeatLeft`/`repeatRight` text styles (`style/textstyle.cpp:819-869`):
+/// a symbol marker is centred on its measure start (or end), a text marker
+/// or jump is left/right aligned on that same anchor. Text markers and jumps
+/// use the 4.7.4 defaults, which are plain Edwin at 10 pt; symbol markers use
+/// the 18 pt musical-symbol size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepeatMarkAtom {
+    /// Display-list class, `Marker` or `Jump`.
+    pub class: RepeatClass,
+    /// SMuFL glyph name for a symbol marker (segno, coda…).
+    pub glyph: Option<&'static str>,
+    /// Text to draw when `glyph` is `None`.
+    pub text: String,
+    /// Draw at the measure's end bar line instead of its start.
+    pub at_end: bool,
+    /// `Placement::Above` (the 4.7.4 default) or `Below`.
+    pub placement: Placement,
+}
+
+impl RepeatMarkAtom {
+    /// Reduces a pivot-model mark to the drawn form; an invisible mark draws
+    /// nothing, as `ExportMusicXml::canWrite` omits its direction.
+    fn from_model(mark: &RepeatMark) -> Option<Self> {
+        match mark {
+            RepeatMark::Marker(value) => {
+                if !value.visible {
+                    return None;
+                }
+                // `Marker::symbolString()` recognises only the textual
+                // `<sym>…</sym>` tokens; the pivot model already resolved the
+                // marker type, so the same symbols are selected from it.
+                let glyph = match value.kind {
+                    MarkerType::Segno => Some("segno"),
+                    MarkerType::VarSegno => Some("segnoSerpent1"),
+                    MarkerType::Coda => Some("coda"),
+                    MarkerType::VarCoda | MarkerType::Codetta => Some("codaSquare"),
+                    MarkerType::ToCodaSym => Some("coda"),
+                    MarkerType::Fine
+                    | MarkerType::ToCoda
+                    | MarkerType::DaCoda
+                    | MarkerType::DaDoubleCoda
+                    | MarkerType::User => None,
+                };
+                let text = if glyph.is_some() {
+                    String::new()
+                } else {
+                    marker_text(value.kind, &value.text)
+                };
+                Some(Self {
+                    class: RepeatClass::Marker,
+                    glyph,
+                    text,
+                    at_end: value.kind.is_stop_marker(),
+                    placement: value.placement,
+                })
+            }
+            RepeatMark::Jump(value) => value.visible.then(|| Self {
+                class: RepeatClass::Jump,
+                glyph: None,
+                text: value.text.clone(),
+                at_end: true,
+                placement: value.placement,
+            }),
+        }
+    }
+
+    /// True when the atom draws nothing (an invisible or empty mark).
+    pub fn is_empty(&self) -> bool {
+        self.glyph.is_none() && self.text.is_empty()
+    }
+}
+
+/// Fallback label for a marker whose `.mscx`/MusicXML text is empty.
+fn marker_text(kind: MarkerType, text: &str) -> String {
+    if !text.is_empty() {
+        return String::from(text);
+    }
+    let fallback = match kind {
+        MarkerType::Fine => "Fine",
+        MarkerType::ToCoda => "To Coda",
+        MarkerType::DaCoda => "Da Coda",
+        MarkerType::DaDoubleCoda => "Da Doppia Coda",
+        MarkerType::ToCodaSym => "To Coda",
+        _ => "",
+    };
+    String::from(fallback)
+}
+
 /// One event of a measure atom.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Atom {
@@ -210,6 +311,7 @@ impl Default for MeasureAtom {
             segment_offsets: Vec::new(),
             header_width: 0,
             min_extra: 0,
+            repeat_marks: Vec::new(),
         }
     }
 }
@@ -295,6 +397,10 @@ pub struct MeasureAtom {
     /// width is entirely made of its segments, as in
     /// `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111, 1216-1276`).
     pub min_extra: i32,
+    /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
+    /// Only the top visible staff carries them: they are system decorations
+    /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
+    pub repeat_marks: Vec<RepeatMarkAtom>,
 }
 
 impl MeasureAtom {
@@ -2280,6 +2386,7 @@ fn compute_staff(
             segment_offsets,
             header_width: 0,
             min_extra: 0,
+            repeat_marks: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final
@@ -2365,10 +2472,25 @@ pub fn compute_with_metrics(
     };
     let extra = (semitones != 0).then(|| Transpose::new(diatonic, semitones));
     let staffs = crate::staffs::StaffInfo::from_score_with_options(score, options);
-    let all: Vec<Vec<MeasureAtom>> = staffs
+    let mut all: Vec<Vec<MeasureAtom>> = staffs
         .iter()
         .map(|staff| compute_staff(score, staff.index, extra, metrics.with_lyric_mag(staff.mag)))
         .collect();
+    // Repeat marks are system decorations: MuseScore engraves them once, on
+    // the staff of `Marker::staffIdx()`; the plan draws them above the top
+    // visible staff, so only that staff's atoms keep the marks.
+    if let Some(top) = all.first_mut() {
+        for atom in top.iter_mut() {
+            if let Some(measure) = score.measures.get(atom.ordinal) {
+                atom.repeat_marks = measure
+                    .repeat_marks
+                    .iter()
+                    .filter_map(RepeatMarkAtom::from_model)
+                    .filter(|mark| !mark.is_empty())
+                    .collect();
+            }
+        }
+    }
     align_staves(all)
 }
 

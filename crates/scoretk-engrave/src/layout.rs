@@ -30,10 +30,14 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use scoretk_core::model::{BeamMode, ClefType, Credit, LyricsSyllabic, Score, StemDirection};
-use scoretk_smufl::{anchor, glyph, text_advance, text_glyph, units_to_fixed, UPEM};
+use scoretk_core::model::{
+    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, Score, StemDirection,
+};
+use scoretk_smufl::{anchor, glyph, glyph_index, text_advance, text_glyph, units_to_fixed, UPEM};
 
-use crate::atoms::{flag_name, rest_name, Atom, AtomKind, ChordAtom, LyricAtom, MeasureAtom};
+use crate::atoms::{
+    flag_name, rest_name, Atom, AtomKind, ChordAtom, LyricAtom, MeasureAtom, RepeatClass,
+};
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
@@ -1638,6 +1642,25 @@ pub(crate) fn place_text_kind(
     }
 }
 
+/// Emits a text run whose **baseline** is `baseline`, as MuseScore's
+/// `AlignV::BASELINE` styles place repeat text (`repeatLeftAlign`/
+/// `repeatRightAlign`, `style/styledef.cpp:1406,1422`). `place_text` takes
+/// the top of the run instead.
+#[allow(clippy::too_many_arguments)] // page-local helper: list, text run, style
+fn place_text_baseline(
+    out: &mut DisplayList,
+    kind: ItemKind,
+    text: &str,
+    x: i32,
+    baseline: i32,
+    em: i32,
+    bold: bool,
+    align: u8,
+) {
+    let top = baseline - text_cap_height(text, em, bold);
+    place_text_kind(out, kind, text, x, top, em, bold, align);
+}
+
 /// Lyrics below their staff, as Edwin text in their own display-list class.
 /// // Port of `LyricsLayout::setDefaultPositions` (`lyricslayout.cpp:581-614`):
 /// `y = staffHeight + verse * lineSpacing * lyricsLineHeight`, to which the
@@ -2520,6 +2543,107 @@ fn lyric_verse_moves(
     offsets
 }
 
+/// Emits the repeat marks of one measure above (or below) the top staff.
+///
+/// // Port of `MarkerLayout::layoutMarker` (`markerlayout.cpp:32-132`) and
+/// `TLayout::layoutJump` (`tlayout.cpp:3323-3369`): a symbol marker is
+/// centred on the measure's start (or end) bar line, text markers are left or
+/// right aligned on that anchor, and every already laid-out item of the staff
+/// pushes the mark away through the north/south skyline
+/// (`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:128-200`).
+#[allow(clippy::too_many_arguments)] // page-local helper: list, measure, style
+fn place_repeat_marks(
+    out: &mut DisplayList,
+    atom: &MeasureAtom,
+    start_x: i32,
+    end_x: i32,
+    staff_y: i32,
+    part: usize,
+    spec: &PageSpec,
+    base: &Skyline,
+) {
+    let repeat_text_em = text_em(spec, REPEAT_TEXT_FONT_SIZE);
+    let repeat_symbol_em = text_em(spec, REPEAT_SYMBOL_FONT_SIZE);
+    for mark in &atom.repeat_marks {
+        let kind = match mark.class {
+            RepeatClass::Marker => ItemKind::Marker,
+            RepeatClass::Jump => ItemKind::Jump,
+        };
+        let x = if mark.at_end { end_x } else { start_x };
+        let below = mark.placement == Placement::Below;
+        let baseline = if below {
+            staff_y + STAFF_HEIGHT + REPEAT_POS_ABOVE
+        } else {
+            staff_y - REPEAT_POS_ABOVE
+        };
+        let mut items = DisplayList::new(out.page);
+        if let Some(name) = mark.glyph {
+            let (Some(index), Some(symbol)) = (glyph_index(name), glyph(name)) else {
+                continue;
+            };
+            // The SMuFL outline is one em = 4 staff spaces tall; scaling it to
+            // the symbol em gives `repeatLeftMusicalSymbolSize` points.
+            let mag = repeat_symbol_em / 4;
+            let width = units_to_fixed(symbol.bbox[2] - symbol.bbox[0]) * mag / 1024;
+            items.push(DisplayItem::glyph_mag(
+                kind,
+                index,
+                x - width / 2,
+                baseline,
+                mag,
+            ));
+        } else if !mark.text.is_empty() {
+            let align = if mark.at_end { 2 } else { 0 };
+            place_text_baseline(
+                &mut items,
+                kind,
+                &mark.text,
+                x,
+                baseline,
+                repeat_text_em,
+                false,
+                align,
+            );
+        } else {
+            continue;
+        }
+        // `Autoplace::autoplaceMeasureElement` compares the mark's shape with
+        // the staff skyline and moves it by `d + minDistance`; the display
+        // list already holds every item of the staff, so the same rule is
+        // applied here before the final skyline is built.
+        let mut bounds: Option<(i32, i32, i32, i32)> = None;
+        for item in &items.items {
+            if let Some((x0, y0, x1, y1)) = item.bbox(&items) {
+                bounds = Some(match bounds {
+                    None => (x0, y0, x1, y1),
+                    Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
+                });
+            }
+        }
+        let dy = bounds.map_or(0, |(x0, y0, x1, y1)| {
+            if below {
+                let Some(south) = base.south().max_at(x0, x1) else {
+                    return 0;
+                };
+                let limit = south + spec.min_vertical_distance;
+                (limit - (y0 - staff_y)).max(0)
+            } else {
+                let Some(north) = base.north().max_at(x0, x1) else {
+                    return 0;
+                };
+                let limit = north - spec.min_vertical_distance;
+                (limit - (y1 - staff_y)).min(0)
+            }
+        });
+        out.set_measure(atom.ordinal, part);
+        out.set_note(None);
+        for mut item in items.items {
+            item.translate_y(dy);
+            out.push(item);
+        }
+    }
+}
+
 /// Builds the display list and skylines of one page range. The range may
 /// repeat a system from the previous page: it is redrawn from the top margin
 /// at the y recorded in `range.ys`.
@@ -2762,6 +2886,36 @@ pub fn build_page_with_skylines(
                 &offsets,
                 part,
             );
+            // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
+            // are system decorations drawn above the top staff, after the
+            // notation and lyrics they must clear. Their shapes then enter
+            // the staff skyline below.
+            if position == 0
+                && atoms[0][system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| !atom.repeat_marks.is_empty())
+            {
+                let base = skyline_from_items(&out.items[system_start..], &out, y, spec, true);
+                let mut mark_x = left;
+                for (measure, atom) in atoms[0][system.first..system.first + system.count]
+                    .iter()
+                    .enumerate()
+                {
+                    if !atom.repeat_marks.is_empty() {
+                        place_repeat_marks(
+                            &mut out,
+                            atom,
+                            mark_x,
+                            mark_x + grids[measure].end(),
+                            y,
+                            part,
+                            spec,
+                            &base,
+                        );
+                    }
+                    mark_x += grids[measure].end();
+                }
+            }
             // // Port of `EngravingItem::mag()` (`engravingitem.cpp:2911-2918`)
             // and `Staff::staffMag` (`staff.cpp:991-1004`): one staff's
             // spatium is the score spatium times its mag. Scale its ink

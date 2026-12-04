@@ -24,9 +24,8 @@
 //! `D.S. al Fine` in the second, over the final bar line.
 
 use scoretk_core::model::{
-    BarLineType, ChordRest, Clef, ClefType, Fraction, Jump, KeySig, Marker, MarkerType,
-    Measure, Part, Placement, RepeatMark, Score, Segment, SegmentItem, SegmentType, Staff, TimeSig,
-    Track,
+    BarLineType, ChordRest, Clef, ClefType, Fraction, Jump, KeySig, Marker, MarkerType, Measure,
+    Part, Placement, RepeatMark, Score, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -49,11 +48,7 @@ fn header_segments(measure: &mut Measure) {
 }
 
 fn rest_measure(number: usize) -> Measure {
-    let mut measure = Measure::new(
-        number,
-        Fraction::new(number as i64, 1),
-        Fraction::new(1, 1),
-    );
+    let mut measure = Measure::new(number, Fraction::new(number as i64, 1), Fraction::new(1, 1));
     header_segments(&mut measure);
     let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
     segment.set_element(
@@ -109,7 +104,9 @@ fn end_bar_x(list: &DisplayList) -> i32 {
         .iter()
         .filter_map(|item| match item.geometry {
             Geometry::Rect { x, w, h, .. }
-                if item.kind == ItemKind::BarLine && h >= 3 * scoretk_engrave::SP =>
+                if item.kind == ItemKind::BarLine
+                    && h >= 3 * scoretk_engrave::SP
+                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH =>
             {
                 Some(x + w / 2)
             }
@@ -130,10 +127,7 @@ fn staff_top(list: &DisplayList) -> i32 {
         .expect("staff lines")
 }
 
-fn items_of_kind<'a>(
-    list: &'a DisplayList,
-    class: &str,
-) -> Vec<&'a scoretk_engrave::DisplayItem> {
+fn items_of_kind<'a>(list: &'a DisplayList, class: &str) -> Vec<&'a scoretk_engrave::DisplayItem> {
     list.items
         .iter()
         .filter(|item| item.kind.as_str() == class)
@@ -151,7 +145,7 @@ fn a_segno_marker_is_a_glyph_at_the_start_of_its_measure() {
         .iter()
         .find(|item| list.glyph_name(item) == Some("segno"))
         .expect("segno glyph in class Marker");
-    let (left, top, right, bottom) = segno.bbox(&list).expect("segno box");
+    let (left, _top, right, bottom) = segno.bbox(&list).expect("segno box");
     assert!(left > 0, "segno must sit inside the page, got x={left}");
     assert!(right - left > 0);
     assert!(

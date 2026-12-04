@@ -97,6 +97,18 @@ pub const LYRIC_DASH_PAD: i32 = 51; // 0.05 sp
 /// `computeLyricsPadding` (`:1594-1601`).
 pub const LYRIC_WORD_SPACE: i32 = 3 * SP / 5; // 0.6 sp
 
+/// Repeat text (`Fine`, `To Coda`, `D.S.`…): `repeatLeft/RightFontSize`
+/// 10 pt in 4.7.4 (`styledef.cpp:1401,1417`). The 3.x compatibility tables
+/// use 11–12 pt, but the engraver models the 4.7.4 defaults.
+pub const REPEAT_TEXT_FONT_SIZE: f64 = 10.0;
+/// Segno/coda symbol size, `repeatLeft/RightMusicalSymbolSize` 18 pt
+/// (`styledef.cpp:2059,2061`). The glyph outline is emitted at this em, so
+/// its staff-space size follows the score's spatium.
+pub const REPEAT_SYMBOL_FONT_SIZE: f64 = 18.0;
+/// `markerPosAbove`/`jumpPosAbove` (`styledef.cpp:804-805`): the text
+/// baseline (and the symbol origin) sits 2 sp above the top staff line.
+pub const REPEAT_POS_ABOVE: i32 = 2 * SP;
+
 /// Width of a segment in the P1 fixed proportional spacing.
 ///
 /// P2 replaces this with `HorizontalSpacing` (`horizontalspacing.cpp`).
