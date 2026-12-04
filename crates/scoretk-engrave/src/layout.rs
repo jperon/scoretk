@@ -1693,11 +1693,19 @@ pub(crate) fn place_lyrics(
             continue;
         }
         let line = lyric_line_offset(lyric.verse, em, spec);
-        let top = staff_y
-            + STAFF_HEIGHT
-            + spec.lyrics_pos_below
-            + line
-            + offsets.get(lyric.verse).copied().unwrap_or(0);
+        let top = if lyric.placement == Placement::Above {
+            // Paroles au-dessus de la portée : empilement vers le haut,
+            // comme `LyricsLayout::setDefaultPositions` pour le côté nord.
+            // Les décalages d'auto-positionnement calculés pour les paroles
+            // du dessous ne s'appliquent pas ici.
+            staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+        } else {
+            staff_y
+                + STAFF_HEIGHT
+                + spec.lyrics_pos_below
+                + line
+                + offsets.get(lyric.verse).copied().unwrap_or(0)
+        };
         // The 4.7.4 style centres syllables under the notehead
         // (`lyricsEvenAlign`/`lyricsOddAlign`, `styledef.cpp:109,124`).
         // A melisma-only syllable with no text of its own would be left
@@ -1752,7 +1760,11 @@ fn plan_lyric_lines(
             // the glyph ink sits at `origin - advance / 2 + ink`.
             let advance = text_run_width(&lyric.text, em, false);
             let line = lyric_line_offset(lyric.verse, em, spec);
-            let top = first_line + line + offsets.get(lyric.verse).copied().unwrap_or(0);
+            let top = if lyric.placement == Placement::Above {
+                staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+            } else {
+                first_line + line + offsets.get(lyric.verse).copied().unwrap_or(0)
+            };
             // `place_text_kind` draws the glyphs with their baseline at
             // `top + cap("M")`; the line segment is placed relative to that
             // baseline (`lyricslayout.cpp:606-611`, `:598`).
@@ -3169,6 +3181,7 @@ mod tests {
                 text: String::from("Mi"),
                 syllabic: LyricsSyllabic::Begin,
                 melisma: false,
+                placement: Placement::Below,
                 melisma_end: None,
             }],
             10 * SP,
@@ -3181,6 +3194,32 @@ mod tests {
         for item in &out.items {
             let (_, y) = item.origin();
             assert!(y >= 5 * SP + 4 * SP, "lyrics must sit below the staff");
+        }
+    }
+
+    #[test]
+    fn lyrics_above_are_above_the_staff() {
+        let mut out = DisplayList::new(0);
+        place_lyrics(
+            &mut out,
+            &[LyricAtom {
+                verse: 0,
+                text: String::from("Mi"),
+                syllabic: LyricsSyllabic::Begin,
+                melisma: false,
+                placement: Placement::Above,
+                melisma_end: None,
+            }],
+            10 * SP,
+            5 * SP,
+            2 * SP,
+            &PageSpec::default(),
+            &[],
+        );
+        assert_eq!(out.count(ItemKind::Lyrics), 2);
+        for item in &out.items {
+            let (_, y) = item.origin();
+            assert!(y < 5 * SP, "lyrics must sit above the staff: {y}");
         }
     }
 
@@ -3201,6 +3240,7 @@ mod tests {
             text: String::from(text),
             syllabic: LyricsSyllabic::Single,
             melisma: false,
+            placement: Placement::Below,
             melisma_end: None,
         };
         let mut out = DisplayList::new(0);
@@ -3258,6 +3298,7 @@ mod tests {
             text: String::from(text),
             syllabic,
             melisma,
+            placement: Placement::Below,
             melisma_end,
         };
         let first = Atom {
@@ -3392,6 +3433,7 @@ mod tests {
             text: String::from(text),
             syllabic,
             melisma: false,
+            placement: Placement::Below,
             melisma_end: None,
         };
         let first = Atom {
@@ -3448,6 +3490,7 @@ mod tests {
             text: String::from(text),
             syllabic,
             melisma: false,
+            placement: Placement::Below,
             melisma_end: None,
         };
         let first = Atom {
@@ -3502,6 +3545,7 @@ mod tests {
                 text: String::from("ef"),
                 syllabic: LyricsSyllabic::Begin,
                 melisma: false,
+                placement: Placement::Below,
                 melisma_end: None,
             }],
             ..Atom::at_segment(0, AtomKind::Chord, 0)
@@ -3512,6 +3556,7 @@ mod tests {
                 text: String::from("cer"),
                 syllabic: LyricsSyllabic::End,
                 melisma: false,
+                placement: Placement::Below,
                 melisma_end: None,
             }],
             ..Atom::at_segment(0, AtomKind::Chord, 1)
@@ -3551,6 +3596,7 @@ mod tests {
             text: String::from("Mi"),
             syllabic: LyricsSyllabic::Begin,
             melisma: false,
+            placement: Placement::Below,
             melisma_end: None,
         };
         let first = Atom {
@@ -3589,6 +3635,7 @@ mod tests {
                     text: String::from(*text),
                     syllabic: LyricsSyllabic::Single,
                     melisma: false,
+                    placement: Placement::Below,
                     melisma_end: None,
                 }],
                 (4 + index as i32 * 10) * SP,

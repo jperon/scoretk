@@ -125,6 +125,8 @@ pub struct LyricAtom {
     pub text: String,
     pub syllabic: LyricsSyllabic,
     pub melisma: bool,
+    /// Placement des paroles par rapport à la portée (`Lyrics::placement`).
+    pub placement: Placement,
     /// Measure number and segment index where a melisma line ends, from
     /// `Lyrics::endTick()` (`lyricslayout.cpp:135-160`). Without it a line
     /// with no later syllable of the same verse would run to the system's
@@ -2185,6 +2187,7 @@ fn compute_staff(
                                         verse: lyric.verse,
                                         text: lyric.text.clone(),
                                         syllabic: lyric.syllabic,
+                                        placement: lyric.placement,
                                         // `LyricsLine::isEndMelisma()` is
                                         // `lyrics()->ticks().isNotZero()`
                                         // (`dom/lyricsline.h:144`): a zero
@@ -2270,6 +2273,7 @@ fn compute_staff(
                                     verse: lyric.verse,
                                     text: lyric.text.clone(),
                                     syllabic: lyric.syllabic,
+                                    placement: lyric.placement,
                                     melisma: lyric.melisma.is_some_and(|ticks| !ticks.is_zero()),
                                     melisma_end: melisma_end(lyric.melisma),
                                 })
@@ -2895,6 +2899,7 @@ mod tests {
             text: String::from(text),
             syllabic,
             melisma: false,
+            placement: Placement::Below,
             melisma_end: None,
         };
         let atom = |bases: Vec<i32>, offsets: Vec<i32>, words: Option<[LyricAtom; 2]>| {
