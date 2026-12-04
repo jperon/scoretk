@@ -4096,3 +4096,20 @@ writes the restrike off on every channel — our output is still smaller than
 the reference for every file in the lot (mean −10 966 B, the historical gap
 being meta events). The `.mscx`/`.mscz` round trips, MusicXML e2e corpus and
 the full workspace test suite are unchanged and green.
+
+## Nuances et vélocités (2026-12-05)
+
+- L'export MIDI (`build_velocities`) ignore désormais les nuances dont
+  `Dynamic::velocity` est `None` **seulement** si aucun défaut n'est connu :
+  sinon la table `DYN_LIST` de MuseScore (`default_dynamic_velocity`) fournit
+  la vélocité. Cela rend les nuances lisibles depuis MusicXML (sans
+  `<sound dynamics>`) et ABC/MEI jouables au lieu de rester à 80.
+- L'import LilyPond attache à chaque nuance prédéfinie la vélocité de
+  `default-dynamic-absolute-volume` (`ly/midi-init.ly`), convertie en 0–127
+  par troncature (0,75 × 127 = 95 pour `\f`, 0,55 × 127 = 69 pour `\p`).
+  Un `\set Staff.midiMinimumVolume = #n` l'emporte toujours.
+- Hors périmètre : l'égaliseur d'instrument de LilyPond
+  (`instrument-equalizer-alist`, p. ex. basson à 53) et la valeur par défaut
+  90/127 ne sont pas appliqués ; le défaut MIDI reste 80 pour une piste sans
+  nuance. L'alto d'un choral qui ne porte pas de nuance sonne donc à 80
+  au lieu de 90.
