@@ -10770,6 +10770,12 @@ fn choir_staff_deux_portees_deux_parties() {
         "deux parties attendues : {:?}",
         score.parts
     );
+    for part in &score.parts {
+        assert!(
+            part.name.is_empty(),
+            "nom de partie attendu vide : {part:?}"
+        );
+    }
     let programs: Vec<_> = score
         .parts
         .iter()
