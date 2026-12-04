@@ -3153,8 +3153,6 @@ fn place_meta(
             // La trame des mesures s'en sert seule pour couper les cadences.
         }
         MetaEvent::Bar(kind) => {
-            // Une barre à la fin d'une mesure ferme cette mesure ; au début,
-            // elle ouvre la suivante.
             let target = slots
                 .iter()
                 .position(|slot| slot.start + slot.len == tick)
@@ -3171,6 +3169,18 @@ fn place_meta(
                     measure.start_bar_line = *kind;
                 } else {
                     measure.end_bar_line = *kind;
+                }
+            } else if let Some(measure_index) = measure_at(slots, tick) {
+                let segment_index =
+                    ensure_segment(score, measure_index, SegmentType::BarLine, tick);
+                if let Some(segment) = score.measures[measure_index]
+                    .segments
+                    .get_mut(segment_index)
+                {
+                    segment.set_element(
+                        Track::new(StaffId::from_index(0), 0),
+                        SegmentItem::BarLine(BarLine::new(*kind)),
+                    );
                 }
             }
         }
