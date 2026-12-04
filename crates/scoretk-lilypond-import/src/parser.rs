@@ -9342,7 +9342,11 @@ fn is_dynamic_command(name: &str) -> bool {
 /// Événement d'une commande de post-traitement connue.
 fn attach_dynamic_velocity(post: &mut PostEvent, pending: &mut Option<u8>) {
     if let PostEvent::Dynamic(_, _, velocity) = post {
-        *velocity = pending.take();
+        // `\set Staff.midiMinimumVolume = #n` donne une vélocité numérique qui
+        // l'emporte sur la valeur par défaut du symbole (`default-dynamic-absolute-volume`).
+        if let Some(value) = pending.take() {
+            *velocity = Some(value);
+        }
     }
 }
 
@@ -9404,10 +9408,37 @@ fn post_event_for_command(name: &str, placement: Placement) -> Option<PostEvent>
         "bendAfter" => PostEvent::BendAfter(0),
         "cresc" => PostEvent::HairpinStart(true),
         "decresc" | "dim" => PostEvent::HairpinStart(false),
-        name if is_dynamic_command(name) => PostEvent::Dynamic(name.to_owned(), placement, None),
+        name if is_dynamic_command(name) => {
+            PostEvent::Dynamic(name.to_owned(), placement, lilypond_dynamic_velocity(name))
+        }
         _ => return None,
     };
     Some(event)
+}
+
+/// Vélocité MIDI par défaut d'une nuance LilyPond, portage de
+/// `default-dynamic-absolute-volume` (`ly/midi-init.ly`) : facteur absolu
+/// 0–1 de `absolute-volume-alist`, converti en 0–127 (troncature, comme
+/// LilyPond : 0,75 × 127 = 95). Les nuances absentes de la table reçoivent
+/// la valeur par défaut `Audio_span_dynamic::DEFAULT_VOLUME` = 90/127.
+fn lilypond_dynamic_velocity(text: &str) -> Option<u8> {
+    let volume: f64 = match text {
+        "sf" => 1.00,
+        "fffff" => 0.95,
+        "ffff" => 0.92,
+        "fff" => 0.85,
+        "ff" => 0.80,
+        "f" => 0.75,
+        "mf" => 0.68,
+        "mp" => 0.61,
+        "p" => 0.55,
+        "pp" => 0.49,
+        "ppp" => 0.42,
+        "pppp" => 0.34,
+        "ppppp" => 0.25,
+        _ => 90.0 / 127.0,
+    };
+    Some((volume * 127.0).floor() as u8)
 }
 
 /// Groupe de tête correspondant à un style de `\tweak`.
