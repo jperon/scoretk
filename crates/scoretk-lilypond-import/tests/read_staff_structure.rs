@@ -138,7 +138,7 @@ fn declaration_de_paroles_ne_mange_pas_la_portee_suivante() {
             \\context Voice = B { \\voiceTwo { c1 } } >>\n\
         >> }";
     let score = scoretk_lilypond_import::read_lilypond(source).expect("lecture");
-    assert_eq!(score.parts.len(), 1);
+    assert_eq!(score.parts.len(), 2);
     assert_eq!(score.staves.len(), 2, "women et men");
     assert_eq!(notes(&score), vec![72, 64, 55, 48]);
 }

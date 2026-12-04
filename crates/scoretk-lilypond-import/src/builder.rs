@@ -650,6 +650,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
         let pendante = propre.is_none();
         let transposition = propre.or(pending_transposition);
         let first = &group.staves[0];
+        let is_choir = group.kind == GroupKind::ChoirStaff;
         let long_name = group
             .instrument_name
             .clone()
@@ -665,13 +666,28 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             .as_deref()
             .or(first.midi_instrument.as_deref())
             .map(str::to_owned);
-        let mut part = Part::new(long_name.clone(), short_name.clone());
-        part.name = long_name.clone();
-        part.instrument = instrument_for(&long_name, &short_name, midi_instrument.as_deref());
-        apply_midi_levels(&mut part.instrument, first.midi_expression, first.midi_pan);
-        let part_id = score.add_part(part);
+        // Un `ChoirStaff` ne fusionne pas ses portées en un seul instrument :
+        // chaque `\new Staff` devient sa propre partie, avec son propre
+        // `midiInstrument` et une étiquette de piste `<staff>:<voice>` comme
+        // LilyPond (`lily/staff-performer.cc`, `new_audio_staff` :
+        // `track_name_ = context()->id_string() + \":\" + voice`). Les autres
+        // groupes (`PianoStaff`/`GrandStaff`/`StaffGroup`) gardent une partie
+        // partagée.
+        let part_id = if is_choir {
+            None
+        } else {
+            let mut part = Part::new(long_name.clone(), short_name.clone());
+            part.name = long_name.clone();
+            part.instrument = instrument_for(&long_name, &short_name, midi_instrument.as_deref());
+            apply_midi_levels(&mut part.instrument, first.midi_expression, first.midi_pan);
+            Some(score.add_part(part))
+        };
 
         let first_staff_index = staves.len();
+        // Identifiants des parties créées pour les portées de ce groupe, utiles
+        // quand chaque portée a sa propre partie (ChoirStaff) pour y porter la
+        // transposition.
+        let mut group_staff_part_ids: Vec<PartId> = Vec::new();
         // Début du dernier élément de séquence rencontré : ses portées
         // `sequence_continue` commencent au même instant que la première.
         let mut element_start_current = element_start;
@@ -709,9 +725,51 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                 );
                 part.instrument.transpose = Some(interval);
                 score.add_part(part)
+            } else if is_choir {
+                eprintln!(
+                    "DEBUG choir staff name={:?} voices={:?} music0={:?}",
+                    staff_block.name,
+                    staff_block
+                        .voices
+                        .iter()
+                        .map(|v| v.name.clone())
+                        .collect::<Vec<_>>(),
+                    staff_block.voices.first().map(|v| format!("{:?}", v.music))
+                );
+                // Portée propre à un `ChoirStaff` : sa propre partie, avec son
+                // `midiInstrument` et l'étiquette de piste `<staff>:<voice>`.
+                let staff_name = staff_block.name.clone().unwrap_or_default();
+                let voice_name = staff_block
+                    .voices
+                    .iter()
+                    .find_map(|voice| {
+                        first_named_voice_in_music(&voice.music).or_else(|| voice.name.clone())
+                    })
+                    .unwrap_or_default();
+                let label = format!("{}:{}", staff_name, voice_name);
+                let court = staff_block
+                    .short_instrument_name
+                    .clone()
+                    .unwrap_or(short_name.clone());
+                let midi_staff = staff_block
+                    .midi_instrument
+                    .as_deref()
+                    .map(str::to_owned)
+                    .or_else(|| midi_instrument.clone());
+                let mut part = Part::new(label.clone(), court.clone());
+                part.name = label;
+                part.long_name = part.name.clone();
+                part.instrument = instrument_for("", &court, midi_staff.as_deref());
+                apply_midi_levels(
+                    &mut part.instrument,
+                    staff_block.midi_expression,
+                    staff_block.midi_pan,
+                );
+                score.add_part(part)
             } else {
-                part_id
+                part_id.expect("partagee pour un groupe non-choir")
             };
+            group_staff_part_ids.push(staff_part_id);
             let mut staff = Staff::new(staff_part_id);
             staff.muted = staff_block.muted;
             staff.visible = staff_block.visible;
@@ -795,6 +853,11 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
         }
         // C'est ici, une fois la structure connue, que la concert est décalée
         // et que le `<transpose>` est posé sur la partie.
+        let transpose_targets: Vec<PartId> = if is_choir {
+            group_staff_part_ids.clone()
+        } else {
+            part_id.into_iter().collect()
+        };
         if let Some((pitch, a_decaler)) = transposition {
             // Une partie n'a qu'un `<transpose>` : ne le poser que si elle
             // contient une seule portée, seul cas où l'on sait à quel
@@ -827,20 +890,27 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         decaler_vers_concert(&mut staves[first_staff_index..], &changes);
                     }
                     if depuis.is_zero() {
-                        score.part_mut(part_id).instrument.transpose = Some(interval);
+                        if let Some(target) = transpose_targets.first() {
+                            score.part_mut(*target).instrument.transpose = Some(interval);
+                        }
                     }
                     // Un changement de `\transposition` en cours de pièce est
                     // aussi un changement d'instrument : le modèle le porte
                     // avec `set_instrument_at`, comme l'import MuseScore
                     // (`read302/measure.rs`, `read4xx/mod.rs`).
-                    let base = score.part(part_id).instrument.clone();
+                    let target = transpose_targets.first().copied();
+                    let base = target
+                        .map(|t| score.part(t).instrument.clone())
+                        .unwrap_or_default();
                     for (tick, change) in transpositions(&staves[first_staff_index..]) {
                         if tick.is_zero() {
                             continue;
                         }
                         let mut instrument = base.clone();
                         instrument.transpose = Some(change);
-                        score.part_mut(part_id).set_instrument_at(tick, instrument);
+                        if let Some(t) = target {
+                            score.part_mut(t).set_instrument_at(tick, instrument);
+                        }
                         transposition_breaks.push(tick);
                     }
                     pending_from_empty_context = false;
@@ -864,7 +934,9 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                     &[(Fraction::ZERO, interval)],
                 );
                 if transposition_depuis(&staves[first_staff_index..]).is_zero() {
-                    score.part_mut(part_id).instrument.transpose = Some(interval);
+                    if let Some(target) = transpose_targets.first() {
+                        score.part_mut(*target).instrument.transpose = Some(interval);
+                    }
                 }
             }
         }
@@ -1452,6 +1524,59 @@ fn fusionner_unissons(voix: &mut [PendingVoice]) {
         } else {
             jouees.push((debut, fin, pitch));
         }
+    }
+}
+
+/// Premier nom de voix nommée (`\\new Voice = "…"`) porté par une musique,
+/// y compris lorsqu'elle est enveloppée dans un `<< … >>` anonyme d'une
+/// portée de `ChoirStaff`. Sert à l'étiquette de piste `<staff>:<voice>`
+/// (`lily/staff-performer.cc`, `new_audio_staff`).
+fn first_named_voice_in_music(music: &Music) -> Option<String> {
+    use crate::ast::Context;
+    match music {
+        Music::New(group) if group.kind == GroupKind::Voice => group
+            .staves
+            .first()
+            .and_then(|staff| staff.voices.first())
+            .and_then(|voice| voice.name.clone()),
+        Music::Seq(items) | Music::Sim(items) | Music::SimVoices(items) => {
+            items.iter().find_map(first_named_voice_in_music)
+        }
+        Music::Tag { music, .. } | Music::Filtered { music, .. } => {
+            first_named_voice_in_music(music)
+        }
+        Music::Context(Context::Tuplet { music, .. })
+        | Music::Context(Context::Grace { music, .. })
+        | Music::Context(Context::UnfoldRepeats { music })
+        | Music::Context(Context::Fixed { music, .. })
+        | Music::Context(Context::Relative { music, .. })
+        | Music::Context(Context::NonRelative { music })
+        | Music::Context(Context::Invisible { music })
+        | Music::Context(Context::Silent { music })
+        | Music::Context(Context::Skipped { music }) => first_named_voice_in_music(music),
+        Music::Context(Context::AfterGrace { main, grace, .. }) => {
+            first_named_voice_in_music(main).or_else(|| first_named_voice_in_music(grace))
+        }
+        Music::Context(Context::Repeat {
+            body, alternatives, ..
+        }) => first_named_voice_in_music(body)
+            .or_else(|| alternatives.iter().find_map(first_named_voice_in_music)),
+        Music::Context(Context::Cue {
+            music, principal, ..
+        }) => first_named_voice_in_music(music).or_else(|| {
+            principal
+                .as_ref()
+                .and_then(|m| first_named_voice_in_music(m))
+        }),
+        Music::Context(Context::After { event, music, .. }) => {
+            first_named_voice_in_music(event).or_else(|| first_named_voice_in_music(music))
+        }
+        Music::Context(Context::Transpose { music, .. })
+        | Music::Context(Context::Harmonic { music, .. })
+        | Music::Context(Context::Volta { music, .. })
+        | Music::Context(Context::Voices { music, .. }) => first_named_voice_in_music(music),
+        Music::Context(Context::Retrograde { music }) => first_named_voice_in_music(music),
+        _ => None,
     }
 }
 

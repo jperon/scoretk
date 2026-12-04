@@ -3883,7 +3883,7 @@ fn sequence_dans_un_groupe_de_score() {
         "\\score { \\new ChoirStaff { << \\new Staff { c4 d } \\new Staff { e4 f } >> } }",
     );
     assert_eq!(score.staves.len(), 2);
-    assert_eq!(score.parts.len(), 1);
+    assert_eq!(score.parts.len(), 2);
     assert_eq!(score.measures.len(), 1);
     assert_eq!(
         accords_de_voix(&score, 0),
@@ -10752,4 +10752,62 @@ fn midi_une_piste_par_voix_sans_fusion_d_unissons() {
         "\\context { \\PianoStaff \\consists \"Staff_performer\" }",
     );
     assert_eq!(read_lilypond(&piano).expect("lecture").staves.len(), 2);
+}
+
+/// Un `ChoirStaff` ne fusionne pas les portées en un seul instrument : chaque
+/// `\new Staff` devient sa propre partie, avec son propre `midiInstrument`.
+#[test]
+fn choir_staff_deux_portees_deux_parties() {
+    let source = "\\version \"2.24.0\"\n\\language \"english\"\n\
+        \\score { \\new ChoirStaff << \
+          \\new Staff = \"sa\" \\with { midiInstrument = \"ocarina\" } { \\fixed c' { c'4 } } \
+          \\new Staff = \"tb\" \\with { midiInstrument = \"bassoon\" } { \\fixed c' { c'4 } } \
+        >> }";
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(
+        score.parts.len(),
+        2,
+        "deux parties attendues : {:?}",
+        score.parts
+    );
+    let programs: Vec<_> = score
+        .parts
+        .iter()
+        .map(|p| p.instrument.midi_program)
+        .collect();
+    assert_eq!(programs, vec![Some(79), Some(70)]);
+}
+
+/// Un `PianoStaff` reste un seul instrument à deux portées.
+#[test]
+fn piano_staff_reste_une_partie() {
+    let source = "\\version \"2.24.0\"\n\\language \"english\"\n\
+        \\score { \\new PianoStaff << \
+          \\new Staff = \"RH\" \\with { midiInstrument = \"acoustic grand\" } { \\fixed c' { c'4 } } \
+          \\new Staff = \"LH\" \\with { midiInstrument = \"acoustic grand\" } { \\fixed c' { c'4 } } \
+        >> }";
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(
+        score.parts.len(),
+        1,
+        "une seule partie attendue : {:?}",
+        score.parts
+    );
+}
+
+/// `GrandStaff` reste aussi un seul instrument à deux portées.
+#[test]
+fn grand_staff_reste_une_partie() {
+    let source = "\\version \"2.24.0\"\n\\language \"english\"\n\
+        \\score { \\new GrandStaff << \
+          \\new Staff = \"RH\" { \\fixed c' { c'4 } } \
+          \\new Staff = \"LH\" { \\fixed c' { c'4 } } \
+        >> }";
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(
+        score.parts.len(),
+        1,
+        "une seule partie attendue : {:?}",
+        score.parts
+    );
 }
