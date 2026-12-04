@@ -10831,7 +10831,7 @@ fn dynamiques_portent_une_velocite_pour_le_midi() {
             }
         }
     }
-    // `\sfz` n'est pas dans `absolute-volume-alist` : `assoc-get` renvoie `#f`,
-    // donc aucune vélocité explicite n'est portée.
-    assert_eq!(velocities, vec![Some(69), Some(95), None]);
+    // `\sfz` n'est pas dans `absolute-volume-alist` : LilyPond retombe sur
+    // `Audio_span_dynamic::DEFAULT_VOLUME` = 90/127 (tronqué = 90).
+    assert_eq!(velocities, vec![Some(69), Some(95), Some(90)]);
 }
