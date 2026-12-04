@@ -243,10 +243,11 @@ Instrument names go through `\with { instrumentName = … shortInstrumentName = 
 
 On reading, a `\\new ChoirStaff` does **not** merge its staves into one
 instrument (unlike `PianoStaff`/`GrandStaff`): each `\\new Staff` becomes its
-own part, carrying its own `midiInstrument` (→ GM program) and a track
-label `<staff>:<voice>` (first named `\\new Voice` of the staff, or empty),
-as LilyPond's `Staff_performer::new_audio_staff` does. `StaffGroup` and
-`PianoStaff`/`GrandStaff` keep a single shared part.
+own part, carrying its own `midiInstrument` (→ GM program). The part name
+stays derived from `instrumentName`/`shortInstrumentName` (empty without
+them), exactly like a standalone staff; the MIDI track label
+`<staff>:<voice>` has no dedicated field in the model and is not carried.
+`StaffGroup` and `PianoStaff`/`GrandStaff` keep a single shared part.
 
 ## 4. Model → LilyPond mapping
 
