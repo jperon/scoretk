@@ -2482,12 +2482,23 @@ pub fn compute_with_metrics(
     if let Some(top) = all.first_mut() {
         for atom in top.iter_mut() {
             if let Some(measure) = score.measures.get(atom.ordinal) {
-                atom.repeat_marks = measure
+                // The LilyPond reader appends one `RepeatMark` per voice that
+                // carries the `\repeat segno`, so the same textual mark is
+                // present several times in one measure (four voices on the
+                // Morandi score). They are one visual decoration: keep the
+                // first occurrence of each (class, glyph/text, placement).
+                let mut marks: Vec<RepeatMarkAtom> = Vec::new();
+                for mark in measure
                     .repeat_marks
                     .iter()
                     .filter_map(RepeatMarkAtom::from_model)
                     .filter(|mark| !mark.is_empty())
-                    .collect();
+                {
+                    if !marks.contains(&mark) {
+                        marks.push(mark);
+                    }
+                }
+                atom.repeat_marks = marks;
             }
         }
     }

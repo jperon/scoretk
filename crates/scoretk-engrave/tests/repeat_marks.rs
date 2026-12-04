@@ -75,9 +75,15 @@ fn marker(kind: MarkerType, text: &str) -> RepeatMark {
 }
 
 fn repeat_score() -> Score {
+    repeat_score_with_staves(1)
+}
+
+fn repeat_score_with_staves(staves: usize) -> Score {
     let mut score = Score::new();
     let part = score.add_part(Part::new("Part", "P."));
-    score.add_staff_with(part, Staff::new(part));
+    for _ in 0..staves {
+        score.add_staff_with(part, Staff::new(part));
+    }
 
     let mut first = rest_measure(0);
     first.repeat_marks.push(marker(MarkerType::Segno, ""));
@@ -96,6 +102,17 @@ fn repeat_score() -> Score {
     )));
     score.add_measure(last);
     score
+}
+
+/// Duplicates every measure's marks, as the LilyPond reader does for a mark
+/// printed in several voices/staves of the same measure.
+fn duplicate_marks(score: &mut Score, times: usize) {
+    for measure in &mut score.measures {
+        let marks = measure.repeat_marks.clone();
+        for _ in 1..times {
+            measure.repeat_marks.extend(marks.iter().cloned());
+        }
+    }
 }
 
 /// Bar-line centre of the last drawn bar line (the final one of the system).
@@ -189,6 +206,45 @@ fn text_markers_and_jumps_are_right_aligned_on_the_end_bar_line() {
             );
         }
     }
+}
+
+#[test]
+fn marks_repeated_by_several_voices_and_staves_are_drawn_once() {
+    // The LilyPond reader appends the same mark for every voice that carries
+    // it: a four-voice score ends up with four identical `RepeatMark`s in one
+    // measure. The engraver must draw one symbol/text run per visual mark,
+    // on the top staff only, and must not lose the jump.
+    let mut score = repeat_score_with_staves(2);
+    duplicate_marks(&mut score, 4);
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+
+    let marker = items_of_kind(&list, "Marker");
+    let segnos = marker
+        .iter()
+        .filter(|item| list.glyph_name(item) == Some("segno"))
+        .count();
+    assert_eq!(segnos, 1, "a segno copied per voice must be drawn once");
+
+    let fine: Vec<_> = marker
+        .iter()
+        .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+        .collect();
+    assert_eq!(
+        fine.len(),
+        "Fine".chars().count(),
+        "the Fine text run must appear once, not once per voice"
+    );
+
+    let jumps = items_of_kind(&list, "Jump");
+    assert_eq!(
+        jumps.len(),
+        "D.S. al Fine"
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .count(),
+        "the jump must be engraved exactly once"
+    );
 }
 
 #[test]

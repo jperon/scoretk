@@ -3684,3 +3684,11 @@ contains 8 `Marker` and 10 `Jump` paths, and the LilyPond segno case
 one `Fine` and one `D.S. al Fine`. A unit test pins double bar lines (two
 thin strokes) against the final bar line (thin + thick); no bar-line change
 was needed. New tests: `crates/scoretk-engrave/tests/repeat_marks.rs`.
+
+The LilyPond reader appends one `RepeatMark` per voice carrying the repeat:
+on `R-P-Morandi-Courons-à-la-fête.ly` (two staves, four voices) the same
+segno and `Fine` appear four times in their measure, and the jump four times.
+The atom pass now keeps the first occurrence of each visual mark, so page 0
+shows one segno plus the single `Fine` run and page 1 the single
+`D.S. al Fine` run instead of four copies. The jump is on page 1 because the
+default CLI page is 0; `--page 1` is needed to see it.
