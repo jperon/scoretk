@@ -1258,6 +1258,16 @@ fn place_measure(
                 .unwrap_or(false),
         );
     }
+    // // Port of `MeasureLayout::barLinesSetSpan` and `TDraw::draw(BarLine*)`
+    // (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`): a BarLine segment
+    // inside the measure is drawn at its justified x, once per bar-line group
+    // with the group's span, like the measure-end bar line.
+    if draw_end_bar {
+        for &(segment, code) in &atom.mid_bars {
+            let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
+            place_barline(out, code, x, system_y, bar_height);
+        }
+    }
     // // Port of `tdraw.cpp` bar-line drawing: thin lines use the style width,
     // double lines are separated by `barlineSeparation` (SMuFL).
     // // Port of `horizontalspacing.cpp:1148-1152`: a measure ends at the
@@ -2628,7 +2638,7 @@ fn place_repeat_marks(
                 let limit = south + spec.min_vertical_distance;
                 (limit - (y0 - staff_y)).max(0)
             } else {
-                let Some(north) = base.north().max_at(x0, x1) else {
+                let Some(north) = base.north().min_at(x0, x1) else {
                     return 0;
                 };
                 let limit = north - spec.min_vertical_distance;

@@ -24,8 +24,9 @@
 //! `D.S. al Fine` in the second, over the final bar line.
 
 use scoretk_core::model::{
-    BarLineType, ChordRest, Clef, ClefType, Fraction, Jump, KeySig, Marker, MarkerType, Measure,
-    Part, Placement, RepeatMark, Score, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
+    BarLine, BarLineType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction,
+    Jump, KeySig, Marker, MarkerType, Measure, Note, Part, Placement, RepeatMark, Score, Segment,
+    SegmentItem, SegmentType, Staff, StemDirection, TimeSig, Track,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -57,6 +58,98 @@ fn rest_measure(number: usize) -> Measure {
     );
     measure.add_segment(segment);
     measure
+}
+
+/// One 1/4 measure with a top-line note and an up stem reaching above the
+/// staff; `Fine` is right-aligned on the same measure's bar line.
+fn fine_over_high_stem_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
+    header_segments(&mut measure);
+    let note = score.add_note(Note::new(77, 13));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    chord.engraving.stem = StemDirection::Up;
+    let mut chord_rest = ChordRest::chord(Duration::quarter());
+    chord_rest.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(chord_rest));
+    measure.add_segment(segment);
+    measure.repeat_marks.push(marker(MarkerType::Fine, "Fine"));
+    score.add_measure(measure);
+    score
+}
+
+/// One 4/4 measure with a double bar line inside it, as a MusicXML
+/// `<barline location="middle"><bar-style>light-light</bar-style>` or a
+/// LilyPond `\bar "||"` on beat 2.
+fn mid_measure_bar_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+    header_segments(&mut measure);
+    let mut before = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    before.set_element(
+        Track::from_raw(0),
+        SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+    );
+    measure.add_segment(before);
+    let mut bar = Segment::new(SegmentType::BarLine, Fraction::new(1, 4), 1);
+    bar.set_element(
+        Track::from_raw(0),
+        SegmentItem::BarLine(BarLine::new(BarLineType::Double)),
+    );
+    measure.add_segment(bar);
+    let mut after = Segment::new(SegmentType::ChordRest, Fraction::new(1, 4), 1);
+    after.set_element(
+        Track::from_raw(0),
+        SegmentItem::ChordRest(ChordRest::rest(Duration::half())),
+    );
+    measure.add_segment(after);
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn a_double_bar_line_inside_a_measure_is_drawn() {
+    let score = mid_measure_bar_score();
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let final_bar = end_bar_x(&list);
+    let thin: Vec<i32> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, w, .. }
+                if item.kind == ItemKind::BarLine
+                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH =>
+            {
+                Some(x + w / 2)
+            }
+            _ => None,
+        })
+        .collect();
+    let mut mid = thin
+        .iter()
+        .copied()
+        .filter(|x| *x < final_bar - scoretk_engrave::SP / 2)
+        .collect::<Vec<_>>();
+    mid.sort_unstable();
+    assert_eq!(
+        mid.len(),
+        2,
+        "a mid-measure double bar line must draw two thin strokes, got {mid:?}"
+    );
+    assert_eq!(
+        mid[1] - mid[0],
+        scoretk_engrave::style::BARLINE_SEPARATION,
+        "the two strokes must be separated like a normal double bar line"
+    );
 }
 
 fn marker(kind: MarkerType, text: &str) -> RepeatMark {
@@ -244,6 +337,37 @@ fn marks_repeated_by_several_voices_and_staves_are_drawn_once() {
             .filter(|c| !c.is_whitespace())
             .count(),
         "the jump must be engraved exactly once"
+    );
+}
+
+#[test]
+fn a_repeat_text_is_placed_above_the_tallest_staff_ink() {
+    // The north skyline must be read at its highest *top* edge: a tall up
+    // stem starts near the staff and reaches above the default 2 sp repeat
+    // position. Reading only the lowest bottom edge (as the lyric helper
+    // does for the south skyline) left "Fine" on the stem.
+    let score = fine_over_high_stem_score();
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let marker_bottom = items_of_kind(&list, "Marker")
+        .into_iter()
+        .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+        .filter_map(|item| item.bbox(&list).map(|box_| box_.3))
+        .max()
+        .expect("Fine text");
+    let stem_top = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Stem)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some(y.min(y + h)),
+            _ => None,
+        })
+        .min()
+        .expect("stem");
+    assert!(
+        marker_bottom < stem_top,
+        "Fine must clear the stem: text bottom={marker_bottom}, stem top={stem_top}"
     );
 }
 

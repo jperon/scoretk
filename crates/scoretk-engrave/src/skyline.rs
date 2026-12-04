@@ -140,6 +140,20 @@ impl SkylineLine {
         lowest
     }
 
+    /// Highest ink within an x range, the north-skyline counterpart of
+    /// [`Self::max_at`]. An element placed above the staff must clear the
+    /// topmost point of every item it overlaps; a tall stem or rest that
+    /// starts near the staff would otherwise report only its low bottom edge.
+    pub fn min_at(&self, x0: i32, x1: i32) -> Option<i32> {
+        let mut highest: Option<i32> = None;
+        for interval in &self.intervals {
+            if interval.x1 > x0 && interval.x0 < x1 {
+                highest = Some(highest.map_or(interval.y0, |value| value.min(interval.y0)));
+            }
+        }
+        highest
+    }
+
     /// Number of contributing intervals, for diagnostics and tests.
     pub fn len(&self) -> usize {
         self.intervals.len()

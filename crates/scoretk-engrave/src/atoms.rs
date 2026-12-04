@@ -312,6 +312,7 @@ impl Default for MeasureAtom {
             header_width: 0,
             min_extra: 0,
             repeat_marks: Vec::new(),
+            mid_bars: Vec::new(),
         }
     }
 }
@@ -401,6 +402,11 @@ pub struct MeasureAtom {
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
     pub repeat_marks: Vec<RepeatMarkAtom>,
+    /// Bar lines placed inside the measure (`SegmentType::BarLine`), as a
+    /// source segment index and code. MuseScore draws them at the segment's
+    /// x, with the same span as the measure-end bar line
+    /// (`MeasureLayout::barLinesSetSpan`, `measurelayout.cpp:1552-1583`).
+    pub mid_bars: Vec<(u16, BarCode)>,
 }
 
 impl MeasureAtom {
@@ -1812,12 +1818,28 @@ fn compute_staff(
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
+        let mut mid_bars: Vec<(u16, BarCode)> = Vec::new();
 
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             segment_bases.push(x);
             segment_offsets.push(0);
             let seg = segment_number as u16;
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+            // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
+            // 1552-1583`): a segment of type BarLine inside the measure is a
+            // real bar line; `TDraw::draw(BarLine*)` draws it at its segment x.
+            // The next chord keeps `barNoteDistance` after it, as the first
+            // chord of a measure does (`Sid::barNoteDistance`).
+            if segment.kind == SegmentType::BarLine {
+                if let Some((_, SegmentItem::BarLine(bar))) = segment
+                    .iter_elements()
+                    .find(|(_, item)| matches!(item, SegmentItem::BarLine(_)))
+                {
+                    mid_bars.push((seg, bar_code(bar.kind)));
+                    x += bar_note_distance;
+                }
+                continue;
+            }
             // `Lyrics::endTick()`: a melisma's `<ticks>`/`<ticks_f>` spans
             // from this segment to the first chord/rest at that tick
             // (`lyricslayout.cpp:395-480`). Keep the target as a segment
@@ -2387,6 +2409,7 @@ fn compute_staff(
             header_width: 0,
             min_extra: 0,
             repeat_marks: Vec::new(),
+            mid_bars,
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final

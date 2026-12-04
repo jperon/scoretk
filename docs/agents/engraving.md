@@ -3692,3 +3692,34 @@ The atom pass now keeps the first occurrence of each visual mark, so page 0
 shows one segno plus the single `Fine` run and page 1 the single
 `D.S. al Fine` run instead of four copies. The jump is on page 1 because the
 default CLI page is 0; `--page 1` is needed to see it.
+
+## 47. Mid-measure bar lines and repeat-text autoplace (engrave-jumps, 2026-12-04)
+
+The LilyPond reader keeps `\bar "||"` inside a measure as a
+`SegmentType::BarLine` (`Measure` segment, `SegmentItem::BarLine`). The
+engraver only drew `Measure::end_bar_line`, so the double bar lines at
+measures 9 and 17 of `R-P-Morandi-Courons-à-la-fête.ly` were missing (the
+file also has a mid-measure `light-heavy` at measure 25).
+
+The atom pass now records each BarLine segment as `(segment, BarCode)` in
+`MeasureAtom::mid_bars` and reserves `barNoteDistance` before the following
+chord, the padding of `ElementType::BAR_LINE` to `ElementType::NOTE`
+(`rendering/paddingtable.cpp`). The page pass draws it at the justified
+segment x with the same group span as an end bar line
+(`MeasureLayout::barLinesSetSpan`, `rendering/score/measurelayout.cpp:
+1552-1583`; `TDraw::draw(const BarLine*)`, `rendering/score/tdraw.cpp:
+706-900`). A unit test pins the two thin strokes of a mid-measure double bar
+and their `barlineSeparation`.
+
+Repeat text used `SkylineLine::max_at` for both sides. That returns the
+**lowest** edge, which is right for lyrics placed below a staff but wrong
+above: a tall up stem or rest starts near the staff and reaches above the
+default 2 sp marker position, so its bottom edge hid its top. The new
+`SkylineLine::min_at` returns the highest top edge; `place_repeat_marks` uses
+it for north skylines (`Autoplace::autoplaceMeasureElement`,
+`rendering/score/autoplace.cpp:128-200`; `Skyline::minDistance`,
+`infrastructure/skyline.cpp:198-206`). A test with a top-line note and an up
+stem fails on the old `max_at` (`Fine` bottom 7198 > stem top 6656) and
+passes after the fix. On Morandi page 0 the `Fine` of measure 17 no longer
+touches the upper-voice rest; measures 9 and 17 each show their mid-measure
+double bar (42 BarLine rects on page 0 instead of 38).
