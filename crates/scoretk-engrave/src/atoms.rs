@@ -1819,6 +1819,11 @@ fn compute_staff(
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
         let mut mid_bars: Vec<(u16, BarCode)> = Vec::new();
+        // A `SegmentType::BarLine` that closes the measure (no following
+        // chord/rest) replaces the measure's end bar line instead of being
+        // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
+        // MuseScore does not duplicate the two bars.
+        let mut closing_bar: Option<BarCode> = None;
 
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             segment_bases.push(x);
@@ -1835,8 +1840,20 @@ fn compute_staff(
                     .iter_elements()
                     .find(|(_, item)| matches!(item, SegmentItem::BarLine(_)))
                 {
-                    mid_bars.push((seg, bar_code(bar.kind)));
-                    x += bar_note_distance;
+                    // A bar line with no following chord/rest closes the
+                    // measure: it replaces the generated end bar line instead of
+                    // being drawn beside it (see `closing_bar`).
+                    let trailing = !measure
+                        .segments
+                        .iter()
+                        .skip(segment_number + 1)
+                        .any(|s| s.kind == SegmentType::ChordRest);
+                    if trailing {
+                        closing_bar = Some(bar_code(bar.kind));
+                    } else {
+                        mid_bars.push((seg, bar_code(bar.kind)));
+                        x += bar_note_distance;
+                    }
                 }
                 continue;
             }
@@ -2398,7 +2415,7 @@ fn compute_staff(
             spring,
             events,
             start_bar: bar_code(measure.start_bar_line),
-            end_bar: bar_code(measure.end_bar_line),
+            end_bar: closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line)),
             line_break,
             clef_name: clef_name(clef),
             clef,

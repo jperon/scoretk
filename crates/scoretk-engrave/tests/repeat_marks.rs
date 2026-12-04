@@ -152,6 +152,88 @@ fn a_double_bar_line_inside_a_measure_is_drawn() {
     );
 }
 
+/// One incomplete 3/4 measure holding only a half note, closed by a
+/// `|.` (`light-heavy`) segment right after it: no chord/rest follows the
+/// bar line, so that segment *is* the measure's closing bar line. The model
+/// still carries its generated `EndBarLine` segment at the measure end, as
+/// `create_measures` adds it to every measure.
+///
+/// Regression scene: page 1 of `R-P-Morandi-Courons-à-la-fête.ly`, measure 25.
+fn trailing_bar_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(3, 4));
+    header_segments(&mut measure);
+    let note = score.add_note(Note::new(77, 13));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut chord_rest = ChordRest::chord(Duration::half());
+    chord_rest.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(chord_rest));
+    measure.add_segment(segment);
+    let mut bar = Segment::new(SegmentType::BarLine, Fraction::new(1, 2), 1);
+    bar.set_element(
+        Track::from_raw(0),
+        SegmentItem::BarLine(BarLine::new(BarLineType::End)),
+    );
+    measure.add_segment(bar);
+    let mut end = Segment::new(SegmentType::EndBarLine, Fraction::new(3, 4), 1);
+    end.set_element(
+        Track::from_raw(0),
+        SegmentItem::BarLine(BarLine::new(BarLineType::Normal)),
+    );
+    measure.add_segment(end);
+    score.add_measure(measure);
+    score
+}
+
+/// A bar line placed at the end of a measure's content closes that measure:
+/// it must be engraved once, in place of the end bar line, and not beside it
+/// (the regression drew « thin, thick, thin, thick » at the end of Morandi
+/// page 1).
+#[test]
+fn a_bar_line_that_closes_a_measure_replaces_the_end_bar_line() {
+    let score = trailing_bar_score();
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let strokes: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, w, h, .. }
+                if item.kind == ItemKind::BarLine
+                    && h >= 3 * scoretk_engrave::SP
+                    && (w == scoretk_engrave::style::THIN_BARLINE_WIDTH
+                        || w == scoretk_engrave::style::THICK_BARLINE_WIDTH) =>
+            {
+                Some((x, w))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        strokes.len(),
+        2,
+        "the closing bar line must be drawn once instead of both bar lines: {strokes:?}"
+    );
+    let thin = strokes
+        .iter()
+        .find(|(_, w)| *w == scoretk_engrave::style::THIN_BARLINE_WIDTH)
+        .expect("the thin stroke of the closing bar line");
+    let thick = strokes
+        .iter()
+        .find(|(_, w)| *w == scoretk_engrave::style::THICK_BARLINE_WIDTH)
+        .expect("the thick stroke of the closing bar line");
+    assert_eq!(
+        thick.0 - (thin.0 + scoretk_engrave::style::THIN_BARLINE_WIDTH / 2),
+        scoretk_engrave::style::BARLINE_SEPARATION,
+        "the closing `|.` keeps its own type: one thin stroke followed by one thick"
+    );
+}
+
 fn marker(kind: MarkerType, text: &str) -> RepeatMark {
     RepeatMark::Marker(Marker {
         kind,
