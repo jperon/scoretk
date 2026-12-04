@@ -337,6 +337,12 @@ carrier of `begin`/`middle`/`end`, with `__` for the melisma. Tie continuations
 (all notes tied from the previous chord) receive no token, since `\lyricsto`
 skips them.
 
+A `\new Lyrics \with { alignAboveContext = "<staff>" }` places the whole
+verse above that staff: the reader sets `Lyrics::placement` to
+`Placement::Above` on every syllable of the block (`alignBelowContext` keeps
+the default `Below`, since the model already places lyrics below unless
+asked otherwise).
+
 On the reading side, a lyric word is a sequence of non-whitespace
 characters (`<lyrics>` of `lily/lexer.ll`, `lexer::mot_de_paroles`): attached
 punctuation (`bon,`, `gne.`), apostrophe (`qu'il`, `l’ami`) and typographic

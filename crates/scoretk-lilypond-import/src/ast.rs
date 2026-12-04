@@ -595,12 +595,16 @@ pub(crate) struct VoiceBlock {
 /// Un bloc de paroles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LyricsBlock {
-    /// Nom de la voix cible (`\lyricsto "…"`), ou vide pour `\addlyrics`.
+    /// Nom de la voix cible (`\lyricsto "…" `), ou vide pour `\addlyrics`.
     pub target: String,
     /// Syllabes, dans l'ordre.
     pub syllables: Vec<Syllable>,
     /// Rang du couplet (`stanza`), à partir de zéro.
     pub verse: usize,
+    /// Placement des paroles par rapport à la portée cible : `\with {
+    /// alignAboveContext = "…" }` place la ligne au-dessus (`Placement::Above`),
+    /// `\with { alignBelowContext = "…" }` (et le défaut) en dessous.
+    pub placement: Placement,
 }
 
 /// Une syllabe de paroles.

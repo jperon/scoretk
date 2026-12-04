@@ -1664,6 +1664,7 @@ impl<'a> Parser<'a> {
         let mut verse = None;
         let mut midi_silent = false;
         let mut merge_unisons = false;
+        let mut lyrics_placement = Placement::Below;
         if self.eat_command("with") {
             let debut_with = self.position;
             // `lily/parser.yy:1625` (`context_modification_arg`) : après
@@ -1707,6 +1708,8 @@ impl<'a> Parser<'a> {
                     "midiExpression" => midi_expression = scheme_unit(&value),
                     "midiPanPosition" => midi_pan = scheme_unit(&value),
                     "stanza" => verse = stanza_verse(&value),
+                    "alignAboveContext" => lyrics_placement = Placement::Above,
+                    "alignBelowContext" => lyrics_placement = Placement::Below,
                     "midiMergeUnisons" => {
                         merge_unisons = matches!(value.trim(), "#t" | "##t" | "t" | "true")
                     }
@@ -1762,6 +1765,7 @@ impl<'a> Parser<'a> {
                 target,
                 syllables,
                 verse: block_verse.or(verse).unwrap_or(0),
+                placement: lyrics_placement,
             };
             let mut lyrics = vec![block];
             lyrics.extend(couplets);
@@ -2298,6 +2302,7 @@ impl<'a> Parser<'a> {
                 target,
                 syllables,
                 verse,
+                placement: Placement::Below,
             });
             staff.lyrics.extend(couplets);
         }
@@ -2503,8 +2508,15 @@ impl<'a> Parser<'a> {
                     if self.eat_punct('=') {
                         self.bump();
                     }
+                    let mut nested_placement = Placement::Below;
                     if self.eat_command("with") {
-                        self.skip_braced();
+                        for (property, _value) in self.parse_with_block() {
+                            match property.as_str() {
+                                "alignAboveContext" => nested_placement = Placement::Above,
+                                "alignBelowContext" => nested_placement = Placement::Below,
+                                _ => {}
+                            }
+                        }
                     }
                     let target = if self.eat_command("lyricsto") {
                         match self.bump() {
@@ -2524,6 +2536,7 @@ impl<'a> Parser<'a> {
                         target,
                         syllables: new_syllables,
                         verse: new_verse.unwrap_or(verse.unwrap_or(0) + 1),
+                        placement: nested_placement,
                     });
                     couplets.extend(suivants);
                 }
@@ -4686,6 +4699,7 @@ impl<'a> Parser<'a> {
                             target,
                             syllables,
                             verse: block_verse.unwrap_or(0),
+                            placement: Placement::Below,
                         },
                     );
                     let blocks: Vec<Music> = couplets

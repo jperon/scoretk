@@ -150,6 +150,8 @@ struct LyricsBuild {
     verse: usize,
     /// Syllabes.
     syllables: Vec<crate::ast::Syllable>,
+    /// Placement des paroles.
+    placement: Placement,
 }
 
 /// Portée construite.
@@ -1176,6 +1178,7 @@ fn lyrics_build(block: &LyricsBlock) -> LyricsBuild {
         target: block.target.clone(),
         verse: block.verse,
         syllables: block.syllables.clone(),
+        placement: block.placement,
     }
 }
 
@@ -3662,6 +3665,7 @@ fn place_lyrics(score: &mut Score, staves: &[StaffBuild], melisma_busy_disabled:
                 verse,
                 &lyrics.syllables,
                 melisma_busy_disabled,
+                lyrics.placement,
             );
         }
     }
@@ -3674,6 +3678,7 @@ fn attach_lyrics(
     verse: usize,
     syllables: &[crate::ast::Syllable],
     melisma_busy_disabled: bool,
+    placement: Placement,
 ) {
     // Par défaut, `melismaBusyProperties` contient `slurMelismaBusy` et
     // `tieMelismaBusy` : `\lyricsto` saute les notes à l'intérieur d'une
@@ -3780,7 +3785,7 @@ fn attach_lyrics(
             syllabic,
             text: syllable.text.clone(),
             melisma: syllable.extender.then_some(Fraction::ONE),
-            placement: Placement::Below,
+            placement,
         };
         let Some(measure_index) = score
             .measures

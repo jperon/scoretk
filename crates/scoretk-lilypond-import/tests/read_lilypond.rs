@@ -27,8 +27,8 @@ use std::collections::HashMap;
 use scoretk_core::model::Fraction;
 use scoretk_core::model::{
     ArticulationType, BarLine, BarLineType, ChordRestKind, ClefType, DurationType, GraceType,
-    KeyMode, LyricsSyllabic, NoteHeadGroup, SegmentItem, SegmentType, StaffId, Track, Transpose,
-    Tremolo, TremoloKind,
+    KeyMode, LyricsSyllabic, NoteHeadGroup, Placement, SegmentItem, SegmentType, StaffId, Track,
+    Transpose, Tremolo, TremoloKind,
 };
 use scoretk_lilypond_import::{
     read_lilypond, read_lilypond_reporting, read_lilypond_with_includes,
@@ -10834,4 +10834,40 @@ fn dynamiques_portent_une_velocite_pour_le_midi() {
     // `\sfz` n'est pas dans `absolute-volume-alist` : LilyPond retombe sur
     // `Audio_span_dynamic::DEFAULT_VOLUME` = 90/127 (tronqué = 90).
     assert_eq!(velocities, vec![Some(69), Some(95), Some(90)]);
+}
+
+#[test]
+fn lyricsto_align_above_context_place_les_paroles_au_dessus() {
+    let score = read_lilypond(
+        "\\score { << \\new Staff = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\with { alignAboveContext = \"s\" } \\lyricsto \"s\" { la li lo lu } >> }",
+    )
+    .expect("lecture");
+    let placements: Vec<_> = score
+        .measures
+        .iter()
+        .flat_map(|m| m.segments.iter())
+        .filter_map(|s| s.chord_rest(Track::from_raw(0)))
+        .flat_map(|cr| cr.lyrics.iter().map(|l| l.placement))
+        .collect();
+    assert!(!placements.is_empty());
+    assert!(placements.iter().all(|p| *p == Placement::Above));
+}
+
+#[test]
+fn lyricsto_sans_align_above_garde_les_paroles_en_dessous() {
+    let score = read_lilypond(
+        "\\score { << \\new Staff = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\lyricsto \"s\" { la li lo lu } >> }",
+    )
+    .expect("lecture");
+    let placements: Vec<_> = score
+        .measures
+        .iter()
+        .flat_map(|m| m.segments.iter())
+        .filter_map(|s| s.chord_rest(Track::from_raw(0)))
+        .flat_map(|cr| cr.lyrics.iter().map(|l| l.placement))
+        .collect();
+    assert!(!placements.is_empty());
+    assert!(placements.iter().all(|p| *p == Placement::Below));
 }
