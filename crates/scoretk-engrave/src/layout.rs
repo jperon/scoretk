@@ -1678,6 +1678,7 @@ fn place_text_baseline(
 /// these glyphs is padded with `lyricsMinBottomDistance -
 /// minVerticalDistance` (`:704-742`), so they push the next staff; lyric
 /// autoplace against the staff's own outline happens in `build_page`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn place_lyrics(
     out: &mut DisplayList,
     lyrics: &[LyricAtom],
@@ -1685,26 +1686,36 @@ pub(crate) fn place_lyrics(
     staff_y: i32,
     em: i32,
     spec: &PageSpec,
-    offsets: &[i32],
+    below_offsets: &[i32],
+    above_offsets: &[i32],
+    max_verse_above: usize,
 ) {
     for lyric in lyrics {
         let text = &lyric.text;
         if text.is_empty() {
             continue;
         }
-        let line = lyric_line_offset(lyric.verse, em, spec);
+        let line = if lyric.placement == Placement::Above {
+            // MuseScore `setDefaultPositions` : la ligne la plus proche de
+            // la portée est celle du couplet le plus élevé ; les autres se
+            // superposent vers le haut (`lyricslayout.cpp:581-614`,
+            // `-(maxVerseAbove - verse)`).
+            lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
+        } else {
+            lyric_line_offset(lyric.verse, em, spec)
+        };
         let top = if lyric.placement == Placement::Above {
-            // Paroles au-dessus de la portée : empilement vers le haut,
-            // comme `LyricsLayout::setDefaultPositions` pour le côté nord.
-            // Les décalages d'auto-positionnement calculés pour les paroles
-            // du dessous ne s'appliquent pas ici.
+            // Paroles au-dessus de la portée : empilement vers le haut.
+            // L'auto-positionnement nord (voir `lyric_verse_moves` avec
+            // `above = true`) s'ajoute pour dégager l'encombrement.
             staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+                + above_offsets.get(lyric.verse).copied().unwrap_or(0)
         } else {
             staff_y
                 + STAFF_HEIGHT
                 + spec.lyrics_pos_below
                 + line
-                + offsets.get(lyric.verse).copied().unwrap_or(0)
+                + below_offsets.get(lyric.verse).copied().unwrap_or(0)
         };
         // The 4.7.4 style centres syllables under the notehead
         // (`lyricsEvenAlign`/`lyricsOddAlign`, `styledef.cpp:109,124`).
@@ -1742,7 +1753,9 @@ fn plan_lyric_lines(
     right: i32,
     em: i32,
     spec: &PageSpec,
-    offsets: &[i32],
+    below_offsets: &[i32],
+    above_offsets: &[i32],
+    max_verse_above: usize,
     part: usize,
 ) {
     // `styledef.cpp:82` (`lyricsDashMaxDistance` 16 sp, not overridden by the
@@ -1759,11 +1772,16 @@ fn plan_lyric_lines(
             // `place_text_kind` centres the run with its advance width, so
             // the glyph ink sits at `origin - advance / 2 + ink`.
             let advance = text_run_width(&lyric.text, em, false);
-            let line = lyric_line_offset(lyric.verse, em, spec);
+            let line = if lyric.placement == Placement::Above {
+                lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
+            } else {
+                lyric_line_offset(lyric.verse, em, spec)
+            };
             let top = if lyric.placement == Placement::Above {
                 staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+                    + above_offsets.get(lyric.verse).copied().unwrap_or(0)
             } else {
-                first_line + line + offsets.get(lyric.verse).copied().unwrap_or(0)
+                first_line + line + below_offsets.get(lyric.verse).copied().unwrap_or(0)
             };
             // `place_text_kind` draws the glyphs with their baseline at
             // `top + cap("M")`; the line segment is placed relative to that
@@ -2524,10 +2542,18 @@ fn lyric_verse_moves(
     staff_y: i32,
     skyline: &Skyline,
     spec: &PageSpec,
+    above: bool,
 ) -> Vec<i32> {
     let max_verse = events
         .iter()
         .flat_map(|(_, event)| event.lyrics.iter())
+        .filter(|lyric| {
+            if above {
+                lyric.placement == Placement::Above
+            } else {
+                lyric.placement != Placement::Above
+            }
+        })
         .map(|lyric| lyric.verse)
         .max()
         .unwrap_or(0);
@@ -2538,28 +2564,50 @@ fn lyric_verse_moves(
             if lyric.text.is_empty() {
                 continue;
             }
+            if above != (lyric.placement == Placement::Above) {
+                continue;
+            }
             let width = text_run_width(&lyric.text, em, false);
             let centre = *x + SP / 2;
             let (x0, x1) = (centre - width / 2, centre + width / 2);
-            let top = staff_y
-                + STAFF_HEIGHT
-                + spec.lyrics_pos_below
-                + lyric_line_offset(lyric.verse, em, spec);
-            if let Some(south) = skyline.south().max_at(x0, x1) {
-                // The staff outline must clear the top of the syllable by
-                // `lyricsMinTopDistance` (`lyricslayout.cpp:622-650`).
-                let dy = (south + spec.lyrics_min_top_distance - (top - staff_y)).max(0);
-                let verse = lyric.verse;
-                required[verse] = required[verse].max(dy);
+            if above {
+                let line = lyric_line_offset(max_verse.saturating_sub(lyric.verse), em, spec);
+                let top_rel = -spec.lyrics_pos_below - line - text_cap_height("M", em, false);
+                let bottom_rel = top_rel + text_cap_height("M", em, false);
+                if let Some(north) = skyline.north().min_at(x0, x1) {
+                    let dy = (bottom_rel + spec.lyrics_min_top_distance - north).max(0);
+                    let verse = lyric.verse;
+                    required[verse] = required[verse].max(dy);
+                }
+            } else {
+                let top = staff_y
+                    + STAFF_HEIGHT
+                    + spec.lyrics_pos_below
+                    + lyric_line_offset(lyric.verse, em, spec);
+                if let Some(south) = skyline.south().max_at(x0, x1) {
+                    let dy = (south + spec.lyrics_min_top_distance - (top - staff_y)).max(0);
+                    let verse = lyric.verse;
+                    required[verse] = required[verse].max(dy);
+                }
             }
         }
     }
-    for verse in 0..offsets.len() {
-        offsets[verse] = offsets[verse].max(required[verse]);
-        // `moveThisVerseAndOuterOnes` moves this verse and every verse below
-        // it by the same amount (`lyricslayout.cpp:697-700`).
-        for outer in verse + 1..offsets.len() {
-            offsets[outer] = offsets[outer].max(offsets[verse]);
+    if above {
+        for verse in (0..offsets.len()).rev() {
+            offsets[verse] = offsets[verse].max(required[verse]);
+            for outer in 0..verse {
+                offsets[outer] = offsets[outer].max(offsets[verse]);
+            }
+        }
+        for value in &mut offsets {
+            *value = -*value;
+        }
+    } else {
+        for verse in 0..offsets.len() {
+            offsets[verse] = offsets[verse].max(required[verse]);
+            for outer in verse + 1..offsets.len() {
+                offsets[outer] = offsets[outer].max(offsets[verse]);
+            }
         }
     }
     offsets
@@ -2875,7 +2923,15 @@ pub fn build_page_with_skylines(
             // the staff skyline used for autoplace contains no lyric items.
             // One offset per verse keeps its syllables on one baseline.
             let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
-            let offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec);
+            let below_offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec, false);
+            let max_verse_above = events
+                .iter()
+                .flat_map(|(_, event)| event.lyrics.iter())
+                .filter(|lyric| lyric.placement == Placement::Above)
+                .map(|lyric| lyric.verse)
+                .max()
+                .unwrap_or(0);
+            let above_offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec, true);
             for (event_x, event) in &events {
                 // `place_lyrics` adds `SP / 2` itself to centre the run under
                 // the notehead; passing `event_x + SP / 2` here moved every
@@ -2894,7 +2950,9 @@ pub fn build_page_with_skylines(
                     y,
                     lyrics_em,
                     spec,
-                    &offsets,
+                    &below_offsets,
+                    &above_offsets,
+                    max_verse_above,
                 );
                 out.set_note(None);
             }
@@ -2905,7 +2963,9 @@ pub fn build_page_with_skylines(
                 left + right,
                 lyrics_em,
                 spec,
-                &offsets,
+                &below_offsets,
+                &above_offsets,
+                max_verse_above,
                 part,
             );
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
@@ -3072,7 +3132,18 @@ mod tests {
         offsets: &[i32],
     ) -> Vec<DisplayItem> {
         let mut out = DisplayList::new(0);
-        plan_lyric_lines(&mut out, events, staff_y, right, em, spec, offsets, 0);
+        plan_lyric_lines(
+            &mut out,
+            events,
+            staff_y,
+            right,
+            em,
+            spec,
+            offsets,
+            &[],
+            0,
+            0,
+        );
         out.items
     }
 
@@ -3189,6 +3260,8 @@ mod tests {
             2 * SP,
             &PageSpec::default(),
             &[],
+            &[],
+            0,
         );
         assert_eq!(out.count(ItemKind::Lyrics), 2); // one Edwin glyph per character
         for item in &out.items {
@@ -3215,6 +3288,8 @@ mod tests {
             2 * SP,
             &PageSpec::default(),
             &[],
+            &[],
+            0,
         );
         assert_eq!(out.count(ItemKind::Lyrics), 2);
         for item in &out.items {
@@ -3252,6 +3327,8 @@ mod tests {
             em,
             &spec,
             &[],
+            &[],
+            0,
         );
         let first_line = 5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below;
         let expected = first_line + em * 906 / 1000;
@@ -3449,7 +3526,7 @@ mod tests {
         // The page pass hands the *segment* x to `place_lyrics`, which adds
         // the half-space centring once.
         for (x, event) in &events {
-            place_lyrics(&mut text, &event.lyrics, *x, 5 * SP, em, &spec, &[]);
+            place_lyrics(&mut text, &event.lyrics, *x, 5 * SP, em, &spec, &[], &[], 0);
         }
         let glyphs: Vec<_> = text
             .items
@@ -3604,7 +3681,7 @@ mod tests {
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let events = [(4 * SP, &first)];
-        let moves = lyric_verse_moves(&events, 2 * SP, 10 * SP, &staff, &spec);
+        let moves = lyric_verse_moves(&events, 2 * SP, 10 * SP, &staff, &spec, false);
         assert_eq!(moves, vec![SP]);
         let mut out = DisplayList::new(0);
         place_lyrics(
@@ -3615,9 +3692,67 @@ mod tests {
             2 * SP,
             &spec,
             &moves,
+            &[],
+            0,
         );
         for item in &out.items {
             assert!(item.origin().1 >= 10 * SP + STAFF_HEIGHT + spec.lyrics_pos_below + SP);
+        }
+    }
+
+    #[test]
+    fn a_lyric_line_above_is_pushed_up_by_the_staff_skyline() {
+        // Above lyrics must clear the staff's north outline (a high note or
+        // stem) by `lyricsMinTopDistance`, by moving upward.
+        let spec = PageSpec {
+            lyrics_min_top_distance: SP,
+            ..PageSpec::default()
+        };
+        let mut staff = crate::skyline::Skyline::new();
+        staff.add_staff_line(0, 0, 20 * SP, STAFF_HEIGHT);
+        // A stem poking 3 sp above the top line.
+        staff.add(4 * SP, -3 * SP, 4 * SP + 100, 0, STAFF_HEIGHT, 0);
+        let lyric = LyricAtom {
+            verse: 0,
+            text: String::from("Mi"),
+            syllabic: LyricsSyllabic::Begin,
+            melisma: false,
+            placement: Placement::Above,
+            melisma_end: None,
+        };
+        let first = Atom {
+            lyrics: vec![lyric],
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        };
+        let events = [(4 * SP, &first)];
+        let moves = lyric_verse_moves(&events, 2 * SP, 10 * SP, &staff, &spec, true);
+        assert!(
+            moves.iter().all(|m| *m <= 0),
+            "above moves must be upward: {moves:?}"
+        );
+        assert!(
+            moves[0] < 0,
+            "the high stem must push the lyric up: {moves:?}"
+        );
+        let mut out = DisplayList::new(0);
+        place_lyrics(
+            &mut out,
+            &first.lyrics,
+            3 * SP,
+            10 * SP,
+            2 * SP,
+            &spec,
+            &[],
+            &moves,
+            0,
+        );
+        for item in &out.items {
+            let (_, y) = item.origin();
+            // bottom of the text must sit above the stem's top outline
+            assert!(
+                y < 10 * SP - 3 * SP,
+                "lyric not pushed above the high stem: y={y} moves={moves:?}"
+            );
         }
     }
 
@@ -3643,6 +3778,8 @@ mod tests {
                 2 * SP,
                 &spec,
                 &[0],
+                &[],
+                0,
             );
         }
         let baselines: Vec<i32> = out
