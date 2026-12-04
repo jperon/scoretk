@@ -3656,3 +3656,31 @@ only); like `set scale`/`set text`, a rejected value is an `err` reply that
 leaves the setting unchanged, and the accepted value applies to subsequent
 `open` calls only. `Document::open_with` forwards it through
 `EngraveOptions::overlap`.
+
+## 46. Repeat marks in the engraver (engrave-jumps, 2026-12-04)
+
+`Measure::repeat_marks` was exported but never drawn: a score with a segno,
+`Fine` or `D.S. al Fine` showed nothing above the staff. The atom pass now
+copies the top visible staff's markers and jumps into `RepeatMarkAtom`s
+(`Marker::symbolString()`, `dom/marker.cpp:245-265`), and the page pass draws
+them once per system, after notation and lyrics:
+
+- **symbol markers** (segno, coda) use the SMuFL `segno`, `segnoSerpent1`,
+  `coda` and `codaSquare` outlines at `repeatLeft/RightMusicalSymbolSize`
+  18 pt, centred on the measure start/end;
+- **text markers and jumps** (`Fine`, `To Coda`, `D.S. al Fine`…) are Edwin
+  at `repeatLeft/RightFontSize` 10 pt with the 4.7.4 alignments
+  (`repeatLeftAlign` left, `repeatRightAlign` right) and
+  `markerPosAbove`/`jumpPosAbove` = 2 sp above the staff;
+- both use the existing skyline/autoplace rule: a mark is pushed away from
+  the staff's north (or south) outline before the final skyline is built, so
+  it also pushes the next staff or system.
+
+The generated SMuFL subset gained the five marker glyphs through
+`scripts/gen-smufl-subset.py` (313 glyphs, never hand-edited). SVG items use
+`class="Marker"` and `class="Jump"`; a corpus `repeat11.mscx` render now
+contains 8 `Marker` and 10 `Jump` paths, and the LilyPond segno case
+`tmp/engrave-jumps-segno.ly` 5 `Marker` and 10 `Jump` paths for one segno,
+one `Fine` and one `D.S. al Fine`. A unit test pins double bar lines (two
+thin strokes) against the final bar line (thin + thick); no bar-line change
+was needed. New tests: `crates/scoretk-engrave/tests/repeat_marks.rs`.
