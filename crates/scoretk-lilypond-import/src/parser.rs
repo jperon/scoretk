@@ -9422,6 +9422,11 @@ fn post_event_for_command(name: &str, placement: Placement) -> Option<PostEvent>
 /// LilyPond : 0,75 × 127 = 95). Les nuances absentes de la table reçoivent
 /// la valeur par défaut `Audio_span_dynamic::DEFAULT_VOLUME` = 90/127.
 fn lilypond_dynamic_velocity(text: &str) -> Option<u8> {
+    // `absolute-volume-alist` (`ly/midi-init.ly:21-35`) : seules ces nuances
+    // portent un facteur absolu. Une nuance absente (`assoc-get` renvoie `#f`)
+    // retombe sur `Audio_span_dynamic::DEFAULT_VOLUME` côté LilyPond
+    // (lily/dynamic-performer.cc:389-392, audio-item.cc:109) : on ne porte
+    // pas cette valeur dans le modèle (pas de vélocité explicite).
     let volume: f64 = match text {
         "sf" => 1.00,
         "fffff" => 0.95,
@@ -9436,7 +9441,7 @@ fn lilypond_dynamic_velocity(text: &str) -> Option<u8> {
         "ppp" => 0.42,
         "pppp" => 0.34,
         "ppppp" => 0.25,
-        _ => 90.0 / 127.0,
+        _ => return None,
     };
     Some((volume * 127.0).floor() as u8)
 }

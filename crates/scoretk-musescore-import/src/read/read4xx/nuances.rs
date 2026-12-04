@@ -57,7 +57,7 @@ pub(crate) fn read_dynamic(element: &Element) -> scoretk_core::model::Dynamic {
         .child("velocity")
         .and_then(Element::int)
         .and_then(|value| u8::try_from(value.clamp(0, 127)).ok())
-        .or_else(|| default_velocity(&dynamic.text));
+        .or_else(|| scoretk_core::model::Dynamic::default_velocity(&dynamic.text));
     dynamic.placement = match element.child("placement").map(Element::text) {
         Some("above") => Placement::Above,
         Some("below") => Placement::Below,
@@ -68,36 +68,6 @@ pub(crate) fn read_dynamic(element: &Element) -> scoretk_core::model::Dynamic {
         .and_then(Element::int)
         .is_some_and(|value| value == 0);
     dynamic
-}
-
-/// Vélocité par défaut de `Dynamic::velocity()`, d'après `DYN_LIST`.
-///
-/// Utilisée quand le fichier ne porte pas `<velocity>`.
-fn default_velocity(text: &str) -> Option<u8> {
-    let velocity = match text {
-        "pppppp" => 1,
-        "ppppp" => 5,
-        "pppp" => 10,
-        "ppp" => 16,
-        "pp" => 33,
-        "p" => 49,
-        "mp" => 64,
-        "mf" => 80,
-        "f" => 96,
-        "ff" => 112,
-        "fff" => 126,
-        "ffff" | "fffff" | "ffffff" => 127,
-        "fp" => 96,
-        "pf" => 49,
-        "sf" | "sfz" | "sff" | "sffz" | "sfff" | "sfffz" | "sfp" | "sfpp" | "rfz" | "rf" | "fz" => {
-            112
-        }
-        "m" => 96,
-        "r" | "s" | "z" => 112,
-        "n" => 49,
-        _ => return None,
-    };
-    Some(velocity)
 }
 
 /// Moitié de connecteur `<Spanner type="HairPin">` en attente d'appariement.

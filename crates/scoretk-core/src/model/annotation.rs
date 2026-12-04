@@ -222,6 +222,37 @@ impl Dynamic {
             visible: true,
         }
     }
+
+    /// Vélocité par défaut d'une nuance d'après son texte, d'après la table
+    /// `DYN_LIST` de MuseScore (`engraving/dom/dynamic.h`), portée de
+    /// `crates/scoretk-musescore-import/src/read/read4xx/nuances.rs`.
+    ///
+    /// `None` pour un texte inconnu : l'appelant garde alors la vélocité par
+    /// défaut de son moteur (80 pour l'export MIDI).
+    pub fn default_velocity(text: &str) -> Option<u8> {
+        Some(match text {
+            "pppppp" => 1,
+            "ppppp" => 5,
+            "pppp" => 10,
+            "ppp" => 16,
+            "pp" => 33,
+            "p" => 49,
+            "mp" => 64,
+            "mf" => 80,
+            "f" => 96,
+            "ff" => 112,
+            "fff" => 126,
+            "ffff" | "fffff" | "ffffff" => 127,
+            "fp" => 96,
+            "pf" => 49,
+            "sf" | "sfz" | "sff" | "sffz" | "sfff" | "sfffz" | "sfp" | "sfpp" | "rfz" | "rf"
+            | "fz" => 112,
+            "m" => 96,
+            "r" | "s" | "z" => 112,
+            "n" => 49,
+            _ => return None,
+        })
+    }
 }
 
 /// Texte de portée.

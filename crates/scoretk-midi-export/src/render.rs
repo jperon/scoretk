@@ -1027,7 +1027,7 @@ fn build_velocities(score: &Score) -> VelocityMaps {
                 // pour toutes les notes.
                 let velocity = dynamic
                     .velocity
-                    .or_else(|| default_dynamic_velocity(&dynamic.text));
+                    .or_else(|| scoretk_core::model::Dynamic::default_velocity(&dynamic.text));
                 let Some(velocity) = velocity else {
                     continue;
                 };
@@ -1070,36 +1070,6 @@ fn build_velocities(score: &Score) -> VelocityMaps {
     maps.setup();
     maps
 }
-
-/// Vélocité par défaut d'une nuance d'après son texte, portage de
-/// `default_velocity` (`crates/scoretk-musescore-import/src/read/read4xx/nuances.rs`)
-/// : table `DYN_LIST` de MuseScore. `None` pour un texte inconnu.
-fn default_dynamic_velocity(text: &str) -> Option<u8> {
-    Some(match text {
-        "pppppp" => 1,
-        "ppppp" => 5,
-        "pppp" => 10,
-        "ppp" => 16,
-        "pp" => 33,
-        "p" => 49,
-        "mp" => 64,
-        "mf" => 80,
-        "f" => 96,
-        "ff" => 112,
-        "fff" => 126,
-        "ffff" | "fffff" | "ffffff" => 127,
-        "fp" => 96,
-        "pf" => 49,
-        "sf" | "sfz" | "sff" | "sffz" | "sfff" | "sfffz" | "sfp" | "sfpp" | "rfz" | "rf" | "fz" => {
-            112
-        }
-        "m" => 96,
-        "r" | "s" | "z" => 112,
-        "n" => 49,
-        _ => return None,
-    })
-}
-
 fn track_raw(staff: StaffId, voice: usize) -> u32 {
     Track::new(staff, voice as u8).raw()
 }

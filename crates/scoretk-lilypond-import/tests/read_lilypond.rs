@@ -10820,7 +10820,7 @@ fn grand_staff_reste_une_partie() {
 
 #[test]
 fn dynamiques_portent_une_velocite_pour_le_midi() {
-    let score = lire(r"c'4\p d' e'\f f'");
+    let score = lire(r"c'4\p d' e'\f f' g'\sfz");
     let mut velocities: Vec<Option<u8>> = Vec::new();
     for measure in &score.measures {
         for segment in &measure.segments {
@@ -10831,5 +10831,7 @@ fn dynamiques_portent_une_velocite_pour_le_midi() {
             }
         }
     }
-    assert_eq!(velocities, vec![Some(69), Some(95)]);
+    // `\sfz` n'est pas dans `absolute-volume-alist` : `assoc-get` renvoie `#f`,
+    // donc aucune vélocité explicite n'est portée.
+    assert_eq!(velocities, vec![Some(69), Some(95), None]);
 }
