@@ -16,7 +16,7 @@ use scoretk_core::model::{
     Chord, ChordRest, Clef, ClefType, Duration, Fraction, Lyrics, LyricsSyllabic, Measure, Note,
     Part, Segment, SegmentItem, SegmentType, Staff,
 };
-use scoretk_engrave::{Engraver, EngraveOptions, ItemKind};
+use scoretk_engrave::{EngraveOptions, Engraver, ItemKind};
 
 /// Two systems of two four-quarter measures, one long syllable per note.
 fn score() -> scoretk_core::model::Score {
@@ -89,4 +89,3 @@ fn lyrics_below_the_last_staff_stay_inside_the_page() {
     }
     assert!(worst > 0, "the reduced score must draw lyrics");
 }
-
