@@ -3439,6 +3439,15 @@ fn write_lyric(out: &mut Out, lyric: &Lyrics, style: &[(&str, &str)]) {
     }
     let number = lyric.number().to_string();
     let mut attributes: Vec<(&str, String)> = vec![("number", number)];
+    // `ExportMusicXml::lyrics` (exportmusicxml.cpp:6086-6131) n'écrit que
+    // `number` ; MuseScore n'a pas de texte d'étiquette dans `Lyrics`, seulement
+    // `m_verse` (`engraving/dom/lyrics.h:64`). L'étiquette lue depuis le
+    // `\set stanza` de LilyPond n'a donc pas de porteur chez MuseScore, mais le
+    // XSD 4.0 définit `name` sur `<lyric>` exactement pour nommer un couplet :
+    // écrit ici, il est ignoré par MuseScore et relu par notre lecteur.
+    if let Some(stanza) = lyric.stanza.as_deref() {
+        attributes.push(("name", stanza.to_owned()));
+    }
     if lyric.placement == Placement::Above {
         attributes.push(("placement", "above".to_owned()));
     }

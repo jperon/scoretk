@@ -515,9 +515,9 @@ fn etiquette_de_couplet_dans_l_attribut_name() {
     ajouter_clef(&mut score, &mut measure, track, ClefType::G);
     let note = score.add_note(Note::new(69, tpc::A));
     let mut chord_rest = ChordRest::chord(Duration::whole());
-    chord_rest.lyrics.push(
-        Lyrics::new(0, LyricsSyllabic::Begin, "Cou").with_stanza("1."),
-    );
+    chord_rest
+        .lyrics
+        .push(Lyrics::new(0, LyricsSyllabic::Begin, "Cou").with_stanza("1."));
     let mut refrain = Lyrics::new(1, LyricsSyllabic::Single, "Bergers").with_stanza("R.");
     refrain.placement = Placement::Above;
     chord_rest.lyrics.push(refrain);

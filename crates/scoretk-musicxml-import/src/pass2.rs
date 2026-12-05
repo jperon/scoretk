@@ -1524,12 +1524,17 @@ fn read_lyrics(element: &Element) -> Vec<Lyrics> {
             continue;
         }
         // `<lyric number>` only carries a numeric verse (MuseScore's
-        // `Lyrics::no`): it has no printed stanza label like LilyPond's
-        // `\set stanza`, so `Lyrics::stanza` stays `None` here.
+        // `Lyrics::m_verse`): it has no printed stanza label like LilyPond's
+        // `\set stanza`. The XSD 4.0 `name` attribute is the standard carrier
+        // for that label; MuseScore 4.7.4 ignores it, so reading it is additive.
         let verse = lyric
             .attribute("number")
             .and_then(|number| number.trim().parse::<usize>().ok())
             .map_or(0, |number| number.saturating_sub(1));
+        let stanza = lyric
+            .attribute("name")
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
         let syllabic = match lyric.child_text("syllabic") {
             Some("begin") => LyricsSyllabic::Begin,
             Some("middle") => LyricsSyllabic::Middle,
@@ -1537,6 +1542,7 @@ fn read_lyrics(element: &Element) -> Vec<Lyrics> {
             _ => LyricsSyllabic::Single,
         };
         let mut entry = Lyrics::new(verse, syllabic, text);
+        entry.stanza = stanza;
         if lyric.attribute("placement") == Some("above") {
             entry.placement = Placement::Above;
         }
