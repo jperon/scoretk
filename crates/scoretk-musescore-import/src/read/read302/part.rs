@@ -253,6 +253,8 @@ pub(crate) fn read_instrument(reader: &Reader, node: &Node) -> Instrument {
         midi_port: None,
         volume: None,
         pan: None,
+        midi_instrument: None,
+        default_velocity: None,
         midi_articulations: Vec::new(),
     };
 
