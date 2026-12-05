@@ -3967,3 +3967,22 @@ goes from 1 same-verse overlap and a 0.88 sp median gap to 0 overlaps and a
 1.42 sp median gap. The SVG test
 `tight_chords_lyrics_and_notes_share_one_reserved_grid` checks chord ink gaps,
 syllable ink gaps and notehead order on a reduced LilyPond chord/lyric grid.
+
+### 50.2 Last chord before the bar line (lyric-size-7 audit, 2026-12-05)
+
+The five sizes 3, 4.5, 6, 7 and 9 were re-measured on the two real scores with
+a temporary SVG oracle (`tmp/col-measure/measure.py`, removed afterwards):
+0 neighbouring-syllable ink overlaps and 0 chord symbols crossing the *closing*
+bar line (an internal double bar must not be mistaken for it). The `-0.22 sp`
+pair quoted in §50 at 7 is two Edwin glyphs of one syllable (`m2-s0-v0-c0-n0`
+of Morandi), ordinary intra-word kerning: it is present identically before and
+after the spacing fixes and is not a syllable collision. The remaining defect
+was the *last* chord symbol: only consecutive labels reserved a gap, so a
+left-aligned `Am` on the final note could cross the bar line once its em grew
+(the reduced case fails at 9: ink right 18894 > bar 18074). The last chord/rest
+segment now also demands `harmony_width + scaled harmonyHarmonyDistance`,
+measured with the same drawn em as the label. Reduced facade tests live in
+`crates/scoretk/tests/lyric_width_reserve.rs` (fails on the pre-fix `d9275780`)
+and `engrave_harmony_size.rs` (fails before this reserve); both need
+`--features engrave` to run. The print-path SVGs stay byte for byte identical
+(Morandi SHA-256 `b2117d08…`, Mouette `8881f8f0…`).

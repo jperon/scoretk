@@ -569,3 +569,48 @@ fn svg_chord_symbol_outline_doubles_with_lyric_size() {
         "SVG Harmony outline: lyricSize 9 {actual}, twice 4.5 {expected}"
     );
 }
+
+/// One `Am` on the only note of a short measure: the label is left aligned on
+/// the segment x, so its ink reaches to the right of the notehead and must be
+/// part of the last segment's demand, like the centred last syllable is.
+const FINAL_CHORD_SYMBOL: &[u8] = br#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    <harmony><root><root-step>A</root-step></root><kind>minor</kind></harmony>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>whole</type></note>
+  </measure>
+  <measure number="2">
+    <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>whole</type></note>
+  </measure></part>
+</score-partwise>"#;
+
+#[test]
+fn last_chord_symbol_clears_the_bar_line_at_every_text_size() {
+    let score = read(FINAL_CHORD_SYMBOL, Format::MusicXml).expect("a final Am");
+    for lyric_size in [VEROVIO_LYRIC_SIZE, 7.0, 9.0] {
+        let engraver = engrave(&score, &options(lyric_size));
+        let page = engraver.page(0);
+        let labels = harmony_labels(&page);
+        assert_eq!(labels.len(), 1, "one Am in the display list: {labels:?}");
+        let (left, right) = labels[0];
+        let bar = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::BarLine)
+            .filter_map(|item| match item.geometry {
+                Geometry::Rect { x, .. } => Some(x),
+                _ => None,
+            })
+            .filter(|x| *x > left)
+            .min()
+            .expect("the bar line closing the measure");
+        assert!(
+            right <= bar,
+            "lyricSize {lyric_size}: the last Am crosses the bar line: {right} > {bar}"
+        );
+    }
+}

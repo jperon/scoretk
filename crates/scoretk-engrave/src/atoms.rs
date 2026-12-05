@@ -2092,6 +2092,11 @@ fn compute_staff(
             0
         };
         let measure_origin = system_x;
+        // Last chord symbol of *this* measure, in measure-local coordinates.
+        // `last_text[1]` also carries the previous measure's label across a
+        // real system break, so it cannot answer "does this label cross this
+        // measure's bar line?".
+        let mut measure_harmony: Option<(i32, i32)> = None;
         let first = atoms.is_empty();
         // The first chord's shape can extend one head width to the left when
         // `layoutChords2` mirrors a second (`chordlayout.cpp:2309-2410`);
@@ -2934,6 +2939,16 @@ fn compute_staff(
                 } else {
                     Vec::new()
                 };
+                // A chord symbol is left aligned on its segment, so its ink
+                // reaches `width` to the right of the segment base. Compute
+                // the demand from the em the page will draw before reserving
+                // any width, just as the lyric shapes above are measured at
+                // the drawn lyric em.
+                let harmony_width = if metrics.harmony_spacing {
+                    harmony_annotation_width(segment, metrics.harmony_em)
+                } else {
+                    0
+                };
                 let mut final_width = max_segment_width.max(max_min_width);
                 if last_cr_segment == Some(segment_number) {
                     final_width = final_width.max(max_min_width + note_bar_distance);
@@ -2947,6 +2962,10 @@ fn compute_staff(
                     for (_, width, _, _, _) in &lyric_shapes {
                         final_width = final_width.max(SP / 2 + *width / 2 + lyric_pad);
                     }
+                    // The last label must clear the bar line by the same
+                    // written distance as two consecutive labels: the ink
+                    // starts at the segment x, not centred on the notehead.
+                    final_width = final_width.max(harmony_width + metrics.harmony_distance);
                     if false && measure.number >= 3 && measure.number <= 4 {
                         panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
                     }
@@ -2995,11 +3014,6 @@ fn compute_staff(
                         updates.push((verse, width, syllabic, lyric_x));
                     }
                 }
-                let harmony_width = if metrics.harmony_spacing {
-                    harmony_annotation_width(segment, metrics.harmony_em)
-                } else {
-                    0
-                };
                 let harmony_deficit = harmony_reserve_deficit(
                     x,
                     last_text[1],
@@ -3025,6 +3039,7 @@ fn compute_staff(
                 }
                 if harmony_width > 0 {
                     last_text[1] = (measure_origin + x, harmony_width);
+                    measure_harmony = Some((x, harmony_width));
                 }
                 x += final_width + shape_offset;
                 continue;
@@ -3145,8 +3160,16 @@ fn compute_staff(
                 }
                 if width > 0 {
                     last_text[1] = (measure_origin + x, width);
+                    measure_harmony = Some((x, width));
                 }
             }
+        }
+        // LilyPond's `ChordNames` grid also attaches a label to header and
+        // bar-line segments, not just to the last chord/rest. Its left-aligned
+        // ink must clear the closing bar line by the same written distance as
+        // two consecutive labels, and it must use the em the page draws.
+        if let Some((label_x, width)) = measure_harmony {
+            x = x.max(label_x + width + metrics.harmony_distance);
         }
 
         let mut atom = MeasureAtom {
