@@ -223,6 +223,14 @@ struct Cli {
     #[arg(long, value_name = "INDEX=POURCENT")]
     part_mag: Vec<String>,
 
+    /// Gravure : exclure une partie, par index 0-basé (répétable)
+    #[arg(long, value_name = "INDEX")]
+    exclude_part: Vec<usize>,
+
+    /// Gravure : plage de mesures `DEBUT:FIN` (0-basé, `FIN` exclusif)
+    #[arg(long, value_name = "DEBUT:FIN")]
+    measure_range: Option<String>,
+
     /// Gravure : refaire la mise en page à cette largeur sans relire le score
     #[arg(long, value_name = "PX")]
     relayout_width_px: Option<u32>,
@@ -254,6 +262,25 @@ fn parse_part_mag(value: &str) -> Result<(usize, i32), String> {
         .parse::<i32>()
         .map_err(|_| format!("pourcentage invalide : {percent}"))?;
     Ok((part, percent))
+}
+
+/// Analyse une plage `DEBUT:FIN` de mesures (0-basé, `FIN` exclusif).
+fn parse_measure_range(value: &str) -> Result<scoretk::MeasureRange, String> {
+    let (start, end) = value
+        .split_once(':')
+        .ok_or_else(|| format!("measure-range invalide : {value} (attendu DEBUT:FIN)"))?;
+    let (start, end) = (start.parse::<usize>(), end.parse::<usize>());
+    let (Ok(start), Ok(end)) = (start, end) else {
+        return Err(format!(
+            "measure-range invalide : {value} (indices attendus)"
+        ));
+    };
+    if start >= end {
+        return Err(format!(
+            "measure-range invalide : {value} (DEBUT doit être < FIN)"
+        ));
+    }
+    Ok(scoretk::MeasureRange { start, end })
 }
 
 fn main() -> ExitCode {
@@ -411,6 +438,13 @@ fn main() -> ExitCode {
     for value in &cli.part_mag {
         match parse_part_mag(value) {
             Ok(entry) => engrave_options.part_mag_percent.push(entry),
+            Err(message) => return fail(&message),
+        }
+    }
+    engrave_options.exclude_parts = cli.exclude_part.clone();
+    if let Some(value) = cli.measure_range.as_deref() {
+        match parse_measure_range(value) {
+            Ok(range) => engrave_options.measure_range = Some(range),
             Err(message) => return fail(&message),
         }
     }

@@ -27,9 +27,10 @@ use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
 use crate::api;
-use crate::options::{boolean, number, property, string};
+use crate::options::{boolean, number, property, string, usize_array};
 
 use scoretk::EngraveOptions as RustEngraveOptions;
+use scoretk::MeasureRange as RustMeasureRange;
 
 /// Options de gravure, objet JavaScript littéral (voir `TS_ENGRAVE` dans
 /// `api.rs`). Elles acceptent aussi les noms utilisés par cantus/Verovio.
@@ -117,7 +118,7 @@ impl Engraving {
     pub fn relayout(&mut self, options: Option<EngraveOptions>) -> Result<(), JsError> {
         let value = options_value(options.as_ref());
         let options = if options.is_some() {
-            engrave_options(&value, Some(&self.options))
+            engrave_options(&value, Some(&self.options))?
         } else {
             self.initial_options.clone()
         };
@@ -133,7 +134,7 @@ impl Engraving {
 pub fn engrave(input: &[u8], options: Option<EngraveOptions>) -> Result<Engraving, JsError> {
     let value = options_value(options.as_ref());
     let score = api::read_input(input, &value)?;
-    let options = engrave_options(&value, None);
+    let options = engrave_options(&value, None)?;
     let engraver = scoretk::engrave(score, &options).map_err(api::js_error)?;
     Ok(Engraving {
         engraver,
@@ -156,8 +157,15 @@ fn options_value(options: Option<&EngraveOptions>) -> JsValue {
 /// `breaks`, `transpose`, ou un `scale` supérieur à 4), `EngraveOptions::from_verovio`
 /// convertit les unités 100 % et le zoom en pourcentage ; les noms propres à
 /// scoretk sont appliqués ensuite et peuvent surcharger chaque champ.
-fn engrave_options(value: &JsValue, fallback: Option<&RustEngraveOptions>) -> RustEngraveOptions {
+fn engrave_options(
+    value: &JsValue,
+    fallback: Option<&RustEngraveOptions>,
+) -> Result<RustEngraveOptions, JsError> {
     let verovio_scale = u32_opt(value, "scale");
+    // Read before the Verovio branch: these two options are scoretk-only and
+    // must survive a Verovio-style `relayout` that omits them.
+    let excluded_parts = usize_array(value, "excludeParts");
+    let range = measure_range(value)?;
     let verovio = u32_opt(value, "pageWidth").is_some()
         || u32_opt(value, "pageHeight").is_some()
         || property(value, "condense").is_some()
@@ -231,7 +239,46 @@ fn engrave_options(value: &JsValue, fallback: Option<&RustEngraveOptions>) -> Ru
     if property(value, "partSizes").is_some() {
         options.part_mag_percent = part_sizes(value);
     }
-    options
+    if let Some(parts) = excluded_parts {
+        options.exclude_parts = parts;
+    } else if let Some(fallback) = fallback {
+        options.exclude_parts = fallback.exclude_parts.clone();
+    }
+    if let Some(range) = range {
+        options.measure_range = Some(range);
+    } else if let Some(fallback) = fallback {
+        options.measure_range = fallback.measure_range;
+    }
+    Ok(options)
+}
+
+/// Reads `{ start, end }` (0-based, `end` exclusive) from the JS
+/// `measureRange`. Both bounds are required and `start` must be below `end`:
+/// a typo must not silently engrave an empty or whole score.
+fn measure_range(value: &JsValue) -> Result<Option<RustMeasureRange>, JsError> {
+    let Some(object) = property(value, "measureRange") else {
+        return Ok(None);
+    };
+    let Ok(object) = object.dyn_into::<js_sys::Object>() else {
+        return Err(JsError::new(
+            "measureRange doit être un objet { start, end }",
+        ));
+    };
+    let object: JsValue = object.into();
+    let (Some(start), Some(end)) = (u32_opt(&object, "start"), u32_opt(&object, "end")) else {
+        return Err(JsError::new(
+            "measureRange exige start et end (indices 0-basés, end exclusif)",
+        ));
+    };
+    if start >= end {
+        return Err(JsError::new(&format!(
+            "measureRange : start ({start}) doit être strictement inférieur à end ({end})"
+        )));
+    }
+    Ok(Some(RustMeasureRange {
+        start: start as usize,
+        end: end as usize,
+    }))
 }
 
 /// Applies the JavaScript `lyricSize`, which the TypeScript contract declares

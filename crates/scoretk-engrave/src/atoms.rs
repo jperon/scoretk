@@ -35,7 +35,7 @@ use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
     ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType,
     Placement, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection, StyleSettings,
-    Track, Transpose,
+    TimeSig, Track, Transpose,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -1748,20 +1748,32 @@ fn lyric_pair_distance(
 /// (`pagelayout.cpp:661`). Parts and excerpts are already flattened into
 /// `score.staves`; hidden staves are *not* removed by the readers.
 pub fn visible_staves(score: &Score) -> Vec<usize> {
+    visible_staves_with_options(score, &EngraveOptions::default())
+}
+
+/// Same traversal with the runtime `exclude_parts` filter. // Port of
+/// `Score::staff_shown` (`staff.cpp:1420-1423`): a part hidden by
+/// `Part::setShow(false)` has no staff in a `System`, just like an excerpt
+/// with that part removed.
+pub fn visible_staves_with_options(score: &Score, options: &EngraveOptions) -> Vec<usize> {
     (0..score.staves.len())
-        .filter(|&index| score.staff_shown(StaffId::from_raw(index as u32)))
+        .filter(|&index| {
+            let staff = &score.staves[index];
+            score.staff_shown(StaffId::from_raw(index as u32))
+                && options.part_shown(staff.part.index())
+        })
         .collect()
 }
 
-/// Clef in force at the first measure's start tick on one staff.
+/// Clef written at a measure's start tick on one staff.
 ///
 /// // Port of `read206.cpp:2863-2874` and `read400/measurerw.cpp:360-382`:
 /// a clef on the first tick is the staff's initial clef, not a later change.
 /// Readers keep it in a `HeaderClef` segment; `Staff::default_clef` can stay
 /// at its G default when only the first measure declares the clef (a 3.x
 /// piano's second staff is the usual case).
-fn initial_clef(score: &Score, staff_index: usize) -> Option<ClefType> {
-    let measure = score.measures.first()?;
+fn initial_clef(score: &Score, staff_index: usize, measure_index: usize) -> Option<ClefType> {
+    let measure = score.measures.get(measure_index)?;
     measure
         .segments
         .iter()
@@ -1774,29 +1786,92 @@ fn initial_clef(score: &Score, staff_index: usize) -> Option<ClefType> {
         })
 }
 
-/// Computes the measure atoms of the given staff.
+/// Clef, key and time signature in force just before `measure_index`.
+/// MuseScore writes those attributes again when measures are extracted into a
+/// new score; an engraved range does the same without rewriting the model.
+struct StaffState {
+    clef: Option<ClefType>,
+    key_fifths: i8,
+    time: Option<TimeSig>,
+}
+
+fn state_before(score: &Score, staff_index: usize, measure_index: usize) -> StaffState {
+    let mut state = StaffState {
+        clef: None,
+        key_fifths: 0,
+        time: None,
+    };
+    for measure in score.measures.iter().take(measure_index) {
+        for segment in &measure.segments {
+            for (track, item) in segment.iter_elements() {
+                if track.staff().index() != staff_index {
+                    continue;
+                }
+                match item {
+                    SegmentItem::Clef(clef) => state.clef = Some(clef.concert),
+                    SegmentItem::KeySig(key) => state.key_fifths = key.concert_key.fifths(),
+                    SegmentItem::TimeSig(time) => state.time = Some(time.clone()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    state
+}
+
+/// Whether a measure writes the given header at its own start tick.
+fn has_header_at_start(
+    measure: &scoretk_core::model::Measure,
+    staff_index: usize,
+    kind: SegmentType,
+) -> bool {
+    measure.segments.iter().any(|segment| {
+        segment.kind == kind
+            && segment.tick == measure.start_tick
+            && segment
+                .iter_elements()
+                .any(|(track, _)| track.staff().index() == staff_index)
+    })
+}
+
+/// Computes the measure atoms of the given staff. `range` selects a half-open
+/// slice of `Score::measures`; the atoms keep their source ordinals, numbers
+/// and note identities so they still join the playback time map.
 fn compute_staff(
     score: &Score,
     staff_index: usize,
     extra: Option<Transpose>,
     metrics: TextMetrics,
+    range: Option<crate::options::MeasureRange>,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
-    let mut clef = initial_clef(score, staff_index)
+    let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
+    let inherited = range
+        .filter(|range| range.start > 0 && !range.is_empty())
+        .map(|range| {
+            // Port of MuseScore's extract: the attributes in force before the
+            // first copied measure open the new score.
+            state_before(score, staff_index, range.start.min(score.measures.len()))
+        });
+    let mut clef = initial_clef(score, staff_index, first_index)
+        .or_else(|| inherited.as_ref().and_then(|state| state.clef))
         .or_else(|| {
             let clef = staff.default_clef.concert;
             (clef != ClefType::Invalid).then_some(clef)
         })
         .unwrap_or(ClefType::G);
     let mut bottom = bottom_line_note(clef);
-    let mut key_fifths = 0i8;
     // A transposition by `n` semitones moves the key by the closest number of
     // diatonic steps on the circle of fifths (`transpose.cpp:514-527`).
     let key_shift = extra.map_or(0, |interval| {
         let numerator = interval.chromatic * 7 + if interval.chromatic >= 0 { 6 } else { -6 };
         (numerator / 12).clamp(-7, 7) as i8
     });
-    let mut prev_fifths = 0i8;
+    let mut key_fifths = inherited
+        .as_ref()
+        .map_or(0, |state| (state.key_fifths + key_shift).clamp(-7, 7));
+    // The key already in force is not a change: no cancellation naturals.
+    let mut prev_fifths = key_fifths;
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
     // instrument's transposition (`engraving/dom/transpose.cpp`).
@@ -1816,16 +1891,20 @@ fn compute_staff(
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
     // page-local atom keeps the effective beam mode of each event instead.
-    let mut groups = score
-        .measures
-        .iter()
-        .flat_map(|measure| measure.segments.iter())
-        .find_map(|segment| {
-            segment.iter_elements().find_map(|(_, item)| match item {
-                SegmentItem::TimeSig(time) => Some(BeamGroups::from_time_sig(time)),
-                _ => None,
+    let mut groups = inherited
+        .as_ref()
+        .and_then(|state| state.time.as_ref())
+        .or_else(|| {
+            score.measures.iter().find_map(|measure| {
+                measure.segments.iter().find_map(|segment| {
+                    segment.iter_elements().find_map(|(_, item)| match item {
+                        SegmentItem::TimeSig(time) => Some(time),
+                        _ => None,
+                    })
+                })
             })
         })
+        .map(BeamGroups::from_time_sig)
         .unwrap_or_default();
     let mut atoms = Vec::with_capacity(score.measures.len());
     // Last lyric shape of each verse in the current system, in absolute
@@ -1836,24 +1915,33 @@ fn compute_staff(
         alloc::vec::Vec::new();
     let mut system_x = 0;
 
-    let mut measure_index = 0;
-    while let Some(measure) = score.measures.get(measure_index) {
+    // Indices in the full `Score::measures`; the vector is compacted only for
+    // the engraving pass, never for the stable ids or the displayed numbering.
+    let indices: alloc::vec::Vec<usize> = match range {
+        Some(range) if !range.is_empty() => {
+            (range.start.min(score.measures.len())..range.end.min(score.measures.len())).collect()
+        }
+        _ => (0..score.measures.len()).collect(),
+    };
+    let mut position = 0;
+    while let Some(&measure_index) = indices.get(position) {
+        let measure = &score.measures[measure_index];
         let ordinal = measure_index;
         // `writeMeasureTracks` ranks the `ChordRest`s of each voice including
         // rests. The rank is the one embedded in every stable note id.
         let mut chord_ranks = [0usize; 4];
         // A `<multiMeasureRest>N</multiMeasureRest>` folds N source measures
-        // into one displayed measure (`measurelayout.cpp:194-524`).
-        let mm_count = measure.multi_measure_rest.unwrap_or(1).max(1) as usize;
+        // into one displayed measure (`measurelayout.cpp:194-524`). It never
+        // reaches past the end of the engraved range.
+        let mm_count = usize::from(measure.multi_measure_rest.unwrap_or(1).max(1))
+            .min(indices.len() - position);
         // A line break carried by a folded measure still ends the displayed
         // system after the multi-measure rest.
         let mut line_break = measure.line_break;
-        for skipped in
-            &score.measures[measure_index + 1..(measure_index + mm_count).min(score.measures.len())]
-        {
-            line_break |= skipped.line_break;
+        for &skipped in &indices[position + 1..position + mm_count] {
+            line_break |= score.measures[skipped].line_break;
         }
-        measure_index += mm_count;
+        position += mm_count;
         let mm_stretch = if mm_count > 1 {
             mmrest_stretch(mm_count as u16, measure.nominal_len.denominator())
         } else {
@@ -1944,6 +2032,49 @@ fn compute_staff(
             events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, 0));
             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             has_clef = true;
+            // An extracted range starts with the key and time signature in
+            // force before it when the first measure does not write them
+            // again. // Port of MuseScore's "new score from selection", which
+            // copies the effective attributes into measure 1 of the excerpt.
+            if let Some(state) = inherited.as_ref() {
+                if !has_header_at_start(measure, staff_index, SegmentType::KeySig) {
+                    let fifths = key_fifths;
+                    if fifths != 0 {
+                        let name = if fifths > 0 {
+                            "accidentalSharp"
+                        } else {
+                            "accidentalFlat"
+                        };
+                        events.push(Atom::at_segment(
+                            x,
+                            AtomKind::KeySig {
+                                fifths,
+                                prev_fifths: fifths,
+                                clef,
+                            },
+                            0,
+                        ));
+                        let count = fifths.unsigned_abs().min(7) as i32;
+                        x += count * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
+                            + KEY_TIME_DISTANCE;
+                    }
+                }
+                if !has_header_at_start(measure, staff_index, SegmentType::TimeSig) {
+                    if let Some(time) = state.time.as_ref() {
+                        let numerator = u8::try_from(time.numerator).unwrap_or(4);
+                        let denominator = u8::try_from(time.denominator).unwrap_or(4);
+                        events.push(Atom::at_segment(
+                            x,
+                            AtomKind::TimeSig {
+                                numerator,
+                                denominator,
+                            },
+                            0,
+                        ));
+                        x += glyph_width("timeSig4") + time_sig_distance;
+                    }
+                }
+            }
         }
         // // Port of `Measure::hasVoices(staffIdx, tick, len)`
         // (`measure.cpp:2360-2419`, consulted by `chordlayout.cpp:1584`):
@@ -2831,10 +2962,15 @@ fn compute_staff(
         // two strokes are drawn to the left of the measure's right edge, so
         // the system's last fixed width is `endBarWidth + endBarDistance`
         // (styledef.cpp:147,149).
-        if score
-            .measures
-            .last()
-            .is_some_and(|last| last.number == measure.number)
+        // An excerpt also ends at the range's last measure, even when it is
+        // not the last measure of the source score.
+        let ends_excerpt =
+            range.is_some_and(|range| position >= range.end.min(score.measures.len()));
+        if (ends_excerpt
+            || score
+                .measures
+                .last()
+                .is_some_and(|last| last.number == measure.number))
             && atom.end_bar.0 == 1
         {
             atom.end_bar = BarCode(3);
@@ -2911,7 +3047,15 @@ pub fn compute_with_metrics(
     let staffs = crate::staffs::StaffInfo::from_score_with_options(score, options);
     let mut all: Vec<Vec<MeasureAtom>> = staffs
         .iter()
-        .map(|staff| compute_staff(score, staff.index, extra, metrics.with_lyric_mag(staff.mag)))
+        .map(|staff| {
+            compute_staff(
+                score,
+                staff.index,
+                extra,
+                metrics.with_lyric_mag(staff.mag),
+                options.measure_range,
+            )
+        })
         .collect();
     // Repeat marks are system decorations: MuseScore engraves them once, on
     // the staff of `Marker::staffIdx()`; the plan draws them above the top
@@ -3253,8 +3397,8 @@ mod tests {
             score
         };
         let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
-        let plain = compute_staff(&score_with(false), 0, None, metrics);
-        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics);
+        let plain = compute_staff(&score_with(false), 0, None, metrics, None);
+        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None);
         let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
@@ -3422,7 +3566,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics);
+        let atoms = compute_staff(&score, 0, None, metrics, None);
         assert!(
             atoms[0]
                 .events
@@ -3458,7 +3602,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics);
+        let atoms = compute_staff(&score, 0, None, metrics, None);
         let atom = &atoms[0];
         let right = atom
             .events

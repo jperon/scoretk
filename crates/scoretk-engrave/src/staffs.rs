@@ -65,14 +65,23 @@ impl StaffInfo {
         Self::from_score_with_options(score, &EngraveOptions::default())
     }
 
-    /// Same traversal, with a runtime part-size override. // Port of
-    /// `Staff::staffMag` (`staff.cpp:991-1004`): `(isSmall ? smallStaffMag : 1)
-    /// * userMag`, read from `Staff::user_mag_percent` by the 3.x/4.x and MEI
-    /// readers; a `part_mag_percent` entry replaces `userMag`.
+    /// Same traversal, with runtime part-size and visibility overrides.
+    /// // Port of `Staff::staffMag` (`staff.cpp:991-1004`): `(isSmall ?
+    /// smallStaffMag : 1) * userMag`, read from `Staff::user_mag_percent` by
+    /// the 3.x/4.x and MEI readers; a `part_mag_percent` entry replaces
+    /// `userMag`. `Part::setShow(false)` is the model's `Part::visible`; an
+    /// `exclude_parts` entry applies the same filter to a runtime layout
+    /// (`Score::staff_shown`, port of `staff.cpp:1420-1423`). Excluded staves
+    /// never enter a `System`, hence they reserve no height, bracket or
+    /// instrument-name width (`systemlayout.cpp:2477-2485`).
     pub fn from_score_with_options(score: &Score, options: &EngraveOptions) -> Vec<Self> {
         let small_mag = score.engraving.style.small_staff_mag;
         (0..score.staves.len())
-            .filter(|&index| score.staff_shown(StaffId::from_raw(index as u32)))
+            .filter(|&index| {
+                let staff = &score.staves[index];
+                score.staff_shown(StaffId::from_raw(index as u32))
+                    && options.part_shown(staff.part.index())
+            })
             .map(|index| {
                 let staff = &score.staves[index];
                 let part = &score.parts[staff.part.index()];

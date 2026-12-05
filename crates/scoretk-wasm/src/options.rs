@@ -115,6 +115,22 @@ pub(crate) fn boolean(value: &JsValue, name: &str) -> Option<bool> {
     property(value, name)?.as_bool()
 }
 
+/// Lit un tableau d'indices entiers non négatifs (`excludeParts`). Les entrées
+/// invalides sont ignorées, comme le sont les clés inconnues de `partSizes`.
+pub(crate) fn usize_array(value: &JsValue, name: &str) -> Option<Vec<usize>> {
+    let array = property(value, name)?.dyn_into::<js_sys::Array>().ok()?;
+    Some(
+        array
+            .iter()
+            .filter_map(|entry| {
+                let number = entry.as_f64()?;
+                (number.is_finite() && number >= 0.0 && number <= usize::MAX as f64)
+                    .then(|| number.round() as usize)
+            })
+            .collect(),
+    )
+}
+
 /// Lit un nombre fini (`NaN` et les infinis sont ignorés).
 #[cfg(feature = "engrave")]
 pub(crate) fn number(value: &JsValue, name: &str) -> Option<f64> {

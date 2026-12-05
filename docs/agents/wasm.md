@@ -738,6 +738,8 @@ interface EngraveOptions {
   hideEmptyStaves?: boolean;
   transposeSemitones?: number;
   partSizes?: Record<string, number>; // 0-based part index → percent
+  excludeParts?: number[]; // 0-based part indices to leave out of the engraving
+  measureRange?: { start: number; end: number }; // 0-based measure indices, end exclusive
   // Verovio-style names, converted through EngraveOptions::from_verovio:
   pageWidth?: number;         // 100 % units, e.g. innerWidth * 100 / scale
   pageHeight?: number;
@@ -775,6 +777,41 @@ see `docs/agents/engraving.md` § 41) as key, e.g. `{ "1": 70 }` for the second
 part; `100` (or an absent key) keeps the part's model size. Options not listed
 are ignored. The cantus use case and its measurements are recorded in
 `docs/agents/engraving.md` § 35.
+
+### `includes`, `excludeParts` and `measureRange`
+
+`includes` (a `ConvertOptions` field, §3) maps folder-relative paths to raw
+bytes for LilyPond `\include` resolution. The two additional engraving
+options replace the two places where cantus still rewrites MusicXML before
+engraving:
+
+- `excludeParts: number[]` lists **0-based indices in `Score::parts`**, the
+  same indexing as `partSizes`. A listed part is hidden as if
+  `Part::setShow(false)` had been set (`crates/scoretk-core/src/model/score.rs`,
+  `staff_shown`, port of `engraving/dom/staff.cpp:1420-1423`): its staves are
+  not in the `System`, reserve no height or left indent, and the braces,
+  barline groups and instrument names adapt. The model is not mutated, so
+  `relayout` can change the set; a missing field keeps the current set. This
+  is the engraving equivalent of removing the part's `<part>` from the
+  MusicXML that cantus used to send.
+- `measureRange: { start, end }` engraves only `Score::measures[start..end]`
+  (`start` 0-based, `end` exclusive, `start < end` required — an invalid value
+  raises a JS `Error`). The clef, key signature and time signature in force
+  just before `start` are written on the first engraved measure, as when
+  MuseScore extracts measures into a new score. The source measure numbers
+  are kept (the SVG measure-number text is `number + 1`) and so are the
+  measure ordinals and stable note ids: `timeline.measures[].ordinal` and
+  `timeline.notes[].xmlId` refer to the **whole source file**, not to the
+  engraved excerpt. Cantus already applies its own measure offset when it
+  maps a timeline id onto a rendered note; `convertWithTimeline` has no
+  range option and always reads the entire source. A `relayout` that omits
+  `measureRange` keeps the range of the first layout.
+
+The two options are additive: absent, engraving is byte-for-byte the same as
+before. `excludeParts` and `measureRange` are exposed under these exact
+camelCase names in the ESM/classic `engrave` options object and in the
+generated `EngraveOptions` interface; the CLI uses `--exclude-part INDEX`
+(repeatable) and `--measure-range START:END`.
 
 The note ids in the SVG (`<g class="note" id="…">`, and in `layout().notes`)
 are exactly the `id`/`xml:id` of `convertWithTimeline`'s MusicXML and its
