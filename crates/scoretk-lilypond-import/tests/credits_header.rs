@@ -36,7 +36,10 @@ fn header_title_composer_piece_donnent_trois_credits_ordres() {
         CreditStyle::Other("piece".to_owned())
     );
     assert_eq!(score.engraving.credits[2].text.plain(), "510");
-    assert_eq!(score.engraving.credits[2].justify, scoretk_core::model::CreditJustify::Left);
+    assert_eq!(
+        score.engraving.credits[2].justify,
+        scoretk_core::model::CreditJustify::Left
+    );
 }
 
 #[test]
@@ -59,4 +62,3 @@ fn aller_retour_ecrivain_ne_duplique_pas_les_credits() {
     assert_eq!(score.engraving.credits[1].text.plain(), "Compositeur");
     assert_eq!(score.engraving.credits[2].text.plain(), "510");
 }
-
