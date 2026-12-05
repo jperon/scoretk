@@ -95,7 +95,7 @@ fn xml_full_support_writes_no_private_or_hidden_carrier() {
 }
 
 #[test]
-fn mei_full_support_writes_no_private_carrier() {
+fn mei_full_support_keeps_the_source_layout_carrier() {
     let source = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -114,10 +114,16 @@ fn mei_full_support_writes_no_private_carrier() {
     let mei = String::from_utf8(write(&score, Format::Mei, &options).expect("full-support MEI"))
         .expect("UTF-8");
     assert!(mei.contains("<syl"), "native NEUMES carrier missing: {mei}");
-    for dump in ["gabc", "layout:"] {
-        assert!(!mei.contains(dump), "{dump} is a private carrier: {mei}");
-    }
-    // The default MEI still carries the exact source layout through @label.
+    // The full-support carriers are independent of the exact layout carrier:
+    // neither mode may dump the source tokens a second time in <annot>.
+    assert!(
+        !mei.contains("<annot type=\"gabc-"),
+        "private token dump reappeared: {mei}"
+    );
+    assert!(
+        mei.contains("gabc:layout:"),
+        "the source layout carrier must survive full support: {mei}"
+    );
     let default = write(&score, Format::Mei, &Options::default()).expect("default MEI");
     assert!(
         String::from_utf8_lossy(&default).contains("gabc:layout:"),
