@@ -79,6 +79,39 @@ musique = {
 \score { \transpose g e \unfoldRepeats \musique \midi { } }
 "#;
 
+/// `\repeat tremolo` porte deux genres `Start`/`Stop` sur les deux accords
+/// d'une même mesure. Le modèle LilyPond ne pose pas le drapeau
+/// `tremolo_two_chord`, mais le genre suffit à distinguer le trémolo à deux
+/// accords du trémolo simple.
+const TWO_NOTE_TREMOLO: &str = r#"\version "2.24.0"
+\score {
+  \fixed c' {
+    \time 4/4
+    \repeat tremolo 4 { c'8 e'8 }
+  }
+}
+"#;
+
+#[test]
+fn two_note_tremolo_keeps_its_start_and_stop_kinds() {
+    let source = read(TWO_NOTE_TREMOLO.as_bytes(), Format::Ly).expect("lecture LilyPond");
+    let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
+    assert!(
+        !text.contains("<bTrem>"),
+        "trémolo à deux accords écrit en trémolo simple : {text}"
+    );
+    assert!(text.contains("mscore-tremolo-two-chord-Start"));
+    assert!(text.contains("mscore-tremolo-two-chord-Stop"));
+
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let before = inventory(&source);
+    let after = inventory(&again);
+    assert_eq!(before.count_kind("tremolo"), 2);
+    let cov = compare(&before, &after, Layers::ALL);
+    assert_eq!(cov.total.reference - cov.total.matched, 0, "{cov:?}");
+}
+
 #[test]
 fn morandi_signatures_are_one_fact_per_staff_after_normalization() {
     let source = read(TWO_VOICES.as_bytes(), Format::Ly).expect("lecture LilyPond");

@@ -27,9 +27,9 @@
 use std::collections::BTreeMap;
 
 use scoretk_core::model::{
-    Annotation, BarLineType, BeamMode, ChordRest, ChordRestKind, DurationType, Fraction, Key,
-    OrnamentType, Score, SegmentItem, SegmentType, SpannerNotation, SpannerType, TimeSigType,
-    Track, VOICES,
+    Annotation, BarLineType, BeamMode, Chord, ChordRest, ChordRestKind, DurationType, Fraction,
+    Key, OrnamentType, Score, SegmentItem, SegmentType, SpannerNotation, SpannerType, TimeSigType,
+    Track, TremoloKind, VOICES,
 };
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::XmlWriter;
@@ -119,6 +119,18 @@ fn write_bar_line(xml: &mut XmlWriter, kind: BarLineType) {
         convert::barline_to_mei(kind)
     };
     xml.tag_empty("barLine", &[("form", form)]);
+}
+
+/// Un trémolo à deux accords est reconnaissable à ses genres `Start`/`Stop`,
+/// même quand le lecteur n'a pas posé `tremolo_two_chord` (cas du
+/// `\repeat tremolo` LilyPond). `mei_fTrem` exigeant deux enfants, le porteur
+/// reconstructible est le `<dir>` ancré de `write_control_events`
+/// (`mei_dir`, `att.typed/@type`, `att.startEndId`).
+fn is_two_chord_tremolo(chord: &Chord) -> bool {
+    chord.tremolo_two_chord
+        || chord
+            .tremolo
+            .is_some_and(|t| matches!(t.kind, TremoloKind::Start | TremoloKind::Stop))
 }
 
 /// Token-safe name of a MuseScore tremolo bar kind for `<dir @type>`
@@ -974,7 +986,7 @@ fn write_layer(
             _ => None,
         };
         let two_chord = match &cr.kind {
-            ChordRestKind::Chord(chord) => chord.tremolo_two_chord,
+            ChordRestKind::Chord(chord) => is_two_chord_tremolo(chord),
             _ => false,
         };
         // `mei_fTrem` exige deux enfants ; MuseScore écrit un `<fTrem>` à
@@ -982,11 +994,7 @@ fn write_layer(
         // remplacé par un `<dir>` ancré (voir `write_control_events`).
         let open_tremolo = !two_chord && tremolo.is_some();
         if open_tremolo {
-            if two_chord {
-                xml.start_element("fTrem", &[("unitdur", "32")]);
-            } else {
-                xml.start_element("bTrem", &[]);
-            }
+            xml.start_element("bTrem", &[]);
         }
         match &cr.kind {
             ChordRestKind::Rest(rest) if rest.full_measure => {
@@ -1459,7 +1467,7 @@ fn write_control_events(
                     xml.tag_empty(element, &native_attrs);
                 }
                 if let Some(tremolo) = chord.tremolo {
-                    if chord.tremolo_two_chord {
+                    if is_two_chord_tremolo(chord) {
                         let type_name =
                             format!("{}{:?}", ids::TREMOLO_TWO_CHORD_TYPE, tremolo.kind);
                         xml.tag_empty(

@@ -235,3 +235,17 @@ rejet de la transposition identité), sans toucher à l'export. Test réduit
 561/561 (100 %) normalisé**, excès 9 inchangé ; corpus des 20 fichiers
 **1 986/2 024 (98,12 %) → 1 986/2 019 (98,37 %)** (seuls les cinq faits
 sur-représentés quittent le dénominateur).
+
+**Point 2 (P4, trémolo à deux accords).** `writer.rs::is_two_chord_tremolo`
+reconnaît les genres `Start`/`Stop` même quand `tremolo_two_chord` est faux
+(cas du `\repeat tremolo` LilyPond) : l'écrivain émet le `<dir type="mscore-tremolo-two-chord-…">`
+ancré par `@startid` au lieu d'un `<bTrem>` simple, et la relecture restaure le
+genre et le drapeau. Porteurs : `mei_dir` (`mei-all-5.1.rng:26201`),
+`att.typed/@type` (`:23336-23340`), `att.startEndId/@startid` (`:22858-22890`) ;
+`format-ref/mei.md` §9 rappelle que `mei_fTrem` exige deux enfants, ce qui
+interdit le porteur natif pour un trémolo écrit en deux extrémités. Test réduit
+`two_note_tremolo_keeps_its_start_and_stop_kinds` : 6/8 avant (2 `tremolo`
+`Start`/`Stop` relus `Single`), 8/8 après ; sortie validée par `jing` contre
+`mei-all-5.1.rng`. Corpus des 20 fichiers **1 986/2 024 (98,12 %) →
+2 006/2 024 (99,11 %)**, excès 80 → 60 ; `ly/v4_timesig-09` 56/76 → 76/76.
+Morandi inchangé (561/566).
