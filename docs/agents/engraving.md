@@ -3828,7 +3828,10 @@ their own horizontal demand at **every** size: the atom pass reserves each
 label's Edwin *ink* box (left-aligned `harmonyAlign`, not the centred-text
 half-sum and not the sum of advances, which let 'm' overhang) and shifts the
 segment base, its events and annotations by the deficit, as the lyric pass
-does. This runs on **all** segments, not only ChordRests: LilyPond's
+does. The reserve must be applied **after** a segment has advanced `x`
+(clef/key/header widths): applying it at the segment's entry x made the next
+label's distance look larger than the drawn one and left `DmEm` / `DmEmAm`
+touching on La Mouette. This runs on **all** segments, not only ChordRests: LilyPond's
 `ChordNames` grid attaches labels to header/bar-line segments too, and the
 reader keeps the printed label in `Harmony::name` when `text` is empty.
 The gap between two consecutive labels is `harmonyHarmonyDistance` 0.5 sp
@@ -3844,10 +3847,12 @@ Measured on `LaMouetteGrise_EtBerceDansLaBrise.ly` (26 harmony glyphs,
 units at 4.5 and 5426 at 7 (ratio 1.5556 = 7/4.5). The smallest gap between
 two chord *labels* on page 0 is 1181 fixed units at 4.5 (minimum 512) and 802
 at 7 (minimum 796), against touching/overlapping labels before the spacing
-fix. Reduced test `crates/scoretk/tests/engrave_harmony_size.rs` fails before
-the fix (2765 instead of 4740 fixed units at 4.5, then a 795-unit gap instead
-of 796 for `Dm`/`Em` at 7) and passes after; PNG/SVG in
-`~/tmp/scoretk/harm-png/`.
+fix. On system 2 (`y=40032`) the measured gaps between successive two-glyph
+labels are now 1165, 6498, 60910, 1166 and 887 fixed units at 7 (they were
+527 and 435 for `Dm`/`Em` before the final fix). Reduced tests in
+`crates/scoretk/tests/engrave_harmony_size.rs` read the *drawn SVG glyph boxes*
+of a LilyPond `Dm`/`Em` grid on 32nd notes and check every consecutive pair;
+they fail before the fix and pass after. PNG/SVG in `~/tmp/scoretk/harm-png/`.
 
 ## 51. Lyric width reserve at large text sizes (lyric-width, 2026-12-05)
 

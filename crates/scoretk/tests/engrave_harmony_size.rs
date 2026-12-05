@@ -231,6 +231,100 @@ fn dm_em_keep_the_scaled_minimum_at_lyric_size_seven() {
     );
 }
 
+/// Reduced LilyPond case reproducing La Mouette's `Dm`/`Em` on tight 32nd
+/// notes: all consecutive chord *pairs* in the SVG must clear the scaled
+/// minimum. This reads the drawn glyph boxes, not an estimated width.
+const TIGHT_CHORD_GRID: &[u8] = br#"\version "2.23.9"
+\score {
+  <<
+    \context ChordNames \with { chordChanges = ##t } {
+      \chordmode {
+        d32:m e:m d:m e:m d:m e:m d:m e:m
+        d:m e:m d:m e:m d:m e:m d:m e:m
+      }
+    }
+    \new Staff \fixed c' {
+      d'32 e' d' e' d' e' d' e'
+      d' e' d' e' d' e' d' e'
+    }
+  >>
+}
+"#;
+
+/// Ink boxes of the `<path class="Harmony">` glyphs, keyed by SVG baseline.
+/// Each tuple is `(pen x, ink left, ink right)`; labels are pairs of glyphs
+/// (`Dm`, `Em`, `Am`) in drawing order.
+fn svg_harmony_glyphs(svg: &str) -> std::collections::BTreeMap<i32, Vec<(i32, i32, i32)>> {
+    let mut rows = std::collections::BTreeMap::new();
+    for piece in svg
+        .split("<path class=\"Harmony\" transform=\"translate(")
+        .skip(1)
+    {
+        let transform = piece.split(')').next().unwrap_or("");
+        let mut coords = transform
+            .split(',')
+            .filter_map(|value| value.parse::<i32>().ok());
+        let (pen, baseline) = match (coords.next(), coords.next()) {
+            (Some(x), Some(y)) => (x, y),
+            _ => continue,
+        };
+        let data = piece
+            .split("d=\"")
+            .nth(1)
+            .and_then(|tail| tail.split('"').next())
+            .unwrap_or("");
+        let numbers = data
+            .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
+            .filter(|value| !value.is_empty())
+            .filter_map(|value| value.parse::<i32>().ok())
+            .collect::<Vec<_>>();
+        let xs = numbers.iter().step_by(2).copied().collect::<Vec<_>>();
+        if let (Some(left), Some(right)) = (xs.iter().min(), xs.iter().max()) {
+            rows.entry(baseline)
+                .or_insert_with(Vec::new)
+                .push((pen, pen + left, pen + right));
+        }
+    }
+    for glyphs in rows.values_mut() {
+        glyphs.sort_unstable();
+    }
+    rows
+}
+
+#[test]
+fn every_chord_pair_in_the_svg_keeps_the_scaled_distance() {
+    let score = read(TIGHT_CHORD_GRID, Format::Ly).expect("LilyPond chord grid");
+    let options = EngraveOptions::from_verovio(3000, 2000, 40, 7.0, false, false, 0, 0);
+    let engraver = engrave(&score, &options);
+    let svg = String::from_utf8(scoretk::engrave_page_svg(&engraver, 0)).unwrap();
+    let minimum = (scoretk_engrave::style::HARMONY_HARMONY_DISTANCE as f64 * 7.0
+        / VEROVIO_LYRIC_SIZE)
+        .round() as i32;
+    let rows = svg_harmony_glyphs(&svg);
+    assert!(!rows.is_empty(), "the SVG must contain chord symbols");
+    let mut checked = 0;
+    for glyphs in rows.values() {
+        assert_eq!(glyphs.len() % 2, 0, "one label is two Edwin glyphs");
+        let labels = glyphs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| (pair[0].1, pair[1].2))
+            .collect::<Vec<_>>();
+        for pair in labels.windows(2) {
+            let gap = pair[1].0 - pair[0].1;
+            assert!(
+                gap >= minimum,
+                "SVG chord gap {gap} < {minimum} between {:?} and {:?}",
+                pair[0],
+                pair[1]
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "at least one consecutive chord pair");
+}
+
 #[test]
 fn svg_chord_symbol_outline_doubles_with_lyric_size() {
     let score = score();

@@ -1729,6 +1729,7 @@ fn harmony_annotation_width(segment: &scoretk_core::model::Segment, em: i32) -> 
 fn reserve_harmony_width(
     x: &mut i32,
     base: &mut i32,
+    events: &mut [Atom],
     directions: &mut [DirectionAtom],
     ordinal: usize,
     segment: u16,
@@ -1750,6 +1751,11 @@ fn reserve_harmony_width(
             let deficit = needed - have;
             *x += deficit;
             *base += deficit;
+            for event in events.iter_mut() {
+                if event.segment == segment {
+                    event.x += deficit;
+                }
+            }
             for direction in directions.iter_mut() {
                 if direction.measure == ordinal && direction.segment == segment {
                     direction.x += deficit;
@@ -2375,22 +2381,6 @@ fn compute_staff(
                     _ => {}
                 }
             }
-            if metrics.harmony_spacing {
-                let width = harmony_annotation_width(segment, metrics.harmony_em);
-                if let Some(base) = segment_bases.last_mut() {
-                    reserve_harmony_width(
-                        &mut x,
-                        base,
-                        &mut directions,
-                        ordinal,
-                        seg,
-                        &mut last_text[1],
-                        width,
-                        metrics.harmony_distance,
-                        measure_origin,
-                    );
-                }
-            }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
             // 1552-1583`): a segment of type BarLine inside the measure is a
@@ -2984,6 +2974,23 @@ fn compute_staff(
                             Some((measure_origin + lyric_x + deficit, width, syllabic));
                     }
                 }
+                if metrics.harmony_spacing {
+                    let width = harmony_annotation_width(segment, metrics.harmony_em);
+                    if let Some(base) = segment_bases.last_mut() {
+                        reserve_harmony_width(
+                            &mut x,
+                            base,
+                            &mut events,
+                            &mut directions,
+                            ordinal,
+                            seg,
+                            &mut last_text[1],
+                            width,
+                            metrics.harmony_distance,
+                            measure_origin,
+                        );
+                    }
+                }
                 x += final_width + shape_offset;
                 continue;
             }
@@ -3075,6 +3082,27 @@ fn compute_staff(
                         }
                     }
                     _ => {}
+                }
+            }
+            // Header/bar-line segments advance `x` in the block above, so the
+            // chord symbol's reserve must be applied *after* that: using the
+            // entry x understated the distance to the next label by the whole
+            // clef/key/header width ("DmEm" on the Mouette).
+            if metrics.harmony_spacing {
+                let width = harmony_annotation_width(segment, metrics.harmony_em);
+                if let Some(base) = segment_bases.last_mut() {
+                    reserve_harmony_width(
+                        &mut x,
+                        base,
+                        &mut events,
+                        &mut directions,
+                        ordinal,
+                        seg,
+                        &mut last_text[1],
+                        width,
+                        metrics.harmony_distance,
+                        measure_origin,
+                    );
                 }
             }
         }
