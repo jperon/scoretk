@@ -1687,6 +1687,7 @@ fn compute_staff(
     // with an explicit `<barNoteDistance>`).
     let style = &score.engraving.style;
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32 + SP / 10;
+    let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32 + SP / 10;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
@@ -2455,7 +2456,10 @@ fn compute_staff(
                 };
                 let mut final_width = max_segment_width.max(max_min_width);
                 if last_cr_segment == Some(segment_number) {
-                    final_width = final_width.max(max_min_width + bar_note_distance);
+                    final_width = final_width.max(max_min_width + note_bar_distance);
+                    if false && measure.number >= 3 && measure.number <= 4 {
+                        panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
+                    }
                 }
                 x += final_width + shape_offset;
                 continue;
@@ -2733,22 +2737,22 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                     .get(segment - 1)
                     .copied()
                     .unwrap_or(0);
-                for staff in 0..all.len() {
-                    if all[staff][measure]
-                        .segment_offsets
-                        .get(segment)
-                        .copied()
-                        .unwrap_or(0)
-                        == 0
-                    {
-                        continue;
-                    }
+                for (_staff, natural_staff) in natural.iter().enumerate().take(all.len()) {
                     let (Some(now), Some(before)) = (
-                        natural[staff].get(segment).copied(),
-                        natural[staff].get(segment - 1).copied(),
+                        natural_staff.get(segment).copied(),
+                        natural_staff.get(segment - 1).copied(),
                     ) else {
                         continue;
                     };
+                    // Preserve each staff's original span across the
+                    // cross-staff alignment: a segment that is pushed right
+                    // by an earlier alignment (or by another staff's wider
+                    // shape) must carry the following segments with it, so
+                    // the distance between a note and the bar line (or between
+                    // two chords) is not silently shrunk. Previously this
+                    // was done only for segments carrying a lyric offset; doing
+                    // it for every segment fixes the note-bar gap on multi-staff
+                    // systems (Morandi: noteBarDistance).
                     common = common.max(previous + (now - before).max(0));
                 }
             }

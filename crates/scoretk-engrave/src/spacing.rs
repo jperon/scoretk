@@ -123,7 +123,8 @@ pub fn padding(a: ShapeKind, b: ShapeKind, style: &StyleSettings) -> i32 {
     use ShapeKind::*;
     let sp = |spatiums: f64| (spatiums * SP as f64) as i32;
     let style_sp = |value: f64| (value * SP as f64) as i32;
-    let note_bar = style_sp(style.bar_note_distance_sp);
+    let note_bar = style_sp(style.note_bar_distance_sp);
+    let bar_note = style_sp(style.bar_note_distance_sp);
     let accidental_note = style_sp(style.accidental_note_distance_sp);
     match (a, b) {
         // `paddingtable.cpp:55` keeps note-note at the 0.1 sp minimum;
@@ -137,7 +138,7 @@ pub fn padding(a: ShapeKind, b: ShapeKind, style: &StyleSettings) -> i32 {
         (Note, KeySig) | (Rest, KeySig) => sp(0.75),
         (Note, TimeSig) | (Rest, TimeSig) => sp(0.75),
         (Note, BarLine) => note_bar,
-        (BarLine, Note) | (BarLine, Rest) => note_bar,
+        (BarLine, Note) | (BarLine, Rest) => bar_note,
         (BarLine, Accidental) => style_sp(style.bar_accidental_distance_sp),
         (Dot, Note) | (Dot, Rest) => {
             style_sp(style.dot_note_distance_sp).max(style_sp(style.dot_dot_distance_sp))
@@ -200,8 +201,8 @@ mod tests {
     #[test]
     fn padding_table_uses_the_score_style_values() {
         let mut style = StyleSettings::for_version(4);
-        assert_eq!(padding(ShapeKind::Note, ShapeKind::BarLine, &style), 1280);
-        style.bar_note_distance_sp = 0.6;
+        assert_eq!(padding(ShapeKind::Note, ShapeKind::BarLine, &style), 1536);
+        style.note_bar_distance_sp = 0.6;
         assert_eq!(padding(ShapeKind::Note, ShapeKind::BarLine, &style), 614);
         style.accidental_note_distance_sp = 0.12;
         assert_eq!(padding(ShapeKind::Note, ShapeKind::Accidental, &style), 358);

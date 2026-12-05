@@ -3738,3 +3738,17 @@ stem fails on the old `max_at` (`Fine` bottom 7198 > stem top 6656) and
 passes after the fix. On Morandi page 0 the `Fine` of measure 17 no longer
 touches the upper-voice rest; measures 9 and 17 each show their mid-measure
 double bar (42 BarLine rects on page 0 instead of 38).
+
+## 48. Note-bar clearance on multi-staff systems and lyric-sized markers (engrave-flags-text, 2026-12-05)
+
+1. **Note-bar gap.** `align_staves` now preserves every staff's segment span
+   (not only lyric-offset ones), so a note pushed right by cross-staff
+   alignment carries the following bar segment with it; `noteBarDistance`
+   (1.5 sp, distinct from `barNoteDistance` 1.25 sp) is added to the style and
+   used for `(Note, BarLine)` padding and the last-chord reserve. On Morandi
+   page 0 the smallest bar-note gap goes from 773 to 2015 fixed units
+   (threshold 1536) across the tested page widths.
+2. **Markers/Jumps.** `place_repeat_marks` now uses `lyric_em(spec)` for the
+   text and scales the segno/coda symbol by the same factor, so `Fine`,
+   `D.S. al Fine` and segno/coda follow `lyric_size_mei`. Tempo, titles and
+   credits keep their own style sizes (no Verovio mapping for those).

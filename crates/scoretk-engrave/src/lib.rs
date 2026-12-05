@@ -979,8 +979,8 @@ mod tests {
             .expect("note ink");
         let gap = bar_x - rightmost;
         assert!(
-            gap >= 1280,
-            "note to bar line gap {gap} < noteBarDistance 1280"
+            gap >= 1536,
+            "note to bar line gap {gap} < noteBarDistance 1536"
         );
     }
 

@@ -121,6 +121,9 @@ pub struct StyleSettings {
     /// Distance from a bar line (or a system header) to the first chord or
     /// rest, in staff spaces (`Sid::barNoteDistance`, 1.25 sp).
     pub bar_note_distance_sp: f64,
+    /// Distance from the rightmost note (or rest) of a measure to its end
+    /// bar line, in staff spaces (`Sid::noteBarDistance`, 1.5 sp).
+    pub note_bar_distance_sp: f64,
     /// Distance from a bar line to a first chord with accidentals
     /// (`Sid::barAccidentalDistance`, 0.65 sp).
     pub bar_accidental_distance_sp: f64,
@@ -286,6 +289,7 @@ impl StyleSettings {
             // The legacy `.mss` compatibility files may override these; the
             // corpus files that need it carry an explicit `<Style>` value.
             bar_note_distance_sp: 1.25,
+            note_bar_distance_sp: 1.5,
             bar_accidental_distance_sp: 0.65,
             min_measure_width_sp: 8.0,
             system_header_time_sig_distance_sp: 2.0,
@@ -400,6 +404,7 @@ impl StyleSettings {
                 self.dont_hide_staves_in_first_system = flag(value);
             }
             "barNoteDistance" => Self::set_positive(&mut self.bar_note_distance_sp, value),
+            "noteBarDistance" => Self::set_positive(&mut self.note_bar_distance_sp, value),
             "barAccidentalDistance" => {
                 Self::set_positive(&mut self.bar_accidental_distance_sp, value);
             }
