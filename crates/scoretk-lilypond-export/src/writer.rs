@@ -425,10 +425,18 @@ impl<'a> Writer<'a> {
             for (verse, syllables) in verses {
                 let _ = writeln!(out, "{indent}  \\new Lyrics \\lyricsto \"{variable}\" {{");
                 // `\stanza` n'existe que depuis LilyPond 2.27 : la forme
-                // `\set stanza = "n."`, utilisée par `musicxml2ly`, compile
-                // aussi sous 2.26 et est relue par notre lecteur.
-                if multiple {
-                    let _ = writeln!(out, "{indent}    \\set stanza = \"{}.\"", verse + 1);
+                // `\set stanza = "…"`, utilisée par `musicxml2ly`, compile
+                // aussi sous 2.26 et est relue par notre lecteur. Le libellé
+                // du modèle (`\set stanza` de la source, `<lyric @name>` de
+                // MusicXML) l'emporte sur le numéro tiré du rang.
+                let stanza = voice::verse_stanza(self.score, staff_index, voice_index, verse);
+                if multiple || stanza.is_some() {
+                    let label = stanza.unwrap_or_else(|| format!("{}.", verse + 1));
+                    let _ = writeln!(
+                        out,
+                        "{indent}    \\set stanza = \"{}\"",
+                        text::escape(&label)
+                    );
                 }
                 write_tokens(out, &syllables, &format!("{indent}    "));
                 let _ = writeln!(out, "{indent}  }}");

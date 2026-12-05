@@ -1030,6 +1030,18 @@ impl<'a> Reader<'a> {
                 .attribute("n")
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(1);
+            // `mei_verse` porte le libellé du couplet dans un enfant `<label>`
+            // (MEI 5.1 `model.labelLike`) : il s'ajoute à toutes les syllabes
+            // de ce couplet, comme le fait `\set stanza` côté LilyPond.
+            let key = (track.staff().index(), track.voice(), number);
+            let stanza = verse
+                .child_text("label")
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned)
+                .or_else(|| self.verse_stanzas.get(&key).cloned());
+            if let Some(label) = &stanza {
+                self.verse_stanzas.insert(key, label.clone());
+            }
             for syl in verse.children_named("syl") {
                 let text = crate::lines_of(syl);
                 // `@wordpos="m"` est le porteur MEI 5.1 d'une syllabe
@@ -1043,8 +1055,9 @@ impl<'a> Reader<'a> {
                     _ => LyricsSyllabic::Single,
                 };
                 if let Some(cr) = self.last_chord_rest_mut(measure, track) {
-                    cr.lyrics
-                        .push(Lyrics::new(number.saturating_sub(1), syllabic, text));
+                    let mut lyrics = Lyrics::new(number.saturating_sub(1), syllabic, text);
+                    lyrics.stanza = stanza.clone();
+                    cr.lyrics.push(lyrics);
                 }
             }
         }

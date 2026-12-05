@@ -431,6 +431,77 @@ fn couplets_compilables_sous_lilypond_2_26() {
     );
 }
 
+/// L'étiquette de couplet du modèle (`Lyrics::stanza`) est le libellé à
+/// imprimer : un refrain « R. » ne doit pas être renumberé en « 4. » d'après
+/// le rang du couplet.
+#[test]
+fn couplets_etiquettes_personnalisees_sont_ecrites() {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("Voice", "Vo."));
+    let staff = score.add_staff(part);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::ONE);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    let mut chord = ChordRest::chord(Duration::whole());
+    let note_id = score.add_note(Note::new(60, tpc::C));
+    let ChordRestKind::Chord(ref mut content) = chord.kind else {
+        unreachable!()
+    };
+    content.notes.push(note_id);
+    for (verse, label) in [(0, "1."), (2, "3."), (3, "R.")] {
+        chord
+            .lyrics
+            .push(Lyrics::new(verse, LyricsSyllabic::Single, "la").with_stanza(label));
+    }
+    segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(chord));
+    measure.add_segment(segment);
+    score.add_measure(measure);
+
+    let produit = scoretk_lilypond_export::write_lilypond(&score).expect("écriture");
+    assert!(
+        produit.contains("\\set stanza = \"R.\""),
+        "libellé du refrain perdu :\n{produit}"
+    );
+    assert!(
+        !produit.contains("\\set stanza = \"4.\""),
+        "refrain renumberé d'après son rang :\n{produit}"
+    );
+}
+
+/// Un refrain peut suivre un couplet dans la même ligne de paroles : le
+/// changement d'étiquette s'écrit une seule fois, à l'endroit du changement.
+#[test]
+fn changement_de_stanza_en_cours_de_ligne_une_seule_fois() {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("Voice", "Vo."));
+    let staff = score.add_staff(part);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 1));
+    for (tick, stanza) in [(0, Some("1.")), (1, None), (2, Some("R.")), (3, Some("R."))] {
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(tick, 1), 1);
+        let mut chord = ChordRest::chord(Duration::quarter());
+        let note_id = score.add_note(Note::new(60, tpc::C));
+        let ChordRestKind::Chord(ref mut content) = chord.kind else {
+            unreachable!()
+        };
+        content.notes.push(note_id);
+        let mut lyric = Lyrics::new(0, LyricsSyllabic::Single, "la");
+        if let Some(label) = stanza {
+            lyric = lyric.with_stanza(label);
+        }
+        chord.lyrics.push(lyric);
+        segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(chord));
+        measure.add_segment(segment);
+    }
+    score.add_measure(measure);
+
+    let produit = scoretk_lilypond_export::write_lilypond(&score).expect("écriture");
+    assert_eq!(
+        produit.matches("\\set stanza = \"R.\"").count(),
+        1,
+        "changement de refrain répété sur chaque syllabe :\n{produit}"
+    );
+    assert!(produit.contains("\\set stanza = \"1.\""));
+}
+
 /// Un silence multi-mesures est marqué sur sa première mesure, mais les
 /// mesures suivantes existent aussi dans le modèle avec un silence de mesure.
 /// Écrire `R2.*N` puis N-1 fois `R2.` allonge la partition de N mesures et

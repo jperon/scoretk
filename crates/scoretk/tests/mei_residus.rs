@@ -109,6 +109,213 @@ const NESTED_TUPLETS: &str = r#"\version "2.24.0"
 }
 "#;
 
+/// Trois couplets dont le dernier est un refrain : le libellé « R. » est un
+/// fait du modèle (`Lyrics::stanza`), distinct du rang du couplet.
+const STANZA_LABELS: &str = r#"\version "2.24.0"
+\score {
+  <<
+    \new Staff <<
+      \new Voice = "v" \fixed c' { \time 4/4 c'4 d'4 e'4 f'4 }
+    >>
+    \new Lyrics \lyricsto "v" { \set stanza = "1." la la la la }
+    \new Lyrics \lyricsto "v" { \set stanza = "3." li li li li }
+    \new Lyrics \lyricsto "v" { \set stanza = "R." lu lu lu lu }
+  >>
+}
+"#;
+
+/// Groupe nommé portant deux portées elles-mêmes nommées : MEI 5.1 porte le
+/// nom du groupe sur `<staffGrp><label>` et les noms de portée sur
+/// `<staffDef><label>`/`<labelAbbr>` (`mei-all-5.1.rng`, `mei_staffGrp`,
+/// `mei_staffDef`).
+const NAMED_STAVES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+  <music><body><mdiv><score>
+    <scoreDef>
+      <staffGrp>
+        <label>Chœur</label><labelAbbr>Ch.</labelAbbr>
+        <staffDef n="1" lines="5" meter.count="4" meter.unit="4">
+          <label>Soprano</label><labelAbbr>S.</labelAbbr>
+          <clef shape="G" line="2"/>
+        </staffDef>
+        <staffDef n="2" lines="5" meter.count="4" meter.unit="4">
+          <label>Alto</label><labelAbbr>A.</labelAbbr>
+          <clef shape="G" line="2"/>
+        </staffDef>
+      </staffGrp>
+    </scoreDef>
+    <section>
+      <measure n="1">
+        <staff n="1"><layer n="1"><note dur="4" pname="c" oct="4"/></layer></staff>
+        <staff n="2"><layer n="1"><note dur="4" pname="e" oct="4"/></layer></staff>
+      </measure>
+    </section>
+  </score></mdiv></body></music>
+</mei>
+"#;
+
+/// Même cas, avec un `<staffGrp>` de partie nommé entre le groupe et les
+/// portées : c'est la forme écrite par scoretk, où le nom du groupe englobant
+/// ne doit pas devenir une partie vide.
+const NESTED_NAMES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+  <music><body><mdiv><score>
+    <scoreDef><staffGrp>
+      <label>Chœur</label><labelAbbr>Ch.</labelAbbr>
+      <staffGrp>
+        <label>Flute 1</label><labelAbbr>Fl. 1</labelAbbr>
+        <staffDef n="1" lines="5" meter.count="4" meter.unit="4">
+          <label>Soprano</label><labelAbbr>S.</labelAbbr>
+          <clef shape="G" line="2"/>
+        </staffDef>
+        <staffDef n="2" lines="5" meter.count="4" meter.unit="4">
+          <label>Alto</label><labelAbbr>A.</labelAbbr>
+          <clef shape="G" line="2"/>
+        </staffDef>
+      </staffGrp>
+    </staffGrp></scoreDef>
+    <section><measure n="1">
+      <staff n="1"><layer n="1"><note dur="4" pname="c" oct="4"/></layer></staff>
+      <staff n="2"><layer n="1"><note dur="4" pname="e" oct="4"/></layer></staff>
+    </measure></section>
+  </score></mdiv></body></music>
+</mei>
+"#;
+
+/// Toutes les syllabes d'un texte donné, avec leur étiquette de couplet.
+fn stanza_of(score: &scoretk::model::Score, text: &str) -> Vec<Option<String>> {
+    let mut found = Vec::new();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for (_, item) in segment.iter_elements() {
+                if let Some(chord_rest) = item.as_chord_rest() {
+                    for lyric in &chord_rest.lyrics {
+                        if lyric.text == text {
+                            found.push(lyric.stanza.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn stanza_labels_cross_the_mei_round_trip() {
+    let source = read(STANZA_LABELS.as_bytes(), Format::Ly).expect("lecture LilyPond");
+    assert_eq!(
+        stanza_of(&source, "lu").first(),
+        Some(&Some("R.".to_owned()))
+    );
+
+    let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
+    assert!(
+        text.contains("<label>R.</label>"),
+        "libellé de refrain absent du MEI : {text}"
+    );
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let labels = stanza_of(&again, "lu");
+    assert!(!labels.is_empty(), "paroles du refrain absentes");
+    assert!(
+        labels.iter().all(|label| label.as_deref() == Some("R.")),
+        "libellé de refrain perdu à la relecture : {labels:?}"
+    );
+
+    // Le même fait traverse aussi MusicXML → MEI → modèle : `<lyric @name>`
+    // est le porteur MusicXML du libellé.
+    let xml = write(&source, Format::MusicXml, &Options::default()).expect("écriture MusicXML");
+    let from_xml = read(&xml, Format::MusicXml).expect("lecture MusicXML");
+    let mei = write(&from_xml, Format::Mei, &Options::default()).expect("écriture MEI");
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let labels = stanza_of(&again, "lu");
+    assert!(
+        !labels.is_empty() && labels.iter().all(|label| label.as_deref() == Some("R.")),
+        "libellé perdu sur le chemin MusicXML → MEI : {labels:?}"
+    );
+}
+
+#[test]
+fn staff_and_group_names_cross_the_mei_round_trip() {
+    let source = read(NAMED_STAVES.as_bytes(), Format::Mei).expect("lecture MEI");
+    let names: Vec<_> = source
+        .parts
+        .iter()
+        .map(|part| part.long_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Soprano", "Alto"],
+        "noms de portée perdus : {names:?}"
+    );
+    assert!(source
+        .parts
+        .iter()
+        .all(|part| part.group_name.as_deref() == Some("Chœur")
+            && part.group_abbr.as_deref() == Some("Ch.")));
+
+    let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
+    for label in ["Chœur", "Soprano", "Alto"] {
+        assert!(
+            text.contains(&format!("<label>{label}</label>")),
+            "libellé {label:?} absent du MEI : {text}"
+        );
+    }
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let names: Vec<_> = again
+        .parts
+        .iter()
+        .map(|part| part.long_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Soprano", "Alto"],
+        "noms de portée perdus : {names:?}"
+    );
+    assert!(again
+        .parts
+        .iter()
+        .all(|part| part.group_name.as_deref() == Some("Chœur")));
+}
+
+#[test]
+fn nested_group_names_do_not_create_an_empty_part() {
+    let source = read(NESTED_NAMES.as_bytes(), Format::Mei).expect("lecture MEI");
+    let names: Vec<_> = source
+        .parts
+        .iter()
+        .map(|part| part.long_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Soprano", "Alto"],
+        "parties reconstruites : {names:?}"
+    );
+    assert!(source
+        .parts
+        .iter()
+        .all(|part| part.group_name.as_deref() == Some("Chœur")));
+
+    let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let names: Vec<_> = again
+        .parts
+        .iter()
+        .map(|part| part.long_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Soprano", "Alto"],
+        "parties après aller-retour : {names:?}"
+    );
+    assert!(again
+        .parts
+        .iter()
+        .all(|part| part.group_name.as_deref() == Some("Chœur")));
+}
+
 #[test]
 fn nested_tuplet_lengths_are_reconstructed_in_absolute_ticks() {
     let source = read(NESTED_TUPLETS.as_bytes(), Format::Ly).expect("lecture LilyPond");

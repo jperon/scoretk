@@ -369,7 +369,135 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Nom et abréviation d'un `<staffGrp>` nommé (MEI 5.1 `model.labelLike`).
+    fn group_label(node: &Element) -> Option<(String, String)> {
+        let label = node.child_text("label").unwrap_or_default();
+        (!label.is_empty()).then(|| {
+            (
+                label.to_owned(),
+                node.child_text("labelAbbr").unwrap_or_default().to_owned(),
+            )
+        })
+    }
+
+    /// Crée une partie et attire ses `<staffDef>` dans `part_for_staff`.
+    fn add_part_for_staves(
+        &mut self,
+        long_name: String,
+        abbr: String,
+        group: Option<&(String, String)>,
+        staffs: &[&Element],
+        part_for_staff: &mut std::collections::BTreeMap<i32, usize>,
+    ) -> usize {
+        let mut part = Part::new(long_name, abbr);
+        if let Some((name, short)) = group {
+            part.group_name = Some(name.clone());
+            if !short.is_empty() {
+                part.group_abbr = Some(short.clone());
+            }
+        }
+        if let Some(id) = scoretk_core::model::recognize_musicxml_id(&part.long_name, None) {
+            part.instrument.id = id.to_owned();
+        }
+        let part_id = self.score.add_part(part);
+        let index = part_id.index();
+        for staff in staffs {
+            if let Some(n) = staff
+                .attribute("n")
+                .and_then(|value| value.parse::<i32>().ok())
+            {
+                part_for_staff.insert(n, index);
+            }
+        }
+        index
+    }
+
     /// `MeiImporter::buildScoreParts` (`meiimporter.cpp:3390`).
+    ///
+    /// Un `<staffGrp>` nommé dont les `<staffDef>` portent leur propre
+    /// `<label>` est un groupe ; ses noms de portée sont ceux des
+    /// `<staffDef>`. Sans `<label>` sur les `<staffDef>`, le nom du groupe
+    /// est celui de la partie, comme dans MuseScore. Un groupe englobant
+    /// fournit `group_name` aux parties qu'il contient ; il ne crée pas de
+    /// partie vide.
+    fn collect_parts_from_group(
+        &mut self,
+        node: &Element,
+        ancestor: Option<&(String, String)>,
+        part_for_staff: &mut std::collections::BTreeMap<i32, usize>,
+    ) {
+        let own = Self::group_label(node);
+        let inherited = own.as_ref().or(ancestor);
+        for child in node.children_named("staffGrp") {
+            self.collect_parts_from_group(child, inherited, part_for_staff);
+        }
+        let direct: Vec<&Element> = node.children_named("staffDef").collect();
+        if direct.is_empty() {
+            return;
+        }
+        let labels: Vec<Option<String>> = direct
+            .iter()
+            .map(|staff| {
+                staff
+                    .child_text("label")
+                    .filter(|label| !label.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect();
+        if labels.iter().any(Option::is_some) {
+            let mut named: Vec<(String, String, Vec<&Element>)> = Vec::new();
+            for (staff, label) in direct.iter().zip(labels) {
+                let name = label.unwrap_or_else(|| {
+                    inherited
+                        .map(|(name, _)| name.clone())
+                        .unwrap_or_else(|| format!("Staff {}", staff.attribute("n").unwrap_or("1")))
+                });
+                let abbr = staff.child_text("labelAbbr").unwrap_or_default().to_owned();
+                if let Some(entry) = named.iter_mut().find(|(value, _, _)| *value == name) {
+                    entry.2.push(staff);
+                } else {
+                    named.push((name, abbr, vec![staff]));
+                }
+            }
+            // Le `<label>` du groupe courant nomme la partie quand les
+            // `<staffDef>` n'ont pas de nom propre ; ici il est redondant avec
+            // le nom de portée, donc le vrai nom de groupe est le plus
+            // proche groupe nommé au-dessus (ou lui-même s'il est le seul).
+            let group = ancestor.or(own.as_ref());
+            for (name, abbr, staffs) in named {
+                let index = self.add_part_for_staves(name, abbr, group, &staffs, part_for_staff);
+                if let Some(instr) = staffs[0].child("instrDef") {
+                    self.read_instr_def(instr, scoretk_core::model::PartId::from_index(index));
+                }
+            }
+        } else if let Some((name, abbr)) = inherited {
+            let index = self.add_part_for_staves(
+                name.clone(),
+                abbr.clone(),
+                ancestor,
+                &direct,
+                part_for_staff,
+            );
+            if let Some(instr) = node.child("instrDef") {
+                self.read_instr_def(instr, scoretk_core::model::PartId::from_index(index));
+            }
+        } else {
+            for staff in direct {
+                let n = staff.attribute("n").unwrap_or("1");
+                let index = self.add_part_for_staves(
+                    format!("Staff {n}"),
+                    String::new(),
+                    None,
+                    &[staff],
+                    part_for_staff,
+                );
+                if let Some(instr) = staff.child("instrDef") {
+                    self.read_instr_def(instr, scoretk_core::model::PartId::from_index(index));
+                }
+            }
+        }
+    }
+
     fn build_score_parts(&mut self, score_def: &Element) {
         let staff_defs = descendants_named(score_def, "staffDef");
         if staff_defs.is_empty() {
@@ -377,32 +505,7 @@ impl<'a> Reader<'a> {
         }
         let mut part_for_staff: std::collections::BTreeMap<i32, usize> =
             std::collections::BTreeMap::new();
-        // A labelled staffGrp groups its staves into one part, as in MuseScore.
-        for group in descendants_named(score_def, "staffGrp") {
-            let label = group.child_text("label").unwrap_or_default();
-            let abbr = group.child_text("labelAbbr").unwrap_or_default();
-            let children = descendants_named(group, "staffDef");
-            if label.is_empty() || children.is_empty() {
-                continue;
-            }
-            let mut part = Part::new(label, abbr);
-            if let Some(id) = scoretk_core::model::recognize_musicxml_id(&part.long_name, None) {
-                part.instrument.id = id.to_owned();
-            }
-            let part_id = self.score.add_part(part);
-            let part_index = part_id.index();
-            for child in children {
-                if let Some(n) = child
-                    .attribute("n")
-                    .and_then(|value| value.parse::<i32>().ok())
-                {
-                    part_for_staff.insert(n, part_index);
-                }
-            }
-            if let Some(instr) = group.child("instrDef") {
-                self.read_instr_def(instr, part_id);
-            }
-        }
+        self.collect_parts_from_group(score_def, None, &mut part_for_staff);
         for staff_def in &staff_defs {
             let n = staff_def
                 .attribute("n")

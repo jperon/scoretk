@@ -115,6 +115,14 @@ Les nombres sont des objets d'inventaire.
 | Numéros de couplet (`\set stanza`) | Absents du modèle pivot. MEI a `<verse @n>`, mais le modèle ne conserve que l'index de couplet (`0:`, `2:`), pas le libellé « 1. », « R. ». |
 | Deux couplets superposés sur la portée du haut | Confirmé et localisé : 178 `<syl>` écrits → 444 relus (266 en excès), cause `controls.rs:198-201`. **Non corrigé par le mode complet.** |
 
+**Mise à jour (2026-12-05)** : les deux faits de la ligne « Accolade
+`ChoirStaff`, noms « Staff 1 » » et de la ligne « Numéros de couplet » ont
+maintenant un porteur : `Lyrics::stanza` et `<verse><label>` d'un côté,
+`Part::group_name`/`group_abbr` et `<staffGrp>`/`<staffDef>` `<label>` de
+l'autre (§4 de `mei.md` et §4 de `lilypond.md`). Les tests réduits sont dans
+`crates/scoretk/tests/mei_residus.rs` et
+`crates/scoretk-lilypond-export/tests/corpus_lilypond.rs`.
+
 ## 4. Liste priorisée de correctifs
 
 Effort en jours-homme approximatifs, hors revue/CI.

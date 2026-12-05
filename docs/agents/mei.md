@@ -142,6 +142,15 @@ lines.
   events reference notes by `xml:id`. They are not MuseScore's hash ids.
 - `@type="mscore-*"` values are MuseScore extensions, not standard MEI;
   they are read and written but reported as such when they cannot be mapped.
+- Verse labels and staff/group names (2026-12-05): `<verse><label>`
+  (`mei_verse`, `model.labelLike`) carries `Lyrics::stanza`; the reader
+  propagates it to the other syllables of the same (staff, voice, verse).
+  `<staffDef><label>`/`<labelAbbr>` carries the staff's long/short name, and
+  an enclosing `<staffGrp><label>` the group name. The only model addition is
+  `Part::group_name`/`Part::group_abbr`: a named outer `<staffGrp>` never
+  becomes an empty part, and the inner `<staffGrp>` is the part. Reduced
+  tests are in `mei_residus.rs`; the 20-file round-trip corpus stays at
+  **2010/2024 = 99.31 %** before and after (§ `mei-bilan.md` lot).
 - No model layer was added. The `GesturalTime` / `ExternalRef` / `MeiExpansion`
   slots proposed in `model-modularisation.md` §7.2 were **not** introduced:
   MuseScore 4.7.4 itself does not read `@dur.ges`, `@tstamp.ges`, `@copyof`,

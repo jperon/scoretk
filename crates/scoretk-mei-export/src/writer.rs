@@ -1289,6 +1289,12 @@ fn write_note(
 fn write_verses(xml: &mut XmlWriter, cr: &ChordRest) {
     for lyric in &cr.lyrics {
         xml.start_element("verse", &[("n", &(lyric.verse + 1).to_string())]);
+        // MEI 5.1 `mei_verse` admet `<label>` comme enfant (`model.labelLike`)
+        // : c'est le porteur du libellé imprimé du couplet, distinct du rang
+        // donné par `@n`. Le numéro par défaut n'a pas besoin d'être écrit.
+        if let Some(stanza) = lyric.stanza.as_deref().filter(|label| !label.is_empty()) {
+            xml.tag("label", stanza);
+        }
         let (con, wordpos) = match lyric.syllabic {
             scoretk_core::model::LyricsSyllabic::Begin => (Some("u"), None),
             // RNG `att.syl.log/@con` : `data.SYLLABIC` n'a pas de valeur
