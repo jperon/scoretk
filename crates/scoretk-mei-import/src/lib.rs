@@ -774,8 +774,12 @@ mod tests {
         let score = read_mei(bytes).expect("MEI with a nested tuplet");
         use scoretk_core::model::Fraction;
         assert_eq!(score.tuplets.len(), 2);
+        // `len` est la portée réelle du n-olet, pas `base_len * numbase` :
+        // ici le n-olet 5/4 est lui-même étiré par le 3/2 parent, donc
+        // 1/16 × 5 × 4/5 × 2/3 = 1/6 (même mesure que
+        // `ly/v3_testTuplets8` dans `mei-bilan.md` §7, point 3).
         assert_eq!(score.tuplets[0].len, Fraction::new(1, 2));
-        assert_eq!(score.tuplets[1].len, Fraction::new(1, 4));
+        assert_eq!(score.tuplets[1].len, Fraction::new(1, 6));
         assert!(score.tuplets[0].bracket);
         assert!(!score.tuplets[1].bracket);
         assert!(score.tuplets[1].parent.is_some());

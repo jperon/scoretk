@@ -27,7 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use scoretk_core::model::{
     Accidental, BarLine, BarLineType, BeamMode, ChordRest, ChordRestKind, Clef, ClefType, Duration,
     Fraction, Key, KeyMode, Layers, Measure, Note, NoteId, Placement, Segment, SegmentItem,
-    SegmentType, StaffId, TimeSig, TimeSigType, Track, Transpose, Tuplet, TupletId, VOICES,
+    SegmentType, StaffId, TimeSig, TimeSigType, Track, Transpose, Tremolo, Tuplet, TupletId,
+    VOICES,
 };
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::Element;
@@ -80,8 +81,9 @@ pub(crate) struct Reader<'a> {
     /// Identifiants des n-olets ouverts ; le dernier est le plus interne.
     pub(crate) tuplet_stack: Vec<TupletId>,
     pub(crate) beam_mode: BeamMode,
-    /// Alternates the two chords of an `<fTrem>` (`Start`, then `Stop`).
-    pub(crate) tremolo_phase: u8,
+    /// Facteur appliqué aux durées des enfants d'un `<fTrem>` à deux enfants
+    /// (`mei_fTrem` : durable doublée à l'écriture, divisionnée à la lecture).
+    pub(crate) tremolo_scale: Option<Fraction>,
     /// `<graceGrp>` lu avant l'événement principal, attaché au prochain
     /// accord/rest (`GraceChord` n'a pas de segment propre dans le modèle).
     pub(crate) pending_graces: Vec<scoretk_core::model::GraceChord>,
@@ -132,7 +134,7 @@ impl<'a> Reader<'a> {
             tuplet_ratios: Vec::new(),
             tuplet_stack: Vec::new(),
             beam_mode: BeamMode::Auto,
-            tremolo_phase: 0,
+            tremolo_scale: None,
             pending_graces: Vec::new(),
             signatures_pending: true,
             beat_denominators: Vec::new(),
@@ -660,6 +662,8 @@ impl<'a> Reader<'a> {
                 chord.grace_chords = std::mem::take(&mut self.pending_graces);
             }
         }
+        // `@dur.ges` est la durée *performed* indépendante de `@dur`, même
+        // dans un `<fTrem>` : seule la figure écrite est divisionnée par deux.
         cr.ticks = Some(gestural_duration_of(node).unwrap_or(duration).ticks());
         // L'événement appartient au n-olet le plus interne (`Tuplet::parent`
         // dans le modèle). Les n-olets externes ne reçoivent que les
@@ -723,7 +727,7 @@ impl<'a> Reader<'a> {
 
     /// `MeiImporter::readNote` (`meiimporter.cpp:2040`).
     fn read_note(&mut self, node: &Element, measure: usize, track: Track, ticks: &mut Fraction) {
-        let duration = duration_of(node);
+        let duration = self.scaled_duration(duration_of(node));
         let index = self.add_chord_rest(node, measure, track, *ticks, duration, false);
         let accid_node = first_descendant(node, "accid");
         let accid = accid_node.unwrap_or(node);
@@ -779,9 +783,11 @@ impl<'a> Reader<'a> {
         // mais les encodages officiels le portent souvent sur chaque `<note>`
         // enfant. Sans repli, la durée retombait à une ronde/quarter et le
         // n-olet changeait de `base_len` au second aller-retour.
-        let duration = duration_of_opt(node)
-            .or_else(|| node.children_named("note").find_map(duration_of_opt))
-            .unwrap_or_else(Duration::quarter);
+        let duration = self.scaled_duration(
+            duration_of_opt(node)
+                .or_else(|| node.children_named("note").find_map(duration_of_opt))
+                .unwrap_or_else(Duration::quarter),
+        );
         let index = self.add_chord_rest(node, measure, track, *ticks, duration, false);
         let staff_idx = track.staff().raw() as usize;
         let transpose = self.transpose.get(&staff_idx).copied().unwrap_or_default();
@@ -952,6 +958,7 @@ impl<'a> Reader<'a> {
             .and_then(|value| value.parse::<i64>().ok())
             .unwrap_or(1);
         let ratio = Fraction::try_new(num, base).unwrap_or(Fraction::ONE);
+        let start_ticks = *ticks;
         let start_tick = self.score.measures[measure].start_tick + *ticks;
         // MEI 5.1 (*Guidelines* §4.3.4, RNG `mei_tuplet`) place les événements
         // du n-olet dans des conteneurs `<beam>`/`<beamSpan>` aussi bien que
@@ -962,8 +969,12 @@ impl<'a> Reader<'a> {
         let base_len = first_event_duration(node)
             .map(|duration| duration.ticks())
             .unwrap_or(Fraction::QUARTER);
-        // `TRead::read(Tuplet*)` : `len = baseLen * normalNotes`, avec le
-        // dénominateur non réduit lu dans `@numbase` (read4xx/mod.rs:1963).
+        // Valeur de repli pour un n-olet sans événement daté. Le modèle
+        // mémorise en fait la portée réelle du n-olet en ticks absolus :
+        // `TupletBuild::len = cursor - start` côté LilyPond
+        // (`events.rs::tuplet`), déjà mise à l'échelle par les n-olets parents.
+        // `base_len * normalNotes` ne vaut cette portée que pour un n-olet
+        // simple au premier niveau ; on la recalcule après lecture ci-dessous.
         let len = base_len * Fraction::from_integer(base);
         let mut tuplet = Tuplet::new(ratio, base_len, start_tick, len);
         tuplet.actual_notes = num;
@@ -983,6 +994,15 @@ impl<'a> Reader<'a> {
         self.tuplet_ratios.push(ratio);
         self.tuplet_stack.push(tuplet_id);
         self.read_elements(node, measure, track, ticks);
+        // MEI 5.1 (*Guidelines* §4.3.4, RNG `mei_tuplet`) ne porte que
+        // `@num`/`@numbase` : la durée du n-olet se déduit des événements,
+        // y compris imbriqués, dont `advance` a appliqué chaque ratio
+        // (`att.duration.musical/@dur`). La portée mise à l'échelle est donc
+        // la différence de ticks, pas `base_len * numbase`.
+        let span = *ticks - start_ticks;
+        if span.is_positive() {
+            self.score.tuplets[tuplet_id.index()].len = span;
+        }
         self.tuplet_ratios.pop();
         self.tuplet_stack.pop();
         if !self.tuplet_stack.is_empty() {
@@ -1153,32 +1173,70 @@ impl<'a> Reader<'a> {
 
     /// `MeiImporter::readBTrem`/`readFTrem` (`meiimporter.cpp:1812`, `:1910`).
     fn read_tremolo(&mut self, node: &Element, measure: usize, track: Track, ticks: &mut Fraction) {
-        let before = self.score.measures[measure].start_tick + *ticks;
+        use scoretk_core::model::TremoloKind;
         let two_chord = node.name == "fTrem";
-        let kind = if two_chord {
-            let kind = if self.tremolo_phase == 0 {
-                scoretk_core::model::TremoloKind::Start
-            } else {
-                scoretk_core::model::TremoloKind::Stop
-            };
-            self.tremolo_phase = (self.tremolo_phase + 1) % 2;
-            kind
-        } else {
-            self.tremolo_phase = 0;
-            scoretk_core::model::TremoloKind::Single
-        };
-        self.read_elements(node, measure, track, ticks);
-        for segment in &mut self.score.measures[measure].segments {
-            if segment.tick < before {
-                continue;
-            }
-            if let Some(SegmentItem::ChordRest(cr)) = segment.element_mut(track) {
-                if let ChordRestKind::Chord(chord) = &mut cr.kind {
-                    chord.tremolo = Some(scoretk_core::model::Tremolo { kind, count: 1 });
-                    chord.tremolo_two_chord = two_chord;
+        let children: Vec<&Element> = node
+            .children
+            .iter()
+            .filter(|child| matches!(child.name.as_str(), "note" | "chord"))
+            .collect();
+        let count = node
+            .attribute("unitdur")
+            .map(|value| match value {
+                "8" => 1,
+                "16" => 2,
+                "32" => 3,
+                "64" => 4,
+                "128" => 5,
+                "256" => 6,
+                "512" => 7,
+                _ => 8,
+            })
+            .unwrap_or(1);
+        // MEI 5.1 (`mei_fTrem`, RNG :10429 ; *Guidelines* §"Fingered tremolo")
+        // porte exactement deux événements, écrits au double de leur valeur
+        // sonante. Le premier est `Start`, le second `Stop`, et la relecture
+        // divisionne les durées par deux.
+        if two_chord && children.len() == 2 {
+            self.tremolo_scale = Some(Fraction::HALF);
+            for (child, kind) in children.iter().zip([TremoloKind::Start, TremoloKind::Stop]) {
+                match child.name.as_str() {
+                    "note" => self.read_note(child, measure, track, ticks),
+                    "chord" => self.read_chord(child, measure, track, ticks),
+                    _ => {}
+                }
+                if let Some(cr) = self.last_chord_rest_mut(measure, track) {
+                    if let ChordRestKind::Chord(chord) = &mut cr.kind {
+                        chord.tremolo = Some(Tremolo { kind, count });
+                        chord.tremolo_two_chord = true;
+                    }
                 }
             }
+            self.tremolo_scale = None;
+            return;
         }
+        // `<bTrem>` : un seul enfant (`mei_bTrem`, RNG :10389), trémolo simple.
+        if !two_chord && children.len() == 1 {
+            match children[0].name.as_str() {
+                "note" => self.read_note(children[0], measure, track, ticks),
+                "chord" => self.read_chord(children[0], measure, track, ticks),
+                _ => {}
+            }
+            if let Some(cr) = self.last_chord_rest_mut(measure, track) {
+                if let ChordRestKind::Chord(chord) = &mut cr.kind {
+                    chord.tremolo = Some(Tremolo {
+                        kind: TremoloKind::Single,
+                        count,
+                    });
+                }
+            }
+            return;
+        }
+        // Aucun repli : un `<fTrem>` qui n'a pas deux enfants n'est pas un
+        // trémolo à deux accords. Les événements sont lus, aucun genre n'est
+        // inventé (passé alterné du defect 4.7.4 supprimé).
+        self.tremolo_scale = None;
+        self.read_elements(node, measure, track, ticks);
     }
 
     /// `MeiImporter::readGraceGrp` (`meiimporter.cpp:1938`).
@@ -1250,11 +1308,22 @@ impl<'a> Reader<'a> {
         duration: Duration,
         measure: usize,
     ) {
-        self.advance(
-            ticks,
-            gestural_duration_of(node).unwrap_or(duration),
-            measure,
-        );
+        let duration = self.scaled_duration(duration);
+        // La durée gesturale est déjà la durée jouée : elle ne se divise pas.
+        let performed = gestural_duration_of(node).unwrap_or(duration);
+        self.advance(ticks, performed, measure);
+    }
+
+    /// `mei_fTrem` (*Guidelines* §"Fingered tremolo", `format-ref/mei.md` §9)
+    /// écrit ses deux enfants avec le double de la valeur sonante : le lecteur
+    /// divisionne cette durée par deux. Les autres événements sont inchangés.
+    fn scaled_duration(&self, duration: Duration) -> Duration {
+        let Some(scale) = self.tremolo_scale else {
+            return duration;
+        };
+        convert::duration_from_ticks(duration.ticks() * scale)
+            .map(|(kind, dots)| Duration { kind, dots })
+            .unwrap_or(duration)
     }
 
     /// `MeiImporter::addChordRest`: time advance, scaled inside a tuplet.

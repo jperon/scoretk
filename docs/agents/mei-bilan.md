@@ -217,3 +217,69 @@ est le garde-fou de la barre finale. La relecture de Morandi et
 doubles barres des ticks 6 et 12), excès 9 inchangé, `barline` 52 → 52 ; la
 barre finale du tick 18 reste une barre de fin. Restent 2 `key-sig`, 2
 `time-sig` et 1 `playback-transposition`.
+
+**Point 1 (2026-12-05, signatures Morandi).** Aucune de ces cinq pertes n'est
+une perte musicale, et l'écrivain MEI n'est pas à corriger. L'armure et la
+mesure sont des propriétés de la **portée**, portées par `<scoreDef>`/
+`<staffDef @keysig @meter.count @meter.unit @meter.sym>` (RNG local
+`mei-all-5.1.rng:20980`, `:21671`, `:21681`, `:21691` ; `format-ref/mei.md` §4) :
+le lecteur LilyPond crée une signature par voix, donc la source sur-représente
+le fait (deux objets identiques au même tick/portée pour deux voix). La
+transposition de lecture vaut `chromatic: 0` : `att.transposition` ne porte que
+l'écart écrit → sonant (`mei-all-5.1.rng:23262-23274`), il n'existe pas de
+porteur « lecture seule » et un écart nul ne change aucune hauteur. La mesure
+est donc normalisée (déduplication des signatures par tick/portée/valeur,
+rejet de la transposition identité), sans toucher à l'export. Test réduit
+`morandi_signatures_are_one_fact_per_staff_after_normalization` (`mei_residus.rs`)
+: 3 pertes avant normalisation, 0 après. Morandi **561/566 (99,12 %) brut →
+561/561 (100 %) normalisé**, excès 9 inchangé ; corpus des 20 fichiers
+**1 986/2 024 (98,12 %) → 1 986/2 019 (98,37 %)** (seuls les cinq faits
+sur-représentés quittent le dénominateur).
+
+**Point 2 (P4, trémolo à deux accords — corrigé le 2026-12-05).** La première
+tentative (commit `3d76d58f`) enveloppait chaque accord dans un `<bTrem>` et
+ajoutait un `<dir type="mscore-tremolo-two-chord-*">` privé : c'était faux,
+`<bTrem>` décrivant un trémolo sur un accord unique. `mei_fTrem`
+(`mei-all-5.1.rng:10429`) exige au contraire **deux** enfants `chord`/`note`.
+L'écrivain ouvre donc un `<fTrem>` sur l'accord `Start` et le referme après le
+`Stop` suivant ; `@unitdur` est déduit du nombre de barres du modèle
+(`1 → 8`, `2 → 16`, `3 → 32`, …, `att.tremMeasured/@unitdur` :9719,
+`data.DURATION.cmn` :7957), et non pas figé à `32`. Les deux enfants portent le
+double de la figure écrite et leur `@dur.ges` réel
+(`cmn.html` §"Fingered tremolo", `format-ref/mei.md` §9) ; la relecture
+divisionne `@dur` par deux, conserve la durée gesturale et restaure `Start`/
+`Stop` avec `tremolo_two_chord`. Le `<dir>` privé n'est **ni écrit ni lu** :
+aucune compatibilité ascendante, conformément à la règle du projet. La
+relecture d'un `<fTrem>` à un seul enfant a aussi été retirée : les deux
+références MuseScore 4.7.4 du corpus qui portent un `<fTrem>`
+(`v4/copypaste_parts`, `v4/timesig-09`) ont **11 `<fTrem>` à deux enfants et
+0 à un seul**, et les 130 encodages officiels n'en contiennent aucun. Un
+`<fTrem>` non conforme à la RNG est lu comme musique, sans inventer de genre.
+Test réduit
+`two_note_tremolo_keeps_its_start_and_stop_kinds` : avant, aucun `<fTrem>` ;
+après, 0 `<bTrem>`, 0 porteur privé, un `<fTrem unitdur="32">` à deux `<note
+dur="4">`, genres relus et inventaire complet. Test unitaire
+`two_chord_tremolo_writes_a_complete_ftrem` ajouté. Sortie validée par `jing`
+contre `mei-all-5.1.rng`. `ly/v4_timesig-09` : 10 `<fTrem>`, 0 `<bTrem>`, 0
+porteur privé, 76/76 ; corpus des 20 fichiers inchangé par cette correction
+**2 010/2 024 (99,31 %)**, excès 56 ; Morandi inchangé (561/566).
+
+**Point 3 (P7, base/longueur de n-olet).** `read_tuplet` prenait
+`len = base_len × numbase`, ce qui est la durée *écrite* d'un n-olet simple :
+dans un n-olet imbriqué, la portée réelle est la somme des ticks parcourus par
+ses événements, déjà divisés par le produit des ratios (`advance`). MEI 5.1 ne
+porte que `@num`/`@numbase` (*Guidelines* §4.3.4, RNG `mei_tuplet`
+`mei-all-5.1.rng:11105`) et `att.duration.musical/@dur` sur les événements, y
+compris sous `<beam>` (`format-ref/mei.md` §9) : la longueur se déduit donc de
+la lecture, pas d'un attribut. Le lecteur recalcule `len` après
+`read_elements` (repli sur l'ancienne valeur si le n-olet est vide). Test réduit
+`nested_tuplet_lengths_are_reconstructed_in_absolute_ticks` : 0/2 avant, 2/2
+après ; le test unitaire `reads_nested_tuplets_with_stacked_ratios` attend
+désormais `1/6` (et non `1/4`) pour le 5/4 imbriqué dans le 3/2, comme dans la
+source `ly/v3_testTuplets8`. Sortie `jing`-valide. Corpus des 20 fichiers
+**2 006/2 024 (99,11 %) → 2 010/2 024 (99,31 %)**, excès 60 → 56 ;
+`ly/v3_testTuplets8` 82/87 (94,25 %) → 86/87 (98,85 %). Morandi inchangé
+(561/566 brut, 561/561 normalisé). Bilan final : les cinq objets restants de
+Morandi sont des faits sur-représentés ou une identité sans porteur MEI ; les
+20 fichiers ne présentent plus de perte P4/P7, le résidu mesuré (14 objets)
+étant les pertes `instrument`/`barline` déjà documentées hors de ce périmètre.
