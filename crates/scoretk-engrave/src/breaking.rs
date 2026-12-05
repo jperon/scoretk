@@ -372,6 +372,37 @@ pub fn compute_with_atoms(
                 align_headers(&mut next, system.first);
             }
         }
+        // Share every staff's segment grid: a lyric spacing demand added on
+        // one staff must survive in the merged (max) grid used for breaking
+        // and drawing. Keeping per-staff bases let another staff's wider note
+        // hide the demand and put the syllables back on top of one another.
+        for measure in 0..next[0].len() {
+            let count = next
+                .iter()
+                .map(|atoms| atoms[measure].segment_bases.len())
+                .max()
+                .unwrap_or(0);
+            let bases: Vec<i32> = (0..count)
+                .map(|index| {
+                    next.iter()
+                        .filter_map(|atoms| atoms[measure].segment_bases.get(index).copied())
+                        .max()
+                        .unwrap_or(0)
+                })
+                .collect();
+            let offsets: Vec<i32> = (0..=count)
+                .map(|index| {
+                    next.iter()
+                        .filter_map(|atoms| atoms[measure].segment_offsets.get(index).copied())
+                        .max()
+                        .unwrap_or(0)
+                })
+                .collect();
+            for atoms in next.iter_mut() {
+                atoms[measure].segment_bases = bases.clone();
+                atoms[measure].segment_offsets = offsets.clone();
+            }
+        }
         if next == augmented {
             break;
         }

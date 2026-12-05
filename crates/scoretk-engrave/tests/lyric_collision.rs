@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+use scoretk_core::model::{
+    Chord, ChordRest, Clef, ClefType, Duration, Fraction, KeySig, Lyrics, LyricsSyllabic, Measure,
+    Note, Part, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
+};
+use scoretk_engrave::{DisplayList, Engraver, ItemKind, PageSpec, SP};
+
+/// Two wide syllables on two short (quarter) notes, engraved at an enlarged
+/// lyric size (Verovio MEI 6.0). The horizontal spacing must keep them from
+/// touching: the gap between their ink boxes is at least `lyricsMinDistance`
+/// (0.25 sp, `styledef.cpp:78`).
+#[test]
+fn two_wide_syllables_no_collision_enlarged() {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("V", "V."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(
+        Track::from_raw(0),
+        SegmentItem::Clef(Clef::new(ClefType::G)),
+    );
+    measure.add_segment(clef);
+    let mut key = Segment::new(SegmentType::KeySig, Fraction::ZERO, 1);
+    key.set_element(
+        Track::from_raw(0),
+        SegmentItem::KeySig(KeySig::new(scoretk_core::model::Key::C)),
+    );
+    measure.add_segment(key);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    measure.add_segment(time);
+    for (i, text) in ["char-mant", "est"].iter().enumerate() {
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::quarter());
+        cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+        cr.lyrics.push(Lyrics::new(
+            0,
+            if i == 0 {
+                LyricsSyllabic::Begin
+            } else {
+                LyricsSyllabic::End
+            },
+            *text,
+        ));
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 4), 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+        measure.add_segment(seg);
+    }
+    score.add_measure(measure);
+
+    let mut spec = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
+    spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
+    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let page = engraver.page(0);
+
+    // Collect one ink box per syllable.
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<String, (i32, i32)> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for item in &page.items {
+        if item.kind != ItemKind::Lyrics {
+            continue;
+        }
+        let Some(id) = item.source.xml_id(&page.sources) else {
+            continue;
+        };
+        let Some((l, _, r, _)) = item.bbox(&page) else {
+            continue;
+        };
+        if !map.contains_key(&id) {
+            order.push(id.clone());
+        }
+        let e = map.entry(id).or_insert((l, r));
+        e.0 = e.0.min(l);
+        e.1 = e.1.max(r);
+    }
+    let boxes: Vec<(i32, i32)> = order.iter().map(|id| map[id]).collect();
+    assert_eq!(boxes.len(), 2);
+    let gap = boxes[1].0 - boxes[0].1;
+    assert!(
+        gap >= SP / 4,
+        "gap {gap} < lyricsMinDistance ({}); boxes {boxes:?}",
+        SP / 4
+    );
+}

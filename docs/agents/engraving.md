@@ -3752,3 +3752,14 @@ double bar (42 BarLine rects on page 0 instead of 38).
    text and scales the segno/coda symbol by the same factor, so `Fine`,
    `D.S. al Fine` and segno/coda follow `lyric_size_mei`. Tempo, titles and
    credits keep their own style sizes (no Verovio mapping for those).
+
+## Lyric horizontal spacing (fix)
+
+Lyric syllables are spaced by `lyric_pair_distance` in `atoms.rs`
+(`horizontalspacing.cpp:1216-1266`, `computeLyricsPadding` `:1583-1601`,
+`lyricslayout.cpp`): the syllable shape is now measured with the page's
+`lyric_em` (including `lyric_em_override`) through `text_ink_bounds`, and the
+demand is recorded as a fixed `segment_offsets` entry (`Spring::widthOffset`,
+`:1073-1082`) so justification cannot shrink it. `place_text_kind` centres
+lyrics on their ink bbox. Morandi: same-verse overlaps 1→0 (size 4.5) and
+3→2 (size 6).

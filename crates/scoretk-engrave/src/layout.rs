@@ -1088,11 +1088,11 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32) {
 /// `:262-327`): its x is the same on all staves and its minimum width is the
 /// largest per-staff shape. Header segments keep their own style x; only
 /// chord/rest segments share these positions.
-struct SharedMeasure {
+pub struct SharedMeasure {
     /// Unstretched x of every source segment, aligned across staves.
-    bases: Vec<i32>,
+    pub bases: Vec<i32>,
     /// Justified x of every segment, plus the shared bar line x at the end.
-    xs: Vec<i32>,
+    pub xs: Vec<i32>,
 }
 
 impl SharedMeasure {
@@ -1108,7 +1108,7 @@ impl SharedMeasure {
 /// one spring force per system. `atoms::compute` has already aligned the
 /// segment bases across staves; the last segment ends at the widest staff's
 /// bar line so a shifted head cannot pass it.
-fn shared_measures(
+pub fn shared_measures(
     atoms: &[Vec<MeasureAtom>],
     system: &crate::breaking::SystemPlan,
 ) -> Vec<SharedMeasure> {
@@ -1170,7 +1170,14 @@ fn shared_measures(
             for (segment, &base) in bases.iter().enumerate() {
                 let next = bases.get(segment + 1).copied().unwrap_or(width);
                 let offset = offsets.get(segment + 1).copied().unwrap_or(0);
-                let span = (next - base - offset).max(0);
+                // A lyric spacing demand is carried entirely by its fixed
+                // `widthOffset`; drop the stretchable span when a demand is
+                // present so the gap stays at the demand.
+                let span = if offset > 0 {
+                    0
+                } else {
+                    (next - base - offset).max(0)
+                };
                 let spring = staves.iter().any(|atom| {
                     atom.events.iter().any(|event| {
                         usize::from(event.segment) == segment
@@ -1196,7 +1203,7 @@ fn shared_measures(
 /// Absolute x of one event on a shared system grid. Headers and grace notes
 /// keep their own fixed x; a voice pushed by a collision keeps its offset
 /// from the segment it belongs to (`chordlayout.cpp:1887-2130`).
-fn shared_event_x(event: &Atom, grid: &SharedMeasure, left: i32) -> i32 {
+pub fn shared_event_x(event: &Atom, grid: &SharedMeasure, left: i32) -> i32 {
     let segment = usize::from(event.segment);
     if segment == usize::from(u16::MAX)
         || !matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
@@ -1579,7 +1586,7 @@ pub(crate) fn text_run_width(text: &str, em: i32, bold: bool) -> i32 {
 /// (`lyricslayout.cpp:768-770`): a dash starts at the syllable's *shape*
 /// right edge, which includes the Edwin glyph's side bearings. Using the
 /// advance width instead put the hyphen of "No-ël" on top of the "o".
-pub(crate) fn text_ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
+pub fn text_ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
     let mut pen = 0;
     let mut left = i32::MAX;
     let mut right = 0;
@@ -1688,11 +1695,19 @@ pub(crate) fn place_text_kind(
 ) {
     let text = display_text(text);
     let text = text.as_str();
-    let width = text_run_width(text, em, bold);
+    // Lyrics are centred on their *ink* bbox, not on the advance width: the
+    // Edwin side bearings would otherwise leave the syllable off centre and
+    // break the spacing reserved from the same ink bounds.
+    let (ink_left, ink_right) = if kind == ItemKind::Lyrics {
+        crate::layout::text_ink_bounds(text, em, bold)
+    } else {
+        (0, text_run_width(text, em, bold))
+    };
+    let width = ink_right - ink_left;
     let mut pen = match align {
-        1 => x - width / 2,
+        1 => x - (ink_left + ink_right) / 2,
         2 => x - width,
-        _ => x,
+        _ => x - ink_left,
     };
     // // Port of `LyricsLayout::setDefaultPositions` (`lyricslayout.cpp:
     // 602-613`): one verse gets ONE y for every syllable. MuseScore moves the

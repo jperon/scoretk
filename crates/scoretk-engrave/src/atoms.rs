@@ -1573,7 +1573,8 @@ fn lyric_shape_widths(
                 continue;
             };
             for lyric in &chord_rest.lyrics {
-                let width = text_width(&lyric.text, lyric_em, false);
+                let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
+                let width = (right - left).max(0);
                 if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
                     if width > shape.1 {
                         shape.1 = width;
@@ -2069,10 +2070,14 @@ fn compute_staff(
                                     *base += deficit;
                                 }
                                 // `Spring::widthOffset` (`horizontalspacing.cpp:
-                                // 1073-1082`): the extra demand is fixed and
-                                // added back after justification (`:1087-1111`).
+                                // 1073-1082`): the demand is recorded as a
+                                // *fixed* minimum for this gap (the full
+                                // centre-to-centre distance), so justification
+                                // cannot shrink it below the syllables' ink
+                                // and mixing bases across staves of a shared
+                                // system cannot discard it.
                                 if let Some(offset) = segment_offsets.get_mut(segment_number) {
-                                    *offset += deficit;
+                                    *offset = (*offset).max(needed + SP);
                                 }
                             }
                         }
@@ -2834,10 +2839,12 @@ mod tests {
         // with them, not with the style's fixed 10 pt em as before.
         let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
         let em = crate::layout::text_em(&spec, spec.lyric_font_size);
+        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false);
         let needed = lyric_pair_distance(
             LyricsSyllabic::Single,
-            text_width("est", em, false),
-            text_width("char-mant", em, false),
+            r1 - l1,
+            r2 - l2,
             &score.engraving.style,
         );
         assert!(big_gap >= needed, "gap {big_gap} must reserve {needed}");
@@ -2926,12 +2933,9 @@ mod tests {
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
         let em = metrics.lyric_em;
-        let needed = lyric_pair_distance(
-            LyricsSyllabic::Begin,
-            text_width("Mi", em, false),
-            text_width("nuit", em, false),
-            style,
-        );
+        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
+        let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style);
         assert!(
             lyric_gap >= needed,
             "segment gap {lyric_gap} must reserve the lyric pair distance {needed}"
@@ -2944,8 +2948,8 @@ mod tests {
         // another.
         assert_eq!(
             with_lyrics[0].segment_offsets[1],
-            needed - plain_gap,
-            "the extra lyric demand must be recorded as fixed segment width"
+            needed + SP,
+            "the lyric pair distance plus safety margin must be recorded as a fixed segment width"
         );
         assert!(needed >= plain_gap);
     }
