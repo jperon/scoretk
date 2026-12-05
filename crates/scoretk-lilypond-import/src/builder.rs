@@ -3487,7 +3487,12 @@ fn place_spanners(score: &mut Score, staves: &[StaffBuild]) {
                     EventKind::Annotation(annotation) => {
                         place_annotation(score, tick, voice.track, annotation);
                     }
-                    EventKind::Breath(_) | EventKind::Meta(_) => {}
+                    // Les ligatures manuelles ne sont pas des spanners du
+                    // modèle : elles ne servent qu'à l'alignement des paroles.
+                    EventKind::BeamStart
+                    | EventKind::BeamStop
+                    | EventKind::Breath(_)
+                    | EventKind::Meta(_) => {}
                 }
             }
         }
@@ -3759,10 +3764,13 @@ fn attach_lyrics(
     melisma_busy_disabled: bool,
     placement: Placement,
 ) {
-    // Par défaut, `melismaBusyProperties` contient `slurMelismaBusy` et
-    // `tieMelismaBusy` : `\lyricsto` saute les notes à l'intérieur d'une
-    // liaison d'expression et les continuations de liaison (`~`). Un
-    // `\set melismaBusyProperties = #'()` désactive ces deux règles.
+    // Par défaut, `melismaBusyProperties` contient `slurMelismaBusy`,
+    // `tieMelismaBusy` et `beamMelismaBusy` : `\lyricsto` saute les notes à
+    // l'intérieur d'une liaison d'expression, les continuations de liaison
+    // (`~`) et celles couvertes par une ligature manuelle. Un `\set
+    // melismaBusyProperties = #'()` désactive ces règles
+    // (`scm/define-context-properties.scm:518-524,998`,
+    // `ly/engraver-init.ly:820`, `lily/beam-engraver.cc:112-116`).
     let melisma_busy = !melisma_busy_disabled;
     let mut events: Vec<&VoiceEvent> = voice.interpreted.events.iter().collect();
     events.sort_by_key(|event| (event.tick, event.order));
@@ -3793,6 +3801,32 @@ fn attach_lyrics(
             .any(|(start, end)| *start < tick && end.is_none_or(|end| tick <= end))
     };
 
+    // Même règle pour les ligatures **manuelles** `[ … ]` : la note qui porte
+    // `[` reçoit une syllabe, les suivantes jusqu'à celle qui porte `]`
+    // comprise en sont privées (`lily/beam-engraver.cc:126-133,181-190`).
+    // Les ligatures automatiques ne produisent pas d'événement dans le
+    // lecteur et ne créent donc pas de mélisme. Une ligature non fermée
+    // couvre jusqu'à la fin de la voix.
+    let mut open_beams: Vec<Fraction> = Vec::new();
+    let mut beam_spans: Vec<(Fraction, Option<Fraction>)> = Vec::new();
+    for event in &events {
+        match &event.kind {
+            EventKind::BeamStart => open_beams.push(event.tick),
+            EventKind::BeamStop => {
+                if let Some(start) = open_beams.pop() {
+                    beam_spans.push((start, Some(event.tick)));
+                }
+            }
+            _ => {}
+        }
+    }
+    beam_spans.extend(open_beams.into_iter().map(|start| (start, None)));
+    let under_beam = |tick: Fraction| {
+        beam_spans
+            .iter()
+            .any(|(start, end)| *start < tick && end.is_none_or(|end| tick <= end))
+    };
+
     // `\lyricsto` aligne une syllabe par note éligible, mais saute les
     // silences et les notes occupées : seules les têtes qui commencent une
     // nouvelle note hors liaison reçoivent une syllabe.
@@ -3802,8 +3836,8 @@ fn attach_lyrics(
         if let EventKind::Chord(chord) = &event.kind {
             if let ChordContent::Notes(notes) = &chord.content {
                 let all_tied = !notes.is_empty() && notes.iter().all(|note| note.tie);
-                let skip = (melisma_busy && tied_from_previous)
-                    || (melisma_busy && under_slur(event.tick));
+                let skip = melisma_busy
+                    && (tied_from_previous || under_slur(event.tick) || under_beam(event.tick));
                 if !skip {
                     chords.push(event.tick);
                 }

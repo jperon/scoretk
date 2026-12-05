@@ -67,6 +67,18 @@ pub(crate) enum PostEvent {
     SlurStart(u8),
     /// Fin de liaison d'expression (`)`, `\=N)`).
     SlurStop(u8),
+    /// Début de ligature manuelle (`[`, `BEAM_START` de `lily/parser.yy`).
+    ///
+    /// `scm/define-context-properties.scm:518-524,998` met
+    /// `beamMelismaBusy` dans `melismaBusyProperties` par défaut, et
+    /// `lily/beam-engraver.cc:112-133` le pose au début de la ligature :
+    /// `\lyricsto` saute alors les notes couvertes (`ignoreMelismata`
+    /// excepté, `lily/lyric-combine-music-iterator.cc:140-153`). Les
+    /// ligatures automatiques ne produisent pas cet événement.
+    BeamStart,
+    /// Fin de ligature manuelle (`]`, `BEAM_STOP` de `lily/parser.yy` ;
+    /// `lily/beam-engraver.cc:181-190` retire `beamMelismaBusy`).
+    BeamStop,
     /// Articulation (`-.`, `->`, `\fermata`…).
     Articulation(ArticulationType),
     /// Ornement (`\trill`, `\mordent`…).

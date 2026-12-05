@@ -72,6 +72,12 @@ pub(crate) enum EventKind {
     SlurStart(u8),
     /// Fin de liaison d'expression.
     SlurStop(u8),
+    /// Début de ligature manuelle (`[`) : pose `beamMelismaBusy` pour
+    /// `\lyricsto` (`lily/beam-engraver.cc:112-133`).
+    BeamStart,
+    /// Fin de ligature manuelle (`]`) : retire `beamMelismaBusy`
+    /// (`lily/beam-engraver.cc:181-190`).
+    BeamStop,
     /// Début de soufflet.
     HairpinStart(HairpinType),
     /// Fin de soufflet.
@@ -2258,6 +2264,8 @@ impl<'a> Interpreter<'a> {
             PostEvent::SlurStop(number) => {
                 self.event(EventKind::SlurStop(*number));
             }
+            PostEvent::BeamStart => self.event(EventKind::BeamStart),
+            PostEvent::BeamStop => self.event(EventKind::BeamStop),
             PostEvent::Articulation(kind) => match kind {
                 ArticulationType::BreathMark => breaths.push(BreathType::Comma),
                 ArticulationType::Caesura => breaths.push(BreathType::Caesura),
@@ -2795,6 +2803,8 @@ fn reverse_voice(voice: &mut InterpretedVoice, start: Fraction, end: Fraction) {
         let swapped = match &event.kind {
             EventKind::SlurStart(number) => Some(EventKind::SlurStop(*number)),
             EventKind::SlurStop(number) => Some(EventKind::SlurStart(*number)),
+            EventKind::BeamStart => Some(EventKind::BeamStop),
+            EventKind::BeamStop => Some(EventKind::BeamStart),
             EventKind::HairpinStart(_) => Some(EventKind::HairpinStop),
             EventKind::HairpinStop => Some(EventKind::HairpinStart(HairpinType::Crescendo)),
             EventKind::TrillStart => Some(EventKind::TrillStop),

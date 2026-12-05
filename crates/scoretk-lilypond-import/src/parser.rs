@@ -2483,6 +2483,12 @@ impl<'a> Parser<'a> {
                     if property == "stanza" {
                         verse = stanza_verse(&value);
                         stanza = Some(value);
+                    } else if property.eq_ignore_ascii_case("ignoreMelismata") {
+                        // Voir `parse_set_property` : le lecteur ne modélise
+                        // pas la désactivation globale des mélismes.
+                        self.warn(
+                            "ignoreMelismata non pris en charge : les mélismes restent actifs",
+                        );
                     }
                 }
                 Some(token) if token.is_command("stanza") => {
@@ -5400,12 +5406,29 @@ impl<'a> Parser<'a> {
         if path
             .iter()
             .any(|part| part.eq_ignore_ascii_case("melismabusyproperties"))
-            && self
+        {
+            if self
                 .peek()
                 .filter(|token| token.is_scheme())
                 .is_some_and(|token| is_empty_scheme_list(&token.text))
+            {
+                self.melisma_busy_disabled = true;
+            } else if self.peek().is_some_and(|token| token.is_scheme()) {
+                // Seule la liste vide est modélisée : une liste non vide
+                // choisit quels « busy » comptent (`scm/define-context-properties.scm:518-524`),
+                // ce que le lecteur ne calcule pas.
+                self.warn("melismaBusyProperties non vide : seul #'() est pris en charge");
+            }
+        }
+        // `ignoreMelismata` (scm/define-context-properties.scm:457,
+        // lily/lyric-combine-music-iterator.cc:144) désactive tous les
+        // mélismes, y compris celui des ligatures manuelles : non modélisé,
+        // signalé plutôt que deviné.
+        if path
+            .iter()
+            .any(|part| part.eq_ignore_ascii_case("ignoremelismata"))
         {
-            self.melisma_busy_disabled = true;
+            self.warn("ignoreMelismata non pris en charge : les mélismes restent actifs");
         }
         if path
             .iter()
@@ -6176,9 +6199,20 @@ impl<'a> Parser<'a> {
                 self.position += 1;
                 vec![PostEvent::SlurStop(0)]
             }
-            Kind::Punct('[') | Kind::Punct(']') => {
+            // `[` / `]` sont `BEAM_START` / `BEAM_STOP` dans
+            // `lily/parser.yy` (`post_events`) : une ligature **manuelle**
+            // occupe les notes pour `\lyricsto` quand `autoBeaming = ##f`
+            // (`lily/beam-engraver.cc:112-116`, `set_melisma` appelé en
+            // 126-133 et 181-190). L'événement n'est créé que pour la
+            // ligature écrite ; les ligatures automatiques ne passent pas
+            // par le post-événement et ne créent donc pas de mélisme.
+            Kind::Punct('[') => {
                 self.position += 1;
-                Vec::new()
+                vec![PostEvent::BeamStart]
+            }
+            Kind::Punct(']') => {
+                self.position += 1;
+                vec![PostEvent::BeamStop]
             }
             Kind::Punct(':') => {
                 // `tremolo_type` (`lily/parser.yy:3584-3596`) : `':'` seul
