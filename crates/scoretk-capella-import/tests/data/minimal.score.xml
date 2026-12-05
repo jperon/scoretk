@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<score xmlns="http://www.capella.de/CapXML/2.0">
+  <info><encodingSoftware>scoretk test fixture (CC0-1.0)</encodingSoftware></info>
+  <layout>
+    <pages left="18" top="20" right="18" bottom="20" paperSize="A4"/>
+    <distances><staffLines small="1.2" normal="1.52"/><systems top="8" between="9"/></distances>
+    <staves><staffLayout description="Voice">
+      <notation defaultClef="treble"/>
+      <instrument name="Voice" abbrev="Vo."><name>Voice</name><abbrev>Vo.</abbrev></instrument>
+      <sound instr="52" volume="80"/>
+    </staffLayout></staves>
+  </layout>
+  <systems><system>
+    <staves><staff layout="Voice" defaultTime="4/4"><voices><voice>
+      <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
+      <noteObjects>
+        <clefSign clef="treble"/><keySign fifths="-1"/><timeSign time="4/4"/>
+        <chord><duration base="1/4"/><lyric><verse i="0" hyphen="true">Sa</verse></lyric><heads><head pitch="C5"/></heads></chord>
+        <chord><duration base="1/4"/><lyric><verse i="0">lu</verse></lyric><heads><head pitch="D5"/></heads></chord>
+        <rest><duration base="1/2"/></rest>
+        <barline type="single"/>
+        <chord><duration base="1/4"/><heads><head pitch="E5"><alter step="-1"/></head></heads></chord>
+        <chord><duration base="1/4"/><heads><head pitch="F5"/></heads></chord>
+        <rest><duration base="1/2"/></rest>
+      </noteObjects>
+    </voice></voices></staff></staves>
+  </system></systems>
+</score>

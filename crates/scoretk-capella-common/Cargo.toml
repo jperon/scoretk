@@ -1,0 +1,13 @@
+[package]
+name = "scoretk-capella-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Types et tables partagés par la lecture et l'écriture CapXML"
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+scoretk-core = { path = "../scoretk-core" }
+thiserror = { workspace = true }
