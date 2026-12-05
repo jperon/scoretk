@@ -373,6 +373,9 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     // propre trame (reprises dépliées, alternatives), puis posés sur la
     // première portée gravée une fois celle-ci construite.
     let mut pending_harmonies: Vec<(Fraction, Harmony)> = Vec::new();
+    // Si le `\score` ne contient aucune portée, la grille reste porteuse de
+    // ses harmonies : on mémorise sa voix pour créer un porteur silencieux.
+    let mut grid_carrier: Option<InterpretedVoice> = None;
     {
         // Une grille peut être sœur d'une `Staff` au niveau du `\score` ou
         // imbriquée dans son `<< … >>`. Dans les deux cas, `ChordNames` est
@@ -413,6 +416,14 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         voice.name.as_deref(),
                         document.auto_beaming.unwrap_or(true),
                     );
+                    // La plus longue grille porte la trame commune quand
+                    // plusieurs grilles se partagent le même `\score`.
+                    if grid_carrier
+                        .as_ref()
+                        .is_none_or(|carrier| carrier.end < interpreted.end)
+                    {
+                        grid_carrier = Some(silent_carrier(&interpreted));
+                    }
                     for event in &interpreted.events {
                         let EventKind::Chord(chord) = &event.kind else {
                             continue;
@@ -1035,7 +1046,32 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     }
 
     if staves.is_empty() {
-        return score;
+        // Une grille `ChordNames` est un `Engraver_group` et non un `Staff`
+        // (`ly/engraver-init.ly:705-721`), mais LilyPond grave malgré tout ses
+        // noms d'accords, même sans portée (`lily/parser.yy:2697-2708`). Le
+        // modèle n'a pas de portée « texte » : la grille reçoit une partie
+        // dont la portée porte les symboles sur des silences invisibles.
+        // Aucun champ nouveau : `Rest::visible = false` est déjà le moyen
+        // du modèle de représenter une musique gravée sans être affichée.
+        let Some(carrier) = grid_carrier.filter(|_| !pending_harmonies.is_empty()) else {
+            return score;
+        };
+        let part = score.add_part(Part::new("", ""));
+        let staff = score.add_staff(part);
+        staves.push(StaffBuild {
+            staff,
+            audio_staff: staff,
+            name: None,
+            group: 0,
+            voices: vec![VoiceBuild {
+                name: None,
+                track: Track::new(staff, 0),
+                interpreted: carrier,
+                tuplets: Vec::new(),
+            }],
+            lyrics: Vec::new(),
+            midi_instrument: None,
+        });
     }
     // `ly/articulate.ly` transforme la musique *avant* le calcul des mesures :
     // les notes courtes de l'excursion tombent dans la durée de la note écrite.
@@ -3644,6 +3680,32 @@ fn add_spanner(
     );
     configure(&mut spanner);
     score.add_spanner(spanner);
+}
+
+/// Voix porteuse d'une grille sans portée : les noms d'accords deviennent des
+/// silences invisibles, mais la trame de mesure (indications `\time`,
+/// reprises, alternatives) reste celle de la grille interprétée.
+///
+/// C'est la même représentation que celle d'une grille de symboles MuseScore
+/// sans mélodie : des `<harmony>` portés par des silences `print-object="no"`.
+fn silent_carrier(interpreted: &InterpretedVoice) -> InterpretedVoice {
+    let mut carrier = InterpretedVoice {
+        tuplets: interpreted.tuplets.clone(),
+        repeats: interpreted.repeats.clone(),
+        end: interpreted.end,
+        ..InterpretedVoice::default()
+    };
+    for event in &interpreted.events {
+        let mut event = event.clone();
+        if let EventKind::Chord(chord) = &mut event.kind {
+            chord.content = ChordContent::Rest { visible: false };
+            chord.chord_name = None;
+            chord.grace_before.clear();
+            chord.grace_after.clear();
+        }
+        carrier.events.push(event);
+    }
+    carrier
 }
 
 /// Grilles `ChordNames` d'un groupe, y compris celles imbriquées dans ses
