@@ -1861,6 +1861,21 @@ On the private page the verse separation from §18 is unchanged: verse 0 is
 the top line below the staff, verse 1 (`Ou`) the lower one; no syllable is
 placed per measure or per word. `engrave-img/eng9/after.png` is rendered
 from the committed tree.
+## 19b. End-of-measure note-to-barline spacing (2026-12-05)
+
+The bass staff of `R-P-Morandi-Courons-à-la-fête.ly` drew its eighth notes
+and dotted notes through the end bar line: `compute_staff` only reserved the
+head width, accidentals, dots and `minNoteDistance` for the last chord, and
+never the stem/flag width nor the `noteBarDistance` padding of the
+`(Note, BarLine)` row of the padding table (`spacing.rs::padding`,
+`styledef.cpp` `barNoteDistance`). The atom's `segment_width` is now the
+maximum over the voices of the segment, plus the flag width when the chord
+carries a traditional flag, and `bar_note_distance` is added to the last
+chord/rest segment of a measure so the bar line sits at least that far past
+the rightmost drawn ink. A unit test
+(`end_of_measure_note_clears_the_barline`) pins the gap to `>= 1280`
+(1/1024 sp) on a dense two-voice measure and fails on the previous code.
+
 ## 20. Resource budget (Kobo Mini)
 
 ### 20.1 Method
