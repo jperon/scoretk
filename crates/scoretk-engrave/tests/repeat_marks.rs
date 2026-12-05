@@ -234,6 +234,51 @@ fn a_bar_line_that_closes_a_measure_replaces_the_end_bar_line() {
     );
 }
 
+#[test]
+fn repeat_marks_follow_lyric_size() {
+    use scoretk_engrave::PageSpec;
+    let score = repeat_score();
+    // Default: no override, text size is the style's 10 pt.
+    let default_page = Engraver::from_score(&score).unwrap().page(0);
+    let default_jump_size: i32 = default_page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Jump)
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { size, .. } => Some(size),
+            _ => None,
+        })
+        .next()
+        .expect("a Jump text");
+    // Verovio mode: the jump text must grow with the lyric em.
+    let spec = PageSpec {
+        lyric_em_override: Some(scoretk_engrave::options::lyric_em_mei(6.0)),
+        ..PageSpec::default()
+    };
+    let override_page = Engraver::new(&score, spec).unwrap().page(0);
+    let override_jump_size: i32 = override_page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Jump)
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { size, .. } => Some(size),
+            _ => None,
+        })
+        .next()
+        .expect("a Jump text");
+    assert!(
+        override_jump_size > default_jump_size,
+        "Jump text must follow lyric size ({} -> {})",
+        default_jump_size,
+        override_jump_size
+    );
+    assert_eq!(
+        override_jump_size,
+        scoretk_engrave::options::lyric_em_mei(6.0),
+        "Jump text must equal the lyric em in Verovio mode"
+    );
+}
+
 fn marker(kind: MarkerType, text: &str) -> RepeatMark {
     RepeatMark::Marker(Marker {
         kind,

@@ -2697,8 +2697,17 @@ fn place_repeat_marks(
     spec: &PageSpec,
     base: &Skyline,
 ) {
-    let repeat_text_em = text_em(spec, REPEAT_TEXT_FONT_SIZE);
-    let repeat_symbol_em = text_em(spec, REPEAT_SYMBOL_FONT_SIZE);
+    // `Fine`, `To Coda`, `D.S. al Fine`… follow the same "Taille du
+    // texte" knob as the lyrics: in Verovio mode (`lyric_em_override`) the
+    // repeat text em becomes the lyric em, and the segno/coda symbol scales
+    // by the same factor, so the markers grow or shrink with the lyrics.
+    // Without the override (MuseScore/CLI default) the style sizes are kept.
+    let repeat_text_em = lyric_em(spec);
+    let default_lyric_em = text_em(spec, spec.lyric_font_size);
+    let factor = spec
+        .lyric_em_override
+        .map_or(1.0, |em| em as f64 / default_lyric_em.max(1) as f64);
+    let repeat_symbol_em = (text_em(spec, REPEAT_SYMBOL_FONT_SIZE) as f64 * factor).round() as i32;
     for mark in &atom.repeat_marks {
         let kind = match mark.class {
             RepeatClass::Marker => ItemKind::Marker,
