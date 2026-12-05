@@ -2742,6 +2742,7 @@ fn lyric_verse_moves(
 fn place_repeat_marks(
     out: &mut DisplayList,
     atom: &MeasureAtom,
+    grid: &SharedMeasure,
     start_x: i32,
     end_x: i32,
     staff_y: i32,
@@ -2765,7 +2766,13 @@ fn place_repeat_marks(
             RepeatClass::Marker => ItemKind::Marker,
             RepeatClass::Jump => ItemKind::Jump,
         };
-        let x = if mark.at_end { end_x } else { start_x };
+        let x = if mark.at_end {
+            end_x
+        } else {
+            mark.segment
+                .and_then(|segment| grid.xs.get(usize::from(segment)).copied())
+                .map_or(start_x, |offset| start_x + offset)
+        };
         let below = mark.placement == Placement::Below;
         let baseline = if below {
             staff_y + STAFF_HEIGHT + REPEAT_POS_ABOVE
@@ -3401,6 +3408,7 @@ pub fn build_page_with_skylines(
                         place_repeat_marks(
                             &mut out,
                             atom,
+                            &grids[measure],
                             mark_x,
                             mark_x + grids[measure].end(),
                             y,

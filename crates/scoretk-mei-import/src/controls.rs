@@ -944,6 +944,7 @@ impl<'a> Reader<'a> {
                 text: label,
                 placement: Placement::Above,
                 track,
+                tick: None,
                 visible: true,
             };
             self.score.measures[measure]

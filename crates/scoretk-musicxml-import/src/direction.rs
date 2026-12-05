@@ -1123,6 +1123,7 @@ fn read_repeats(
             text: String::new(),
             placement,
             track,
+            tick: None,
             visible: true,
         }));
     } else if let Some(label) = coda {
@@ -1132,6 +1133,7 @@ fn read_repeats(
             text: String::new(),
             placement,
             track,
+            tick: None,
             visible: true,
         }));
     } else if fine {
@@ -1145,6 +1147,7 @@ fn read_repeats(
             },
             placement,
             track,
+            tick: None,
             visible: true,
         }));
     } else if let Some(_target) = to_coda {
@@ -1163,6 +1166,7 @@ fn read_repeats(
             },
             placement,
             track,
+            tick: None,
             visible: true,
         }));
     } else if da_capo {

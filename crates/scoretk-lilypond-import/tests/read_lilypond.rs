@@ -7673,6 +7673,42 @@ fn identifiant_entre_guillemets_echappes() {
 }
 
 #[test]
+fn barres_double_explicites_sont_conservees_au_milieu_des_mesures() {
+    // `lily/parser.yy::bar_line` : `\bar "||"` est une barre double explicite,
+    // même quand elle tombe entre deux temps (`faf44c30`). Le source réduit
+    // reproduit les deux `\bar "||"` de Morandi (l. 37 et l. 40) : celle qui
+    // précède le segno, puis celle du « Fine » avant la première volta.
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 3/4 \\partial 4 c'4 | c'2 \\bar \"||\"\n\\
+         \\repeat segno 2 { d'4 | e'2 \\bar \"||\" \\volta 2 \\fine \\volta 1 { f'2 | g'2 } } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    let doubles: Vec<_> = score
+        .measures
+        .iter()
+        .flat_map(|measure| &measure.segments)
+        .filter(|segment| segment.kind == scoretk_core::model::SegmentType::BarLine)
+        .filter_map(
+            |segment| match segment.element(scoretk_core::model::Track::from_raw(0)) {
+                Some(scoretk_core::model::SegmentItem::BarLine(bar))
+                    if bar.kind == scoretk_core::model::BarLineType::Double =>
+                {
+                    Some(segment.tick)
+                }
+                _ => None,
+            },
+        )
+        .collect();
+    assert_eq!(
+        doubles,
+        [
+            scoretk_core::model::Fraction::new(3, 4),
+            scoretk_core::model::Fraction::new(3, 2)
+        ],
+        "les deux barres doubles doivent rester à leur instant : {doubles:?}"
+    );
+}
+
+#[test]
 fn repeat_segno_ne_decale_pas_la_suite() {
     // `scm/music-functions.scm::make-repeat` construit un `SegnoRepeatedMusic`
     // avec le même itérateur qu'un volta (`scm/define-music-types.scm`) : le
@@ -7740,6 +7776,34 @@ fn repeat_segno_marque_segno_fine_et_ds() {
         panic!("marqueur Fine attendu");
     };
     assert_eq!((fine.label.as_str(), fine.text.as_str()), ("fine", "Fine"));
+}
+
+#[test]
+fn repeat_segno_garde_le_tick_de_la_levee() {
+    // `lily/repeat-styler.cc:131-137` : `SegnoMarkEvent` est envoyé au début
+    // du corps de `\repeat segno`. Ici le corps commence sur `d'4`, troisième
+    // temps de la mesure 2 : le segno doit porter ce tick, pas celui de la
+    // barre qui ouvre la mesure.
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 3/4 \\partial 4 c'4 | c'2 \\repeat segno 2 { d'4 } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    let segno = score.measures[1]
+        .repeat_marks
+        .iter()
+        .find_map(|mark| match mark {
+            scoretk_core::model::RepeatMark::Marker(marker)
+                if marker.kind == scoretk_core::model::MarkerType::Segno =>
+            {
+                Some(marker)
+            }
+            _ => None,
+        })
+        .expect("marqueur segno");
+    assert_eq!(
+        segno.tick,
+        Some(scoretk_core::model::Fraction::new(3, 4)),
+        "le segno est attaché à la levée, pas à la barre de mesure"
+    );
 }
 
 #[test]

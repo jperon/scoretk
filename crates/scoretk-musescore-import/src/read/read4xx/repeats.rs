@@ -71,6 +71,7 @@ pub(super) fn read_marker(element: &Element, staff_index: usize) -> Marker {
             .unwrap_or_default(),
         placement: placement(element.child("placement")),
         track: measure_track(staff_index),
+        tick: None,
         visible: element
             .child("visible")
             .and_then(Element::int)

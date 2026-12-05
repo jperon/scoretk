@@ -3556,6 +3556,11 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
                     text,
                     placement: Placement::Above,
                     track,
+                    // `lily/repeat-styler.cc:131-137` : le segno est envoyé au
+                    // début du corps, qui peut être une levée au milieu de la
+                    // mesure. Conserver son tick pour que la gravure l'ancre
+                    // sur cette note et non sur la barre de début.
+                    tick: Some(tick),
                     visible: true,
                 }));
             return;

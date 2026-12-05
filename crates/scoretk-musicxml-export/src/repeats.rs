@@ -828,6 +828,7 @@ mod tests {
             text: text.to_owned(),
             placement: Placement::Above,
             track,
+            tick: None,
             visible: true,
         })
     }
@@ -847,6 +848,7 @@ mod tests {
             text: "segno".to_owned(),
             placement: Placement::Above,
             track,
+            tick: None,
             visible: false,
         };
         score.measures[first].repeat_marks = vec![RepeatMark::Marker(marker)];

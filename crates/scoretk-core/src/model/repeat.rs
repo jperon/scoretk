@@ -30,6 +30,7 @@
 //! [`super::Spanner`].
 
 use super::annotation::Placement;
+use super::fraction::Fraction;
 use super::ids::Track;
 
 /// Type d'un marqueur de reprise.
@@ -117,6 +118,12 @@ pub struct Marker {
     pub placement: Placement,
     /// Piste d'attache (`staffIdx * VOICES`, comme `MeasureRead`).
     pub track: Track,
+    /// Instant précis du marqueur dans sa mesure, quand il ne tombe pas sur
+    /// la barre de début. Un `\repeat segno` de LilyPond grave son segno au
+    /// début du corps, qui peut être une levée en milieu de mesure
+    /// (`lily/repeat-styler.cc:131-137`) : `None` garde l'ancrage
+    /// historique sur la barre (début ou fin) de la mesure.
+    pub tick: Option<Fraction>,
     /// Visibilité du marqueur (`<visible>0</visible>`) : un marqueur invisible
     /// n'écrit que son `<sound>`, sans `<direction>` (`exportmusicxml.cpp:6354`).
     pub visible: bool,

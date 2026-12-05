@@ -855,6 +855,7 @@ fn repeat_mark(name: &str, track: Track) -> RepeatMark {
             text: "segno".to_owned(),
             placement: Placement::Above,
             track,
+            tick: None,
             visible: true,
         }),
         "coda" | "To Coda" => RepeatMark::Marker(Marker {
@@ -863,6 +864,7 @@ fn repeat_mark(name: &str, track: Track) -> RepeatMark {
             text: "To Coda".to_owned(),
             placement: Placement::Above,
             track,
+            tick: None,
             visible: true,
         }),
         "Fine" => RepeatMark::Marker(Marker {
@@ -871,6 +873,7 @@ fn repeat_mark(name: &str, track: Track) -> RepeatMark {
             text: "Fine".to_owned(),
             placement: Placement::Above,
             track,
+            tick: None,
             visible: true,
         }),
         "D.S." => RepeatMark::Jump(Jump::new(

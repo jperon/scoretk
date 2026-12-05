@@ -5628,6 +5628,31 @@ keeps the second `\score` (`\unfoldRepeats \musique \midi`: 33 measures, no
 mark, as before); its engraved `\score` alone gives 25 measures with the segno
 at m. 9, « Fine » at m. 17 and « D.S. al Fine » at m. 25.
 
+#### Morandi bars, segno and final measure (2026-12-05)
+
+Checked against the read-only source and its LilyPond PDF
+(`R-P-Morandi-Courons-à-la-fête.ly`, `--verovio-lyric-size 6`, pages 0 and 1).
+
+- The two explicit `\bar "||"` (soprano lines 37 and 40) are mid-measure
+  barlines, kept by `faf44c30` as `SegmentType::BarLine` segments at ticks 3/4
+  and 3/2 in the reduced test: the first before the segno, the second under
+  « Fine » before the first volta. Reduced test
+  `barres_double_explicites_sont_conservees_au_milieu_des_mesures`, verified in
+  both rendered pages; no code change.
+- `lily/repeat-styler.cc:131-137` sends `SegnoMarkEvent` at the start of the
+  repeat body, here the `g,4` pickup in the middle of measure 9. `Marker` now
+  carries an optional `tick` (`None` keeps the old barline anchor); the reader
+  records it and the page pass resolves it to a segment x through the shared
+  grid, instead of drawing the glyph at the measure's opening barline. Reduced
+  tests `repeat_segno_garde_le_tick_de_la_levee` (reading) and
+  `segno_est_grave_sur_la_levee_pas_au_debut_de_mesure` (engraving).
+- With `\partial 4` (`lily/timing-translator.cc:86-117`, negative
+  `measurePosition`), the last measure ends where the music ends. The
+  MuseScore import's trailing gap rest was written back as `r4` by the LilyPond
+  writer; the writer now drops a trailing gap rest and its spacer in the last
+  measure of a pickup score. Reduced test
+  `derniere_mesure_incomplete_sans_silence_invente`; corpus snapshots unchanged.
+
 ### `ra` next groups — causes 2–4 (measured)
 
 2. **`\makeClusters` staff** (`scm/music-functions.scm::note-to-cluster`):

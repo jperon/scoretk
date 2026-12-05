@@ -234,6 +234,76 @@ fn a_bar_line_that_closes_a_measure_replaces_the_end_bar_line() {
     );
 }
 
+/// Un `\repeat segno` dont le corps commence sur la levée : le segno est un
+/// `SegnoMarkEvent` envoyé au début du corps (`lily/repeat-styler.cc:131-137`),
+/// ici à la deuxième note d'une mesure 3/4, et non sur sa barre de début.
+fn segno_sur_levee_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(3, 4));
+    header_segments(&mut measure);
+    for (index, duration) in [Duration::quarter(), Duration::half()]
+        .into_iter()
+        .enumerate()
+    {
+        let note = score.add_note(Note::new(77, 13));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut chord_rest = ChordRest::chord(duration);
+        chord_rest.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(
+            SegmentType::ChordRest,
+            if index == 0 {
+                Fraction::ZERO
+            } else {
+                Fraction::new(1, 2)
+            },
+            1,
+        );
+        segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(chord_rest));
+        measure.add_segment(segment);
+    }
+    let mut segno = marker(MarkerType::Segno, "");
+    if let RepeatMark::Marker(ref mut value) = segno {
+        value.tick = Some(Fraction::new(1, 2));
+    }
+    measure.repeat_marks.push(segno);
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn segno_est_grave_sur_la_levee_pas_au_debut_de_mesure() {
+    let score = segno_sur_levee_score();
+    let list = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    let centre = |kind| {
+        list.items
+            .iter()
+            .filter(|item| item.kind == kind)
+            .filter_map(|item| item.bbox(&list).map(|b| (b.0 + b.2) / 2))
+            .collect::<Vec<_>>()
+    };
+    let noteheads = centre(ItemKind::Notehead);
+    let segno = centre(ItemKind::Marker);
+    assert_eq!(noteheads.len(), 2, "{noteheads:?}");
+    assert_eq!(segno.len(), 1, "{segno:?}");
+    assert!(
+        segno[0] > noteheads[0] + 4 * scoretk_engrave::SP,
+        "le segno doit suivre la levée, pas la barre de début : segno={} notes={segno:?}/{noteheads:?}",
+        segno[0]
+    );
+    assert!(
+        (segno[0] - noteheads[1]).abs() <= 2 * scoretk_engrave::SP,
+        "le segno doit être centré sur la levée : {} vs {}",
+        segno[0],
+        noteheads[1]
+    );
+}
+
 #[test]
 fn repeat_marks_follow_lyric_size() {
     use scoretk_engrave::PageSpec;
@@ -290,6 +360,7 @@ fn marker(kind: MarkerType, text: &str) -> RepeatMark {
         text: text.to_owned(),
         placement: Placement::Above,
         track: Track::from_raw(0),
+        tick: None,
         visible: true,
     })
 }

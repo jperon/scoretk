@@ -535,6 +535,7 @@ mod tests {
             text: label.into(),
             placement: Placement::Above,
             track: Track::from_raw(0),
+            tick: None,
             visible: true,
         }
     }

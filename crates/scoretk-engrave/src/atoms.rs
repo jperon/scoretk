@@ -163,6 +163,9 @@ pub struct RepeatMarkAtom {
     pub text: String,
     /// Draw at the measure's end bar line instead of its start.
     pub at_end: bool,
+    /// Segment index of a mark anchored inside its measure (a `\repeat segno`
+    /// whose body starts mid-measure), `None` for the usual bar-line anchor.
+    pub segment: Option<u16>,
     /// `Placement::Above` (the 4.7.4 default) or `Below`.
     pub placement: Placement,
 }
@@ -201,6 +204,7 @@ impl RepeatMarkAtom {
                     glyph,
                     text,
                     at_end: value.kind.is_stop_marker(),
+                    segment: None,
                     placement: value.placement,
                 })
             }
@@ -209,6 +213,7 @@ impl RepeatMarkAtom {
                 glyph: None,
                 text: value.text.clone(),
                 at_end: true,
+                segment: None,
                 placement: value.placement,
             }),
         }
@@ -2887,14 +2892,38 @@ pub fn compute_with_metrics(
                 // Morandi score). They are one visual decoration: keep the
                 // first occurrence of each (class, glyph/text, placement).
                 let mut marks: Vec<RepeatMarkAtom> = Vec::new();
-                for mark in measure
-                    .repeat_marks
-                    .iter()
-                    .filter_map(RepeatMarkAtom::from_model)
-                    .filter(|mark| !mark.is_empty())
-                {
-                    if !marks.contains(&mark) {
-                        marks.push(mark);
+                for mark in &measure.repeat_marks {
+                    let tick = match mark {
+                        RepeatMark::Marker(value) => value.tick,
+                        RepeatMark::Jump(_) => None,
+                    };
+                    let Some(mut drawn) = RepeatMarkAtom::from_model(mark) else {
+                        continue;
+                    };
+                    if drawn.is_empty() {
+                        continue;
+                    }
+                    // A `\repeat segno` whose body starts mid-measure carries
+                    // the tick of that first note; anchor the glyph on its
+                    // segment rather than on the measure's opening bar line
+                    // (`lily/repeat-styler.cc:131-137`).
+                    if let Some(tick) = tick {
+                        let segment = measure
+                            .segments
+                            .iter()
+                            .position(|segment| {
+                                segment.tick == tick && segment.kind == SegmentType::ChordRest
+                            })
+                            .or_else(|| {
+                                measure
+                                    .segments
+                                    .iter()
+                                    .position(|segment| segment.tick == tick)
+                            });
+                        drawn.segment = segment.and_then(|index| u16::try_from(index).ok());
+                    }
+                    if !marks.contains(&drawn) {
+                        marks.push(drawn);
                     }
                 }
                 atom.repeat_marks = marks;
