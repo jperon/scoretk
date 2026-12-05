@@ -56,6 +56,7 @@ pub mod repeat_list;
 mod smf_canonical;
 mod smf_text;
 pub mod timemap;
+mod unison;
 mod velocity;
 mod writer;
 

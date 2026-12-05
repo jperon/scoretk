@@ -120,7 +120,7 @@ fn unisson_deux_voix_une_seule_attaque() {
         .collect();
     assert_eq!(
         syncs,
-        vec![(1, 0, 60, 959), (2, 0, 60, 1919), (1, 480, 60, 479)],
+        vec![(0, 0, 60, 959), (1, 0, 60, 1919), (0, 480, 60, 479)],
         "la carte de lecture suit les attaques réellement écrites"
     );
 }

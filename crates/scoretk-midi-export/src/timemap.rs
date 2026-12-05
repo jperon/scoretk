@@ -411,6 +411,15 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// Attaques enregistrées jusqu'ici, dans l'ordre d'insertion du rendu.
+    ///
+    /// Utilisé par la fusion des unissons de même portée : chaque `NoteOn`
+    /// produit par le rendu a une attaque correspondante à la même position,
+    /// avant le tri de [`Builder::finish`].
+    pub(crate) fn notes_mut(&mut self) -> &mut Vec<NoteSync> {
+        &mut self.notes
+    }
+
     /// Enregistre une attaque de note, au même endroit que le `NoteOn`.
     pub(crate) fn attack(&mut self, attack: Attack) {
         if !self.capture {

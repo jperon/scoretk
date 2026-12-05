@@ -442,6 +442,7 @@ pub(crate) fn render(
         // Note events.
         let mut notes = Vec::new();
         let mut prev_chords = [0i64; VOICES];
+        let sync_start = timemap.notes_mut().len();
         for (segment_index, segment) in repeat_list.segments.iter().enumerate() {
             let offset = segment.utick - segment.tick;
             let bounded = segment.end_tick.is_some()
@@ -494,6 +495,13 @@ pub(crate) fn render(
                 );
             }
         }
+        // `Midi_walker::do_start_note` (`lily/midi-walker.cc` l. 85-115) :
+        // une attaque de même hauteur, même tick et même canal sur cette
+        // portée ne donne qu'un `Note On`, dont l'extinction est la plus
+        // tardive. La carte de lecture suit la même fusion.
+        let mut staff_syncs = timemap.notes_mut().split_off(sync_start);
+        super::unison::merge_same_staff_unisons(&mut notes, &mut staff_syncs);
+        timemap.notes_mut().append(&mut staff_syncs);
         track.events.extend(notes);
     }
 

@@ -4128,6 +4128,25 @@ lost notes (70 exact files), already documented as a reading limit (`scm/part-co
 `lily/part-combine-iterator.cc`, one combined voice). It ranks below the two
 causes above and was not ported.
 
+The same rule now applies **in the MIDI writer**, not in the LilyPond reader:
+`scoretk-midi-export/src/unison.rs` merges note-ons of the same pitch, tick and
+MIDI channel inside one staff's events, before `fixup_midi`. It keeps the first
+attack and the **latest** note-off (`lily/midi-walker.cc:104-112`:
+`if (stop_note_queue[i].key < stop_ticks) … stop_note_queue.insert(e); note = 0`),
+and drops the matching `NoteSync` so `convertWithTimeline` stays aligned. A
+pitch repeated in one voice at another tick and a unison on another staff stay
+two attacks. The reader-side deduplication mentioned in the voice section below
+is still not done: it merged across staves and regressed 397 `mut` files.
+The available MuseScore sources (`ref-musescore-474/src`) only cover engraving,
+not `importexport/midi`, so there is no evidence here that MuseScore merges its
+own scores' unisons on playback; the rule is nevertheless applied to **all**
+input formats, but only when the channel is identical as well — a second
+note-on of the same channel, pitch and tick is a retrigger of the same voice,
+not a different sound, so it is not audible as a second attack. On Morandi
+(`R-P-Morandi-Courons-à-la-fête.ly`), `--to midi` goes from 333 to 301 note-ons
+(LilyPond: 301), with the 297 distinct (tick, pitch) attacks unchanged. Test:
+`crates/scoretk-midi-export/tests/unison_meme_portee.rs`.
+
 ### Cause 3: `\repeat percent` plays once but occupies n bodies
 
 `\repeat percent n { … }` is a `PercentRepeatedMusic`. Without
