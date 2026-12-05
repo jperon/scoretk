@@ -1168,7 +1168,8 @@ struct CollisionChord {
 /// (`chordlayout.cpp:1887-2130`). Unisons with the same head, duration and
 /// dots share one notehead (`shareHeads`); a second shifts the down-stem
 /// chord so that the two stems align; overlapping notes shift the up-stem
-/// chord by a head width plus 0.15 sp.
+/// chord by a head width plus 0.15 sp, or 0.1 sp when only the up voice is
+/// dotted (`chordlayout.cpp:2112-2113`).
 fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
     let mut offsets = alloc::vec![0; chords.len()];
     let head = glyph_width("noteheadBlack");
@@ -1244,9 +1245,10 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
             }
         }
     } else if separation < 0 {
-        // // Port of `chordlayout.cpp:2116-2117`: overlapping notes (not a
-        // true unison, separation < 0) that cannot share heads shift the
-        // up-stem chord by 0.15 sp.
+        // Port of `chordlayout.cpp:2112-2117` for overlapping notes (not a
+        // true unison, separation < 0) that cannot share heads: the dotted
+        // up voice wins the first branch and shifts by 0.1 sp; otherwise the
+        // up-stem chord shifts by 0.15 sp.
         let shareable = ups.iter().all(|&up| {
             downs.iter().all(|&down| {
                 let a = chords[up];
@@ -1255,8 +1257,13 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
             })
         });
         if !shareable {
+            let shift = if up_dots && !down_dots {
+                SP / 10 // 0.1 sp (`chordlayout.cpp:2113`)
+            } else {
+                154 // 0.15 sp (`chordlayout.cpp:2117`)
+            };
             for &index in &ups {
-                offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2117`)
+                offsets[index] = head + shift;
             }
         }
     }
@@ -3603,6 +3610,14 @@ mod tests {
         assert_eq!(
             voice_collision_offsets(&overlap_sep),
             alloc::vec![head + 154, 0]
+        );
+        // Overlap (separation < 0) with a dotted up voice: the first branch
+        // `chordlayout.cpp:2112-2113` wins and shifts the up-stem chord by
+        // 0.1 sp, not by the 0.15 sp of the unison/fallback branches.
+        let overlap_up_sep = [chord(0, true, 4, 1), chord(1, false, 3, 0)];
+        assert_eq!(
+            voice_collision_offsets(&overlap_up_sep),
+            alloc::vec![head + SP / 10, 0]
         );
     }
 
