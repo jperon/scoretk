@@ -3809,3 +3809,90 @@ pages is 4.63 sp after the fix. `R-P-Morandi-Courons-à-la-fête.ly` uses one
 as its verse number (our writer emits one label per `\new Lyrics`) and keeps
 later labels only as text; `tests/lyrics_gap.rs` pins the 3–7 sp baseline for
 a low melody, and `read_lilypond.rs` pins the verse and the four labels.
+
+## 50. Chord symbols follow `lyricSize` (harmony-text-size, 2026-12-05)
+
+Cantus' "Taille du texte" knob reaches `engrave` as `lyricSize` (Verovio MEI
+units, default 4.5). It moved lyrics, dynamics, tempo and repeat marks, but
+`Annotation::Harmony` was still drawn at an em derived from `lyric_em / 10 pt
+em`: at the default 4.5 that gave 0.58 × the 12 pt `harmonyFontSize` style on
+a Verovio-sized page, and the ratio, while linear in `lyricSize`, was not the
+requested `lyricSize / 4.5`. `PageSpec` now keeps the MEI value next to the
+lyric em, and `layout::harmony_em` uses exactly `12 pt * lyricSize / 4.5`
+(`style.rs:131`): 4.5 and the unoptioned print path keep the 12 pt style, 9
+doubles it. The same em feeds `atoms::TextMetrics::harmony_em`, the skyline
+(the display-list boxes carry the drawn size) and collision autoplace.
+
+Because `TEXT_WIDTH_SPACING` is off on the print path, chord symbols need
+their own horizontal demand at **every** size: the atom pass reserves each
+label's Edwin *ink* box (left-aligned `harmonyAlign`, not the centred-text
+half-sum and not the sum of advances, which let 'm' overhang) and shifts the
+segment base, its events and annotations by the deficit, as the lyric pass
+does. The reserve must be applied **after** a segment has advanced `x`
+(clef/key/header widths): applying it at the segment's entry x made the next
+label's distance look larger than the drawn one and left `DmEm` / `DmEmAm`
+touching on La Mouette. This runs on **all** segments, not only ChordRests: LilyPond's
+`ChordNames` grid attaches labels to header/bar-line segments too, and the
+reader keeps the printed label in `Harmony::name` when `text` is empty.
+The gap between two consecutive labels is `harmonyHarmonyDistance` 0.5 sp
+(`styledef.cpp:357-358`), the value of the (Harmony, Harmony) entry of the
+padding table (`paddingtable.cpp:184`) and the default of `minHarmonyDistance`
+used by Harmony autoplace (`style.cpp:675`, `dom/harmony.cpp:317`,
+`tlayout.cpp:2519-2527`). Being a written distance, it is scaled by the same
+`lyricSize / 4.5` as the font: 512 fixed units at 4.5, 796 at 7. It is kept
+across measure boundaries until a real system break.
+
+Measured on `LaMouetteGrise_EtBerceDansLaBrise.ly` (26 harmony glyphs,
+1200 × 800 Verovio page): the first chord-symbol outline spans 3488 fixed
+units at 4.5 and 5426 at 7 (ratio 1.5556 = 7/4.5). The smallest gap between
+two chord *labels* on page 0 is 1181 fixed units at 4.5 (minimum 512) and 802
+at 7 (minimum 796), against touching/overlapping labels before the spacing
+fix. On system 2 (`y=40032`) the measured gaps between successive two-glyph
+labels are now 1165, 6498, 60910, 1166 and 887 fixed units at 7 (they were
+527 and 435 for `Dm`/`Em` before the final fix). Reduced tests in
+`crates/scoretk/tests/engrave_harmony_size.rs` read the *drawn SVG glyph boxes*
+of a LilyPond `Dm`/`Em` grid on 32nd notes and check every consecutive pair;
+they fail before the fix and pass after. PNG/SVG in `~/tmp/scoretk/harm-png/`.
+
+## 51. Lyric width reserve at large text sizes (lyric-width, 2026-12-05)
+
+The same rendering of `LaMouetteGrise_EtBerceDansLaBrise.ly` at `lyricSize 7`
+on unmodified `dev` (`d9275780`, SVG SHA-256 `a89d61c1…`) already showed
+`3. Tiensbon` and the last word of the first system overflowing the staff:
+both defects predate the chord-symbol work.
+
+`breaking::compute_with_atoms` ignores encoded breaks when the caller sets
+`breaks: auto`, but the atom pass still cleared `prev_lyrics` (and the harmony
+pair state) at each `<print new-system>`: the last syllable of the preceding
+measure was never compared with the first of the next, although both were on
+the same system. `compute_staff` now receives `ignore_encoded_breaks` and only
+resets the pair state at a break that is actually honoured.
+
+A long last syllable also overran the bar line: `paddingtable.cpp:207-211`
+fills the Lyrics row and column with `lyricsMinDistance` (0.25 sp,
+`styledef.cpp:78`), including (Lyrics, BarLine). The last chord segment now
+reserves `SP / 2 + width / 2 + lyricsMinDistance` for a syllable centred on
+its notehead (`lyricslayout.cpp`, `place_text_kind`). On page 0 the rightmost
+lyric ink moves from 169290 to 168124 fixed units, inside the staff's 168675.
+The reduced test `crates/scoretk-engrave/tests/lyric_width_reserve.rs` fails
+before the reserve (44881 > 36723) and passes after.
+
+## 52. One combined spacing pass (spacing-pass, 2026-12-05)
+
+Moving the chord reserve to the *final* segment x fixed the chord gaps but
+introduced three lyric regressions on La Mouette (`ve-nusdu`, `condui-ra,mon`,
+`deton`): the lyric demand was applied first, then the harmony demand shifted
+the segment again, leaving `prev_lyrics` stale by the harmony shift. The atom
+pass now computes both demands from the same pre-shift x, takes their maximum,
+applies **one** shift to the segment base, events, directions and the cursor,
+and records both pair states at the final x (`harmony_reserve_deficit`,
+`apply_segment_reserve`). This also keeps the noteheads of a segment ordered
+and spaced.
+
+`lyricsMinDistance` and the word space are written distances too: they are
+scaled by `lyricSize / 4.5` like the glyphs. At 7 the minimum word gap is 398
+fixed units (0.39 sp) instead of 256; the `lyrics_check.py` figure on page 0
+goes from 1 same-verse overlap and a 0.88 sp median gap to 0 overlaps and a
+1.42 sp median gap. The SVG test
+`tight_chords_lyrics_and_notes_share_one_reserved_grid` checks chord ink gaps,
+syllable ink gaps and notehead order on a reduced LilyPond chord/lyric grid.

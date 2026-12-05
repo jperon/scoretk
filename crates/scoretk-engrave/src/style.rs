@@ -129,6 +129,13 @@ pub const STAFF_TEXT_POS_BELOW: i32 = 5 * SP / 2;
 /// Chord symbols (`harmonyFontSize` 12 pt, `harmonyPosAbove` -1 sp in
 /// `engraving/style/styledef.cpp`).
 pub const HARMONY_FONT_SIZE: f64 = 12.0;
+/// // Port of `minHarmonyDistance` and `harmonyHarmonyDistance`, both 0.5 sp
+/// in `styledef.cpp:357-358`; `style.cpp:675` initialises the latter from the
+/// former. `paddingtable.cpp:183-184` uses it for (Harmony, Harmony) and half
+/// of it for (BarLine, Harmony). Vertically, `dom/harmony.cpp:317` maps
+/// `minHarmonyDistance` to `Pid::MIN_DISTANCE` used by the autoplace of
+/// `TLayout::layout` (`tlayout.cpp:2519-2527`).
+pub const HARMONY_HARMONY_DISTANCE: i32 = SP / 2;
 pub const HARMONY_POS_ABOVE: i32 = -SP;
 pub const HARMONY_POS_BELOW: i32 = 2 * SP;
 

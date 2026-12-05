@@ -1551,7 +1551,7 @@ pub const LYRIC_SHAPE_SPACING: bool = true;
 /// spatium is wrong on a screen whose staff space is not the print one, and
 /// a zoomed-out staff then reserves far less than the drawn syllable width
 /// (§ 36 of `docs/agents/engraving.md`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextMetrics {
     /// Lyric syllable em (`styledef.cpp:878`, `lyricsPosBelow` family).
     pub lyric_em: i32,
@@ -1559,6 +1559,16 @@ pub struct TextMetrics {
     pub harmony_em: i32,
     /// Tempo text em (`computePadding`, `:1567-1581`).
     pub tempo_em: i32,
+    /// Whether chord symbols reserve their own width in the spacing pass.
+    /// `TEXT_WIDTH_SPACING` keeps the other text families off the print path.
+    pub harmony_spacing: bool,
+    /// Minimum gap between two chord symbols, in fixed staff spaces. It is a
+    /// *text* distance: 0.5 sp (`HARMONY_HARMONY_DISTANCE`, `styledef.cpp:357`)
+    /// scaled by the same `lyricSize / 4.5` as the chord-symbol font.
+    pub harmony_distance: i32,
+    /// Ratio `lyricSize / 4.5` used to scale written text distances (the
+    /// `lyricsMinDistance` and word gaps of the padding table).
+    pub text_size_scale: f64,
 }
 
 /// Font em in fixed staff spaces for a point size (`styledef.cpp:1209-1223`).
@@ -1568,6 +1578,15 @@ fn text_em(spatium_mm: f64, font_size: f64, text_scale: f64) -> i32 {
     let spatium = spatium_mm.max(0.1);
     let em = ((font_size * 25.4 / 72.0) / spatium * SP as f64) as i32;
     (em as f64 * text_scale.max(0.1)) as i32
+}
+
+/// `harmonyHarmonyDistance` scaled with the text size. It is a written
+/// indication like the chord symbol itself: at `lyricSize = 9` the 0.5 sp
+/// style gap becomes 1 sp. Without an explicit MEI value the style is kept.
+fn scaled_harmony_distance(lyric_size: f64) -> i32 {
+    (crate::style::HARMONY_HARMONY_DISTANCE as f64 * lyric_size.max(0.0)
+        / crate::options::VEROVIO_LYRIC_SIZE)
+        .round() as i32
 }
 
 impl TextMetrics {
@@ -1583,6 +1602,9 @@ impl TextMetrics {
             ),
             harmony_em: text_em(style.spatium_mm, 12.0, text_scale),
             tempo_em: text_em(style.spatium_mm, 12.0, text_scale),
+            harmony_spacing: true,
+            harmony_distance: crate::style::HARMONY_HARMONY_DISTANCE,
+            text_size_scale: 1.0,
         }
     }
 
@@ -1592,8 +1614,17 @@ impl TextMetrics {
     pub fn from_page(spec: &PageSpec) -> Self {
         Self {
             lyric_em: crate::layout::lyric_em(spec),
-            harmony_em: crate::layout::text_em(spec, 12.0),
+            harmony_em: crate::layout::harmony_em(spec),
             tempo_em: crate::layout::text_em(spec, 12.0),
+            harmony_spacing: true,
+            harmony_distance: scaled_harmony_distance(
+                spec.lyric_size_mei
+                    .unwrap_or(crate::options::VEROVIO_LYRIC_SIZE),
+            ),
+            text_size_scale: spec
+                .lyric_size_mei
+                .unwrap_or(crate::options::VEROVIO_LYRIC_SIZE)
+                / crate::options::VEROVIO_LYRIC_SIZE,
         }
     }
 
@@ -1649,10 +1680,101 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
         };
         if let Some(index) = index {
             let em = if index == 1 { harmony_em } else { tempo_em };
-            widths[index] = widths[index].max(text_width(annotation.text(), em, false));
+            let fallback;
+            let text = if index == 1 {
+                match &annotation.annotation {
+                    Annotation::Harmony(harmony) if harmony.text.is_empty() => {
+                        fallback = harmony.name.as_str();
+                        fallback
+                    }
+                    _ => annotation.text(),
+                }
+            } else {
+                annotation.text()
+            };
+            // A chord symbol is left aligned at its segment x: its shape is
+            // the Edwin *ink* box, not the sum of advances. Reserving the
+            // advance let 'm' overhang the gap and left two labels touching.
+            let width = if index == 1 {
+                let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+                (right - left).max(0)
+            } else {
+                text_width(text, em, false)
+            };
+            widths[index] = widths[index].max(width);
         }
     }
     widths
+}
+
+/// Ink width of the chord symbols attached to any segment (not only a
+/// ChordRest one): LilyPond's `ChordNames` grid also puts them on header and
+/// bar-line segments, and they must take part in the same spacing.
+fn harmony_annotation_width(segment: &scoretk_core::model::Segment, em: i32) -> i32 {
+    let mut width = 0;
+    for annotation in &segment.annotations {
+        if let Annotation::Harmony(harmony) = &annotation.annotation {
+            // Same display text as `place_directions`: LilyPond's ChordNames
+            // reader keeps the label in `name` and leaves `text` empty.
+            let text = if harmony.text.is_empty() {
+                harmony.name.as_str()
+            } else {
+                harmony.text.as_str()
+            };
+            let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+            width = width.max((right - left).max(0));
+        }
+    }
+    width
+}
+
+/// Horizontal demand of a chord symbol: its drawn ink plus the scaled
+/// `harmonyHarmonyDistance` after the previous label's ink. The extra 128
+/// fixed units cover the rounding of Edwin outlines and of the stretched grid.
+/// This is a *demand*, not a shift: the caller takes the max with the lyric and
+/// note demands and applies it once per segment.
+fn harmony_reserve_deficit(
+    x: i32,
+    last: (i32, i32),
+    width: i32,
+    distance: i32,
+    measure_origin: i32,
+) -> i32 {
+    if width == 0 || last.1 == 0 {
+        return 0;
+    }
+    let needed = last.1 + distance + 128;
+    let have = measure_origin + x - last.0;
+    (needed - have).max(0)
+}
+
+/// Applies the segment's single combined reserve to the cursor, the shared
+/// segment base and everything anchored on that segment. Both the atom widths
+/// and the drawn grid then see the same x.
+fn apply_segment_reserve(
+    x: &mut i32,
+    base: &mut i32,
+    events: &mut [Atom],
+    directions: &mut [DirectionAtom],
+    ordinal: usize,
+    segment: u16,
+    deficit: i32,
+) {
+    if deficit == 0 {
+        return;
+    }
+    *x += deficit;
+    *base += deficit;
+    for event in events.iter_mut() {
+        if event.segment == segment {
+            event.x += deficit;
+        }
+    }
+    for direction in directions.iter_mut() {
+        if direction.measure == ordinal && direction.segment == segment {
+            direction.x += deficit;
+        }
+    }
 }
 
 /// Width a stanza label adds to the *left* of a syllable's shape.
@@ -1729,15 +1851,19 @@ fn lyric_pair_distance(
     previous_width: i32,
     width: i32,
     style: &StyleSettings,
+    text_scale: f64,
 ) -> i32 {
+    // `lyricsMinDistance` and the word space are written distances: they
+    // follow "Taille du texte" like the glyphs themselves. At 4.5 (or without
+    // the option) the factor is 1 and the print layout is unchanged.
     let table = (style.lyrics_min_distance_sp * SP as f64) as i32;
-    let mut padding = table.max(SP / 10);
+    let mut padding = ((table.max(SP / 10) as f64 * text_scale).round() as i32).max(1);
     if matches!(previous, LyricsSyllabic::Begin | LyricsSyllabic::Middle) {
         let dash_min = (style.lyrics_dash_min_length_sp * SP as f64) as i32;
         let dash_pad = (style.lyrics_dash_pad_sp * SP as f64) as i32;
         padding = padding.max(dash_min + 2 * dash_pad);
     } else {
-        padding = padding.max(LYRIC_WORD_SPACE);
+        padding = padding.max((LYRIC_WORD_SPACE as f64 * text_scale).round() as i32);
     }
     (previous_width + width) / 2 + padding
 }
@@ -1843,6 +1969,7 @@ fn compute_staff(
     extra: Option<Transpose>,
     metrics: TextMetrics,
     range: Option<crate::options::MeasureRange>,
+    ignore_encoded_breaks: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
     let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
@@ -1913,6 +2040,10 @@ fn compute_staff(
     // at a measure boundary; it is dropped when the system ends.
     let mut prev_lyrics: alloc::vec::Vec<Option<(i32, i32, LyricsSyllabic)>> =
         alloc::vec::Vec::new();
+    // Harmony shapes also reach across measure boundaries: a label on the
+    // first chord of a measure must clear the last one of the previous measure
+    // (`horizontalspacing.cpp:47-89` works on a whole system).
+    let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
     let mut system_x = 0;
 
     // Indices in the full `Score::measures`; the vector is compacted only for
@@ -2098,9 +2229,10 @@ fn compute_staff(
                 }
             }
         }
-        // Harmony/tempo shapes are measured but kept off (§9.23); lyrics use
-        // the pairwise shape spacing below instead.
-        let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
+        // Harmony/tempo shapes are measured but kept off (§9.23), except for
+        // chord symbols: `paddingtable.cpp:184` gives Harmony/Harmony a
+        // `harmonyHarmonyDistance` gap at every text size. Lyrics use the
+        // pairwise shape spacing below instead.
         let mut text_extra = 0;
         let last_cr_segment = measure
             .segments
@@ -2360,28 +2492,29 @@ fn compute_staff(
                 // dot and `minNoteDistance` widths (`:1216-1276`).
                 let text_widths = if TEXT_WIDTH_SPACING {
                     attached_text_widths(segment, metrics)
+                } else if metrics.harmony_spacing {
+                    // Harmony was already reserved for *every* segment above;
+                    // only tempo keeps the old centred-text rule here.
+                    let widths = attached_text_widths(segment, metrics);
+                    [0, 0, widths[2]]
                 } else {
                     [0; 3]
                 };
-                // Harmony/tempo only while their measured switch is on;
-                // lyrics are handled by `lyric_shape_widths` below.
-                for index in [1, 2] {
-                    let width = text_widths[index];
-                    if width == 0 || last_text[index].1 == 0 {
-                        continue;
-                    }
-                    let needed = (last_text[index].1 + width) / 2;
-                    let have = x - last_text[index].0;
+                // Tempo only while its measured switch is on; harmony was
+                // handled above, lyrics by `lyric_shape_widths` below.
+                let segment_start = events.len();
+                // Tempo keeps the centred-text rule; harmony uses the ink
+                // rule above on every segment, not just ChordRests.
+                if text_widths[2] > 0 && last_text[2].1 > 0 {
+                    let needed = (last_text[2].1 + text_widths[2]) / 2;
+                    let have = measure_origin + x - last_text[2].0;
                     if have < needed {
                         text_extra += needed - have;
                     }
                 }
-                for index in [1, 2] {
-                    if text_widths[index] > 0 {
-                        last_text[index] = (x, text_widths[index]);
-                    }
+                if text_widths[2] > 0 {
+                    last_text[2] = (measure_origin + x, text_widths[2]);
                 }
-                let segment_start = events.len();
                 // // Port of `horizontalspacing.cpp:262-327`
                 // (`collectSegments`/`computeMinWidth`): a segment's minimum
                 // width is the largest demand among the staves sharing that
@@ -2767,9 +2900,24 @@ fn compute_staff(
                 } else {
                     seg_stretch
                 };
+                let lyric_shapes = if LYRIC_SHAPE_SPACING {
+                    lyric_shape_widths(&events[segment_start..], metrics.lyric_em)
+                } else {
+                    Vec::new()
+                };
                 let mut final_width = max_segment_width.max(max_min_width);
                 if last_cr_segment == Some(segment_number) {
                     final_width = final_width.max(max_min_width + note_bar_distance);
+                    // `paddingtable.cpp:207-211` fills the Lyrics row (and
+                    // column) with `lyricsMinDistance`, so the last syllable
+                    // must clear the bar line by that much. MuseScore centres
+                    // the syllable's ink on the notehead (`lyricsAlign`), i.e.
+                    // `SP / 2 + width / 2` after the segment's base x.
+                    let lyric_pad =
+                        ((style.lyrics_min_distance_sp * SP as f64) as i32).max(SP / 10);
+                    for (_, width, _, _, _) in &lyric_shapes {
+                        final_width = final_width.max(SP / 2 + *width / 2 + lyric_pad);
+                    }
                     if false && measure.number >= 3 && measure.number <= 4 {
                         panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
                     }
@@ -2787,18 +2935,22 @@ fn compute_staff(
                 // A stanza label carried by this syllable extends its shape to
                 // the left, so its width is part of the demand (`lyricslayout
                 // .cpp:56-170`, `horizontalspacing.cpp:1216-1266`).
+                // One reserve pass per segment: lyric shapes, chord symbols
+                // and note widths each state a demand; only the largest is
+                // applied, once, to the segment base, events and annotations.
+                // Applying them in sequence left `prev_lyrics` stale by the
+                // harmony shift and stuck consecutive syllables together.
+                let mut lyric_deficit = 0;
+                let mut updates: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
                 if LYRIC_SHAPE_SPACING {
-                    let shapes = lyric_shape_widths(&events[segment_start..], metrics.lyric_em);
-                    let mut deficit = 0;
-                    let mut updates: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
-                    for (verse, width, extra, syllabic, lyric_x) in shapes {
+                    for (verse, width, extra, syllabic, lyric_x) in lyric_shapes {
                         if prev_lyrics.len() <= verse {
                             prev_lyrics.resize(verse + 1, None);
                         }
                         if let Some((previous_x, previous_width, previous_syllabic)) =
                             prev_lyrics[verse]
                         {
-                            // The stanza label hangs to the left of this
+                            // A stanza label hangs to the left of this
                             // syllable, so the previous syllable must clear
                             // that extra reach as well as the syllable itself.
                             let needed = lyric_pair_distance(
@@ -2806,41 +2958,44 @@ fn compute_staff(
                                 previous_width,
                                 width,
                                 style,
+                                metrics.text_size_scale,
                             ) + extra;
                             let have = measure_origin + lyric_x - previous_x;
-                            deficit = deficit.max(needed - have);
+                            lyric_deficit = lyric_deficit.max(needed - have);
                         }
                         updates.push((verse, width, syllabic, lyric_x));
                     }
-                    if deficit > 0 {
-                        x += deficit;
-                        if let Some(base) = segment_bases.last_mut() {
-                            *base += deficit;
-                        }
-                        for event in &mut events[segment_start..] {
-                            event.x += deficit;
-                        }
-                        // A direction belongs to this segment as much as its
-                        // event does (`Segment::annotations()`,
-                        // `horizontalspacing.cpp:262-327`). The shift must
-                        // therefore move it too: `shared_segment_x` subtracts
-                        // the (shifted) base from the stored x, so leaving the
-                        // direction behind drew a dynamic left of its notehead
-                        // when a stanza label widened the syllable. MuseScore
-                        // centres the dynamic on the notehead instead
-                        // (`TLayout::layoutDynamic`, `tlayout.cpp:1810-1812`;
-                        // `DynamicsLayout::doLayoutDynamic`,
-                        // `dynamicslayout.cpp:64-97`, `centerOnNotehead`).
-                        for direction in &mut directions {
-                            if direction.measure == ordinal && direction.segment == seg {
-                                direction.x += deficit;
-                            }
-                        }
-                    }
-                    for (verse, width, syllabic, lyric_x) in updates {
-                        prev_lyrics[verse] =
-                            Some((measure_origin + lyric_x + deficit, width, syllabic));
-                    }
+                }
+                let harmony_width = if metrics.harmony_spacing {
+                    harmony_annotation_width(segment, metrics.harmony_em)
+                } else {
+                    0
+                };
+                let harmony_deficit = harmony_reserve_deficit(
+                    x,
+                    last_text[1],
+                    harmony_width,
+                    metrics.harmony_distance,
+                    measure_origin,
+                );
+                let deficit = lyric_deficit.max(harmony_deficit);
+                if let Some(base) = segment_bases.last_mut() {
+                    apply_segment_reserve(
+                        &mut x,
+                        base,
+                        &mut events,
+                        &mut directions,
+                        ordinal,
+                        seg,
+                        deficit,
+                    );
+                }
+                for (verse, width, syllabic, lyric_x) in updates {
+                    prev_lyrics[verse] =
+                        Some((measure_origin + lyric_x + deficit, width, syllabic));
+                }
+                if harmony_width > 0 {
+                    last_text[1] = (measure_origin + x, harmony_width);
                 }
                 x += final_width + shape_offset;
                 continue;
@@ -2935,6 +3090,34 @@ fn compute_staff(
                     _ => {}
                 }
             }
+            // Header/bar-line segments advance `x` in the block above, so the
+            // chord symbol's reserve must be applied *after* that: using the
+            // entry x understated the distance to the next label by the whole
+            // clef/key/header width ("DmEm" on the Mouette).
+            if metrics.harmony_spacing {
+                let width = harmony_annotation_width(segment, metrics.harmony_em);
+                let deficit = harmony_reserve_deficit(
+                    x,
+                    last_text[1],
+                    width,
+                    metrics.harmony_distance,
+                    measure_origin,
+                );
+                if let Some(base) = segment_bases.last_mut() {
+                    apply_segment_reserve(
+                        &mut x,
+                        base,
+                        &mut events,
+                        &mut directions,
+                        ordinal,
+                        seg,
+                        deficit,
+                    );
+                }
+                if width > 0 {
+                    last_text[1] = (measure_origin + x, width);
+                }
+            }
         }
 
         let mut atom = MeasureAtom {
@@ -2980,9 +3163,15 @@ fn compute_staff(
         // `HorizontalSpacing` works on one system at a time
         // (`horizontalspacing.cpp:47-89`); a lyric at the start of the next
         // system must not be pushed by the last syllable of this one.
-        if line_break {
+        // `breaking::compute_with_atoms` ignores encoded breaks when the
+        // caller asked for automatic layout. The spacing pass must do the
+        // same: clearing the pair state here dropped the distance between the
+        // last syllable of one encoded break and the first of the next, even
+        // though both were engraved on the same system ("Tiensbon").
+        if line_break && !ignore_encoded_breaks {
             system_x = 0;
             prev_lyrics.clear();
+            last_text = [(0, 0); 3];
         }
     }
     atoms
@@ -3022,7 +3211,12 @@ pub fn compute(score: &Score) -> Vec<Vec<MeasureAtom>> {
 /// page geometry differs (a screen page, a zoom) calls
 /// [`compute_with_metrics`] with [`TextMetrics::from_page`] instead.
 pub fn compute_with_options(score: &Score, options: &EngraveOptions) -> Vec<Vec<MeasureAtom>> {
-    let metrics = TextMetrics::from_style(&score.engraving.style, options.text_scale);
+    let mut metrics = TextMetrics::from_style(&score.engraving.style, options.text_scale);
+    // The print-style path does not carry a PageSpec; the caller's text size
+    // still scales written distances as it scales the font.
+    let size = options.lyric_size_mei.unwrap_or(options.lyric_size);
+    metrics.harmony_distance = scaled_harmony_distance(size);
+    metrics.text_size_scale = size / crate::options::VEROVIO_LYRIC_SIZE;
     compute_with_metrics(score, options, metrics)
 }
 
@@ -3054,6 +3248,7 @@ pub fn compute_with_metrics(
                 extra,
                 metrics.with_lyric_mag(staff.mag),
                 options.measure_range,
+                options.ignore_encoded_breaks,
             )
         })
         .collect();
@@ -3309,6 +3504,7 @@ mod tests {
             r1 - l1,
             r2 - l2,
             &score.engraving.style,
+            1.0,
         );
         assert!(needed > 0);
         assert!(
@@ -3328,15 +3524,15 @@ mod tests {
         // instead reserve the 0.5 sp dash room of `computeLyricsPadding`.
         let style = StyleSettings::for_version(4);
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style),
+            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
             2 * SP + LYRIC_WORD_SPACE
         );
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::End, 2 * SP, 2 * SP, &style),
+            lyric_pair_distance(LyricsSyllabic::End, 2 * SP, 2 * SP, &style, 1.0),
             2 * SP + LYRIC_WORD_SPACE
         );
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Begin, 2 * SP, 2 * SP, &style),
+            lyric_pair_distance(LyricsSyllabic::Begin, 2 * SP, 2 * SP, &style, 1.0),
             2 * SP
                 + (style.lyrics_dash_min_length_sp * SP as f64) as i32
                 + 2 * (style.lyrics_dash_pad_sp * SP as f64) as i32
@@ -3345,12 +3541,12 @@ mod tests {
         let mut style = style;
         style.lyrics_min_distance_sp = 1.0;
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style),
+            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
             3 * SP
         );
         style.lyrics_min_distance_sp = 0.0;
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style),
+            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
             2 * SP + LYRIC_WORD_SPACE
         );
     }
@@ -3397,15 +3593,15 @@ mod tests {
             score
         };
         let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
-        let plain = compute_staff(&score_with(false), 0, None, metrics, None);
-        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None);
+        let plain = compute_staff(&score_with(false), 0, None, metrics, None, false);
+        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None, false);
         let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
         let em = metrics.lyric_em;
         let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
         let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
-        let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style);
+        let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style, 1.0);
         assert!(
             lyric_gap >= needed,
             "segment gap {lyric_gap} must reserve the lyric pair distance {needed}"
@@ -3566,7 +3762,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false);
         assert!(
             atoms[0]
                 .events
@@ -3602,7 +3798,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false);
         let atom = &atoms[0];
         let right = atom
             .events
