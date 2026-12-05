@@ -255,8 +255,34 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
     xml.start_element("scoreDef", &page_refs);
     write_pg_head(xml, score);
     xml.start_element("staffGrp", &[]);
-    for (index, part) in score.parts.iter().enumerate() {
-        if !part.long_name.is_empty() || !part.short_name.is_empty() {
+    // Un groupe nommé englobe les parties qui portent le même `group_name` :
+    // MEI 5.1 distingue le `<label>` du `<staffGrp>` englobant des noms de
+    // portée portés par les `<staffGrp>`/`<staffDef>` intérieurs.
+    let mut open_group = false;
+    let mut current_group: Option<(String, String)> = None;
+    for part in &score.parts {
+        let group = part
+            .group_name
+            .as_ref()
+            .map(|name| (name.clone(), part.group_abbr.clone().unwrap_or_default()));
+        if group != current_group {
+            if open_group {
+                xml.end_element();
+            }
+            if let Some((name, abbr)) = &group {
+                xml.start_element("staffGrp", &[]);
+                xml.tag("label", name);
+                if !abbr.is_empty() {
+                    xml.tag("labelAbbr", abbr);
+                }
+                open_group = true;
+            } else {
+                open_group = false;
+            }
+            current_group = group;
+        }
+        let named = !part.long_name.is_empty() || !part.short_name.is_empty();
+        if named {
             xml.start_element("staffGrp", &[]);
             xml.tag("label", &part.long_name);
             if !part.short_name.is_empty() {
@@ -329,6 +355,15 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
                 .map(|(key, value)| (key.as_str(), value.as_str()))
                 .collect();
             xml.start_element("staffDef", &refs);
+            // Les noms long/court sont aussi portés au niveau de la portée :
+            // `mei_staffDef` admet `model.labelLike` (`<label>`, `<labelAbbr>`),
+            // ce qui les distingue du nom du `<staffGrp>` englobant.
+            if named {
+                xml.tag("label", &part.long_name);
+                if !part.short_name.is_empty() {
+                    xml.tag("labelAbbr", &part.short_name);
+                }
+            }
             // Une partie sans libellé n'a pas de `<staffGrp>` portant un
             // `<instrDef>` : écrire la définition dans son premier
             // `<staffDef>` rend l'identité et les paramètres MIDI lisibles.
@@ -379,11 +414,13 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
             }
             xml.tag_empty("clef", &clef_attrs);
             xml.end_element();
-            let _ = index;
         }
-        if !part.long_name.is_empty() || !part.short_name.is_empty() {
+        if named {
             xml.end_element();
         }
+    }
+    if open_group {
+        xml.end_element();
     }
     xml.end_element();
     xml.end_element();

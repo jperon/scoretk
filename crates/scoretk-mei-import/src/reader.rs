@@ -97,6 +97,14 @@ pub(crate) struct Reader<'a> {
     /// le numérateur réduit dans `Measure::time_sig_numerator` ; sans cette
     /// table le lecteur ne peut pas retrouver le dénominateur écrit.
     pub(crate) beat_denominators: Vec<i64>,
+    /// `(portée, voix, couplet)` → libellé du couplet (`<verse><label>`).
+    ///
+    /// MEI porte le `<label>` sur chaque `<verse>`, mais un encodage peut ne
+    /// le mettre que sur la première syllabe : le libellé appartient à la
+    /// ligne de paroles entière, pas à cette syllabe. Deux lignes de voix
+    /// différentes peuvent porter des libellés différents pour un même
+    /// numéro de couplet.
+    pub(crate) verse_stanzas: BTreeMap<(usize, u8, usize), String>,
 }
 
 impl<'a> Reader<'a> {
@@ -138,6 +146,7 @@ impl<'a> Reader<'a> {
             pending_graces: Vec::new(),
             signatures_pending: true,
             beat_denominators: Vec::new(),
+            verse_stanzas: BTreeMap::new(),
         };
         reader.build_staff_layer_map(score_node);
         reader.read_mei_head();

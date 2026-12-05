@@ -259,6 +259,14 @@ pub struct Part {
     pub long_name: String,
     /// Nom court affiché sur les portées suivantes.
     pub short_name: String,
+    /// Nom du groupe (crochet/accolade nommé) contenant cette partie.
+    ///
+    /// MEI 5.1 porte ce nom sur le `<staffGrp>` englobant, distinct des
+    /// `<label>`/`<labelAbbr>` des `<staffGrp>`/`<staffDef>` qui nomment la
+    /// portée. Les portées d'un même groupe portent la même valeur.
+    pub group_name: Option<String>,
+    /// Abréviation du nom de groupe (`<labelAbbr>` du `<staffGrp>` englobant).
+    pub group_abbr: Option<String>,
     /// Instrument principal de la partie.
     pub instrument: Instrument,
     /// Vrai si la partie est affichée dans la partition (`Part::show`,
@@ -299,6 +307,8 @@ impl Part {
             },
             long_name,
             short_name,
+            group_name: None,
+            group_abbr: None,
             instrument_changes: Vec::new(),
             staves: Vec::new(),
             visible: true,
