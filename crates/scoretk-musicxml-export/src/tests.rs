@@ -499,6 +499,37 @@ fn placement_des_paroles_par_defaut_et_au_dessus() {
     assert!(xml.contains("<lyric number=\"2\" placement=\"above\">"));
 }
 
+/// Une étiquette de couplet lue depuis `\set stanza` n'est pas un numéro de
+/// vers : elle est écrite dans l'attribut XSD 4.0 `name` de `<lyric>`
+/// (`musicxml.xsd`, `complexType lyric` : « The lyric number indicates
+/// multiple lines, though a name can be used as well »). MuseScore 4.7.4
+/// n'écrit pas cet attribut et l'ignore à la lecture, donc le porteur est
+/// additif et ne change pas la conformité de l'export.
+#[test]
+fn etiquette_de_couplet_dans_l_attribut_name() {
+    let mut score = Score::new();
+    let (_, staff) = piano(&mut score);
+    let track = Track::new(staff, 0);
+
+    let mut measure = ajouter_mesure(0, Fraction::ZERO, Fraction::ONE, Fraction::ONE);
+    ajouter_clef(&mut score, &mut measure, track, ClefType::G);
+    let note = score.add_note(Note::new(69, tpc::A));
+    let mut chord_rest = ChordRest::chord(Duration::whole());
+    chord_rest.lyrics.push(
+        Lyrics::new(0, LyricsSyllabic::Begin, "Cou").with_stanza("1."),
+    );
+    let mut refrain = Lyrics::new(1, LyricsSyllabic::Single, "Bergers").with_stanza("R.");
+    refrain.placement = Placement::Above;
+    chord_rest.lyrics.push(refrain);
+    chord_rest.chord_mut().expect("accord").notes.push(note);
+    ajouter_element(&mut score, &mut measure, track, Fraction::ZERO, chord_rest);
+    score.add_measure(measure);
+
+    let xml = export_musicxml(&score).expect("export");
+    assert!(xml.contains("<lyric number=\"1\" name=\"1.\">"));
+    assert!(xml.contains("<lyric number=\"2\" name=\"R.\" placement=\"above\">"));
+}
+
 #[test]
 fn defaults_de_page_et_credits_positionnes() {
     let mut score = Score::new();
