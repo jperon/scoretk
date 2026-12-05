@@ -45,6 +45,23 @@ fn mei_is_detected_by_extension_and_namespace() {
     assert!(Format::Mei.supports_write());
 }
 
+/// Un `<title/>` vide est l'emplacement du titre principal : il précède le
+/// sous-titre, qui ne doit pas être lu comme le titre de l'œuvre.
+#[test]
+fn empty_title_slot_keeps_the_subtitle_separate() {
+    const MEI: &[u8] = br#"<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+      <meiHead><fileDesc><titleStmt>
+        <title/><title type="subordinate">Sous-titre</title>
+      </titleStmt></fileDesc></meiHead>
+      <music><body><mdiv><score><section><measure n="1"><staff n="1"><layer n="1">
+        <note dur="4" pname="c" oct="4"/>
+      </layer></staff></measure></section></score></mdiv></body></music>
+    </mei>"#;
+    let score = read(MEI, Format::Mei).expect("MEI import");
+    assert_eq!(score.metadata.work_title, "");
+    assert_eq!(score.metadata.subtitle, "Sous-titre");
+}
+
 #[test]
 fn mei_round_trip_through_the_facade() {
     let score = read(MEI, Format::Mei).expect("MEI import");
