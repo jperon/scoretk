@@ -1011,6 +1011,12 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             document.show_last_length.unwrap_or(Fraction::ZERO),
         );
     }
+    // LilyPond : volume par défaut 90/127 et égaliseur d'instrument
+    // (`scm/midi.scm` l. 40-53, `lily/dynamic-performer.cc`
+    // `equalize_volume`). On fixe ces valeurs comme une nuance invisible à
+    // l'origine de chaque portée, pour que le rendu MIDI (et lui seul)
+    // retrouve le comportement de LilyPond sans toucher aux autres formats.
+    apply_lilypond_midi_defaults(&mut score);
     score
 }
 
@@ -1743,6 +1749,95 @@ fn apply_midi_levels(instrument: &mut Instrument, expression: Option<f64>, pan: 
     }
     if let Some(pan) = pan {
         instrument.pan = Some(to_controller(pan));
+    }
+}
+
+/// Égaliseur d'instrument de LilyPond (`scm/midi.scm` l. 40-53 :
+/// `instrument-equalizer-alist`), sous forme d'intervalle `(min, max)`.
+/// Les instruments absents de la table gardent la plage complète (0, 1), comme
+/// `default-instrument-equalizer` qui renvoie `#f` (`ly/midi-init.ly` l. 54-55)
+/// et laisse `equalize_volume` inchangé (`lily/dynamic-performer.cc`
+/// l. 326-334 : le `else` ne fait rien quand `is_number_pair` est faux).
+fn lilypond_equalizer(program: Option<u8>) -> (f64, f64) {
+    match program {
+        Some(73) => (0.0, 0.7), // flute
+        Some(68) => (0.0, 0.7), // oboe
+        Some(71) => (0.0, 0.7), // clarinet
+        Some(70) => (0.0, 0.6), // bassoon
+        Some(60) => (0.1, 0.7), // french horn
+        Some(56) => (0.1, 0.8), // trumpet
+        Some(47) => (0.2, 0.9), // timpani
+        Some(40) => (0.2, 1.0), // violin
+        Some(41) => (0.1, 0.7), // viola
+        Some(42) => (0.2, 0.8), // cello
+        Some(43) => (0.2, 0.8), // contrabass
+        _ => (0.0, 1.0),
+    }
+}
+
+/// Applique l'égaliseur à une vélocité MIDI (0-127) : `min + vol * (max - min)`,
+/// avec `vol = v / 127`, puis conversion en 0-127 par troncature
+/// (`lily/dynamic-performer.cc` l. 319-334, `Interval::length`).
+fn equalize_velocity(value: u8, min: f64, max: f64) -> u8 {
+    let volume = min + (max - min) * (f64::from(value) / 127.0);
+    (volume * 127.0).floor().clamp(0.0, 127.0) as u8
+}
+
+/// Fixe le volume par défaut de LilyPond (90/127) et l'égaliseur d'instrument
+/// pour la musique sans nuance, sous forme d'une nuance invisible à l'origine
+/// de chaque portée. Les nuances explicites sont réégalisées selon le même
+/// intervalle.
+fn apply_lilypond_midi_defaults(score: &mut Score) {
+    let staff_count = score.staves.len();
+    for staff_index in 0..staff_count {
+        let staff_id = score.staves[staff_index].id;
+        let part_id = score.staves[staff_index].part;
+        let program = score.parts[part_id.index()].instrument.midi_program;
+        let (min, max) = lilypond_equalizer(program);
+
+        // Réégalise les nuances explicites de cette portée.
+        for measure in &mut score.measures {
+            for segment in &mut measure.segments {
+                for entry in &mut segment.annotations {
+                    if entry.track.staff() != staff_id {
+                        continue;
+                    }
+                    if let Annotation::Dynamic(dynamic) = &mut entry.annotation {
+                        if let Some(value) = dynamic.velocity {
+                            dynamic.velocity = Some(equalize_velocity(value, min, max));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ne pas ajouter de défaut s'il y a déjà une nuance à l'origine.
+        let has_origin_dynamic = score.measures.first().is_some_and(|measure| {
+            measure.segments.iter().any(|segment| {
+                segment.tick == Fraction::ZERO
+                    && segment.annotations.iter().any(|entry| {
+                        entry.track.staff() == staff_id
+                            && matches!(entry.annotation, Annotation::Dynamic(_))
+                    })
+            })
+        });
+        if has_origin_dynamic {
+            continue;
+        }
+        if score.measures.is_empty() {
+            continue;
+        }
+        let dynamic = Dynamic {
+            text: String::new(),
+            velocity: Some(equalize_velocity(90, min, max)),
+            placement: Placement::Below,
+            custom: false,
+            visible: false,
+        };
+        let segment_index = ensure_segment(score, 0, SegmentType::ChordRest, Fraction::ZERO);
+        let measure = &mut score.measures[0];
+        let segment = &mut measure.segments[segment_index];
+        segment.add_annotation(Track::new(staff_id, 0), Annotation::Dynamic(dynamic));
     }
 }
 

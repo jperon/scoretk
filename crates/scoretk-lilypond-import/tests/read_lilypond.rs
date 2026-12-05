@@ -10871,3 +10871,39 @@ fn lyricsto_sans_align_above_garde_les_paroles_en_dessous() {
     assert!(!placements.is_empty());
     assert!(placements.iter().all(|p| *p == Placement::Below));
 }
+
+#[test]
+fn volume_par_defaut_sans_nuance_vaut_90() {
+    let score = lire("c'4 d' e' f'");
+    let mut velocities: Vec<Option<u8>> = Vec::new();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for entry in &segment.annotations {
+                if let scoretk_core::model::Annotation::Dynamic(dynamic) = &entry.annotation {
+                    velocities.push(dynamic.velocity);
+                }
+            }
+        }
+    }
+    // Nuance invisible à l'origine portant le défaut 90/127.
+    assert!(velocities.contains(&Some(90)));
+}
+
+#[test]
+fn equaliseur_basson_attenue_le_volume_par_defaut() {
+    let source = "\\version \"2.24.0\"\n\\language \"english\"\n\
+        \\score { \\new Staff \\with { midiInstrument = \"bassoon\" } \
+        { \\fixed c' { c4 d e f } } }";
+    let score = read_lilypond(source).expect("lecture");
+    let mut velocities: Vec<Option<u8>> = Vec::new();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for entry in &segment.annotations {
+                if let scoretk_core::model::Annotation::Dynamic(dynamic) = &entry.annotation {
+                    velocities.push(dynamic.velocity);
+                }
+            }
+        }
+    }
+    assert!(velocities.contains(&Some(53)));
+}
