@@ -200,3 +200,20 @@ hors du périmètre demandé. Les oracles ont été adaptés (P8) : conformité
 normalisée 94,27 % avec `accid` accepté pour `accid.ges`, validation RelaxNG
 d'un seul mode, et suppression des tests d'identité octet pour octet avec
 `master`.
+
+P3 a été fait le 2026-12-05 : les `SegmentItem::BarLine` deviennent des
+`<barLine form="dbl|end|…">` dans le `<layer>`, écrits juste avant l'événement
+du même tick ; la lecture les transforme en segment `BarLine` au tick courant,
+sauf en fin de mesure où ils restent `end_bar_line` (une seule barre finale,
+y compris dans une mesure incomplète). Porteur standard : `mei_barLine` +
+`data.BARRENDITION` (`mei-all-5.1.rng:5910`, `:19983`, `:25601`) et position
+métrique des événements (Guidelines §4.2.6 de `cmn.html`). Les tests
+`mid_measure_bar_line_is_written_at_its_tick_and_read_back` et
+`bar_line_elements_are_segments_except_at_the_end_of_the_measure` échouaient
+avant le correctif ; `mei_round_trip_keeps_one_final_bar_line_in_a_short_measure`
+est le garde-fou de la barre finale. La relecture de Morandi et
+`barlinedelete.mei` valide contre `mei-all-5.1.rng`. Morandi, même mesure qu'en
+§1 : **559/566 (98,76 %) → 561/566 (99,12 %)**, manquants 7 → 5 (les deux
+doubles barres des ticks 6 et 12), excès 9 inchangé, `barline` 52 → 52 ; la
+barre finale du tick 18 reste une barre de fin. Restent 2 `key-sig`, 2
+`time-sig` et 1 `playback-transposition`.

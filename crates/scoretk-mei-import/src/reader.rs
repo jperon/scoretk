@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use scoretk_core::model::{
-    Accidental, BarLineType, BeamMode, ChordRest, ChordRestKind, Clef, ClefType, Duration,
+    Accidental, BarLine, BarLineType, BeamMode, ChordRest, ChordRestKind, Clef, ClefType, Duration,
     Fraction, Key, KeyMode, Layers, Measure, Note, NoteId, Placement, Segment, SegmentItem,
     SegmentType, StaffId, TimeSig, TimeSigType, Track, Transpose, Tuplet, TupletId, VOICES,
 };
@@ -605,7 +605,7 @@ impl<'a> Reader<'a> {
                 "mRpt" => self.read_m_rpt(node, measure, track, ticks),
                 "tuplet" => self.read_tuplet(node, measure, track, ticks),
                 "clef" => self.read_clef_element(node, measure, track, ticks),
-                "barLine" => self.read_bar_line(node, measure),
+                "barLine" => self.read_bar_line(node, measure, track, ticks),
                 "meterSig" => self.read_meter_sig(node, measure, track, ticks),
                 "bTrem" | "fTrem" => self.read_tremolo(node, measure, track, ticks),
                 "graceGrp" => self.read_grace_group(node, measure, track, ticks),
@@ -1042,17 +1042,54 @@ impl<'a> Reader<'a> {
         );
     }
 
-    /// `<barLine @form>` (MEI 5.1 `mei_barLine`, `data.BARRENDITION`) lève
-    /// l'ambiguïté de `@right="dotted"` : `Dashed` et `Tick` sont deux types
-    /// du modèle que 4.7.4 écrit tous deux comme `dotted`. L'élément explicite
-    /// utilise la valeur `dashed` de la RNG, pas l'extension `@type`.
-    fn read_bar_line(&mut self, node: &Element, measure: usize) {
+    /// `<barLine @form>` (MEI 5.1 `mei_barLine`, `data.BARRENDITION`, RNG
+    /// `mei-all-5.1.rng:5910`, `:19983`, `:25601`) lève l'ambiguïté de
+    /// `@right="dotted"` : `Dashed` et `Tick` sont deux types du modèle que
+    /// 4.7.4 écrit tous deux comme `dotted`. L'élément explicite utilise la
+    /// valeur `dashed` de la RNG, pas l'extension `@type`.
+    ///
+    /// `mei_barLine` n'hérite pas de `att.timestamp` : sa position est celle
+    /// du courant événement dans la couche (Guidelines §4.2.6). Un élément
+    /// avant la fin écrite de la mesure devient un segment `BarLine` au tick
+    /// courant ; en fin de mesure il reste `Measure::end_bar_line`, que
+    /// `barlines::finalize` porte sur le segment `EndBarLine`.
+    fn read_bar_line(
+        &mut self,
+        node: &Element,
+        measure: usize,
+        track: Track,
+        ticks: &mut Fraction,
+    ) {
         let kind = match node.attribute("form") {
             Some("dashed") => BarLineType::Dashed,
             Some(form) => convert::barline_from_mei(form),
             None => return,
         };
-        self.score.measures[measure].end_bar_line = kind;
+        let offset = node
+            .attribute("tstamp")
+            .and_then(|value| value.parse::<f64>().ok())
+            .map(|stamp| {
+                convert::tstamp_to_fraction(
+                    stamp,
+                    convert::tstamp_denominator(&self.score.measures[measure]),
+                )
+            })
+            .unwrap_or(*ticks);
+        let tick = self.score.measures[measure].start_tick + offset;
+        let staff_count = self.score.staves.len();
+        let bar = &mut self.score.measures[measure];
+        if tick >= bar.end_tick() {
+            bar.end_bar_line = kind;
+        } else {
+            Self::insert_segment(
+                bar,
+                staff_count,
+                tick,
+                SegmentType::BarLine,
+                track.staff().raw() as usize,
+                SegmentItem::BarLine(BarLine::new(kind)),
+            );
+        }
     }
 
     /// `MeiImporter::readClef` (`meiimporter.cpp:1879`).

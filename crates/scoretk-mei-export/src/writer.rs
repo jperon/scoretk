@@ -27,8 +27,9 @@
 use std::collections::BTreeMap;
 
 use scoretk_core::model::{
-    Annotation, BeamMode, ChordRest, ChordRestKind, DurationType, Fraction, Key, OrnamentType,
-    Score, SegmentItem, SegmentType, SpannerNotation, SpannerType, TimeSigType, Track, VOICES,
+    Annotation, BarLineType, BeamMode, ChordRest, ChordRestKind, DurationType, Fraction, Key,
+    OrnamentType, Score, SegmentItem, SegmentType, SpannerNotation, SpannerType, TimeSigType,
+    Track, VOICES,
 };
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::XmlWriter;
@@ -103,6 +104,21 @@ fn round_trip_tstamp_denominator(measure: &scoretk_core::model::Measure) -> i64 
 /// (`Convert::tstampToFraction`).
 fn format_tstamp(value: f64) -> String {
     format!("{value:.9}")
+}
+
+/// `<barLine @form>` (`mei_barLine`, `data.BARRENDITION`, MEI 5.1 RNG
+/// `mei-all-5.1.rng:5910`, `:19983`, `:25601`). The element is an
+/// `att.timestamp`-free event: its position is the place in the layer's event
+/// stream, so the writer emits it just before the event at the same tick.
+/// `Dashed` keeps the explicit `dashed` term because 4.7.4's `@right="dotted"`
+/// also stands for `Tick` and `Dotted` (`meiconverter.cpp:574-625`).
+fn write_bar_line(xml: &mut XmlWriter, kind: BarLineType) {
+    let form = if kind == BarLineType::Dashed {
+        "dashed"
+    } else {
+        convert::barline_to_mei(kind)
+    };
+    xml.tag_empty("barLine", &[("form", form)]);
 }
 
 /// Token-safe name of a MuseScore tremolo bar kind for `<dir @type>`
@@ -754,11 +770,20 @@ fn write_layer(
                 .map(|cr| (segment.tick, cr))
         })
         .collect();
+    let barlines: Vec<(Fraction, BarLineType)> = measure
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == SegmentType::BarLine)
+        .filter_map(|segment| match segment.element(track) {
+            Some(SegmentItem::BarLine(bar)) => Some((segment.tick, bar.kind)),
+            _ => None,
+        })
+        .collect();
     let measure_repeat = voice == 0
         && measure
             .measure_repeat
             .is_some_and(|mark| mark.staff.raw() as usize == track.staff().raw() as usize);
-    if events.is_empty() && !measure_repeat {
+    if events.is_empty() && !measure_repeat && barlines.is_empty() {
         return;
     }
     let layer_id = format!(
@@ -843,21 +868,17 @@ fn write_layer(
         attrs.push(("tstamp", &stamp));
         xml.tag_empty("clef", &attrs);
     }
-    // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et `Dotted`
-    // s'y confondent. `<barLine @form>` (`mei_barLine`, `data.BARRENDITION`)
-    // porte la rendition exacte quand le porteur additionnel est actif.
-    if voice == 0
-        && track.staff().raw() == 0
-        && measure.end_bar_line == scoretk_core::model::BarLineType::Dashed
-    {
-        // `mei_barLine` porte `att.barLine.log/@form` mais pas `att.staff`
-        // ni `att.timestamp` : le tick reste celui de la fin de mesure et le
-        // lecteur n'a besoin que de `@form`.
-        xml.tag_empty("barLine", &[("form", "dashed")]);
-    }
     let mut open_tuplets: Vec<scoretk_core::model::TupletId> = Vec::new();
     let mut open_beam = false;
+    let mut next_bar = 0;
     for (position, (tick, cr)) in events.iter().enumerate() {
+        // Le lecteur n'a ni `@tstamp` ni `@staff` sur `mei_barLine` : la
+        // position dans la couche est le tick. Une barre placée avant un
+        // événement qui commence au même tick lui appartient.
+        while next_bar < barlines.len() && barlines[next_bar].0 <= *tick {
+            write_bar_line(xml, barlines[next_bar].1);
+            next_bar += 1;
+        }
         let transpose = effective_transpose(score, track.staff().raw() as usize, *tick);
         if let ChordRestKind::Chord(chord) = &cr.kind {
             write_graces(xml, score, chord, transpose);
@@ -1057,6 +1078,20 @@ fn write_layer(
     }
     if open_beam {
         xml.end_element();
+    }
+    // Barres après le dernier événement : elles sont à la position de fin de
+    // mesure, donc relues comme `end_bar_line` et non comme segments.
+    for (_, kind) in &barlines[next_bar..] {
+        write_bar_line(xml, *kind);
+    }
+    if voice == 0
+        && track.staff().raw() == 0
+        && measure.end_bar_line == BarLineType::Dashed
+        && next_bar == barlines.len()
+    {
+        // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et `Dotted`
+        // s'y confondent. Le `mei_barLine` final porte la rendition exacte.
+        write_bar_line(xml, BarLineType::Dashed);
     }
     // `<mRpt @n>` (`att.numbered`, `mei_mRpt`) porte le symbole de reprise de
     // mesure. Écrit en fin de couche avec un `@tstamp` explicite : il ne décale
@@ -1549,9 +1584,62 @@ fn write_control_events(
 mod tests {
     use super::*;
     use scoretk_core::model::{
-        ChordRest, Duration, Fraction, Measure, Note, Part, Score, Segment, SegmentType, Spanner,
-        SpannerAnchor, SpannerType, StaffId, Track, VoltaInfo,
+        BarLine, BarLineType, ChordRest, ChordRestKind, Duration, Fraction, Measure, Note, Part,
+        Score, Segment, SegmentType, Spanner, SpannerAnchor, SpannerType, StaffId, Track,
+        VoltaInfo,
     };
+
+    /// MEI 5.1 `<barLine form="dbl"/>` (`mei_barLine`, `data.BARRENDITION`,
+    /// `mei-all-5.1.rng:5910`) porte une barre en milieu de mesure à sa
+    /// position dans la couche : le lecteur doit la relire comme un segment
+    /// `BarLine` au bon tick, pas comme la barre de fin de mesure.
+    #[test]
+    fn mid_measure_bar_line_is_written_at_its_tick_and_read_back() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+        for (tick, pitch) in [(Fraction::ZERO, 60), (Fraction::new(1, 4), 62)] {
+            let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+            let mut chord = ChordRest::chord(Duration::quarter());
+            let note = score.add_note(Note::new(pitch, 14));
+            if let ChordRestKind::Chord(c) = &mut chord.kind {
+                c.notes = vec![note];
+            }
+            segment.set_element(track, SegmentItem::ChordRest(chord));
+            measure.add_segment(segment);
+        }
+        let mut bar = Segment::new(SegmentType::BarLine, Fraction::new(1, 4), 1);
+        bar.set_element(
+            track,
+            SegmentItem::BarLine(BarLine::new(BarLineType::Double)),
+        );
+        measure.add_segment(bar);
+        score.add_measure(measure);
+
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a mid bar line");
+        assert!(output.contains("<barLine form=\"dbl\"/>"), "{output}");
+        let position = output.find("<barLine").expect("bar line element");
+        let second_note = output.find("pname=\"d\"").expect("second note");
+        assert!(
+            position < second_note,
+            "bar line must precede its note: {output}"
+        );
+
+        let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
+        assert!(
+            back.measures[0].segments.iter().any(|segment| {
+                segment.kind == SegmentType::BarLine
+                    && segment.tick == Fraction::new(1, 4)
+                    && matches!(
+                        segment.element(track),
+                        Some(SegmentItem::BarLine(bar)) if bar.kind == BarLineType::Double
+                    )
+            }),
+            "{output}"
+        );
+    }
 
     /// `<dynam @val>` est un porteur MEI 5.1 de la vitesse d'une nuance
     /// (`att.dynam.ges` → `att.midiValue`).

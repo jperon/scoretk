@@ -151,6 +151,53 @@ mod tests {
         assert_eq!(slur.end.tick, scoretk_core::model::Fraction::new(1, 4));
     }
 
+    /// `<barLine>` (`mei_barLine`, `data.BARRENDITION`,
+    /// `mei-all-5.1.rng:5910/:25601`) occupe sa position dans la couche :
+    /// Guidelines §4.2.6 (`cmn.html`) définissent la position métrique des
+    /// événements, et un `<barLine>` placé avant la seconde note appartient au
+    /// tick de cette note. En fin de mesure, il reste la barre finale.
+    #[test]
+    fn bar_line_elements_are_segments_except_at_the_end_of_the_measure() {
+        let bytes = br#"<mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.1">
+          <music><body><mdiv><score>
+            <scoreDef><staffGrp><staffDef n="1" lines="5" meter.count="4" meter.unit="4"/></staffGrp></scoreDef>
+            <section><measure n="1"><staff n="1"><layer n="1">
+              <note dur="4" pname="c" oct="4"/>
+              <barLine form="dbl"/>
+              <note dur="4" pname="e" oct="4"/>
+              <note dur="4" pname="g" oct="4"/>
+              <note dur="4" pname="b" oct="4"/>
+              <barLine form="end"/>
+            </layer></staff></measure></section>
+          </score></mdiv></body></music></mei>"#;
+        let score = read_mei(bytes).expect("MEI with mid and final bar lines");
+        use scoretk_core::model::{BarLineType, Fraction, SegmentItem, SegmentType, Track};
+        let track = Track::from_raw(0);
+        let measure = &score.measures[0];
+        assert_eq!(measure.end_bar_line, BarLineType::End);
+        assert!(
+            measure.segments.iter().any(|segment| {
+                segment.kind == SegmentType::BarLine
+                    && segment.tick == Fraction::new(1, 4)
+                    && matches!(
+                        segment.element(track),
+                        Some(SegmentItem::BarLine(bar)) if bar.kind == BarLineType::Double
+                    )
+            }),
+            "the double bar line must be a segment at the second note's tick"
+        );
+        assert!(
+            !measure.segments.iter().any(|segment| {
+                segment.kind == SegmentType::BarLine && segment.tick == measure.end_tick()
+            }),
+            "the final bar line must not also be a mid-measure segment"
+        );
+        let items = scoretk_core::model::inventory(&score);
+        // One mid-measure `BarLine` segment plus the implicit `EndBarLine`.
+        assert_eq!(items.count_kind("barline"), 2);
+        assert_eq!(items.count_kind("barline-end"), 1);
+    }
+
     /// Les Guidelines MEI 5.1 (§"Dynamics", `cmn.html`) donnent
     /// `<dynam val="84">f</dynam>` comme vitesse MIDI d'une nuance
     /// (`att.dynam.ges` → `att.midiValue`).

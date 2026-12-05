@@ -20,7 +20,7 @@
 use std::fs;
 use std::path::Path;
 
-use scoretk::model::inventory;
+use scoretk::model::{inventory, BarLineType, Fraction, SegmentType};
 use scoretk::{read, write, Format, Options};
 
 const MEI: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -74,6 +74,50 @@ fn mei_round_trip_through_the_facade() {
     let again = read(text.as_bytes(), Format::Mei).expect("MEI re-import");
     assert_eq!(again.notes.len(), 2);
     assert_eq!(again.notes[0].pitch, score.notes[0].pitch);
+}
+
+/// Une mesure finale incomplète fermée par `\bar "|."` ne doit recevoir
+/// qu'une barre finale : le porteur MEI est `@right="end"` sur `<measure>`
+/// (`mei_att.measure.log.attribute.right`, `data.BARRENDITION`), pas un
+/// `<barLine>` de milieu de mesure doublant la barre finale reconstruite par
+/// le lecteur (cf. `ly_short_final_measure.rs`).
+#[test]
+fn mei_round_trip_keeps_one_final_bar_line_in_a_short_measure() {
+    const SHORT: &str = r#"\version "2.24.0"
+\language "english"
+\score {
+  \new Staff {
+    \fixed c' {
+      \time 3/4
+      \partial 4
+      c'4 | d'2. | e'2 \bar "|."
+    }
+  }
+}
+"#;
+    let source = read(SHORT.as_bytes(), Format::Ly).expect("lecture .ly");
+    assert_eq!(
+        source.measures.last().expect("dernière mesure").len,
+        Fraction::new(1, 2)
+    );
+    let written = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let text = String::from_utf8(written).expect("UTF-8 MEI");
+    assert!(
+        !text.contains("<barLine"),
+        "the score's final bar line must be @right, not a layer element: {text}"
+    );
+    let again = read(text.as_bytes(), Format::Mei).expect("relecture MEI");
+    let last = again.measures.last().expect("dernière mesure");
+    assert_eq!(last.len, Fraction::new(1, 2));
+    assert_eq!(last.end_bar_line, BarLineType::End);
+    assert!(
+        !last
+            .segments
+            .iter()
+            .any(|segment| segment.kind == SegmentType::BarLine && segment.tick == last.end_tick()),
+        "no mid-measure bar line may duplicate the final one: {text}"
+    );
+    assert_eq!(inventory(&again).count_kind("barline-end"), 1);
 }
 
 /// L'armure initiale est écrite sur chaque `<staffDef>` (MEI 5.1
