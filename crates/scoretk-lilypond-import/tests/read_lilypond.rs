@@ -33,6 +33,7 @@ use scoretk_core::model::{
 use scoretk_lilypond_import::{
     read_lilypond, read_lilypond_reporting, read_lilypond_with_includes,
 };
+use scoretk_musicxml_export::export_musicxml;
 
 /// Lit une musique dans une portée unique, en mode `\fixed c'`.
 ///
@@ -4333,6 +4334,24 @@ fn tempo_pointe_ne_fait_pas_perdre_le_time_suivant() {
     let score = lire("\\tempo 4.=50 \\time 6/8 c4 d4 e4 f4");
     assert_eq!(hauteurs(&score), vec![60, 62, 64, 65]);
     assert_eq!(score.measures.len(), 2);
+}
+
+#[test]
+fn tempo_bare_metronome_exporte_un_metronome_musicxml() {
+    // `\tempo 4 = 150` sans texte explicite doit produire, dans le MusicXML
+    // exporté, un `<metronome>` complet (figure + valeur), et non seulement
+    // un `<sound tempo>`.
+    let score = lire("\\tempo 4 = 150 c'4");
+    let xml = export_musicxml(&score).expect("export MusicXML");
+    assert!(xml.contains("<metronome"), "pas de metronome :\n{xml}");
+    assert!(
+        xml.contains("<beat-unit>quarter</beat-unit>"),
+        "pas de beat-unit quarter :\n{xml}"
+    );
+    assert!(
+        xml.contains("<per-minute>150</per-minute>"),
+        "pas de per-minute 150 :\n{xml}"
+    );
 }
 
 /// Le `♩` standard de LilyPond est la transcription du symbole métronomique

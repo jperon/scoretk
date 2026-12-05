@@ -5106,21 +5106,21 @@ impl<'a> Parser<'a> {
         // Symbole métronomique MuseScore (zone privée) correspondant à
         // l'unité de battement lue, pour synthétiser un texte visible quand
         // `\tempo` ne porte pas de texte explicite (p. ex. `\tempo 4 = 150`).
-        let mut unit_symbol: Option<char> = None;
+        let mut unit_symbol: Option<&'static str> = None;
         let mut unit_dotted = false;
         if self.peek().is_some_and(|token| token.is_command("breve")) {
-            unit_symbol = Some('\u{ECA1}');
+            unit_symbol = Some("metNoteDoubleWhole");
             self.position += 1;
         } else if let Some(token) = self.peek().cloned() {
             if let Some(value) = token.as_integer() {
                 unit_symbol = match value {
-                    1 => Some('\u{ECA2}'),
-                    2 => Some('\u{ECA3}'),
-                    4 => Some('\u{ECA5}'),
-                    8 => Some('\u{ECA7}'),
-                    16 => Some('\u{ECA9}'),
-                    32 => Some('\u{ECAB}'),
-                    64 => Some('\u{ECAD}'),
+                    1 => Some("metNoteWhole"),
+                    2 => Some("metNoteHalfUp"),
+                    4 => Some("metNoteQuarterUp"),
+                    8 => Some("metNote8thUp"),
+                    16 => Some("metNote16thUp"),
+                    32 => Some("metNote32ndUp"),
+                    64 => Some("metNote64thUp"),
                     _ => None,
                 };
                 self.position += 1;
@@ -5150,10 +5150,9 @@ impl<'a> Parser<'a> {
                 } else {
                     format!("{}", bpm)
                 };
-                let mut synthesized = String::new();
-                synthesized.push(symbol);
+                let mut synthesized = format!("<sym>{}</sym>", symbol);
                 if unit_dotted {
-                    synthesized.push('\u{ECB7}');
+                    synthesized.push_str("<sym>metAugmentationDot</sym>");
                 }
                 synthesized.push_str(" = ");
                 synthesized.push_str(&bpm_text);
