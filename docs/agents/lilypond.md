@@ -666,10 +666,15 @@ not of reader regressions.
   Like LilyPond, `\lyricsto` skips occupied notes: those inside
   an expression slur `( … )` (except the note opening it), `~` continuations
   and, since §64, the notes covered by a **manual beam** `[ … ]` (except the
-  note opening it). `beamMelismaBusy` is in the default
-  `melismaBusyProperties` (`scm/define-context-properties.scm:518-524,998`,
-  `ly/engraver-init.ly:820`) and is set by `lily/beam-engraver.cc:112-133`;
-  automatic beams are not represented and create no melisma. `\set
+  note opening it), but only when `autoBeaming` is off: `autoBeaming` is true
+  by default (`ly/engraver-init.ly`) and `Beam_engraver::set_melisma`
+  (`lily/beam-engraver.cc:111-116`) does not set `beamMelismaBusy` otherwise.
+  `\autoBeamOff`/`\autoBeamOn`, `\set [Staff.|Score.]autoBeaming` and the
+  same changes in a variable such as `\global` are tracked at the tick of the
+  beam; automatic beams are not represented and create no melisma.
+  `beamMelismaBusy` is in the default `melismaBusyProperties`
+  (`scm/define-context-properties.scm:518-524,998`, `ly/engraver-init.ly:820`).
+  `\set
   melismaBusyProperties = #'()` disables all these skips. A non-empty custom
   list or `\set ignoreMelismata` changes the rule without being modelled:
   the reader emits a warning (§64). The verse rank is read
@@ -11167,11 +11172,16 @@ notes they cover as busy (`scm/define-context-properties.scm:518-524,998`,
 `ly/engraver-init.ly:820`, `lily/beam-engraver.cc:112-133,181-190`,
 `lily/lyric-combine-music-iterator.cc:140-153`). Only the note opening the
 beam gets a syllable; automatic beams are not represented and stay neutral.
-`autoBeaming` is not modelled either: a manual beam written while automatic
-beaming is on is also treated as a melisma, although
-`Beam_engraver::set_melisma` (`lily/beam-engraver.cc:112-116`) would then
-leave the property unset. Four reduced tests in `read_lilypond.rs` cover the beam, the case after
-`\skip1`, the empty `melismaBusyProperties` and the warned exceptions.
+The beam is busy only when `autoBeaming` is false at the tick where it is
+read: `autoBeaming` is true by default (`ly/engraver-init.ly`), and
+`Beam_engraver::set_melisma` (`lily/beam-engraver.cc:111-116`) returns
+without setting `beamMelismaBusy` when it is true. The reader tracks
+`\autoBeamOff`/`\autoBeamOn`, `\set [Staff.|Score.]autoBeaming = ##f/##t`,
+including from an included variable such as `\global`, through
+`Context::AutoBeaming` in the music and `Document::auto_beaming` for a setting
+made outside music. Reduced tests in `read_lilypond.rs` cover the beam, the
+case after `\skip1`, the empty `melismaBusyProperties`, the warned exceptions
+and each of the `autoBeaming` forms.
 
 On `~/Musique/Partitions/Chorales/Noel/Morandi/R-P-Morandi-Courons-à-la-fête.ly`
 (first engraved score, 22 `\skip1` in `tenorVerseOne`), the first "La" moved
@@ -11181,7 +11191,7 @@ well; the soprano, which has no manual beam before its "La", is unchanged
 (measure 18, tick 49/4). The LilyPond PDF places both voices' first "La" on
 the first note after the rest at measure 10, and the CLI rendering
 (`--verovio-lyric-size 6`) agrees at measure 10 for tenor and bass and at
-measure 18 for soprano. `cargo test -p scoretk-lilypond-import` (459 tests in
+measure 18 for soprano. `cargo test -p scoretk-lilypond-import` (464 tests in
 `read_lilypond.rs`, all suites green), clippy `-D warnings` and
 `cargo fmt --all -- --check` are green.
 
