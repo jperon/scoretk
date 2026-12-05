@@ -1640,23 +1640,56 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
     widths
 }
 
+/// Width a stanza label adds to the *left* of a syllable's shape.
+///
+/// // Port of the leading-verse-number handling of `LyricsLayout::layout`
+/// (`lyricslayout.cpp:56-170`): MuseScore parses leading numbers/punctuation
+/// out of the lyric text, keeps them in the item's high-resolution shape and,
+/// with the default `lyricsAlignVerseNumber` (`styledef.cpp:85`), shifts the
+/// pen left by that width so the syllable itself stays under the notehead.
+/// `HorizontalSpacing::minHorizontalDistance` then spaces the *whole* shape
+/// (`horizontalspacing.cpp:1216-1266`, `:1438-1465`). Our stanza label is a
+/// separate display item right-aligned one word space before the syllable
+/// (`layout.rs::place_stanza`): its ink starts at `syllable_left -
+/// LYRIC_WORD_SPACE - advance + ink_left`, so it extends the shape by that
+/// much on the left and must be reserved there, not merely added to the
+/// syllable's symmetric width (which would reserve only half of it).
+fn stanza_shape_extra(stanza: Option<&str>, em: i32) -> i32 {
+    let Some(label) = stanza else {
+        return 0;
+    };
+    if label.is_empty() {
+        return 0;
+    }
+    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false);
+    (LYRIC_WORD_SPACE + text_width(label, em, false) - ink_left).max(0)
+}
+
 /// Width of one verse's syllable on a segment, measured with the real Edwin
-/// advances (`Lyrics::highResShape`, `lyricslayout.cpp:652-662`). Several
+/// advances (`Lyrics::highResShape`, `lyricslayout.cpp:652-662`), plus the
+/// extra leftward reach of a stanza label carried by that syllable. Several
 /// voices can carry the same verse; the widest shape wins, as it does when
 /// `minHorizontalDistance` walks all the shape elements of a staff
 /// (`horizontalspacing.cpp:1223-1243`).
-fn lyric_shape_widths(events: &[Atom], lyric_em: i32) -> Vec<(usize, i32, LyricsSyllabic, i32)> {
-    let mut shapes: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
+fn lyric_shape_widths(
+    events: &[Atom],
+    lyric_em: i32,
+) -> Vec<(usize, i32, i32, LyricsSyllabic, i32)> {
+    let mut shapes: Vec<(usize, i32, i32, LyricsSyllabic, i32)> = Vec::new();
     for event in events {
         for lyric in &event.lyrics {
             let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
             let width = (right - left).max(0);
+            let extra = stanza_shape_extra(lyric.stanza.as_deref(), lyric_em);
             if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
                 if width > shape.1 {
-                    *shape = (lyric.verse, width, lyric.syllabic, event.x);
+                    *shape = (lyric.verse, width, extra, lyric.syllabic, event.x);
                 }
+                // A label on a narrower voice still has to clear the previous
+                // syllable: keep the widest leftward reach of that verse.
+                shape.2 = shape.2.max(extra);
             } else {
-                shapes.push((lyric.verse, width, lyric.syllabic, event.x));
+                shapes.push((lyric.verse, width, extra, lyric.syllabic, event.x));
             }
         }
     }
@@ -2575,23 +2608,29 @@ fn compute_staff(
                 // segment, its events and everything after it, so it is one
                 // width in the natural measure, read by both breaking and
                 // justification; several verses take the maximum, not a sum.
+                // A stanza label carried by this syllable extends its shape to
+                // the left, so its width is part of the demand (`lyricslayout
+                // .cpp:56-170`, `horizontalspacing.cpp:1216-1266`).
                 if LYRIC_SHAPE_SPACING {
                     let shapes = lyric_shape_widths(&events[segment_start..], metrics.lyric_em);
                     let mut deficit = 0;
                     let mut updates: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
-                    for (verse, width, syllabic, lyric_x) in shapes {
+                    for (verse, width, extra, syllabic, lyric_x) in shapes {
                         if prev_lyrics.len() <= verse {
                             prev_lyrics.resize(verse + 1, None);
                         }
                         if let Some((previous_x, previous_width, previous_syllabic)) =
                             prev_lyrics[verse]
                         {
+                            // The stanza label hangs to the left of this
+                            // syllable, so the previous syllable must clear
+                            // that extra reach as well as the syllable itself.
                             let needed = lyric_pair_distance(
                                 previous_syllabic,
                                 previous_width,
                                 width,
                                 style,
-                            );
+                            ) + extra;
                             let have = measure_origin + lyric_x - previous_x;
                             deficit = deficit.max(needed - have);
                         }

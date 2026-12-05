@@ -25,7 +25,7 @@ use scoretk_core::model::{
     Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Lyrics, LyricsSyllabic,
     Measure, Note, Part, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
 };
-use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
+use scoretk_engrave::{options, DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
 
 fn score_with_stanzas() -> scoretk_core::model::Score {
     let mut score = scoretk_core::model::Score::new();
@@ -125,4 +125,88 @@ fn stanza_labels_come_from_the_source_and_are_printed_once() {
             syllable.3
         );
     }
+}
+
+/// Morandi's first verse: the last syllable of a stanza is immediately
+/// followed by the `R.` label of the refrain (`… mes pas. R. Ber-…`). Both
+/// syllables belong to verse 0, so normal syllable spacing applies between
+/// them, and the label hangs to the left of `Ber-`.
+fn morandi_verse_score() -> scoretk_core::model::Score {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("Soprano", "S."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let track = Track::from_raw(0);
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    measure.add_segment(time);
+    for (tick, lyrics) in [
+        (
+            Fraction::ZERO,
+            vec![Lyrics::new(0, LyricsSyllabic::Single, "pas")],
+        ),
+        (
+            Fraction::QUARTER,
+            vec![Lyrics::new(0, LyricsSyllabic::Begin, "Ber").with_stanza("R.")],
+        ),
+    ] {
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::quarter());
+        cr.kind = ChordRestKind::Chord(chord);
+        cr.lyrics = lyrics;
+        let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+        segment.set_element(track, SegmentItem::ChordRest(cr));
+        measure.add_segment(segment);
+    }
+    score.add_measure(measure);
+    score
+}
+
+/// Union of the ink boxes of the given characters in one display class.
+fn run_box(list: &DisplayList, kind: ItemKind, wanted: &[char]) -> (i32, i32, i32, i32) {
+    let mut box_ = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for item in &list.items {
+        if item.kind != kind {
+            continue;
+        }
+        let Geometry::Text { codepoint, .. } = item.geometry else {
+            continue;
+        };
+        if !char::from_u32(u32::from(codepoint)).is_some_and(|c| wanted.contains(&c)) {
+            continue;
+        }
+        let (left, top, right, bottom) = item.bbox(list).expect("text box");
+        box_.0 = box_.0.min(left);
+        box_.1 = box_.1.min(top);
+        box_.2 = box_.2.max(right);
+        box_.3 = box_.3.max(bottom);
+    }
+    assert!(box_.0 <= box_.2, "no {wanted:?} run of {kind:?}");
+    box_
+}
+
+#[test]
+fn a_stanza_label_reserves_its_width_against_the_previous_syllable() {
+    let score = morandi_verse_score();
+    // The private Morandi render is made with cantus' `--verovio-lyric-size 6`,
+    // i.e. a 3 sp lyric em; the defect is visible at that size.
+    let spec = PageSpec {
+        lyric_em_override: Some(options::lyric_em_mei(6.0)),
+        ..PageSpec::default()
+    };
+    let page = Engraver::new(&score, spec).expect("engrave").page(0);
+    let previous = run_box(&page, ItemKind::Lyrics, &['p', 'a', 's']);
+    let label = run_box(&page, ItemKind::Stanza, &['R', '.']);
+    let gap = label.0 - previous.2;
+    assert!(
+        gap >= SP / 4,
+        "the `R.` label must leave the lyric minimum distance after `pas`: \
+         gap {gap} (boxes {previous:?} and {label:?}), minimum {}",
+        SP / 4
+    );
 }
