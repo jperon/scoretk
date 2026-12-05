@@ -57,12 +57,11 @@ fn gabc_crosses_mei_with_the_whole_structured_payload() {
             .into_bytes();
         let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
         assert!(text.contains("meiversion=\"5.1\""));
-        assert!(text.contains("<syllable>"));
+        assert!(text.contains("<syllable"));
         assert!(text.contains("<nc "));
         assert!(text.contains("type=\"gabc-header\""));
         let from_mei = read(&mei, Format::Mei).expect("MEI neumes read");
-        // The NABC manuscript voice lives on its own staff; this direct
-        // `MeiOptions::default()` writer does not emit it. Compare the rest
+        // The NABC manuscript voice lives on its own staff; compare the rest
         // of the payload, which must cross MEI unchanged.
         let mut expected = original.extensions.format.clone();
         let mut actual = from_mei.extensions.format.clone();

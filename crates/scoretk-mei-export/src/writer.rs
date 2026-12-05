@@ -689,7 +689,7 @@ fn write_graces(
             ids::GRACE_TYPE,
             convert::grace_type_name(grace_type)
         );
-        let attrs = vec![
+        let attrs = [
             (
                 "grace".to_owned(),
                 convert::grace_standard(grace_type).to_owned(),
