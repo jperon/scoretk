@@ -248,8 +248,14 @@ L'écrivain ouvre donc un `<fTrem>` sur l'accord `Start` et le referme après le
 double de la figure écrite et leur `@dur.ges` réel
 (`cmn.html` §"Fingered tremolo", `format-ref/mei.md` §9) ; la relecture
 divisionne `@dur` par deux, conserve la durée gesturale et restaure `Start`/
-`Stop` avec `tremolo_two_chord`. Le `<dir>` privé n'est plus écrit (le lecteur
-le tolère encore pour les anciens fichiers). Test réduit
+`Stop` avec `tremolo_two_chord`. Le `<dir>` privé n'est **ni écrit ni lu** :
+aucune compatibilité ascendante, conformément à la règle du projet. La
+relecture d'un `<fTrem>` à un seul enfant a aussi été retirée : les deux
+références MuseScore 4.7.4 du corpus qui portent un `<fTrem>`
+(`v4/copypaste_parts`, `v4/timesig-09`) ont **11 `<fTrem>` à deux enfants et
+0 à un seul**, et les 130 encodages officiels n'en contiennent aucun. Un
+`<fTrem>` non conforme à la RNG est lu comme musique, sans inventer de genre.
+Test réduit
 `two_note_tremolo_keeps_its_start_and_stop_kinds` : avant, aucun `<fTrem>` ;
 après, 0 `<bTrem>`, 0 porteur privé, un `<fTrem unitdur="32">` à deux `<note
 dur="4">`, genres relus et inventaire complet. Test unitaire

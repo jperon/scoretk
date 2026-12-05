@@ -1548,8 +1548,8 @@ fn write_control_events(
                     xml.tag_empty(element, &native_attrs);
                 }
                 // Le trémolo à deux accords est porté par `<fTrem>` dans la
-                // couche ; aucun `<dir type="mscore-tremolo-two-chord-*">`
-                // n'est écrit (porteur privé redondant, désormais supprimé).
+                // couche ; le `<dir type="mscore-tremolo-two-chord-*">`
+                // privé n'est ni écrit ni lu (aucune compatibilité ascendante).
             }
         }
     }

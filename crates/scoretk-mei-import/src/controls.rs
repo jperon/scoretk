@@ -28,8 +28,7 @@ use scoretk_core::model::{
     FiguredBassItem, FiguredBassModifier, Fingering, Fraction, HairpinType, Harmony, Layers,
     Lyrics, LyricsSyllabic, Marker, MarkerType, Ornament, OrnamentType, Placement, RehearsalMark,
     Segment, SegmentItem, SegmentType, Slur, Spanner, SpannerAnchor, SpannerNotation, SpannerType,
-    StaffId, StaffText, SystemText, Tempo, Track, Tremolo, TremoloBar, TremoloBarPoint,
-    TremoloBarType, TremoloKind,
+    StaffId, StaffText, SystemText, Tempo, Track, TremoloBar, TremoloBarPoint, TremoloBarType,
 };
 use scoretk_mei_common::convert;
 use scoretk_xml_common::Element;
@@ -479,25 +478,6 @@ impl<'a> Reader<'a> {
         } else {
             crate::lines_of(node)
         };
-        // Trémolo à deux accords : `mei_fTrem` exige deux enfants, alors
-        // que MuseScore 4.7.4 en écrit un seul à chaque extrémité. Le
-        // porteur additif est un `<dir>` standard ancré sur la note.
-        if let Some(name) = typ.strip_prefix(scoretk_mei_common::ids::TREMOLO_TWO_CHORD_TYPE) {
-            let kind = match name {
-                "Start" => TremoloKind::Start,
-                "Stop" => TremoloKind::Stop,
-                "Single" => TremoloKind::Single,
-                _ => TremoloKind::Unmeasured,
-            };
-            let (tick, track) = self.anchor(node, measure);
-            if let Some(cr) = self.chord_rest_at_mut(measure, tick, track) {
-                if let ChordRestKind::Chord(chord) = &mut cr.kind {
-                    chord.tremolo = Some(Tremolo { kind, count: 1 });
-                    chord.tremolo_two_chord = true;
-                }
-            }
-            return;
-        }
         // Changement d'instrument en cours de partition : MuseScore 4.7.4 ne
         // l'écrit pas, mais `<dir>` porte le texte et `@trans.*` la nouvelle
         // transposition (porteur additionnel).

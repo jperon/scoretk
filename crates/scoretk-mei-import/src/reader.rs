@@ -81,8 +81,6 @@ pub(crate) struct Reader<'a> {
     /// Identifiants des n-olets ouverts ; le dernier est le plus interne.
     pub(crate) tuplet_stack: Vec<TupletId>,
     pub(crate) beam_mode: BeamMode,
-    /// Alternates the two chords of a one-child `<fTrem>` (`Start`, then `Stop`).
-    pub(crate) tremolo_phase: u8,
     /// Facteur appliqué aux durées des enfants d'un `<fTrem>` à deux enfants
     /// (`mei_fTrem` : durable doublée à l'écriture, divisionnée à la lecture).
     pub(crate) tremolo_scale: Option<Fraction>,
@@ -136,7 +134,6 @@ impl<'a> Reader<'a> {
             tuplet_ratios: Vec::new(),
             tuplet_stack: Vec::new(),
             beam_mode: BeamMode::Auto,
-            tremolo_phase: 0,
             tremolo_scale: None,
             pending_graces: Vec::new(),
             signatures_pending: true,
@@ -1216,36 +1213,30 @@ impl<'a> Reader<'a> {
                 }
             }
             self.tremolo_scale = None;
-            self.tremolo_phase = 0;
             return;
         }
-        // Références 4.7.4 : un `<fTrem>` à un seul enfant à chaque bout.
-        self.tremolo_scale = None;
-        let before = self.score.measures[measure].start_tick + *ticks;
-        let kind = if two_chord {
-            let kind = if self.tremolo_phase == 0 {
-                TremoloKind::Start
-            } else {
-                TremoloKind::Stop
-            };
-            self.tremolo_phase = (self.tremolo_phase + 1) % 2;
-            kind
-        } else {
-            self.tremolo_phase = 0;
-            TremoloKind::Single
-        };
-        self.read_elements(node, measure, track, ticks);
-        for segment in &mut self.score.measures[measure].segments {
-            if segment.tick < before {
-                continue;
+        // `<bTrem>` : un seul enfant (`mei_bTrem`, RNG :10389), trémolo simple.
+        if !two_chord && children.len() == 1 {
+            match children[0].name.as_str() {
+                "note" => self.read_note(children[0], measure, track, ticks),
+                "chord" => self.read_chord(children[0], measure, track, ticks),
+                _ => {}
             }
-            if let Some(SegmentItem::ChordRest(cr)) = segment.element_mut(track) {
+            if let Some(cr) = self.last_chord_rest_mut(measure, track) {
                 if let ChordRestKind::Chord(chord) = &mut cr.kind {
-                    chord.tremolo = Some(Tremolo { kind, count });
-                    chord.tremolo_two_chord = two_chord;
+                    chord.tremolo = Some(Tremolo {
+                        kind: TremoloKind::Single,
+                        count,
+                    });
                 }
             }
+            return;
         }
+        // Aucun repli : un `<fTrem>` qui n'a pas deux enfants n'est pas un
+        // trémolo à deux accords. Les événements sont lus, aucun genre n'est
+        // inventé (passé alterné du defect 4.7.4 supprimé).
+        self.tremolo_scale = None;
+        self.read_elements(node, measure, track, ticks);
     }
 
     /// `MeiImporter::readGraceGrp` (`meiimporter.cpp:1938`).
