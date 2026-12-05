@@ -1827,6 +1827,56 @@ fn compute_staff(
         // MuseScore does not duplicate the two bars.
         let mut closing_bar: Option<BarCode> = None;
 
+        // // Port of `layout::beamed_flags` (`beam_groups`,
+        // `beamlayout.cpp:622-809`): determine, per voice and per segment,
+        // which chord/rest events end up in a beam group of at least two
+        // chords. Used below to decide whether a traditional flag (and its
+        // width) is drawn, so the atom pass and the page pass agree.
+        #[allow(clippy::type_complexity)]
+        let mut per_track_events: alloc::vec::Vec<
+            alloc::vec::Vec<(u8, BeamMode, bool, usize, bool)>,
+        > = (0..4).map(|_| alloc::vec::Vec::new()).collect();
+        let mut per_track_segments: alloc::vec::Vec<alloc::vec::Vec<usize>> =
+            (0..4).map(|_| alloc::vec::Vec::new()).collect();
+        for (segment_number, segment) in measure.segments.iter().enumerate() {
+            if segment.kind != SegmentType::ChordRest {
+                continue;
+            }
+            for (track, item) in segment.iter_elements() {
+                if track.staff().index() != staff_index {
+                    continue;
+                }
+                if let SegmentItem::ChordRest(cr) = item {
+                    let voice = track.voice() as usize;
+                    if voice >= 4 {
+                        continue;
+                    }
+                    let duration = duration_code(cr.duration.kind);
+                    let beams = duration.saturating_sub(4);
+                    let is_rest = matches!(cr.kind, ChordRestKind::Rest(_));
+                    per_track_events[voice].push((
+                        beams,
+                        cr.engraving.beam_mode,
+                        cr.engraving.beam_start,
+                        measure.number,
+                        is_rest,
+                    ));
+                    per_track_segments[voice].push(segment_number);
+                }
+            }
+        }
+        let mut beamed_for_segment: alloc::vec::Vec<alloc::vec::Vec<bool>> = (0..4)
+            .map(|_| alloc::vec![false; measure.segments.len()])
+            .collect();
+        for voice in 0..4usize {
+            let flags = crate::layout::beamed_flags(&per_track_events[voice]);
+            for (index, &segment_number) in per_track_segments[voice].iter().enumerate() {
+                if let Some(flag) = flags.get(index) {
+                    beamed_for_segment[voice][segment_number] = *flag;
+                }
+            }
+        }
+
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             segment_bases.push(x);
             segment_offsets.push(0);
@@ -1925,7 +1975,6 @@ fn compute_staff(
                 // (`horizontalspacing.cpp:730-745`): `3.5 sp * stretch /
                 // spacingDensity`, bounded below by the notehead, accidental,
                 // dot and `minNoteDistance` widths (`:1216-1276`).
-                let mut segment_width = SEGMENT_WIDTH;
                 let text_widths = if TEXT_WIDTH_SPACING {
                     attached_text_widths(segment, metrics)
                 } else {
@@ -1995,6 +2044,13 @@ fn compute_staff(
                     }
                 }
                 let segment_start = events.len();
+                // // Port of `horizontalspacing.cpp:262-327`
+                // (`collectSegments`/`computeMinWidth`): a segment's minimum
+                // width is the largest demand among the staves sharing that
+                // tick. Voices of one staff share the segment too, so the
+                // widest voice wins instead of the last one processed.
+                let mut max_min_width = 0i32;
+                let mut max_segment_width = 0i32;
                 for (track, cr) in chord_rests {
                     // Same rank as `writeMeasureTracks` in the MusicXML
                     // exporter, which also counts rests and skips time-tick
@@ -2034,9 +2090,40 @@ fn compute_staff(
                     if last_seconds && last_cr_segment == Some(segment_number) {
                         min_width += glyph_width("noteheadBlack");
                     }
-                    segment_width = (QUARTER_NOTE_SPACE * stretch
+                    let beams = duration.saturating_sub(4);
+                    // A traditional flag is drawn only when the chord is not
+                    // beamed. Automatically grouped eighths (`BeamMode::Auto`,
+                    // the common case) are beamed whenever a neighbour forms
+                    // a group, so they never carry a flag and must not reserve
+                    // its width; reserving it there would over-space beamed
+                    // groups (see the `beamed_eighths_do_not_widen` test).
+                    // `cr.engraving.beam_mode` is the model's mode, not the
+                    // atom-computed one, matching the existing `beamed` rule
+                    // used for `stem_length` (`chordlayout.cpp:1067-1075`).
+                    let voice = track as usize;
+                    let beamed = voice < 4
+                        && beamed_for_segment
+                            .get(voice)
+                            .and_then(|flags| flags.get(segment_number))
+                            .copied()
+                            .unwrap_or(false);
+                    let flag_drawn = beams > 0 && !beamed;
+                    if flag_drawn {
+                        let flag_w = crate::atoms::flag_name(duration, true)
+                            .map(glyph_width)
+                            .unwrap_or(0)
+                            .max(
+                                crate::atoms::flag_name(duration, false)
+                                    .map(glyph_width)
+                                    .unwrap_or(0),
+                            );
+                        min_width = min_width.max(glyph_width("noteheadBlack") + flag_w);
+                    }
+                    max_min_width = max_min_width.max(min_width);
+                    let this_segment_width = (QUARTER_NOTE_SPACE * stretch
                         / ((style.spacing_density * SP as f64) as i32).max(1))
                     .max(min_width);
+                    max_segment_width = max_segment_width.max(this_segment_width);
                     match &cr.kind {
                         ChordRestKind::Chord(chord) => {
                             // // Port of `ChordLayout::layoutChords1`
@@ -2331,7 +2418,11 @@ fn compute_staff(
                 } else {
                     seg_stretch
                 };
-                x += segment_width + shape_offset;
+                let mut final_width = max_segment_width.max(max_min_width);
+                if last_cr_segment == Some(segment_number) {
+                    final_width = final_width.max(max_min_width + bar_note_distance);
+                }
+                x += final_width + shape_offset;
                 continue;
             }
 

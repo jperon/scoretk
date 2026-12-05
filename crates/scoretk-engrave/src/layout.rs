@@ -408,6 +408,71 @@ fn round_quarter(value: i32) -> i32 {
     }
 }
 
+/// Port of `beam_groups` (`beamlayout.cpp:622-809`) reduced to one question:
+/// for a sequence of events of a single voice, which of them end up in a
+/// beam group of at least two chords (and therefore draw no traditional
+/// flag)? The returned vector has the same length as `events`; `true` means
+/// "beamed, no flag". Shared by `plan_beams` and the atom pass so the two
+/// never disagree about whether a chord carries a flag.
+///
+/// Each event is `(beams, beam_mode, beam_start, measure, is_rest)`.
+pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool)]) -> Vec<bool> {
+    let mut result = vec![false; events.len()];
+    // Group indices (into `events`) that belong to the same beam group.
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    for (index, &(beams, mode, beam_start, measure, is_rest)) in events.iter().enumerate() {
+        let close = |current: &mut Vec<usize>, groups: &mut Vec<Vec<usize>>| {
+            if current.len() > 1 {
+                groups.push(core::mem::take(current));
+            } else {
+                current.clear();
+            }
+        };
+        if beam_no_continue(mode) {
+            if mode == BeamMode::End && beams > 0 {
+                current.push(index);
+            }
+            close(&mut current, &mut groups);
+            continue;
+        }
+        if beam_start
+            || matches!(
+                mode,
+                BeamMode::Begin | BeamMode::Begin16 | BeamMode::Begin32
+            )
+        {
+            close(&mut current, &mut groups);
+            current.push(index);
+            continue;
+        }
+        let crosses_measure = current
+            .last()
+            .is_some_and(|&previous| events[previous].3 != measure);
+        if crosses_measure && !beam_mode_mid(mode) {
+            close(&mut current, &mut groups);
+        }
+        if beams == 0 && !is_rest && !beam_mode_mid(mode) {
+            close(&mut current, &mut groups);
+            continue;
+        }
+        current.push(index);
+    }
+    if current.len() > 1 {
+        groups.push(current);
+    }
+    for group in groups {
+        // A group with at least two chords is beamed (no flags).
+        let chord_count = group.iter().filter(|&&index| events[index].0 > 0).count();
+        if chord_count >= 2 {
+            for &index in &group {
+                result[index] = true;
+            }
+        }
+    }
+    result
+}
+
 fn beam_no_continue(mode: BeamMode) -> bool {
     matches!(mode, BeamMode::End | BeamMode::None)
 }
