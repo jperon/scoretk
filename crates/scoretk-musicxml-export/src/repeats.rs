@@ -536,6 +536,16 @@ fn jump_sound(
     sound(out, attributes);
 }
 
+/// Écrit l'écart d'un élément de direction (`directionETag`,
+/// `exportmusicxml.cpp:4727-4732`) avant son `<sound>` : l'ordre XSD 4.0 est
+/// `direction-type+, offset?, …, sound?` (`direction/mod.rs`, MusicXML 4.0).
+fn direction_offset(out: &mut Out, offset: i64) {
+    if offset != 0 {
+        out.xml
+            .tag_with("offset", &[("sound", "yes")], &offset.to_string());
+    }
+}
+
 /// Écrit un marqueur (`directionMarker`).
 #[allow(clippy::too_many_arguments)]
 fn direction_marker(
@@ -544,6 +554,7 @@ fn direction_marker(
     kind: MarkerType,
     jumps: &[&Jump],
     staffs: &str,
+    offset: i64,
     lossless: bool,
 ) {
     // `directionMarker` (`exportmusicxml.cpp:6354-6365`) : `canWrite(marker)`
@@ -593,13 +604,13 @@ fn direction_marker(
                 out.xml.tag_empty("segno", &[]);
             }
             out.xml.end_element();
+            direction_offset(out, offset);
             let label = if marker.label.is_empty() {
                 "1"
             } else {
                 marker.label.as_str()
             };
             marker_sound(out, &[("segno", label)], marker, staffs, lossless);
-            out.xml.end_element();
         }
         MarkerType::VarCoda | MarkerType::Coda | MarkerType::Codetta => {
             out.xml
@@ -611,13 +622,13 @@ fn direction_marker(
                 out.xml.tag_empty("coda", &[]);
             }
             out.xml.end_element();
+            direction_offset(out, offset);
             let label = if marker.label.is_empty() {
                 "1"
             } else {
                 marker.label.as_str()
             };
             marker_sound(out, &[("coda", label)], marker, staffs, lossless);
-            out.xml.end_element();
         }
         MarkerType::Fine => {
             out.xml
@@ -625,8 +636,8 @@ fn direction_marker(
             out.xml.start_element("direction-type", &[]);
             out.xml.tag("words", &marker.text);
             out.xml.end_element();
+            direction_offset(out, offset);
             marker_sound(out, &[("fine", "yes")], marker, staffs, lossless);
-            out.xml.end_element();
         }
         MarkerType::ToCoda
         | MarkerType::ToCodaSym
@@ -642,12 +653,13 @@ fn direction_marker(
             };
             out.xml.tag("words", words);
             out.xml.end_element();
+            direction_offset(out, offset);
             let label = find_coda_label(jumps, &marker.label).unwrap_or("1");
             marker_sound(out, &[("tocoda", label)], marker, staffs, lossless);
-            out.xml.end_element();
         }
-        MarkerType::User => {}
+        MarkerType::User => return,
     }
+    out.xml.end_element();
 }
 
 /// Écrit un saut (`directionJump`).
@@ -737,12 +749,23 @@ pub(super) fn repeat_at_measure_start(
         let kind = effective_marker_type(marker, &jumps);
         if kind.is_start_marker() {
             out.attr(false);
+            // Un `\repeat segno` dont le corps commence après une levée porte
+            // le tick de cette note (`lily/repeat-styler.cc:131-137`). Le C++
+            // écrit les marqueurs sur la barre de début ; le porteur XSD
+            // `offset` garde ce tick sans déplacer le curseur d'écriture.
+            let offset = marker
+                .tick
+                .filter(|tick| *tick > measure.start_tick)
+                .map_or(0, |tick| {
+                    out.duration_in_divisions(tick - measure.start_tick)
+                });
             direction_marker(
                 out,
                 marker,
                 kind,
                 &jumps,
                 &marker_staffs(measure, marker),
+                offset,
                 context.lossless(),
             );
         }
@@ -769,12 +792,16 @@ pub(super) fn repeat_at_measure_stop(
                 let kind = effective_marker_type(marker, &jumps);
                 if kind.is_stop_marker() {
                     out.attr(false);
+                    // Les marqueurs de fin sont écrits après le déplacement
+                    // vers `measure.end_tick()` : leur position est déjà la
+                    // position courante, sans `<offset>` à ajouter.
                     direction_marker(
                         out,
                         marker,
                         kind,
                         &jumps,
                         &marker_staffs(measure, marker),
+                        0,
                         context.lossless(),
                     );
                 }

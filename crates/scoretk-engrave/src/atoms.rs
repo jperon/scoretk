@@ -2307,6 +2307,15 @@ fn compute_staff(
                         / ((style.spacing_density * SP as f64) as i32).max(1))
                     .max(min_width);
                     max_segment_width = max_segment_width.max(this_segment_width);
+                    // `TDraw::drawRest` (`tdraw.cpp:723`) ne grave pas un
+                    // silence « gap » (`!item->isGap() || debugDrawGap()`), et
+                    // `RestLayout::layout` (`restlayout.cpp:42`) sort
+                    // immédiatement pour lui. Les silences invisibles ne sont
+                    // pas dessinés non plus. Le segment garde sa largeur : le
+                    // trou occupe toujours sa place dans la mesure.
+                    if cr.rest_ref().is_some_and(|rest| rest.gap || !rest.visible) {
+                        continue;
+                    }
                     match &cr.kind {
                         ChordRestKind::Chord(chord) => {
                             // // Port of `ChordLayout::layoutChords1`

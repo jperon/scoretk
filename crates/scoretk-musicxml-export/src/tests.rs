@@ -155,6 +155,7 @@ fn piano_instrument() -> Instrument {
         midi_program: Some(0),
         volume: None,
         pan: None,
+        default_velocity: None,
         midi_articulations: Vec::new(),
     }
 }
@@ -822,6 +823,7 @@ fn transposition_et_concert_pitch() {
         midi_program: Some(71),
         volume: None,
         pan: None,
+        default_velocity: None,
         midi_articulations: Vec::new(),
     };
     let staff = score.add_staff(part_id);
@@ -1238,6 +1240,7 @@ fn corpus_linked_ties() {
         midi_program: Some(73),
         volume: None,
         pan: None,
+        default_velocity: None,
         midi_articulations: Vec::new(),
     };
     let staff = score.add_staff(part_id);
@@ -1416,6 +1419,7 @@ fn corpus_paroles() {
         midi_program: Some(52),
         volume: None,
         pan: None,
+        default_velocity: None,
         midi_articulations: Vec::new(),
     };
     let staff = score.add_staff(part_id);

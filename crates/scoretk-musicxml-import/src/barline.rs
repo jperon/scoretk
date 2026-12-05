@@ -26,19 +26,24 @@
 //! spanners. L'export les réécrit dans `<barline location="left|right">`.
 
 use scoretk_core::model::{
-    Annotation, BarLine, BarLineType, Fermata, FermataType, Placement, Score, SegmentItem,
-    SegmentType, Spanner, SpannerAnchor, SpannerType, Track, VoltaInfo,
+    Annotation, BarLine, BarLineType, Fermata, FermataType, Fraction, Placement, Score,
+    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Track, VoltaInfo,
 };
 
 use crate::pass2;
 use crate::xml::Element;
 
 /// Lit un `<barline>` (`MusicXmlParserPass2::barline`).
+///
+/// `tick` est la position courante dans la mesure (`time + mTime` du C++),
+/// c'est-à-dire l'endroit où MuseScore place une barre `location="middle"`
+/// (`locTick`, importmusicxmlpass2.cpp:5745-5750).
 pub(crate) fn read_barline(
     score: &mut Score,
     part_index: usize,
     measure_index: usize,
     element: &Element,
+    tick: Fraction,
     senza_misura: bool,
 ) {
     let location = element.attribute("location").unwrap_or("right");
@@ -78,6 +83,14 @@ pub(crate) fn read_barline(
                 score.measures[measure_index].segments[index]
                     .set_element(Track::new(staff_id, 0), SegmentItem::BarLine(bar));
             }
+        } else if location == "middle" {
+            // `loc == "middle"` force la création de l'élément même pour un
+            // `bar-style` ordinaire (importmusicxmlpass2.cpp:5819). Sans cet
+            // élément, la barre disparaissait à l'import : le champ de mesure
+            // ne décrit que les barres de début/fin. Le C++ la pose à la
+            // position courante de la mesure (`locTick = tick`), dans la
+            // première voix de toutes les portées de la partie.
+            add_barline_to_measure(score, part_index, measure_index, kind, span, tick);
         }
     }
 
@@ -119,6 +132,49 @@ pub(crate) fn read_barline(
         );
         score.measures[measure_index].segments[index]
             .add_annotation(first_track, Annotation::Fermata(value));
+    }
+}
+
+/// Pose une barre de milieu de mesure à sa position (`addBarlineToMeasure`,
+/// importmusicxmlpass2.cpp:2073-2085) dans la première voix de chaque portée
+/// de la partie (`:5819-5832`). Aux extrémités de la mesure, MuseScore utilise
+/// le segment de début/fin correspondant ; au milieu, un `BarLine`.
+fn add_barline_to_measure(
+    score: &mut Score,
+    part_index: usize,
+    measure_index: usize,
+    kind: BarLineType,
+    span: Option<(i8, i8)>,
+    tick: Fraction,
+) {
+    let measure_start = score.measures[measure_index].start_tick;
+    let kind_segment = if tick == measure_start {
+        SegmentType::BeginBarLine
+    } else if tick == score.measures[measure_index].end_tick() {
+        SegmentType::EndBarLine
+    } else {
+        SegmentType::BarLine
+    };
+    let index = pass2::get_segment(score, measure_index, kind_segment, tick);
+    let staves = score.parts[part_index].staves.clone();
+    let staff_count = staves.len();
+    for (position, staff_id) in staves.into_iter().enumerate() {
+        // `createBarline` (importmusicxmlpass2.cpp:2047-2063) étend la barre
+        // à la portée suivante dans une partie à plusieurs portées, sinon
+        // suit `Staff::barLineSpan()`.
+        let span_staff = if staff_count > 1 {
+            position + 1 < staff_count
+        } else {
+            score.staff(staff_id).bar_line_span
+        };
+        let mut bar = BarLine::new(kind);
+        bar.span_staff = span_staff;
+        if let Some((from, to)) = span {
+            bar.span_from = from;
+            bar.span_to = to;
+        }
+        score.measures[measure_index].segments[index]
+            .set_element(Track::new(staff_id, 0), SegmentItem::BarLine(bar));
     }
 }
 
