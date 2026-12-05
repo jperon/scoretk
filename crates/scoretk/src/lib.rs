@@ -107,7 +107,7 @@ pub use scoretk_core::model::Score;
 #[cfg(feature = "engrave")]
 pub use scoretk_engrave::{
     options::{PageUnits, VEROVIO_DEFAULT_SCALE_PERCENT, VEROVIO_LYRIC_SIZE},
-    EngraveOptions, Engraver,
+    EngraveOptions, Engraver, MeasureRange,
 };
 
 /// Types de la carte des temps, réexportés pour les consommateurs de

@@ -140,6 +140,10 @@ export interface EngraveOptions {
   transposeSemitones?: number;
   /** Taille de chaque partie en pourcentage, indexée par son index (ex. `{"1": 70}`). */
   partSizes?: Record<string, number>;
+  /** Parties à ne pas graver, par index 0-basé dans `Score::parts` (ex. `[1]`). Équivalent à retirer leur `<part>` du MusicXML : aucune portée, aucune hauteur, aucune accolade ni nom réservés. Le modèle source n'est pas modifié. */
+  excludeParts?: number[];
+  /** Plage de mesures à graver, par index 0-basé dans `Score::measures`, `end` exclusif (ex. `{start: 4, end: 12}`). Armure, clef et chiffrage en vigueur au début sont ajoutés à la première mesure gravée ; la numérotation d'origine et les identifiants/ticks du fichier entier sont conservés. `start` doit être `< end`. */
+  measureRange?: { start: number; end: number };
   /** Largeur de page Verovio en unités 100 % (ex. 3000 pour 1200 px à 40 %). */
   pageWidth?: number;
   /** Hauteur de page Verovio en unités 100 %. */
