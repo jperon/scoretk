@@ -952,6 +952,7 @@ impl<'a> Reader<'a> {
             .and_then(|value| value.parse::<i64>().ok())
             .unwrap_or(1);
         let ratio = Fraction::try_new(num, base).unwrap_or(Fraction::ONE);
+        let start_ticks = *ticks;
         let start_tick = self.score.measures[measure].start_tick + *ticks;
         // MEI 5.1 (*Guidelines* §4.3.4, RNG `mei_tuplet`) place les événements
         // du n-olet dans des conteneurs `<beam>`/`<beamSpan>` aussi bien que
@@ -962,8 +963,12 @@ impl<'a> Reader<'a> {
         let base_len = first_event_duration(node)
             .map(|duration| duration.ticks())
             .unwrap_or(Fraction::QUARTER);
-        // `TRead::read(Tuplet*)` : `len = baseLen * normalNotes`, avec le
-        // dénominateur non réduit lu dans `@numbase` (read4xx/mod.rs:1963).
+        // Valeur de repli pour un n-olet sans événement daté. Le modèle
+        // mémorise en fait la portée réelle du n-olet en ticks absolus :
+        // `TupletBuild::len = cursor - start` côté LilyPond
+        // (`events.rs::tuplet`), déjà mise à l'échelle par les n-olets parents.
+        // `base_len * normalNotes` ne vaut cette portée que pour un n-olet
+        // simple au premier niveau ; on la recalcule après lecture ci-dessous.
         let len = base_len * Fraction::from_integer(base);
         let mut tuplet = Tuplet::new(ratio, base_len, start_tick, len);
         tuplet.actual_notes = num;
@@ -983,6 +988,15 @@ impl<'a> Reader<'a> {
         self.tuplet_ratios.push(ratio);
         self.tuplet_stack.push(tuplet_id);
         self.read_elements(node, measure, track, ticks);
+        // MEI 5.1 (*Guidelines* §4.3.4, RNG `mei_tuplet`) ne porte que
+        // `@num`/`@numbase` : la durée du n-olet se déduit des événements,
+        // y compris imbriqués, dont `advance` a appliqué chaque ratio
+        // (`att.duration.musical/@dur`). La portée mise à l'échelle est donc
+        // la différence de ticks, pas `base_len * numbase`.
+        let span = *ticks - start_ticks;
+        if span.is_positive() {
+            self.score.tuplets[tuplet_id.index()].len = span;
+        }
         self.tuplet_ratios.pop();
         self.tuplet_stack.pop();
         if !self.tuplet_stack.is_empty() {

@@ -249,3 +249,23 @@ interdit le porteur natif pour un trémolo écrit en deux extrémités. Test ré
 `mei-all-5.1.rng`. Corpus des 20 fichiers **1 986/2 024 (98,12 %) →
 2 006/2 024 (99,11 %)**, excès 80 → 60 ; `ly/v4_timesig-09` 56/76 → 76/76.
 Morandi inchangé (561/566).
+
+**Point 3 (P7, base/longueur de n-olet).** `read_tuplet` prenait
+`len = base_len × numbase`, ce qui est la durée *écrite* d'un n-olet simple :
+dans un n-olet imbriqué, la portée réelle est la somme des ticks parcourus par
+ses événements, déjà divisés par le produit des ratios (`advance`). MEI 5.1 ne
+porte que `@num`/`@numbase` (*Guidelines* §4.3.4, RNG `mei_tuplet`
+`mei-all-5.1.rng:11105`) et `att.duration.musical/@dur` sur les événements, y
+compris sous `<beam>` (`format-ref/mei.md` §9) : la longueur se déduit donc de
+la lecture, pas d'un attribut. Le lecteur recalcule `len` après
+`read_elements` (repli sur l'ancienne valeur si le n-olet est vide). Test réduit
+`nested_tuplet_lengths_are_reconstructed_in_absolute_ticks` : 0/2 avant, 2/2
+après ; le test unitaire `reads_nested_tuplets_with_stacked_ratios` attend
+désormais `1/6` (et non `1/4`) pour le 5/4 imbriqué dans le 3/2, comme dans la
+source `ly/v3_testTuplets8`. Sortie `jing`-valide. Corpus des 20 fichiers
+**2 006/2 024 (99,11 %) → 2 010/2 024 (99,31 %)**, excès 60 → 56 ;
+`ly/v3_testTuplets8` 82/87 (94,25 %) → 86/87 (98,85 %). Morandi inchangé
+(561/566 brut, 561/561 normalisé). Bilan final : les cinq objets restants de
+Morandi sont des faits sur-représentés ou une identité sans porteur MEI ; les
+20 fichiers ne présentent plus de perte P4/P7, le résidu mesuré (14 objets)
+étant les pertes `instrument`/`barline` déjà documentées hors de ce périmètre.

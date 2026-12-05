@@ -21,7 +21,9 @@
 
 use std::collections::HashSet;
 
-use scoretk::model::inventory::{compare, inventory, InventoryItem, LayerInventory};
+use scoretk::model::inventory::{
+    compare, compare_with_kinds, inventory, InventoryItem, LayerInventory,
+};
 use scoretk::model::Layers;
 use scoretk::{read, write, Format, Options};
 
@@ -91,6 +93,33 @@ const TWO_NOTE_TREMOLO: &str = r#"\version "2.24.0"
   }
 }
 "#;
+
+/// Un n-olet extérieur dont le premier événement est dans un n-olet
+/// imbriqué : `base_len` vient de la première note, mais `len` est la portée
+/// réelle du n-olet en ticks absolus (déjà mise à l'échelle par le parent).
+const NESTED_TUPLETS: &str = r#"\version "2.24.0"
+\score {
+  \fixed c' {
+    \time 2/4
+    \tuplet 3/2 {
+      \tuplet 5/4 { c'16 d'16 e'16 f'16 g'16 }
+      a'4 b'4
+    }
+  }
+}
+"#;
+
+#[test]
+fn nested_tuplet_lengths_are_reconstructed_in_absolute_ticks() {
+    let source = read(NESTED_TUPLETS.as_bytes(), Format::Ly).expect("lecture LilyPond");
+    let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let before = inventory(&source);
+    let after = inventory(&again);
+    let cov = compare_with_kinds(&before, &after, Layers::ALL, Some(&["tuplet"]));
+    assert_eq!(cov.total.reference, 2);
+    assert_eq!(cov.total.matched, 2, "{cov:?}");
+}
 
 #[test]
 fn two_note_tremolo_keeps_its_start_and_stop_kinds() {
