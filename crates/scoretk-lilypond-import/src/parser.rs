@@ -5103,10 +5103,29 @@ impl<'a> Parser<'a> {
         }
         // Unité de battement puis `= valeur`.
         let mut beats_per_minute = None;
+        // Symbole métronomique MuseScore (zone privée) correspondant à
+        // l'unité de battement lue, pour synthétiser un texte visible quand
+        // `\tempo` ne porte pas de texte explicite (p. ex. `\tempo 4 = 150`).
+        let mut unit_symbol: Option<char> = None;
+        let mut unit_dotted = false;
         if self.peek().is_some_and(|token| token.is_command("breve")) {
+            unit_symbol = Some('\u{ECA1}');
             self.position += 1;
         } else if let Some(token) = self.peek().cloned() {
-            if token.as_integer().is_some() || token.is_punct('.') {
+            if let Some(value) = token.as_integer() {
+                unit_symbol = match value {
+                    1 => Some('\u{ECA2}'),
+                    2 => Some('\u{ECA3}'),
+                    4 => Some('\u{ECA5}'),
+                    8 => Some('\u{ECA7}'),
+                    16 => Some('\u{ECA9}'),
+                    32 => Some('\u{ECAB}'),
+                    64 => Some('\u{ECAD}'),
+                    _ => None,
+                };
+                self.position += 1;
+                unit_dotted = self.peek().is_some_and(|t| t.is_punct('.'));
+            } else if token.is_punct('.') {
                 self.position += 1;
             }
         }
@@ -5117,6 +5136,28 @@ impl<'a> Parser<'a> {
                 } else {
                     token.as_decimal()
                 };
+            }
+        }
+        // Synthèse d'un texte de tempo visible quand la source ne donnait
+        // qu'une unité et un nombre (idiome LilyPond `\tempo 4 = 150`) :
+        // le modèle garde alors le symbole métronomique privé de MuseScore,
+        // relu par LilyPond comme `♩` et exporté en `<metronome>` par
+        // MusicXML.
+        if text.trim().is_empty() {
+            if let (Some(symbol), Some(bpm)) = (unit_symbol, beats_per_minute) {
+                let bpm_text = if (bpm - bpm.round()).abs() < 1e-9 {
+                    format!("{}", bpm.round() as i64)
+                } else {
+                    format!("{}", bpm)
+                };
+                let mut synthesized = String::new();
+                synthesized.push(symbol);
+                if unit_dotted {
+                    synthesized.push('\u{ECB7}');
+                }
+                synthesized.push_str(" = ");
+                synthesized.push_str(&bpm_text);
+                text = synthesized;
             }
         }
         Music::Context(Context::Tempo {
