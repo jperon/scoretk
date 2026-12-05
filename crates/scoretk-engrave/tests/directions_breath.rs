@@ -68,6 +68,81 @@ fn score_with_breath() -> scoretk_core::model::Score {
     score
 }
 
+/// The reader stores `\breathe` at the *end* of a measure as a Breath
+/// segment at the next measure's start tick (Morandi measures 5 and 13).
+/// MuseScore's `TLayout::layoutBreath` places it after the preceding chord,
+/// in the Breath segment before that measure's bar line.
+fn score_with_breath_at_next_measure_start() -> scoretk_core::model::Score {
+    let mut score = score_with_breath();
+    // `score_with_breath` already has a Breath segment between two notes of
+    // one measure; add the case where the Breath segment opens a measure.
+    let mut next = Measure::new(1, Fraction::new(1, 2), Fraction::new(1, 2));
+    let track = Track::from_raw(0);
+    let mut breath = Segment::new(SegmentType::Breath, Fraction::new(1, 2), 1);
+    breath.set_element(
+        track,
+        SegmentItem::Breath(Breath {
+            kind: BreathType::Comma,
+            placement: Placement::Above,
+            pause_ms: None,
+        }),
+    );
+    next.add_segment(breath);
+    let note = score.add_note(Note::new(67, 14));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut cr = ChordRest::chord(Duration::half());
+    cr.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(1, 2), 1);
+    segment.set_element(track, SegmentItem::ChordRest(cr));
+    next.add_segment(segment);
+    score.add_measure(next);
+    score
+}
+
+#[test]
+fn a_breath_at_a_measure_start_precedes_the_next_bar_not_follows_it() {
+    let score = score_with_breath_at_next_measure_start();
+    let page = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    let commas: Vec<_> = page
+        .items
+        .iter()
+        .filter(|item| item.kind.as_str() == "Breath")
+        .filter(|item| page.glyph_name(item) == Some("breathMarkComma"))
+        .filter_map(|item| item.bbox(&page))
+        .collect();
+    assert_eq!(commas.len(), 2, "both breaths must be drawn: {commas:?}");
+    // The second comma is the one stored at the second measure's start.
+    let comma = commas
+        .iter()
+        .max_by_key(|box_| box_.1)
+        .expect("the second breath");
+    let bars: Vec<i32> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| item.bbox(&page))
+        .map(|box_| box_.0 + scoretk_engrave::style::THIN_BARLINE_WIDTH / 2)
+        .collect();
+    let first_bar = *bars.iter().min().expect("the first bar line");
+    let previous_note_right = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead)
+        .filter_map(|item| item.bbox(&page))
+        .filter(|box_| box_.0 < first_bar)
+        .map(|box_| box_.2)
+        .max()
+        .expect("the preceding measure's notehead");
+    assert!(
+        comma.2 > previous_note_right && comma.0 < first_bar && comma.2 <= first_bar,
+        "the breath must follow the note and end on the bar: note={previous_note_right}, comma={:?}, bar={first_bar}",
+        comma.2
+    );
+}
+
 #[test]
 fn a_breath_mark_is_a_comma_glyph_after_its_note() {
     let score = score_with_breath();

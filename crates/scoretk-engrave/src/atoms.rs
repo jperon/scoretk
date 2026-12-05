@@ -2850,6 +2850,37 @@ pub fn compute_with_metrics(
                 .retain(|direction| !matches!(direction.kind, DirectionKind::Tempo { .. }));
         }
     }
+    // A `\breathe` on the last beat is stored by the reader in a Breath
+    // segment at the *next* measure's start tick (Morandi measures 5 and
+    // 13). `TLayout::layoutBreath` places it after the preceding chord, in
+    // the Breath segment before that measure's bar line: move such a
+    // direction back to the end of the previous measure's atom.
+    for atoms in &mut all {
+        for measure in 1..atoms.len() {
+            let moved: Vec<DirectionAtom> = atoms[measure]
+                .directions
+                .iter()
+                .filter(|direction| {
+                    direction.segment == 0 && matches!(direction.kind, DirectionKind::Breath { .. })
+                })
+                .cloned()
+                .collect();
+            if moved.is_empty() {
+                continue;
+            }
+            atoms[measure].directions.retain(|direction| {
+                !(direction.segment == 0 && matches!(direction.kind, DirectionKind::Breath { .. }))
+            });
+            let previous = &mut atoms[measure - 1];
+            let end_segment = previous.segment_bases.len() as u16;
+            for mut direction in moved {
+                direction.x = previous.width;
+                direction.segment = end_segment;
+                direction.measure = previous.ordinal;
+                previous.directions.push(direction);
+            }
+        }
+    }
     align_staves(all)
 }
 
