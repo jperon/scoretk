@@ -136,6 +136,10 @@ pub struct PageSpec {
     /// Overrides `lyric_font_size` in the lyric em only; `None` keeps the
     /// MuseScore 10 pt style byte for byte.
     pub lyric_em_override: Option<i32>,
+    /// Verovio `lyricSize` in its original MEI unit, kept alongside the em so
+    /// that text styles with a different point size (chord symbols) can use
+    /// the exact `lyric_size_mei / 4.5` ratio. `None` keeps every style em.
+    pub lyric_size_mei: Option<f64>,
     /// Screen-only scale of frame text (titles, composer, subtitle). Print
     /// geometry keeps 1.0; a small screen scales credit runs down to its own
     /// printable width so a 22 pt title cannot overrun a 600 px page.
@@ -196,6 +200,7 @@ impl Default for PageSpec {
             lyrics_melisma_pad: LYRIC_MELISMA_PAD,
             lyric_font_size: 10.0,
             lyric_em_override: None,
+            lyric_size_mei: None,
             text_scale: 1.0,
             user_text_scale: 1.0,
             hide_empty_staves: false,
@@ -274,6 +279,7 @@ impl PageSpec {
             // Set the em directly, before `user_text_scale`, to keep the exact
             // ratio at any spatium, zoom or text scale.
             spec.lyric_em_override = Some(crate::options::lyric_em_mei(mei));
+            spec.lyric_size_mei = Some(mei);
         } else if options.lyric_size != crate::options::VEROVIO_LYRIC_SIZE {
             // Legacy scoretk-name path: scale the 10 pt MuseScore style.
             spec.lyric_font_size =
@@ -343,6 +349,7 @@ impl PageSpec {
             lyrics_melisma_pad: (style.lyrics_melisma_pad_sp * SP as f64) as i32,
             lyric_font_size: style.lyricist_font_size,
             lyric_em_override: None,
+            lyric_size_mei: None,
             // // Port of `boxlayout.cpp` and `systemlayout.cpp`: a VBox on
             // page 1 pushes the first system down by its own height plus
             // `frameSystemDistance` (7 sp, styledef.cpp:139).
@@ -1554,6 +1561,23 @@ pub(crate) fn text_em(spec: &PageSpec, font_size: f64) -> i32 {
 pub fn lyric_em(spec: &PageSpec) -> i32 {
     spec.lyric_em_override
         .unwrap_or_else(|| text_em(spec, spec.lyric_font_size))
+}
+
+/// Chord-symbol font em (`Annotation::Harmony`, drawn above the staff).
+///
+/// The "Taille du texte" setting of cantus is `lyricSize` in Verovio's MEI
+/// unit (one unit = half a staff space, default 4.5). A chord symbol must
+/// follow that setting by the exact `lyricSize / 4.5` ratio: with the default
+/// (or without the option) it keeps the 12 pt `harmonyFontSize` style
+/// (`styledef.cpp:1106`), so print output stays byte for byte unchanged.
+/// `PageSpec` carries the MEI value, not just the lyric em: the two styles
+/// have different point sizes, so deriving the ratio from the lyric em would
+/// scale by `lyric_em / 10 pt em` instead.
+pub fn harmony_em(spec: &PageSpec) -> i32 {
+    let scale = spec.lyric_size_mei.map_or(1.0, |size| {
+        size.max(0.0) / crate::options::VEROVIO_LYRIC_SIZE
+    });
+    (text_em(spec, HARMONY_FONT_SIZE) as f64 * scale).round() as i32
 }
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
@@ -2940,7 +2964,9 @@ fn place_directions(
     // Font sizes follow the same "Taille du texte" knob as the lyrics: the
     // style sizes are 10 pt (dynamics) and 12 pt (tempo), and an explicit
     // `lyric_em_override` scales them by the same factor as repeat text
-    // (`place_repeat_marks`, `styledef.cpp:1114,1149,878`).
+    // (`place_repeat_marks`, `styledef.cpp:1114,1149,878`). Chord symbols use
+    // their own ratio to the 4.5 MEI default (`harmony_em`) so that the
+    // default keeps the 12 pt chord-symbol style.
     let default_lyric_em = text_em(spec, spec.lyric_font_size);
     let factor = spec
         .lyric_em_override
@@ -2955,7 +2981,7 @@ fn place_directions(
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
         .unwrap_or(SP / 2);
     let staff_text_em = (text_em(spec, STAFF_TEXT_FONT_SIZE) as f64 * factor).round() as i32;
-    let harmony_em = (text_em(spec, HARMONY_FONT_SIZE) as f64 * factor).round() as i32;
+    let harmony_em = harmony_em(spec);
     let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
     // A `<sym>` inside the tempo text uses that text's em: the 20 pt
     // `tempoMusicalSymbolSize` style applies to standalone symbols, not to

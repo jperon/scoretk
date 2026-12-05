@@ -3809,3 +3809,30 @@ pages is 4.63 sp after the fix. `R-P-Morandi-Courons-à-la-fête.ly` uses one
 as its verse number (our writer emits one label per `\new Lyrics`) and keeps
 later labels only as text; `tests/lyrics_gap.rs` pins the 3–7 sp baseline for
 a low melody, and `read_lilypond.rs` pins the verse and the four labels.
+
+## 50. Chord symbols follow `lyricSize` (harmony-text-size, 2026-12-05)
+
+Cantus' "Taille du texte" knob reaches `engrave` as `lyricSize` (Verovio MEI
+units, default 4.5). It moved lyrics, dynamics, tempo and repeat marks, but
+`Annotation::Harmony` was still drawn at an em derived from `lyric_em / 10 pt
+em`: at the default 4.5 that gave 0.58 × the 12 pt `harmonyFontSize` style on
+a Verovio-sized page, and the ratio, while linear in `lyricSize`, was not the
+requested `lyricSize / 4.5`. `PageSpec` now keeps the MEI value next to the
+lyric em, and `layout::harmony_em` uses exactly `12 pt * lyricSize / 4.5`
+(`style.rs:131`): 4.5 and the unoptioned print path keep the 12 pt style, 9
+doubles it. The same em feeds `atoms::TextMetrics::harmony_em`, the skyline
+(the display-list boxes carry the drawn size) and collision autoplace.
+
+Because `TEXT_WIDTH_SPACING` is off on the print path, enlarged chord symbols
+also need their own horizontal demand: when `lyricSize != 4.5`, the atom pass
+reserves each label's full drawn width (left-aligned `harmonyAlign`, not the
+centred-text half-sum) and shifts the segment base, its events and annotations
+by the deficit, as the lyric pass does. The default path is untouched.
+
+Measured on `LaMouetteGrise_EtBerceDansLaBrise.ly` (26 harmony glyphs,
+1200 × 800 Verovio page): the first chord-symbol outline spans 3488 fixed
+units at 4.5 and 5426 at 7 (ratio 1.5556 = 7/4.5); adjacent glyph overlap
+count on page 0 goes from 2 at 7 before the spacing fix to 0 after. Reduced
+test `crates/scoretk/tests/engrave_harmony_size.rs` fails before the fix
+(2765 instead of 4740 fixed units at 4.5 and two overlapping labels at 7) and
+passes after; PNG/SVG in `~/tmp/scoretk/harm-png/`.

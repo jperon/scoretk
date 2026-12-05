@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Cantus' `lyricSize` (MEI units) must also scale chord symbols above the
+//! staff: `Annotation::Harmony` is text, and its font em follows the same
+//! knob, by `lyric_size_mei / 4.5`. The 4.5 default keeps the 12 pt chord
+//! symbol style; the atom widths used for spacing must use the drawn em.
+
+#![cfg(feature = "engrave")]
+
+use scoretk::{read, EngraveOptions, Engraver, Format, Score, VEROVIO_LYRIC_SIZE};
+use scoretk_engrave::{Geometry, ItemKind};
+
+const CHORD_SYMBOL: &[u8] = br#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    <harmony placement="above"><root><root-step>C</root-step></root><kind>major</kind></harmony>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>whole</type></note>
+  </measure></part>
+</score-partwise>"#;
+
+fn score() -> Score {
+    read(CHORD_SYMBOL, Format::MusicXml).expect("MusicXML with a chord symbol")
+}
+
+fn options(lyric_size: f64) -> EngraveOptions {
+    EngraveOptions::from_verovio(3000, 2000, 40, lyric_size, false, false, 0, 0)
+}
+
+fn engrave(score: &Score, options: &EngraveOptions) -> Engraver {
+    scoretk::engrave(score.clone(), options).expect("engrave")
+}
+
+/// Font em of the drawn chord symbol, in 1/1024 staff space. This is the size
+/// the SVG backend uses to scale the Edwin outline of each `class="Harmony"`
+/// path, and the size the atom pass must reserve.
+fn harmony_em(engraver: &Engraver) -> i32 {
+    let page = engraver.page(0);
+    let mut sizes = page.items.iter().filter_map(|item| {
+        if item.kind == ItemKind::Harmony {
+            match item.geometry {
+                Geometry::Text { size, .. } => Some(size),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    });
+    let size = sizes.next().expect("a chord symbol in the display list");
+    assert!(sizes.next().is_none(), "one chord symbol per note");
+    size
+}
+
+/// The unchanged 12 pt chord-symbol style, with the caller's text multiplier.
+fn style_em(spec: &scoretk_engrave::PageSpec) -> i32 {
+    let em = (12.0 * 25.4 / 72.0) / spec.spatium_mm * 1024.0;
+    (em * spec.user_text_scale.max(0.1)) as i32
+}
+
+#[test]
+fn chord_symbol_font_follows_lyric_size_mei_units() {
+    let score = score();
+    let normal = engrave(&score, &options(VEROVIO_LYRIC_SIZE));
+    let bigger = engrave(&score, &options(9.0));
+    assert_eq!(
+        harmony_em(&bigger),
+        2 * harmony_em(&normal),
+        "lyricSize 9 must draw chord symbols twice as large as 4.5"
+    );
+}
+
+#[test]
+fn default_lyric_size_keeps_the_chord_symbol_style() {
+    let score = score();
+    let normal = engrave(&score, &options(VEROVIO_LYRIC_SIZE));
+    assert_eq!(
+        harmony_em(&normal),
+        style_em(normal.spec()),
+        "lyricSize 4.5 is the default: the chord symbol keeps its 12 pt style"
+    );
+    let print = engrave(&score, &EngraveOptions::default());
+    assert_eq!(harmony_em(&print), style_em(print.spec()));
+}
+
+/// Vertical ink extent of the `class="Harmony"` SVG outlines, in display-list
+/// units. The SVG emits text as paths, so their coordinates carry the em.
+fn svg_harmony_span(svg: &str) -> f64 {
+    let mut span: f64 = 0.0;
+    for path in svg.split("<path class=\"Harmony\"").skip(1) {
+        // The marker already consumed `<path class="Harmony"`: the next
+        // quoted fields are the transform and then the path data.
+        let data = path.split('"').nth(3).unwrap_or("");
+        let numbers = data
+            .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
+            .filter(|value| !value.is_empty())
+            .filter_map(|value| value.parse::<i32>().ok())
+            .collect::<Vec<_>>();
+        let ys = numbers
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .copied()
+            .collect::<Vec<_>>();
+        if let (Some(min), Some(max)) = (ys.iter().min(), ys.iter().max()) {
+            span = span.max(f64::from(*max - *min));
+        }
+    }
+    assert!(span > 0.0, "the SVG must contain a Harmony outline: {svg}");
+    span
+}
+
+/// Two consecutive chord symbols must not run into each other when they grow:
+/// the atom pass reserves the *drawn* width, not the 4.5 default width.
+const TWO_CHORD_SYMBOLS: &[u8] = br#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    <harmony><root><root-step>D</root-step></root><kind>minor</kind></harmony>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration>
+      <voice>1</voice><type>quarter</type></note>
+    <harmony><root><root-step>E</root-step></root><kind>minor</kind></harmony>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration>
+      <voice>1</voice><type>quarter</type></note>
+    <note><rest/><duration>2</duration><voice>1</voice><type>half</type></note>
+  </measure></part>
+</score-partwise>"#;
+
+#[test]
+fn enlarged_chord_symbols_do_not_overlap() {
+    let score = read(TWO_CHORD_SYMBOLS, Format::MusicXml).expect("two chord symbols");
+    let engraver = engrave(&score, &options(7.0));
+    let page = engraver.page(0);
+    let mut boxes = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Harmony)
+        .filter_map(|item| item.bbox(&page))
+        .map(|(left, _, right, _)| (left, right))
+        .collect::<Vec<_>>();
+    assert_eq!(boxes.len(), 4, "two two-letter chord symbols must be drawn");
+    boxes.sort_unstable();
+    for pair in boxes.windows(2) {
+        assert!(
+            pair[0].1 <= pair[1].0,
+            "chord symbol ink overlaps: {:?} then {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+#[test]
+fn svg_chord_symbol_outline_doubles_with_lyric_size() {
+    let score = score();
+    let normal = String::from_utf8(scoretk::engrave_page_svg(
+        &engrave(&score, &options(VEROVIO_LYRIC_SIZE)),
+        0,
+    ))
+    .unwrap();
+    let bigger = String::from_utf8(scoretk::engrave_page_svg(
+        &engrave(&score, &options(9.0)),
+        0,
+    ))
+    .unwrap();
+    let expected = 2.0 * svg_harmony_span(&normal);
+    let actual = svg_harmony_span(&bigger);
+    assert!(
+        (actual - expected).abs() <= expected * 0.01,
+        "SVG Harmony outline: lyricSize 9 {actual}, twice 4.5 {expected}"
+    );
+}
