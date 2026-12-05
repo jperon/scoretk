@@ -23,17 +23,20 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Détection structurelle de la transposition d'une partition MIDI séparée.
+//! Détection structurelle des différences de lecture d'une partition MIDI.
 //!
-//! Le premier `\score` gravé fournit le modèle ; un second `\score` portant
-//! `\midi` sans `\layout` ne sert qu'à renseigner la transposition de lecture.
-//! On ne retient un intervalle que si, après avoir retiré les enveloppes
-//! `\transpose` de tête, les voix des deux partitions sont **structurellement
-//! égales** (mêmes variables, mêmes notes, mêmes durées). Toute autre
-//! différence — une note changée, un nombre de portées différent — fait
-//! renoncer à l'enregistrement. `\unfoldRepeats`, lui, ne change que la
-//! lecture : il est retiré partout au-dessus des voix avant la comparaison
-//! (`same_music_except_unfold`).
+//! La partition gravée fournit le modèle ; un `\score` portant `\midi` ne sert
+//! qu'à renseigner la lecture. On ne retient un écart que si, après avoir
+//! retiré les enveloppes `\transpose` et `\unfoldRepeats`, les voix des deux
+//! partitions sont **structurellement égales** (mêmes variables, mêmes notes,
+//! mêmes durées, mêmes paroles). Toute autre différence — une note changée,
+//! un nombre de portées différent — fait renoncer à l'enregistrement : la
+//! lecture joue alors simplement la partition gravée.
+//!
+//! `\unfoldRepeats` ne change que la lecture (`scm/music-functions.scm:408-438`)
+//! : l'enveloppe est retirée où qu'elle soit au-dessus des voix avant la
+//! comparaison. Les deux écarts peuvent se cumuler : un score MIDI transpose
+//! **et** déplie la même musique.
 
 use crate::ast::{Context, GroupKind, Music, PitchSpec, ScoreAst};
 
@@ -273,15 +276,26 @@ fn strip_unfold(music: &Music) -> (Music, bool) {
     }
 }
 
-/// Intervalle de lecture d'un couple « partition gravée / partition MIDI ».
+/// Écarts de lecture d'un couple « partition gravée / partition MIDI ».
+pub(crate) struct Differences {
+    /// `\transpose` de la partition MIDI moins celui de la partition gravée.
+    pub transposition: Option<i32>,
+    /// La partition MIDI déplie les reprises de la même musique.
+    pub unfold_repeats: bool,
+}
+
+/// Différences structurelles entre la gravure et le score qui écrit le MIDI.
 ///
-/// Renvoie `None` sauf si les deux partitions ont la même forme, le même nombre
-/// de voix, et la même musique une fois les `\transpose` retirés. L'écart
-/// renvoyé est celui de la partition MIDI **moins** celui de la partition
-/// gravée : les deux peuvent porter un `\transpose` (l'identité `\transpose c c`
-/// est courante dans les fichiers de `musicxml2ly`).
-pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<i32> {
-    if engraved.groups.is_empty() || shape(engraved) != shape(midi) {
+/// Renvoie `None` sauf si les deux partitions ont la même forme, les mêmes
+/// paroles et la même musique une fois les `\transpose` et `\unfoldRepeats`
+/// retirés. L'intervalle renvoyé est celui de la partition MIDI **moins** celui
+/// de la partition gravée : les deux peuvent porter un `\transpose` (l'identité
+/// `\transpose c c` est courante dans les fichiers de `musicxml2ly`).
+pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<Differences> {
+    if engraved.groups.is_empty()
+        || engraved.lyrics != midi.lyrics
+        || shape(engraved) != shape(midi)
+    {
         return None;
     }
     let graves = voices(engraved);
@@ -291,15 +305,19 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<i32> {
     }
     let mut intervalle: Option<i32> = None;
     let mut transpose_trouve = false;
+    let mut unfold_trouve = false;
     for (grave, joue) in graves.iter().zip(joues.iter()) {
-        let (ecart_grave, nu_grave) = strip_transposes(grave);
-        let (ecart_joue, nu_joue) = strip_transposes(joue);
+        let (grave, _) = strip_unfold(grave);
+        let (joue, unfold_joue) = strip_unfold(joue);
+        unfold_trouve |= unfold_joue;
+        let (ecart_grave, nu_grave) = strip_transposes(&grave);
+        let (ecart_joue, nu_joue) = strip_transposes(&joue);
         if ecart_grave != 0 || ecart_joue != 0 {
             transpose_trouve = true;
         }
         if nu_grave != nu_joue {
-            // Une différence ailleurs que dans l'enveloppe `\transpose` : la
-            // partition MIDI n'est pas la même musique, on ne retient rien.
+            // Une différence ailleurs que dans les enveloppes structurelles :
+            // la partition MIDI n'est pas la même musique, on ne retient rien.
             return None;
         }
         let ecart = ecart_joue - ecart_grave;
@@ -309,11 +327,13 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<i32> {
             Some(_) => {}
         }
     }
-    if transpose_trouve {
-        intervalle
-    } else {
-        None
+    if !transpose_trouve && !unfold_trouve {
+        return None;
     }
+    Some(Differences {
+        transposition: transpose_trouve.then_some(intervalle.unwrap_or(0)),
+        unfold_repeats: unfold_trouve,
+    })
 }
 
 /// [`strip_unfold`] sur une liste de musiques (séquence ou simultanée).
@@ -328,38 +348,4 @@ fn strip_unfold_list(items: &[Music]) -> (Vec<Music>, bool) {
         })
         .collect();
     (items, trouve)
-}
-
-/// Vrai si la partition MIDI est exactement la partition gravée, à un
-/// `\unfoldRepeats` englobant près (`ly/music-functions-init.ly:2616-2625`,
-/// `scm/music-functions.scm:408-438`) : même forme, mêmes paroles, même
-/// musique et même transposition après retrait de l'enveloppe, où qu'elle soit
-/// au-dessus des voix (score, portée, voix ou enveloppe `\fixed`). Les deux
-/// partitions ont alors les mêmes hauteurs écrites ; LilyPond joue la seconde
-/// dépliée (NR §24.3, `scm/midi.scm`), mais la gravure (et donc le MusicXML)
-/// garde ses reprises.
-pub(crate) fn same_music_except_unfold(engraved: &ScoreAst, midi: &ScoreAst) -> bool {
-    if engraved.groups.is_empty()
-        || engraved.lyrics != midi.lyrics
-        || shape(engraved) != shape(midi)
-    {
-        return false;
-    }
-    let graves = voices(engraved);
-    let joues = voices(midi);
-    if graves.is_empty() || graves.len() != joues.len() {
-        return false;
-    }
-    let mut unfold_trouve = false;
-    for (grave, joue) in graves.into_iter().zip(joues) {
-        let (grave, _) = strip_unfold(grave);
-        let (joue, unfold) = strip_unfold(joue);
-        let (ecart_grave, nu_grave) = strip_transposes(&grave);
-        let (ecart_joue, nu_joue) = strip_transposes(&joue);
-        unfold_trouve |= unfold;
-        if ecart_grave != ecart_joue || nu_grave != nu_joue {
-            return false;
-        }
-    }
-    unfold_trouve
 }

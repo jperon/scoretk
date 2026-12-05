@@ -2750,14 +2750,27 @@ The reader used the first score, so its model was two semitones low; the same
 mistake explained the "octave low" of `22_StMichel.ly` and the 130-vs-666 note
 mismatch of `AStMichel.ly`.
 
-`Parser::document` now selects a `\midi`-without-`\layout` score whenever one
-exists, even when its music differs from the engraved score, and clears
-`playback_transposition` because the model already carries concert pitches.
+The reader then selected a `\midi`-without-`\layout` score whenever one
+existed, even when its music differed from the engraved score, and cleared
+`playback_transposition` because the model already carried concert pitches.
 Two reduced tests were written first and failed on the old code:
 `score_midi_seul_choisi_pour_le_modele` (two scores, same music under
 `\transpose`) and `score_midi_seul_choisi_meme_si_musique_differente`.
 The existing `transpose_traversant_articulate_et_unfold_repeats` control cases
-were updated: the MIDI score now supplies the model.
+were updated: the MIDI score then supplied the model.
+
+**That selection rule has since been replaced for the model.** The model is
+used first for display (Cantus, score reader), so `Parser::document` now takes
+the first engraved score (`\layout`, or neither `\layout` nor `\midi`); a
+`\midi`-only score supplies the model only when no engraved score exists.
+`LaMouetteGrise_EtBerceDansLaBrise.ly` had lost every `<lyric>` element because
+the selected MIDI score was a three-voice canon without words. The two
+structural mechanisms remain: the same music under `\transpose` becomes
+`playback.transposition`, the same music under `\unfoldRepeats` becomes
+`playback.unfold_repeats`, and the two can combine; a MIDI score differing in
+any other way leaves playback on the engraved score. The two reduced tests and
+the `transpose_traversant_articulate_et_unfold_repeats` witnesses were updated
+to the new rule, the first one now checking `playback_transposition`.
 
 Verified against LilyPond's **own** MIDI (plain compilation, no `pre.ly`):
 `GaudeteChristusEstNatus` 1074/1074, `22_StMichel` 391/391, `AStMichel`
@@ -2843,7 +2856,8 @@ premier. Un test réduit
 `score_grave_avec_midi_preval_sur_les_scores_midi_suivants` échouait avant
 l'affinement. Les 11 fichiers qui avaient perdu 99/134 notes sont revenus à
 l'état de référence. Le correctif `first_midi` a réduit le nombre de fichiers
-dont le modèle change de 197 à 184.
+dont le modèle change de 197 à 184. Ce choix du score MIDI (affinement compris)
+n'est plus celui du modèle : voir la règle de la partition gravée ci-dessus.
 
 Les pertes qui subsistent sur références fraîches sont un **bug préexistant**
 du lecteur, isolé par une source réduite : LilyPond applique `\relative` à

@@ -3192,9 +3192,9 @@ fn transpose_traversant_articulate_et_unfold_repeats() {
     assert_eq!(hauteurs(&score), vec![62]);
 
     // Cas réel réduit : `musicxml2ly` écrit une partition imprimée (`\layout`)
-    // puis la partition MIDI (`\midi` sans `\layout`, transposée). LilyPond
-    // n'écrit qu'un MIDI, celui de la seconde (NR §24.3) : c'est elle qui
-    // fournit le modèle, à hauteur de concert de la référence.
+    // puis la partition MIDI (`\midi` sans `\layout`, transposée et dépliée).
+    // Le modèle vient de la gravure (do4/ré4) ; le MIDI reçoit les deux écarts
+    // structurels : +2 demi-tons et le dépliage des reprises.
     let source = r#"
       \version "2.24.0"
       \language "english"
@@ -3206,15 +3206,21 @@ fn transpose_traversant_articulate_et_unfold_repeats() {
       }
     "#;
     let (score, warnings) = read_lilypond_reporting(source).expect("lecture");
-    assert_eq!(hauteurs(&score), vec![62, 64]);
+    assert_eq!(hauteurs(&score), vec![60, 62], "hauteurs de la gravure");
     assert_eq!(score.measures.len(), 1);
     assert_eq!(
         durees_ecrites(&score),
         vec![Fraction::QUARTER, Fraction::QUARTER]
     );
-    // Le modèle est déjà la partition MIDI transposée : aucune transposition
-    // de lecture supplémentaire ne doit être appliquée par l'écrivain MIDI.
-    assert_eq!(score.playback.transposition, None);
+    assert_eq!(
+        score
+            .playback
+            .transposition
+            .map(|transposition| transposition.chromatic),
+        Some(2),
+        "transposition de lecture portée par le MIDI"
+    );
+    assert!(score.playback.unfold_repeats, "dépliage de lecture");
     assert_eq!(
         warnings
             .iter()
@@ -3223,9 +3229,9 @@ fn transpose_traversant_articulate_et_unfold_repeats() {
         1
     );
 
-    // Même arbitrage avec des fonctions musicales : la partition MIDI
-    // (`\transpose d c`, d'un ton plus bas) est celle que LilyPond joue,
-    // donc le modèle suit ses hauteurs (58/60).
+    // Même arbitrage avec des fonctions musicales : la gravure reste à do4/ré4
+    // et le second score (`\transpose d c`, d'un ton plus bas) ne fournit que
+    // la transposition de lecture (-2 demi-tons).
     let source = r#"
       \version "2.24.0"
       \language "english"
@@ -3236,10 +3242,16 @@ fn transpose_traversant_articulate_et_unfold_repeats() {
       }
     "#;
     let (score, warnings) = read_lilypond_reporting(source).expect("lecture");
-    assert_eq!(hauteurs(&score), vec![58, 60]);
+    assert_eq!(hauteurs(&score), vec![60, 62], "hauteurs de la gravure");
     assert_eq!(score.measures.len(), 1);
-    // Le modèle est la partition MIDI : pas de transposition de lecture.
-    assert_eq!(score.playback.transposition, None);
+    assert_eq!(
+        score
+            .playback
+            .transposition
+            .map(|transposition| transposition.chromatic),
+        Some(-2),
+        "transposition de lecture portée par le MIDI"
+    );
     assert_eq!(
         warnings
             .iter()
@@ -6634,10 +6646,51 @@ fn tuplet_avec_duree_de_regroupement() {
     assert_eq!(simple.tuplets.len(), 1);
 }
 
-/// LilyPond n'écrit qu'un MIDI : celui du `\score` qui porte `\midi` sans
-/// `\layout` (NR §24.3). Quand un tel score accompagne le score gravé et joue
-/// la même musique sans `\transpose`, c'est lui qui fait le modèle : la
-/// référence MIDI est à hauteur de concert, pas transposée.
+/// Le modèle sert d'abord à l'affichage (Cantus, liseuse) : avec une partition
+/// gravée, ce sont ses paroles et sa musique qui passent dans le MusicXML,
+/// même si un second `\score` ne produit que du MIDI avec une musique différente
+/// (LaMouetteGrise_EtBerceDansLaBrise.ly : canon à trois voix sans paroles).
+#[test]
+fn score_grave_avec_paroles_preval_sur_un_score_midi_different() {
+    let source = r#"\version "2.24.0"
+\language "english"
+\score {
+  <<
+    \new Staff <<
+      \new Voice = "s" { \fixed c' { c4 d e f } }
+      \addlyrics { la la la la }
+    >>
+  >>
+  \layout {}
+}
+\score {
+  \new Staff { \fixed c' { g4 a b c' } }
+  \midi {}
+}
+"#;
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(
+        hauteurs(&score),
+        vec![60, 62, 64, 65],
+        "musique de la partition gravée"
+    );
+    let syllabes: Vec<String> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .filter_map(|segment| segment.chord_rest(Track::from_raw(0)))
+        .flat_map(|chord_rest| &chord_rest.lyrics)
+        .map(|lyrics| lyrics.text.clone())
+        .collect();
+    assert_eq!(syllabes, vec!["la", "la", "la", "la"], "paroles gravées");
+    assert_eq!(score.measures.len(), 1);
+    assert_eq!(score.playback.transposition, None, "musiques différentes");
+}
+
+/// Le score `\midi` sans `\layout` ne fournit le modèle que s'il n'y a pas de
+/// gravure : ici la musique est la même, mais le modèle garde les hauteurs
+/// écrites du score gravé et la différence passe par `playback_transposition`
+/// pour que le MIDI joue tout de même à hauteur de concert.
 #[test]
 fn score_midi_seul_choisi_pour_le_modele() {
     let source = r#"\version "2.24.0"
@@ -6649,21 +6702,30 @@ mus = { c'4 d' e' f' }
     let score = read_lilypond(source).expect("lecture");
     assert_eq!(
         hauteurs(&score),
-        vec![60, 62, 64, 65],
-        "hauteurs de concert du score MIDI (pas transposées)"
+        vec![62, 64, 66, 67],
+        "hauteurs écrites du score gravé"
     );
     assert_eq!(score.measures.len(), 1);
     assert_eq!(durees_ecrites(&score), vec![Fraction::new(1, 4); 4]);
+    assert_eq!(
+        score
+            .playback
+            .transposition
+            .map(|transposition| transposition.chromatic),
+        Some(-2),
+        "le MIDI joue un ton au-dessous de la notation"
+    );
 
     // Cas non concerné : sans second score MIDI, le score gravé fait foi.
     let seul =
         read_lilypond("\\score { \\transpose c d { c'4 d' } \\layout {} }").expect("lecture");
     assert_eq!(hauteurs(&seul), vec![62, 64]);
+    assert_eq!(seul.playback.transposition, None);
 }
 
-/// Quand LilyPond rencontre plusieurs `\score` et qu'un seul porte `\midi`
-/// sans `\layout`, c'est ce score qu'il joue (NR §24.3) : même si sa musique
-/// diffère du score gravé, c'est elle que décrit la référence MIDI.
+/// Même avec un unique score `\midi` sans `\layout`, la musique du score gravé
+/// l'emporte quand sa musique diffère : le MIDI joue alors la gravure, sans
+/// transposition ni dépliage empruntés au score MIDI.
 #[test]
 fn score_midi_seul_choisi_meme_si_musique_differente() {
     let source = r#"\version "2.24.0"
@@ -6672,9 +6734,12 @@ fn score_midi_seul_choisi_meme_si_musique_differente() {
 \score { { e'4 f' g' a' } \midi {} }
 "#;
     let score = read_lilypond(source).expect("lecture");
-    assert_eq!(hauteurs(&score), vec![64, 65, 67, 69]);
+    assert_eq!(hauteurs(&score), vec![60, 62], "musique de la gravure");
     assert_eq!(score.measures.len(), 1);
-    assert_eq!(durees_ecrites(&score), vec![Fraction::new(1, 4); 4]);
+    assert_eq!(
+        durees_ecrites(&score),
+        vec![Fraction::QUARTER, Fraction::QUARTER]
+    );
     assert_eq!(score.playback.transposition, None);
 }
 
@@ -6705,8 +6770,9 @@ fn score_grave_avec_midi_preval_sur_les_scores_midi_suivants() {
     assert_eq!(hauteurs(&score), vec![62, 64], "score gravé transposé");
     assert_eq!(score.measures.len(), 1);
 
-    // Cas non concerné : sans `\\midi` sur le score gravé, le score MIDI seul
-    // fait le modèle (règle NR §24.3).
+    // Sans `\\midi` sur le score gravé, celui-ci fournit tout de même le modèle
+    // : le score MIDI joue une musique différente, la lecture ne lui emprunte
+    // rien (règle de la partition gravée d'abord).
     let seul = read_lilypond(
         r#"\version "2.24.0"
 \language "english"
@@ -6715,7 +6781,8 @@ fn score_grave_avec_midi_preval_sur_les_scores_midi_suivants() {
 "#,
     )
     .expect("lecture");
-    assert_eq!(hauteurs(&seul), vec![64, 65]);
+    assert_eq!(hauteurs(&seul), vec![62, 64], "score gravé transposé");
+    assert_eq!(seul.playback.transposition, None);
 }
 
 /// Un second `\score` qui ne diffère de la gravure que par un `\unfoldRepeats`
@@ -10614,8 +10681,8 @@ fn tremolo_de_variable_est_deplie_au_lieu_dutilisation() {
 /// `lily/book.cc:125-127`. Lire la valeur avec la grammaire musicale
 /// ordinaire faisait avaler le corps du score par la commande suivante
 /// (`\markup`, `\magnifyMusic`, `\keepWithTag`…) et produisait une partition
-/// vide (études de Chopin). Vérifié avec LilyPond 2.27 : le MIDI joue
-/// 62/64/65/67, c'est-à-dire le second `\score`, celui qui porte `\midi`.
+/// vide (études de Chopin). Le modèle vient de la partition gravée, même si un
+/// second `\score` ne produit que du MIDI avec une musique différente.
 #[test]
 fn variable_contenant_un_score_est_gravee() {
     let src = r#"\version "2.27.0"
@@ -10635,7 +10702,7 @@ midiScore = \book { \score { \new Staff { d'4 e' f' g' } \midi {} } }
 "#;
     let score = read_lilypond(src).expect("lecture");
     let hauteurs: Vec<u8> = score.notes.iter().map(|note| note.pitch).collect();
-    assert_eq!(hauteurs, vec![62, 64, 65, 67]);
+    assert_eq!(hauteurs, vec![72, 74, 76, 77], "partition gravée");
 }
 
 /// `midiInstrument` est une propriété de `Staff` :

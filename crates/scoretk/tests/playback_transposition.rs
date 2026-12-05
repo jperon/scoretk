@@ -22,7 +22,8 @@
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
 //! Une source `.ly` avec une partition gravée et une partition MIDI transposée
-//! : le modèle reste gravé (MusicXML inchangé), seul le MIDI est transposé.
+//! : le modèle reste gravé (MusicXML inchangé), et l'écart passe dans
+//! `playback.transposition` pour que seul le MIDI soit transposé.
 
 #![cfg(all(
     feature = "lilypond-import",
@@ -98,24 +99,24 @@ fn hauteurs_triees(source: &str) -> Vec<u8> {
 #[test]
 fn transposition_de_lecture_midi_seulement() {
     let score = read(SOURCE.as_bytes(), Format::Ly).expect("lecture .ly");
-    // NR §24.3 : le second `\score`, qui porte `\midi` sans `\layout`, est
-    // le seul que LilyPond joue : c'est sa musique transposée qui fournit le
-    // modèle, déjà en hauteur de concert.
+    // La partition gravée fournit le modèle ; le second `\score`, qui porte
+    // `\midi` sans `\layout`, ne fournit que l'écart de lecture.
     assert_eq!(
-        score.playback.transposition, None,
-        "le modèle est déjà la partition MIDI transposée"
+        score
+            .playback
+            .transposition
+            .map(|transposition| transposition.chromatic),
+        Some(2),
+        "transposition de lecture"
     );
 
     let gravé = read(SOURCE_GRAVE_SEULE.as_bytes(), Format::Ly).expect("lecture gravée");
     assert_eq!(score.notes.len(), 18, "18 notes écrites");
     assert_eq!(score.measures.len(), 3, "trois mesures");
-    // Une octave et un ton au-dessus de la partition gravée (transposition c→d).
     assert_eq!(
         hauteurs_triees(SOURCE),
-        hauteurs_triees(SOURCE_GRAVE_SEULE)
-            .into_iter()
-            .map(|pitch| pitch + 2)
-            .collect::<Vec<_>>()
+        hauteurs_triees(SOURCE_GRAVE_SEULE),
+        "le modèle garde les hauteurs écrites"
     );
     let durees: Vec<_> = score
         .measures
@@ -138,11 +139,11 @@ fn transposition_de_lecture_midi_seulement() {
         "accord pointé en fin de première portée"
     );
 
-    // Le modèle suit maintenant la partition MIDI : le MusicXML est transposé
-    // d'un ton par rapport au score gravé, comme la référence MIDI.
+    // Le MusicXML décrit la partition gravée : la transposition ne touche que
+    // le MIDI.
     let xml = write(&score, Format::MusicXml, &Options::default()).expect("export MusicXML");
     let xml_grave = write(&gravé, Format::MusicXml, &Options::default()).expect("export gravé");
-    assert_ne!(xml, xml_grave, "le MusicXML suit la partition MIDI");
+    assert_eq!(xml, xml_grave, "le MusicXML suit la partition gravée");
 
     // MIDI : seules les hauteurs sont décalées d'un ton, pas les clés (`FF 59`).
     let midi = write(&score, Format::Midi, &Options::default()).expect("export MIDI");
@@ -151,8 +152,7 @@ fn transposition_de_lecture_midi_seulement() {
     jouees.sort_unstable();
     // Le lecteur MIDI fusionne les notes liées (`tie_back`) en une seule
     // attaque : on retire donc la seconde `g` de la référence.
-    let mut attendues: Vec<u8> = read(SOURCE_GRAVE_SEULE.as_bytes(), Format::Ly)
-        .expect("lecture gravée")
+    let mut attendues: Vec<u8> = gravé
         .notes
         .iter()
         .filter(|note| note.tie_back.is_none())
@@ -176,23 +176,33 @@ fn transposition_non_enregistree_si_la_partition_midi_differe() {
     let score = read(different.as_bytes(), Format::Ly).expect("lecture .ly");
     assert_eq!(
         score.playback.transposition, None,
-        "une partition MIDI différente ne doit pas être prise comme référence"
+        "une partition MIDI différente ne fournit aucun écart de lecture"
     );
     let midi = write(&score, Format::Midi, &Options::default()).expect("export MIDI");
     let relu = read(&midi, Format::Midi).expect("relecture MIDI");
     let mut jouees: Vec<u8> = relu.notes.iter().map(|note| note.pitch).collect();
     jouees.sort_unstable();
-    let mut attendues = hauteurs_triees(&different);
-    for pitch in &mut attendues {
-        *pitch += 2;
-    }
-    assert_ne!(jouees, attendues);
+    let mut attendues: Vec<u8> = score
+        .notes
+        .iter()
+        .filter(|note| note.tie_back.is_none())
+        .map(|note| note.pitch)
+        .collect();
+    attendues.sort_unstable();
+    assert_eq!(jouees, attendues, "la lecture joue la partition gravée");
 
-    // Cas limite : la seconde partition porte `\layout` aussi : elle est
-    // gravée, il n'y a pas de partition « MIDI only » à détecter.
+    // Cas limite : la seconde partition porte `\layout` aussi. Le modèle reste
+    // la première gravure ; le premier `\midi` écrit est celui de la seconde,
+    // dont l'écart structurel est retenu pour la lecture.
     let avec_layout = SOURCE.replace("  \\midi {}", "  \\layout {}\n  \\midi {}");
     let score = read(avec_layout.as_bytes(), Format::Ly).expect("lecture .ly");
-    assert_eq!(score.playback.transposition, None);
+    assert_eq!(
+        score
+            .playback
+            .transposition
+            .map(|transposition| transposition.chromatic),
+        Some(2)
+    );
 
     // Cas non concerné : une seule partition, sans `\midi`.
     let seul = read(SOURCE_GRAVE_SEULE.as_bytes(), Format::Ly).expect("lecture .ly");
