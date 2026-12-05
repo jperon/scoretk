@@ -11342,3 +11342,22 @@ MusicXML) and the two older grid tests updated to the new semantics. On
 both directly and through the MusicXML round trip. The remaining difference
 from LilyPond's PDF is page layout (the reference is A6, the render uses the
 CLI's 1072×1448 px page), not musical content.
+
+The silent carrier was still engraved as an ordinary five-line staff, with its
+clef, time signature and bar lines. It now sets `Staff::lines = 0`: the field
+already carried by the pivot model and written as `<staff-lines>0` in MusicXML
+and `@lines="0"` in MEI, both read back by the corresponding importers. No new
+model field or invisible-staff convention was needed. `StaffInfo` forwards the
+count to the engraver, which skips the five `StaffLines` rectangles, the
+clef/key/time events and the bar lines on a zero-line staff, while keeping the
+segment grid and the `Harmony` symbols at their ticks. A system-initial bar
+line spanning a bracketed group is clipped to the runs of staves that have
+lines.
+
+On the reduced `\new ChordNames \chordmode { c1 d:m7 }` case, the SVG element
+counts `StaffLines`/`Clef`/`BarLine`/`Harmony` went from 5/1/3/4 (6 100 bytes)
+to 0/0/0/4 (3 228 bytes): the four `Harmony` paths spell the two chord names.
+The MusicXML and MEI round trips restore `lines = 0` with both harmonies. The
+witness with a `Staff` beside the grid stays byte-identical (7 287 bytes,
+FNV-1a `a67d83c5f643d2ca`, still 5/1/3/4). Reduced test:
+`crates/scoretk/tests/chordnames_sans_lignes.rs` (with `--features engrave`).

@@ -1282,6 +1282,7 @@ fn place_measure(
     plan: &BeamPlan,
     bar_height: i32,
     draw_end_bar: bool,
+    lines: u8,
     lyrics_em: i32,
     spec: &PageSpec,
     grid: &SharedMeasure,
@@ -1290,6 +1291,17 @@ fn place_measure(
     skip_rests: &[bool],
 ) -> i32 {
     for (index, event) in atom.events.iter().enumerate() {
+        // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) keeps
+        // its segment x positions, so the harmonies stay on their grid, but
+        // the clef, key and time signature are not engraved on it.
+        if lines == 0
+            && matches!(
+                event.kind,
+                AtomKind::Clef { .. } | AtomKind::KeySig { .. } | AtomKind::TimeSig { .. }
+            )
+        {
+            continue;
+        }
         let absolute_x = events
             .get(event_offset + index)
             .map_or(left + event.x, |item| item.0);
@@ -1326,7 +1338,9 @@ fn place_measure(
     // (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`): a BarLine segment
     // inside the measure is drawn at its justified x, once per bar-line group
     // with the group's span, like the measure-end bar line.
-    if draw_end_bar {
+    // A text-only carrier has no bar lines: LilyPond engraves just the
+    // chord-name line (`ly/engraver-init.ly:705-721`).
+    if draw_end_bar && lines > 0 {
         for &(segment, code) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
             place_barline(out, code, x, system_y, bar_height);
@@ -1337,7 +1351,7 @@ fn place_measure(
     // // Port of `horizontalspacing.cpp:1148-1152`: a measure ends at the
     // last segment's right edge, shared by all staves of the system.
     let bar_x = left + grid.end();
-    if draw_end_bar {
+    if draw_end_bar && lines > 0 {
         place_barline(out, atom.end_bar, bar_x, system_y, bar_height);
     }
     grid.end()
@@ -3325,6 +3339,7 @@ pub fn build_page_with_skylines(
                     .unwrap_or(0);
             let staff_start = out.items.len();
             let info = staffs.get(staff_index);
+            let lines = info.map_or(5, |info| info.lines);
             let part = info.map_or(staff_index, |info| info.part);
             // Note ids and `data-staff` use the **model** staff index: the
             // visible-staff position is only an offset into `staff_offsets`.
@@ -3348,15 +3363,18 @@ pub fn build_page_with_skylines(
             let last = &staff_atoms[system.first + system.count - 1];
             let right = (system_right_edge(last, end_x) - left).clamp(0, staff_width);
             // // Port of `tdraw.cpp`'s staff-line drawing: five pixel-snapped
-            // rectangles, thickness `staffLineWidth`.
-            for line in 0..5 {
-                out.push(DisplayItem::rect(
-                    ItemKind::StaffLine,
-                    left,
-                    y + line * SP - STAFF_LINE_WIDTH / 2,
-                    right,
-                    STAFF_LINE_WIDTH,
-                ));
+            // rectangles, thickness `staffLineWidth`. A zero-line carrier
+            // keeps the horizontal grid but has no lines to draw.
+            if lines > 0 {
+                for line in 0..5 {
+                    out.push(DisplayItem::rect(
+                        ItemKind::StaffLine,
+                        left,
+                        y + line * SP - STAFF_LINE_WIDTH / 2,
+                        right,
+                        STAFF_LINE_WIDTH,
+                    ));
+                }
             }
             let events = system_events(staff_atoms, system, left, &grids);
             let mut voices = alloc::vec::Vec::new();
@@ -3397,6 +3415,7 @@ pub fn build_page_with_skylines(
                     &plan,
                     bar_height,
                     draw_end_bar,
+                    lines,
                     lyrics_em,
                     spec,
                     &grids[measure],

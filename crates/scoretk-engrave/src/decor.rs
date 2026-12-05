@@ -369,18 +369,47 @@ pub fn place_initial_barline(
     left: i32,
 ) {
     for &(first, last) in groups {
-        let top = system.y + system.staff_offsets.get(first).copied().unwrap_or(0);
-        let bottom = system.y
-            + system.staff_offsets.get(last).copied().unwrap_or(0)
-            + staffs.get(last).map_or(STAFF_HEIGHT, StaffInfo::height);
-        out.push(DisplayItem::rect(
-            ItemKind::BarLine,
-            left - THIN_BARLINE_WIDTH / 2,
-            top,
-            THIN_BARLINE_WIDTH,
-            bottom - top,
-        ));
+        // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) has
+        // no bar line. Clip the spanning stroke to the runs of staves that
+        // actually have lines; ordinary grand staves keep their single stroke.
+        let mut run = None;
+        for index in first..=last {
+            let has_lines = staffs.get(index).is_some_and(|staff| staff.lines > 0);
+            if has_lines {
+                if run.is_none() {
+                    run = Some(index);
+                }
+                continue;
+            }
+            if let Some(begin) = run.take() {
+                place_group_barline(out, staffs, system, left, begin, index - 1);
+            }
+        }
+        if let Some(begin) = run {
+            place_group_barline(out, staffs, system, left, begin, last);
+        }
     }
+}
+
+fn place_group_barline(
+    out: &mut DisplayList,
+    staffs: &[StaffInfo],
+    system: &SystemPlan,
+    left: i32,
+    first: usize,
+    last: usize,
+) {
+    let top = system.y + system.staff_offsets.get(first).copied().unwrap_or(0);
+    let bottom = system.y
+        + system.staff_offsets.get(last).copied().unwrap_or(0)
+        + staffs.get(last).map_or(STAFF_HEIGHT, StaffInfo::height);
+    out.push(DisplayItem::rect(
+        ItemKind::BarLine,
+        left - THIN_BARLINE_WIDTH / 2,
+        top,
+        THIN_BARLINE_WIDTH,
+        bottom - top,
+    ));
 }
 
 #[cfg(test)]
@@ -396,6 +425,7 @@ mod tests {
     fn staff(part: usize, kind: i8, span: usize, bar_line_span: bool) -> StaffInfo {
         StaffInfo {
             index: part,
+            lines: 5,
             part,
             long_name: "Choir".into(),
             short_name: "Ch.".into(),

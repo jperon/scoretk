@@ -40,6 +40,11 @@ pub struct StaffInfo {
     /// Index in `score.staves`: the track of every segment element is
     /// `index * VOICES + voice` (`ids.rs`, `Track::new`).
     pub index: usize,
+    /// Number of staff lines from the model (`Staff::lines`, MusicXML
+    /// `<staff-lines>`, MEI `@lines`). Zero means a text-only carrier such as
+    /// a LilyPond `ChordNames` grid: it keeps the horizontal grid but draws
+    /// no lines, clef, key, time signature or bar lines.
+    pub lines: u8,
     /// Index in `score.parts`, used for `akkoladeDistance` and instrument
     /// names (`systemlayout.cpp:2523-2530`, `:2748`).
     pub part: usize,
@@ -100,6 +105,7 @@ impl StaffInfo {
                 };
                 Self {
                     index,
+                    lines: staff.lines,
                     part: staff.part.index(),
                     long_name: clean(&part.long_name),
                     short_name: clean(&part.short_name),

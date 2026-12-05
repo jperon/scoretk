@@ -34,6 +34,7 @@ use scoretk_render_raster::{Gray8, Point};
 fn staff(part: usize, bracket: Option<(i8, usize)>) -> StaffInfo {
     StaffInfo {
         index: part,
+        lines: 5,
         part,
         long_name: "Piano".into(),
         short_name: "Pno.".into(),
