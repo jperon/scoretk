@@ -906,6 +906,227 @@ mod tests {
             .any(|event| matches!(event.kind, AtomKind::KeySig { fifths: 1, .. })));
     }
 
+    /// A dense measure (eighth notes filling the bar) must leave at least
+    /// `noteBarDistance` between the rightmost note and the end bar line,
+    /// even with several voices and flags/dots on the last chord.
+    /// // Port of `paddingtable.cpp` (`(Note, BarLine) -> barNoteDistance`)
+    /// and `horizontalspacing.cpp:1148-1152`.
+    #[test]
+    fn end_of_measure_note_clears_the_barline() {
+        use scoretk_core::model::{
+            Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Key, KeySig, Measure, Note,
+            Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::KeySig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::KeySig(KeySig::new(Key::C)));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+        measure.add_segment(seg);
+        for i in 0..8usize {
+            let voice = (i % 2) as u8;
+            let track = Track::new(staff, voice);
+            let note = score.add_note(Note::new((60 + (i % 7)) as u8, 14));
+            let mut cr = ChordRest::chord(Duration::eighth());
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            // Add an augmentation dot on the last chord of the measure.
+            if i == 7 {
+                cr.duration.dots = 1;
+            }
+            cr.kind = ChordRestKind::Chord(chord);
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+            seg.set_element(track, SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        let engraver = Engraver::from_score(&score).unwrap();
+        let page = engraver.page(0);
+        let bar_x = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::BarLine)
+            .map(|item| item.origin().0)
+            .min()
+            .expect("a bar line")
+            + crate::style::THIN_BARLINE_WIDTH / 2;
+        let rightmost = page
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    ItemKind::Notehead
+                        | ItemKind::Stem
+                        | ItemKind::Flag
+                        | ItemKind::Dot
+                        | ItemKind::Accidental
+                )
+            })
+            .filter_map(|item| item.bbox(&page))
+            .map(|bbox| bbox.0.max(bbox.2))
+            .max()
+            .expect("note ink");
+        let gap = bar_x - rightmost;
+        assert!(
+            gap >= 1280,
+            "note to bar line gap {gap} < noteBarDistance 1280"
+        );
+    }
+
+    /// Two automatically beamed eighths at the end of a measure must not
+    /// reserve a traditional flag's width: they draw a beam slab, not flags.
+    #[test]
+    fn beamed_eighths_do_not_widen_the_last_segment() {
+        use scoretk_core::model::{
+            Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Measure, Note, Segment,
+            SegmentItem, SegmentType, Staff, TimeSig, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let _staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+        measure.add_segment(seg);
+        for i in 6..8usize {
+            let note = score.add_note(Note::new(60, 14));
+            let mut cr = ChordRest::chord(Duration::eighth());
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            cr.kind = ChordRestKind::Chord(chord);
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+            seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        let engraver = Engraver::from_score(&score).unwrap();
+        let page = engraver.page(0);
+        let bar_x = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::BarLine)
+            .map(|item| item.origin().0)
+            .min()
+            .expect("a bar line")
+            + crate::style::THIN_BARLINE_WIDTH / 2;
+        let rightmost = page
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    ItemKind::Notehead
+                        | ItemKind::Stem
+                        | ItemKind::Flag
+                        | ItemKind::Dot
+                        | ItemKind::Accidental
+                )
+            })
+            .filter_map(|item| item.bbox(&page))
+            .map(|bbox| bbox.0.max(bbox.2))
+            .max()
+            .expect("note ink");
+        assert!(
+            bar_x - rightmost >= 1280,
+            "gap {} < 1280",
+            bar_x - rightmost
+        );
+    }
+
+    /// A lone eighth note on voice 0 at the end of a measure must still reserve
+    /// its flag width even when voice 1 carries a beamed group elsewhere:
+    /// grouping is per voice, not per staff.
+    #[test]
+    fn isolated_voice_keeps_its_flag_width() {
+        use scoretk_core::model::{
+            Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Measure, Note, Segment,
+            SegmentItem, SegmentType, Staff, TimeSig, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+        measure.add_segment(seg);
+        // Voice 1: four beamed eighths at the start of the measure.
+        for i in 0..4usize {
+            let note = score.add_note(Note::new(60, 14));
+            let mut cr = ChordRest::chord(Duration::eighth());
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            cr.kind = ChordRestKind::Chord(chord);
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+            seg.set_element(Track::new(staff, 1), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        // Voice 0: a single eighth at the end of the measure (isolated).
+        let note = score.add_note(Note::new(62, 14));
+        let mut cr = ChordRest::chord(Duration::eighth());
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        cr.kind = ChordRestKind::Chord(chord);
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(7, 8), 1);
+        seg.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+        measure.add_segment(seg);
+        score.add_measure(measure);
+        let engraver = Engraver::from_score(&score).unwrap();
+        let page = engraver.page(0);
+        let bar_x = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::BarLine)
+            .map(|item| item.origin().0)
+            .min()
+            .expect("a bar line")
+            + crate::style::THIN_BARLINE_WIDTH / 2;
+        let rightmost = page
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    ItemKind::Notehead
+                        | ItemKind::Stem
+                        | ItemKind::Flag
+                        | ItemKind::Dot
+                        | ItemKind::Accidental
+                )
+            })
+            .filter_map(|item| item.bbox(&page))
+            .map(|bbox| bbox.0.max(bbox.2))
+            .max()
+            .expect("note ink");
+        assert!(
+            bar_x - rightmost >= 1280,
+            "gap {} < 1280",
+            bar_x - rightmost
+        );
+    }
+
     #[test]
     fn engraves_a_one_staff_score() {
         let score = one_staff_score();
