@@ -83,10 +83,6 @@ fn collect_systems(
         let mut width = 0;
         let mut fixed_extra = 0;
         let mut stretch_sum = 0;
-        // Attached text shapes have a fixed minimum width: justification
-        // fills only the space left after them (`horizontalspacing.cpp:
-        // 1087-1111`), it does not stretch them again.
-        let mut min_extra = 0;
         while first + count < atoms.len() {
             let atom = &atoms[first + count];
             // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:
@@ -104,15 +100,12 @@ fn collect_systems(
             // printable width. The default keeps MuseScore's encoded breaks.
             let encoded_break =
                 count > 0 && atoms[first + count - 1].line_break && !ignore_encoded_breaks;
-            if count > 0
-                && (width + min_extra + break_width + atom.min_extra > printable || encoded_break)
-            {
+            if count > 0 && (width + break_width > printable || encoded_break) {
                 break;
             }
             let (fixed, stretch) = crate::layout::stretch_budget(atom);
             fixed_extra += fixed;
             stretch_sum += stretch;
-            min_extra += atom.min_extra;
             width += break_width;
             count += 1;
             if atom.line_break && !ignore_encoded_breaks {
@@ -138,7 +131,7 @@ fn collect_systems(
         } else {
             0
         };
-        let available = (printable - fixed_extra - end_bar - min_extra).max(0);
+        let available = (printable - fixed_extra - end_bar).max(0);
         let scale = if justify && stretch_sum > 0 && available > 0 {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
@@ -282,7 +275,6 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         let atom = &atoms[measure];
         if atom.width > merged.width {
             merged.segment_bases = atom.segment_bases.clone();
-            merged.segment_offsets = atom.segment_offsets.clone();
         }
         // `shared_measures` adopts the widest base of every segment over all
         // staves. The merged atom used for breaking must budget that same
@@ -295,22 +287,12 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
                 .max()
                 .unwrap_or(*base);
         }
-        for (index, offset) in merged.segment_offsets.iter_mut().enumerate() {
-            *offset = all
-                .iter()
-                .filter_map(|atoms| atoms[measure].segment_offsets.get(index))
-                .copied()
-                .max()
-                .unwrap_or(*offset);
-        }
         merged.width = merged.width.max(atom.width);
-        merged.min_extra = merged.min_extra.max(atom.min_extra);
         merged.spring = merged.spring.max(atom.spring);
         merged.start_bar.0 = merged.start_bar.0.max(atom.start_bar.0);
         merged.end_bar.0 = merged.end_bar.0.max(atom.end_bar.0);
         merged.line_break |= atom.line_break;
         merged.header_width = merged.header_width.max(atom.header_width);
-        merged.min_extra = merged.min_extra.max(atom.min_extra);
     }
     merged
 }
@@ -379,6 +361,8 @@ pub fn compute_with_atoms(
         // one staff must survive in the merged (max) grid used for breaking
         // and drawing. Keeping per-staff bases let another staff's wider note
         // hide the demand and put the syllables back on top of one another.
+        // The demand is part of the base itself, so one maximum per segment
+        // is the only width arithmetic here.
         for measure in 0..next[0].len() {
             let count = next
                 .iter()
@@ -393,17 +377,8 @@ pub fn compute_with_atoms(
                         .unwrap_or(0)
                 })
                 .collect();
-            let offsets: Vec<i32> = (0..=count)
-                .map(|index| {
-                    next.iter()
-                        .filter_map(|atoms| atoms[measure].segment_offsets.get(index).copied())
-                        .max()
-                        .unwrap_or(0)
-                })
-                .collect();
             for atoms in next.iter_mut() {
                 atoms[measure].segment_bases = bases.clone();
-                atoms[measure].segment_offsets = offsets.clone();
             }
         }
         if next == augmented {

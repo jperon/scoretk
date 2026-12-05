@@ -1059,15 +1059,11 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32) {
     let mut stretch = 0;
     for (segment, &base) in bases.iter().enumerate() {
         let next = bases.get(segment + 1).copied().unwrap_or(atom.width);
-        // `Spring::widthOffset` (`horizontalspacing.cpp:1073-1082`) is fixed
-        // width and is added back after justification (`:1087-1111`).
-        let offset = atom
-            .segment_offsets
-            .get(segment + 1)
-            .copied()
-            .unwrap_or(0)
-            .min(next - base);
-        let span = next - base - offset;
+        // The lyric demand is already part of this span (`max(note width,
+        // lyric demand)`, `horizontalspacing.cpp:1216-1266`): count it once,
+        // as stretchable width, so a non-final system can be justified to the
+        // right margin without shrinking below the syllables' minimum.
+        let span = next - base;
         let spring = atom.events.iter().any(|event| {
             usize::from(event.segment) == segment
                 && !event.grace
@@ -1075,9 +1071,8 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32) {
         });
         if spring {
             stretch += span;
-            fixed += offset;
         } else {
-            fixed += span + offset;
+            fixed += span;
         }
     }
     (fixed, stretch)
@@ -1152,32 +1147,16 @@ pub fn shared_measures(
                 bases.push(0);
             }
             let width = staves.iter().map(|atom| atom.width).max().unwrap_or(0);
-            // `Spring::widthOffset` (`horizontalspacing.cpp:1073-1082`): the
-            // lyric shape padding is fixed and is added back after the spring
-            // is stretched, so a force below 1 cannot shrink it. The widest
-            // demand over the staves wins, as for every other segment shape.
-            let offsets: alloc::vec::Vec<i32> = (0..=bases.len())
-                .map(|index| {
-                    staves
-                        .iter()
-                        .filter_map(|atom| atom.segment_offsets.get(index).copied())
-                        .max()
-                        .unwrap_or(0)
-                })
-                .collect();
             let mut xs = Vec::with_capacity(bases.len() + 1);
             xs.push(bases[0]);
             for (segment, &base) in bases.iter().enumerate() {
                 let next = bases.get(segment + 1).copied().unwrap_or(width);
-                let offset = offsets.get(segment + 1).copied().unwrap_or(0);
-                // A lyric spacing demand is carried entirely by its fixed
-                // `widthOffset`; drop the stretchable span when a demand is
-                // present so the gap stays at the demand.
-                let span = if offset > 0 {
-                    0
-                } else {
-                    (next - base - offset).max(0)
-                };
+                // One width for each gap: the lyric shortfall is already in
+                // the base, so justification stretches `max(note, lyrics)`
+                // itself and can reach the right margin. The force is never
+                // below 1 (`breaking.rs`), so a syllable pair can only move
+                // further apart.
+                let span = next - base;
                 let spring = staves.iter().any(|atom| {
                     atom.events.iter().any(|event| {
                         usize::from(event.segment) == segment
@@ -1187,7 +1166,6 @@ pub fn shared_measures(
                 });
                 xs.push(
                     xs[segment]
-                        + offset
                         + if spring {
                             span * system.scale / 1024
                         } else {

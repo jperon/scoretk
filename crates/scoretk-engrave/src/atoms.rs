@@ -310,9 +310,7 @@ impl Default for MeasureAtom {
             key_fifths: 0,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
-            segment_offsets: Vec::new(),
             header_width: 0,
-            min_extra: 0,
             repeat_marks: Vec::new(),
             mid_bars: Vec::new(),
         }
@@ -383,23 +381,13 @@ pub struct MeasureAtom {
     pub mm_rest_count: u16,
     /// Cursor x at the beginning of each source segment, indexed by segment
     /// number. Shared between staves by `align_staves` so a tick has one x
-    /// for the whole system (`horizontalspacing.cpp:262-327`).
+    /// for the whole system (`horizontalspacing.cpp:262-327`). The gap to the
+    /// next segment is the **maximum** of the note shapes' width and the
+    /// lyrics' demand (`horizontalspacing.cpp:1216-1266`): both are one and
+    /// the same width, never two widths that get added together.
     pub segment_bases: Vec<i32>,
-    /// Fixed part of the distance to the next segment, indexed like
-    /// `segment_bases` (`offset[0]` is 0). // Port of `Spring::widthOffset`
-    /// (`horizontalspacing.cpp:1073-1082`): `computeMinWidth` records the
-    /// lyric padding as an offset that justification does **not** stretch,
-    /// while `stretchSegmentsToWidth` scales only `width - widthOffset`
-    /// (`:1087-1111`). Putting the demand in the base alone let a force below
-    /// 1 shrink it and collide neighbouring syllables again.
-    pub segment_offsets: Vec<i32>,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
-    /// Fixed minimum width added by attached text shapes. Lyric demands now
-    /// live in `segment_offsets`; this field stays zero so a measure's minimum
-    /// width is entirely made of its segments, as in
-    /// `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111, 1216-1276`).
-    pub min_extra: i32,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
@@ -1561,27 +1549,18 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
 /// voices can carry the same verse; the widest shape wins, as it does when
 /// `minHorizontalDistance` walks all the shape elements of a staff
 /// (`horizontalspacing.cpp:1223-1243`).
-fn lyric_shape_widths(
-    segment: &scoretk_core::model::Segment,
-    metrics: TextMetrics,
-) -> Vec<(usize, i32, LyricsSyllabic)> {
-    let lyric_em = metrics.lyric_em;
-    let mut shapes: Vec<(usize, i32, LyricsSyllabic)> = Vec::new();
-    if segment.kind == SegmentType::ChordRest {
-        for (_, item) in segment.iter_elements() {
-            let SegmentItem::ChordRest(chord_rest) = item else {
-                continue;
-            };
-            for lyric in &chord_rest.lyrics {
-                let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
-                let width = (right - left).max(0);
-                if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
-                    if width > shape.1 {
-                        shape.1 = width;
-                    }
-                } else {
-                    shapes.push((lyric.verse, width, lyric.syllabic));
+fn lyric_shape_widths(events: &[Atom], lyric_em: i32) -> Vec<(usize, i32, LyricsSyllabic, i32)> {
+    let mut shapes: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
+    for event in events {
+        for lyric in &event.lyrics {
+            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
+            let width = (right - left).max(0);
+            if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
+                if width > shape.1 {
+                    *shape = (lyric.verse, width, lyric.syllabic, event.x);
                 }
+            } else {
+                shapes.push((lyric.verse, width, lyric.syllabic, event.x));
             }
         }
     }
@@ -1848,13 +1827,11 @@ fn compute_staff(
         // the pairwise shape spacing below instead.
         let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
         let mut text_extra = 0;
-        let mut min_extra = 0;
         let last_cr_segment = measure
             .segments
             .iter()
             .rposition(|segment| segment.kind == SegmentType::ChordRest);
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
-        let mut segment_offsets = Vec::with_capacity(measure.segments.len());
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
@@ -1917,7 +1894,6 @@ fn compute_staff(
 
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             segment_bases.push(x);
-            segment_offsets.push(0);
             let seg = segment_number as u16;
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
@@ -2034,45 +2010,6 @@ fn compute_staff(
                 for index in [1, 2] {
                     if text_widths[index] > 0 {
                         last_text[index] = (x, text_widths[index]);
-                    }
-                }
-                // // Port of `spaceAgainstPreviousSegments` (`horizontalspacing.cpp:
-                // 347-417`) restricted to same-verse lyrics: when the two
-                // shapes would overlap, the measure's minimum width grows by
-                // the difference. Adding the *whole* word width instead (the
-                // §12.4 attempt) widened every measure and changed the
-                // oracle's system breaks 34 → 33.
-                if LYRIC_SHAPE_SPACING {
-                    for (verse, width, syllabic) in lyric_shape_widths(segment, metrics) {
-                        if prev_lyrics.len() <= verse {
-                            prev_lyrics.resize(verse + 1, None);
-                        }
-                        if let Some((previous_x, previous_width, previous_syllabic)) =
-                            prev_lyrics[verse]
-                        {
-                            let needed = lyric_pair_distance(
-                                previous_syllabic,
-                                previous_width,
-                                width,
-                                style,
-                            );
-                            let have = measure_origin + x - previous_x;
-                            let required = needed + 2 * SP;
-                            if have < required {
-                                // Fixed minimum for this gap (`Spring::widthOffset`,
-                                // `horizontalspacing.cpp:1073-1082`): it is
-                                // recorded in `segment_offsets` (page pass) and
-                                // in `min_extra` (measure minimum, consulted by
-                                // system breaking, `collectSystem` :95-225) so
-                                // the demand is counted before line breaking.
-                                let deficit = required - have;
-                                if let Some(offset) = segment_offsets.get_mut(segment_number) {
-                                    *offset = (*offset).max(required);
-                                }
-                                min_extra += deficit;
-                            }
-                        }
-                        prev_lyrics[verse] = Some((measure_origin + x, width, syllabic));
                     }
                 }
                 let segment_start = events.len();
@@ -2457,6 +2394,52 @@ fn compute_staff(
                         panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
                     }
                 }
+                // // Port of `spaceAgainstPreviousSegments` (`horizontalspacing.cpp:
+                // 347-417`, `1216-1266`): the syllable distance is a minimum
+                // between the *notes* carrying two neighbouring syllables,
+                // even when other segments lie between them. The x used here
+                // is the drawn event x (including a voice collision offset),
+                // not the segment base: reserving less than the ink width
+                // left the syllables touching. The shortfall moves this
+                // segment, its events and everything after it, so it is one
+                // width in the natural measure, read by both breaking and
+                // justification; several verses take the maximum, not a sum.
+                if LYRIC_SHAPE_SPACING {
+                    let shapes = lyric_shape_widths(&events[segment_start..], metrics.lyric_em);
+                    let mut deficit = 0;
+                    let mut updates: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
+                    for (verse, width, syllabic, lyric_x) in shapes {
+                        if prev_lyrics.len() <= verse {
+                            prev_lyrics.resize(verse + 1, None);
+                        }
+                        if let Some((previous_x, previous_width, previous_syllabic)) =
+                            prev_lyrics[verse]
+                        {
+                            let needed = lyric_pair_distance(
+                                previous_syllabic,
+                                previous_width,
+                                width,
+                                style,
+                            );
+                            let have = measure_origin + lyric_x - previous_x;
+                            deficit = deficit.max(needed - have);
+                        }
+                        updates.push((verse, width, syllabic, lyric_x));
+                    }
+                    if deficit > 0 {
+                        x += deficit;
+                        if let Some(base) = segment_bases.last_mut() {
+                            *base += deficit;
+                        }
+                        for event in &mut events[segment_start..] {
+                            event.x += deficit;
+                        }
+                    }
+                    for (verse, width, syllabic, lyric_x) in updates {
+                        prev_lyrics[verse] =
+                            Some((measure_origin + lyric_x + deficit, width, syllabic));
+                    }
+                }
                 x += final_width + shape_offset;
                 continue;
             }
@@ -2552,9 +2535,7 @@ fn compute_staff(
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,
-            segment_offsets,
             header_width: 0,
-            min_extra,
             repeat_marks: Vec::new(),
             mid_bars,
         };
@@ -2692,23 +2673,17 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                 atom.width - atom.segment_bases.last().copied().unwrap_or(atom.width)
             })
             .collect();
-        // A shared segment x adopts the widest staff's shape demand.
-        let min_extra = all
-            .iter()
-            .map(|atoms| atoms[measure].min_extra)
-            .max()
-            .unwrap_or(0);
-        for atoms in &mut all {
-            atoms[measure].min_extra = min_extra;
-        }
+        // A shared segment x adopts the widest staff's shape demand: the
+        // lyric shortfall is already in that staff's bases, so the maximum
+        // here keeps one width per tick.
         let count = all
             .iter()
             .map(|atoms| atoms[measure].segment_bases.len())
             .max()
             .unwrap_or(0);
         // Each staff's segment spans *before* alignment: a lyric shape demand
-        // is already included in the span that ends at the segment carrying
-        // the offset (`horizontalspacing.cpp:1216-1266`, `:1583-1601`).
+        // is already included in the span that ends at the segment it pushes
+        // (`horizontalspacing.cpp:1216-1266`, `:1583-1601`).
         // Taking the widest absolute x at every segment loses that demand when
         // the same staff's previous segment sat further left than another
         // staff's (measured on the private score: the "Ré"/"dem" span fell
@@ -2824,8 +2799,9 @@ mod tests {
             ..EngraveOptions::default()
         };
         let big = metrics(&big_options);
-        let _plain_extra = default[0][0].min_extra;
-        let _big_extra = big[0][0].min_extra;
+        // Segment 0 is the clef header, 1 and 2 the two lyric-bearing notes.
+        let plain_gap = default[0][0].segment_bases[2] - default[0][0].segment_bases[1];
+        let big_gap = big[0][0].segment_bases[2] - big[0][0].segment_bases[1];
         // The drawn glyphs are 7/4.5 times larger: the reserved demand must grow
         // with them, not with the style's fixed 10 pt em as before.
         let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
@@ -2838,10 +2814,15 @@ mod tests {
             r2 - l2,
             &score.engraving.style,
         );
-        // The demand may be zero when the notes are already far enough apart;
-        // the important property is that the computed `needed` grows with the
-        // lyric em, which it does by construction (see lyric_pair_distance).
         assert!(needed > 0);
+        assert!(
+            big_gap >= needed,
+            "segment gap {big_gap} must reserve the lyric pair distance {needed}"
+        );
+        assert!(
+            big_gap > plain_gap,
+            "bigger lyrics must widen the gap ({big_gap} <= {plain_gap})"
+        );
     }
 
     #[test]
@@ -2922,15 +2903,19 @@ mod tests {
         let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
         let plain = compute_staff(&score_with(false), 0, None, metrics);
         let with_lyrics = compute_staff(&score_with(true), 0, None, metrics);
-        let _plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
-        let _lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
+        let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
+        let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
         let em = metrics.lyric_em;
         let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
         let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
         let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style);
+        assert!(
+            lyric_gap >= needed,
+            "segment gap {lyric_gap} must reserve the lyric pair distance {needed}"
+        );
+        assert!(lyric_gap > plain_gap);
         assert!(with_lyrics[0].width >= plain[0].width);
-        assert!(needed >= 0);
     }
 
     #[test]
@@ -2976,8 +2961,7 @@ mod tests {
         score.add_measure(measure);
         let options = EngraveOptions::default();
         let metrics = TextMetrics::from_page(&crate::layout::PageSpec::default());
-        let width =
-            |atoms: &[Vec<MeasureAtom>]| -> i32 { atoms[1][0].width + atoms[1][0].min_extra };
+        let width = |atoms: &[Vec<MeasureAtom>]| -> i32 { atoms[1][0].width };
         let plain = width(&compute_with_metrics(&score, &options, metrics));
         score.staves[1].user_mag_percent = 50;
         let reduced = width(&compute_with_metrics(&score, &options, metrics));
@@ -3016,7 +3000,7 @@ mod tests {
             placement: Placement::Below,
             melisma_end: None,
         };
-        let atom = |bases: Vec<i32>, offsets: Vec<i32>, words: Option<[LyricAtom; 2]>| {
+        let atom = |bases: Vec<i32>, words: Option<[LyricAtom; 2]>| {
             let width = *bases.last().unwrap() + 1500;
             let events = match words {
                 Some([first, second]) => {
@@ -3041,7 +3025,6 @@ mod tests {
             MeasureAtom {
                 width,
                 segment_bases: bases,
-                segment_offsets: offsets,
                 events,
                 ..Default::default()
             }
@@ -3049,13 +3032,12 @@ mod tests {
         let all = align_staves(vec![
             vec![atom(
                 vec![1000, 4000],
-                vec![0, 2000],
                 Some([
                     lyric("Ré", LyricsSyllabic::Begin),
                     lyric("dem", LyricsSyllabic::Middle),
                 ]),
             )],
-            vec![atom(vec![3000, 5000], vec![0, 0], None)],
+            vec![atom(vec![3000, 5000], None)],
         ]);
         // The lyric-bearing staff's own span (3000) must survive even though
         // the other staff's absolute x at the second segment was only 5000.

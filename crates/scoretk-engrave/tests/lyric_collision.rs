@@ -15,6 +15,178 @@ use scoretk_core::model::{
 };
 use scoretk_engrave::{Engraver, ItemKind, PageSpec, SP};
 
+/// A score with one staff, four quarter notes per measure and the same two
+/// syllables alternating on every note. `break_after` carries MuseScore's
+/// encoded system breaks.
+fn lyric_score(
+    measures: usize,
+    break_after: &[usize],
+    words: [&str; 2],
+) -> scoretk_core::model::Score {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("V", "V."));
+    score.add_staff_with(part, Staff::new(part));
+    for m in 0..measures {
+        let mut measure = Measure::new(m, Fraction::ZERO, Fraction::new(1, 1));
+        if m == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+            clef.set_element(
+                Track::from_raw(0),
+                SegmentItem::Clef(Clef::new(ClefType::G)),
+            );
+            measure.add_segment(clef);
+        }
+        for i in 0..4 {
+            let note = score.add_note(Note::new(67, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::quarter());
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            let (text, syllabic) = if i % 2 == 0 {
+                (words[0], LyricsSyllabic::Begin)
+            } else {
+                (words[1], LyricsSyllabic::End)
+            };
+            cr.lyrics.push(Lyrics::new(0, syllabic, text));
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 4), 1);
+            seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        measure.line_break = break_after.contains(&m);
+        score.add_measure(measure);
+    }
+    score
+}
+
+fn system_counts(score: &scoretk_core::model::Score, lyric_size: Option<f64>) -> Vec<usize> {
+    let mut spec = PageSpec::default();
+    if let Some(mei) = lyric_size {
+        spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(mei));
+    }
+    let engraver = Engraver::new(score, spec).expect("engraving");
+    engraver.systems().iter().map(|s| s.count).collect()
+}
+
+/// Every non-final system is justified to the right margin. With the lyric
+/// shortfall counted twice (as a segment offset *and* as a measure minimum),
+/// the systems stopped at ~72 % of the printable width.
+#[test]
+fn non_final_systems_reach_the_right_margin() {
+    let score = lyric_score(12, &[3, 7], ["char-mant", "est"]);
+    // Four wide-syllable measures still fit: the three encoded systems are
+    // separated by line breaks, not by an overflowing natural width.
+    let mut spec = PageSpec {
+        printable_width: 200 * SP,
+        ..PageSpec::default()
+    };
+    spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
+    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let page = engraver.page(0);
+    assert_eq!(engraver.systems().len(), 3);
+
+    // One staff, so one bar-line row per system: group them by y.
+    let mut rows: std::collections::BTreeMap<i32, (i32, i32)> = std::collections::BTreeMap::new();
+    for item in &page.items {
+        if item.kind != ItemKind::BarLine {
+            continue;
+        }
+        let Some((left, top, right, _)) = item.bbox(&page) else {
+            continue;
+        };
+        let row = rows.entry(top).or_insert((left, right));
+        row.0 = row.0.min(left);
+        row.1 = row.1.max(right);
+    }
+    assert_eq!(rows.len(), 3, "bar-line rows {rows:?}");
+    let margin = spec.margin_left + spec.printable_width;
+    for (index, (_, (_, right))) in rows.iter().enumerate().take(2) {
+        assert!(
+            (right - margin).abs() <= SP / 2,
+            "non-final system {index} ends at {right}, margin {margin}"
+        );
+    }
+}
+
+/// Enlarging lyrics must not pack fewer measures into a system when the
+/// syllables fit: their demand replaces the notes' width, it is not added to
+/// it a second time in the breaking budget.
+#[test]
+fn enlarged_lyrics_do_not_reduce_measures_per_system() {
+    // Short syllables stay inside the note shapes' width at both sizes: the
+    // lyric demand must then be invisible to the breaking budget.
+    let score = lyric_score(8, &[], ["la", "mi"]);
+    let plain = system_counts(&score, None);
+    let enlarged = system_counts(&score, Some(6.0));
+    assert!(
+        enlarged
+            .iter()
+            .zip(plain.iter())
+            .all(|(big, small)| big >= small),
+        "enlarged lyrics packed {enlarged:?} instead of {plain:?} measures"
+    );
+}
+
+/// Two voices on one staff, eighth notes and long syllables: the reduced
+/// reproduction of the Morandi collisions. The counter must find no pair
+/// whose ink gap is below `lyricsMinDistance`, and no crushed hyphen.
+#[test]
+fn two_voices_long_lyrics_have_no_collisions_enlarged() {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("V", "V."));
+    let staff = score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(
+        Track::from_raw(0),
+        SegmentItem::Clef(Clef::new(ClefType::G)),
+    );
+    measure.add_segment(clef);
+    let words = [
+        ["char-mant", "em-bar-quement", "est", "ve-nant"],
+        ["par-ta-ge", "l'a-mour", "de", "nos-cœurs"],
+    ];
+    for voice in 0..2u8 {
+        for (index, word) in words[usize::from(voice)].iter().enumerate() {
+            for i in 0..2 {
+                let note = score.add_note(Note::new(67 + i as u8, 14));
+                let mut chord = Chord::default();
+                chord.notes.push(note);
+                let mut cr = ChordRest::chord(Duration::eighth());
+                cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+                let syllabic = match (index, i) {
+                    (0, 0) => LyricsSyllabic::Begin,
+                    (0, 1) => LyricsSyllabic::End,
+                    _ => LyricsSyllabic::Single,
+                };
+                cr.lyrics
+                    .push(Lyrics::new(usize::from(voice), syllabic, *word));
+                let mut seg = Segment::new(
+                    SegmentType::ChordRest,
+                    Fraction::new((index * 2 + i) as i64, 8),
+                    1,
+                );
+                seg.set_element(Track::new(staff, voice), SegmentItem::ChordRest(cr));
+                measure.add_segment(seg);
+            }
+        }
+    }
+    score.add_measure(measure);
+
+    let mut spec = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
+    spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
+    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let atoms: Vec<_> = (0..engraver.staffs().len())
+        .map(|staff| engraver.atoms(staff).to_vec())
+        .collect();
+    let collisions = scoretk_engrave::lyrics_audit::collisions(
+        &atoms,
+        engraver.systems(),
+        engraver.spec(),
+        &score.engraving.style,
+    );
+    assert!(collisions.is_empty(), "collisions: {collisions:?}");
+}
+
 /// Two wide syllables on two short (quarter) notes, engraved at an enlarged
 /// lyric size (Verovio MEI 6.0). The horizontal spacing must keep them from
 /// touching: the gap between their ink boxes is at least `lyricsMinDistance`
@@ -112,15 +284,17 @@ fn no_system_overflows_page_with_enlarged_lyrics() {
             SegmentItem::Clef(Clef::new(ClefType::G)),
         );
         measure.add_segment(clef);
-        for i in 0..4 {
+        // Two wide syllables fit in the narrow screen page; four do not, and
+        // `collectSystem` keeps one over-wide measure even then.
+        for i in 0..2 {
             let note = score.add_note(Note::new(67, 14));
             let mut chord = Chord::default();
             chord.notes.push(note);
-            let mut cr = ChordRest::chord(Duration::quarter());
+            let mut cr = ChordRest::chord(Duration::half());
             cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
             cr.lyrics
                 .push(Lyrics::new(0, LyricsSyllabic::Single, "char-mant"));
-            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 4), 1);
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 2), 1);
             seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
             measure.add_segment(seg);
         }

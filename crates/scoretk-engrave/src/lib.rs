@@ -63,6 +63,7 @@ pub mod display;
 pub mod identity;
 pub mod layout;
 pub mod layout_data;
+pub mod lyrics_audit;
 pub mod options;
 pub mod parts;
 pub mod screen;

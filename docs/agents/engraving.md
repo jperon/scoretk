@@ -3757,9 +3757,25 @@ double bar (42 BarLine rects on page 0 instead of 38).
 
 Lyric syllables are spaced by `lyric_pair_distance` in `atoms.rs`
 (`horizontalspacing.cpp:1216-1266`, `computeLyricsPadding` `:1583-1601`,
-`lyricslayout.cpp`): the syllable shape is now measured with the page's
-`lyric_em` (including `lyric_em_override`) through `text_ink_bounds`, and the
-demand is recorded as a fixed `segment_offsets` entry (`Spring::widthOffset`,
-`:1073-1082`) so justification cannot shrink it. `place_text_kind` centres
-lyrics on their ink bbox. Morandi: same-verse overlaps 1→0 (size 4.5) and
-3→2 (size 6).
+`lyricslayout.cpp`): the syllable shape is measured with the page's `lyric_em`
+(including `lyric_em_override`) through `text_ink_bounds`, and
+`place_text_kind` centres lyrics on their ink bbox. The distance is measured
+between the **drawn event x** of the two notes (a voice collision offset moves
+a syllable away from its segment base); the shortfall shifts the segment base,
+the events of that segment and everything after them by the same amount. The
+maximum over the verses of one segment is applied once, so a segment's natural
+width is `max(note shapes, lyric demand)` — one width, shared by the atom, the
+breaking budget and the drawn grid. Using the segment base alone left syllables
+and hyphens touching even though the measure width looked correct.
+`lyrics_audit::collisions` lists every default pair (text, measure, gap in sp)
+and a two-voice regression test in `lyric_collision.rs` pins it. The earlier
+`min_extra`/`segment_offsets` copies
+counted that demand twice: systems stopped at ~72 % of the printable width
+and packed 2–3 measures instead of 4–5. Both fields are gone; justification
+stretches the whole (single) segment width and never shrinks it (force ≥ 1),
+which keeps the collision fix and fills the right margin. Morandi page 0:
+size 6 systems m0–3, m4–7, m8–12, final bars x 113468/113467/113495 for a
+right margin of 113629 (fixed units); size 4.5: m0–4, m5–9, m10–14, bars
+113508/113485/113525. `lyrics_audit::collisions` reports 0 pairs at both
+sizes, and New tests in `lyric_collision.rs` pin the right margin, the measure
+count and the two-voice case.
