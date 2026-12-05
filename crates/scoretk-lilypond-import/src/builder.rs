@@ -1899,13 +1899,6 @@ fn write_metadata(score: &mut Score, document: &Document) {
     // ci-dessus, dans l'ordre du tableau partagé par l'écrivain. Les champs
     // de titre (`title`, `subtitle`, `composer`, `poet`) restent toujours
     // portés, comme MuseScore pour les cadres de titre (`titling-init.ly`).
-    let standard_credits: Vec<String> = scoretk_lilypond_common::headers::CREDIT_HEADER_FIELDS
-        .iter()
-        .filter_map(|name| {
-            let value = field(name);
-            (!value.is_empty()).then(|| value.to_owned())
-        })
-        .collect();
     let title_credits = [
         (CreditStyle::Title, field("title")),
         (CreditStyle::Subtitle, field("subtitle")),
@@ -1919,8 +1912,21 @@ fn write_metadata(score: &mut Score, document: &Document) {
         score.add_credit(Credit::new(RichText::new(text), style));
     }
 
-    for text in standard_credits {
-        score.add_credit(Credit::new(RichText::new(text), CreditStyle::Title));
+    // `piece` est gravé par LilyPond dans `scoreTitleMarkup`
+    // (`ly/titling-init.ly`: `\fill-line { \fromproperty #'header:piece
+    // \fromproperty #'header:opus }`) : à gauche et en taille normale, donc
+    // pas en `CreditStyle::Title` (grand titre centré).
+    for name in scoretk_lilypond_common::headers::CREDIT_HEADER_FIELDS {
+        let value = field(name);
+        if value.is_empty() {
+            continue;
+        }
+        let style = if *name == "piece" {
+            CreditStyle::Other("piece".to_owned())
+        } else {
+            CreditStyle::Title
+        };
+        score.add_credit(Credit::new(RichText::new(value), style));
     }
 }
 
