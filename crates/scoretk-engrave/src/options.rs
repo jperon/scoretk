@@ -73,6 +73,32 @@ pub fn lyric_em_mei(lyric_size: f64) -> i32 {
     ((lyric_size / VEROVIO_UNITS_PER_STAFF_SPACE) * crate::style::SP as f64).round() as i32
 }
 
+/// Half-open range of source measures to engrave, in `Score::measures`
+/// order (0-based, `end` exclusive).
+///
+/// // Port of MuseScore's measure extraction into a new score: the clef, key
+/// signature and time signature in force at `start` are written on the first
+/// engraved measure, while the source measure numbers and stable note ids are
+/// kept. This is the engraving counterpart of cantus slicing the MusicXML's
+/// `<measure>` elements; see `docs/agents/wasm.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeasureRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl MeasureRange {
+    /// True when `index` belongs to the range.
+    pub fn contains(self, index: usize) -> bool {
+        index >= self.start && index < self.end
+    }
+
+    /// An empty or reversed range engraves no measure.
+    pub fn is_empty(self) -> bool {
+        self.start >= self.end
+    }
+}
+
 /// Interpretation of `page_width_px`/`page_height_px`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageUnits {
@@ -137,6 +163,14 @@ pub struct EngraveOptions {
     /// It replaces `Staff::user_mag_percent` for that part, so cantus can
     /// change a staff size without re-reading the score.
     pub part_mag_percent: Vec<(usize, i32)>,
+    /// Parts excluded from the engraving, by 0-based index in `Score::parts`.
+    /// Equivalent to `Part::setShow(false)`: their staves are not engraved
+    /// and take no space in the system (brackets, names and spacing adapt).
+    /// The model is never modified, so a `relayout` can change the set.
+    pub exclude_parts: Vec<usize>,
+    /// Measures to engrave, by 0-based index in `Score::measures`, with an
+    /// exclusive `end`. `None` engraves the whole score.
+    pub measure_range: Option<MeasureRange>,
 }
 
 impl Default for EngraveOptions {
@@ -157,6 +191,8 @@ impl Default for EngraveOptions {
             hide_empty_staves: false,
             transpose_semitones: 0,
             part_mag_percent: Vec::new(),
+            exclude_parts: Vec::new(),
+            measure_range: None,
         }
     }
 }
@@ -214,6 +250,12 @@ impl EngraveOptions {
             .map(|(_, percent)| *percent)
     }
 
+    /// Whether a part is shown by this layout (`Part::show()` at runtime).
+    /// The model's own visibility is checked separately by `Score::staff_shown`.
+    pub fn part_shown(&self, part: usize) -> bool {
+        !self.exclude_parts.contains(&part)
+    }
+
     /// Fixed-point staff magnitude (1024 = 1.0) of a model percentage.
     pub fn mag_fixed(percent: i32) -> i32 {
         ((percent.clamp(1, 400) as i64 * 1024 + 50) / 100) as i32
@@ -240,6 +282,20 @@ mod tests {
         assert!(!options.hide_empty_staves);
         assert_eq!(options.transpose_semitones, 0);
         assert!(options.part_mag_percent.is_empty());
+        assert!(options.exclude_parts.is_empty());
+        assert_eq!(options.measure_range, None);
+        assert!(options.part_shown(0) && options.part_shown(7));
+    }
+
+    #[test]
+    fn measure_range_is_half_open() {
+        let range = MeasureRange { start: 2, end: 4 };
+        assert!(!range.is_empty());
+        assert!(!range.contains(1));
+        assert!(range.contains(2) && range.contains(3));
+        assert!(!range.contains(4));
+        assert!((MeasureRange { start: 3, end: 3 }).is_empty());
+        assert!((MeasureRange { start: 4, end: 2 }).is_empty());
     }
 
     #[test]

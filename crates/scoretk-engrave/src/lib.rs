@@ -79,7 +79,7 @@ pub use display::{DisplayItem, DisplayList, Geometry, ItemKind};
 pub use identity::{GraceIdentity, NoteIdentity, NoteSourceRange, SourceRef};
 pub use layout::PageSpec;
 pub use layout_data::{BBox, MeasureLayout, NoteLayout, PageLayout, SystemLayout};
-pub use options::EngraveOptions;
+pub use options::{EngraveOptions, MeasureRange};
 pub use parts::{part_infos, PartInfo};
 pub use screen::{screen_staff_px, screen_staff_px_at};
 pub use staffs::StaffInfo;

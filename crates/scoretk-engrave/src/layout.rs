@@ -3243,10 +3243,18 @@ pub fn build_page_with_skylines(
                     .or_else(|| staff_y.get(staff_index).copied())
                     .unwrap_or(0);
             let staff_start = out.items.len();
-            let part = staffs
-                .get(staff_index)
-                .map_or(staff_index, |info| info.part);
-            out.set_staff(system_index, staff_index, part);
+            let info = staffs.get(staff_index);
+            let part = info.map_or(staff_index, |info| info.part);
+            // Note ids and `data-staff` use the **model** staff index: the
+            // visible-staff position is only an offset into `staff_offsets`.
+            // With an excluded or condensed staff they differ, and the SVG
+            // would otherwise carry an id that `convertWithTimeline` never
+            // emits (`identity.rs::SourceRef::xml_id`).
+            out.set_staff(
+                system_index,
+                info.map_or(staff_index, |info| info.index),
+                part,
+            );
             staff_starts.push(staff_start);
             // // Port of `SystemLayout`/`tdraw.cpp`: the staff lines end at the
             // system's last bar line. A short final system (below
