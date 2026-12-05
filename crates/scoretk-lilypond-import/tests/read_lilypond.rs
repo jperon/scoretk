@@ -8154,6 +8154,62 @@ fn repeat_segno_deplie_joue_ds_al_fine() {
 }
 
 #[test]
+fn reprise_segno_reprend_a_la_levee_sans_silence_ajoute() {
+    // `\unfoldRepeats` de LilyPond : la blanche `e'2` qui précède la double
+    // barre n'est jouée qu'une fois ; au D.S. la lecture reprend sur `g4`, et
+    // le « Fine » arrête la dernière mesure à `c'2` (pas de temps ajouté).
+    // Référence MIDI LilyPond 2.24, 384 ticks/noire : notes à 0, 1, 4, 6, 7,
+    // 10, 12, 14, 15, 18 temps, dernière note finie à 20 temps.
+    let src = "\\version \"2.24.0\"\n\\
+         \\new Staff \\fixed c' { \\time 3/4 \\partial 4\n\\
+         g4 | c'2. | e'2 \\bar \"||\"\n\\
+         \\repeat segno 2 { g4 | d'2. | c'2 \\volta 2 \\fine \\volta 1 { f'2 } } }\n";
+    let score = read_lilypond(src).expect("lecture");
+    let octets = scoretk_midi_export::write_midi(&score).expect("écriture MIDI");
+    let smf = midly::Smf::parse(&octets).expect("SMF valide");
+    let mut notes: Vec<(u32, u8)> = Vec::new();
+    let mut fin = 0u32;
+    for piste in &smf.tracks {
+        let mut tick = 0u32;
+        for evenement in piste.iter() {
+            tick += evenement.delta.as_int();
+            match evenement.kind {
+                midly::TrackEventKind::Midi {
+                    message: midly::MidiMessage::NoteOn { key, vel },
+                    ..
+                } if vel > 0 => notes.push((tick, u8::from(key))),
+                midly::TrackEventKind::Midi {
+                    message: midly::MidiMessage::NoteOn { key, vel },
+                    ..
+                } if vel == 0 => {
+                    let _ = key;
+                    fin = fin.max(tick);
+                }
+                _ => {}
+            }
+        }
+    }
+    notes.sort_unstable();
+    assert_eq!(
+        notes,
+        [
+            (0, 67),
+            (480, 72),
+            (1920, 76),
+            (2880, 67),
+            (3360, 74),
+            (4800, 72),
+            (5760, 77),
+            (6720, 67),
+            (7200, 74),
+            (8640, 72),
+        ]
+    );
+    // Le writer MuseScore termine une note au tick `fin - 1` (`events.cpp`).
+    assert_eq!(fin + 1, 9600, "aucun temps ajouté après le Fine");
+}
+
+#[test]
 fn repeat_segno_unfold_repeats_garde_l_ordre() {
     // `scm/music-functions.scm:408-436` (`unfold-repeats`) remplace le
     // `SegnoRepeatedMusic` par un `UnfoldedRepeatedMusic`, que
