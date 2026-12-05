@@ -32,10 +32,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, ChordRestKind, ClefType,
-    DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType, Placement,
-    RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection, StyleSettings, Track,
-    Transpose,
+    transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
+    ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType,
+    Placement, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection, StyleSettings,
+    Track, Transpose,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -249,6 +249,8 @@ pub enum DirectionKind {
     /// Text of a `<metronome>` or tempo `<words>` direction, with MuseScore's
     /// `<sym>…</sym>` markup and the SMuFL private-use note symbol preserved.
     Tempo { text: String },
+    /// SMuFL glyph name of a `<breath-mark>` / caesura direction.
+    Breath { glyph: &'static str },
 }
 
 /// One direction of a measure atom.
@@ -296,6 +298,22 @@ fn dynamic_glyph(text: &str) -> Option<&'static str> {
         "r" => "dynamicRinforzando",
         "s" => "dynamicSforzando",
         "z" => "dynamicZ",
+        _ => return None,
+    })
+}
+
+/// SMuFL symbol of a breath/caesura. // Port of `Breath::BREATH_LIST`
+/// (`engraving/dom/breath.cpp:33-44`): the `isCaesura` flag selects the
+/// centred placement in `TLayout::layoutBreath` (`tlayout.cpp:1485-1491`).
+/// Leland ships the five names below (`leland_metadata.json`); the other
+/// SMuFL breath symbols have no outline in the bundled subset.
+fn breath_glyph(kind: BreathType) -> Option<&'static str> {
+    Some(match kind {
+        BreathType::Comma => "breathMarkComma",
+        BreathType::Caesura => "caesura",
+        BreathType::CaesuraCurved => "caesuraCurved",
+        BreathType::CaesuraShort => "caesuraShort",
+        BreathType::CaesuraSingle => "caesuraSingleStroke",
         _ => return None,
     })
 }
@@ -2632,6 +2650,20 @@ fn compute_staff(
                         // ordinary `barNoteDistance`.
                         x += glyph_width("timeSig4") + time_sig_distance;
                         has_time = true;
+                    }
+                    // A `SegmentType::Breath` follows the chord/rest it
+                    // separates, so its x is the cursor after that event
+                    // (`notations.rs:348-353` of the MusicXML reader).
+                    SegmentItem::Breath(breath) if segment.kind == SegmentType::Breath => {
+                        if let Some(glyph) = breath_glyph(breath.kind) {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::Breath { glyph },
+                                x,
+                                segment: seg,
+                                placement: breath.placement,
+                                measure: ordinal,
+                            });
+                        }
                     }
                     _ => {}
                 }

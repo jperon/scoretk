@@ -66,6 +66,9 @@ pub enum ItemKind {
     /// when the markup carries one, a SMuFL metronome note
     /// (`TDraw::draw(TempoText*)`, `tdraw.cpp:3068`).
     Tempo,
+    /// A `<breath-mark>` or caesura: one SMuFL symbol
+    /// (`TDraw::draw(Breath*)`, `tdraw.cpp:1154-1159`).
+    Breath,
 }
 
 impl ItemKind {
@@ -91,6 +94,7 @@ impl ItemKind {
             Self::Jump => "Jump",
             Self::Dynamic => "Dynamic",
             Self::Tempo => "Tempo",
+            Self::Breath => "Breath",
         }
     }
 }

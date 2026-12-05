@@ -2928,6 +2928,33 @@ fn place_directions(
                         mag,
                     ));
                 }
+                DirectionKind::Breath { glyph: name } =>
+                // Port of `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`):
+                // a caesura is centred on its half symbol height, a comma
+                // sits half a staff space above (or below) the staff, and
+                // `posX = -bbox.right()` puts the symbol's right edge on the
+                // breath segment.
+                {
+                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                        continue;
+                    };
+                    let height = units_to_fixed(outline.bbox[3] - outline.bbox[1]);
+                    let caesura = name.starts_with("caesura");
+                    let origin_y = if caesura {
+                        y + if below { STAFF_HEIGHT } else { 0 } + height / 2
+                    } else if below {
+                        y + STAFF_HEIGHT + SP / 2 + height
+                    } else {
+                        y - SP / 2
+                    };
+                    out.push(DisplayItem::glyph_mag(
+                        ItemKind::Breath,
+                        index,
+                        x - units_to_fixed(outline.bbox[2]),
+                        origin_y,
+                        1024,
+                    ));
+                }
                 DirectionKind::Tempo { text } => {
                     // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
                     // BOLD (`styledef.cpp:1146,1152`).
