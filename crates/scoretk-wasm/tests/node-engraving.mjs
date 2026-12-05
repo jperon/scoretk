@@ -243,4 +243,87 @@ assert.equal(workerEngraving.pageCount(), 1);
 assert.ok(workerEngraving.renderPage(0).includes('class="system"'));
 workerEngraving.free();
 
+// 8. `excludeParts` and `measureRange` replace cantus' MusicXML rewrites.
+const threePartsXml = `<?xml version="1.0" encoding="utf-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>A</part-name></score-part>
+    <score-part id="P2"><part-name>B</part-name></score-part>
+    <score-part id="P3"><part-name>C</part-name></score-part>
+  </part-list>
+  ${[1, 2, 3].map((id) => `<part id="P${id}">
+    ${[1, 2, 3, 4].map((number) => `<measure number="${number}">
+      ${number === 1 ? '<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>' : ''}
+      ${number === 2 ? '<attributes><key><fifths>2</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time><clef><sign>F</sign><line>4</line></clef></attributes>' : ''}
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>`).join('')}
+  </part>`).join('')}
+</score-partwise>`;
+const source = new TextEncoder().encode(threePartsXml);
+const idsOf = (handle) => {
+  const ids = new Set();
+  for (let page = 0; page < handle.pageCount(); page += 1) {
+    for (const match of handle.renderPage(page).matchAll(/<g class="note" id="([^"]+)"/g)) {
+      ids.add(match[1]);
+    }
+  }
+  return ids;
+};
+const partsOf = (handle) => {
+  const parts = new Set();
+  for (const page of JSON.parse(handle.layout())) {
+    for (const measure of page.measures) parts.add(measure.part);
+  }
+  return [...parts].sort((a, b) => a - b);
+};
+const ordinalsOf = (handle) => {
+  const ordinals = new Set();
+  for (const page of JSON.parse(handle.layout())) {
+    for (const measure of page.measures) ordinals.add(measure.ordinal);
+  }
+  return [...ordinals].sort((a, b) => a - b);
+};
+const full = engrave.engrave(source, { from: 'musicxml' });
+assert.deepEqual(partsOf(full), [0, 1, 2]);
+assert.deepEqual(ordinalsOf(full), [0, 1, 2, 3]);
+full.free();
+
+const withoutMiddle = engrave.engrave(source, { from: 'musicxml', excludeParts: [1] });
+assert.deepEqual(partsOf(withoutMiddle), [0, 2], 'the middle part is not engraved');
+const middleIds = idsOf(withoutMiddle);
+assert.ok([...middleIds].some((id) => id.startsWith('m0-s0-')));
+assert.ok([...middleIds].some((id) => id.startsWith('m0-s2-')), 'model staff ids are kept');
+assert.ok(![...middleIds].some((id) => id.startsWith('m0-s1-')));
+withoutMiddle.free();
+
+const sliced = engrave.engrave(source, {
+  from: 'musicxml',
+  measureRange: { start: 2, end: 4 },
+});
+assert.deepEqual(ordinalsOf(sliced), [2, 3], 'source measure numbers are kept');
+const slicedSvg = sliced.renderPage(0);
+assert.ok(slicedSvg.includes('data-ordinal="2"') && !slicedSvg.includes('data-ordinal="0"'));
+for (const id of idsOf(sliced)) assert.ok(/^m[23]-/.test(id), `id ${id} stays in the full score`);
+// The key, clef and time signature set in measure 2 are in force at the
+// beginning of the excerpt (measure 3), even though it repeats no attributes.
+assert.ok(slicedSvg.includes('class="Accidental"'), 'the inherited key is drawn');
+assert.ok(slicedSvg.includes('class="TimeSig"'), 'the inherited time signature is drawn');
+assert.ok(slicedSvg.includes('class="Clef"'), 'the inherited clef is drawn');
+sliced.relayout({ ...cantusOptions, systemMaxPerPage: 0 });
+assert.deepEqual(ordinalsOf(sliced), [2, 3], 'a Verovio relayout keeps the range');
+sliced.free();
+
+const both = engrave.engrave(source, {
+  from: 'musicxml',
+  excludeParts: [1],
+  measureRange: { start: 1, end: 3 },
+});
+assert.deepEqual(partsOf(both), [0, 2]);
+assert.deepEqual(ordinalsOf(both), [1, 2]);
+both.free();
+assert.throws(
+  () => engrave.engrave(source, { from: 'musicxml', measureRange: { start: 3, end: 1 } }),
+  /measureRange/,
+);
+
 console.log('node-engraving: ok');
