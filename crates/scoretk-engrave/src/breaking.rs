@@ -104,7 +104,9 @@ fn collect_systems(
             // printable width. The default keeps MuseScore's encoded breaks.
             let encoded_break =
                 count > 0 && atoms[first + count - 1].line_break && !ignore_encoded_breaks;
-            if count > 0 && (width + break_width > printable || encoded_break) {
+            if count > 0
+                && (width + min_extra + break_width + atom.min_extra > printable || encoded_break)
+            {
                 break;
             }
             let (fixed, stretch) = crate::layout::stretch_budget(atom);
