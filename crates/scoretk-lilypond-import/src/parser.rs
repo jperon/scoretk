@@ -566,81 +566,52 @@ impl<'a> Parser<'a> {
             .get("showLastLength")
             .map(|music| music_duration(music, Duration::whole()));
 
-        // Choix de la partition : un bloc `\score` explicite l'emporte sur la
-        // musique de haut niveau ; à égalité, la première rencontrée gagne.
-        // Le MusicXML représente la partition gravée : même quand un autre
-        // `\score` porte un `\midi` (partition que LilyPond joue, transposée),
-        // c'est le premier `\score` gravé qui fait foi.
+        // Le modèle sert d'abord à l'affichage (Cantus, liseuse) : il vient du
+        // premier `\score` gravé, celui qui porte `\layout` ou qui n'a ni
+        // `\layout` ni `\midi`. Un score `\midi`-seul ne fournit le modèle que
+        // s'il n'existe aucune partition gravée. À égalité, le premier gagne ;
+        // un `\score` explicite reste prioritaire sur la musique de haut niveau.
+        let est_grave = |partition: &Partition| partition.has_layout || !partition.has_midi;
         let engraved = self
             .partitions
             .iter()
-            .position(|partition| partition.explicit)
-            .or(if self.partitions.is_empty() {
-                None
-            } else {
-                Some(0)
+            .position(|partition| partition.explicit && est_grave(partition))
+            .or_else(|| {
+                self.partitions
+                    .iter()
+                    .position(|partition| !partition.explicit && est_grave(partition))
+            })
+            .or_else(|| {
+                self.partitions
+                    .iter()
+                    .position(|partition| partition.explicit)
+                    .or((!self.partitions.is_empty()).then_some(0))
             });
         if let Some(engraved) = engraved {
-            // Une seconde partition `\midi` sans `\layout` joue la même
-            // musique que la partition gravée, privée de `\transpose`
-            // (Notation Reference §1.2.2, §24.3). LilyPond n'écrit qu'un MIDI,
-            // celui de cette partition : c'est donc elle qui fournit le modèle
-            // et sa hauteur de concert, quand elle est structurellement
-            // identique à la partition gravée. Sinon on garde la règle de §7
-            // (premier score gravé) et on ne retient qu'un intervalle pour
-            // l'écrivain MIDI.
+            // LilyPond écrit un MIDI par score qui porte `\midi`, dans l'ordre
+            // du fichier ; l'oracle retient le premier produit. Quand ce score
+            // n'est pas la gravure, on ne lui demande que les écarts
+            // structurels : `\transpose` de la même musique (transposition de
+            // lecture) et `\unfoldRepeats` de la même musique (dépliage de
+            // lecture). S'il diffère autrement, la lecture joue la gravure.
             let midi = self
                 .partitions
                 .iter()
-                .enumerate()
-                .find(|(index, partition)| {
-                    *index != engraved && partition.has_midi && !partition.has_layout
-                })
-                .map(|(index, _)| index);
-            let detected = self.partitions.get(engraved).and_then(|score| {
-                midi.and_then(|index| {
-                    crate::playback::detect(&score.score, &self.partitions[index].score)
-                })
+                .position(|partition| partition.has_midi)
+                .filter(|index| *index != engraved);
+            let differences = midi.and_then(|index| {
+                let midi = &self.partitions[index];
+                crate::playback::detect(&self.partitions[engraved].score, &midi.score)
+                    .map(|differences| (differences, midi.unfold_repeats))
             });
-            // LilyPond écrit un MIDI par score qui porte `\midi`, dans
-            // l'ordre du fichier ; l'oracle retient le premier produit. Si la
-            // partition gravée porte elle-même `\midi`, c'est son MIDI
-            // (transposé) qui fait référence : on garde alors le score gravé.
-            // Sinon, le premier score `\midi` sans `\layout` est le seul
-            // joué (AStMichel : 666 notes contre 130 gravées) et fournit le
-            // modèle, même si sa musique diffère du score gravé.
-            let first_midi = self
-                .partitions
-                .iter()
-                .position(|partition| partition.has_midi);
-            // Un score MIDI qui n'est que la partition gravée sous un
-            // `\unfoldRepeats` englobant ne fournit pas une musique différente
-            // : `unfold-repeats` (`scm/music-functions.scm:408-438`) ne change
-            // que la lecture. On garde donc la gravure (avec ses reprises)
-            // pour le modèle et on porte le dépliage dans `playback`, que
-            // l'écrivain MIDI applique (NR §24.3, `scm/midi.scm`).
-            let midi_unfold = first_midi
-                .filter(|index| *index != engraved)
-                .and_then(|index| {
-                    self.partitions.get(engraved).and_then(|partition| {
-                        let midi = &self.partitions[index];
-                        crate::playback::same_music_except_unfold(&partition.score, &midi.score)
-                            .then_some(midi.unfold_repeats)
-                    })
-                })
-                .unwrap_or(false);
-            let chosen = if midi_unfold {
-                engraved
-            } else {
-                first_midi.unwrap_or(engraved)
-            };
-            document.playback_transposition = if chosen == engraved && !midi_unfold {
-                detected
-            } else {
-                None
-            };
+            document.playback_transposition = differences
+                .as_ref()
+                .and_then(|(differences, _)| differences.transposition);
+            if let Some((differences, unfold_repeats)) = &differences {
+                document.playback_unfold_repeats |= differences.unfold_repeats || *unfold_repeats;
+            }
             for (index, partition) in self.partitions.iter().enumerate() {
-                if index != chosen {
+                if index != engraved {
                     self.warnings.push(
                         partition.line,
                         partition.column,
@@ -648,12 +619,10 @@ impl<'a> Parser<'a> {
                     );
                 }
             }
-            if self.partitions.get(chosen).is_some() {
-                let partition = self.partitions.swap_remove(chosen);
-                document.playback_unfold_repeats = partition.unfold_repeats || midi_unfold;
-                document.playback_articulate = partition.articulate;
-                document.score = Some(partition.score);
-            }
+            let partition = self.partitions.swap_remove(engraved);
+            document.playback_unfold_repeats |= partition.unfold_repeats;
+            document.playback_articulate = partition.articulate;
+            document.score = Some(partition.score);
         }
         document
     }
