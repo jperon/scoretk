@@ -451,5 +451,7 @@ fn read_lyrics(node: &Node, default_placement: Placement) -> Lyrics {
         text,
         melisma,
         placement,
+        // A `.mscx` `<no>` is a numeric verse, not a printed stanza label.
+        stanza: None,
     }
 }

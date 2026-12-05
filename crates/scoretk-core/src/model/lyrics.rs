@@ -60,6 +60,12 @@ pub struct Lyrics {
     pub melisma: Option<Fraction>,
     /// Placement au-dessus ou au-dessous de la portée.
     pub placement: Placement,
+    /// Étiquette du couplet telle qu'écrite dans la source (`\set stanza`
+    /// LilyPond : `"1."`, `"3."`, `"R."`), posée devant la première syllabe
+    /// de cette ligne. `None` quand la source ne porte pas d'étiquette :
+    /// le numéro MusicXML `<lyric number>` ne donne qu'un rang (`verse`),
+    /// pas un texte à imprimer.
+    pub stanza: Option<String>,
 }
 
 impl Lyrics {
@@ -71,7 +77,14 @@ impl Lyrics {
             text: text.into(),
             melisma: None,
             placement: Placement::Below,
+            stanza: None,
         }
+    }
+
+    /// Attache l'étiquette de couplet à cette syllabe (la première de la ligne).
+    pub fn with_stanza(mut self, label: impl Into<String>) -> Self {
+        self.stanza = Some(label.into());
+        self
     }
 
     /// Numéro de couplet tel qu'écrit en MusicXML (1 pour le premier).

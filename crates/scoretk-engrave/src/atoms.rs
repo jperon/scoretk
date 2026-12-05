@@ -123,6 +123,8 @@ pub enum AtomKind {
 pub struct LyricAtom {
     pub verse: usize,
     pub text: String,
+    /// `\set stanza` label carried by the source, on the first syllable only.
+    pub stanza: Option<String>,
     pub syllabic: LyricsSyllabic,
     pub melisma: bool,
     /// Placement des paroles par rapport à la portée (`Lyrics::placement`).
@@ -2409,6 +2411,7 @@ fn compute_staff(
                                     .map(|lyric| LyricAtom {
                                         verse: lyric.verse,
                                         text: lyric.text.clone(),
+                                        stanza: lyric.stanza.clone(),
                                         syllabic: lyric.syllabic,
                                         placement: lyric.placement,
                                         // `LyricsLine::isEndMelisma()` is
@@ -2495,6 +2498,7 @@ fn compute_staff(
                                 .map(|lyric| LyricAtom {
                                     verse: lyric.verse,
                                     text: lyric.text.clone(),
+                                    stanza: lyric.stanza.clone(),
                                     syllabic: lyric.syllabic,
                                     placement: lyric.placement,
                                     melisma: lyric.melisma.is_some_and(|ticks| !ticks.is_zero()),
@@ -3188,6 +3192,7 @@ mod tests {
         let lyric = |text: &str, syllabic| LyricAtom {
             verse: 0,
             text: String::from(text),
+            stanza: None,
             syllabic,
             melisma: false,
             placement: Placement::Below,

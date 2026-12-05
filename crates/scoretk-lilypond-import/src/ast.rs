@@ -601,6 +601,9 @@ pub(crate) struct LyricsBlock {
     pub syllables: Vec<Syllable>,
     /// Rang du couplet (`stanza`), à partir de zéro.
     pub verse: usize,
+    /// Texte réel du `\set stanza` (`"1."`, `"3."`, `"R."`), à poser devant
+    /// la première syllabe du bloc. `None` si la source n'en porte pas.
+    pub stanza: Option<String>,
     /// Placement des paroles par rapport à la portée cible : `\with {
     /// alignAboveContext = "…" }` place la ligne au-dessus (`Placement::Above`),
     /// `\with { alignBelowContext = "…" }` (et le défaut) en dessous.
@@ -612,6 +615,10 @@ pub(crate) struct LyricsBlock {
 pub(crate) struct Syllable {
     /// Texte de la syllabe.
     pub text: String,
+    /// Étiquette `\set stanza` posée immédiatement avant cette syllabe.
+    /// La conserver sur la syllabe (et non sur le bloc) permet à un couplet
+    /// inséré en variable de garder son étiquette à sa propre position.
+    pub stanza: Option<String>,
     /// Vrai si la syllabe est suivie de `--` (mot continué).
     pub hyphen: bool,
     /// Vrai si la syllabe est suivie de `__` (mélisme).

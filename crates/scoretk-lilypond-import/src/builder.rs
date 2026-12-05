@@ -3865,6 +3865,7 @@ fn attach_lyrics(
             text: syllable.text.clone(),
             melisma: syllable.extender.then_some(Fraction::ONE),
             placement,
+            stanza: syllable.stanza.clone(),
         };
         let Some(measure_index) = score
             .measures

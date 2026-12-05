@@ -1518,6 +1518,9 @@ fn read_lyrics(element: &Element) -> Vec<Lyrics> {
         if text.is_empty() {
             continue;
         }
+        // `<lyric number>` only carries a numeric verse (MuseScore's
+        // `Lyrics::no`): it has no printed stanza label like LilyPond's
+        // `\set stanza`, so `Lyrics::stanza` stays `None` here.
         let verse = lyric
             .attribute("number")
             .and_then(|number| number.trim().parse::<usize>().ok())

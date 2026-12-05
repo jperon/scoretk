@@ -15,13 +15,11 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! `\set stanza = "1."` is kept in the model as `Lyrics::verse` (0-based);
-//! the number printed by LilyPond is `verse + 1`
-//! (`lilypond-export/src/writer.rs:427-431`), as in MusicXML's `<lyric
-//! number>` (`musicxml-export/src/exportmusicxml.rs:3440`). Each verse line
-//! gets its number once, immediately left of that verse's first syllable,
-//! on the verse's own baseline and at the lyric font size
-//! (`LyricsLayout::setDefaultPositions`, `lyricslayout.cpp:602-613`).
+//! A stanza label is carried by the pivot model as `Lyrics::stanza`, read
+//! from LilyPond's `\set stanza` (the MusicXML `<lyric number>` has only a
+//! numeric verse). It is printed once, in front of the first syllable of
+//! that line, with the source's own text (`"1."`, `"3."`, `"R."`). Lines
+//! without a label get none, and a number is not repeated on each system.
 
 use scoretk_core::model::{
     Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Lyrics, LyricsSyllabic,
@@ -29,29 +27,42 @@ use scoretk_core::model::{
 };
 use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
 
-fn score_with_two_stanzas() -> scoretk_core::model::Score {
+fn score_with_stanzas() -> scoretk_core::model::Score {
     let mut score = scoretk_core::model::Score::new();
     let part = score.add_part(Part::new("Part", "P."));
     score.add_staff_with(part, Staff::new(part));
-    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 2));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
     let track = Track::from_raw(0);
     let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
     clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
     measure.add_segment(clef);
     let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
-    time.set_element(track, SegmentItem::TimeSig(TimeSig::new(2, 4)));
-    measure.add_segment(time);
-    for (tick, verse, text) in [
-        (Fraction::ZERO, 0usize, "Cou"),
-        (Fraction::new(1, 4), 2usize, "Cet"),
+    time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    for (tick, verses) in [
+        (
+            Fraction::ZERO,
+            vec![
+                Lyrics::new(0, LyricsSyllabic::Begin, "Cou").with_stanza("1."),
+                Lyrics::new(2, LyricsSyllabic::Begin, "Cet").with_stanza("3."),
+                Lyrics::new(3, LyricsSyllabic::Single, "La").with_stanza("R."),
+                Lyrics::new(4, LyricsSyllabic::Single, "sans"),
+            ],
+        ),
+        (
+            Fraction::new(1, 2),
+            vec![
+                Lyrics::new(0, LyricsSyllabic::End, "rons"),
+                Lyrics::new(2, LyricsSyllabic::End, "enfant"),
+                Lyrics::new(4, LyricsSyllabic::Single, "étiquette"),
+            ],
+        ),
     ] {
         let note = score.add_note(Note::new(67, 14));
         let mut chord = Chord::default();
         chord.notes.push(note);
-        let mut cr = ChordRest::chord(Duration::quarter());
+        let mut cr = ChordRest::chord(Duration::half());
         cr.kind = ChordRestKind::Chord(chord);
-        cr.lyrics
-            .push(Lyrics::new(verse, LyricsSyllabic::Begin, text));
+        cr.lyrics = verses;
         let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
         segment.set_element(track, SegmentItem::ChordRest(cr));
         measure.add_segment(segment);
@@ -72,54 +83,45 @@ fn characters(list: &scoretk_engrave::DisplayList, class: &str) -> Vec<char> {
 }
 
 #[test]
-fn each_verse_line_gets_its_stanza_number_left_of_the_first_syllable() {
-    let score = score_with_two_stanzas();
+fn stanza_labels_come_from_the_source_and_are_printed_once() {
+    let score = score_with_stanzas();
     let page = Engraver::new(&score, PageSpec::default())
         .expect("engrave")
         .page(0);
-    let stanzas: Vec<_> = page
-        .items
-        .iter()
-        .filter(|item| item.kind.as_str() == "Stanza")
-        .collect();
-    assert!(
-        !stanzas.is_empty(),
-        "stanza numbers must be engraved, no Stanza item in the SVG classes"
-    );
     let chars = characters(&page, "Stanza");
-    assert!(
-        chars.contains(&'1') && chars.contains(&'3') && chars.contains(&'.'),
-        "the model's verse 0 and 2 must print as '1.' and '3.', got {chars:?}"
+    assert_eq!(
+        chars,
+        vec!['1', '.', '3', '.', 'R', '.'],
+        "only the source labels, once each: {chars:?}"
     );
-    // One number per verse line, not one per syllable: each stanza run has
-    // exactly two glyphs ('1' or '3', then '.').
-    assert_eq!(chars.len(), 4, "one stanza number per verse, got {chars:?}");
-
-    let lyrics: Vec<_> = page
+    let syllables: Vec<_> = page
         .items
         .iter()
         .filter(|item| item.kind == ItemKind::Lyrics)
         .filter_map(|item| item.bbox(&page))
         .collect();
-    assert!(!lyrics.is_empty(), "the syllables must be drawn");
+    let stanzas: Vec<_> = page
+        .items
+        .iter()
+        .filter(|item| item.kind.as_str() == "Stanza")
+        .collect();
+    assert_eq!(stanzas.len(), 6, "one run per label glyph");
     for item in &stanzas {
-        let (x0, _, x1, y1) = item.bbox(&page).expect("stanza box");
-        assert!(x1 > x0, "a stanza number must have ink");
-        // Its baseline is the first syllable's baseline, so its bottom is
-        // close to that syllable's bottom.
-        let syllable = lyrics
+        let (_, _, x1, y1) = item.bbox(&page).expect("stanza box");
+        // Several verses share the same first note: match by baseline first,
+        // then take the nearest syllable to the right on that line.
+        let syllable = syllables
             .iter()
-            .filter(|box_| box_.0 > x1)
+            .filter(|box_| box_.0 > x1 && (box_.3 - y1).abs() <= 256)
             .min_by_key(|box_| box_.0 - x1)
-            .expect("a syllable to the right of the stanza number");
+            .expect("a syllable on the label's verse line");
         assert!(
             x1 < syllable.0,
-            "stanza number must stand left of its syllable: right={x1}, syllable={}",
-            syllable.0
+            "the label must stand left of its first syllable"
         );
         assert!(
             (y1 - syllable.3).abs() <= 256,
-            "stanza number must share the verse baseline: stanza={y1}, syllable={}",
+            "the label must share the verse baseline: {y1} vs {}",
             syllable.3
         );
     }

@@ -10914,3 +10914,65 @@ fn equaliseur_english_horn_non_reconnu_garde_90() {
     let score = read_lilypond(source).expect("lecture");
     assert_eq!(score.parts[0].instrument.default_velocity, Some(90));
 }
+
+/// A `\breathe` after the last note of a measure belongs to that measure's
+/// Breath segment, before its bar line, not to the next measure's start.
+#[test]
+fn respiration_apres_la_derniere_note_appartient_a_la_mesure_precedente() {
+    let score = lire("c4 c c c \\breathe | c4 c c c");
+    let found: Vec<(usize, Fraction, Fraction)> = score
+        .measures
+        .iter()
+        .enumerate()
+        .flat_map(|(index, measure)| {
+            measure
+                .segments
+                .iter()
+                .filter(|segment| segment.kind == SegmentType::Breath)
+                .map(move |segment| (index, measure.start_tick, segment.tick - measure.start_tick))
+        })
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "one Breath segment is expected, got {found:?}"
+    );
+    assert_eq!(
+        found[0].0, 0,
+        "the breath follows measure 1's last note: {found:?}"
+    );
+}
+
+/// `\set stanza` inside a lyrics block labels the syllable where it appears,
+/// not the first syllable of the whole block (a variable inserted later in
+/// `\lyricsto` carries its own label on its own first syllable).
+#[test]
+fn set_stanza_etiquette_la_syllabe_ou_il_apparait() {
+    let source = "\\version \"2.24.0\"\n\\language \"english\"\n\
+        couplet = \\lyricmode { \\set stanza = \"2.\" Quit -- tons nos } \n\
+        \\score { \\new Staff { \\fixed c' { c4 c c c c c } \n\
+        \\new Lyrics \\lyricsto \"s\" { la la \\couplet } } }";
+    let score = read_lilypond(source).expect("lecture");
+    let labeled: Vec<(String, String)> = score
+        .measures
+        .iter()
+        .flat_map(|measure| {
+            measure.segments.iter().flat_map(|segment| {
+                segment.iter_elements().filter_map(|(_, item)| match item {
+                    SegmentItem::ChordRest(cr) => cr.lyrics.iter().find_map(|lyric| {
+                        lyric
+                            .stanza
+                            .clone()
+                            .map(|stanza| (stanza, lyric.text.clone()))
+                    }),
+                    _ => None,
+                })
+            })
+        })
+        .collect();
+    assert_eq!(
+        labeled,
+        vec![("2.".to_owned(), "Quit".to_owned())],
+        "the label belongs to the first syllable of the inserted couplet: {labeled:?}"
+    );
+}

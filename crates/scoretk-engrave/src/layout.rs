@@ -1790,12 +1790,10 @@ pub(crate) fn place_lyrics(
     }
 }
 
-/// Stanza number of one verse line. LilyPond's `\set stanza = "3."` is kept
-/// in the pivot model as `Lyrics::verse` (2); the writer prints `verse + 1`
-/// followed by a dot (`scoretk-lilypond-export/src/writer.rs:427-431`), the
-/// same number MusicXML writes in `<lyric number>`
-/// (`scoretk-musicxml-export/src/exportmusicxml.rs:3440`). MuseScore has no
-/// stanza-number object, so the number uses the lyric text style
+/// Stanza label of one verse line. LilyPond's `\set stanza = "3."` is kept
+/// in the pivot model as `Lyrics::stanza` (the reader parses the real label,
+/// including `"R."`, instead of deducing it from `verse`). MuseScore has no
+/// stanza-number object, so the label uses the lyric text style
 /// (`lyric_font_size`, `LyricsLayout::setDefaultPositions`,
 /// `lyricslayout.cpp:602-613`) and is right-aligned one word space before
 /// the first syllable of the line.
@@ -1830,11 +1828,13 @@ fn place_stanza(
     // `place_lyrics` centres the syllable's ink on `event_x + SP / 2`.
     let (ink_left, ink_right) = text_ink_bounds(&lyric.text, em, false);
     let syllable_left = event_x + SP / 2 - (ink_right - ink_left) / 2;
-    let label = alloc::format!("{}.", lyric.verse + 1);
+    let Some(label) = lyric.stanza.as_deref() else {
+        return;
+    };
     place_text_baseline(
         out,
         ItemKind::Stanza,
-        &label,
+        label,
         syllable_left - LYRIC_WORD_SPACE,
         baseline,
         em,
@@ -3297,9 +3297,9 @@ pub fn build_page_with_skylines(
                 .max()
                 .unwrap_or(0);
             let above_offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec, true);
-            // A stanza number belongs to a *line*, not to each syllable: it
-            // is printed once, on the first syllable of that verse we meet.
-            let mut stanza_seen: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+            // A stanza label is printed only where the source carries one,
+            // on that line's first syllable: the model puts it on one lyric
+            // only, so nothing is repeated on later systems or syllables.
             for (event_x, event) in &events {
                 // `place_lyrics` adds `SP / 2` itself to centre the run under
                 // the notehead; passing `event_x + SP / 2` here moved every
@@ -3324,10 +3324,9 @@ pub fn build_page_with_skylines(
                 );
                 out.set_note(None);
                 for lyric in &event.lyrics {
-                    if lyric.text.is_empty() || stanza_seen.contains(&lyric.verse) {
+                    if lyric.text.is_empty() || lyric.stanza.is_none() {
                         continue;
                     }
-                    stanza_seen.push(lyric.verse);
                     place_stanza(
                         &mut out,
                         lyric,
@@ -3655,6 +3654,7 @@ mod tests {
             &[LyricAtom {
                 verse: 0,
                 text: String::from("Mi"),
+                stanza: None,
                 syllabic: LyricsSyllabic::Begin,
                 melisma: false,
                 placement: Placement::Below,
@@ -3683,6 +3683,7 @@ mod tests {
             &[LyricAtom {
                 verse: 0,
                 text: String::from("Mi"),
+                stanza: None,
                 syllabic: LyricsSyllabic::Begin,
                 melisma: false,
                 placement: Placement::Above,
@@ -3718,6 +3719,7 @@ mod tests {
         let lyric = |verse, text| LyricAtom {
             verse,
             text: String::from(text),
+            stanza: None,
             syllabic: LyricsSyllabic::Single,
             melisma: false,
             placement: Placement::Below,
@@ -3778,6 +3780,7 @@ mod tests {
         let lyric = |text: &str, syllabic, melisma, melisma_end| LyricAtom {
             verse: 0,
             text: String::from(text),
+            stanza: None,
             syllabic,
             melisma,
             placement: Placement::Below,
@@ -3913,6 +3916,7 @@ mod tests {
         let lyric = |text: &str, syllabic| LyricAtom {
             verse: 0,
             text: String::from(text),
+            stanza: None,
             syllabic,
             melisma: false,
             placement: Placement::Below,
@@ -3970,6 +3974,7 @@ mod tests {
         let lyric = |text: &str, syllabic| LyricAtom {
             verse: 0,
             text: String::from(text),
+            stanza: None,
             syllabic,
             melisma: false,
             placement: Placement::Below,
@@ -4025,6 +4030,7 @@ mod tests {
             lyrics: vec![LyricAtom {
                 verse: 0,
                 text: String::from("ef"),
+                stanza: None,
                 syllabic: LyricsSyllabic::Begin,
                 melisma: false,
                 placement: Placement::Below,
@@ -4036,6 +4042,7 @@ mod tests {
             lyrics: vec![LyricAtom {
                 verse: 0,
                 text: String::from("cer"),
+                stanza: None,
                 syllabic: LyricsSyllabic::End,
                 melisma: false,
                 placement: Placement::Below,
@@ -4076,6 +4083,7 @@ mod tests {
         let lyric = LyricAtom {
             verse: 0,
             text: String::from("Mi"),
+            stanza: None,
             syllabic: LyricsSyllabic::Begin,
             melisma: false,
             placement: Placement::Below,
@@ -4120,6 +4128,7 @@ mod tests {
         let lyric = LyricAtom {
             verse: 0,
             text: String::from("Mi"),
+            stanza: None,
             syllabic: LyricsSyllabic::Begin,
             melisma: false,
             placement: Placement::Above,
@@ -4173,6 +4182,7 @@ mod tests {
                 &[LyricAtom {
                     verse: 0,
                     text: String::from(*text),
+                    stanza: None,
                     syllabic: LyricsSyllabic::Single,
                     melisma: false,
                     placement: Placement::Below,

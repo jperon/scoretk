@@ -1760,11 +1760,12 @@ impl<'a> Parser<'a> {
             if !paroles_suivent {
                 return None;
             }
-            let (syllables, block_verse, couplets) = self.parse_lyric_music();
+            let (syllables, block_verse, stanza, couplets) = self.parse_lyric_music();
             let block = LyricsBlock {
                 target,
                 syllables,
                 verse: block_verse.or(verse).unwrap_or(0),
+                stanza,
                 placement: lyrics_placement,
             };
             let mut lyrics = vec![block];
@@ -2295,13 +2296,14 @@ impl<'a> Parser<'a> {
     /// dernière voix déclarée est cherché dans cette musique.
     fn collect_addlyrics_target(&mut self, staff: &mut StaffBlock, target: Option<String>) {
         while self.eat_command("addlyrics") {
-            let (syllables, block_verse, couplets) = self.parse_lyric_music();
+            let (syllables, block_verse, stanza, couplets) = self.parse_lyric_music();
             let target = target.clone().unwrap_or_default();
             let verse = block_verse.unwrap_or(staff.lyrics.len());
             staff.lyrics.push(LyricsBlock {
                 target,
                 syllables,
                 verse,
+                stanza,
                 placement: Placement::Below,
             });
             staff.lyrics.extend(couplets);
@@ -2387,7 +2389,14 @@ impl<'a> Parser<'a> {
     /// imbriqué. Un `<< … >>` dans des paroles aligne des couplets : il ne
     /// referme donc pas le bloc courant, sinon la musique qui suit serait lue
     /// comme une portée supplémentaire.
-    fn parse_lyric_music(&mut self) -> (Vec<Syllable>, Option<usize>, Vec<LyricsBlock>) {
+    fn parse_lyric_music(
+        &mut self,
+    ) -> (
+        Vec<Syllable>,
+        Option<usize>,
+        Option<String>,
+        Vec<LyricsBlock>,
+    ) {
         // `\new Lyrics \lyricmode { … }` : le mode explicite précède le bloc.
         self.eat_command("lyricmode");
         if !self.eat_punct('{') {
@@ -2402,15 +2411,16 @@ impl<'a> Parser<'a> {
             {
                 if let Some(Music::Lyrics(block)) = self.variables.get(&text).cloned() {
                     self.position += 1;
-                    return (block.syllables, Some(block.verse), Vec::new());
+                    return (block.syllables, Some(block.verse), block.stanza, Vec::new());
                 }
             }
             // Un unique mot ou une variable : rien à aligner.
             self.skip_music_token();
-            return (Vec::new(), None, Vec::new());
+            return (Vec::new(), None, None, Vec::new());
         }
         let mut syllables = Vec::new();
         let mut verse = None;
+        let mut stanza = None;
         let mut couplets = Vec::new();
         // Profondeur des `<< … >>` traversés : un `}` à l'intérieur d'un
         // alignement de couplets n'appartient pas au bloc de paroles courant.
@@ -2457,6 +2467,7 @@ impl<'a> Parser<'a> {
                         extender: false,
                         skip: true,
                         ticks: None,
+                        stanza: None,
                     });
                 }
                 Some(token) if token.is_command("set") => {
@@ -2471,6 +2482,7 @@ impl<'a> Parser<'a> {
                     let value = self.parse_property_value();
                     if property == "stanza" {
                         verse = stanza_verse(&value);
+                        stanza = Some(value);
                     }
                 }
                 Some(token) if token.is_command("stanza") => {
@@ -2484,6 +2496,7 @@ impl<'a> Parser<'a> {
                         _ => String::new(),
                     };
                     verse = stanza_verse(&text);
+                    stanza = Some(text);
                 }
                 Some(token) if token.is_command("markup") => {
                     self.position += 1;
@@ -2495,6 +2508,7 @@ impl<'a> Parser<'a> {
                         extender: false,
                         skip: false,
                         ticks,
+                        stanza: stanza.take(),
                     });
                 }
                 Some(token) if token.is_command("new") => {
@@ -2531,11 +2545,12 @@ impl<'a> Parser<'a> {
                         self.eat_command("addlyrics");
                         String::new()
                     };
-                    let (new_syllables, new_verse, suivants) = self.parse_lyric_music();
+                    let (new_syllables, new_verse, new_stanza, suivants) = self.parse_lyric_music();
                     couplets.push(LyricsBlock {
                         target,
                         syllables: new_syllables,
                         verse: new_verse.unwrap_or(verse.unwrap_or(0) + 1),
+                        stanza: new_stanza,
                         placement: nested_placement,
                     });
                     couplets.extend(suivants);
@@ -2545,7 +2560,7 @@ impl<'a> Parser<'a> {
                 }) => {
                     // Mot de paroles entier, ponctuation collée comprise :
                     // `Ah_!` et `qu'il` sont une syllabe chacun.
-                    self.push_lyric_word(&mut syllables);
+                    self.push_lyric_word(&mut syllables, stanza.take());
                 }
                 Some(Token {
                     kind: Kind::Punct(_),
@@ -2554,7 +2569,7 @@ impl<'a> Parser<'a> {
                     // Mot qui commence par un signe typographique
                     // (`«Ah»`, `’tis`) : guillemets et apostrophe restent
                     // dans le texte de la syllabe.
-                    self.push_lyric_word(&mut syllables);
+                    self.push_lyric_word(&mut syllables, stanza.take());
                 }
                 Some(Token {
                     kind: Kind::Str,
@@ -2571,6 +2586,7 @@ impl<'a> Parser<'a> {
                         extender,
                         skip: false,
                         ticks,
+                        stanza: stanza.take(),
                     });
                 }
                 Some(Token {
@@ -2587,6 +2603,9 @@ impl<'a> Parser<'a> {
                         if verse.is_none() {
                             verse = Some(block.verse);
                         }
+                        // The variable's syllables carry their own `\set
+                        // stanza` on the right syllable; do not move it to
+                        // the start of the block that inserts the variable.
                     }
                 }
                 Some(token) if token.is_punct('~') => {
@@ -2612,7 +2631,7 @@ impl<'a> Parser<'a> {
                 None => break,
             }
         }
-        (syllables, verse, couplets)
+        (syllables, verse, stanza, couplets)
     }
 
     /// Durée explicite d'une syllabe de paroles (`la4`, `la2.`), en ticks.
@@ -2633,7 +2652,7 @@ impl<'a> Parser<'a> {
     /// Ajoute aux syllabes le mot de paroles qui commence à la position
     /// courante (voir [`lexer::mot_de_paroles`]), puis sa césure, son
     /// mélisme et sa durée explicite éventuels.
-    fn push_lyric_word(&mut self, syllables: &mut Vec<Syllable>) {
+    fn push_lyric_word(&mut self, syllables: &mut Vec<Syllable>, stanza: Option<String>) {
         let Some((text, consumed)) = lexer::mot_de_paroles(&self.tokens, self.position) else {
             // Ne devrait pas arriver : l'appelant a vérifié le jeton.
             self.position += 1;
@@ -2649,6 +2668,7 @@ impl<'a> Parser<'a> {
             extender,
             skip: false,
             ticks,
+            stanza,
         });
     }
 
@@ -4688,7 +4708,7 @@ impl<'a> Parser<'a> {
                 } else {
                     String::new()
                 };
-                let (syllables, block_verse, couplets) = self.parse_lyric_music();
+                let (syllables, block_verse, stanza, couplets) = self.parse_lyric_music();
                 if syllables.is_empty() && couplets.is_empty() {
                     Music::Empty
                 } else {
@@ -4699,6 +4719,7 @@ impl<'a> Parser<'a> {
                             target,
                             syllables,
                             verse: block_verse.unwrap_or(0),
+                            stanza,
                             placement: Placement::Below,
                         },
                     );
