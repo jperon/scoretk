@@ -217,3 +217,21 @@ est le garde-fou de la barre finale. La relecture de Morandi et
 doubles barres des ticks 6 et 12), excès 9 inchangé, `barline` 52 → 52 ; la
 barre finale du tick 18 reste une barre de fin. Restent 2 `key-sig`, 2
 `time-sig` et 1 `playback-transposition`.
+
+**Point 1 (2026-12-05, signatures Morandi).** Aucune de ces cinq pertes n'est
+une perte musicale, et l'écrivain MEI n'est pas à corriger. L'armure et la
+mesure sont des propriétés de la **portée**, portées par `<scoreDef>`/
+`<staffDef @keysig @meter.count @meter.unit @meter.sym>` (RNG local
+`mei-all-5.1.rng:20980`, `:21671`, `:21681`, `:21691` ; `format-ref/mei.md` §4) :
+le lecteur LilyPond crée une signature par voix, donc la source sur-représente
+le fait (deux objets identiques au même tick/portée pour deux voix). La
+transposition de lecture vaut `chromatic: 0` : `att.transposition` ne porte que
+l'écart écrit → sonant (`mei-all-5.1.rng:23262-23274`), il n'existe pas de
+porteur « lecture seule » et un écart nul ne change aucune hauteur. La mesure
+est donc normalisée (déduplication des signatures par tick/portée/valeur,
+rejet de la transposition identité), sans toucher à l'export. Test réduit
+`morandi_signatures_are_one_fact_per_staff_after_normalization` (`mei_residus.rs`)
+: 3 pertes avant normalisation, 0 après. Morandi **561/566 (99,12 %) brut →
+561/561 (100 %) normalisé**, excès 9 inchangé ; corpus des 20 fichiers
+**1 986/2 024 (98,12 %) → 1 986/2 019 (98,37 %)** (seuls les cinq faits
+sur-représentés quittent le dénominateur).
