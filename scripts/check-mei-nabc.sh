@@ -23,7 +23,7 @@
 # Usage : scripts/check-mei-nabc.sh
 #
 # Depuis la racine du dépôt : exporte les trois exemples Gregorio pourvus de
-# NABC en MEI 5.1 `mei_full_support`, valide chaque fichier avec `jing`
+# NABC en MEI 5.1 (writer complet, seul mode), valide chaque fichier avec `jing`
 # contre `mei-all-5.1.rng`, exécute les 249 assertions Schematron intégrées
 # au RNG avec Saxon HE, puis affiche les mesures de couverture du test
 # `gabc_nabc`. Schéma : $SCORETK_SPECS_DIR/mei/ (ECL-2.0).

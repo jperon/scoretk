@@ -52,7 +52,7 @@ ENCODING_DATE = "2026-01-01"
 FULL_SUPPORT_EXTRA: dict[str, tuple[str, ...]] = {
     "musicxml": ("--xml-full-support",),
     "midi": ("--midi-full-support",),
-    "mei": ("--mei-full-support",),
+    "mei": (),  # MEI is always written in full-support mode.
     "ly": ("--ly-gregorian",),
     "abc": ("--abc-gregorian",),
 }

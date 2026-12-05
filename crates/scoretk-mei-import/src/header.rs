@@ -57,6 +57,13 @@ impl<'a> Reader<'a> {
         let mut first = true;
         for title in title_stmt.children_named("title") {
             let additive = title.attribute("type") == Some("work-number");
+            // L'emplacement du titre principal est consommé même quand il est
+            // vide (`<title/>`) : sinon le sous-titre qui suit est lu comme le
+            // titre de l'œuvre (`ly/v3_layout_elements`).
+            let is_first = first;
+            if !additive {
+                first = false;
+            }
             let text = if additive {
                 crate::lines_of_additive(title)
             } else {
@@ -67,9 +74,8 @@ impl<'a> Reader<'a> {
             }
             if additive {
                 self.score.metadata.work_number = text;
-            } else if first {
-                self.score.metadata.work_title = text.to_owned();
-                first = false;
+            } else if is_first {
+                self.score.metadata.work_title = text;
             } else if title.attribute("type") == Some("subordinate") {
                 self.score.metadata.subtitle = text.to_owned();
             }

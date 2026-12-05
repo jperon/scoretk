@@ -41,19 +41,18 @@ pub(crate) fn write(
     options: &MeiOptions,
 ) -> Result<String, scoretk_mei_common::Error> {
     // Une partition qui porte le flux L6 grégorien est écrite avec le module
-    // NEUMES de MEI 5.1, pas avec la vue moderne dérivée. Le chemin CMN reste
-    // strictement inchangé pour toutes les autres partitions.
+    // NEUMES de MEI 5.1, pas avec la vue moderne dérivée.
     if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format {
         return neumes::write(gregorian, options);
     }
     let mut xml = XmlWriter::new();
-    header::mei_start(&mut xml, &options.encoding_date, options.full_support);
-    header::write_header(&mut xml, score, &options.encoding_date, options);
+    header::mei_start(&mut xml);
+    header::write_header(&mut xml, score, &options.encoding_date);
     xml.start_element("music", &[]);
     xml.start_element("body", &[]);
     xml.start_element("mdiv", &[]);
     xml.start_element("score", &[]);
-    header::write_score_def(&mut xml, score, options);
+    header::write_score_def(&mut xml, score);
     xml.start_element("section", &[("xml:id", "s1")]);
     let mut measure_n = 0;
     let mut signatures = measure_signatures(score.measures.first());
@@ -61,27 +60,21 @@ pub(crate) fn write(
         let current = measure_signatures(Some(measure));
         write_score_def_change(&mut xml, &signatures, &current);
         signatures = current;
-        if options.full_support {
-            write_staff_time_signatures(&mut xml, score, measure, &current);
-        }
-        if options.full_support {
-            write_transposition_change(&mut xml, score, index);
-        }
+        write_staff_time_signatures(&mut xml, score, measure, &current);
+        write_transposition_change(&mut xml, score, index);
         write_ending_start(&mut xml, score, index);
         write_measure(&mut xml, score, measure, index, &mut measure_n, options);
         write_ending_end(&mut xml, score, index);
     }
-    if options.full_support {
-        // Une rupture sur la dernière mesure n'a pas de mesure suivante
-        // devant elle : l'écrire après la mesure, où `readSectionElements`
-        // l'attache au dernier `<measure>`.
-        if let Some(last) = score.measures.last() {
-            if last.section_break_before {
-                xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
-            }
-            if last.line_break {
-                xml.tag_empty("sb", &[("type", ids::BREAK_TYPE)]);
-            }
+    // Une rupture sur la dernière mesure n'a pas de mesure suivante
+    // devant elle : l'écrire après la mesure, où `readSectionElements`
+    // l'attache au dernier `<measure>`.
+    if let Some(last) = score.measures.last() {
+        if last.section_break_before {
+            xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
+        }
+        if last.line_break {
+            xml.tag_empty("sb", &[("type", ids::BREAK_TYPE)]);
         }
     }
     xml.end_element();
@@ -104,16 +97,12 @@ fn round_trip_tstamp_denominator(measure: &scoretk_core::model::Measure) -> i64 
     measure.nominal_len.denominator().max(1)
 }
 
-/// `@tstamp` (`data.NUMBER`, `att.timestamp`) in the requested precision.
-/// Three decimals cannot represent thirds exactly (`757/12`); the additive
-/// mode writes nine so that the reader's continued-fraction conversion
-/// recovers the original tick (`Convert::tstampToFraction`).
-fn format_tstamp(value: f64, full_support: bool) -> String {
-    if full_support {
-        format!("{value:.9}")
-    } else {
-        format!("{value:.3}")
-    }
+/// `@tstamp` (`data.NUMBER`, `att.timestamp`) with nine decimals: three
+/// cannot represent thirds exactly (`757/12`), while the reader's
+/// continued-fraction conversion recovers the original tick
+/// (`Convert::tstampToFraction`).
+fn format_tstamp(value: f64) -> String {
+    format!("{value:.9}")
 }
 
 /// Token-safe name of a MuseScore tremolo bar kind for `<dir @type>`
@@ -423,7 +412,7 @@ fn write_transposition_change(xml: &mut XmlWriter, score: &Score, measure_index:
 /// silences portent aussi un id quand les porteurs additionnels sont actifs :
 /// les hairpins et les text-lines s'ancrent souvent sur un silence, pas sur
 /// une note (`@tstamp` seul perd la précision du tick).
-fn event_ids(score: &Score, full_support: bool) -> BTreeMap<(Fraction, u32), String> {
+fn event_ids(score: &Score) -> BTreeMap<(Fraction, u32), String> {
     let mut map = BTreeMap::new();
     for (measure_index, measure) in score.measures.iter().enumerate() {
         for staff_idx in 0..score.staves.len() {
@@ -446,10 +435,11 @@ fn event_ids(score: &Score, full_support: bool) -> BTreeMap<(Fraction, u32), Str
                             chord.notes.first().map(|note| format!("n{}", note.index()))
                         }
                         ChordRestKind::Rest(rest) if rest.full_measure => {
-                            full_support.then(|| format!("mr{measure_index}s{}", track.raw()))
+                            Some(format!("mr{measure_index}s{}", track.raw()))
                         }
-                        ChordRestKind::Rest(_) => full_support
-                            .then(|| format!("r{measure_index}s{}i{position}", track.raw())),
+                        ChordRestKind::Rest(_) => {
+                            Some(format!("r{measure_index}s{}i{position}", track.raw()))
+                        }
                     };
                     if let Some(id) = id {
                         map.entry((*tick, track.raw())).or_insert(id);
@@ -567,10 +557,9 @@ fn write_measure(
                 .iter()
                 .any(|segment| segment.element(track).is_some())
         });
-        let has_measure_repeat = options.full_support
-            && measure
-                .measure_repeat
-                .is_some_and(|mark| mark.staff.raw() as usize == staff_idx);
+        let has_measure_repeat = measure
+            .measure_repeat
+            .is_some_and(|mark| mark.staff.raw() as usize == staff_idx);
         if !has_content && !has_measure_repeat {
             continue;
         }
@@ -583,36 +572,34 @@ fn write_measure(
         );
         for voice in 0..VOICES as u8 {
             let track = Track::new(staff_id, voice);
-            write_layer(xml, score, measure, track, voice, index, options);
+            write_layer(xml, score, measure, track, voice, index);
         }
         xml.end_element();
     }
-    write_control_events(xml, score, measure, index, options);
-    if options.full_support {
-        for (tbox_index, text) in score.engraving.tbox_texts.iter().enumerate() {
-            if text.measure != index {
-                continue;
-            }
-            let size = text
-                .font_size
-                .map(|value| format!("{value:.5}"))
-                .unwrap_or_else(|| "none".to_owned());
-            let label = format!(
-                "{}{}:{:?}:{}",
-                ids::TBOX_FRAME_LABEL,
-                text.measure,
-                text.placement,
-                size
-            );
-            let type_name = format!("{}{}", ids::TBOX_TYPE, tbox_index);
-            let attrs = [
-                ("staff", "1"),
-                ("tstamp", "1.000"),
-                ("type", type_name.as_str()),
-                ("label", label.as_str()),
-            ];
-            xml.tag_with("dir", &attrs, text.text.plain());
+    write_control_events(xml, score, measure, index);
+    for (tbox_index, text) in score.engraving.tbox_texts.iter().enumerate() {
+        if text.measure != index {
+            continue;
         }
+        let size = text
+            .font_size
+            .map(|value| format!("{value:.5}"))
+            .unwrap_or_else(|| "none".to_owned());
+        let label = format!(
+            "{}{}:{:?}:{}",
+            ids::TBOX_FRAME_LABEL,
+            text.measure,
+            text.placement,
+            size
+        );
+        let type_name = format!("{}{}", ids::TBOX_TYPE, tbox_index);
+        let attrs = [
+            ("staff", "1"),
+            ("tstamp", "1.000"),
+            ("type", type_name.as_str()),
+            ("label", label.as_str()),
+        ];
+        xml.tag_with("dir", &attrs, text.text.plain());
     }
     // `MeiExporter::writeMeasure`: jumps and markers are direct children of
     // the measure (`writeRepeatMark`, meiexporter.cpp:2057/2112).
@@ -661,19 +648,17 @@ fn write_measure(
             ("func".to_owned(), func.to_owned()),
             ("tstamp".to_owned(), "0".to_owned()),
         ];
-        if options.full_support {
-            // `att.staff` on a control event (`mei_repeatMark`) distinguishes
-            // the marker/jump printed on each staff; without it both collapse
-            // onto staff 1 (v4/repeat69).
-            let staff = match mark {
-                scoretk_core::model::RepeatMark::Marker(marker) => marker.track,
-                scoretk_core::model::RepeatMark::Jump(jump) => jump.track,
-            }
-            .staff()
-            .raw()
-                + 1;
-            attrs.push(("staff".to_owned(), staff.to_string()));
+        // `att.staff` on a control event (`mei_repeatMark`) distinguishes
+        // the marker/jump printed on each staff; without it both collapse
+        // onto staff 1 (v4/repeat69).
+        let staff = match mark {
+            scoretk_core::model::RepeatMark::Marker(marker) => marker.track,
+            scoretk_core::model::RepeatMark::Jump(jump) => jump.track,
         }
+        .staff()
+        .raw()
+            + 1;
+        attrs.push(("staff".to_owned(), staff.to_string()));
         let refs: Vec<(&str, &str)> = attrs
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -692,7 +677,6 @@ fn write_graces(
     score: &Score,
     chord: &scoretk_core::model::Chord,
     transpose: i32,
-    full_support: bool,
 ) {
     for grace in &chord.grace_chords {
         let Some(grace_type) = grace.chord.grace else {
@@ -705,7 +689,7 @@ fn write_graces(
             ids::GRACE_TYPE,
             convert::grace_type_name(grace_type)
         );
-        let mut attrs = vec![
+        let attrs = [
             (
                 "grace".to_owned(),
                 convert::grace_standard(grace_type).to_owned(),
@@ -714,14 +698,7 @@ fn write_graces(
         ];
         // RNG `mei_graceGrp` : `att.graceGrp` n'inclut pas `att.duration`,
         // mais `mei_note` porte `att.duration.musical`. La durée écrite va
-        // donc sur la (ou les) `<note>` enfant(s) en mode additif ; le
-        // chemin 4.7.4 garde `@dur`/`@dots` sur `<graceGrp>`.
-        if !full_support {
-            attrs.push(("dur".to_owned(), duration.clone()));
-            if grace.duration.dots > 0 {
-                attrs.push(("dots".to_owned(), dots.clone()));
-            }
-        }
+        // donc sur la (ou les) `<note>` enfant(s).
         let refs: Vec<(&str, &str)> = attrs
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -730,26 +707,20 @@ fn write_graces(
         for id in &grace.chord.notes {
             let note = &score.notes[id.index()];
             let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, transpose);
-            // En mode additif les notes d'agrément portent l'`xml:id` de
-            // leur index de modèle : un `<tie @startid/@endid>` peut ainsi
-            // viser une note de grâce. Le lecteur enregistre cet identifiant
-            // dans `id_notes` (`readGraceGrp`), comme pour une note normale.
-            let uid = if full_support {
-                format!("n{}", id.index())
-            } else {
-                format!("gn{}", id.index())
-            };
+            // Les notes d'agrément portent l'`xml:id` de leur index de
+            // modèle : un `<tie @startid/@endid>` peut ainsi viser une note
+            // de grâce. Le lecteur enregistre cet identifiant dans `id_notes`
+            // (`readGraceGrp`), comme pour une note normale.
+            let uid = format!("n{}", id.index());
             let oct = oct.to_string();
             let mut note_attrs = vec![
                 ("pname".to_owned(), pname.to_string()),
                 ("oct".to_owned(), oct.clone()),
                 ("xml:id".to_owned(), uid.clone()),
             ];
-            if full_support {
-                note_attrs.push(("dur".to_owned(), duration.clone()));
-                if grace.duration.dots > 0 {
-                    note_attrs.push(("dots".to_owned(), dots.clone()));
-                }
+            note_attrs.push(("dur".to_owned(), duration.clone()));
+            if grace.duration.dots > 0 {
+                note_attrs.push(("dots".to_owned(), dots.clone()));
             }
             if let Some(accid) = accid {
                 note_attrs.push(("accid".to_owned(), accid.to_owned()));
@@ -772,7 +743,6 @@ fn write_layer(
     track: Track,
     voice: u8,
     measure_index: usize,
-    options: &MeiOptions,
 ) {
     let events: Vec<(Fraction, &ChordRest)> = measure
         .segments
@@ -784,8 +754,7 @@ fn write_layer(
                 .map(|cr| (segment.tick, cr))
         })
         .collect();
-    let measure_repeat = options.full_support
-        && voice == 0
+    let measure_repeat = voice == 0
         && measure
             .measure_repeat
             .is_some_and(|mark| mark.staff.raw() as usize == track.staff().raw() as usize);
@@ -799,23 +768,10 @@ fn write_layer(
         voice + 1
     );
     let layer_n = (voice + 1).to_string();
-    // `MeiExporter::writeNote` (meiexporter.cpp:1370) appelle
-    // `Convert::pitchToMEI(note, accid, staff->part()->instrument()->transpose())`
-    // : la hauteur écrite est la hauteur réelle moins la transposition.
-    let initial_transpose = score
-        .staves
-        .get(track.staff().raw() as usize)
-        .and_then(|staff| score.parts.get(staff.part.index()))
-        .and_then(|part| part.instrument.transpose)
-        .map_or(0, |value| value.chromatic);
     xml.start_element("layer", &[("xml:id", &layer_id), ("n", &layer_n)]);
     // MEI `<meterSig>` carries a time signature that changes inside a measure,
     // which a `<scoreDef>` at the measure boundary cannot express.
-    let den = if options.full_support {
-        round_trip_tstamp_denominator(measure)
-    } else {
-        convert::tstamp_denominator(measure)
-    };
+    let den = round_trip_tstamp_denominator(measure);
     for segment in &measure.segments {
         if segment.tick == measure.start_tick {
             continue;
@@ -834,10 +790,10 @@ fn write_layer(
             }
             attrs.push((
                 "tstamp".to_owned(),
-                format_tstamp(
-                    convert::tstamp_from_fraction(segment.tick - measure.start_tick, den),
-                    options.full_support,
-                ),
+                format_tstamp(convert::tstamp_from_fraction(
+                    segment.tick - measure.start_tick,
+                    den,
+                )),
             ));
             let refs: Vec<(&str, &str)> = attrs
                 .iter()
@@ -853,10 +809,7 @@ fn write_layer(
     let mut first_at_start_seen = false;
     for segment in &measure.segments {
         let at_start = segment.tick == measure.start_tick;
-        if at_start && !options.full_support {
-            continue;
-        }
-        if options.full_support && segment.kind == SegmentType::HeaderClef {
+        if segment.kind == SegmentType::HeaderClef {
             // Déjà porté par `<staffDef>` (MEI 5.1 `mei_staffDef/mei_clef`).
             if at_start && measure_index == 0 {
                 first_at_start_seen = true;
@@ -883,18 +836,17 @@ fn write_layer(
         if let Some(place) = place {
             attrs.push(("dis.place", place));
         }
-        let stamp = format_tstamp(
-            convert::tstamp_from_fraction(segment.tick - measure.start_tick, den),
-            options.full_support,
-        );
+        let stamp = format_tstamp(convert::tstamp_from_fraction(
+            segment.tick - measure.start_tick,
+            den,
+        ));
         attrs.push(("tstamp", &stamp));
         xml.tag_empty("clef", &attrs);
     }
     // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et `Dotted`
     // s'y confondent. `<barLine @form>` (`mei_barLine`, `data.BARRENDITION`)
     // porte la rendition exacte quand le porteur additionnel est actif.
-    if options.full_support
-        && voice == 0
+    if voice == 0
         && track.staff().raw() == 0
         && measure.end_bar_line == scoretk_core::model::BarLineType::Dashed
     {
@@ -906,15 +858,9 @@ fn write_layer(
     let mut open_tuplets: Vec<scoretk_core::model::TupletId> = Vec::new();
     let mut open_beam = false;
     for (position, (tick, cr)) in events.iter().enumerate() {
-        let transpose = if options.full_support {
-            effective_transpose(score, track.staff().raw() as usize, *tick)
-        } else {
-            initial_transpose
-        };
-        if options.full_support {
-            if let ChordRestKind::Chord(chord) = &cr.kind {
-                write_graces(xml, score, chord, transpose, options.full_support);
-            }
+        let transpose = effective_transpose(score, track.staff().raw() as usize, *tick);
+        if let ChordRestKind::Chord(chord) = &cr.kind {
+            write_graces(xml, score, chord, transpose);
         }
         // MuseScore wraps consecutive beamed events in a `<beam>` container.
         if cr.engraving.beam_mode == BeamMode::Begin && !open_beam {
@@ -996,10 +942,7 @@ fn write_layer(
             *tick - measure.start_tick,
             convert::tstamp_denominator(measure),
         );
-        attributes.push((
-            "tstamp".to_owned(),
-            format_tstamp(stamp, options.full_support),
-        ));
+        attributes.push(("tstamp".to_owned(), format_tstamp(stamp)));
         let refs: Vec<(&str, &str)> = attributes
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -1014,14 +957,9 @@ fn write_layer(
             _ => false,
         };
         // `mei_fTrem` exige deux enfants ; MuseScore écrit un `<fTrem>` à
-        // un seul enfant à chaque extrémité. Le mode additif remplace ces
-        // deux conteneurs invalides par un `<dir>` ancré (voir
-        // `write_control_events`) ; le mode 4.7.4 est inchangé.
-        let open_tremolo = if options.full_support && two_chord {
-            false
-        } else {
-            tremolo.is_some() || two_chord
-        };
+        // un seul enfant à chaque extrémité. Un trémolo à deux accords est
+        // remplacé par un `<dir>` ancré (voir `write_control_events`).
+        let open_tremolo = !two_chord && tremolo.is_some();
         if open_tremolo {
             if two_chord {
                 xml.start_element("fTrem", &[("unitdur", "32")]);
@@ -1034,39 +972,25 @@ fn write_layer(
                 // `multiRest/@n` est le porteur MEI 5.1 d'un multi-repos
                 // (`att.numbered`, `mei_multiRest`) ; l'identifiant est
                 // unique par piste pour rester un `xml:id` valide.
-                let rest_id = if options.full_support {
-                    format!("mr{measure_index}s{}", track.raw())
-                } else {
-                    format!("mr{measure_index}")
-                };
-                if options.full_support {
-                    if let Some(count) = measure.multi_measure_rest {
-                        let count = count.to_string();
-                        xml.tag_empty(
-                            "multiRest",
-                            &[("xml:id", rest_id.as_str()), ("n", count.as_str())],
-                        );
-                    } else {
-                        xml.tag_empty("mRest", &[("xml:id", rest_id.as_str())]);
-                    }
+                let rest_id = format!("mr{measure_index}s{}", track.raw());
+                if let Some(count) = measure.multi_measure_rest {
+                    let count = count.to_string();
+                    xml.tag_empty(
+                        "multiRest",
+                        &[("xml:id", rest_id.as_str()), ("n", count.as_str())],
+                    );
                 } else {
                     xml.tag_empty("mRest", &[("xml:id", rest_id.as_str())]);
                 }
             }
             ChordRestKind::Rest(rest) => {
-                let rest_id = options
-                    .full_support
-                    .then(|| format!("r{measure_index}s{}i{position}", track.raw()));
+                let rest_id = Some(format!("r{measure_index}s{}i{position}", track.raw()));
                 let mut rest_attrs = refs.clone();
                 // RNG `mei_rest` n'admet pas `att.visibility/@visible` :
                 // l'élément standard d'un silence invisible est `<space>`
                 // (`mei_space`, Guidelines "Rest"; le lecteur le relit en
-                // `Rest { visible: false, gap: true }`). Le chemin 4.7.4
-                // conserve `@visible="false"` sur `<rest>`, octets inchangés.
-                let invisible = !rest.visible && options.full_support;
-                if !rest.visible && !invisible {
-                    rest_attrs.push(("visible", "false"));
-                }
+                // `Rest { visible: false, gap: true }`).
+                let invisible = !rest.visible;
                 if let Some(id) = &rest_id {
                     rest_attrs.push(("xml:id", id.as_str()));
                 }
@@ -1074,7 +998,7 @@ fn write_layer(
                 xml.start_element(name, &rest_attrs);
                 if !invisible {
                     // `mei_space` est un élément vide : pas de `<verse>`.
-                    write_verses(xml, cr, options.full_support);
+                    write_verses(xml, cr);
                 }
                 xml.end_element();
             }
@@ -1087,15 +1011,12 @@ fn write_layer(
                         &refs,
                         Some(chord),
                         cr.duration.kind,
-                        NotePitchContext {
-                            transpose,
-                            full_support: options.full_support,
-                        },
+                        NotePitchContext { transpose },
                     );
                     // `MeiExporter::writeVerse` (meiexporter.cpp:1594) attache
                     // `<verse>` à l'élément `<note>` ouvert : MEI 5.1 définit
                     // `verse` comme enfant de `note`/`chord`, pas comme frère.
-                    write_verses(xml, cr, options.full_support);
+                    write_verses(xml, cr);
                     xml.end_element();
                 } else {
                     xml.start_element("chord", &refs);
@@ -1107,15 +1028,12 @@ fn write_layer(
                             &[],
                             None,
                             cr.duration.kind,
-                            NotePitchContext {
-                                transpose,
-                                full_support: options.full_support,
-                            },
+                            NotePitchContext { transpose },
                         );
                         xml.end_element();
                     }
-                    write_artics(xml, chord, options.full_support);
-                    write_verses(xml, cr, options.full_support);
+                    write_artics(xml, chord);
+                    write_verses(xml, cr);
                     xml.end_element();
                 }
             }
@@ -1147,7 +1065,7 @@ fn write_layer(
         if let Some(mark) = measure.measure_repeat {
             let count = mark.count.to_string();
             let id = format!("m{}s{}r", measure_index, track.raw());
-            let stamp = format_tstamp(1.0, true);
+            let stamp = format_tstamp(1.0);
             xml.tag_empty(
                 "mRpt",
                 &[
@@ -1183,7 +1101,7 @@ fn tuplet_chain(
 
 /// `MeiExporter::writeArtics` (`meiexporter.cpp:1036`): articulations are
 /// children of the note/chord event they belong to.
-fn write_artics(xml: &mut XmlWriter, chord: &scoretk_core::model::Chord, full_support: bool) {
+fn write_artics(xml: &mut XmlWriter, chord: &scoretk_core::model::Chord) {
     // `<arpeg>`/`<ornam>` sont des événements de contrôle (`mei_arpeg`,
     // `mei_ornam`) : la RNG ne les admet pas comme enfants d'un `<note>` ou
     // d'un `<chord>`. Ils sont écrits après les `<staff>` de la mesure dans
@@ -1191,22 +1109,16 @@ fn write_artics(xml: &mut XmlWriter, chord: &scoretk_core::model::Chord, full_su
     // `att.startEndId` : l'ancrage vient de l'élément parent (`xml:id` de la
     // note, ou première note d'un `<chord>`), que le lecteur utilise.
     for articulation in &chord.articulations {
-        if full_support {
-            let name = convert::artic_to_mei_full(&articulation.kind);
-            xml.tag_empty("artic", &[("artic", name.as_str())]);
-        } else if let Some(name) = convert::artic_to_mei(&articulation.kind) {
-            xml.tag_empty("artic", &[("artic", name)]);
-        }
+        let name = convert::artic_to_mei_full(&articulation.kind);
+        xml.tag_empty("artic", &[("artic", name.as_str())]);
     }
 }
 
 /// `MeiExporter::writeNote` (`meiexporter.cpp:1370`).
-/// Contexte de transcription d'une hauteur : transposition effective et
-/// activation des porteurs additionnels.
+/// Contexte de transcription d'une hauteur : transposition effective.
 #[derive(Clone, Copy)]
 struct NotePitchContext {
     transpose: i32,
-    full_support: bool,
 }
 
 fn write_note(
@@ -1219,17 +1131,7 @@ fn write_note(
     pitch: NotePitchContext,
 ) {
     let note = &score.notes[id.index()];
-    let (pname, oct, accid, accid_ges) = if pitch.full_support {
-        let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, pitch.transpose);
-        (pname, oct, accid, None)
-    } else {
-        convert::pitch_to_mei(
-            note.pitch,
-            note.tpc,
-            note.accidental.map(|a| a.kind),
-            pitch.transpose,
-        )
-    };
+    let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, pitch.transpose);
     let mut attrs = extra.to_vec();
     let uid = format!("n{}", id.index());
     attrs.push(("xml:id", &uid));
@@ -1239,9 +1141,6 @@ fn write_note(
     attrs.push(("oct", &oct_owned));
     if let Some(accid) = accid {
         attrs.push(("accid", accid));
-    }
-    if let Some(ges) = accid_ges {
-        attrs.push(("accid.ges", ges));
     }
     // MEI 5.1 `att.noteHeads` : `@head.shape` (`data.HEADSHAPE`) quand le
     // terme est non ambigu, sinon `@glyph.name` avec `@glyph.auth="smufl"`.
@@ -1258,12 +1157,12 @@ fn write_note(
     // L'élément reste ouvert : l'appelant y écrit les `<verse>` puis le ferme.
     xml.start_element("note", &attrs);
     if let Some(chord) = chord {
-        write_artics(xml, chord, pitch.full_support);
+        write_artics(xml, chord);
     }
 }
 
 /// `MeiExporter::writeVerses`/`writeSyl` (`meiexporter.cpp:1579`, `:1529`).
-fn write_verses(xml: &mut XmlWriter, cr: &ChordRest, full_support: bool) {
+fn write_verses(xml: &mut XmlWriter, cr: &ChordRest) {
     for lyric in &cr.lyrics {
         xml.start_element("verse", &[("n", &(lyric.verse + 1).to_string())]);
         let (con, wordpos) = match lyric.syllabic {
@@ -1271,9 +1170,8 @@ fn write_verses(xml: &mut XmlWriter, cr: &ChordRest, full_support: bool) {
             // RNG `att.syl.log/@con` : `data.SYLLABIC` n'a pas de valeur
             // `m` (MuseScore 4.7.4 l'écrit pourtant). `@wordpos="m"` est la
             // valeur standard pour une syllabe médiane (`att.syl.log`,
-            // Guidelines "Lyrics"). Le chemin 4.7.4 garde `@con="m"`.
-            scoretk_core::model::LyricsSyllabic::Middle if full_support => (None, Some("m")),
-            scoretk_core::model::LyricsSyllabic::Middle => (Some("m"), None),
+            // Guidelines "Lyrics").
+            scoretk_core::model::LyricsSyllabic::Middle => (None, Some("m")),
             scoretk_core::model::LyricsSyllabic::End => (Some("t"), None),
             scoretk_core::model::LyricsSyllabic::Single => (None, None),
         };
@@ -1296,75 +1194,63 @@ fn write_control_events(
     score: &Score,
     measure: &scoretk_core::model::Measure,
     index: usize,
-    options: &MeiOptions,
 ) {
     // MuseScore ancre ses événements de contrôle sur les `xml:id` des
     // événements quand il peut (`findStart`, meiimporter.cpp:620). `@tstamp`
     // est une approximation continued-fraction et `tstamp_denominator` n'est
     // pas stable entre l'export 4.7.4 et sa relecture : l'ancrage par id est
     // exact, y compris quand l'extrémité tombe sur un silence.
-    if options.full_support {
-        for segment in &measure.segments {
-            let Some(SegmentItem::Breath(breath)) = segment.element(Track::from_raw(0)) else {
-                continue;
-            };
-            use scoretk_core::model::BreathType;
-            let name = match breath.kind {
-                BreathType::Caesura
-                | BreathType::CaesuraCurved
-                | BreathType::CaesuraShort
-                | BreathType::CaesuraThick
-                | BreathType::CaesuraSingle => "caesura",
-                _ => "breath",
-            };
-            let type_name = format!("{}{:?}", ids::BREATH_TYPE, breath.kind);
-            let stamp = convert::tstamp_from_fraction(
-                segment.tick - measure.start_tick,
-                round_trip_tstamp_denominator(measure),
-            );
-            let stamp = format_tstamp(stamp, true);
-            let attrs = [
-                ("staff", "1"),
-                ("tstamp", stamp.as_str()),
-                ("type", type_name.as_str()),
-            ];
-            xml.tag_empty(name, &attrs);
-        }
+    for segment in &measure.segments {
+        let Some(SegmentItem::Breath(breath)) = segment.element(Track::from_raw(0)) else {
+            continue;
+        };
+        use scoretk_core::model::BreathType;
+        let name = match breath.kind {
+            BreathType::Caesura
+            | BreathType::CaesuraCurved
+            | BreathType::CaesuraShort
+            | BreathType::CaesuraThick
+            | BreathType::CaesuraSingle => "caesura",
+            _ => "breath",
+        };
+        let type_name = format!("{}{:?}", ids::BREATH_TYPE, breath.kind);
+        let stamp = convert::tstamp_from_fraction(
+            segment.tick - measure.start_tick,
+            round_trip_tstamp_denominator(measure),
+        );
+        let stamp = format_tstamp(stamp);
+        let attrs = [
+            ("staff", "1"),
+            ("tstamp", stamp.as_str()),
+            ("type", type_name.as_str()),
+        ];
+        xml.tag_empty(name, &attrs);
     }
-    let event_at = event_ids(score, options.full_support);
+    let event_at = event_ids(score);
     for segment in &measure.segments {
         for annotation in &segment.annotations {
             let staff = annotation.track.staff().raw() + 1;
-            let den = if options.full_support {
-                round_trip_tstamp_denominator(measure)
-            } else {
-                convert::tstamp_denominator(measure)
-            };
+            let den = round_trip_tstamp_denominator(measure);
             let stamp = convert::tstamp_from_fraction(segment.tick - measure.start_tick, den);
             let mut attrs = vec![
                 ("staff".to_owned(), staff.to_string()),
-                (
-                    "tstamp".to_owned(),
-                    format_tstamp(stamp, options.full_support),
-                ),
+                ("tstamp".to_owned(), format_tstamp(stamp)),
             ];
-            if options.full_support {
-                let event = event_at
-                    .get(&(segment.tick, annotation.track.raw()))
-                    .or_else(|| {
-                        event_at
-                            .iter()
-                            .find(|((tick, track), _)| {
-                                *tick == segment.tick
-                                    && scoretk_core::model::Track::from_raw(*track).staff()
-                                        == annotation.track.staff()
-                            })
-                            .map(|(_, id)| id)
-                    })
-                    .cloned();
-                if let Some(id) = event {
-                    attrs.push(("startid".to_owned(), format!("#{id}")));
-                }
+            let event = event_at
+                .get(&(segment.tick, annotation.track.raw()))
+                .or_else(|| {
+                    event_at
+                        .iter()
+                        .find(|((tick, track), _)| {
+                            *tick == segment.tick
+                                && scoretk_core::model::Track::from_raw(*track).staff()
+                                    == annotation.track.staff()
+                        })
+                        .map(|(_, id)| id)
+                })
+                .cloned();
+            if let Some(id) = event {
+                attrs.push(("startid".to_owned(), format!("#{id}")));
             }
             let refs: Vec<(&str, &str)> = attrs
                 .iter()
@@ -1377,11 +1263,7 @@ fn write_control_events(
                     // Guidelines montrent `<dynam val="84">f</dynam>` pour
                     // une nuance MIDI (`cmn.html`, §"Dynamics"). MuseScore
                     // 4.7.4 n'écrit pas cette vitesse : porteur additionnel.
-                    let velocity = options
-                        .full_support
-                        .then_some(dynamic.velocity)
-                        .flatten()
-                        .map(|value| value.to_string());
+                    let velocity = dynamic.velocity.map(|value| value.to_string());
                     if let Some(velocity) = &velocity {
                         dynamic_attrs.push(("val", velocity.as_str()));
                     }
@@ -1430,7 +1312,7 @@ fn write_control_events(
                 Annotation::Harmony(harmony) => {
                     xml.tag_with("harm", &refs, &harmony.text);
                 }
-                Annotation::InstrumentChange(change) if options.full_support => {
+                Annotation::InstrumentChange(change) => {
                     let label = format!(
                         "{}{}",
                         ids::INSTRUMENT_CHANGE_LABEL,
@@ -1448,10 +1330,7 @@ fn write_control_events(
                     // où le lecteur la lit dans `read_staff_defs`.
                     xml.tag_with("dir", &change_attrs, change.text.plain());
                 }
-                // Ces deux porteurs sont additionnels : le chemin 4.7.4 ne
-                // les écrit pas, afin que les octets par défaut restent
-                // identiques à ceux de `master` (vérifié sur les 56 scores).
-                Annotation::FiguredBass(figure) if options.full_support => {
+                Annotation::FiguredBass(figure) => {
                     // `<fb>`/`<f>` (`mei_fb`, `mei_f`, Guidelines §10) est le
                     // porteur standard d'une basse continue ; `@type` distingue
                     // la notation exacte du port de celle d'un encodeur externe.
@@ -1464,7 +1343,7 @@ fn write_control_events(
                     xml.end_element();
                     xml.end_element();
                 }
-                Annotation::TremoloBar(bar) if options.full_support => {
+                Annotation::TremoloBar(bar) => {
                     // `<dir>` est un événement de contrôle standard (Guidelines
                     // §10, `mei_dir`) ; `@type` porte la variante MuseScore et
                     // le texte les points `time,pitch` de la courbe.
@@ -1487,27 +1366,67 @@ fn write_control_events(
             }
         }
     }
-    if options.full_support {
-        // `<dir>` est un événement de contrôle de mesure, pas un enfant de
-        // `<layer>` (`mei-all-5.1.rng`, `model.controlEventLike`). La ligne
-        // d'accord est ancrée sur la première note de l'accord par `startid`.
-        for staff_idx in 0..score.staves.len() {
-            for voice in 0..VOICES as u8 {
-                let track = Track::new(scoretk_core::model::StaffId::from_index(staff_idx), voice);
-                for segment in &measure.segments {
-                    let Some(SegmentItem::ChordRest(cr)) = segment.element(track) else {
+    // `<dir>` est un événement de contrôle de mesure, pas un enfant de
+    // `<layer>` (`mei-all-5.1.rng`, `model.controlEventLike`). La ligne
+    // d'accord est ancrée sur la première note de l'accord par `startid`.
+    for staff_idx in 0..score.staves.len() {
+        for voice in 0..VOICES as u8 {
+            let track = Track::new(scoretk_core::model::StaffId::from_index(staff_idx), voice);
+            for segment in &measure.segments {
+                let Some(SegmentItem::ChordRest(cr)) = segment.element(track) else {
+                    continue;
+                };
+                let ChordRestKind::Chord(chord) = &cr.kind else {
+                    continue;
+                };
+                let Some(id) = chord.notes.first().map(|id| format!("n{}", id.index())) else {
+                    continue;
+                };
+                let anchor = format!("#{id}");
+                let staff = (staff_idx + 1).to_string();
+                if let Some(line) = chord.chord_line {
+                    let type_name = format!("{}{line:?}", ids::CHORD_LINE_TYPE);
+                    xml.tag_empty(
+                        "dir",
+                        &[
+                            ("type", type_name.as_str()),
+                            ("staff", staff.as_str()),
+                            ("startid", anchor.as_str()),
+                        ],
+                    );
+                }
+                // `mei_arpeg` porte `att.startId`, `mei_ornam` porte
+                // `att.startEndId` : tous deux sont des événements de
+                // contrôle de mesure, jamais des enfants d'un accord.
+                if chord.arpeggio.is_some() {
+                    xml.tag_empty(
+                        "arpeg",
+                        &[("staff", staff.as_str()), ("startid", anchor.as_str())],
+                    );
+                }
+                for ornament in &chord.ornaments {
+                    let Some((element, form)) = native_ornament(&ornament.kind) else {
+                        // Aucun élément MEI 5.1 pour cette variante : ne pas
+                        // inventer de jeton privé, la perte est mesurée.
                         continue;
                     };
-                    let ChordRestKind::Chord(chord) = &cr.kind else {
-                        continue;
-                    };
-                    let Some(id) = chord.notes.first().map(|id| format!("n{}", id.index())) else {
-                        continue;
-                    };
-                    let anchor = format!("#{id}");
-                    let staff = (staff_idx + 1).to_string();
-                    if let Some(line) = chord.chord_line {
-                        let type_name = format!("{}{line:?}", ids::CHORD_LINE_TYPE);
+                    let mut native_attrs =
+                        vec![("staff", staff.as_str()), ("startid", anchor.as_str())];
+                    if let Some(form) = form {
+                        native_attrs.push(("form", form));
+                    }
+                    if ornament.kind == OrnamentType::TurnSlash {
+                        // `meiconverter.cpp:3722-3725` : `@glyph.name` SMuFL
+                        // distingue le gruppetto barré du gruppetto simple.
+                        native_attrs.push(("glyph.auth", ids::SMUFL_AUTH));
+                        native_attrs.push(("glyph.name", "ornamentTurnSlash"));
+                    }
+                    xml.tag_empty(element, &native_attrs);
+                }
+                if let Some(tremolo) = chord.tremolo {
+                    if chord.tremolo_two_chord {
+                        let type_name =
+                            format!("{}{:?}", ids::TREMOLO_TWO_CHORD_TYPE, tremolo.kind);
                         xml.tag_empty(
                             "dir",
                             &[
@@ -1516,48 +1435,6 @@ fn write_control_events(
                                 ("startid", anchor.as_str()),
                             ],
                         );
-                    }
-                    // `mei_arpeg` porte `att.startId`, `mei_ornam` porte
-                    // `att.startEndId` : tous deux sont des événements de
-                    // contrôle de mesure, jamais des enfants d'un accord.
-                    if chord.arpeggio.is_some() {
-                        xml.tag_empty(
-                            "arpeg",
-                            &[("staff", staff.as_str()), ("startid", anchor.as_str())],
-                        );
-                    }
-                    for ornament in &chord.ornaments {
-                        let Some((element, form)) = native_ornament(&ornament.kind) else {
-                            // Aucun élément MEI 5.1 pour cette variante : ne pas
-                            // inventer de jeton privé, la perte est mesurée.
-                            continue;
-                        };
-                        let mut native_attrs =
-                            vec![("staff", staff.as_str()), ("startid", anchor.as_str())];
-                        if let Some(form) = form {
-                            native_attrs.push(("form", form));
-                        }
-                        if ornament.kind == OrnamentType::TurnSlash {
-                            // `meiconverter.cpp:3722-3725` : `@glyph.name` SMuFL
-                            // distingue le gruppetto barré du gruppetto simple.
-                            native_attrs.push(("glyph.auth", ids::SMUFL_AUTH));
-                            native_attrs.push(("glyph.name", "ornamentTurnSlash"));
-                        }
-                        xml.tag_empty(element, &native_attrs);
-                    }
-                    if let Some(tremolo) = chord.tremolo {
-                        if chord.tremolo_two_chord {
-                            let type_name =
-                                format!("{}{:?}", ids::TREMOLO_TWO_CHORD_TYPE, tremolo.kind);
-                            xml.tag_empty(
-                                "dir",
-                                &[
-                                    ("type", type_name.as_str()),
-                                    ("staff", staff.as_str()),
-                                    ("startid", anchor.as_str()),
-                                ],
-                            );
-                        }
                     }
                 }
             }
@@ -1569,11 +1446,7 @@ fn write_control_events(
         if spanner.start.tick < measure.start_tick || spanner.start.tick >= measure.end_tick() {
             continue;
         }
-        let den = if options.full_support {
-            round_trip_tstamp_denominator(measure)
-        } else {
-            convert::tstamp_denominator(measure)
-        };
+        let den = round_trip_tstamp_denominator(measure);
         let start = convert::tstamp_from_fraction(spanner.start.tick - measure.start_tick, den);
         let end = convert::tstamp_from_fraction(
             (spanner.end.tick - measure.start_tick).max(Fraction::ZERO),
@@ -1592,14 +1465,8 @@ fn write_control_events(
             attrs.push(("startid".to_owned(), format!("#{start_event}")));
             attrs.push(("endid".to_owned(), format!("#{end_event}")));
         } else {
-            attrs.push((
-                "tstamp".to_owned(),
-                format_tstamp(start, options.full_support),
-            ));
-            attrs.push((
-                "tstamp2".to_owned(),
-                format_tstamp(end, options.full_support),
-            ));
+            attrs.push(("tstamp".to_owned(), format_tstamp(start)));
+            attrs.push(("tstamp2".to_owned(), format_tstamp(end)));
         }
         let mut refs: Vec<(&str, &str)> = attrs
             .iter()
@@ -1629,15 +1496,10 @@ fn write_control_events(
             SpannerType::Pedal => {
                 // RNG `mei_pedal` + `att.pedal.log/@dir` (obligatoire) :
                 // `<pedal dir="down" … endid="…">` est le porteur standard
-                // d'un appui maintenu jusqu'à `@endid`. Le mode 4.7.4 ne
-                // change pas (aucun `@dir` dans ses références).
-                if options.full_support {
-                    let mut pedal_attrs = refs.clone();
-                    pedal_attrs.push(("dir", "down"));
-                    xml.tag_empty("pedal", &pedal_attrs);
-                } else {
-                    xml.tag_empty("pedal", &refs);
-                }
+                // d'un appui maintenu jusqu'à `@endid`.
+                let mut pedal_attrs = refs.clone();
+                pedal_attrs.push(("dir", "down"));
+                xml.tag_empty("pedal", &pedal_attrs);
             }
             SpannerType::Ottava(_) => {
                 xml.tag_empty("octave", &refs);
@@ -1692,10 +1554,9 @@ mod tests {
     };
 
     /// `<dynam @val>` est un porteur MEI 5.1 de la vitesse d'une nuance
-    /// (`att.dynam.ges` → `att.midiValue`). MuseScore 4.7.4 ne l'écrit pas :
-    /// il reste derrière `MeiOptions::full_support`.
+    /// (`att.dynam.ges` → `att.midiValue`).
     #[test]
-    fn dynamic_velocity_is_an_additive_carrier() {
+    fn dynamic_velocity_is_a_complete_carrier() {
         use scoretk_core::model::{Annotation, Dynamic, Segment};
 
         let mut score = Score::new();
@@ -1713,16 +1574,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
 
-        let default = write(&score, &MeiOptions::default()).expect("4.7.4 export");
-        assert!(!default.contains("val=\"96\""));
-        let full = write(
-            &score,
-            &MeiOptions {
-                full_support: true,
-                ..Default::default()
-            },
-        )
-        .expect("extended export");
+        let full = write(&score, &MeiOptions::default()).expect("complete export");
         assert!(full.contains("<dynam staff=\"1\" tstamp=\"1.000000000\" val=\"96\">f</dynam>"));
         let read_back = scoretk_mei_import::read_mei(full.as_bytes()).expect("read MEI");
         let items = scoretk_core::model::inventory(&read_back);
@@ -1769,14 +1621,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
 
-        let output = write(
-            &score,
-            &MeiOptions {
-                full_support: true,
-                ..Default::default()
-            },
-        )
-        .expect("MEI with a grace note");
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a grace note");
         assert!(output.contains("<graceGrp grace=\"acc\" type=\"mscore-grace-Grace32\""));
         let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
         let items = scoretk_core::model::inventory(&back);
@@ -1805,14 +1650,7 @@ mod tests {
         tbox.placement = Placement::Below;
         score.engraving.tbox_texts.push(tbox);
 
-        let output = write(
-            &score,
-            &MeiOptions {
-                full_support: true,
-                ..Default::default()
-            },
-        )
-        .expect("MEI with a text frame");
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a text frame");
         assert!(output.contains("mscore-tbox-0"));
         let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
         assert_eq!(back.engraving.tbox_texts.len(), 1);
@@ -2025,10 +1863,10 @@ mod tests {
         assert_eq!(read_back.notes[0].pitch, 64);
     }
 
-    /// Les porteurs corrigés pour la RNG `mei-all-5.1.rng` restent strictement
-    /// derrière `full_support` : les octets 4.7.4 ne changent pas.
+    /// Les porteurs corrigés pour la RNG `mei-all-5.1.rng` sont toujours
+    /// écrits par l'unique writer.
     #[test]
-    fn additive_carriers_stay_out_of_the_default_path() {
+    fn additive_carriers_are_written() {
         use scoretk_core::model::{
             Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRestKind,
             GraceChord, GraceType, Lyrics, LyricsSyllabic, Ornament, OrnamentType, Rest,
@@ -2085,22 +1923,7 @@ mod tests {
             SpannerAnchor::new(Fraction::new(1, 2), Track::new(staff, 0)),
         ));
 
-        let default = write(&score, &MeiOptions::default()).expect("4.7.4 export");
-        assert!(default.contains("visible=\"false\""), "{default}");
-        assert!(default.contains("<rest "), "{default}");
-        assert!(default.contains("<fTrem unitdur=\"32\">"), "{default}");
-        assert!(default.contains("<pedal "), "{default}");
-        assert!(!default.contains("dir=\"down\""), "{default}");
-        assert!(default.contains("con=\"m\">Du</syl>"), "{default}");
-
-        let full = write(
-            &score,
-            &MeiOptions {
-                full_support: true,
-                ..Default::default()
-            },
-        )
-        .expect("additive export");
+        let full = write(&score, &MeiOptions::default()).expect("complete export");
         assert!(full.contains("<space dur=\"4\""), "{full}");
         assert!(!full.contains("visible=\"false\""), "{full}");
         assert!(full.contains("mscore-grace-Grace32"), "{full}");
@@ -2135,7 +1958,7 @@ mod tests {
             .next()
             .unwrap();
         assert!(!artic.contains("startid"), "{artic}");
-        let back = scoretk_mei_import::read_mei(full.as_bytes()).expect("read additive MEI");
+        let back = scoretk_mei_import::read_mei(full.as_bytes()).expect("read complete MEI");
         let items = scoretk_core::model::inventory(&back);
         for kind in [
             "arpeggio",
@@ -2177,14 +2000,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
 
-        let full = write(
-            &score,
-            &MeiOptions {
-                full_support: true,
-                ..Default::default()
-            },
-        )
-        .expect("additive export");
+        let full = write(&score, &MeiOptions::default()).expect("additive export");
         let group = full
             .rfind("<staffGrp>")
             .and_then(|start| {
@@ -2202,7 +2018,7 @@ mod tests {
             .next()
             .unwrap();
         assert!(!dir.contains("trans."), "{dir}");
-        let back = scoretk_mei_import::read_mei(full.as_bytes()).expect("read additive MEI");
+        let back = scoretk_mei_import::read_mei(full.as_bytes()).expect("read complete MEI");
         assert_eq!(
             back.parts[0]
                 .instrument

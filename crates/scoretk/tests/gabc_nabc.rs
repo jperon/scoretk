@@ -44,11 +44,8 @@ fn corpus() -> Vec<PathBuf> {
     paths
 }
 
-fn full_options() -> MeiOptions {
-    MeiOptions {
-        full_support: true,
-        ..MeiOptions::default()
-    }
+fn mei_options() -> MeiOptions {
+    MeiOptions::default()
 }
 
 #[test]
@@ -79,7 +76,7 @@ fn nabc_output_is_a_second_unpitched_staff_linked_by_corresp() {
         let source = fs::read(&path).expect("GABC source");
         let score = read(&source, Format::Gabc).expect("GABC read");
         let has_nabc = matches!(&score.extensions.format, Some(Extension::Gregorian(g)) if g.syllables.iter().any(|s| !s.nabc.is_empty()));
-        let mei = scoretk_mei_export::write_mei_with(&score, &full_options()).expect("MEI");
+        let mei = scoretk_mei_export::write_mei_with(&score, &mei_options()).expect("MEI");
         if let (Some(dir), true) = (std::env::var_os("SCORETK_MEI_NABC_DUMP_DIR"), has_nabc) {
             let name = path.file_name().expect("file name");
             fs::write(Path::new(&dir).join(name), &mei).expect("dump");
@@ -136,7 +133,7 @@ fn gabc_to_mei_to_gabc_keeps_every_nabc_snippet_byte_for_byte() {
             continue;
         }
         files += 1;
-        let mei = scoretk_mei_export::write_mei_with(&score, &full_options()).expect("MEI");
+        let mei = scoretk_mei_export::write_mei_with(&score, &mei_options()).expect("MEI");
         let from_mei = read(mei.as_bytes(), Format::Mei).expect("MEI read");
         let Some(Extension::Gregorian(actual)) = &from_mei.extensions.format else {
             panic!("L6 payload after MEI");
@@ -260,18 +257,4 @@ fn nabc_structural_vs_textual_coverage_is_measured() {
          {letters_with_place}/{letters_without_place} significant letters with/without @place"
     );
     assert_eq!(structural + text_only, descriptors);
-}
-
-#[test]
-fn default_mei_output_is_unchanged_without_full_support() {
-    for path in corpus() {
-        let source = fs::read(&path).expect("GABC source");
-        let score = read(&source, Format::Gabc).expect("GABC read");
-        let default = write(&score, Format::Mei, &Options::default()).expect("MEI");
-        assert!(!String::from_utf8_lossy(&default).contains("gabc-nabc"));
-        assert_eq!(
-            String::from_utf8_lossy(&default).matches("<staff ").count(),
-            1
-        );
-    }
 }

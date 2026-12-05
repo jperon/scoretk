@@ -78,10 +78,9 @@ pub(super) fn write(
         .filter(|syllable| syllable.clef.is_some())
         .count();
     let initial = gregorian.clefs.len().saturating_sub(changes);
-    // A manuscript NABC voice is written only in the additive mode, in a
-    // second, parallel, unpitched staff (Guidelines ch. 6). Without NABC, or
-    // with the default options, the output is byte-identical to master.
-    let two_staves = options.full_support && nabc::has_nabc(gregorian);
+    // A manuscript NABC voice is written in a second, parallel, unpitched
+    // staff (Guidelines ch. 6).
+    let two_staves = nabc::has_nabc(gregorian);
     if two_staves {
         nabc::write_score_def(&mut xml, gregorian, initial);
     } else {
@@ -151,8 +150,7 @@ pub(super) fn write(
 fn write_head(xml: &mut XmlWriter, gregorian: &Gregorian, date: &str, tokens: bool, private: bool) {
     // `@label` est un attribut MEI standard (`att.labelled`, `data.string`) :
     // il transporte les commentaires, lignes vides, terminateurs `;;` et le
-    // préfixe de notation. En `full_support` il est retiré : l'en-tête n'a pas
-    // de porteur MEI pour ces détails et la perte est mesurée comme telle.
+    // préfixe de notation, que MEI n'a pas de porteur dédié.
     let mut head_attributes = Vec::new();
     if private {
         if let Some(label) = scoretk_mei_common::gabc_layout::header_label(gregorian) {

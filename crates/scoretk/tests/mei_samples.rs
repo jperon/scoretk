@@ -234,10 +234,7 @@ fn mei_samples_core_loss_diagnostic() {
         "dynamic",
         "ornament",
     ];
-    let options = Options {
-        mei_full_support: true,
-        ..Default::default()
-    };
+    let options = Options::default();
     // Fichier → kind → (nombre manquant, exemples).
     let mut by_file: BTreeMap<String, BTreeMap<&'static str, (usize, Vec<String>)>> =
         BTreeMap::new();
@@ -326,54 +323,16 @@ fn mei_samples_round_trip_table() {
     assert!(totals.total.reference > 0);
 }
 
-/// Same 130 external encodings, but with the additive MEI 5.1 carriers
-/// (`Options::mei_full_support`) enabled. The baseline row above uses the
-/// default 4.7.4-faithful writer; this row measures what the format can carry.
-#[test]
-fn mei_samples_full_support_residual() {
-    let Some(paths) = available_lot() else {
-        return;
-    };
-    let options = Options {
-        mei_full_support: true,
-        ..Default::default()
-    };
-    let mut totals = Totals::default();
-    for path in &paths {
-        let bytes = fs::read(path).expect("read MEI sample");
-        let Ok(model) = read(&bytes, Format::Mei) else {
-            totals.skipped += 1;
-            continue;
-        };
-        let reference = inventory(&model);
-        let Ok(written) = write(&model, Format::Mei, &options) else {
-            totals.skipped += 1;
-            continue;
-        };
-        let Ok(candidate) = read(&written, Format::Mei) else {
-            totals.skipped += 1;
-            continue;
-        };
-        totals.add(&reference, &inventory(&candidate));
-    }
-    totals.print_losses("with mei_full_support (MEI -> model -> MEI -> model)");
-    assert_eq!(totals.files, 130);
-    assert_eq!(totals.skipped, 0);
-}
-
 /// Mesure honnête : les mêmes 130 fichiers, mais le lecteur ne reconnaît
 /// aucun porteur privé (les `mscore-*` de MuseScore 4.7.4 compris). Le score
 /// mesuré est celui d'un lecteur MEI 5.1 conforme, pas celui d'un lecteur qui
 /// décode nos extensions.
 #[test]
-fn mei_samples_full_support_without_private_carriers() {
+fn mei_samples_without_private_carriers() {
     let Some(paths) = available_lot() else {
         return;
     };
-    let options = Options {
-        mei_full_support: true,
-        ..Default::default()
-    };
+    let options = Options::default();
     let mut totals = Totals::default();
     for path in &paths {
         let bytes = fs::read(path).expect("read MEI sample");
@@ -393,7 +352,7 @@ fn mei_samples_full_support_without_private_carriers() {
         };
         totals.add(&reference, &inventory(&candidate));
     }
-    totals.print_losses("mei_full_support, reader without private carriers");
+    totals.print_losses("complete MEI export, reader without private carriers");
     assert_eq!(totals.files, 130);
     assert_eq!(totals.skipped, 0);
 }
@@ -462,19 +421,15 @@ fn without_private_carriers(bytes: &[u8]) -> Vec<u8> {
     xml.finish().into_bytes()
 }
 
-/// Aucun jeton privé scoretk ne doit apparaître dans une sortie
-/// `mei_full_support`. Les `mscore-*` écrits par MuseScore 4.7.4 lui-même
-/// (mode par défaut) ne sont pas visés : ce test filtre explicitement la
-/// liste des porteurs que seul scoretk invente.
+/// Aucun jeton privé scoretk ne doit apparaître dans la sortie MEI. Les
+/// `mscore-*` écrits par MuseScore 4.7.4 lui-même ne sont pas visés : ce test
+/// filtre explicitement la liste des porteurs que seul scoretk invente.
 #[test]
-fn mei_samples_full_support_has_no_scoretk_private_token() {
+fn mei_samples_has_no_scoretk_private_token() {
     let Some(paths) = available_lot() else {
         return;
     };
-    let options = Options {
-        mei_full_support: true,
-        ..Default::default()
-    };
+    let options = Options::default();
     let mut offenders = BTreeMap::new();
     for path in &paths {
         let bytes = fs::read(path).expect("read MEI sample");
@@ -521,17 +476,14 @@ fn mei_samples_full_support_has_no_scoretk_private_token() {
     );
 }
 
-/// Audit des porteurs non normatifs dans les 130 sorties `mei_full_support`.
+/// Audit des porteurs non normatifs dans les 130 sorties MEI.
 /// Test de mesure : il imprime l'inventaire, il n'impose aucune limite.
 #[test]
 fn mei_samples_private_carrier_inventory() {
     let Some(paths) = available_lot() else {
         return;
     };
-    let options = Options {
-        mei_full_support: true,
-        ..Default::default()
-    };
+    let options = Options::default();
     // (occurrence, fichiers) par porteur.
     let mut types: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut labels: BTreeMap<String, (usize, usize)> = BTreeMap::new();

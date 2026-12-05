@@ -708,7 +708,6 @@ interface ConvertOptions {
   includes?: Record<string, Uint8Array>; // folder files by relative path, for LilyPond \include resolution
   gabcModernClef?: boolean; // chant grégorien : clé de sol (8vb si besoin) et 5 lignes, au lieu de la clé d'ut/4 lignes (défaut false)
   gabcNeumeSmufl?: boolean; // carry Gregorian neumes with SMuFL glyphs (smufl="chant…", MusicXML 4.0 XSD); default false
-  meiFullSupport?: boolean; // additional MEI 5.1 carriers beyond the 4.7.4 exporter; default false
   xmlFullSupport?: boolean; // additional standard MusicXML 4.0 XSD carriers beyond 4.7.4, no private attributes; default false
   xmlLosslessRoundTrip?: boolean; // preserve model values instead of MuseScore 4.7.4 layout-derived values (MusicXML); default false
 }
@@ -803,23 +802,23 @@ A missing `from` is detected by content (`Format::detect`); an unrecognised inpu
 raises an explicit error rather than guessing. A missing `to` defaults to
 `musicxml`: `mscz → musicxml` remains the zero-option call.
 
-`gabcNeumeSmufl`, `meiFullSupport`, `xmlFullSupport`,
-`xmlLosslessRoundTrip` and `midiFullSupport` are additive write options,
-mapped respectively to `Options::gabc_neume_smufl`,
-`Options::mei_full_support`, `Options::xml_full_support`,
+`gabcNeumeSmufl`, `xmlFullSupport`, `xmlLosslessRoundTrip` and
+`midiFullSupport` are additive write options, mapped respectively to
+`Options::gabc_neume_smufl`, `Options::xml_full_support`,
 `Options::xml_lossless_round_trip` and `Options::midi_full_support` of the
 facade. A single helper builds these write options for `convert`,
 `convertDetailed` and `convertWithTimeline`, so all three entry points accept
-them. All five default to `false`: when absent, the output bytes remain those
-of the MuseScore 4.7.4 behaviour. `midiFullSupport` writes only standard SMF
-carriers (`FF 01` texts, RP-026 song information, `FF 02`, `FF 03`, `FF 06`,
-`FF 07`) with no `@ST:`/`@SY:`/`@TK:` private prefix; on reading it also
-preserves the source ticks. `gabcNeumeSmufl` adds `smufl="chant…"` to
-Gregorian neumes in MusicXML (XSD 4.0 `other-notation/@smufl`);
-`meiFullSupport` enables the additional MEI 5.1 carriers;
-`xmlFullSupport` enables the standard XSD 4.0 MusicXML carriers (without
-private `scoretk-*` attributes); `xmlLosslessRoundTrip` keeps model values
-instead of the layout-derived values inferred by MuseScore 4.7.4.
+them. All four default to `false`: when absent, the output bytes remain those
+of the MuseScore 4.7.4 behaviour. MEI has no option any more: it is the pivot
+format and always uses the complete MEI 5.1 carriers. `midiFullSupport` writes
+only standard SMF carriers (`FF 01` texts, RP-026 song information, `FF 02`,
+`FF 03`, `FF 06`, `FF 07`) with no `@ST:`/`@SY:`/`@TK:` private prefix; on
+reading it also preserves the source ticks. `gabcNeumeSmufl` adds
+`smufl="chant…"` to Gregorian neumes in MusicXML (XSD 4.0
+`other-notation/@smufl`); `xmlFullSupport` enables the standard XSD 4.0
+MusicXML carriers (without private `scoretk-*` attributes);
+`xmlLosslessRoundTrip` keeps model values instead of the layout-derived values
+inferred by MuseScore 4.7.4.
 
 `includes` is additive and only affects LilyPond input (with `from: "ly"` or
 `"lilypond"`, or content detection). It maps folder-relative paths to the raw

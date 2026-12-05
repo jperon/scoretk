@@ -753,7 +753,7 @@ writer reproduces the interleaving and keeps every snippet byte-for-byte.
 This closes a real defect: previously `(e|talsi8)` became `(ealsi8)`, i.e.
 the NABC glyph letters were silently sung as square notes.
 
-**MEI.** `mei_full_support` writes the snippets as real neumes in a second,
+**MEI.** The complete MEI writer (now the only mode) writes the snippets as real neumes in a second,
 parallel, unpitched staff, with the exact text retained in
 `<signifLet type="gabc-nabc">`; the full mapping table (one citation per
 row) is in [`format-mapping/mei.md`](format-mapping/mei.md) and the measured
@@ -1148,7 +1148,7 @@ Every destination is measured in its **full-support mode on both sides**:
 | MIDI | `--midi-full-support` | `--midi-full-support` |
 | LilyPond | `--ly-gregorian` | automatic for `VaticanaVoice` |
 | ABC | default | default |
-| MEI | `--mei-full-support` | `--mei-full-support` |
+| MEI | default (complete writer) | default (complete writer) |
 
 Using the option only when writing would penalise the reader for standard
 carriers the format does have (notably SMF text metas and exact ticks), so the
@@ -1325,8 +1325,9 @@ MEI references byte-identical to MuseScore 4.7.4), `parite` 9/9 and
 changed, and every default export of a non-Gregorian source stays
 byte-identical. The nine Gregorio examples still round-trip byte-for-byte in
 GABC (§21.2). The two new features are additive: without
-`--ly-gregorian`/`--xml-full-support`/`--midi-full-support`/`--mei-full-support`
-the previous bytes are produced.
+`--ly-gregorian`/`--xml-full-support`/`--midi-full-support`
+the previous bytes are produced (MEI has no mode any more: its complete
+writer is always used).
 
 Wasm size measured with `nix build .#wasm` and `result/SIZE`:
 
@@ -1463,7 +1464,7 @@ audit trail.
 Step 4 of the campaign. MEI was at 98.90 %: `letter` 397, `pitch` 385,
 `attribute` 331, `glyph` 83, `shape` 23, `custos` 22, `bar` 7, `clef` 1.
 The exact letter, glyph and bracketed attributes were only in private
-`gabc:` labels, which the instrument strips. In `--mei-full-support` mode the
+`gabc:` labels, which the instrument strips. In the complete MEI writer the
 writer now emits a standard `<annot type="chantNote" n="i">` per note with
 readable labels — `letter: e | glyph: virga augmentum | attribute: [oh:h]` —
 defined in `scoretk-mei-common/src/chant_labels.rs`. The reader applies them
@@ -1878,12 +1879,13 @@ Native carriers are counted but never flagged: 1 576 `miscellaneous-field`,
   rubrics). On PopulusSion the full-support `gabc:` count drops from 303 to 0
   while 212 `smufl` names, 11 `miscellaneous-field` and 75 `<lyric>` remain.
 - MEI: `MeiOptions::gabc_private` defaults to `true`; the CLI sets it to
-  `!mei_full_support`. Full support omits `gabc:layout:`/`gabc:detail:` labels,
-  `gabc-*` `@type` tokens (spacing, fusion, NABC, styles), the private
-  `signifLet` elements and the `<annot>` extensions. Style markup is flattened
-  to plain `<syl>` text so the lyric stays in its native carrier; no hex or
-  neutral-looking flag was introduced. The reader keeps its documented
-  defaults when a `@label` is absent.
+  `!mei_full_support` (historical: the CLI no longer couples the two). The
+  `<annot type="gabc-*">` token dumps are off in every mode; the complete
+  writer keeps the `gabc:layout:`/`gabc:detail:` labels and the `gabc-*`
+  `@type` tokens (spacing, fusion, NABC, styles) that carry facts with no MEI
+  element. Style markup is flattened to plain `<syl>` text so the lyric stays
+  in its native carrier; no hex or neutral-looking flag was introduced. The
+  reader keeps its documented defaults when a `@label` is absent.
 - LilyPond, ABC and MIDI: the inventory found **no private carrier** in their
   full-support outputs (0 `^"…"` annotation, 0 dump `%%` directive, 0 `@ST:` /
   `@SY:` / `@TK:` SMF prefix, 0 `gabc` substring in any carrier). Their writers

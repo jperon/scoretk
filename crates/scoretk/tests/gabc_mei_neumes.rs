@@ -16,13 +16,14 @@
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
 //! MEI 5.1 Neume Notation : le flux L6 grégorien traverse MEI sans perte
-//! structurelle, et le chemin CMN reste inchangé pour les autres partitions.
+//! structurelle. Le writer MEI complet est le seul chemin, pour le chant
+//! grégorien comme pour les partitions CMN.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use scoretk::model::Extension;
-use scoretk::{read, write, Format, Options, Score};
+use scoretk::{read, write, Format, Options};
 use scoretk_mei_export::MeiOptions;
 
 fn gabc_corpus() -> Vec<PathBuf> {
@@ -56,13 +57,12 @@ fn gabc_crosses_mei_with_the_whole_structured_payload() {
             .into_bytes();
         let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
         assert!(text.contains("meiversion=\"5.1\""));
-        assert!(text.contains("<syllable>"));
+        assert!(text.contains("<syllable"));
         assert!(text.contains("<nc "));
         assert!(text.contains("type=\"gabc-header\""));
         let from_mei = read(&mei, Format::Mei).expect("MEI neumes read");
-        // The NABC manuscript voice is additive: `full_support` is false
-        // here, so the second staff is intentionally absent. Compare the
-        // rest of the payload, which must cross MEI unchanged.
+        // The NABC manuscript voice lives on its own staff; compare the rest
+        // of the payload, which must cross MEI unchanged.
         let mut expected = original.extensions.format.clone();
         let mut actual = from_mei.extensions.format.clone();
         for payload in [&mut expected, &mut actual] {
@@ -135,8 +135,8 @@ fn standard_mei_neumes_carry_the_payload_without_any_private_annotation() {
         let mut actual = actual.clone();
         for gregorian in [&mut expected, &mut actual] {
             for syllable in &mut gregorian.syllables {
-                // NABC needs `full_support` (second staff); default MEI is
-                // byte-identical to master and carries no second voice.
+                // NABC is compared outside the square-note payload: the
+                // second, unpitched staff is checked by `gabc_nabc.rs`.
                 syllable.nabc.clear();
                 for note in &mut syllable.notes {
                     note.source_offset = None;
@@ -153,28 +153,4 @@ fn standard_mei_neumes_carry_the_payload_without_any_private_annotation() {
         assert_eq!(from_mei.notes.len(), original.notes.len());
         assert_eq!(from_mei.measures.len(), original.measures.len());
     }
-}
-
-#[test]
-fn cmn_scores_still_use_the_unchanged_mei_basic_path() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("tests")
-        .join("corpus")
-        .join("v4");
-    let path = fs::read_dir(dir)
-        .expect("v4 corpus")
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.path())
-        .find(|candidate| candidate.extension().is_some_and(|ext| ext == "mscx"))
-        .expect("a v4 corpus score");
-    let bytes = fs::read(path).expect("read a v4 corpus score");
-    let score: Score = read(&bytes, Format::Mscx).expect("MuseScore read");
-    let mei = write(&score, Format::Mei, &Options::default()).expect("CMN MEI write");
-    let text = String::from_utf8(mei).expect("UTF-8 MEI");
-    assert!(text.contains("meiversion=\"5.1+basic\""));
-    assert!(text.contains("<measure"));
-    assert!(!text.contains("<syllable"));
-    assert!(!text.contains("gabc-"));
 }
