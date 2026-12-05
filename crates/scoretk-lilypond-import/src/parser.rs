@@ -2460,6 +2460,14 @@ impl<'a> Parser<'a> {
         let mut syllables = Vec::new();
         let mut verse = None;
         let mut stanza = None;
+        // `\set stanza` changes the number printed in front of the words of
+        // one Lyrics line; it does not open another verse. LilyPond creates a
+        // verse with another `Lyrics` context (`ly/lyrics-tkit.ly:26-68`),
+        // and `Stanza_number_engraver` only compares the property with its
+        // previous value (`lily/stanza-number-engraver.cc:59-66`). Only the
+        // first label of a block may number that block: our writer emits one
+        // `\set stanza` per `\new Lyrics` (`writer.rs:425-432`).
+        let mut stanza_seen = false;
         let mut couplets = Vec::new();
         // Profondeur des `<< … >>` traversés : un `}` à l'intérieur d'un
         // alignement de couplets n'appartient pas au bloc de paroles courant.
@@ -2520,7 +2528,10 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let value = self.parse_property_value();
                     if property == "stanza" {
-                        verse = stanza_verse(&value);
+                        if !stanza_seen {
+                            verse = stanza_verse(&value);
+                            stanza_seen = true;
+                        }
                         stanza = Some(value);
                     } else if property.eq_ignore_ascii_case("ignoreMelismata") {
                         // Voir `parse_set_property` : le lecteur ne modélise
@@ -2540,7 +2551,10 @@ impl<'a> Parser<'a> {
                         }) => text,
                         _ => String::new(),
                     };
-                    verse = stanza_verse(&text);
+                    if !stanza_seen {
+                        verse = stanza_verse(&text);
+                        stanza_seen = true;
+                    }
                     stanza = Some(text);
                 }
                 Some(token) if token.is_command("markup") => {

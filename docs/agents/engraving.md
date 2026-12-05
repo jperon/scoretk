@@ -3779,3 +3779,33 @@ right margin of 113629 (fixed units); size 4.5: m0–4, m5–9, m10–14, bars
 113508/113485/113525. `lyrics_audit::collisions` reports 0 pairs at both
 sizes, and New tests in `lyric_collision.rs` pin the right margin, the measure
 count and the two-voice case.
+
+## 49. LilyPond `\set stanza` labels vs lyric verses (lyrics-gap, 2026-12-05)
+
+`LaMouetteGrise_EtBerceDansLaBrise.ly` puts four `\set stanza` labels **in one
+`\addlyrics` block**. LilyPond prints them in front of successive words of the
+*same* lyric line (`lily/stanza-number-engraver.cc:59-66`: the property only
+changes the number); a new verse is another `Lyrics` context
+(`ly/lyrics-tkit.ly:26-68`, one `\new Lyrics` per stanza). Our reader instead
+took the **last** label (`"4."`) as the block's `Lyrics::verse`, so the sole
+line was placed at `verse = 3`: `LyricsLayout::setDefaultPositions`
+(`lyricslayout.cpp:602-613`) adds `3 * lyricsLineHeight * lineSpacing` ≈ 5.5 sp,
+on top of the ≈ 4.4–5.4 sp baseline given by `lyricsPosBelow` 3 sp
+(`styledef.cpp:75`) and the low-note skyline clearance
+(`lyricslayout.cpp:616-702`).
+
+| Page 0, system 0 | Staff bottom → lyric baseline | Lowest note → baseline | Lyric ink → next staff |
+| --- | ---: | ---: | ---: |
+| LilyPond 2.23.9 PDF reference (5 pt spatium) | 4.74 sp | — | — |
+| scoretk before, A4 | 9.88 sp | 6.90 sp | 4.44 sp |
+| scoretk after, A4 | 5.43 sp | 2.46 sp | 10.45 sp |
+| scoretk before, 1072×1448 px | 7.72 sp | 5.25 sp | 5.59 sp |
+| scoretk after, 1072×1448 px | 4.48 sp | 2.00 sp | 10.20 sp |
+
+On the small page the smallest ink-to-next-system gap over both engraved
+pages is 4.63 sp after the fix. `R-P-Morandi-Courons-à-la-fête.ly` uses one
+`\new Lyrics` per verse: its page-0 SVG is byte-identical before and after
+(SHA-256 `b2117d08…`). The reader now keeps the first stanza label of a block
+as its verse number (our writer emits one label per `\new Lyrics`) and keeps
+later labels only as text; `tests/lyrics_gap.rs` pins the 3–7 sp baseline for
+a low melody, and `read_lilypond.rs` pins the verse and the four labels.

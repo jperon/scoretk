@@ -803,6 +803,7 @@ name = "scoretk-engrave"
 version = "0.1.0"
 dependencies = [
  "scoretk-core",
+ "scoretk-lilypond-import",
  "scoretk-smufl",
 ]
 

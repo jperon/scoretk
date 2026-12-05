@@ -11,3 +11,6 @@ homepage.workspace = true
 [dependencies]
 scoretk-core = { path = "../scoretk-core" }
 scoretk-smufl = { path = "../scoretk-smufl" }
+
+[dev-dependencies]
+scoretk-lilypond-import = { path = "../scoretk-lilypond-import" }

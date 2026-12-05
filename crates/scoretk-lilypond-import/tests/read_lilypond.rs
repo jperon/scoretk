@@ -3574,6 +3574,51 @@ fn lyricsto_couplets_avec_stanza_et_variables() {
     );
 }
 
+/// Several `\set stanza` labels inside one Lyrics line only change the
+/// printed number: LilyPond opens a verse with another `Lyrics` context
+/// (`lyrics-tkit.ly:26-68`), not with a property change
+/// (`lily/stanza-number-engraver.cc:59-66`). The source of
+/// `LaMouetteGrise_EtBerceDansLaBrise.ly` uses four labels in one
+/// `\addlyrics`, all on a single line.
+#[test]
+fn set_stanza_successifs_dans_un_seul_bloc_gardent_le_couplet_zero() {
+    let source = "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f c d e f } } \
+        \\new Lyrics \\lyricsto \"s\" { \\set stanza = \"1.\" la la \
+        \\set stanza = \"2.\" li li \\set stanza = \"3.\" lo lo \
+        \\set stanza = \"4.\" lu lu } >> }";
+    let score = read_lilypond(source).expect("lecture");
+    let labeled: Vec<(usize, String, Option<String>)> = score
+        .measures
+        .iter()
+        .flat_map(|measure| &measure.segments)
+        .flat_map(|segment| segment.iter_elements())
+        .filter_map(|(_, item)| match item {
+            SegmentItem::ChordRest(cr) => cr
+                .lyrics
+                .first()
+                .map(|lyric| (lyric.verse, lyric.text.clone(), lyric.stanza.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labeled.len(), 8, "one syllable per note: {labeled:?}");
+    assert!(
+        labeled.iter().all(|(verse, _, _)| *verse == 0),
+        "four stanza labels on one line must stay in verse 0: {labeled:?}"
+    );
+    assert_eq!(
+        labeled
+            .iter()
+            .filter_map(|(_, text, stanza)| stanza.as_ref().map(|s| (s.clone(), text.clone())))
+            .collect::<Vec<_>>(),
+        vec![
+            ("1.".to_owned(), "la".to_owned()),
+            ("2.".to_owned(), "li".to_owned()),
+            ("3.".to_owned(), "lo".to_owned()),
+            ("4.".to_owned(), "lu".to_owned()),
+        ]
+    );
+}
+
 #[test]
 fn lyricsto_couplets_sans_stanza_sont_numérotés() {
     // Sans `\set stanza`, les blocs successifs sur la même voix reçoivent les
