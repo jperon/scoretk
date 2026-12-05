@@ -3876,3 +3876,23 @@ its notehead (`lyricslayout.cpp`, `place_text_kind`). On page 0 the rightmost
 lyric ink moves from 169290 to 168124 fixed units, inside the staff's 168675.
 The reduced test `crates/scoretk-engrave/tests/lyric_width_reserve.rs` fails
 before the reserve (44881 > 36723) and passes after.
+
+## 52. One combined spacing pass (spacing-pass, 2026-12-05)
+
+Moving the chord reserve to the *final* segment x fixed the chord gaps but
+introduced three lyric regressions on La Mouette (`ve-nusdu`, `condui-ra,mon`,
+`deton`): the lyric demand was applied first, then the harmony demand shifted
+the segment again, leaving `prev_lyrics` stale by the harmony shift. The atom
+pass now computes both demands from the same pre-shift x, takes their maximum,
+applies **one** shift to the segment base, events, directions and the cursor,
+and records both pair states at the final x (`harmony_reserve_deficit`,
+`apply_segment_reserve`). This also keeps the noteheads of a segment ordered
+and spaced.
+
+`lyricsMinDistance` and the word space are written distances too: they are
+scaled by `lyricSize / 4.5` like the glyphs. At 7 the minimum word gap is 398
+fixed units (0.39 sp) instead of 256; the `lyrics_check.py` figure on page 0
+goes from 1 same-verse overlap and a 0.88 sp median gap to 0 overlaps and a
+1.42 sp median gap. The SVG test
+`tight_chords_lyrics_and_notes_share_one_reserved_grid` checks chord ink gaps,
+syllable ink gaps and notehead order on a reduced LilyPond chord/lyric grid.

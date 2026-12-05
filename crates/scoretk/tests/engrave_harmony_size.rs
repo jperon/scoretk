@@ -325,6 +325,153 @@ fn every_chord_pair_in_the_svg_keeps_the_scaled_distance() {
     assert!(checked > 0, "at least one consecutive chord pair");
 }
 
+/// Reduced LilyPond case with chord symbols, lyrics and noteheads on tight
+/// 32nd notes. The SVG must satisfy all three constraints at once.
+const TIGHT_CHORDS_AND_LYRICS: &[u8] = br#"\version "2.23.9"
+\score {
+  <<
+    \context ChordNames \with { chordChanges = ##t } {
+      \chordmode { \repeat unfold 8 { d32:m e:m d:m e:m } }
+    }
+    \new Staff <<
+      \fixed c' { \repeat unfold 8 { d'32 e' d' e' } }
+      \addlyrics { \repeat unfold 16 { du mi } }
+    >>
+  >>
+}
+"#;
+
+/// One `<path class="…" transform="translate(x,y)" d="…">` ink box.
+fn svg_paths(chunk: &str, class: &str) -> Vec<(i32, i32, i32, i32)> {
+    let marker = format!("<path class=\"{class}\" transform=\"translate(");
+    let mut boxes = Vec::new();
+    for piece in chunk.split(&marker).skip(1) {
+        let transform = piece.split(')').next().unwrap_or("");
+        let mut coords = transform
+            .split(',')
+            .filter_map(|value| value.parse::<i32>().ok());
+        let (pen, baseline) = match (coords.next(), coords.next()) {
+            (Some(x), Some(y)) => (x, y),
+            _ => continue,
+        };
+        let data = piece
+            .split("d=\"")
+            .nth(1)
+            .and_then(|tail| tail.split('"').next())
+            .unwrap_or("");
+        let numbers = data
+            .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
+            .filter(|value| !value.is_empty())
+            .filter_map(|value| value.parse::<i32>().ok())
+            .collect::<Vec<_>>();
+        let xs = numbers.iter().step_by(2).copied().collect::<Vec<_>>();
+        if let (Some(left), Some(right)) = (xs.iter().min(), xs.iter().max()) {
+            boxes.push((baseline, pen, pen + left, pen + right));
+        }
+    }
+    boxes
+}
+
+fn svg_glyph_rows(svg: &str, class: &str) -> std::collections::BTreeMap<i32, Vec<(i32, i32, i32)>> {
+    let mut rows = std::collections::BTreeMap::new();
+    for (baseline, pen, left, right) in svg_paths(svg, class) {
+        rows.entry(baseline)
+            .or_insert_with(Vec::new)
+            .push((pen, left, right));
+    }
+    for glyphs in rows.values_mut() {
+        glyphs.sort_unstable();
+    }
+    rows
+}
+
+#[test]
+fn tight_chords_lyrics_and_notes_share_one_reserved_grid() {
+    let score = read(TIGHT_CHORDS_AND_LYRICS, Format::Ly).expect("LilyPond grid with lyrics");
+    let options = EngraveOptions::from_verovio(3000, 2000, 40, 7.0, false, false, 0, 0);
+    let engraver = engrave(&score, &options);
+    let svg = String::from_utf8(scoretk::engrave_page_svg(&engraver, 0)).unwrap();
+    let size = 7.0 / VEROVIO_LYRIC_SIZE;
+    let chord_min = (scoretk_engrave::style::HARMONY_HARMONY_DISTANCE as f64 * size).round() as i32;
+    // `lyricsMinDistance` is 0.25 sp in the 4.7.4 style; it is a written
+    // distance and follows the text size too.
+    let lyric_min = (score.engraving.style.lyrics_min_distance_sp * 1024.0 * size).round() as i32;
+
+    let mut chord_pairs = 0;
+    for glyphs in svg_glyph_rows(&svg, "Harmony").values() {
+        assert_eq!(glyphs.len() % 2, 0, "a chord label is two glyphs");
+        let labels = glyphs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| (p[0].1, p[1].2))
+            .collect::<Vec<_>>();
+        for pair in labels.windows(2) {
+            assert!(
+                pair[1].0 - pair[0].1 >= chord_min,
+                "chord gap {} < {chord_min}",
+                pair[1].0 - pair[0].1
+            );
+            chord_pairs += 1;
+        }
+    }
+    assert!(chord_pairs > 0, "chord pairs in the SVG");
+
+    // Lyrics are emitted outside the note groups; assign each glyph to its
+    // nearest notehead (as scripts/oracle/engrave/compare.py does) so one
+    // syllable is one box regardless of its glyph count.
+    let note_rows = svg_glyph_rows(&svg, "Note");
+    let lyric_rows = svg_glyph_rows(&svg, "Lyrics");
+    let mut lyric_pairs = 0;
+    for (baseline, glyphs) in &lyric_rows {
+        let note_pens = note_rows
+            .values()
+            .flatten()
+            .map(|(pen, _, _)| *pen)
+            .collect::<Vec<_>>();
+        let mut syllables: std::collections::BTreeMap<usize, (i32, i32, i32)> =
+            std::collections::BTreeMap::new();
+        for (pen, left, right) in glyphs {
+            let index = note_pens
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, note)| (**note - *pen).abs())
+                .map(|(index, _)| index)
+                .expect("a notehead near each syllable");
+            let entry = syllables.entry(index).or_insert((*pen, *left, *right));
+            entry.1 = entry.1.min(*left);
+            entry.2 = entry.2.max(*right);
+        }
+        let words = syllables.into_values().collect::<Vec<_>>();
+        for pair in words.windows(2) {
+            assert!(
+                pair[1].1 - pair[0].2 >= lyric_min,
+                "lyric gap {} < {lyric_min}: {:?} then {:?}",
+                pair[1].1 - pair[0].2,
+                pair[0],
+                pair[1]
+            );
+            lyric_pairs += 1;
+        }
+        let _ = baseline;
+    }
+    assert!(lyric_pairs > 0, "lyric pairs in the SVG");
+
+    let mut notes = 0;
+    for glyphs in note_rows.values() {
+        for pair in glyphs.windows(2) {
+            assert!(
+                pair[1].0 > pair[0].0 && pair[1].0 - pair[0].0 >= 256,
+                "noteheads out of order or too close: {:?} then {:?}",
+                pair[0],
+                pair[1]
+            );
+            notes += 1;
+        }
+    }
+    assert!(notes > 0, "noteheads in the SVG");
+}
+
 #[test]
 fn svg_chord_symbol_outline_doubles_with_lyric_size() {
     let score = score();
