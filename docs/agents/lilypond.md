@@ -523,6 +523,9 @@ not of reader regressions.
   accepts only an exact unsigned integer after `4 =`: a decimal BPM has no
   standard representation and is documented as such, not silently rounded in
   the text.
+- **Tempo without text**: a LilyPond `\tempo 4 = 150` now synthesises the
+  MuseScore metronome symbol (U+ECA5) in `Tempo.text`, so the indication
+  survives MusicXML export as a `<metronome>` and the LilyPond round trip.
 - **Invisible tempo**: a `print-object="no"` tempo direction is not
   written at all (MuseScore nevertheless keeps its playback effect).
 - **Lyrics**: no `\addlyrics`, only `\lyricsto`; syllables
