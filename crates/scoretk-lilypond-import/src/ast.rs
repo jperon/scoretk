@@ -67,6 +67,18 @@ pub(crate) enum PostEvent {
     SlurStart(u8),
     /// Fin de liaison d'expression (`)`, `\=N)`).
     SlurStop(u8),
+    /// Début de ligature manuelle (`[`, `BEAM_START` de `lily/parser.yy`).
+    ///
+    /// `scm/define-context-properties.scm:518-524,998` met
+    /// `beamMelismaBusy` dans `melismaBusyProperties` par défaut, et
+    /// `lily/beam-engraver.cc:112-133` le pose au début de la ligature :
+    /// `\lyricsto` saute alors les notes couvertes (`ignoreMelismata`
+    /// excepté, `lily/lyric-combine-music-iterator.cc:140-153`). Les
+    /// ligatures automatiques ne produisent pas cet événement.
+    BeamStart,
+    /// Fin de ligature manuelle (`]`, `BEAM_STOP` de `lily/parser.yy` ;
+    /// `lily/beam-engraver.cc:181-190` retire `beamMelismaBusy`).
+    BeamStop,
     /// Articulation (`-.`, `->`, `\fermata`…).
     Articulation(ArticulationType),
     /// Ornement (`\trill`, `\mordent`…).
@@ -198,6 +210,12 @@ pub(crate) enum Context {
     /// hauteur même si la note liée est déjà terminée (`lily/tie-performer.cc`
     /// l. 166-180).
     TieWaitForNote(bool),
+    /// `\autoBeamOff` / `\autoBeamOn`, ou `\set [Staff.|Score.]autoBeaming
+    /// = ##f/##t` : propriété de contexte lue par `Beam_engraver::set_melisma`
+    /// (`lily/beam-engraver.cc:111-116`) pour décider si une ligature
+    /// **manuelle** crée un mélisme. Vrai par défaut (`ly/engraver-init.ly`).
+    /// Porté dans la musique pour survivre à l'expansion des variables.
+    AutoBeaming(bool),
     /// `\cadenzaOn` (`true`) / `\cadenzaOff` (`false`), ou
     /// `\set Timing.timing = ##f` / `##t`. La valeur `true` coupe les barres
     /// automatiques jusqu'au prochain `false` ou à une barre explicite.
@@ -811,6 +829,10 @@ pub(crate) struct Document {
     /// alors aucune note. Par défaut, les notes sous une liaison
     /// d'expression et les continuations de liaison sont sautées.
     pub melisma_busy_disabled: bool,
+    /// `autoBeaming` posé hors musique (`\set Staff.autoBeaming`,
+    /// `Score.autoBeaming`) et transmis comme état initial des voix ; `None`
+    /// vaut `##t` (`ly/engraver-init.ly`).
+    pub auto_beaming: Option<bool>,
     /// Le bloc `\layout` a explicitement retiré `Timing_translator` du
     /// contexte `Score` et l'a ajouté à `Staff` : les `\time` sont alors
     /// propres à chaque portée (polymétrie). Sans ce déplacement, tout

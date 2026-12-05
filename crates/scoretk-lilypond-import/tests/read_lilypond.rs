@@ -3692,6 +3692,227 @@ fn lyricsto_avec_melisma_busy_properties_vide() {
 }
 
 #[test]
+fn lyricsto_ligature_manuelle_est_un_melisme() {
+    // `melismaBusyProperties` contient `beamMelismaBusy` par défaut
+    // (`scm/define-context-properties.scm:998`, `ly/engraver-init.ly:820`) :
+    // avec `\autoBeamOff`, une ligature manuelle `[ … ]` occupe les notes
+    // qu'elle couvre, sauf la première (`lily/beam-engraver.cc:126-133`,
+    // `lily/lyric-combine-music-iterator.cc:140-153`). Les ligatures
+    // automatiques, elles, ne créent pas de mélisme.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\autoBeamOff \\fixed c' { c'8[ d'] e'4 f'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b c } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(hauteurs(&score), vec![72, 74, 76, 77]);
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (76, "b".to_owned()),
+            (77, "c".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_ligature_manuelle_apres_un_skip() {
+    // Comme dans `tenorVerseOne` de Courons à la fête : les `\skip1` ne
+    // consomment qu'une position de syllabe, les notes couvertes par une
+    // ligature manuelle sont sautées ensuite.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\autoBeamOff \\fixed c' { c'8[ d'] e'4 f'4 g'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { \\skip1 a b c } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(hauteurs(&score), vec![72, 74, 76, 77, 79]);
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (76, "a".to_owned()),
+            (77, "b".to_owned()),
+            (79, "c".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_ligature_manuelle_sans_melisma_busy() {
+    // `\set melismaBusyProperties = #'()` retire aussi `beamMelismaBusy` :
+    // toutes les notes de la ligature reçoivent une syllabe.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\set melismaBusyProperties = #'() \
+         \\autoBeamOff \\fixed c' { c'8[ d'] e'4 f'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b c d } >> }",
+    )
+    .expect("lecture");
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (74, "b".to_owned()),
+            (76, "c".to_owned()),
+            (77, "d".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_ligature_manuelle_sans_auto_beam_off() {
+    // `autoBeaming` vaut ##t par défaut (ly/engraver-init.ly) :
+    // `Beam_engraver::set_melisma` (lily/beam-engraver.cc:111-116) ne pose
+    // pas `beamMelismaBusy`, donc chaque note de la ligature reçoit une
+    // syllabe.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c'8[ d'] e'4 f'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b c d } >> }",
+    )
+    .expect("lecture");
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (74, "b".to_owned()),
+            (76, "c".to_owned()),
+            (77, "d".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_auto_beam_off_dans_une_variable_globale() {
+    // `\global` est une variable musicale incluse dans la voix : l'état
+    // `autoBeaming` doit être lu au moment de la ligature, après expansion.
+    let source = "global = { \\autoBeamOff }\n\
+        \\score { << \\new Voice = \"s\" { \\global \\fixed c' { c'8[ d'] e'4 f'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b c } >> }";
+    let score = read_lilypond(source).expect("lecture");
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (76, "b".to_owned()),
+            (77, "c".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_auto_beam_on_annule_le_melisme() {
+    // `\autoBeamOn` rétablit l'auto-beaming : la ligature qui suit ne crée
+    // plus de mélisme, celle qui précède reste concernée.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { \\autoBeamOff c'8[ d'] \
+         \\autoBeamOn e'8[ f'] g'4 } } \\new Lyrics \\lyricsto \"s\" { a b c d } >> }",
+    )
+    .expect("lecture");
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (76, "b".to_owned()),
+            (77, "c".to_owned()),
+            (79, "d".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_set_auto_beaming_suit_la_portee() {
+    // `\set autoBeaming`/`\set Staff.autoBeaming` ont le même effet que
+    // `\autoBeamOff`/`\autoBeamOn` au point où ils sont lus.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { \\set autoBeaming = ##f \
+         c'8[ d'] \\set Staff.autoBeaming = ##t e'8[ f'] g'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b c d } >> }",
+    )
+    .expect("lecture");
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (76, "b".to_owned()),
+            (77, "c".to_owned()),
+            (79, "d".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_set_auto_beaming_au_niveau_score() {
+    // `\set Staff.autoBeaming = ##f` hors musique devient l'état initial des
+    // voix, comme le fait `pending_midi_instrument` pour l'instrument.
+    let source = "\\set Staff.autoBeaming = ##f\n\
+        \\score { << \\new Voice = \"s\" { \\fixed c' { c'8[ d'] e'4 f'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b c } >> }";
+    let score = read_lilypond(source).expect("lecture");
+    let places: Vec<(u8, String)> = paroles(&score)
+        .into_iter()
+        .map(|(pitch, _, _, text, _)| (pitch, text))
+        .collect();
+    assert_eq!(
+        places,
+        vec![
+            (72, "a".to_owned()),
+            (76, "b".to_owned()),
+            (77, "c".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_exceptions_melisma_signalees() {
+    // Ces réglages changent la règle de `melisma_busy` sans être modélisés :
+    // le lecteur les signale au lieu de deviner quels mélismes désactiver.
+    let (_, warnings) = read_lilypond_reporting(
+        "\\score { << \\new Voice = \"s\" { \\set ignoreMelismata = ##t \
+         \\fixed c' { c'8[ d'] e'4 } } \\new Lyrics \\lyricsto \"s\" { a b } >> }",
+    )
+    .expect("lecture");
+    assert!(warnings
+        .iter()
+        .any(|w| w.message.contains("ignoreMelismata")));
+
+    let (_, warnings) = read_lilypond_reporting(
+        "\\score { << \\new Voice = \"s\" { \\set melismaBusyProperties = \
+         #'(melismaBusy beamMelismaBusy) \\fixed c' { c'8[ d'] e'4 } } \
+         \\new Lyrics \\lyricsto \"s\" { a b } >> }",
+    )
+    .expect("lecture");
+    assert!(warnings
+        .iter()
+        .any(|w| w.message.contains("melismaBusyProperties")));
+}
+
+#[test]
 fn lyricsto_voix_ouverte_dans_une_sequence() {
     // `\new Voice = "s"` ouvert au milieu d'une séquence : la voix est créée
     // à la position courante, et `\lyricsto "s"` doit la retrouver comme une

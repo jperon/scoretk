@@ -123,6 +123,10 @@ pub(crate) struct Parser<'a> {
     /// `\set melismaBusyProperties = #'()` a été vu : les paroles ne sautent
     /// plus les notes occupées (liaisons d'expression, liaisons…).
     melisma_busy_disabled: bool,
+    /// `autoBeaming` posé hors musique, transmis aux voix comme état initial
+    /// (`ly/engraver-init.ly`, `lily/beam-engraver.cc:111-116`). Les
+    /// changements dans la musique sont portés par `Context::AutoBeaming`.
+    auto_beaming: Option<bool>,
     /// `\set Score.skipTypesetting = ##t` : `lily/score-performer.cc:151-176`
     /// n'appelle pas `PROCESS_MUSIC` et replie le temps (`midiSkipOffset`) ;
     /// les notes de la zone ne sont ni jouées ni comptées dans le temps.
@@ -417,6 +421,7 @@ pub(crate) fn parse(
         instrument_definitions: BTreeMap::new(),
         expansion_depth: 0,
         melisma_busy_disabled: false,
+        auto_beaming: None,
         skip_typesetting: false,
         after_grace_fraction: Fraction::new(3, 4),
         staff_local_timing: false,
@@ -544,6 +549,7 @@ impl<'a> Parser<'a> {
             self.guard_progress(before);
         }
         document.melisma_busy_disabled = self.melisma_busy_disabled;
+        document.auto_beaming = self.auto_beaming;
         document.staff_size = self.staff_size;
         document.staff_local_timing = self.staff_local_timing;
         document.playback_unfold_repeats = self.playback_unfold_repeats;
@@ -2483,6 +2489,12 @@ impl<'a> Parser<'a> {
                     if property == "stanza" {
                         verse = stanza_verse(&value);
                         stanza = Some(value);
+                    } else if property.eq_ignore_ascii_case("ignoreMelismata") {
+                        // Voir `parse_set_property` : le lecteur ne modélise
+                        // pas la désactivation globale des mélismes.
+                        self.warn(
+                            "ignoreMelismata non pris en charge : les mélismes restent actifs",
+                        );
                     }
                 }
                 Some(token) if token.is_command("stanza") => {
@@ -5010,10 +5022,15 @@ impl<'a> Parser<'a> {
             // `ly/declarations-init.ly:61-64` : `break`, `noBreak` et
             // `allowBreak` sont des `LineBreakEvent` sans argument. Une durée
             // nue qui suit reste de la musique (`allow-break.ly`).
-            "oneVoice" | "autoBeamOff" | "autoBeamOn" | "noBeam" | "beamUp" | "beamDown"
-            | "beamNeutral" | "allowBreak" | "startStaff" | "stopStaff" | "breathe" | "caesura" => {
-                Music::Empty
-            }
+            // `ly/property-init.ly` : `\autoBeamOff`/`\autoBeamOn` posent
+            // `autoBeaming` dans le contexte courant. `lily/beam-engraver.cc:111-116`
+            // ne pose `beamMelismaBusy` sur une ligature manuelle que si
+            // `autoBeaming` est faux : l'état doit suivre la musique, y compris
+            // dans une variable incluse comme `\global`.
+            "autoBeamOff" => Music::Context(Context::AutoBeaming(false)),
+            "autoBeamOn" => Music::Context(Context::AutoBeaming(true)),
+            "oneVoice" | "noBeam" | "beamUp" | "beamDown" | "beamNeutral" | "allowBreak"
+            | "startStaff" | "stopStaff" | "breathe" | "caesura" => Music::Empty,
             // `ly/declarations-init.ly:68` : `\fine = #(make-music 'FineEvent)`.
             // Le `Jump_engraver` le grave comme « Fine »
             // (`lily/jump-engraver.cc:179-192`).
@@ -5396,16 +5413,33 @@ impl<'a> Parser<'a> {
         // par défaut est `(melismaBusy slurMelismaBusy tieMelismaBusy
         // beamMelismaBusy completionBusy)` (scm/define-context-properties.scm) ;
         // `beamMelismaBusy` ne s'active que si `autoBeaming = ##f`
-        // (lily/beam-engraver.cc), que le lecteur ne modélise pas.
+        // (`lily/beam-engraver.cc:111-116`), état suivi par le lecteur.
         if path
             .iter()
             .any(|part| part.eq_ignore_ascii_case("melismabusyproperties"))
-            && self
+        {
+            if self
                 .peek()
                 .filter(|token| token.is_scheme())
                 .is_some_and(|token| is_empty_scheme_list(&token.text))
+            {
+                self.melisma_busy_disabled = true;
+            } else if self.peek().is_some_and(|token| token.is_scheme()) {
+                // Seule la liste vide est modélisée : une liste non vide
+                // choisit quels « busy » comptent (`scm/define-context-properties.scm:518-524`),
+                // ce que le lecteur ne calcule pas.
+                self.warn("melismaBusyProperties non vide : seul #'() est pris en charge");
+            }
+        }
+        // `ignoreMelismata` (scm/define-context-properties.scm:457,
+        // lily/lyric-combine-music-iterator.cc:144) désactive tous les
+        // mélismes, y compris celui des ligatures manuelles : non modélisé,
+        // signalé plutôt que deviné.
+        if path
+            .iter()
+            .any(|part| part.eq_ignore_ascii_case("ignoremelismata"))
         {
-            self.melisma_busy_disabled = true;
+            self.warn("ignoreMelismata non pris en charge : les mélismes restent actifs");
         }
         if path
             .iter()
@@ -5425,6 +5459,38 @@ impl<'a> Parser<'a> {
             if let Some(on) = value {
                 self.position += 1;
                 return Music::Context(Context::TieWaitForNote(on));
+            }
+        }
+        // `\set [Staff.|Score.]autoBeaming = ##f/##t` : même propriété que
+        // `\autoBeamOff`/`\autoBeamOn` (`ly/property-init.ly`,
+        // `lily/beam-engraver.cc:111-116`). Le changement dans la musique est
+        // porté par `Context::AutoBeaming` ; hors musique il devient l'état
+        // initial des voix (`Document::auto_beaming`).
+        if path
+            .iter()
+            .any(|part| part.eq_ignore_ascii_case("autobeaming"))
+        {
+            let value = self
+                .peek()
+                .filter(|token| token.is_scheme())
+                .and_then(
+                    |token| match token.text.trim().to_ascii_lowercase().as_str() {
+                        "#t" => Some(true),
+                        "#f" => Some(false),
+                        _ => None,
+                    },
+                );
+            if let Some(on) = value {
+                self.position += 1;
+                // Seuls les réglages portés par `Staff`/`Score` changent
+                // l'état initial des autres voix ; un `\set autoBeaming`
+                // local ne vaut que pour la voix où il est lu.
+                if path.iter().any(|part| {
+                    part.eq_ignore_ascii_case("staff") || part.eq_ignore_ascii_case("score")
+                }) {
+                    self.auto_beaming = Some(on);
+                }
+                return Music::Context(Context::AutoBeaming(on));
             }
         }
         // `scm/define-context-properties.scm:716` et
@@ -6176,9 +6242,20 @@ impl<'a> Parser<'a> {
                 self.position += 1;
                 vec![PostEvent::SlurStop(0)]
             }
-            Kind::Punct('[') | Kind::Punct(']') => {
+            // `[` / `]` sont `BEAM_START` / `BEAM_STOP` dans
+            // `lily/parser.yy` (`post_events`) : une ligature **manuelle**
+            // occupe les notes pour `\lyricsto` quand `autoBeaming = ##f`
+            // (`lily/beam-engraver.cc:112-116`, `set_melisma` appelé en
+            // 126-133 et 181-190). L'événement n'est créé que pour la
+            // ligature écrite ; les ligatures automatiques ne passent pas
+            // par le post-événement et ne créent donc pas de mélisme.
+            Kind::Punct('[') => {
                 self.position += 1;
-                Vec::new()
+                vec![PostEvent::BeamStart]
+            }
+            Kind::Punct(']') => {
+                self.position += 1;
+                vec![PostEvent::BeamStop]
             }
             Kind::Punct(':') => {
                 // `tremolo_type` (`lily/parser.yy:3584-3596`) : `':'` seul
@@ -9601,6 +9678,7 @@ mod tests {
             instrument_definitions: BTreeMap::new(),
             expansion_depth: 0,
             melisma_busy_disabled: false,
+            auto_beaming: None,
             skip_typesetting: false,
             after_grace_fraction: Fraction::new(3, 4),
             staff_local_timing: false,
@@ -9664,6 +9742,7 @@ mod tests {
                 instrument_definitions: BTreeMap::new(),
                 expansion_depth: 0,
                 melisma_busy_disabled: false,
+                auto_beaming: None,
                 skip_typesetting: false,
                 after_grace_fraction: Fraction::new(3, 4),
                 staff_local_timing: false,

@@ -72,6 +72,13 @@ pub(crate) enum EventKind {
     SlurStart(u8),
     /// Fin de liaison d'expression.
     SlurStop(u8),
+    /// Début de ligature manuelle (`[`). Le booléen indique si la ligature
+    /// crée un mélisme (`autoBeaming` faux au moment où elle est lue,
+    /// `lily/beam-engraver.cc:111-116,126-133`).
+    BeamStart(bool),
+    /// Fin de ligature manuelle (`]`), avec le même drapeau que son début
+    /// (`lily/beam-engraver.cc:181-190`).
+    BeamStop(bool),
     /// Début de soufflet.
     HairpinStart(HairpinType),
     /// Fin de soufflet.
@@ -514,6 +521,10 @@ pub(crate) struct Interpreter<'a> {
     /// `\fine` y est gravé et retenu pour choisir « D.S. al Fine »
     /// (`lily/repeat-styler.cc:108-220`, `lily/jump-engraver.cc:154-158`).
     segno_fine: Option<bool>,
+    /// Vrai quand `autoBeaming` est actif dans le contexte courant : une
+    /// ligature manuelle n'occupe les notes pour `\lyricsto` que s'il est
+    /// faux (`ly/engraver-init.ly`, `lily/beam-engraver.cc:111-116`).
+    auto_beaming: bool,
     /// Pile des tags des expressions tag traversees.
     tag_stack: Vec<Vec<String>>,
     /// Pile des filtres keepWithTag/removeWithTag actifs.
@@ -530,6 +541,7 @@ impl<'a> Interpreter<'a> {
     /// `start` est le tick de départ : zéro pour une voix neuve, la fin de la
     /// musique précédente pour un contexte nommé retrouvé dans une séquence
     /// `{ … }`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run(
         music: &Music,
         warnings: &'a mut Warnings,
@@ -538,6 +550,7 @@ impl<'a> Interpreter<'a> {
         octave: OctaveState,
         start: Fraction,
         name: Option<&str>,
+        auto_beaming: bool,
     ) -> (InterpretedVoice, OctaveState) {
         let voice_context = *next_voice_context;
         *next_voice_context += 1;
@@ -581,6 +594,7 @@ impl<'a> Interpreter<'a> {
             unfold_repeats: false,
             repeat_tremolo: None,
             segno_fine: None,
+            auto_beaming,
             tag_stack: Vec::new(),
             filter_stack: Vec::new(),
             order: 0,
@@ -1009,6 +1023,7 @@ impl<'a> Interpreter<'a> {
             sim_chord,
             unfold_repeats: self.unfold_repeats,
             repeat_tremolo: None,
+            auto_beaming: self.auto_beaming,
             tag_stack: self.tag_stack.clone(),
             filter_stack: self.filter_stack.clone(),
             order: 0,
@@ -1089,6 +1104,10 @@ impl<'a> Interpreter<'a> {
                 self.meta(MetaEvent::MeasurePosition(*position));
             }
             Context::TieWaitForNote(on) => self.meta(MetaEvent::TieWaitForNote(*on)),
+            // Pas d'événement dans la voix : l'état sert uniquement à décider,
+            // au moment où la ligature est lue, si `beamMelismaBusy` serait
+            // posé (`lily/beam-engraver.cc:111-116`).
+            Context::AutoBeaming(on) => self.auto_beaming = *on,
             Context::Cadenza(on) => self.meta(MetaEvent::Cadenza(*on)),
             Context::Bar(text) => {
                 if let Some(kind) = bar_line_type(text) {
@@ -2258,6 +2277,14 @@ impl<'a> Interpreter<'a> {
             PostEvent::SlurStop(number) => {
                 self.event(EventKind::SlurStop(*number));
             }
+            // `beamMelismaBusy` n'est posé par `Beam_engraver::set_melisma`
+            // que si `autoBeaming` est faux (`lily/beam-engraver.cc:111-116`).
+            PostEvent::BeamStart => {
+                self.event(EventKind::BeamStart(!self.auto_beaming));
+            }
+            PostEvent::BeamStop => {
+                self.event(EventKind::BeamStop(!self.auto_beaming));
+            }
             PostEvent::Articulation(kind) => match kind {
                 ArticulationType::BreathMark => breaths.push(BreathType::Comma),
                 ArticulationType::Caesura => breaths.push(BreathType::Caesura),
@@ -2669,6 +2696,7 @@ impl<'a> Interpreter<'a> {
             sim_chord: self.sim_chord,
             unfold_repeats: self.unfold_repeats,
             repeat_tremolo: None,
+            auto_beaming: self.auto_beaming,
             tag_stack: self.tag_stack.clone(),
             filter_stack: self.filter_stack.clone(),
             order: 0,
@@ -2795,6 +2823,8 @@ fn reverse_voice(voice: &mut InterpretedVoice, start: Fraction, end: Fraction) {
         let swapped = match &event.kind {
             EventKind::SlurStart(number) => Some(EventKind::SlurStop(*number)),
             EventKind::SlurStop(number) => Some(EventKind::SlurStart(*number)),
+            EventKind::BeamStart(melisma) => Some(EventKind::BeamStop(*melisma)),
+            EventKind::BeamStop(melisma) => Some(EventKind::BeamStart(*melisma)),
             EventKind::HairpinStart(_) => Some(EventKind::HairpinStop),
             EventKind::HairpinStop => Some(EventKind::HairpinStart(HairpinType::Crescendo)),
             EventKind::TrillStart => Some(EventKind::TrillStop),
