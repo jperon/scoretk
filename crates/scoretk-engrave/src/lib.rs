@@ -622,7 +622,14 @@ mod tests {
     }
 
     #[test]
-    fn lyric_size_scales_only_the_lyric_text() {
+    fn legacy_lyric_size_scales_only_the_lyric_style() {
+        // This test pins the *legacy* scoretk-name option, which scales only
+        // the MuseScore 10 pt lyricist style (`PageSpec::lyric_font_size`).
+        // It does not set `lyric_size_mei`, i.e. it is not the cantus
+        // "Taille du texte" knob: the other text families keep their own
+        // style sizes on that path. The global rule for the explicit MEI
+        // option is pinned by `engrave_text_size_all.rs` (facade) and by
+        // `layout::text_font_em` below.
         let score = one_staff_score();
         let normal = Engraver::from_score(&score).unwrap();
         let options = EngraveOptions {

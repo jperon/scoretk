@@ -34,8 +34,8 @@ use alloc::vec::Vec;
 use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
     ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType,
-    Placement, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection, StyleSettings,
-    TimeSig, Track, Transpose,
+    Placement, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId, StemDirection,
+    StyleSettings, TimeSig, Track, Transpose,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -264,6 +264,13 @@ pub enum DirectionKind {
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`).
     Harmony { text: String },
+    /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
+    /// (`styledef.cpp:1363,1366-1368`).
+    RehearsalMark { text: String },
+    /// Label of a volta spanner (`engraving/dom/volta.h`), 11 pt
+    /// (`styledef.cpp:620`). Kept once per measure on the top staff, like a
+    /// repeat mark, since a volta is a system decoration.
+    Volta { text: String },
 }
 
 /// One direction of a measure atom.
@@ -1600,8 +1607,12 @@ impl TextMetrics {
                 style.lyricist_font_size.max(10.0),
                 text_scale,
             ),
-            harmony_em: text_em(style.spatium_mm, 12.0, text_scale),
-            tempo_em: text_em(style.spatium_mm, 12.0, text_scale),
+            harmony_em: text_em(
+                style.spatium_mm,
+                crate::style::HARMONY_FONT_SIZE,
+                text_scale,
+            ),
+            tempo_em: text_em(style.spatium_mm, crate::style::TEMPO_FONT_SIZE, text_scale),
             harmony_spacing: true,
             harmony_distance: crate::style::HARMONY_HARMONY_DISTANCE,
             text_size_scale: 1.0,
@@ -1615,7 +1626,9 @@ impl TextMetrics {
         Self {
             lyric_em: crate::layout::lyric_em(spec),
             harmony_em: crate::layout::harmony_em(spec),
-            tempo_em: crate::layout::text_em(spec, 12.0),
+            // The atom must reserve the em the page pass will draw: use the
+            // same single scaling point as every other text family.
+            tempo_em: crate::layout::text_font_em(spec, crate::style::TEMPO_FONT_SIZE),
             harmony_spacing: true,
             harmony_distance: scaled_harmony_distance(
                 spec.lyric_size_mei
@@ -2368,6 +2381,22 @@ fn compute_staff(
                                 x,
                                 segment: seg,
                                 placement: annotation.annotation.placement(),
+                                measure: ordinal,
+                            });
+                        }
+                    }
+                    // `TLayout::layoutRehearsalMark` (`tlayout.cpp:3462`): a
+                    // centred bold text in the rehearsal-mark style.
+                    Annotation::RehearsalMark(mark) => {
+                        let text = mark.text.plain();
+                        if !text.is_empty() {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::RehearsalMark {
+                                    text: String::from(text),
+                                },
+                                x,
+                                segment: seg,
+                                placement: mark.placement,
                                 measure: ordinal,
                             });
                         }
@@ -3299,6 +3328,45 @@ pub fn compute_with_metrics(
                     }
                 }
                 atom.repeat_marks = marks;
+            }
+        }
+    }
+    // A volta label is a system decoration like a repeat mark: MuseScore's
+    // `VoltaSegment` carries the text of the spanner and lays it out once per
+    // system (`tlayout.cpp:6498`). The pivot model keeps the label on the
+    // spanner, so attach one direction to the measure holding its start tick
+    // on the top staff. An empty label or an invisible spanner draws nothing.
+    if let Some(top) = all.first_mut() {
+        for atom in top.iter_mut() {
+            let Some(measure) = score.measures.get(atom.ordinal) else {
+                continue;
+            };
+            let mut labels: Vec<String> = Vec::new();
+            for spanner in &score.spanners {
+                if spanner.kind != SpannerType::Volta || !spanner.visible {
+                    continue;
+                }
+                let Some(text) = spanner.text.as_deref().filter(|text| !text.is_empty()) else {
+                    continue;
+                };
+                if spanner.start.tick < measure.start_tick
+                    || spanner.start.tick >= measure.end_tick()
+                {
+                    continue;
+                }
+                if labels.iter().any(|label| label == text) {
+                    continue;
+                }
+                labels.push(String::from(text));
+                atom.directions.push(DirectionAtom {
+                    kind: DirectionKind::Volta {
+                        text: String::from(text),
+                    },
+                    x: 0,
+                    segment: 0,
+                    placement: Placement::Above,
+                    measure: atom.ordinal,
+                });
             }
         }
     }
