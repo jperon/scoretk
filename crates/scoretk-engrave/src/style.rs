@@ -97,6 +97,17 @@ pub const LYRIC_DASH_PAD: i32 = 51; // 0.05 sp
 /// `computeLyricsPadding` (`:1594-1601`).
 pub const LYRIC_WORD_SPACE: i32 = 3 * SP / 5; // 0.6 sp
 
+/// Measure numbers (`measureNumberFontSize` 8 pt, `styledef.cpp:1210`).
+pub const MEASURE_NUMBER_FONT_SIZE: f64 = 8.0;
+/// Rehearsal marks (`rehearsalMarkFontSize` 14 pt, `styledef.cpp:1363`;
+/// bold and centred, `:1366,1368`, 2 sp above the staff, `:1377`).
+pub const REHEARSAL_MARK_FONT_SIZE: f64 = 14.0;
+pub const REHEARSAL_MARK_POS_ABOVE: i32 = -2 * SP;
+pub const REHEARSAL_MARK_POS_BELOW: i32 = 4 * SP;
+/// Volta labels (`voltaFontSize` 11 pt, `styledef.cpp:620`; left aligned,
+/// `:633`, 3 sp above the staff, `:613`).
+pub const VOLTA_FONT_SIZE: f64 = 11.0;
+pub const VOLTA_POS_ABOVE: i32 = -3 * SP;
 /// Repeat text (`Fine`, `To Coda`, `D.S.`…): `repeatLeft/RightFontSize`
 /// 10 pt in 4.7.4 (`styledef.cpp:1401,1417`). The 3.x compatibility tables
 /// use 11–12 pt, but the engraver models the 4.7.4 defaults.

@@ -78,6 +78,10 @@ pub enum ItemKind {
     /// Stanza number at the left of the first syllable of a lyric line
     /// (`LilyPond \set stanza`, kept as `Lyrics::verse` in the model).
     Stanza,
+    /// Rehearsal mark (`TLayout::layoutRehearsalMark`, `tlayout.cpp:3462`).
+    RehearsalMark,
+    /// Volta label (`TLayout::layoutVoltaSegment`, `tlayout.cpp:6498`).
+    Volta,
 }
 
 impl ItemKind {
@@ -107,6 +111,8 @@ impl ItemKind {
             Self::StaffText => "StaffText",
             Self::Harmony => "Harmony",
             Self::Stanza => "Stanza",
+            Self::RehearsalMark => "RehearsalMark",
+            Self::Volta => "Volta",
         }
     }
 }

@@ -28,7 +28,9 @@
 use alloc::vec::Vec;
 
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::layout::{place_text_kind, text_cap_height, text_em, text_run_width};
+#[cfg(test)]
+use crate::layout::text_em;
+use crate::layout::{place_text_kind, text_cap_height, text_run_width};
 use crate::staffs::StaffInfo;
 use crate::style::{
     AKKOLADE_BAR_DISTANCE, AKKOLADE_WIDTH, BRACKET_DISTANCE, BRACKET_WIDTH, SP, STAFF_HEIGHT,
@@ -126,10 +128,9 @@ pub fn part_mag(staffs: &[StaffInfo], part: usize) -> i32 {
 /// (MuseScore/CLI default) the `longInstrumentFontSize` /
 /// `shortInstrumentFontSize` style size is kept, byte for byte.
 fn instrument_name_em(spec: &PageSpec, style_size: f64, part_mag: i32) -> i32 {
-    let em = spec
-        .lyric_em_override
-        .unwrap_or_else(|| text_em(spec, style_size));
-    em * part_mag / 1024
+    // The 10 pt instrument styles and the 10 pt lyricist style give a 1:1
+    // ratio; `text_font_em` is the one scaling point for every text family.
+    crate::layout::text_font_em(spec, style_size) * part_mag / 1024
 }
 
 /// Total width of the visible brackets/braces of a system, including the gap

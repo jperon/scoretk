@@ -1564,22 +1564,40 @@ pub fn lyric_em(spec: &PageSpec) -> i32 {
         .unwrap_or_else(|| text_em(spec, spec.lyric_font_size))
 }
 
-/// Chord-symbol font em (`Annotation::Harmony`, drawn above the staff).
+/// Font em of **every** engraved text indication, in fixed staff spaces.
 ///
-/// The "Taille du texte" setting of cantus is `lyricSize` in Verovio's MEI
-/// unit (one unit = half a staff space, default 4.5). Chord symbols and
-/// syllables are both text, so when that option is given the symbol keeps the
-/// MuseScore style ratio `harmonyFontSize / lyricsOddFontSize` (12/10,
-/// `style.rs:133,136`: 10 pt and 12 pt) against the *effective* lyric em:
-/// `lyric_em(spec) * 12 / 10`. Deriving it from `lyricSize / 4.5` instead
-/// scaled the 12 pt style at the page's spatium, which on a Verovio page
-/// made the symbols more than twice as tall as the syllables at the default.
-/// Without the option (print / MuseScore) the 12 pt style is kept unchanged.
-pub fn harmony_em(spec: &PageSpec) -> i32 {
-    match spec.lyric_size_mei {
-        Some(_) => (f64::from(lyric_em(spec)) * HARMONY_FONT_SIZE / LYRIC_FONT_SIZE).round() as i32,
-        None => text_em(spec, HARMONY_FONT_SIZE),
+/// This is the single scaling point of the "Taille du texte" setting of
+/// cantus (`lyricSize` in Verovio's MEI unit, one unit = half a staff space,
+/// default 4.5). When that option is given, all written indications drawn in
+/// an Edwin text font (directions, tempo, rehearsal marks, markers/jumps,
+/// measure numbers, voltas, instrument names, stanza labels, chord symbols)
+/// keep the MuseScore style ratio `style_size / lyricsOddFontSize` against
+/// the *effective* lyric em. The style sizes are frozen in `style.rs`:
+/// 10 pt (`LYRIC_FONT_SIZE`, `styledef.cpp:104`), 12 pt (`TEMPO_FONT_SIZE`,
+/// `styledef.cpp:1149`, and `HARMONY_FONT_SIZE`, `style.rs:136`), 14 pt
+/// (`REHEARSAL_MARK_FONT_SIZE`, `:1363`), 8 pt (`MEASURE_NUMBER_FONT_SIZE`,
+/// `:1210`) and 11 pt (`VOLTA_FONT_SIZE`, `:620`). Deriving an em from
+/// `lyricSize / 4.5` instead scaled the point style at the page's spatium,
+/// which on a Verovio page made the text more than twice as tall as the
+/// syllables at the default. Without the option (print / MuseScore) the
+/// point style is kept byte for byte.
+///
+/// The override flag is used rather than the MEI value alone because a
+/// page-local caller can set the em directly (`PageSpec::lyric_em_override`,
+/// as the engraver's own tests do); both fields are set together by
+/// `PageSpec::from_score_with_options`.
+pub fn text_font_em(spec: &PageSpec, style_size: f64) -> i32 {
+    if spec.lyric_em_override.is_some() || spec.lyric_size_mei.is_some() {
+        (f64::from(lyric_em(spec)) * style_size / LYRIC_FONT_SIZE).round() as i32
+    } else {
+        text_em(spec, style_size)
     }
+}
+
+/// Chord-symbol font em (`Annotation::Harmony`, drawn above the staff):
+/// the 12/10 ratio to the lyricist style, see [`text_font_em`].
+pub fn harmony_em(spec: &PageSpec) -> i32 {
+    text_font_em(spec, HARMONY_FONT_SIZE)
 }
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
@@ -2776,17 +2794,15 @@ fn place_repeat_marks(
     spec: &PageSpec,
     base: &Skyline,
 ) {
-    // `Fine`, `To Coda`, `D.S. al Fine`… follow the same "Taille du
-    // texte" knob as the lyrics: in Verovio mode (`lyric_em_override`) the
-    // repeat text em becomes the lyric em, and the segno/coda symbol scales
-    // by the same factor, so the markers grow or shrink with the lyrics.
-    // Without the override (MuseScore/CLI default) the style sizes are kept.
-    let repeat_text_em = lyric_em(spec);
-    let default_lyric_em = text_em(spec, spec.lyric_font_size);
-    let factor = spec
-        .lyric_em_override
-        .map_or(1.0, |em| em as f64 / default_lyric_em.max(1) as f64);
-    let repeat_symbol_em = (text_em(spec, REPEAT_SYMBOL_FONT_SIZE) as f64 * factor).round() as i32;
+    // `Fine`, `To Coda`, `D.S. al Fine`… and the segno/coda symbols follow
+    // the same "Taille du texte" knob as every other written indication:
+    // `text_font_em` keeps the 10/10 and 18/10 style ratios to the effective
+    // lyric em; without the option the MuseScore/CLI style sizes are kept.
+    // The 4.7.4 repeat text style is 10 pt, the same value as the lyricist
+    // style; passing the page's lyric style keeps the print path byte for
+    // byte when a score sets a custom `lyricistFontSize`.
+    let repeat_text_em = text_font_em(spec, spec.lyric_font_size);
+    let repeat_symbol_em = text_font_em(spec, REPEAT_SYMBOL_FONT_SIZE);
     for mark in &atom.repeat_marks {
         let kind = match mark.class {
             RepeatClass::Marker => ItemKind::Marker,
@@ -2963,17 +2979,12 @@ fn place_directions(
     spec: &PageSpec,
     base: &Skyline,
 ) {
-    // Font sizes follow the same "Taille du texte" knob as the lyrics: the
-    // style sizes are 10 pt (dynamics) and 12 pt (tempo), and an explicit
-    // `lyric_em_override` scales them by the same factor as repeat text
-    // (`place_repeat_marks`, `styledef.cpp:1114,1149,878`). Chord symbols use
-    // their own ratio to the 4.5 MEI default (`harmony_em`) so that the
-    // default keeps the 12 pt chord-symbol style.
-    let default_lyric_em = text_em(spec, spec.lyric_font_size);
-    let factor = spec
-        .lyric_em_override
-        .map_or(1.0, |em| em as f64 / default_lyric_em.max(1) as f64);
-    let dynamic_em = lyric_em(spec);
+    // Every text family goes through `text_font_em`: with cantus' `lyricSize`
+    // it keeps its 4.7.4 style ratio to the effective lyric em (10/10 for
+    // dynamics and staff text, 12/10 for tempo, 14/10 for rehearsal marks,
+    // 11/10 for voltas, 8/10 for measure numbers); without it the point style
+    // is kept. `styledef.cpp:1114,1149,1311,1363,620,1210,878`.
+    let dynamic_em = text_font_em(spec, spec.lyric_font_size);
     // `TextLayout::layoutBaseTextBase` centres a notehead-relative item on
     // `layoutWidth = symWidth(noteheadBlack) * staffMag`
     // (`textlayout.cpp:200-204`), i.e. the head's own width, not a fixed
@@ -2982,9 +2993,11 @@ fn place_directions(
     let head_centre = glyph("noteheadBlack")
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
         .unwrap_or(SP / 2);
-    let staff_text_em = (text_em(spec, STAFF_TEXT_FONT_SIZE) as f64 * factor).round() as i32;
+    let staff_text_em = text_font_em(spec, STAFF_TEXT_FONT_SIZE);
     let harmony_em = harmony_em(spec);
-    let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
+    let tempo_em = text_font_em(spec, TEMPO_FONT_SIZE);
+    let rehearsal_em = text_font_em(spec, REHEARSAL_MARK_FONT_SIZE);
+    let volta_em = text_font_em(spec, VOLTA_FONT_SIZE);
     // A `<sym>` inside the tempo text uses that text's em: the 20 pt
     // `tempoMusicalSymbolSize` style applies to standalone symbols, not to
     // the metronome figure drawn in a 12 pt tempo run.
@@ -3071,6 +3084,46 @@ fn place_directions(
                         x,
                         baseline,
                         staff_text_em,
+                        false,
+                        0,
+                    );
+                }
+                DirectionKind::RehearsalMark { text } => {
+                    // `rehearsalMarkAlign` is HCENTER/BASELINE and
+                    // `rehearsalMarkFontStyle` is BOLD
+                    // (`styledef.cpp:1366,1368`, `tlayout.cpp:3462`).
+                    let baseline = if below {
+                        y + STAFF_HEIGHT + REHEARSAL_MARK_POS_BELOW
+                    } else {
+                        y + REHEARSAL_MARK_POS_ABOVE
+                    };
+                    place_text_baseline(
+                        out,
+                        ItemKind::RehearsalMark,
+                        text,
+                        x,
+                        baseline,
+                        rehearsal_em,
+                        true,
+                        1,
+                    );
+                }
+                DirectionKind::Volta { text } => {
+                    // `voltaPosition` is left aligned and `voltaPosAbove`
+                    // puts the label 3 sp above the staff
+                    // (`styledef.cpp:633,613`, `tlayout.cpp:6498`).
+                    let baseline = if below {
+                        y + STAFF_HEIGHT - VOLTA_POS_ABOVE
+                    } else {
+                        y + VOLTA_POS_ABOVE
+                    };
+                    place_text_baseline(
+                        out,
+                        ItemKind::Volta,
+                        text,
+                        x,
+                        baseline,
+                        volta_em,
                         false,
                         0,
                     );
@@ -3217,7 +3270,7 @@ pub fn build_page_with_skylines(
                 &label,
                 left,
                 sy - 3 * SP,
-                text_em(spec, 8.0),
+                text_font_em(spec, MEASURE_NUMBER_FONT_SIZE),
                 false,
                 1,
             );
@@ -3581,6 +3634,53 @@ mod tests {
     use crate::atoms::NoteAtom;
     use crate::identity::NoteIdentity;
     use scoretk_core::model::{CreditJustify, CreditStyle};
+
+    #[test]
+    fn every_text_style_keeps_its_ratio_to_the_effective_lyric_em() {
+        // The 4.7.4 style sizes are read from `style.rs`; the explicit
+        // `lyricSize` option must scale each of them against the effective
+        // lyric em, not against the 12/10 chord-symbol special case.
+        let print = PageSpec::default();
+        let verovio = PageSpec {
+            lyric_em_override: Some(crate::options::lyric_em_mei(4.5)),
+            lyric_size_mei: Some(4.5),
+            ..PageSpec::default()
+        };
+        let twice = PageSpec {
+            lyric_em_override: Some(crate::options::lyric_em_mei(9.0)),
+            lyric_size_mei: Some(9.0),
+            ..verovio
+        };
+        assert_eq!(lyric_em(&twice), 2 * lyric_em(&verovio));
+        for (name, size) in [
+            ("dynamics", DYNAMICS_FONT_SIZE),
+            ("staff text", STAFF_TEXT_FONT_SIZE),
+            ("tempo", TEMPO_FONT_SIZE),
+            ("rehearsal mark", REHEARSAL_MARK_FONT_SIZE),
+            ("volta", VOLTA_FONT_SIZE),
+            ("measure number", MEASURE_NUMBER_FONT_SIZE),
+            ("repeat text", REPEAT_TEXT_FONT_SIZE),
+            ("repeat symbol", REPEAT_SYMBOL_FONT_SIZE),
+            ("harmony", HARMONY_FONT_SIZE),
+        ] {
+            let expected = (f64::from(lyric_em(&verovio)) * size / LYRIC_FONT_SIZE).round() as i32;
+            assert_eq!(text_font_em(&verovio, size), expected, "{name} at 4.5");
+            assert_eq!(
+                text_font_em(&twice, size),
+                (f64::from(lyric_em(&twice)) * size / LYRIC_FONT_SIZE).round() as i32,
+                "{name} at 9"
+            );
+            assert_eq!(
+                text_font_em(&print, size),
+                text_em(&print, size),
+                "{name} on print path"
+            );
+        }
+        assert_eq!(
+            harmony_em(&verovio),
+            text_font_em(&verovio, HARMONY_FONT_SIZE)
+        );
+    }
 
     fn page(atoms: &[MeasureAtom], spec: &PageSpec, number: usize) -> DisplayList {
         let systems = crate::breaking::compute(atoms, spec);

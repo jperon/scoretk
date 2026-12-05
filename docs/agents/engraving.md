@@ -3864,6 +3864,67 @@ of a LilyPond `Dm`/`Em` grid on 32nd notes and check every consecutive pair;
 they fail before the fix and pass after. PNG/SVG regenerated at both sizes in
 `~/tmp/scoretk/harm-png/` (`rsvg-convert -w 1200 -h 800`).
 
+### 50.1 Generalisation: one text-em rule for every written indication (text-size-all, 2026-12-05)
+
+§ 50 fixed the chord symbol; the same cantus "Taille du texte" knob now moves
+**all** engraved text, not only the lyric syllable. `layout::text_font_em(spec,
+style_size)` is the single calculation point: with `lyric_size_mei` (or a
+page-local `lyric_em_override`) it returns
+`lyric_em(spec) * style_size / lyricsOddFontSize`, rounded; without it returns
+the point style at the page's spatium (`text_em`), byte for byte. The style
+sizes are the 4.7.4 defaults cited in `style.rs`: 10 pt for `lyricsOddFontSize`
+(`styledef.cpp:104`), `staffTextFontSize` (`:1311`), `dynamicsFontSize`
+(`:1114`), `repeatLeftFontSize` (`:1401`) and the long/short instrument names
+(`:1065,1081`); 12 pt for `tempoFontSize` (`:1149`) and the chord-symbol
+style (`style.rs:136`); 14 pt for `rehearsalMarkFontSize` (`:1363`); 11 pt for
+`voltaFontSize` (`:620`); 8 pt for `measureNumberFontSize` (`:1210`); 18 pt for
+the segno/coda musical-symbol size (`:2059,2061`). `harmony_em`, the repeat
+text/symbol, dynamics, staff text, tempo (and its reserved width in
+`atoms::TextMetrics`), measure numbers and instrument names all call that one
+helper: the former `lyric_em_override / default_lyric_em` factors in
+`place_repeat_marks`, `place_directions` and `decor.rs` are gone.
+
+Two families were previously absent from the engraver and are now emitted
+with the same em: rehearsal marks (`Annotation::RehearsalMark` →
+`ItemKind::RehearsalMark`, 14 pt bold centred, `tlayout.cpp:3462`) and volta
+labels (`SpannerType::Volta` text → `ItemKind::Volta`, 11 pt left aligned,
+`tlayout.cpp:6498`). Both are attached once per system (volta on the top
+staff, like a repeat mark); both go through the same skyline/autoplace run as
+the other directions, so their boxes and the boxes they push follow the
+scaled em. Stanza labels already used the lyric em (10/10); titles,
+composers and other page credits still use `credits::frame_text_em` and are
+unchanged.
+
+Reduced test `crates/scoretk/tests/engrave_text_size_all.rs` engraves all
+these classes on one page (two parts, so the instrument names are visible, a
+system break so a measure number is drawn) at `lyricSize` 4.5 and 9. It
+asserts that every SVG text outline doubles its ink (ratio 9/4.5 = 2 within
+1 %) and that each drawn em equals `lyric_em × style_size / 10` at both sizes;
+a companion assertion checks the print path keeps the 8 pt measure number and
+10 pt staff text. The test failed before the change on the missing
+`RehearsalMark` class (and on the unscaled measure number/tempo ink). The
+unit test `layout::tests::every_text_style_keeps_its_ratio_to_the_effective_lyric_em`
+pins the nine style ratios and the print path. The former
+`lyric_size_scales_only_the_lyric_text` is now
+`legacy_lyric_size_scales_only_the_lyric_style`: it exercises the *legacy*
+`lyric_size` field (a multiplier of the MuseScore 10 pt style) with no
+`lyric_size_mei`, i.e. not the cantus knob; it still holds and its name now
+says why the global rule does not apply there.
+
+Real score: `R-P-Morandi-Courons-à-la-fête.ly` (read-only), engraved with
+`--verovio-lyric-size 4.5` and `7`, 5429 × 3029 Verovio units at 35 % zoom,
+page 0; SVG and PNG kept in `~/tmp/scoretk/txt-png/`
+(`rsvg-convert -w 1600`, plus 2× crops of the top 180 px). The tempo figure,
+`Fine`, `D.S.`, segno, stanza labels and syllables are all visibly larger at
+7; the title and composer stay put. `lyrics_check.py` reports 0 word gaps
+below the scaled `lyricsMinDistance` at both sizes (0.25 sp at 4.5 over 175
+words, 0.39 sp at 7 over 182). It reports one same-verse lyric overlap at 7
+(`dx = -0.22 sp`, boxes `68600..70082` and `69854..71398` fixed units); the
+identical overlap, same boxes and same 574 text glyphs are present in the
+baseline SVG rendered from `HEAD` with the same options, so it predates this
+change. A cross-family bbox check on the same SVGs reports 0 text collisions
+at 4.5 and only those two glyphs of the pre-existing lyric pair at 7.
+
 ## 51. Lyric width reserve at large text sizes (lyric-width, 2026-12-05)
 
 The same rendering of `LaMouetteGrise_EtBerceDansLaBrise.ly` at `lyricSize 7`
