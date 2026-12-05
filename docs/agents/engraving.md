@@ -3842,3 +3842,26 @@ two chord *labels* on page 0 is 1181 fixed units (1.15 sp) at 4.5 and 509
 Reduced test `crates/scoretk/tests/engrave_harmony_size.rs` fails before the
 fix (2765 instead of 4740 fixed units at 4.5, then a 355-unit gap instead of
 512) and passes after; PNG/SVG in `~/tmp/scoretk/harm-png/`.
+
+## 51. Lyric width reserve at large text sizes (lyric-width, 2026-12-05)
+
+The same rendering of `LaMouetteGrise_EtBerceDansLaBrise.ly` at `lyricSize 7`
+on unmodified `dev` (`d9275780`, SVG SHA-256 `a89d61c1…`) already showed
+`3. Tiensbon` and the last word of the first system overflowing the staff:
+both defects predate the chord-symbol work.
+
+`breaking::compute_with_atoms` ignores encoded breaks when the caller sets
+`breaks: auto`, but the atom pass still cleared `prev_lyrics` (and the harmony
+pair state) at each `<print new-system>`: the last syllable of the preceding
+measure was never compared with the first of the next, although both were on
+the same system. `compute_staff` now receives `ignore_encoded_breaks` and only
+resets the pair state at a break that is actually honoured.
+
+A long last syllable also overran the bar line: `paddingtable.cpp:207-211`
+fills the Lyrics row and column with `lyricsMinDistance` (0.25 sp,
+`styledef.cpp:78`), including (Lyrics, BarLine). The last chord segment now
+reserves `SP / 2 + width / 2 + lyricsMinDistance` for a syllable centred on
+its notehead (`lyricslayout.cpp`, `place_text_kind`). On page 0 the rightmost
+lyric ink moves from 169290 to 168124 fixed units, inside the staff's 168675.
+The reduced test `crates/scoretk-engrave/tests/lyric_width_reserve.rs` fails
+before the reserve (44881 > 36723) and passes after.

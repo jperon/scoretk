@@ -1849,6 +1849,7 @@ fn compute_staff(
     extra: Option<Transpose>,
     metrics: TextMetrics,
     range: Option<crate::options::MeasureRange>,
+    ignore_encoded_breaks: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
     let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
@@ -2814,9 +2815,24 @@ fn compute_staff(
                 } else {
                     seg_stretch
                 };
+                let lyric_shapes = if LYRIC_SHAPE_SPACING {
+                    lyric_shape_widths(&events[segment_start..], metrics.lyric_em)
+                } else {
+                    Vec::new()
+                };
                 let mut final_width = max_segment_width.max(max_min_width);
                 if last_cr_segment == Some(segment_number) {
                     final_width = final_width.max(max_min_width + note_bar_distance);
+                    // `paddingtable.cpp:207-211` fills the Lyrics row (and
+                    // column) with `lyricsMinDistance`, so the last syllable
+                    // must clear the bar line by that much. MuseScore centres
+                    // the syllable's ink on the notehead (`lyricsAlign`), i.e.
+                    // `SP / 2 + width / 2` after the segment's base x.
+                    let lyric_pad =
+                        ((style.lyrics_min_distance_sp * SP as f64) as i32).max(SP / 10);
+                    for (_, width, _, _, _) in &lyric_shapes {
+                        final_width = final_width.max(SP / 2 + *width / 2 + lyric_pad);
+                    }
                     if false && measure.number >= 3 && measure.number <= 4 {
                         panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
                     }
@@ -2835,10 +2851,9 @@ fn compute_staff(
                 // the left, so its width is part of the demand (`lyricslayout
                 // .cpp:56-170`, `horizontalspacing.cpp:1216-1266`).
                 if LYRIC_SHAPE_SPACING {
-                    let shapes = lyric_shape_widths(&events[segment_start..], metrics.lyric_em);
                     let mut deficit = 0;
                     let mut updates: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
-                    for (verse, width, extra, syllabic, lyric_x) in shapes {
+                    for (verse, width, extra, syllabic, lyric_x) in lyric_shapes {
                         if prev_lyrics.len() <= verse {
                             prev_lyrics.resize(verse + 1, None);
                         }
@@ -3027,7 +3042,12 @@ fn compute_staff(
         // `HorizontalSpacing` works on one system at a time
         // (`horizontalspacing.cpp:47-89`); a lyric at the start of the next
         // system must not be pushed by the last syllable of this one.
-        if line_break {
+        // `breaking::compute_with_atoms` ignores encoded breaks when the
+        // caller asked for automatic layout. The spacing pass must do the
+        // same: clearing the pair state here dropped the distance between the
+        // last syllable of one encoded break and the first of the next, even
+        // though both were engraved on the same system ("Tiensbon").
+        if line_break && !ignore_encoded_breaks {
             system_x = 0;
             prev_lyrics.clear();
             last_text = [(0, 0); 3];
@@ -3102,6 +3122,7 @@ pub fn compute_with_metrics(
                 extra,
                 metrics.with_lyric_mag(staff.mag),
                 options.measure_range,
+                options.ignore_encoded_breaks,
             )
         })
         .collect();
@@ -3445,8 +3466,8 @@ mod tests {
             score
         };
         let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
-        let plain = compute_staff(&score_with(false), 0, None, metrics, None);
-        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None);
+        let plain = compute_staff(&score_with(false), 0, None, metrics, None, false);
+        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None, false);
         let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
@@ -3614,7 +3635,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false);
         assert!(
             atoms[0]
                 .events
@@ -3650,7 +3671,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false);
         let atom = &atoms[0];
         let right = atom
             .events
