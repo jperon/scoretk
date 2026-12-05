@@ -82,6 +82,74 @@ fn score_with_tempo_on_two_staves() -> scoretk_core::model::Score {
     score
 }
 
+/// Two voices of one staff carry the same global tempo (as in Morandi's
+/// soprano/alto staff). The annotation must be drawn once, and the
+/// metronome note must use the 12 pt text em, not the 20 pt symbol size.
+fn score_with_tempo_on_two_voices() -> scoretk_core::model::Score {
+    let mut score = score_with_tempo("\u{ECA5} = 150");
+    let track = Track::from_raw(1);
+    let tempo = Tempo::new("\u{ECA5} = 150");
+    if let Some(segment) = score.measures[0]
+        .segments
+        .iter_mut()
+        .find(|segment| segment.kind == SegmentType::ChordRest)
+    {
+        segment.add_annotation(track, Annotation::Tempo(tempo));
+    }
+    score
+}
+
+#[test]
+fn one_tempo_annotation_is_drawn_once_at_the_text_em() {
+    let score = score_with_tempo_on_two_voices();
+    let page = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    let tempo: Vec<_> = page
+        .items
+        .iter()
+        .filter(|item| item.kind.as_str() == "Tempo")
+        .collect();
+    assert_eq!(
+        tempo
+            .iter()
+            .filter(|item| page.glyph_name(item) == Some("metNoteQuarterUp"))
+            .count(),
+        1,
+        "the metronome note must be drawn once, not once per voice: {tempo:?}"
+    );
+    let chars: Vec<char> = tempo
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { codepoint, .. } => char::from_u32(u32::from(codepoint)),
+            _ => None,
+        })
+        .collect();
+    for character in ['=', '1', '5', '0'] {
+        assert_eq!(
+            chars.iter().filter(|&&value| value == character).count(),
+            1,
+            "the tempo text must not be doubled: {chars:?}"
+        );
+    }
+    let symbol_mag = tempo.iter().find_map(|item| match item.geometry {
+        Geometry::Glyph { mag, .. } if page.glyph_name(item) == Some("metNoteQuarterUp") => {
+            Some(mag)
+        }
+        _ => None,
+    });
+    let text_em = tempo.iter().find_map(|item| match item.geometry {
+        Geometry::Text { size, .. } => Some(size),
+        _ => None,
+    });
+    assert!(
+        symbol_mag.is_some()
+            && text_em.is_some()
+            && (symbol_mag.unwrap() * 4 - text_em.unwrap()).abs() <= 4,
+        "the metronome note must have the tempo text em: mag={symbol_mag:?}, em={text_em:?}"
+    );
+}
+
 #[test]
 fn a_global_tempo_is_engraved_once_on_the_top_staff() {
     let score = score_with_tempo_on_two_staves();

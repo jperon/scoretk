@@ -2941,7 +2941,10 @@ fn place_directions(
     let dynamic_em = lyric_em(spec);
     let staff_text_em = (text_em(spec, STAFF_TEXT_FONT_SIZE) as f64 * factor).round() as i32;
     let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
-    let tempo_symbol_em = (text_em(spec, TEMPO_SYMBOL_SIZE) as f64 * factor).round() as i32;
+    // A `<sym>` inside the tempo text uses that text's em: the 20 pt
+    // `tempoMusicalSymbolSize` style applies to standalone symbols, not to
+    // the metronome figure drawn in a 12 pt tempo run.
+    let tempo_symbol_em = tempo_em;
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();

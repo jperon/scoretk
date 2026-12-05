@@ -2018,7 +2018,17 @@ fn compute_staff(
                     // `direction.rs:386-399`).
                     Annotation::Tempo(tempo) => {
                         let text = tempo.text.plain();
-                        if !text.is_empty() {
+                        // A global tempo is attached to every voice of a
+                        // staff (Morandi's soprano/alto share one staff), but
+                        // `tempoSystemFlag` makes it ONE system text: keep a
+                        // single annotation per segment, text and placement
+                        // instead of stacking identical runs.
+                        let already = directions.iter().any(|direction| {
+                            direction.segment == seg
+                                && direction.placement == tempo.placement
+                                && matches!(&direction.kind, DirectionKind::Tempo { text: prior } if prior == text)
+                        });
+                        if !text.is_empty() && !already {
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::Tempo {
                                     text: String::from(text),
