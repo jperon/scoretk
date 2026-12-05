@@ -3915,6 +3915,7 @@ mod tests {
             y: 0,
             page: 0,
             height: 4 * SP,
+            min_bottom: 0,
             staff_offsets: vec![0, 0],
             visible_staves: vec![0, 1],
         };

@@ -44,7 +44,18 @@ pub struct SystemPlan {
     /// Page that holds this system (0-based).
     pub page: usize,
     /// Height of all staves of the system, top line to bottom line.
+    /// `SystemLayout::setSystemHeight` uses the last `SysStaff` bbox bottom
+    /// (`systemlayout.cpp:2583`), so this excludes anything drawn below the
+    /// last staff, such as lyrics.
     pub height: i32,
+    /// Distance from the bottom line of the last visible staff down to the
+    /// lowest ink of the system, lyrics included. MuseScore's `minBottom` is
+    /// added to the height both when deciding whether the next system still
+    /// fits (`pagelayout.cpp:257`, `:267`) and when sizing the page
+    /// (`pagelayout.cpp:394`, `debugpaint.cpp:174`). It is measured from the
+    /// south skyline, which contains the lyric shapes (`lyricslayout.cpp:733,
+    /// :739`), never from an arbitrary margin. Zero until the skyline pass.
+    pub min_bottom: i32,
     /// Top-line y of each **visible** staff, relative to `y` (the first
     /// visible staff's top line), indexed like `visible_staves`.
     pub staff_offsets: Vec<i32>,
@@ -157,6 +168,7 @@ fn collect_systems(
             y: 0,
             page: 0,
             height: 0,
+            min_bottom: 0,
             staff_offsets: alloc::vec![0],
             visible_staves: alloc::vec![0],
         });
@@ -201,7 +213,10 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
         } else {
             spec.min_system_distance
         };
-        let height = system.height;
+        // A system's bottom is its staff height plus the ink below the last
+        // staff (`pagelayout.cpp:257,394`): lyrics of the last verse must not
+        // be pushed past the bottom margin.
+        let height = system.height + system.min_bottom;
         if y + distance + height > bottom && system.first > 0 {
             page += 1;
             // // Port of `pagelayout.cpp:179`: the first system of a page
@@ -238,7 +253,7 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
-            if y + gap + system.height > bottom {
+            if y + gap + system.height + system.min_bottom > bottom {
                 page += 1;
                 // A page starts at its top border: the system distance only
                 // separates systems that share a page.
@@ -522,7 +537,7 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
         while next + drawn.len() - count < systems.len() {
             let candidate = next + drawn.len() - count;
             let gap = system_gap(systems, spec, candidate - 1, candidate);
-            if y + gap + systems[candidate].height > bottom {
+            if y + gap + systems[candidate].height + systems[candidate].min_bottom > bottom {
                 break;
             }
             y += gap;
@@ -659,6 +674,7 @@ mod tests {
             y,
             page: 0,
             height,
+            min_bottom: 0,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         };
@@ -667,6 +683,41 @@ mod tests {
         assert_eq!(systems[0].page, 0);
         assert_eq!(systems[1].page, 1);
         assert!(systems[1].y >= spec.margin_top + spec.staff_upper_border);
+    }
+
+    #[test]
+    fn the_last_verse_moves_a_system_to_the_next_page() {
+        // `pagelayout.cpp:257`: the page-fit test adds `minBottom` to the
+        // incoming system's height. Without the last verse's ink the system
+        // still fits; with it, it belongs to the next page.
+        let base = PageSpec::default();
+        let first_y = base.margin_top + base.title_frame_height;
+        let fits = first_y + base.min_system_distance + 4 * SP;
+        let spec = PageSpec {
+            page_height: fits + base.margin_top + base.staff_lower_border + 10 * SP,
+            ..base
+        };
+        let system = |y: i32, min_bottom: i32| SystemPlan {
+            first: 0,
+            count: 1,
+            scale: 1024,
+            y,
+            page: 0,
+            height: 4 * SP,
+            min_bottom,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        let mut systems = vec![
+            system(first_y, 0),
+            system(first_y + 4 * SP + spec.min_system_distance, 20 * SP),
+        ];
+        repaginate(&mut systems, &spec);
+        assert_eq!(systems[0].page, 0);
+        assert_eq!(
+            systems[1].page, 1,
+            "the lyric ink below the staff overflows"
+        );
     }
 
     #[test]
@@ -682,6 +733,7 @@ mod tests {
             y,
             page: 0,
             height,
+            min_bottom: 0,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         };
@@ -837,7 +889,9 @@ pub fn limit_systems_per_page(systems: &mut [SystemPlan], spec: &PageSpec, max: 
 pub fn content_height(systems: &[SystemPlan], spec: &PageSpec) -> i32 {
     systems
         .iter()
-        .map(|system| system.y + system.height)
+        // `pagelayout.cpp:394`: the page box ends at the system's height plus
+        // its `minBottom`, so a last lyric line is part of the content height.
+        .map(|system| system.y + system.height + system.min_bottom)
         .max()
         .unwrap_or(0)
         + spec.margin_top
@@ -856,6 +910,7 @@ mod option_tests {
             y: 100 * index as i32,
             page: 0,
             height: 4 * SP,
+            min_bottom: 0,
             staff_offsets: alloc::vec![0],
             visible_staves: alloc::vec![0],
         }

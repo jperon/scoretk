@@ -375,6 +375,16 @@ pub fn apply_skylines(
                 .copied()
                 .unwrap_or(0)
                 + last_height;
+            // `System::minBottom()`: the last staff's south skyline holds the
+            // lowest ink of the system, including every lyric verse
+            // (`lyricslayout.cpp:704-742`, `:733,739`). The system height set
+            // by `systemlayout.cpp:2583` stops at the staff's bottom line, so
+            // the excess below it is what page filling must add
+            // (`pagelayout.cpp:257,394`). The skyline already contains the
+            // staff lines, hence no protrusion gives exactly zero.
+            system.min_bottom = staff_skylines
+                .get(last_position)
+                .map_or(0, |skyline| (skyline.south().max() - last_height).max(0));
             if let Some((previous_y, previous_height, previous_skyline, previous_staff_height)) =
                 &previous
             {
@@ -427,7 +437,8 @@ fn distribute_without_spread(
     let mut remaining = bottom
         - (systems[last].y
             + systems[last].staff_offsets.last().copied().unwrap_or(0)
-            + last_staff_height);
+            + last_staff_height
+            + systems[last].min_bottom);
     if remaining <= 0 {
         return;
     }
@@ -495,7 +506,10 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
                 .last()
                 .and_then(|&index| staffs.get(index))
                 .map_or(STAFF_HEIGHT, StaffInfo::height);
-            system.y + system.staff_offsets.last().copied().unwrap_or(0) + last_staff_height
+            system.y
+                + system.staff_offsets.last().copied().unwrap_or(0)
+                + last_staff_height
+                + system.min_bottom
         });
     let Some(last_bottom) = last_bottom else {
         return;
@@ -591,6 +605,7 @@ mod tests {
             y: 8 * SP,
             page: 0,
             height: STAFF_HEIGHT,
+            min_bottom: 0,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         }
@@ -604,6 +619,7 @@ mod tests {
             y,
             page: 0,
             height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
+            min_bottom: 0,
             visible_staves: (0..offsets.len()).collect(),
             staff_offsets: offsets,
         }
@@ -655,6 +671,24 @@ mod tests {
             systems[0].staff_offsets[2],
             10 * SP + 16 * SP + SP / 2,
             "staff 3 must clear the protrusion of staff 2 in system coordinates"
+        );
+    }
+
+    #[test]
+    fn a_verse_below_the_last_staff_extends_the_system_bottom() {
+        // `pagelayout.cpp:394`: the page box ends at `height + minBottom`.
+        // The lyric ink is already in the south skyline, padded with
+        // `lyricsMinBottomDistance - minVerticalDistance`
+        // (`lyricslayout.cpp:709,733`), so no extra margin is invented here.
+        let spec = PageSpec::default();
+        let mut systems = vec![plan(0, vec![0])];
+        let mut last = staff_skyline();
+        last.add(SP, STAFF_HEIGHT, SP + 100, 12 * SP, STAFF_HEIGHT, SP / 2);
+        apply_skylines(&mut systems, &[vec![vec![last]]], &[], &spec);
+        assert_eq!(systems[0].min_bottom, 8 * SP + SP / 2);
+        assert_eq!(
+            crate::breaking::content_height(&systems, &spec),
+            spec.margin_top + STAFF_HEIGHT + 8 * SP + SP / 2
         );
     }
 
