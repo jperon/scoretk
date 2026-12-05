@@ -72,6 +72,9 @@ pub enum ItemKind {
     /// Free `<words>` text (`StaffText`, `Expression` or `SystemText`),
     /// drawn as Edwin text (`TDraw::drawTextBase`, `tdraw.cpp:1221-1224`).
     StaffText,
+    /// Stanza number at the left of the first syllable of a lyric line
+    /// (`LilyPond \set stanza`, kept as `Lyrics::verse` in the model).
+    Stanza,
 }
 
 impl ItemKind {
@@ -99,6 +102,7 @@ impl ItemKind {
             Self::Tempo => "Tempo",
             Self::Breath => "Breath",
             Self::StaffText => "StaffText",
+            Self::Stanza => "Stanza",
         }
     }
 }

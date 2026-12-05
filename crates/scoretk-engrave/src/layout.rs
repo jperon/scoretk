@@ -1790,6 +1790,59 @@ pub(crate) fn place_lyrics(
     }
 }
 
+/// Stanza number of one verse line. LilyPond's `\set stanza = "3."` is kept
+/// in the pivot model as `Lyrics::verse` (2); the writer prints `verse + 1`
+/// followed by a dot (`scoretk-lilypond-export/src/writer.rs:427-431`), the
+/// same number MusicXML writes in `<lyric number>`
+/// (`scoretk-musicxml-export/src/exportmusicxml.rs:3440`). MuseScore has no
+/// stanza-number object, so the number uses the lyric text style
+/// (`lyric_font_size`, `LyricsLayout::setDefaultPositions`,
+/// `lyricslayout.cpp:602-613`) and is right-aligned one word space before
+/// the first syllable of the line.
+#[allow(clippy::too_many_arguments)] // page-local helper: list, line geometry, style and placement
+fn place_stanza(
+    out: &mut DisplayList,
+    lyric: &LyricAtom,
+    event_x: i32,
+    staff_y: i32,
+    em: i32,
+    spec: &PageSpec,
+    below_offsets: &[i32],
+    above_offsets: &[i32],
+    max_verse_above: usize,
+) {
+    let line = if lyric.placement == Placement::Above {
+        lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
+    } else {
+        lyric_line_offset(lyric.verse, em, spec)
+    };
+    let top = if lyric.placement == Placement::Above {
+        staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+            + above_offsets.get(lyric.verse).copied().unwrap_or(0)
+    } else {
+        staff_y
+            + STAFF_HEIGHT
+            + spec.lyrics_pos_below
+            + line
+            + below_offsets.get(lyric.verse).copied().unwrap_or(0)
+    };
+    let baseline = top + text_cap_height("M", em, false);
+    // `place_lyrics` centres the syllable's ink on `event_x + SP / 2`.
+    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, em, false);
+    let syllable_left = event_x + SP / 2 - (ink_right - ink_left) / 2;
+    let label = alloc::format!("{}.", lyric.verse + 1);
+    place_text_baseline(
+        out,
+        ItemKind::Stanza,
+        &label,
+        syllable_left - LYRIC_WORD_SPACE,
+        baseline,
+        em,
+        false,
+        2,
+    );
+}
+
 /// Hyphens and melisma extender lines of one system.
 ///
 /// `LyricsLayout::createOrRemoveLyricsLine` (`lyricslayout.cpp:383-504`)
@@ -3241,6 +3294,9 @@ pub fn build_page_with_skylines(
                 .max()
                 .unwrap_or(0);
             let above_offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec, true);
+            // A stanza number belongs to a *line*, not to each syllable: it
+            // is printed once, on the first syllable of that verse we meet.
+            let mut stanza_seen: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
             for (event_x, event) in &events {
                 // `place_lyrics` adds `SP / 2` itself to centre the run under
                 // the notehead; passing `event_x + SP / 2` here moved every
@@ -3264,6 +3320,23 @@ pub fn build_page_with_skylines(
                     max_verse_above,
                 );
                 out.set_note(None);
+                for lyric in &event.lyrics {
+                    if lyric.text.is_empty() || stanza_seen.contains(&lyric.verse) {
+                        continue;
+                    }
+                    stanza_seen.push(lyric.verse);
+                    place_stanza(
+                        &mut out,
+                        lyric,
+                        *event_x,
+                        y,
+                        lyrics_em,
+                        spec,
+                        &below_offsets,
+                        &above_offsets,
+                        max_verse_above,
+                    );
+                }
             }
             plan_lyric_lines(
                 &mut out,
