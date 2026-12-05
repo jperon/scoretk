@@ -3816,12 +3816,17 @@ Cantus' "Taille du texte" knob reaches `engrave` as `lyricSize` (Verovio MEI
 units, default 4.5). It moved lyrics, dynamics, tempo and repeat marks, but
 `Annotation::Harmony` was still drawn at an em derived from `lyric_em / 10 pt
 em`: at the default 4.5 that gave 0.58 × the 12 pt `harmonyFontSize` style on
-a Verovio-sized page, and the ratio, while linear in `lyricSize`, was not the
-requested `lyricSize / 4.5`. `PageSpec` now keeps the MEI value next to the
-lyric em, and `layout::harmony_em` uses exactly `12 pt * lyricSize / 4.5`
-(`style.rs:131`): 4.5 and the unoptioned print path keep the 12 pt style, 9
-doubles it. The same em feeds `atoms::TextMetrics::harmony_em`, the skyline
-(the display-list boxes carry the drawn size) and collision autoplace.
+a Verovio-sized page. `PageSpec` keeps the MEI value next to the lyric em so
+the symbol can track that knob. The first scaling rule was
+`12 pt * lyricSize / 4.5`, linear in `lyricSize` but wrong against the drawn
+syllables: on the 1200 × 800 Verovio page it gave a 4740 chord em for a 2304
+lyric em at 4.5 (2.06 ×) and 7373 against 3584 at 7. `layout::harmony_em` now
+keeps the MuseScore style ratio `harmonyFontSize / lyricsOddFontSize` = 12/10
+(`style.rs:133,136`: 10 pt and 12 pt) against the *effective* lyric em:
+`lyric_em(spec) * 12 / 10`, i.e. 2765 at 4.5 and 4301 at 7. Without the
+option (print / MuseScore) the 12 pt style em is kept byte for byte. The same
+em feeds `atoms::TextMetrics::harmony_em`, the skyline (the display-list boxes
+carry the drawn size) and collision autoplace.
 
 Because `TEXT_WIDTH_SPACING` is off on the print path, chord symbols need
 their own horizontal demand at **every** size: the atom pass reserves each
@@ -3843,16 +3848,21 @@ used by Harmony autoplace (`style.cpp:675`, `dom/harmony.cpp:317`,
 across measure boundaries until a real system break.
 
 Measured on `LaMouetteGrise_EtBerceDansLaBrise.ly` (26 harmony glyphs,
-1200 × 800 Verovio page): the first chord-symbol outline spans 3488 fixed
-units at 4.5 and 5426 at 7 (ratio 1.5556 = 7/4.5). The smallest gap between
-two chord *labels* on page 0 is 1181 fixed units at 4.5 (minimum 512) and 802
-at 7 (minimum 796), against touching/overlapping labels before the spacing
-fix. On system 2 (`y=40032`) the measured gaps between successive two-glyph
-labels are now 1165, 6498, 60910, 1166 and 887 fixed units at 7 (they were
-527 and 435 for `Dm`/`Em` before the final fix). Reduced tests in
+1200 × 800 Verovio page): the first chord-symbol outline now spans 2035 fixed
+units at 4.5 and 3165 at 7, down from 3488 and 5426 with the old 12 pt
+style-at-spatium em, while the syllable outlines are unchanged. The reduced
+SVG test draws the *same* Edwin `C` as a chord and as a syllable: the ink
+ratio is 1.1994 at 4.5 (2075/1730 = em 2765/2304) and 1.2002 at 7
+(3231/2692 = em 4301/3584). The smallest gap between two chord *labels* on
+page 0 is 4381 fixed units at 4.5 (minimum 512) and 5457 at 7 (minimum 796),
+against touching/overlapping labels before the spacing fix; on the last
+system at 7 the successive two-glyph gaps are 5835, 6109, 77886, 5457 and
+19739 fixed units (the smaller symbols leave more room, and page 0 now holds
+three systems instead of two). Reduced tests in
 `crates/scoretk/tests/engrave_harmony_size.rs` read the *drawn SVG glyph boxes*
 of a LilyPond `Dm`/`Em` grid on 32nd notes and check every consecutive pair;
-they fail before the fix and pass after. PNG/SVG in `~/tmp/scoretk/harm-png/`.
+they fail before the fix and pass after. PNG/SVG regenerated at both sizes in
+`~/tmp/scoretk/harm-png/` (`rsvg-convert -w 1200 -h 800`).
 
 ## 51. Lyric width reserve at large text sizes (lyric-width, 2026-12-05)
 

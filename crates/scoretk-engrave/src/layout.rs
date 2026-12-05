@@ -137,8 +137,9 @@ pub struct PageSpec {
     /// MuseScore 10 pt style byte for byte.
     pub lyric_em_override: Option<i32>,
     /// Verovio `lyricSize` in its original MEI unit, kept alongside the em so
-    /// that text styles with a different point size (chord symbols) can use
-    /// the exact `lyric_size_mei / 4.5` ratio. `None` keeps every style em.
+    /// that chord symbols can keep their 12/10 ratio to the effective lyric
+    /// em rather than convert the 12 pt style at the page's spatium. `None`
+    /// keeps every style em (the print / MuseScore path).
     pub lyric_size_mei: Option<f64>,
     /// Screen-only scale of frame text (titles, composer, subtitle). Print
     /// geometry keeps 1.0; a small screen scales credit runs down to its own
@@ -1566,18 +1567,19 @@ pub fn lyric_em(spec: &PageSpec) -> i32 {
 /// Chord-symbol font em (`Annotation::Harmony`, drawn above the staff).
 ///
 /// The "Taille du texte" setting of cantus is `lyricSize` in Verovio's MEI
-/// unit (one unit = half a staff space, default 4.5). A chord symbol must
-/// follow that setting by the exact `lyricSize / 4.5` ratio: with the default
-/// (or without the option) it keeps the 12 pt `harmonyFontSize` style
-/// (`styledef.cpp:1106`), so print output stays byte for byte unchanged.
-/// `PageSpec` carries the MEI value, not just the lyric em: the two styles
-/// have different point sizes, so deriving the ratio from the lyric em would
-/// scale by `lyric_em / 10 pt em` instead.
+/// unit (one unit = half a staff space, default 4.5). Chord symbols and
+/// syllables are both text, so when that option is given the symbol keeps the
+/// MuseScore style ratio `harmonyFontSize / lyricsOddFontSize` (12/10,
+/// `style.rs:133,136`: 10 pt and 12 pt) against the *effective* lyric em:
+/// `lyric_em(spec) * 12 / 10`. Deriving it from `lyricSize / 4.5` instead
+/// scaled the 12 pt style at the page's spatium, which on a Verovio page
+/// made the symbols more than twice as tall as the syllables at the default.
+/// Without the option (print / MuseScore) the 12 pt style is kept unchanged.
 pub fn harmony_em(spec: &PageSpec) -> i32 {
-    let scale = spec.lyric_size_mei.map_or(1.0, |size| {
-        size.max(0.0) / crate::options::VEROVIO_LYRIC_SIZE
-    });
-    (text_em(spec, HARMONY_FONT_SIZE) as f64 * scale).round() as i32
+    match spec.lyric_size_mei {
+        Some(_) => (f64::from(lyric_em(spec)) * HARMONY_FONT_SIZE / LYRIC_FONT_SIZE).round() as i32,
+        None => text_em(spec, HARMONY_FONT_SIZE),
+    }
 }
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses

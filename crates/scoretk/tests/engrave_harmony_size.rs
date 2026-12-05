@@ -15,9 +15,10 @@
 // this program. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
 
 //! Cantus' `lyricSize` (MEI units) must also scale chord symbols above the
-//! staff: `Annotation::Harmony` is text, and its font em follows the same
-//! knob, by `lyric_size_mei / 4.5`. The 4.5 default keeps the 12 pt chord
-//! symbol style; the atom widths used for spacing must use the drawn em.
+//! staff: `Annotation::Harmony` is text, and its font em keeps the MuseScore
+//! `harmonyFontSize / lyricsOddFontSize` (12/10) ratio to the effective lyric
+//! em when the option is given. Without it the print path keeps the 12 pt
+//! chord-symbol style; the atom widths used for spacing must use the drawn em.
 
 #![cfg(feature = "engrave")]
 
@@ -33,6 +34,22 @@ const CHORD_SYMBOL: &[u8] = br#"<score-partwise version="4.0">
     <harmony placement="above"><root><root-step>C</root-step></root><kind>major</kind></harmony>
     <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
       <voice>1</voice><type>whole</type></note>
+  </measure></part>
+</score-partwise>"#;
+
+/// Same chord symbol, with a lyric syllable using the *same* Edwin glyph
+/// `C`: the two drawn ink spans then differ only by their text ems, which is
+/// what the MuseScore style ratio is about (not a glyph's own x-height).
+const CHORD_SYMBOL_AND_C_LYRIC: &[u8] = br#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    <harmony placement="above"><root><root-step>C</root-step></root><kind>major</kind></harmony>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>whole</type>
+      <lyric number="1"><syllabic>single</syllabic><text>C</text></lyric></note>
   </measure></part>
 </score-partwise>"#;
 
@@ -87,16 +104,26 @@ fn chord_symbol_font_follows_lyric_size_mei_units() {
 }
 
 #[test]
-fn default_lyric_size_keeps_the_chord_symbol_style() {
+fn default_lyric_size_keeps_the_style_ratio_and_print_keeps_12pt() {
     let score = score();
     let normal = engrave(&score, &options(VEROVIO_LYRIC_SIZE));
+    // The old 4.5 rule used the 12 pt style em converted at the Verovio
+    // page's spatium (4740); the effective lyric em is 2304, so the style
+    // ratio now draws the chord symbol at 2765 fixed units.
+    let ratio = scoretk_engrave::style::HARMONY_FONT_SIZE / scoretk_engrave::style::LYRIC_FONT_SIZE;
+    let expected =
+        (f64::from(scoretk_engrave::layout::lyric_em(normal.spec())) * ratio).round() as i32;
     assert_eq!(
         harmony_em(&normal),
-        style_em(normal.spec()),
-        "lyricSize 4.5 is the default: the chord symbol keeps its 12 pt style"
+        expected,
+        "lyricSize 4.5: chord em = lyric em × 12/10"
     );
     let print = engrave(&score, &EngraveOptions::default());
-    assert_eq!(harmony_em(&print), style_em(print.spec()));
+    assert_eq!(
+        harmony_em(&print),
+        style_em(print.spec()),
+        "without `lyricSize` the print path keeps the 12 pt style"
+    );
 }
 
 /// Vertical ink extent of the `class="Harmony"` SVG outlines, in display-list
@@ -470,6 +497,56 @@ fn tight_chords_lyrics_and_notes_share_one_reserved_grid() {
         }
     }
     assert!(notes > 0, "noteheads in the SVG");
+}
+
+/// Vertical ink extent of one `<path class="…" transform="translate(…)"
+/// d="…">` text outline, in the SVG's fixed staff-space coordinates. The
+/// path data is a sequence of x/y pairs; every text path here is one glyph.
+fn svg_text_ink_spans(svg: &str, class: &str) -> Vec<i32> {
+    let marker = format!("<path class=\"{class}\" transform=\"translate(");
+    svg.split(&marker)
+        .skip(1)
+        .filter_map(|piece| {
+            let data = piece.split("d=\"").nth(1)?.split('"').next()?;
+            let numbers = data
+                .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+                .filter(|value| !value.is_empty())
+                .filter_map(|value| value.parse::<i32>().ok())
+                .collect::<Vec<_>>();
+            let ys = numbers.iter().skip(1).step_by(2).copied();
+            let top = ys.clone().max()?;
+            let bottom = ys.min()?;
+            Some(top - bottom)
+        })
+        .collect()
+}
+
+/// `harmonyFontSize / lyricsOddFontSize` is 12/10 in MuseScore 4.7.4
+/// (`style.rs:133,136`: 10 pt for the lyricist style, 12 pt for chord
+/// symbols). Cantus' `lyricSize` changes the *effective* lyric em, so the
+/// chord symbol must keep that ratio against the drawn syllables at every
+/// size, not against the 12 pt style em of the print page.
+#[test]
+fn harmony_and_lyric_ink_keep_the_style_ratio_at_every_lyric_size() {
+    let score = read(CHORD_SYMBOL_AND_C_LYRIC, Format::MusicXml).expect("chord and lyric C");
+    let expected =
+        scoretk_engrave::style::HARMONY_FONT_SIZE / scoretk_engrave::style::LYRIC_FONT_SIZE;
+    for lyric_size in [VEROVIO_LYRIC_SIZE, 7.0] {
+        let svg = String::from_utf8(scoretk::engrave_page_svg(
+            &engrave(&score, &options(lyric_size)),
+            0,
+        ))
+        .unwrap();
+        let harmony = svg_text_ink_spans(&svg, "Harmony");
+        let lyric = svg_text_ink_spans(&svg, "Lyrics");
+        assert_eq!(harmony.len(), 1, "one chord symbol in the SVG: {svg}");
+        assert_eq!(lyric.len(), 1, "one syllable in the SVG: {svg}");
+        let ratio = harmony[0] as f64 / lyric[0] as f64;
+        assert!(
+            (ratio - expected).abs() <= expected * 0.01,
+            "lyricSize {lyric_size}: drawn C ink {harmony:?}/{lyric:?} = {ratio}, expected {expected}"
+        );
+    }
 }
 
 #[test]

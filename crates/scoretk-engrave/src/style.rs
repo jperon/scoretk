@@ -126,6 +126,11 @@ pub const TEMPO_POS_BELOW: i32 = 3 * SP;
 pub const STAFF_TEXT_FONT_SIZE: f64 = 10.0;
 pub const STAFF_TEXT_POS_ABOVE: i32 = -SP;
 pub const STAFF_TEXT_POS_BELOW: i32 = 5 * SP / 2;
+/// Lyric text (`lyricsOddFontSize` 10 pt, `engraving/style/styledef.cpp:878`;
+/// the MuseScore 4.7.4 default lyricist style size). With `harmonyFontSize`
+/// below it gives the 12/10 ratio a chord symbol keeps against the drawn
+/// syllables when cantus overrides the text size.
+pub const LYRIC_FONT_SIZE: f64 = 10.0;
 /// Chord symbols (`harmonyFontSize` 12 pt, `harmonyPosAbove` -1 sp in
 /// `engraving/style/styledef.cpp`).
 pub const HARMONY_FONT_SIZE: f64 = 12.0;
