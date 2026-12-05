@@ -53,7 +53,10 @@ fn mei_round_trip_does_not_duplicate_two_verses() {
     );
     for item in &after.items {
         if item.kind == "lyric" {
-            assert!(item.value.starts_with("0:") || item.value.starts_with("1:"), "{item:?}");
+            assert!(
+                item.value.starts_with("0:") || item.value.starts_with("1:"),
+                "{item:?}"
+            );
         }
     }
 }

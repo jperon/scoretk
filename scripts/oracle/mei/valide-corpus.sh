@@ -20,11 +20,9 @@
 # <https://www.gnu.org/licenses/gpl-3.0.html>.
 
 # Sans argument, depuis la racine du dépôt : construit le CLI si besoin,
-# exporte les 56 partitions dans les deux modes, puis valide chaque sortie
-# avec `jing` (mode par défaut : mei-basic.rng ; mode additif : mei-all.rng).
-# Le code de sortie reflète le mode additif, seul utilisé pour la mesure de
-# couverture ; les violations du mode par défaut sont affichées mais pas
-# masquées (elles viennent de master, dont les octets doivent rester identiques).
+# exporte les 56 partitions dans l'unique mode du writer, puis valide chaque
+# sortie avec `jing` contre mei-all-5.1.rng. MEI étant le format pivot, il
+# n'y a plus de mode « parité MuseScore » à valider.
 #
 #   scripts/oracle/mei/valide-corpus.sh
 #   scripts/oracle/mei/valide-corpus.sh --out /tmp/mei-rng
@@ -89,4 +87,4 @@ SPECS=${SCORETK_SPECS_DIR:-/home/jacques/programmes/musique/specs}
 python3 -I "$DIR/schematron.py" --selftest
 exec nix shell nixpkgs#jre --command python3 -I "$DIR/schematron.py" \
   --rng "$SPECS/mei/mei-all-5.1.rng" --jar "$JAR" \
-  --mei "$OUT"/full/*.mei
+  --mei "$OUT"/corpus/*.mei

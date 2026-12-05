@@ -25,7 +25,9 @@
 //! Like the MusicXML `core_norm` comparison, this test normalises volatile
 //! attributes and keeps only the musical content: element name plus a stable
 //! set of attributes (`@dur`, `@dots`, `@pname`, `@oct`, `@accid`,
-//! `@accid.ges`, `@num`, `@numbase`, clef/meter/key attributes, barlines).
+//! `@num`, `@numbase`, clef/meter/key attributes, barlines). `@accid.ges`
+//! (MuseScore 4.7.4) and `@accid` (the complete MEI 5.1 writer) are folded
+//! into a single accidental attribute: they carry the same musical fact.
 //! Both files are then compared as multisets of normalised events.
 
 use std::collections::BTreeMap;
@@ -102,7 +104,12 @@ fn events(root: &Element) -> Vec<String> {
                     .flat_map(|child| child.attributes.iter()),
             )
             .filter(|(name, _)| KEEP.contains(&name.as_str()) || name == "left")
-            .map(|(name, value)| format!("{name}={value}"))
+            .map(|(name, value)| {
+                // P8 : the complete writer emits `accid`, the 4.7.4
+                // references `accid.ges`; both mean the same written pitch.
+                let name = if name == "accid.ges" { "accid" } else { name };
+                format!("{name}={value}")
+            })
             .collect::<Vec<_>>();
         attributes.sort();
         format!("{}{{{}}}", element.name, attributes.join(","))

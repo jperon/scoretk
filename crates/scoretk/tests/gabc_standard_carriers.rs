@@ -95,7 +95,7 @@ fn xml_full_support_writes_no_private_or_hidden_carrier() {
 }
 
 #[test]
-fn mei_full_support_keeps_the_source_layout_carrier() {
+fn mei_keeps_the_source_layout_carrier() {
     let source = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -107,11 +107,7 @@ fn mei_full_support_keeps_the_source_layout_carrier() {
     )
     .expect("Gregorio example");
     let score = read(&source, Format::Gabc).expect("GABC import");
-    let options = Options {
-        mei_full_support: true,
-        ..Options::default()
-    };
-    let mei = String::from_utf8(write(&score, Format::Mei, &options).expect("full-support MEI"))
+    let mei = String::from_utf8(write(&score, Format::Mei, &Options::default()).expect("MEI"))
         .expect("UTF-8");
     assert!(mei.contains("<syl"), "native NEUMES carrier missing: {mei}");
     // The full-support carriers are independent of the exact layout carrier:
@@ -122,7 +118,7 @@ fn mei_full_support_keeps_the_source_layout_carrier() {
     );
     assert!(
         mei.contains("gabc:layout:"),
-        "the source layout carrier must survive full support: {mei}"
+        "the source layout carrier must survive MEI export: {mei}"
     );
     let default = write(&score, Format::Mei, &Options::default()).expect("default MEI");
     assert!(

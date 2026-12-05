@@ -68,8 +68,6 @@ export interface ConvertOptions {
   gabcModernClef?: boolean;
   /** Chant grégorien : porte les neumes par des glyphes SMuFL (`smufl="chant…"`) dans le MusicXML (XSD 4.0). Additive, défaut `false`. */
   gabcNeumeSmufl?: boolean;
-  /** MEI : porteurs 5.1 au-delà de l'exporteur 4.7.4 (vitesses des nuances, identité des instruments, ordre des credits…). Additive, défaut `false`. */
-  meiFullSupport?: boolean;
   /** MusicXML : porteurs XSD 4.0 au-delà de l'exporteur 4.7.4, sans attribut privé. Additive, défaut `false`. */
   xmlFullSupport?: boolean;
   /** MusicXML : préserve les valeurs du modèle au lieu des valeurs de mise en page déduites par MuseScore 4.7.4. Additive, défaut `false`. */
@@ -387,9 +385,6 @@ fn build_write_options(options: &ApiOptions) -> scoretk::Options {
     }
     if let Some(smufl) = options.gabc_neume_smufl {
         write_options.gabc_neume_smufl = smufl;
-    }
-    if let Some(full) = options.mei_full_support {
-        write_options.mei_full_support = full;
     }
     if let Some(full) = options.xml_full_support {
         write_options.xml_full_support = full;

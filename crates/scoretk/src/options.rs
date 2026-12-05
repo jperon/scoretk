@@ -69,11 +69,6 @@ pub struct Options {
     /// Additif : `false` par défaut, donc les octets MIDI restent conformes
     /// aux références `*.ref.mid`; voir `docs/agents/midi.md`.
     pub midi_full_support: bool,
-    /// Porteurs MEI 5.1 additionnels au-delà de l'exporteur 4.7.4
-    /// (vitesses des nuances, identité des instruments, ordre des credits…).
-    /// Additif : `false` par défaut, donc les octets MEI restent conformes
-    /// aux références `*.ref.mei` ; voir `docs/agents/mei.md` §10.
-    pub mei_full_support: bool,
     /// Carrier SMuFL optionnel des neumes grégoriens (MusicXML). Additif,
     /// `false` par défaut : voir `docs/agents/gabc.md` §14.
     pub gabc_neume_smufl: bool,
@@ -120,7 +115,6 @@ impl Default for Options {
             midi: MidiOptions::default(),
             midi_full_support: false,
             gabc_modern_clef: false,
-            mei_full_support: false,
             gabc_neume_smufl: false,
             ly_gregorian: false,
             abc_gregorian: false,

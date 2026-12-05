@@ -261,17 +261,3 @@ fn nabc_structural_vs_textual_coverage_is_measured() {
     );
     assert_eq!(structural + text_only, descriptors);
 }
-
-#[test]
-fn default_mei_output_is_unchanged_without_full_support() {
-    for path in corpus() {
-        let source = fs::read(&path).expect("GABC source");
-        let score = read(&source, Format::Gabc).expect("GABC read");
-        let default = write(&score, Format::Mei, &Options::default()).expect("MEI");
-        assert!(!String::from_utf8_lossy(&default).contains("gabc-nabc"));
-        assert_eq!(
-            String::from_utf8_lossy(&default).matches("<staff ").count(),
-            1
-        );
-    }
-}

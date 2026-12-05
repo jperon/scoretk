@@ -26,7 +26,7 @@ use scoretk::model::Layers;
 use scoretk::{read, write, Format, Options};
 
 #[test]
-fn gregorio_examples_round_trip_through_full_support_mei() {
+fn gregorio_examples_round_trip_through_mei() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -42,15 +42,11 @@ fn gregorio_examples_round_trip_through_full_support_mei() {
     paths.sort();
     assert_eq!(paths.len(), 9);
 
-    let options = Options {
-        mei_full_support: true,
-        ..Options::default()
-    };
     let mut total = scoretk::model::inventory::Coverage::default();
     for path in paths {
         let source = fs::read(&path).expect("GABC source");
         let score = read(&source, Format::Gabc).expect("GABC import");
-        let mei = write(&score, Format::Mei, &options).expect("full-support MEI");
+        let mei = write(&score, Format::Mei, &Options::default()).expect("MEI export");
         let text = String::from_utf8(mei).expect("UTF-8 MEI");
         assert!(
             !text.contains("<annot type=\"gabc-"),
@@ -59,10 +55,13 @@ fn gregorio_examples_round_trip_through_full_support_mei() {
         );
         assert!(
             text.contains("gabc:layout:") || !text.contains("<syllable"),
-            "the exact source layout must survive in full-support MEI: {}",
+            "the exact source layout must survive MEI export: {}",
             path.display()
         );
-        if path.file_name().is_some_and(|name| name == "gregorio_FactusEst.gabc") {
+        if path
+            .file_name()
+            .is_some_and(|name| name == "gregorio_FactusEst.gabc")
+        {
             assert!(
                 text.contains("type=\"gabc-nabc\""),
                 "the manuscript carrier must not be disabled by full support"
@@ -73,12 +72,12 @@ fn gregorio_examples_round_trip_through_full_support_mei() {
         let candidate = read(&gabc, Format::Gabc).expect("GABC re-import");
         let before = inventory(&score);
         let after = inventory(&candidate);
-        assert!(before.items.len() > 0, "{}", path.display());
+        assert!(!before.items.is_empty(), "{}", path.display());
         let coverage = compare(&before, &after, Layers::ALL);
         assert_eq!(
             coverage.total.reference,
             coverage.total.matched,
-            "full support lost items from {}: {:?}",
+            "MEI round trip lost items from {}: {:?}",
             path.display(),
             coverage.missing_kinds
         );

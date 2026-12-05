@@ -11,6 +11,21 @@ reference is `ref-musescore/.474/src/importexport/mei/internal/`
 (`meiimporter.cpp`, `meiexporter.cpp`, `meiconverter.cpp`), recreated as
 described in [`upstream.md`](upstream.md) §2.1.
 
+## 0. MEI is the pivot: complete export is the only mode (2026-12-05)
+
+Following [`mei-bilan.md`](mei-bilan.md), `Options::mei_full_support`,
+`--mei-full-support` and the wasm `meiFullSupport` option have been removed:
+`hooks::write_mei` always sets `MeiOptions::full_support: true`. The historical
+sections below (§10–§15) describe the earlier opt-in measurements; the
+4.7.4-faithful export is no longer reachable through the public API. Before the
+switch, three reader defects were fixed: `<verse>` is no longer read twice
+(`controls.rs`), an empty `<title/>` no longer consumes the subtitle slot
+(`header.rs`), and `gabc_private` no longer follows the writer mode (`hooks.rs`),
+so the nine Gregorio examples still round-trip at 100 %. `mei_conformity` now
+folds `@accid`/`@accid.ges` into one attribute and reports 94.27 % (3 786/4 016,
+threshold 90 %); `valide-corpus.*` validates the single mode against
+`mei-all-5.1.rng` only.
+
 ## 1. What was ported
 
 | Rust file | MuseScore 4.7.4 C++ |

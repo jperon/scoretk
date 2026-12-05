@@ -1,9 +1,10 @@
 # Bilan aller-retour MEI avant passage au format pivot (2026-12-05)
 
-Décision à venir : MEI devient le format pivot (Cantus → Verovio, échanges) et
-`--mei-full-support` devient le comportement par défaut, même quand cela
-s'écarte de MuseScore 4.7.4. Ce document mesure ce que l'aller-retour MEI perd
-**dans le modèle**, afin de décider des correctifs à faire *avant* le basculement.
+Décision appliquée le 2026-12-05 : MEI est le format pivot (Cantus → Verovio,
+échanges) et l'export complet est le seul comportement, même quand il s'écarte
+de MuseScore 4.7.4. Ce document mesure ce que l'aller-retour MEI perd
+**dans le modèle** ; la section 7 consigne les correctifs faits avant le
+basculement et son résultat mesuré.
 
 Aucun code source n'a été modifié pour ce bilan. L'outil de comparaison a été
 écrit dans `tmp/mei-bilan-outil/` (crate Rust jetable dépendant de la façade) et
@@ -174,3 +175,28 @@ Recommandation : faire P1, P2, P3, P5 et P8 **avant** d'inverser le défaut,
 puis P4/P6/P7 si l'objectif est un aller-retour réellement lossless. Le
 basculement lui-même ne nécessite que deux lignes (`options.rs`, `hooks.rs`) ;
 ce sont les tests et les oracles qui portent le coût de la migration.
+
+## 7. Issue (2026-12-05)
+
+P1 (`1925e6cc`), P5 (`27561b86`) et P2 (`09d07139`) ont été faits avant le
+basculement, puis l'option a été supprimée de la façade, de la CLI, du wasm et
+des hooks : l'écrivain complet est le seul chemin. Le test de non-régression
+`mei_lyrics.rs` échouait avant P1 (24 paroles au lieu de 8 sur deux couplets),
+celui de `mei_facade.rs` avant P5 (sous-titre lu comme titre), et
+`gabc_mei_facade.rs` avant P2 (porteur `gabc-nabc` supprimé) ; ils passent tous.
+
+Morandi, même mesure qu'en §1 (`S → modèle → MEI → modèle`, inventaire
+`(layer, tick, staff, kind, value)`) :
+
+| | Objets retrouvés | Taux | Manquants | En excès | `lyric` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Avant | 540 / 566 | 95,41 % | 26 | 286 (266 paroles, 8 `style`, 1 `clef`) | 178 → 444 |
+| Après | 558 / 566 | **98,59 %** | 8 | 9 (8 `style`, 1 `clef`) | 178 → 178 |
+
+Les pertes restantes sont les 3 doubles barres (P3), les 2 signatures
+dupliquées par voix (source sur-représentée), la transposition de lecture et 8 objets
+`style` inventés par la relecture. P3, P4 et P7 n'ont pas été traités :
+hors du périmètre demandé. Les oracles ont été adaptés (P8) : conformité
+normalisée 94,27 % avec `accid` accepté pour `accid.ges`, validation RelaxNG
+d'un seul mode, et suppression des tests d'identité octet pour octet avec
+`master`.
