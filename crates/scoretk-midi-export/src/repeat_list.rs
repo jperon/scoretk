@@ -65,6 +65,9 @@ fn ticks(value: Fraction) -> i64 {
 pub struct RepeatSegment {
     /// Tick source du début du segment.
     pub tick: i64,
+    /// Tick source de fin (exclu) quand un marqueur coupe une mesure, sinon
+    /// la fin de la dernière mesure du segment.
+    pub end_tick: Option<i64>,
     /// Tick d'exécution du début du segment.
     pub utick: i64,
     /// Numéro de passage (le premier vaut 1).
@@ -77,6 +80,7 @@ impl RepeatSegment {
     fn new(tick: i64, playback_count: i32) -> Self {
         Self {
             tick,
+            end_tick: None,
             utick: 0,
             playback_count,
             measures: Vec::new(),
@@ -173,6 +177,9 @@ struct Element {
     kind: ElementKind,
     /// Mesure qui contient l'élément.
     measure: usize,
+    /// Instant source précis d'un marqueur (levée ou `Fine` en milieu de
+    /// mesure), sinon `None`.
+    tick: Option<Fraction>,
     /// Indice dans la liste des voltas prétraitées.
     volta: Option<usize>,
     /// Libellé du marqueur, pour `find_marker`.
@@ -196,6 +203,7 @@ impl Element {
         Self {
             kind,
             measure,
+            tick: None,
             volta: None,
             marker_label: None,
             marker_is_right: false,
@@ -282,7 +290,7 @@ impl RepeatList {
         let Some(last) = segment.last_measure() else {
             return 0;
         };
-        self.ends[last] - segment.tick
+        segment.end_tick.unwrap_or(self.ends[last]) - segment.tick
     }
 
     /// Tick de fin (exclu) d'un segment.
@@ -494,6 +502,20 @@ impl RepeatList {
                             continue_at = cont;
 
                             if let Some(target) = jump_to {
+                                // Le D.S. est envoyé après la dernière note
+                                // jouée du corps : si elle ne remplit pas sa
+                                // mesure (levée), ne pas jouer le temps restant
+                                // avant de sauter.
+                                if let (Some(current), Some(tick)) =
+                                    (segment.as_mut(), sections[section][it].tick)
+                                {
+                                    let end = ticks(tick);
+                                    if end > current.tick
+                                        && end < self.ends[current.last_measure().unwrap_or(0)]
+                                    {
+                                        current.end_tick = Some(end);
+                                    }
+                                }
                                 self.push_segment(&mut segment);
                                 active_jump = Some(jump_index);
                                 let (count, volta, start) = perform_jump(
@@ -545,6 +567,14 @@ impl RepeatList {
                                     playback_count,
                                 );
                                 next.add_measure(sections[section][it].measure, &self.starts);
+                                // Un marqueur placé sur une levée (\repeat
+                                // segno dont le corps commence en milieu de
+                                // mesure) fait repartir la lecture de cet
+                                // instant, pas du début de la mesure
+                                // (`lily/repeat-styler.cc:131-137`).
+                                if let Some(tick) = sections[section][it].tick {
+                                    next.tick = ticks(tick);
+                                }
                                 segment = Some(next);
                             }
                         }
@@ -555,6 +585,20 @@ impl RepeatList {
                             || active_volta
                                 .is_some_and(|volta| playback_count == voltas[volta].last_ending());
                         if play_until == Some((section, it)) && reached_final {
+                            // `Fine` peut tomber avant la fin de sa mesure
+                            // (ici sur `c'2` en 3/4) : couper le segment à son
+                            // instant, sans ajouter le temps restant
+                            // (`lily/jump-engraver.cc:177-191`).
+                            if let (Some(current), Some(tick)) =
+                                (segment.as_mut(), sections[section][it].tick)
+                            {
+                                let end = ticks(tick);
+                                if end > current.tick
+                                    && end < self.ends[current.last_measure().unwrap_or(0)]
+                                {
+                                    current.end_tick = Some(end);
+                                }
+                            }
                             self.push_segment(&mut segment);
                             play_until = None;
                             force_final_repeat = false;
@@ -577,6 +621,14 @@ impl RepeatList {
                                     playback_count,
                                 );
                                 next.add_measure(sections[section][it].measure, &self.starts);
+                                // Un marqueur placé sur une levée (\repeat
+                                // segno dont le corps commence en milieu de
+                                // mesure) fait repartir la lecture de cet
+                                // instant, pas du début de la mesure
+                                // (`lily/repeat-styler.cc:131-137`).
+                                if let Some(tick) = sections[section][it].tick {
+                                    next.tick = ticks(tick);
+                                }
                                 segment = Some(next);
                                 continue_at = None;
                                 it += 1;
@@ -731,6 +783,7 @@ fn collect_sections(score: &Score, voltas: &[VoltaSpan]) -> Vec<Vec<Element>> {
                 match mark {
                     RepeatMark::Jump(jump) => {
                         let mut element = Element::new(ElementKind::Jump, measure_index);
+                        element.tick = jump.tick;
                         element.jump = Some(jump.clone());
                         element.jump_index = Some(jump_index);
                         jump_index += 1;
@@ -756,6 +809,7 @@ fn collect_sections(score: &Score, voltas: &[VoltaSpan]) -> Vec<Vec<Element>> {
                         let mut element = Element::new(ElementKind::Marker, measure_index);
                         element.marker_label = Some(marker.label.clone());
                         element.marker_is_right = right;
+                        element.tick = marker.tick;
                         // Reculer devant les sauts et les marqueurs de droite
                         // de la même mesure (`repeatlist.cpp:547-572`).
                         let mut insertion = elements.len().saturating_sub(1);

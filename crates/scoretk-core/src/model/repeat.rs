@@ -239,6 +239,10 @@ pub struct Jump {
     pub placement: Placement,
     /// Piste d'attache.
     pub track: Track,
+    /// Instant précis du saut dans sa mesure, quand il ne tombe pas sur la
+    /// fin nominale de celle-ci (un `\repeat segno` non déplié s'achève sur la
+    /// dernière note jouée).
+    pub tick: Option<Fraction>,
 }
 
 impl Jump {
@@ -264,6 +268,7 @@ impl Jump {
             visible: true,
             placement,
             track,
+            tick: None,
         }
     }
 }

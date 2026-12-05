@@ -444,6 +444,11 @@ pub(crate) fn render(
         let mut prev_chords = [0i64; VOICES];
         for (segment_index, segment) in repeat_list.segments.iter().enumerate() {
             let offset = segment.utick - segment.tick;
+            let bounded = segment.end_tick.is_some()
+                || segment
+                    .first_measure()
+                    .is_some_and(|first| segment.tick != repeat_list.measure_start(first));
+            let bounds = bounded.then(|| (segment.tick, repeat_list.segment_end(segment)));
             for measure_index in &segment.measures {
                 // Les mesures sont communes aux portées : une seule occurrence
                 // par passage, enregistrée sur la première portée. Les bornes
@@ -473,6 +478,7 @@ pub(crate) fn render(
                     score,
                     measure,
                     *measure_index,
+                    bounds,
                     segment.playback_count,
                     staff,
                     channel,
@@ -1095,6 +1101,7 @@ fn render_measure(
     score: &Score,
     measure: &Measure,
     measure_index: usize,
+    bounds: Option<(i64, i64)>,
     pass: i32,
     staff: &scoretk_core::model::Staff,
     channel: u8,
@@ -1128,8 +1135,18 @@ fn render_measure(
                 continue;
             };
             let source_tick = segment_tick(segment.tick);
+            // Un segment peut commencer sur une levée ou s'arrêter sur un
+            // `Fine` en milieu de mesure : les accords hors de ses bornes ne
+            // sont pas joués, et celui qui le franchit est tronqué. Les
+            // segments ordinaires gardent leur comportement (une mesure peut
+            // contenir plus de musique que sa durée nominale).
+            let (source_start, source_end) = bounds.unwrap_or((i64::MIN, i64::MAX));
+            if source_tick < source_start || source_tick >= source_end {
+                continue;
+            }
             let utick = pause_map.tick_with_pauses(source_tick + offset);
-            let ticks = actual_ticks(score, staff, chord_rest, measure);
+            let ticks = actual_ticks(score, staff, chord_rest, measure)
+                .min(source_end.saturating_sub(source_tick));
             if ticks <= 0 {
                 continue;
             }

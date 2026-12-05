@@ -3581,16 +3581,21 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
             play_until,
             continue_at,
         } => {
+            let mut jump = Jump::new(
+                text.clone(),
+                jump_to.clone(),
+                play_until.clone(),
+                continue_at.clone(),
+                Placement::Above,
+                track,
+            );
+            // `DalSegnoEvent` est envoyé à la fin du corps joué, qui peut être
+            // avant la fin nominale de sa mesure avec une levée : la lecture
+            // ne doit pas ajouter le temps restant avant le saut.
+            jump.tick = Some(tick);
             score.measures[measure_index]
                 .repeat_marks
-                .push(RepeatMark::Jump(Jump::new(
-                    text.clone(),
-                    jump_to.clone(),
-                    play_until.clone(),
-                    continue_at.clone(),
-                    Placement::Above,
-                    track,
-                )));
+                .push(RepeatMark::Jump(jump));
             return;
         }
         _ => {}

@@ -5662,6 +5662,15 @@ Checked against the read-only source and its LilyPond PDF
   writer; the writer now drops a trailing gap rest and its spacer in the last
   measure of a pickup score. Reduced test
   `derniere_mesure_incomplete_sans_silence_invente`; corpus snapshots unchanged.
+- Playback obeys the same instants: `Marker::tick` and `Jump::tick` are read by
+  `RepeatList`, which starts a D.S. segment on the segno's note and cuts the
+  segment on the `Fine` (or on the jump) even mid-measure. `render_measure`
+  ignores chords outside those bounds. Reduced test
+  `reprise_segno_reprend_a_la_levee_sans_silence_ajoute` compares the ten
+  attacks and the 20-beat total to LilyPond `\unfoldRepeats`. On Morandi the
+  MIDI goes from 340 notes / 100 beats to 333 / 96 beats; LilyPond gives 301
+  notes / 96 beats, and all 297 distinct `(beat, pitch)` attacks match exactly
+  (the 32 extra note-ons are unison duplicates that LilyPond merges).
 
 ### `ra` next groups — causes 2–4 (measured)
 
