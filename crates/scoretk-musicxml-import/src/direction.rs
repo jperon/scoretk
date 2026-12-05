@@ -1091,7 +1091,7 @@ fn read_instrument_change(
 fn read_repeats(
     score: &mut Score,
     measure_index: usize,
-    _tick: Fraction,
+    tick: Fraction,
     words: &str,
     symbol_words: &str,
     placement: Option<Placement>,
@@ -1123,7 +1123,10 @@ fn read_repeats(
             text: String::new(),
             placement,
             track,
-            tick: None,
+            // `MusicXmlParserDirection::direction` passe `tick + offset` à
+            // `handleRepeats` (importmusicxmlpass2.cpp:3599) : le marqueur est
+            // ancré à sa vraie position, pas à la barre de début de mesure.
+            tick: Some(tick),
             visible: true,
         }));
     } else if let Some(label) = coda {
@@ -1133,7 +1136,10 @@ fn read_repeats(
             text: String::new(),
             placement,
             track,
-            tick: None,
+            // `MusicXmlParserDirection::direction` passe `tick + offset` à
+            // `handleRepeats` (importmusicxmlpass2.cpp:3599) : le marqueur est
+            // ancré à sa vraie position, pas à la barre de début de mesure.
+            tick: Some(tick),
             visible: true,
         }));
     } else if fine {
@@ -1147,7 +1153,10 @@ fn read_repeats(
             },
             placement,
             track,
-            tick: None,
+            // `MusicXmlParserDirection::direction` passe `tick + offset` à
+            // `handleRepeats` (importmusicxmlpass2.cpp:3599) : le marqueur est
+            // ancré à sa vraie position, pas à la barre de début de mesure.
+            tick: Some(tick),
             visible: true,
         }));
     } else if let Some(_target) = to_coda {
@@ -1166,7 +1175,10 @@ fn read_repeats(
             },
             placement,
             track,
-            tick: None,
+            // `MusicXmlParserDirection::direction` passe `tick + offset` à
+            // `handleRepeats` (importmusicxmlpass2.cpp:3599) : le marqueur est
+            // ancré à sa vraie position, pas à la barre de début de mesure.
+            tick: Some(tick),
             visible: true,
         }));
     } else if da_capo {
