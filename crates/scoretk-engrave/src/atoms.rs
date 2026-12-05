@@ -1128,6 +1128,13 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
             }
         }
     } else if separation <= 0 {
+        // // Port of `ChordLayout::calculateChordOffsets`
+        // (`chordlayout.cpp:1924-2140`): overlapping or unison notes. When
+        // the heads can be shared (`shareHeads`, :1946-2004) no offset is
+        // applied. Otherwise the conflict is resolved by shifting one voice:
+        //   - up has dots, down does not  -> up shifts   (`:2112-2113`)
+        //   - otherwise (incl. down has dots, or a duration/head mismatch)
+        //                                 -> down shifts (`:2114-2117`)
         let shareable = ups.iter().all(|&up| {
             downs.iter().all(|&down| {
                 let a = chords[up];
@@ -1136,8 +1143,14 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
             })
         });
         if !shareable {
-            for &index in &ups {
-                offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2090`)
+            if up_dots && !down_dots {
+                for &index in &ups {
+                    offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2113`)
+                }
+            } else {
+                for &index in &downs {
+                    offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2115`)
+                }
             }
         }
     }
@@ -3271,19 +3284,36 @@ mod tests {
             duration: 4,
             notes: 1,
         };
-        // A shared unison keeps one notehead x.
+        // A shared unison keeps one notehead x (same value, same head type,
+        // no differing dots): `chordlayout.cpp:1946-2004` (`shareHeads`).
         let unison = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
         assert_eq!(voice_collision_offsets(&unison), alloc::vec![0, 0]);
+        // Differing value (black vs white) does not fuse: the down-stem
+        // chord shifts (`chordlayout.cpp:2114-2117`).
+        let mut diff_value = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
+        diff_value[1].duration = 3;
+        assert_ne!(voice_collision_offsets(&diff_value), alloc::vec![0, 0]);
+        // Differing dots do not fuse (`chordlayout.cpp:2112-2117`).
+        let diff_dots = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
+        assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
         // A second: the down-stem chord shifts so that both stems align.
         let second = [chord(0, true, 4, 0), chord(1, false, 5, 0)];
         assert_eq!(
             voice_collision_offsets(&second),
             alloc::vec![0, head - STEM_WIDTH]
         );
-        // An overlap that cannot share heads shifts the up-stem chord.
+        // An overlap that cannot share heads: when the down voice carries
+        // the dot, the down-stem chord shifts (`chordlayout.cpp:2114-2117`).
         let overlap = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
         assert_eq!(
             voice_collision_offsets(&overlap),
+            alloc::vec![0, head + 154]
+        );
+        // Symmetrically, when the up voice carries the dot, the up-stem
+        // chord shifts (`chordlayout.cpp:2112-2113`).
+        let overlap_up = [chord(0, true, 4, 1), chord(1, false, 4, 0)];
+        assert_eq!(
+            voice_collision_offsets(&overlap_up),
             alloc::vec![head + 154, 0]
         );
     }
