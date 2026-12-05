@@ -2939,6 +2939,14 @@ fn place_directions(
         .lyric_em_override
         .map_or(1.0, |em| em as f64 / default_lyric_em.max(1) as f64);
     let dynamic_em = lyric_em(spec);
+    // `TextLayout::layoutBaseTextBase` centres a notehead-relative item on
+    // `layoutWidth = symWidth(noteheadBlack) * staffMag`
+    // (`textlayout.cpp:200-204`), i.e. the head's own width, not a fixed
+    // one-space width. With `AlignH::HCENTER` the alignment point is half of
+    // that width from the segment's x, which is where the head's bbox starts.
+    let head_centre = glyph("noteheadBlack")
+        .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
+        .unwrap_or(SP / 2);
     let staff_text_em = (text_em(spec, STAFF_TEXT_FONT_SIZE) as f64 * factor).round() as i32;
     let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
     // A `<sym>` inside the tempo text uses that text's em: the 20 pt
@@ -2980,7 +2988,7 @@ fn place_directions(
                     out.push(DisplayItem::glyph_mag(
                         ItemKind::Dynamic,
                         index,
-                        x + SP / 2 - optical,
+                        x + head_centre - optical,
                         origin_y,
                         mag,
                     ));

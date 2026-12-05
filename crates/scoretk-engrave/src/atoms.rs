@@ -2644,6 +2644,22 @@ fn compute_staff(
                         for event in &mut events[segment_start..] {
                             event.x += deficit;
                         }
+                        // A direction belongs to this segment as much as its
+                        // event does (`Segment::annotations()`,
+                        // `horizontalspacing.cpp:262-327`). The shift must
+                        // therefore move it too: `shared_segment_x` subtracts
+                        // the (shifted) base from the stored x, so leaving the
+                        // direction behind drew a dynamic left of its notehead
+                        // when a stanza label widened the syllable. MuseScore
+                        // centres the dynamic on the notehead instead
+                        // (`TLayout::layoutDynamic`, `tlayout.cpp:1810-1812`;
+                        // `DynamicsLayout::doLayoutDynamic`,
+                        // `dynamicslayout.cpp:64-97`, `centerOnNotehead`).
+                        for direction in &mut directions {
+                            if direction.measure == ordinal && direction.segment == seg {
+                                direction.x += deficit;
+                            }
+                        }
                     }
                     for (verse, width, syllabic, lyric_x) in updates {
                         prev_lyrics[verse] =

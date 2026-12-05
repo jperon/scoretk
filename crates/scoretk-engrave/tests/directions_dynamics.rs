@@ -27,7 +27,7 @@ use scoretk_core::model::{
     Track,
 };
 use scoretk_engrave::{
-    style::STAFF_HEIGHT, DisplayItem, Engraver, Geometry, ItemKind, PageSpec, SP,
+    options, style::STAFF_HEIGHT, DisplayItem, Engraver, Geometry, ItemKind, PageSpec, SP,
 };
 
 fn score_with_dynamic(text: &str) -> scoretk_core::model::Score {
@@ -168,5 +168,97 @@ fn a_dynamic_sits_between_the_staff_and_the_first_lyric_line() {
         dynamic.3 < lyric_top,
         "the dynamic must clear the first lyric line above it: dynamic bottom={}, lyrics top={lyric_top}",
         dynamic.3
+    );
+}
+
+/// Morandi's measure 10: the `f` of the upbeat sits under a syllable that
+/// also carries the refrain label `R.` (`… mes pas. R. Ber-…`). The stanza
+/// label's leftward reach widens that segment in the lyric-spacing pass; a
+/// dynamic anchored to the segment's *original* base then lands left of its
+/// notehead.
+fn score_with_dynamic_and_stanza() -> scoretk_core::model::Score {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("Soprano", "S."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let track = Track::from_raw(0);
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    for (tick, syllable, stanza, dynamic) in [
+        (Fraction::ZERO, "pas", None, false),
+        (Fraction::QUARTER, "Ber", Some("R."), true),
+    ] {
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::quarter());
+        cr.kind = ChordRestKind::Chord(chord);
+        let mut lyric = Lyrics::new(0, LyricsSyllabic::Begin, syllable);
+        if let Some(label) = stanza {
+            lyric = lyric.with_stanza(label);
+        }
+        cr.lyrics.push(lyric);
+        let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+        segment.set_element(track, SegmentItem::ChordRest(cr));
+        if dynamic {
+            segment.add_annotation(track, Annotation::Dynamic(Dynamic::new("f")));
+        }
+        measure.add_segment(segment);
+    }
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn a_dynamic_stays_centred_on_its_note_when_the_syllable_carries_a_stanza_label() {
+    let score = score_with_dynamic_and_stanza();
+    // Cantus passes the same `lyricSize` 6 to the engraver in the private
+    // Morandi render, i.e. a 3 sp lyric em.
+    let spec = PageSpec {
+        lyric_em_override: Some(options::lyric_em_mei(6.0)),
+        ..PageSpec::default()
+    };
+    let page = Engraver::new(&score, spec).expect("engrave").page(0);
+    let glyph = page
+        .items
+        .iter()
+        .find(|item| {
+            item.kind.as_str() == "Dynamic" && page.glyph_name(item) == Some("dynamicForte")
+        })
+        .expect("the f dynamic");
+    // MuseScore does not centre the glyph's bounding box: `doLayoutDynamic`
+    // (`dynamicslayout.cpp:87-96`) shifts it so the SMuFL `opticalCenter`
+    // anchor, not the bbox centre, lands on the notehead centre. Measure that
+    // alignment point, as `TLayout::layoutDynamic` /
+    // `TextLayout::layoutBaseTextBase` do (`tlayout.cpp:1810-1812`,
+    // `textlayout.cpp:200-204`).
+    let (origin_x, _) = glyph.origin();
+    let mag = match glyph.geometry {
+        Geometry::Glyph { mag, .. } => mag,
+        _ => panic!("a dynamic is a glyph"),
+    };
+    let optical = scoretk_smufl::anchor(
+        scoretk_smufl::glyph("dynamicForte").expect("SMuFL f glyph"),
+        "opticalCenter",
+    )
+    .map(|(x, _)| scoretk_smufl::units_to_fixed(x) * mag / 1024)
+    .unwrap_or(0);
+    let f_centre = origin_x + optical;
+    // The dynamic is on the second chord; its head is the rightmost one.
+    let head = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead)
+        .filter_map(|item| item.bbox(&page))
+        .max_by_key(|box_| box_.0)
+        .expect("the second notehead");
+    let head_centre = (head.0 + head.2) / 2;
+    assert!(
+        (f_centre - head_centre).abs() <= SP / 4,
+        "a dynamic's optical centre must stay on its notehead (0.25 sp): \
+         dynamic centre={f_centre}, notehead centre={head_centre}"
     );
 }
