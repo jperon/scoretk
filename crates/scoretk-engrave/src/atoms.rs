@@ -1127,14 +1127,20 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
                 offsets[index] = head - STEM_WIDTH;
             }
         }
-    } else if separation <= 0 {
+    } else if separation == 0 {
         // // Port of `ChordLayout::calculateChordOffsets`
-        // (`chordlayout.cpp:1924-2140`): overlapping or unison notes. When
-        // the heads can be shared (`shareHeads`, :1946-2004) no offset is
-        // applied. Otherwise the conflict is resolved by shifting one voice:
-        //   - up has dots, down does not  -> up shifts   (`:2112-2113`)
-        //   - otherwise (incl. down has dots, or a duration/head mismatch)
-        //                                 -> down shifts (`:2114-2117`)
+        // (`chordlayout.cpp:1924-2140`): exact unison. When the heads can
+        // be shared (`shareHeads`, :1946-2004) no offset is applied.
+        // Otherwise, in order (`chordlayout.cpp:2111-2117`):
+        //   1. conflict && upDots && !downDots
+        //        -> upOffset   = maxDownWidth + 0.1 sp   (`:2112-2113`)
+        //   2. conflictUnison && separation == 0 && (!downGrace || upGrace)
+        //        -> downOffset = maxUpWidth   + 0.15 sp  (`:2114-2115`)
+        //   3. conflictUnison (here: grace condition false)
+        //        -> upOffset   = maxDownWidth + 0.15 sp  (`:2116-2117`)
+        // Grace flags are not exposed by `CollisionChord`, so branch 2 is
+        // taken whenever branch 1 does not apply (equivalent to assuming
+        // `!downGrace || upGrace`, i.e. no grace notes on the down voice).
         let shareable = ups.iter().all(|&up| {
             downs.iter().all(|&down| {
                 let a = chords[up];
@@ -1145,12 +1151,28 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
         if !shareable {
             if up_dots && !down_dots {
                 for &index in &ups {
-                    offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2113`)
+                    offsets[index] = head + SP / 10; // 0.1 sp (`chordlayout.cpp:2113`)
                 }
             } else {
                 for &index in &downs {
                     offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2115`)
                 }
+            }
+        }
+    } else if separation < 0 {
+        // // Port of `chordlayout.cpp:2116-2117`: overlapping notes (not a
+        // true unison, separation < 0) that cannot share heads shift the
+        // up-stem chord by 0.15 sp.
+        let shareable = ups.iter().all(|&up| {
+            downs.iter().all(|&down| {
+                let a = chords[up];
+                let b = chords[down];
+                a.duration == b.duration && a.dots == b.dots && a.notes == 1 && b.notes == 1
+            })
+        });
+        if !shareable {
+            for &index in &ups {
+                offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2117`)
             }
         }
     }
@@ -3309,11 +3331,23 @@ mod tests {
             voice_collision_offsets(&overlap),
             alloc::vec![0, head + 154]
         );
-        // Symmetrically, when the up voice carries the dot, the up-stem
-        // chord shifts (`chordlayout.cpp:2112-2113`).
+        // Branch 1 (`chordlayout.cpp:2112-2113`): up carries the dot, down
+        // does not -> up shifts by 0.1 sp.
         let overlap_up = [chord(0, true, 4, 1), chord(1, false, 4, 0)];
         assert_eq!(
             voice_collision_offsets(&overlap_up),
+            alloc::vec![head + SP / 10, 0]
+        );
+        // Branch 3 (`chordlayout.cpp:2116-2117`): overlapping notes (not a
+        // true unison, separation < 0) that cannot share heads shift the
+        // up-stem chord by 0.15 sp.
+        let overlap_sep = [chord(0, true, 4, 0), chord(1, false, 3, 1)];
+        // down note on line 3, up note on line 4 -> separation = 3 - 4 = -1
+        let mut overlap_sep = overlap_sep;
+        overlap_sep[0].low = 4;
+        overlap_sep[1].high = 3;
+        assert_eq!(
+            voice_collision_offsets(&overlap_sep),
             alloc::vec![head + 154, 0]
         );
     }
