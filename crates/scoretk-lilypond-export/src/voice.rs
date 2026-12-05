@@ -1629,9 +1629,10 @@ mod tests {
         // un silence « gap » pour porter le curseur d'export jusqu'à la fin de
         // la mesure : c'est ce silence que le writer réécrit en `r4`.
         let mut gap = ChordRest::rest(Duration::quarter());
-        let mut gap_rest = scoretk_core::model::Rest::default();
-        gap_rest.gap = true;
-        gap.kind = ChordRestKind::Rest(gap_rest);
+        gap.kind = ChordRestKind::Rest(scoretk_core::model::Rest {
+            gap: true,
+            ..scoretk_core::model::Rest::default()
+        });
         let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(1, 2), 1);
         segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(gap));
         last.add_segment(segment);
