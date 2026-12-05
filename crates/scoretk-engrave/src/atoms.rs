@@ -251,6 +251,9 @@ pub enum DirectionKind {
     Tempo { text: String },
     /// SMuFL glyph name of a `<breath-mark>` / caesura direction.
     Breath { glyph: &'static str },
+    /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
+    /// annotation (`direction.rs:496-517` of the MusicXML reader).
+    StaffText { text: String },
 }
 
 /// One direction of a measure atom.
@@ -2023,6 +2026,25 @@ fn compute_staff(
                                 x,
                                 segment: seg,
                                 placement: tempo.placement,
+                                measure: ordinal,
+                            });
+                        }
+                    }
+                    // A `Fine` written as `<words>` arrives here; a `Fine`
+                    // declared as a repeat marker is in `repeat_marks`
+                    // instead and is drawn once by `place_repeat_marks`.
+                    Annotation::StaffText(_)
+                    | Annotation::Expression(_)
+                    | Annotation::SystemText(_) => {
+                        let text = annotation.annotation.text();
+                        if !text.is_empty() {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::StaffText {
+                                    text: String::from(text),
+                                },
+                                x,
+                                segment: seg,
+                                placement: annotation.annotation.placement(),
                                 measure: ordinal,
                             });
                         }

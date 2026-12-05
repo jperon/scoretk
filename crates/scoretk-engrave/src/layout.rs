@@ -2886,6 +2886,7 @@ fn place_directions(
         .lyric_em_override
         .map_or(1.0, |em| em as f64 / default_lyric_em.max(1) as f64);
     let dynamic_em = lyric_em(spec);
+    let staff_text_em = (text_em(spec, STAFF_TEXT_FONT_SIZE) as f64 * factor).round() as i32;
     let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
     let tempo_symbol_em = (text_em(spec, TEMPO_SYMBOL_SIZE) as f64 * factor).round() as i32;
     // A direction must also clear the directions drawn before it: after each
@@ -2954,6 +2955,25 @@ fn place_directions(
                         origin_y,
                         1024,
                     ));
+                }
+                DirectionKind::StaffText { text } => {
+                    // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
+                    // is normal (`styledef.cpp:1316-1319`).
+                    let baseline = if below {
+                        y + STAFF_HEIGHT + STAFF_TEXT_POS_BELOW
+                    } else {
+                        y + STAFF_TEXT_POS_ABOVE
+                    };
+                    place_text_baseline(
+                        out,
+                        ItemKind::StaffText,
+                        text,
+                        x,
+                        baseline,
+                        staff_text_em,
+                        false,
+                        0,
+                    );
                 }
                 DirectionKind::Tempo { text } => {
                     // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
