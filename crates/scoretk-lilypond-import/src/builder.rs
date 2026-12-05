@@ -1895,10 +1895,10 @@ fn write_metadata(score: &mut Score, document: &Document) {
     }
 
     // Champs `\header` standards réservés aux crédits supplémentaires
-    // (Notation Reference §21.1.2) : quand ils sont présents, ils portent la
-    // liste complète des crédits dans l'ordre, exactement comme le tableau
-    // partagé par l'écrivain. Sinon, les crédits reprennent les champs de
-    // titre, comme MuseScore pour les cadres de titre.
+    // (Notation Reference §21.1.2) : ils s'ajoutent aux crédits de titre
+    // ci-dessus, dans l'ordre du tableau partagé par l'écrivain. Les champs
+    // de titre (`title`, `subtitle`, `composer`, `poet`) restent toujours
+    // portés, comme MuseScore pour les cadres de titre (`titling-init.ly`).
     let standard_credits: Vec<String> = scoretk_lilypond_common::headers::CREDIT_HEADER_FIELDS
         .iter()
         .filter_map(|name| {
@@ -1906,23 +1906,21 @@ fn write_metadata(score: &mut Score, document: &Document) {
             (!value.is_empty()).then(|| value.to_owned())
         })
         .collect();
-    if !standard_credits.is_empty() {
-        for text in standard_credits {
-            score.add_credit(Credit::new(RichText::new(text), CreditStyle::Title));
-        }
-        return;
-    }
-    let credits = [
+    let title_credits = [
         (CreditStyle::Title, field("title")),
         (CreditStyle::Subtitle, field("subtitle")),
         (CreditStyle::Composer, field("composer")),
         (CreditStyle::Lyricist, field("poet")),
     ];
-    for (style, text) in credits {
+    for (style, text) in title_credits {
         if text.is_empty() {
             continue;
         }
         score.add_credit(Credit::new(RichText::new(text), style));
+    }
+
+    for text in standard_credits {
+        score.add_credit(Credit::new(RichText::new(text), CreditStyle::Title));
     }
 }
 
