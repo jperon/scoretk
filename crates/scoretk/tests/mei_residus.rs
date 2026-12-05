@@ -24,7 +24,7 @@ use std::collections::HashSet;
 use scoretk::model::inventory::{
     compare, compare_with_kinds, inventory, InventoryItem, LayerInventory,
 };
-use scoretk::model::Layers;
+use scoretk::model::{ChordRestKind, DurationType, Layers, StaffId, Track, TremoloKind};
 use scoretk::{read, write, Format, Options};
 
 /// Normalisation de la mesure, pas de l'export (`mei-bilan.md` §2 et §7).
@@ -130,8 +130,26 @@ fn two_note_tremolo_keeps_its_start_and_stop_kinds() {
         !text.contains("<bTrem>"),
         "trémolo à deux accords écrit en trémolo simple : {text}"
     );
-    assert!(text.contains("mscore-tremolo-two-chord-Start"));
-    assert!(text.contains("mscore-tremolo-two-chord-Stop"));
+    // MEI 5.1 : `mei_fTrem` porte exactement deux événements, écrits avec le
+    // double de la valeur sonante, et `@unitdur` donne la figure jouée
+    // (`mei-all-5.1.rng:10429`, `:9719` ; `cmn.html` §"Fingered tremolo").
+    assert!(
+        text.contains("<fTrem unitdur=\"32\">"),
+        "porteur fTrem/unitdur absent : {text}"
+    );
+    assert!(
+        !text.contains("mscore-tremolo-two-chord-"),
+        "porteur privé redondant : {text}"
+    );
+    let ftrem = text
+        .split("<fTrem")
+        .nth(1)
+        .expect("fTrem")
+        .split("</fTrem>")
+        .next()
+        .expect("fin fTrem");
+    assert_eq!(ftrem.matches("<note").count(), 2, "{ftrem}");
+    assert_eq!(ftrem.matches("dur=\"4\"").count(), 2, "{ftrem}");
 
     let again = read(&mei, Format::Mei).expect("relecture MEI");
     let before = inventory(&source);
@@ -139,6 +157,41 @@ fn two_note_tremolo_keeps_its_start_and_stop_kinds() {
     assert_eq!(before.count_kind("tremolo"), 2);
     let cov = compare(&before, &after, Layers::ALL);
     assert_eq!(cov.total.reference - cov.total.matched, 0, "{cov:?}");
+    let tremolos: Vec<_> = again.measures[0]
+        .segments
+        .iter()
+        .filter_map(|segment| segment.element(Track::new(StaffId::from_index(0), 0)))
+        .filter_map(|item| item.as_chord_rest())
+        .filter_map(|cr| match &cr.kind {
+            ChordRestKind::Chord(chord) => Some(chord),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tremolos.len(), 2, "deux accords sur la mesure");
+    let marked: Vec<_> = tremolos
+        .iter()
+        .filter(|chord| chord.tremolo.is_some())
+        .collect();
+    assert_eq!(marked.len(), 2);
+    assert!(marked.iter().all(|chord| chord.tremolo_two_chord));
+    assert_eq!(marked[0].tremolo.unwrap().kind, TremoloKind::Start);
+    assert_eq!(marked[1].tremolo.unwrap().kind, TremoloKind::Stop);
+    // La durée écrite des accords reste une croche après division par deux.
+    let durations: Vec<_> = again.measures[0]
+        .segments
+        .iter()
+        .filter_map(|segment| segment.element(Track::new(StaffId::from_index(0), 0)))
+        .filter_map(|item| item.as_chord_rest())
+        .map(|cr| (cr.duration.kind, cr.duration.dots))
+        .collect();
+    assert_eq!(
+        durations
+            .iter()
+            .filter(|(kind, dots)| *kind == DurationType::Eighth && *dots == 0)
+            .count(),
+        2,
+        "{durations:?}"
+    );
 }
 
 #[test]

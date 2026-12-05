@@ -236,19 +236,27 @@ rejet de la transposition identité), sans toucher à l'export. Test réduit
 **1 986/2 024 (98,12 %) → 1 986/2 019 (98,37 %)** (seuls les cinq faits
 sur-représentés quittent le dénominateur).
 
-**Point 2 (P4, trémolo à deux accords).** `writer.rs::is_two_chord_tremolo`
-reconnaît les genres `Start`/`Stop` même quand `tremolo_two_chord` est faux
-(cas du `\repeat tremolo` LilyPond) : l'écrivain émet le `<dir type="mscore-tremolo-two-chord-…">`
-ancré par `@startid` au lieu d'un `<bTrem>` simple, et la relecture restaure le
-genre et le drapeau. Porteurs : `mei_dir` (`mei-all-5.1.rng:26201`),
-`att.typed/@type` (`:23336-23340`), `att.startEndId/@startid` (`:22858-22890`) ;
-`format-ref/mei.md` §9 rappelle que `mei_fTrem` exige deux enfants, ce qui
-interdit le porteur natif pour un trémolo écrit en deux extrémités. Test réduit
-`two_note_tremolo_keeps_its_start_and_stop_kinds` : 6/8 avant (2 `tremolo`
-`Start`/`Stop` relus `Single`), 8/8 après ; sortie validée par `jing` contre
-`mei-all-5.1.rng`. Corpus des 20 fichiers **1 986/2 024 (98,12 %) →
-2 006/2 024 (99,11 %)**, excès 80 → 60 ; `ly/v4_timesig-09` 56/76 → 76/76.
-Morandi inchangé (561/566).
+**Point 2 (P4, trémolo à deux accords — corrigé le 2026-12-05).** La première
+tentative (commit `3d76d58f`) enveloppait chaque accord dans un `<bTrem>` et
+ajoutait un `<dir type="mscore-tremolo-two-chord-*">` privé : c'était faux,
+`<bTrem>` décrivant un trémolo sur un accord unique. `mei_fTrem`
+(`mei-all-5.1.rng:10429`) exige au contraire **deux** enfants `chord`/`note`.
+L'écrivain ouvre donc un `<fTrem>` sur l'accord `Start` et le referme après le
+`Stop` suivant ; `@unitdur` est déduit du nombre de barres du modèle
+(`1 → 8`, `2 → 16`, `3 → 32`, …, `att.tremMeasured/@unitdur` :9719,
+`data.DURATION.cmn` :7957), et non pas figé à `32`. Les deux enfants portent le
+double de la figure écrite et leur `@dur.ges` réel
+(`cmn.html` §"Fingered tremolo", `format-ref/mei.md` §9) ; la relecture
+divisionne `@dur` par deux, conserve la durée gesturale et restaure `Start`/
+`Stop` avec `tremolo_two_chord`. Le `<dir>` privé n'est plus écrit (le lecteur
+le tolère encore pour les anciens fichiers). Test réduit
+`two_note_tremolo_keeps_its_start_and_stop_kinds` : avant, aucun `<fTrem>` ;
+après, 0 `<bTrem>`, 0 porteur privé, un `<fTrem unitdur="32">` à deux `<note
+dur="4">`, genres relus et inventaire complet. Test unitaire
+`two_chord_tremolo_writes_a_complete_ftrem` ajouté. Sortie validée par `jing`
+contre `mei-all-5.1.rng`. `ly/v4_timesig-09` : 10 `<fTrem>`, 0 `<bTrem>`, 0
+porteur privé, 76/76 ; corpus des 20 fichiers inchangé par cette correction
+**2 010/2 024 (99,31 %)**, excès 56 ; Morandi inchangé (561/566).
 
 **Point 3 (P7, base/longueur de n-olet).** `read_tuplet` prenait
 `len = base_len × numbase`, ce qui est la durée *écrite* d'un n-olet simple :

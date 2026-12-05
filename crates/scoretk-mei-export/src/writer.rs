@@ -27,9 +27,9 @@
 use std::collections::BTreeMap;
 
 use scoretk_core::model::{
-    Annotation, BarLineType, BeamMode, Chord, ChordRest, ChordRestKind, DurationType, Fraction,
-    Key, OrnamentType, Score, SegmentItem, SegmentType, SpannerNotation, SpannerType, TimeSigType,
-    Track, TremoloKind, VOICES,
+    Annotation, BarLineType, BeamMode, Chord, ChordRest, ChordRestKind, Duration, DurationType,
+    Fraction, Key, OrnamentType, Score, SegmentItem, SegmentType, SpannerNotation, SpannerType,
+    TimeSigType, Track, TremoloKind, VOICES,
 };
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::XmlWriter;
@@ -123,14 +123,37 @@ fn write_bar_line(xml: &mut XmlWriter, kind: BarLineType) {
 
 /// Un trémolo à deux accords est reconnaissable à ses genres `Start`/`Stop`,
 /// même quand le lecteur n'a pas posé `tremolo_two_chord` (cas du
-/// `\repeat tremolo` LilyPond). `mei_fTrem` exigeant deux enfants, le porteur
-/// reconstructible est le `<dir>` ancré de `write_control_events`
-/// (`mei_dir`, `att.typed/@type`, `att.startEndId`).
+/// `\repeat tremolo` LilyPond). Le porteur est alors un `<fTrem>` à deux
+/// enfants (`mei_fTrem`, RNG :10429).
 fn is_two_chord_tremolo(chord: &Chord) -> bool {
     chord.tremolo_two_chord
         || chord
             .tremolo
             .is_some_and(|t| matches!(t.kind, TremoloKind::Start | TremoloKind::Stop))
+}
+
+/// `att.tremMeasured/@unitdur` (`mei-all-5.1.rng:9719`, `data.DURATION.cmn`
+/// :7957) : figure jouée par une barre de trémolo. Le nombre de barres du
+/// modèle suit la figure (`1` = croche, `2` = croche double, `3` = triple).
+fn tremolo_unitdur(count: u8) -> &'static str {
+    match count.clamp(1, 8) {
+        1 => "8",
+        2 => "16",
+        3 => "32",
+        4 => "64",
+        5 => "128",
+        6 => "256",
+        7 => "512",
+        _ => "1024",
+    }
+}
+
+/// *Guidelines* §"Fingered tremolo" (`cmn.html`) et `format-ref/mei.md` §9 :
+/// les deux enfants d'un `<fTrem>` sont écrits avec le double de leur valeur
+/// sonante, que le lecteur divisionne par deux.
+fn doubled_duration(duration: Duration) -> Option<Duration> {
+    convert::duration_from_ticks(duration.ticks() * Fraction::from_integer(2))
+        .map(|(kind, dots)| Duration { kind, dots })
 }
 
 /// Token-safe name of a MuseScore tremolo bar kind for `<dir @type>`
@@ -882,6 +905,8 @@ fn write_layer(
     }
     let mut open_tuplets: Vec<scoretk_core::model::TupletId> = Vec::new();
     let mut open_beam = false;
+    // Index de l'événement `Stop` d'un `<fTrem>` ouvert sur le `Start`.
+    let mut open_ftrem: Option<usize> = None;
     let mut next_bar = 0;
     for (position, (tick, cr)) in events.iter().enumerate() {
         // Le lecteur n'a ni `@tstamp` ni `@staff` sur `mei_barLine` : la
@@ -892,21 +917,80 @@ fn write_layer(
             next_bar += 1;
         }
         let transpose = effective_transpose(score, track.staff().raw() as usize, *tick);
-        if let ChordRestKind::Chord(chord) = &cr.kind {
-            write_graces(xml, score, chord, transpose);
+        let tremolo = match &cr.kind {
+            ChordRestKind::Chord(chord) => chord.tremolo,
+            _ => None,
+        };
+        let two_chord = match &cr.kind {
+            ChordRestKind::Chord(chord) => is_two_chord_tremolo(chord),
+            _ => false,
+        };
+        let chain = tuplet_chain(score, cr.tuplet);
+        // `mei_fTrem` exige deux enfants musicals (`mei_fTrem`, RNG :10429) :
+        // un `<fTrem>` est ouvert sur `Start` et refermé sur le `Stop` suivant,
+        // uniquement quand les deux accords sont écrits nus (ni `<beam>`, ni
+        // `<tuplet>`, ni agrément) — la RNG n'admet que `chord`/`note` enfants.
+        if open_ftrem.is_none()
+            && two_chord
+            && tremolo.is_some_and(|t| t.kind == TremoloKind::Start)
+        {
+            let partner = events
+                .get(position + 1)
+                .filter(|(_, next)| match &next.kind {
+                    ChordRestKind::Chord(next) => {
+                        is_two_chord_tremolo(next)
+                            && next.tremolo.is_some_and(|t| t.kind == TremoloKind::Stop)
+                    }
+                    _ => false,
+                });
+            let bare = |cr: &ChordRest| {
+                matches!(cr.engraving.beam_mode, BeamMode::Auto | BeamMode::None)
+                    && matches!(&cr.kind, ChordRestKind::Chord(chord) if chord.grace_chords.is_empty())
+                    && doubled_duration(cr.duration).is_some()
+            };
+            if let Some((next_tick, next)) = partner {
+                let no_barline_inside = !barlines
+                    .iter()
+                    .any(|(bar_tick, _)| *bar_tick > *tick && *bar_tick <= *next_tick);
+                if bare(cr)
+                    && bare(next)
+                    && no_barline_inside
+                    && chain.is_empty()
+                    && tuplet_chain(score, next.tuplet).is_empty()
+                    && open_tuplets.is_empty()
+                    && !open_beam
+                {
+                    let unitdur = tremolo_unitdur(tremolo.expect("Start").count);
+                    xml.start_element("fTrem", &[("unitdur", unitdur)]);
+                    open_ftrem = Some(position + 1);
+                }
+            }
+        }
+        if open_ftrem.is_none() {
+            if let ChordRestKind::Chord(chord) = &cr.kind {
+                write_graces(xml, score, chord, transpose);
+            }
         }
         // MuseScore wraps consecutive beamed events in a `<beam>` container.
         if cr.engraving.beam_mode == BeamMode::Begin && !open_beam {
             xml.start_element("beam", &[]);
             open_beam = true;
         }
+        // Les deux enfants d'un `<fTrem>` portent le double de la valeur
+        // sonante ; le lecteur les divisionne par deux (*Guidelines* §"Fingered
+        // tremolo", `format-ref/mei.md` §9).
+        let written = if open_ftrem.is_some() {
+            doubled_duration(cr.duration).unwrap_or(cr.duration)
+        } else {
+            cr.duration
+        };
         let mut attributes = Vec::new();
         attributes.push((
             "dur".to_owned(),
-            convert::dur_to_mei(cr.duration.kind).to_owned(),
+            convert::dur_to_mei(written.kind).to_owned(),
         ));
-        if cr.duration.dots > 0 {
-            attributes.push(("dots".to_owned(), cr.duration.dots.to_string()));
+        if written.dots > 0 {
+            attributes.push(("dots".to_owned(), written.dots.to_string()));
         }
         // `att.gestural.log/@dur.ges` (MEI 5.1) carries MuseScore's
         // `actualTicks()` when it differs from the written `durationType`.
@@ -938,7 +1022,6 @@ fn write_layer(
         // meiexporter.cpp:1544-1561 : « nested tuplet export not fully
         // supported »). MEI 5.1 autorise les `<tuplet>` imbriqués : écrire
         // la chaîne complète permet au lecteur de retrouver le modèle.
-        let chain = tuplet_chain(score, cr.tuplet);
         let common = open_tuplets
             .iter()
             .zip(&chain)
@@ -980,19 +1063,9 @@ fn write_layer(
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
-        // `MeiExporter::writeChord`: tremolos wrap the note/chord event.
-        let tremolo = match &cr.kind {
-            ChordRestKind::Chord(chord) => chord.tremolo,
-            _ => None,
-        };
-        let two_chord = match &cr.kind {
-            ChordRestKind::Chord(chord) => is_two_chord_tremolo(chord),
-            _ => false,
-        };
-        // `mei_fTrem` exige deux enfants ; MuseScore écrit un `<fTrem>` à
-        // un seul enfant à chaque extrémité. Un trémolo à deux accords est
-        // remplacé par un `<dir>` ancré (voir `write_control_events`).
-        let open_tremolo = !two_chord && tremolo.is_some();
+        // `MeiExporter::writeChord` : le trémolo simple enveloppe l'événement
+        // dans `<bTrem>`. Le trémolo à deux accords est déjà dans `<fTrem>`.
+        let open_tremolo = open_ftrem.is_none() && !two_chord && tremolo.is_some();
         if open_tremolo {
             xml.start_element("bTrem", &[]);
         }
@@ -1070,6 +1143,11 @@ fn write_layer(
         if open_tremolo {
             xml.end_element();
         }
+        if open_ftrem == Some(position) {
+            // Le second enfant vient d'être écrit : `mei_fTrem` est complet.
+            xml.end_element();
+            open_ftrem = None;
+        }
         if open_beam
             && matches!(
                 cr.engraving.beam_mode,
@@ -1080,6 +1158,9 @@ fn write_layer(
             open_beam = false;
         }
         let _ = position;
+    }
+    if open_ftrem.is_some() {
+        xml.end_element();
     }
     for _ in &open_tuplets {
         xml.end_element();
@@ -1466,20 +1547,9 @@ fn write_control_events(
                     }
                     xml.tag_empty(element, &native_attrs);
                 }
-                if let Some(tremolo) = chord.tremolo {
-                    if is_two_chord_tremolo(chord) {
-                        let type_name =
-                            format!("{}{:?}", ids::TREMOLO_TWO_CHORD_TYPE, tremolo.kind);
-                        xml.tag_empty(
-                            "dir",
-                            &[
-                                ("type", type_name.as_str()),
-                                ("staff", staff.as_str()),
-                                ("startid", anchor.as_str()),
-                            ],
-                        );
-                    }
-                }
+                // Le trémolo à deux accords est porté par `<fTrem>` dans la
+                // couche ; aucun `<dir type="mscore-tremolo-two-chord-*">`
+                // n'est écrit (porteur privé redondant, désormais supprimé).
             }
         }
     }
@@ -1795,6 +1865,47 @@ mod tests {
         assert!(output.contains("</bTrem>"));
     }
 
+    /// `mei_fTrem` (RNG :10429) porte exactement deux accords ; les figures
+    /// écrites sont doublées et `@unitdur` donne la figure jouée.
+    #[test]
+    fn two_chord_tremolo_writes_a_complete_ftrem() {
+        use scoretk_core::model::{Tremolo, TremoloKind};
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+        for (i, kind) in [TremoloKind::Start, TremoloKind::Stop]
+            .into_iter()
+            .enumerate()
+        {
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 4), 1);
+            let mut cr = ChordRest::chord(Duration::quarter());
+            let note = score.add_note(Note::new(60 + i as u8, 14));
+            if let scoretk_core::model::ChordRestKind::Chord(chord) = &mut cr.kind {
+                chord.notes = vec![note];
+                chord.tremolo = Some(Tremolo { kind, count: 3 });
+                chord.tremolo_two_chord = true;
+            }
+            segment.set_element(track, SegmentItem::ChordRest(cr));
+            measure.add_segment(segment);
+        }
+        score.add_measure(measure);
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a two-chord tremolo");
+        assert!(output.contains("<fTrem unitdur=\"32\">"), "{output}");
+        let ftrem = output
+            .split("<fTrem")
+            .nth(1)
+            .expect("fTrem")
+            .split("</fTrem>")
+            .next()
+            .expect("fTrem end");
+        assert_eq!(ftrem.matches("<note").count(), 2, "{ftrem}");
+        assert_eq!(ftrem.matches("dur=\"2\"").count(), 2, "{ftrem}");
+        assert!(!output.contains("<bTrem>"), "{output}");
+        assert!(!output.contains("mscore-tremolo-two-chord-"), "{output}");
+    }
+
     #[test]
     fn signature_changes_are_written_as_score_def_changes() {
         use scoretk_core::model::TimeSig;
@@ -2035,7 +2146,10 @@ mod tests {
             "{full}"
         );
         assert!(!full.contains("mscore-ornament-"), "{full}");
-        assert!(full.contains("mscore-tremolo-two-chord-Start"), "{full}");
+        // Sans accord `Stop` partenaire, aucun `<fTrem>` valide n'est écrit :
+        // le porteur privé `mscore-tremolo-two-chord-*` a été supprimé.
+        assert!(!full.contains("mscore-tremolo-two-chord-"), "{full}");
+        assert!(!full.contains("<fTrem"), "{full}");
         let grace = full
             .split("<graceGrp")
             .nth(1)
@@ -2061,7 +2175,9 @@ mod tests {
             "ornament",
             "grace",
             "grace-note",
-            "tremolo",
+            // Le trémolo à deux accords est couvert par
+            // `two_chord_tremolo_writes_a_complete_ftrem` : ici l'accord
+            // `Start` porte un agrément, ce qui interdit un `<fTrem>` valide.
             "lyric",
         ] {
             assert!(
