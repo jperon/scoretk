@@ -2830,11 +2830,41 @@ fn autoplace_direction_run(
     }
 }
 
+/// A tempo markup run: a SMuFL metronome note or a piece of Edwin text.
+/// MuseScore's tempo text is HTML-like (`<sym>metNoteQuarterUp</sym> = 150`,
+/// `musicxml-import/direction.rs::read_metronome`, `:737-768`); the LilyPond
+/// reader normalises `♩` to the SMuFL private-use U+ECA5 (`events.rs:3025-3029`).
+fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
+    let text = text.replace(['\u{ECA5}', '♩'], "<sym>metNoteQuarterUp</sym>");
+    let mut parts = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(open) = rest.find("<sym>") {
+        if open > 0 {
+            parts.push((None, String::from(&rest[..open])));
+        }
+        let after = &rest[open + 5..];
+        let Some(close) = after.find("</sym>") else {
+            break;
+        };
+        let name = &after[..close];
+        if let Some(outline) = glyph(name) {
+            parts.push((Some(outline.name), String::new()));
+        } else {
+            parts.push((None, String::from(name)));
+        }
+        rest = &after[close + 6..];
+    }
+    if !rest.is_empty() {
+        parts.push((None, String::from(rest)));
+    }
+    parts
+}
+
 /// Emits the segment annotations of one staff: dynamics below the staff,
 /// centred on the notehead (`dynamicsPlacement` and `centerOnNotehead`,
-/// `styledef.cpp:763,768`). // Port of `TLayout::layoutDynamic`
-/// (`tlayout.cpp:3505-3513`) and `DynamicsLayout::doLayoutDynamic`
-/// (`dynamicslayout.cpp:64-97`).
+/// `styledef.cpp:763,768`), tempo above it (`tempoPlacement`, `:1156`).
+/// // Port of `TLayout::layoutDynamic` (`tlayout.cpp:3505-3513`) and
+/// `DynamicsLayout::doLayoutDynamic` (`dynamicslayout.cpp:64-97`).
 #[allow(clippy::too_many_arguments)] // page-local helper: list, atoms, grid, style
 fn place_directions(
     out: &mut DisplayList,
@@ -2847,11 +2877,17 @@ fn place_directions(
     spec: &PageSpec,
     base: &Skyline,
 ) {
-    // `dynamicsFontSize` and `lyricistFontSize` are both 10 pt in 4.7.4
-    // (`styledef.cpp:1114,878`); taking the lyric em keeps the direction in
-    // step with the "Taille du texte" override, as repeat text does.
-    let em = lyric_em(spec);
-    let mag = (em / 4).max(1);
+    // Font sizes follow the same "Taille du texte" knob as the lyrics: the
+    // style sizes are 10 pt (dynamics) and 12 pt (tempo), and an explicit
+    // `lyric_em_override` scales them by the same factor as repeat text
+    // (`place_repeat_marks`, `styledef.cpp:1114,1149,878`).
+    let default_lyric_em = text_em(spec, spec.lyric_font_size);
+    let factor = spec
+        .lyric_em_override
+        .map_or(1.0, |em| em as f64 / default_lyric_em.max(1) as f64);
+    let dynamic_em = lyric_em(spec);
+    let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
+    let tempo_symbol_em = (text_em(spec, TEMPO_SYMBOL_SIZE) as f64 * factor).round() as i32;
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
@@ -2861,32 +2897,78 @@ fn place_directions(
         .enumerate()
     {
         for direction in &atom.directions {
-            let DirectionKind::Dynamic { glyph: name } = &direction.kind;
-            let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
-                continue;
-            };
-            // Use the SMuFL optical centre when the font declares one
-            // (`dynamicslayout.cpp:87-96`).
-            let optical = anchor(outline, "opticalCenter")
-                .map(|(x, _)| units_to_fixed(x) * mag / 1024)
-                .unwrap_or_else(|| units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048);
-            let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
             let below = direction.placement == Placement::Below;
-            let origin_y = if below {
-                y + STAFF_HEIGHT + DYNAMICS_POS_BELOW
-            } else {
-                y + DYNAMICS_POS_ABOVE
-            };
             let start = out.items.len();
             out.set_measure(atom.ordinal, part);
             out.set_note(None);
-            out.push(DisplayItem::glyph_mag(
-                ItemKind::Dynamic,
-                index,
-                x + SP / 2 - optical,
-                origin_y,
-                mag,
-            ));
+            let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
+            match &direction.kind {
+                DirectionKind::Dynamic { glyph: name } => {
+                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                        continue;
+                    };
+                    let mag = (dynamic_em / 4).max(1);
+                    // Use the SMuFL optical centre when the font declares one
+                    // (`dynamicslayout.cpp:87-96`).
+                    let optical = anchor(outline, "opticalCenter")
+                        .map(|(x, _)| units_to_fixed(x) * mag / 1024)
+                        .unwrap_or_else(|| {
+                            units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048
+                        });
+                    let origin_y = if below {
+                        y + STAFF_HEIGHT + DYNAMICS_POS_BELOW
+                    } else {
+                        y + DYNAMICS_POS_ABOVE
+                    };
+                    out.push(DisplayItem::glyph_mag(
+                        ItemKind::Dynamic,
+                        index,
+                        x + SP / 2 - optical,
+                        origin_y,
+                        mag,
+                    ));
+                }
+                DirectionKind::Tempo { text } => {
+                    // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
+                    // BOLD (`styledef.cpp:1146,1152`).
+                    let baseline = if below {
+                        y + STAFF_HEIGHT + TEMPO_POS_BELOW
+                    } else {
+                        y + TEMPO_POS_ABOVE
+                    };
+                    let mut pen = x;
+                    for (symbol, text) in tempo_parts(text) {
+                        if let Some(name) = symbol {
+                            if let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) {
+                                let mag = (tempo_symbol_em / 4).max(1);
+                                out.push(DisplayItem::glyph_mag(
+                                    ItemKind::Tempo,
+                                    index,
+                                    pen,
+                                    baseline,
+                                    mag,
+                                ));
+                                pen +=
+                                    units_to_fixed(outline.bbox[2] - outline.bbox[0]) * mag / 1024;
+                                continue;
+                            }
+                        }
+                        if !text.is_empty() {
+                            place_text_baseline(
+                                out,
+                                ItemKind::Tempo,
+                                &text,
+                                pen,
+                                baseline,
+                                tempo_em,
+                                true,
+                                0,
+                            );
+                            pen += text_run_width(&text, tempo_em, true);
+                        }
+                    }
+                }
+            }
             autoplace_direction_run(out, start, y, below, &base, spec);
             base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
         }

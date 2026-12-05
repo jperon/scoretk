@@ -246,6 +246,9 @@ fn marker_text(kind: MarkerType, text: &str) -> String {
 pub enum DirectionKind {
     /// SMuFL glyph name of a `<dynamics>` direction.
     Dynamic { glyph: &'static str },
+    /// Text of a `<metronome>` or tempo `<words>` direction, with MuseScore's
+    /// `<sym>…</sym>` markup and the SMuFL private-use note symbol preserved.
+    Tempo { text: String },
 }
 
 /// One direction of a measure atom.
@@ -1977,16 +1980,36 @@ fn compute_staff(
                 {
                     continue;
                 }
-                if let Annotation::Dynamic(dynamic) = &annotation.annotation {
-                    if let Some(glyph) = dynamic_glyph(&dynamic.text) {
-                        directions.push(DirectionAtom {
-                            kind: DirectionKind::Dynamic { glyph },
-                            x,
-                            segment: seg,
-                            placement: dynamic.placement,
-                            measure: ordinal,
-                        });
+                match &annotation.annotation {
+                    Annotation::Dynamic(dynamic) => {
+                        if let Some(glyph) = dynamic_glyph(&dynamic.text) {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::Dynamic { glyph },
+                                x,
+                                segment: seg,
+                                placement: dynamic.placement,
+                                measure: ordinal,
+                            });
+                        }
                     }
+                    // `TempoText::text()` is the printed markup: a metronome
+                    // figure or the `<words>` read with it (`tempotext.cpp`,
+                    // `direction.rs:386-399`).
+                    Annotation::Tempo(tempo) => {
+                        let text = tempo.text.plain();
+                        if !text.is_empty() {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::Tempo {
+                                    text: String::from(text),
+                                },
+                                x,
+                                segment: seg,
+                                placement: tempo.placement,
+                                measure: ordinal,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
             }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
@@ -2746,6 +2769,17 @@ pub fn compute_with_metrics(
                 }
                 atom.repeat_marks = marks;
             }
+        }
+    }
+    // `TempoText` carries `tempoSystemFlag` true (`styledef.cpp:1155`), so it
+    // is a system text: MuseScore engraves one instance above the top staff,
+    // not one per staff carrying the same global tempo. The LilyPond reader
+    // attaches `\tempo` from the global block to every staff, so keep the
+    // tempo of the first visible staff only.
+    for atoms in all.iter_mut().skip(1) {
+        for atom in atoms.iter_mut() {
+            atom.directions
+                .retain(|direction| !matches!(direction.kind, DirectionKind::Tempo { .. }));
         }
     }
     align_staves(all)

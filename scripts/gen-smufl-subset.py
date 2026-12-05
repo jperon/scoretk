@@ -58,7 +58,7 @@ FAMILIES = (
     "dynamic", "artic", "slur", "tie", "fermata", "trill", "turn",
     "breath", "caesura", "timeSig", "barline", "bracket", "brace",
     "pedal", "hairpin", "ornament", "fingering", "harmonic", "mordent",
-    "arpeggio", "glissando", "repeat",
+    "arpeggio", "glissando", "repeat", "met",
 )
 EXPLICIT = frozenset((
     "augmentationDot", "metAugmentationDot",

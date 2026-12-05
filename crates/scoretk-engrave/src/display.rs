@@ -62,6 +62,10 @@ pub enum ItemKind {
     /// A `<dynamics>` direction: a SMuFL `dynamic*` glyph
     /// (`TDraw::draw(Dynamic*)`, `tdraw.cpp:1216-1219`).
     Dynamic,
+    /// A `<metronome>` or tempo `<words>` direction: bold Edwin text and,
+    /// when the markup carries one, a SMuFL metronome note
+    /// (`TDraw::draw(TempoText*)`, `tdraw.cpp:3068`).
+    Tempo,
 }
 
 impl ItemKind {
@@ -86,6 +90,7 @@ impl ItemKind {
             Self::Marker => "Marker",
             Self::Jump => "Jump",
             Self::Dynamic => "Dynamic",
+            Self::Tempo => "Tempo",
         }
     }
 }
