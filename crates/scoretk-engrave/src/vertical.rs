@@ -788,6 +788,7 @@ mod tests {
         let staffs = vec![
             StaffInfo {
                 index: 0,
+                lines: 5,
                 part: 0,
                 long_name: String::new(),
                 short_name: String::new(),
@@ -798,6 +799,7 @@ mod tests {
             },
             StaffInfo {
                 index: 1,
+                lines: 5,
                 part: 0,
                 long_name: String::new(),
                 short_name: String::new(),

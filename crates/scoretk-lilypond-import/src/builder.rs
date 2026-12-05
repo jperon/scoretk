@@ -1057,7 +1057,15 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             return score;
         };
         let part = score.add_part(Part::new("", ""));
-        let staff = score.add_staff(part);
+        // `ChordNames` est un `Engraver_group` sans portée
+        // (`ly/engraver-init.ly:705-721`) : LilyPond n'y grave que la ligne
+        // des noms, pas de système de cinq lignes avec clé et barres. Le
+        // modèle porte déjà `Staff::lines` (`<staff-lines>` MusicXML, `@lines`
+        // MEI) : zéro ligne suffit à signaler au graveur ce porteur texte,
+        // sans champ nouveau ni portée invisible.
+        let mut carrier_staff = Staff::new(part);
+        carrier_staff.lines = 0;
+        let staff = score.add_staff_with(part, carrier_staff);
         staves.push(StaffBuild {
             staff,
             audio_staff: staff,
