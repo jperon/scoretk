@@ -523,9 +523,14 @@ fn read_measure(
                     }
                 }
             }
-            "barline" => {
-                crate::barline::read_barline(score, part_index, measure_index, child, senza_misura)
-            }
+            "barline" => crate::barline::read_barline(
+                score,
+                part_index,
+                measure_index,
+                child,
+                measure_start + m_time,
+                senza_misura,
+            ),
             "harmony" => harmony::read_harmony(
                 score,
                 part_index,
