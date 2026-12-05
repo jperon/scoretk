@@ -13,7 +13,7 @@ use scoretk_core::model::{
     Chord, ChordRest, Clef, ClefType, Duration, Fraction, KeySig, Lyrics, LyricsSyllabic, Measure,
     Note, Part, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
 };
-use scoretk_engrave::{DisplayList, Engraver, ItemKind, PageSpec, SP};
+use scoretk_engrave::{Engraver, ItemKind, PageSpec, SP};
 
 /// Two wide syllables on two short (quarter) notes, engraved at an enlarged
 /// lyric size (Verovio MEI 6.0). The horizontal spacing must keep them from
@@ -95,4 +95,54 @@ fn two_wide_syllables_no_collision_enlarged() {
         "gap {gap} < lyricsMinDistance ({}); boxes {boxes:?}",
         SP / 4
     );
+}
+
+/// No system may overflow the page width when lyrics are enlarged.
+#[test]
+fn no_system_overflows_page_with_enlarged_lyrics() {
+    // Reuse a multi-measure score with lyrics on every note.
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("V", "V."));
+    score.add_staff_with(part, Staff::new(part));
+    for m in 0..6 {
+        let mut measure = Measure::new(m, Fraction::ZERO, Fraction::new(1, 1));
+        let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        clef.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(clef);
+        for i in 0..4 {
+            let note = score.add_note(Note::new(67, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::quarter());
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            cr.lyrics
+                .push(Lyrics::new(0, LyricsSyllabic::Single, "char-mant"));
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 4), 1);
+            seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+    }
+    let mut spec = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
+    spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
+    let options = scoretk_engrave::EngraveOptions::default();
+    let metrics = scoretk_engrave::atoms::TextMetrics::from_page(&spec);
+    let atoms = scoretk_engrave::atoms::compute_with_metrics(&score, &options, metrics);
+    let staffs = scoretk_engrave::staffs::StaffInfo::from_score_with_options(&score, &options);
+    let (systems, _) = scoretk_engrave::breaking::compute_with_atoms(&atoms, &spec, &staffs, false);
+    for (i, system) in systems.iter().enumerate() {
+        // Reconstruct the system's natural width from its atoms.
+        let mut width = 0i32;
+        for atom in atoms[0].iter().skip(system.first).take(system.count) {
+            width += atom.width;
+        }
+        assert!(
+            width <= spec.printable_width + 1024,
+            "system {i} width {width} exceeds printable {}",
+            spec.printable_width
+        );
+    }
 }

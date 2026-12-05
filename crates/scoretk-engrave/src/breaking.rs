@@ -302,6 +302,7 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
                 .unwrap_or(*offset);
         }
         merged.width = merged.width.max(atom.width);
+        merged.min_extra = merged.min_extra.max(atom.min_extra);
         merged.spring = merged.spring.max(atom.spring);
         merged.start_bar.0 = merged.start_bar.0.max(atom.start_bar.0);
         merged.end_bar.0 = merged.end_bar.0.max(atom.end_bar.0);
