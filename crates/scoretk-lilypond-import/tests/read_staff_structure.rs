@@ -23,7 +23,7 @@
 //! (`Abendlied`), `SemiChoirStaff` défini par `\layout`, et `\breve`/`\longa`
 //! employés comme durées nues (`monochords`).
 
-use scoretk_core::model::{ChordRestKind, Score, SegmentItem};
+use scoretk_core::model::{Annotation, ChordRestKind, Score, SegmentItem};
 
 fn notes(score: &Score) -> Vec<u8> {
     let mut resultat = Vec::new();
@@ -110,18 +110,29 @@ fn double_antislash_dans_un_groupe_ne_fait_qu_une_portee() {
 }
 
 #[test]
-fn chord_names_dans_un_staff_est_une_portee_soeur() {
+fn chord_names_dans_un_staff_donne_une_harmonie_sur_la_portee() {
     // `\context Staff { << { \context ChordNames \grille } { \notes } >> }` :
-    // `Staff` accepte `ChordNames` (`ly/engraver-init.ly` l. 492) ; c'est une
-    // piste MIDI distincte, comme dans `LullabyBrahms-C`.
+    // `ChordNames` est un `Engraver_group` (`ly/engraver-init.ly:705`), même
+    // imbriqué dans une `Staff` : ses noms sont gravés sur la portée, pas
+    // joués sur une portée sœur (`LullabyBrahms-C`).
     let source = "\\version \"2.24.0\"\n\
         grille = \\chordmode { d1:m7 }\n\
         \\score { \\context Staff << { \\context ChordNames \\grille } { c'1 } >> }";
     let score = scoretk_lilypond_import::read_lilypond(source).expect("lecture");
     assert_eq!(score.parts.len(), 1);
-    assert_eq!(score.staves.len(), 2, "la grille et la voix");
-    let portees: Vec<usize> = layout(&score).iter().map(|(staff, _)| *staff).collect();
-    assert!(portees.contains(&0) && portees.contains(&1), "{portees:?}");
+    assert_eq!(score.staves.len(), 1, "une seule portée");
+    assert_eq!(notes(&score), vec![60]);
+    let symbols: Vec<String> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations.iter())
+        .filter_map(|entry| match &entry.annotation {
+            Annotation::Harmony(harmony) => Some(harmony.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(symbols, vec!["Dm7"]);
 }
 
 #[test]

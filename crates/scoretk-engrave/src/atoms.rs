@@ -261,6 +261,9 @@ pub enum DirectionKind {
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader).
     StaffText { text: String },
+    /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
+    /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`).
+    Harmony { text: String },
 }
 
 /// One direction of a measure atom.
@@ -2102,6 +2105,27 @@ fn compute_staff(
                                 x,
                                 segment: seg,
                                 placement: annotation.annotation.placement(),
+                                measure: ordinal,
+                            });
+                        }
+                    }
+                    // MuseScore draws a Harmony through `TLayout::layoutHarmony`
+                    // (`tlayout.cpp:1818-1860`): a text in the chord-symbol
+                    // style, above the staff unless the model says below.
+                    Annotation::Harmony(harmony) => {
+                        let text = if harmony.text.is_empty() {
+                            harmony.name.as_str()
+                        } else {
+                            harmony.text.as_str()
+                        };
+                        if !text.is_empty() {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::Harmony {
+                                    text: String::from(text),
+                                },
+                                x,
+                                segment: seg,
+                                placement: harmony.placement,
                                 measure: ordinal,
                             });
                         }

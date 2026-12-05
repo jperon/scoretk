@@ -133,6 +133,10 @@ pub(crate) struct NoteSpec {
     /// hauteur réalisée (contrairement à `\drummode`, dont la table de
     /// percussion ne se transpose pas).
     pub transposable: bool,
+    /// Nom LilyPond complet de l'accord (`a:m7`, `c/g`…), pour graver le
+    /// symbole dans un contexte `ChordNames`. Les notes restent utilisées
+    /// pour la réalisation MIDI ou pour un `\chordmode` dans une `Staff`.
+    pub chord_name: Option<String>,
 }
 
 /// Contenu rythmique d'un élément.
@@ -565,9 +569,15 @@ pub(crate) enum GroupKind {
     StaffGroup,
     /// `\new Voice` directement dans le `\score`.
     Voice,
-    /// `\new ChordNames` / `\context ChordNames` : une grille d'accords
-    /// **jouée** dans sa propre piste (`ly/engraver-init.ly` l. 705).
-    ChordNames,
+    /// `\new ChordNames` / `\context ChordNames` / `\chords` : une grille de
+    /// symboles, gravée comme harmonies sur la portée voisine, pas comme une
+    /// portée de notes (`lily/parser.yy`, `mode_changing_head_with_context` ;
+    /// `scm/scheme-engravers.scm`, `Chord_name_engraver`).
+    ChordNames {
+        /// `\with { chordChanges = ##t }` : n'écrire le symbole qu'à un
+        /// changement (`Chord_name_engraver`, `scm/scheme-engravers.scm`).
+        chord_changes: bool,
+    },
     /// Contexte inconnu (`\new Lyrics`, `\new FiguredBass`…).
     Other,
 }
@@ -595,7 +605,9 @@ impl GroupKind {
             "choirstaff" => Self::ChoirStaff,
             "staffgroup" | "onestaff" => Self::StaffGroup,
             "voice" => Self::Voice,
-            "chordnames" => Self::ChordNames,
+            "chordnames" => Self::ChordNames {
+                chord_changes: false,
+            },
             _ => Self::Other,
         }
     }

@@ -171,6 +171,11 @@ pub(crate) enum AnnotationEvent {
         /// Placement.
         placement: Placement,
     },
+    /// Symbole d'accord issu d'un contexte `ChordNames` : placé sur la portée
+    /// voisine, pas sur une portée propre.
+    Harmony {
+        harmony: scoretk_core::model::Harmony,
+    },
 }
 
 /// Notes et silence d'un accord.
@@ -305,6 +310,10 @@ pub(crate) struct ChordEvent {
     /// **même** contexte. Les branches d'un `<< … >>` sans `\\` gardent au
     /// contraire le contexte courant, puisqu'elles forment un accord.
     pub voice_context: u32,
+    /// Nom du symbole dans un contexte `ChordNames` (`a:m7`, `c/g`…).
+    /// `None` pour une note ordinaire : les grilles `ChordNames` sont gravées
+    /// comme harmonies, alors qu'un `\chordmode` dans une `Staff` reste joué.
+    pub chord_name: Option<String>,
 }
 
 /// N-olet construit par la voix.
@@ -514,6 +523,9 @@ pub(crate) struct Interpreter<'a> {
     sim_chord: bool,
     /// `\unfoldRepeats` : déplier les reprises volta.
     unfold_repeats: bool,
+    /// Dernier nom de `\chordmode` lu, pour `q` dans une grille
+    /// (`expand-repeat-chords!`, `scm/music-functions.scm:920-945`).
+    last_chord_name: Option<String>,
     /// `\repeat tremolo n { a b }` en cours : nombre de barres MuseScore et
     /// phase (0 = premier accord `Start`, 1 = second `Stop`).
     repeat_tremolo: Option<(u8, u8)>,
@@ -592,6 +604,7 @@ impl<'a> Interpreter<'a> {
             // écrite *avant* la commande dans la même expression serait
             // dépliée aussi (`repeat-unfold-all.ly`).
             unfold_repeats: false,
+            last_chord_name: None,
             repeat_tremolo: None,
             segno_fine: None,
             auto_beaming,
@@ -677,6 +690,7 @@ impl<'a> Interpreter<'a> {
                         breath: None,
                         sim_chord: false,
                         voice_context: interpreter.voice_context,
+                        chord_name: None,
                     })),
                 });
                 interpreter.order += 1;
@@ -1022,6 +1036,7 @@ impl<'a> Interpreter<'a> {
             temporary,
             sim_chord,
             unfold_repeats: self.unfold_repeats,
+            last_chord_name: self.last_chord_name.clone(),
             repeat_tremolo: None,
             auto_beaming: self.auto_beaming,
             tag_stack: self.tag_stack.clone(),
@@ -2004,6 +2019,11 @@ impl<'a> Interpreter<'a> {
         // figure explicite est conservée pour distinguer `R4.` (silence daté)
         // de `R` nu (`lily/parser.yy:3117`).
         let multi_rest_explicit = matches!(&chord.kind, ChordKind::MultiRest { explicit: true });
+        // Un nom de `\chordmode` est porté par toutes les têtes de l'accord.
+        // Il sert à graver le symbole dans un contexte `ChordNames` ; les
+        // notes, elles, restent la réalisation MIDI d'un `\chordmode` en
+        // `Staff` (`lily/parser.yy`, `chord_body`).
+        let mut chord_name: Option<String> = None;
         let mut content = match &chord.kind {
             ChordKind::Notes(notes) => {
                 // La référence relative est celle de la première note de
@@ -2015,7 +2035,7 @@ impl<'a> Interpreter<'a> {
                     PostEvent::HeadExact(group) => Some(group.clone()),
                     _ => None,
                 });
-                let notes = if let Some(group) = head_override {
+                let original_notes = if let Some(group) = head_override {
                     notes
                         .iter()
                         .map(|note| {
@@ -2027,7 +2047,7 @@ impl<'a> Interpreter<'a> {
                 } else {
                     notes.clone()
                 };
-                let notes = self.chord_notes(&notes);
+                let notes = self.chord_notes(&original_notes);
                 if is_rest {
                     ChordContent::Rest {
                         visible: !chord.invisible,
@@ -2042,6 +2062,12 @@ impl<'a> Interpreter<'a> {
                     self.last_chord_notes = Some(notes.clone());
                     if chord.bracketed {
                         self.last_event_chord_notes = Some(notes.clone());
+                    }
+                    chord_name = original_notes
+                        .iter()
+                        .find_map(|note| note.chord_name.clone());
+                    if chord_name.is_some() {
+                        self.last_chord_name = chord_name.clone();
                     }
                     ChordContent::Notes(notes)
                 }
@@ -2065,6 +2091,7 @@ impl<'a> Interpreter<'a> {
                     // référence des deux mécanismes de répétition.
                     self.last_chord_notes = Some(notes.clone());
                     self.last_event_chord_notes = Some(notes.clone());
+                    chord_name = self.last_chord_name.clone();
                     ChordContent::Notes(notes)
                 }
                 None => {
@@ -2082,6 +2109,7 @@ impl<'a> Interpreter<'a> {
                     for note in &mut notes {
                         note.tie = false;
                     }
+                    chord_name = self.last_chord_name.clone();
                     ChordContent::Notes(notes)
                 }
                 None => {
@@ -2229,6 +2257,7 @@ impl<'a> Interpreter<'a> {
             breath: breaths.first().copied(),
             sim_chord: self.sim_chord,
             voice_context: self.voice_context,
+            chord_name,
         };
         if !self.tags_pass_filters() {
             // Le filtre retire ces notes AVANT l'interprétation chez LilyPond :
@@ -2695,6 +2724,7 @@ impl<'a> Interpreter<'a> {
             temporary: self.temporary,
             sim_chord: self.sim_chord,
             unfold_repeats: self.unfold_repeats,
+            last_chord_name: self.last_chord_name.clone(),
             repeat_tremolo: None,
             auto_beaming: self.auto_beaming,
             tag_stack: self.tag_stack.clone(),
