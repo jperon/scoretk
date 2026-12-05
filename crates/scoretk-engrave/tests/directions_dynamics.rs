@@ -131,27 +131,42 @@ fn a_dynamic_is_a_glyph_below_the_staff_centred_on_the_note() {
 }
 
 #[test]
-fn a_dynamic_clears_the_lyrics_below_the_staff() {
+fn a_dynamic_sits_between_the_staff_and_the_first_lyric_line() {
     let score = score_with_dynamic_and_lyrics();
     let page = Engraver::new(&score, PageSpec::default())
         .expect("engrave")
         .page(0);
-    let dynamic_top = items_of_kind(&page, "Dynamic")
+    let dynamic = items_of_kind(&page, "Dynamic")
         .into_iter()
         .filter_map(|item| item.bbox(&page))
-        .map(|box_| box_.1)
-        .min()
+        .next()
         .expect("a dynamic");
-    let lyric_bottom = page
+    let staff_bottom = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } => Some(y),
+            _ => None,
+        })
+        .max()
+        .expect("staff lines");
+    let lyric_top = page
         .items
         .iter()
         .filter(|item| item.kind == ItemKind::Lyrics)
         .filter_map(|item| item.bbox(&page))
-        .map(|box_| box_.3)
-        .max()
+        .map(|box_| box_.1)
+        .min()
         .expect("a syllable");
     assert!(
-        dynamic_top > lyric_bottom,
-        "the dynamic must clear the lyric ink: top={dynamic_top}, lyrics bottom={lyric_bottom}"
+        dynamic.1 > staff_bottom,
+        "the dynamic must be below the staff: top={}, staff bottom={staff_bottom}",
+        dynamic.1
+    );
+    assert!(
+        dynamic.3 < lyric_top,
+        "the dynamic must clear the first lyric line above it: dynamic bottom={}, lyrics top={lyric_top}",
+        dynamic.3
     );
 }

@@ -3283,10 +3283,32 @@ pub fn build_page_with_skylines(
                 x += grids[measure].end();
                 event_offset += atom.events.len();
             }
+            // // Port of `Segment::annotations()` / `DynamicsLayout`: a
+            // direction is laid out against the notation's skyline, before
+            // lyrics are placed: a dynamic below the staff then leaves the
+            // space between the staff and the first lyric line, and the
+            // lyrics move down through their own autoplace if they need it.
+            if staff_atoms[system.first..system.first + system.count]
+                .iter()
+                .any(|atom| !atom.directions.is_empty())
+            {
+                let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
+                place_directions(
+                    &mut out,
+                    staff_atoms,
+                    system,
+                    &grids,
+                    left,
+                    y,
+                    part,
+                    spec,
+                    &base,
+                );
+            }
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
-            // lyrics are attached after the notation has been laid out, so
-            // the staff skyline used for autoplace contains no lyric items.
-            // One offset per verse keeps its syllables on one baseline.
+            // lyrics are attached after the notation and its annotations,
+            // so the staff skyline used for autoplace contains both. One
+            // offset per verse keeps its syllables on one baseline.
             let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
             let below_offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec, false);
             let max_verse_above = events
@@ -3352,26 +3374,6 @@ pub fn build_page_with_skylines(
                 max_verse_above,
                 part,
             );
-            // // Port of `Segment::annotations()` / `DynamicsLayout`: an
-            // annotation is laid out after the notation and lyrics whose
-            // skyline it must clear, at its own segment's shared x.
-            if staff_atoms[system.first..system.first + system.count]
-                .iter()
-                .any(|atom| !atom.directions.is_empty())
-            {
-                let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, true);
-                place_directions(
-                    &mut out,
-                    staff_atoms,
-                    system,
-                    &grids,
-                    left,
-                    y,
-                    part,
-                    spec,
-                    &base,
-                );
-            }
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
             // notation and lyrics they must clear. Their shapes then enter
