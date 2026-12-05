@@ -1074,7 +1074,6 @@ fn read_instrument_change(
         midi_port: data.port,
         volume: data.volume,
         pan: data.pan,
-        midi_instrument: None,
         default_velocity: None,
         midi_articulations: Vec::new(),
     };

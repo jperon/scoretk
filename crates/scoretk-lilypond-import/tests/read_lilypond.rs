@@ -10886,3 +10886,12 @@ fn equaliseur_basson_attenue_le_volume_par_defaut() {
     let score = read_lilypond(source).expect("lecture");
     assert_eq!(score.parts[0].instrument.default_velocity, Some(53));
 }
+
+#[test]
+fn equaliseur_english_horn_non_reconnu_garde_90() {
+    let source = "\\version \"2.24.0\"\n\\language \"english\"\n\
+        \\score { \\new Staff \\with { midiInstrument = \"english horn\" } \
+        { \\fixed c' { c4 d e f } } }";
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(score.parts[0].instrument.default_velocity, Some(90));
+}

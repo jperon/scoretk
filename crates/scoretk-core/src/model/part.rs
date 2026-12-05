@@ -94,10 +94,6 @@ pub struct Instrument {
     pub volume: Option<u8>,
     /// Panoramique du canal MIDI (`Channel::controller` 10), 0-127.
     pub pan: Option<u8>,
-    /// Nom de l'instrument MIDI tel que lu par l'import LilyPond
-    /// (`\set Staff.midiInstrument`), pour l'égaliseur d'instrument
-    /// (`ly/midi-init.ly` l. 40-55). `None` pour les autres formats.
-    pub midi_instrument: Option<String>,
     /// Vélocité MIDI par défaut des notes sans nuance explicite pour cet
     /// instrument (LilyPond : `Audio_span_dynamic::DEFAULT_VOLUME` = 90/127,
     /// puis égaliseur). `None` pour les autres formats, qui gardent alors la
@@ -131,7 +127,6 @@ impl Instrument {
             midi_port: None,
             volume: None,
             pan: None,
-            midi_instrument: None,
             default_velocity: None,
             midi_articulations: Vec::new(),
         }

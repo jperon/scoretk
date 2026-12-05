@@ -176,6 +176,9 @@ struct StaffBuild {
     voices: Vec<VoiceBuild>,
     /// Paroles attachées à cette portée.
     lyrics: Vec<LyricsBuild>,
+    /// Nom de `midiInstrument` lu pour cette portée (usage interne :
+    /// égaliseur d'instrument). Non propagé au modèle.
+    midi_instrument: Option<String>,
 }
 
 /// `Audio_staff` auquel appartient réellement une portée du modèle.
@@ -425,6 +428,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                                 group: group_index,
                                 voices: Vec::new(),
                                 lyrics: Vec::new(),
+                                midi_instrument: None,
                             });
                             staves.len() - 1
                         }
@@ -485,6 +489,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                             group: group_index,
                             voices: premiere.voices,
                             lyrics: premiere.lyrics,
+                            midi_instrument: None,
                         };
                         if let Some((pitch, true)) = transposition {
                             let interval = interval_from_pitch(&pitch);
@@ -511,6 +516,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                             group: group_index,
                             voices: sœur.voices,
                             lyrics: sœur.lyrics,
+                            midi_instrument: None,
                         });
                     }
                     continue;
@@ -591,6 +597,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                             group: group_index,
                             voices: sœur.voices,
                             lyrics: sœur.lyrics,
+                            midi_instrument: None,
                         });
                     }
                     continue;
@@ -812,6 +819,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                     group: group_index,
                     voices: premiere.voices,
                     lyrics,
+                    midi_instrument: staff_block.midi_instrument.clone(),
                 });
             }
             // Portées sœurs créées uniquement pour les voix réellement
@@ -825,6 +833,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                     group: group_index,
                     voices: sœur.voices,
                     lyrics: sœur.lyrics,
+                    midi_instrument: None,
                 });
             }
             if let Some((_pitch, true)) = staff_transposition {
@@ -1014,7 +1023,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     // LilyPond : égaliseur d'instrument (`ly/midi-init.ly` l. 40-55) sur les
     // nuances explicites ; le volume par défaut 90/127 est porté par
     // `Instrument::default_velocity`, lu par le rendu MIDI.
-    apply_lilypond_midi_defaults(&mut score);
+    apply_lilypond_midi_defaults(&mut score, &staves);
     score
 }
 
@@ -1760,36 +1769,19 @@ fn apply_midi_levels(instrument: &mut Instrument, expression: Option<f64>, pan: 
 /// (`lily/dynamic-performer.cc` l. 319-334 : le `else` ne fait rien quand
 /// `is_number_pair` est faux).
 fn lilypond_equalizer(name: Option<&str>) -> (f64, f64) {
-    let Some(name) = name else {
-        return (0.0, 1.0);
-    };
-    let lowered = name.to_ascii_lowercase();
-    if lowered.contains("flute")
-        || lowered.contains("piccolo")
-        || lowered.contains("oboe")
-        || lowered.contains("clarinet")
-    {
-        (0.0, 0.7)
-    } else if lowered.contains("bassoon") {
-        (0.0, 0.6)
-    } else if lowered.contains("french horn") || lowered.contains("horn") {
-        (0.1, 0.7)
-    } else if lowered.contains("trumpet") {
-        (0.1, 0.8)
-    } else if lowered.contains("timpani") {
-        (0.2, 0.9)
-    } else if lowered.contains("violin") {
-        (0.2, 1.0)
-    } else if lowered.contains("viola") {
-        (0.1, 0.7)
-    } else if lowered.contains("cello")
-        || lowered.contains("violoncello")
-        || lowered.contains("contrabass")
-        || lowered.contains("double bass")
-    {
-        (0.2, 0.8)
-    } else {
-        (0.0, 1.0)
+    match name {
+        Some("flute") => (0.0, 0.7),
+        Some("oboe") => (0.0, 0.7),
+        Some("clarinet") => (0.0, 0.7),
+        Some("bassoon") => (0.0, 0.6),
+        Some("french horn") => (0.1, 0.7),
+        Some("trumpet") => (0.1, 0.8),
+        Some("timpani") => (0.2, 0.9),
+        Some("violin") => (0.2, 1.0),
+        Some("viola") => (0.1, 0.7),
+        Some("cello") => (0.2, 0.8),
+        Some("contrabass") => (0.2, 0.8),
+        _ => (0.0, 1.0),
     }
 }
 
@@ -1805,16 +1797,10 @@ fn equalize_velocity(value: u8, min: f64, max: f64) -> u8 {
 /// chaque portée (`ly/midi-init.ly` l. 40-55, `lily/dynamic-performer.cc`
 /// `equalize_volume`). Le volume par défaut est porté par
 /// `Instrument::default_velocity`, lu par le rendu MIDI.
-fn apply_lilypond_midi_defaults(score: &mut Score) {
-    let staff_count = score.staves.len();
-    for staff_index in 0..staff_count {
-        let staff_id = score.staves[staff_index].id;
-        let part_id = score.staves[staff_index].part;
-        let name = score.parts[part_id.index()]
-            .instrument
-            .midi_instrument
-            .clone();
-        let (min, max) = lilypond_equalizer(name.as_deref());
+fn apply_lilypond_midi_defaults(score: &mut Score, staves: &[StaffBuild]) {
+    for staff in staves {
+        let staff_id = staff.staff;
+        let (min, max) = lilypond_equalizer(staff.midi_instrument.as_deref());
 
         for measure in &mut score.measures {
             for segment in &mut measure.segments {
@@ -1884,17 +1870,15 @@ fn instrument_for(long_name: &str, short_name: &str, midi_instrument: Option<&st
         instrument.midi_program = Some(*program);
         instrument.track_name = (*track_name).to_owned();
     }
-    // `ly/midi-init.ly` l. 40-55 : `midiInstrument` est la clé de
-    // l'égaliseur, et la source du programme, même quand le nom gravé suggère
-    // un autre instrument.
+    // `scm/midi.scm::midi-program` : la chaîne de `midiInstrument` est la
+    // source du programme, même quand le nom gravé suggère un autre instrument.
     if let Some(entry) = midi_instrument.and_then(midi_instruments::lookup) {
         instrument.midi_program = Some(entry.program);
-        // `ly/performer-init.ly` : les kits utilisent le canal 9.
+        // `scm/midi.scm::percussion?` : les kits utilisent le canal 9.
         if entry.percussion {
             instrument.midi_channel = Some(9);
         }
     }
-    instrument.midi_instrument = midi_instrument.map(str::to_owned);
     let (min, max) = lilypond_equalizer(midi_instrument);
     instrument.default_velocity = Some(equalize_velocity(90, min, max));
     instrument
