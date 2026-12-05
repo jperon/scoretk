@@ -35,9 +35,9 @@ use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, ArticulationType, BarLine, BarLineType, Chord,
     ChordEngraving, ChordRest, ChordRestEngraving, ChordRestKind, Clef, Credit, CreditStyle,
     Duration, Dynamic, Fermata, Fingering, Fraction, Glissando, GlissandoType, GraceChord, Hairpin,
-    HairpinType, Instrument, Jump, LineStyle, Lyrics, LyricsSyllabic, Marker, MarkerType, Measure,
-    Note, NoteId, Part, PartId, PedalInfo, Placement, RehearsalMark, RepeatMark, Rest, RichText,
-    Score, ScoreMetadata, Segment, SegmentAnnotation, SegmentItem, SegmentType, Spanner,
+    HairpinType, Harmony, Instrument, Jump, LineStyle, Lyrics, LyricsSyllabic, Marker, MarkerType,
+    Measure, Note, NoteId, Part, PartId, PedalInfo, Placement, RehearsalMark, RepeatMark, Rest,
+    RichText, Score, ScoreMetadata, Segment, SegmentAnnotation, SegmentItem, SegmentType, Spanner,
     SpannerAnchor, SpannerNotation, SpannerType, Staff, StaffBracket, StaffId, TboxText, Tempo,
     Track, Transpose, Trill, TrillType, Tuplet, TupletId, VOICES,
 };
@@ -45,13 +45,15 @@ use scoretk_lilypond_common::midi_instruments;
 
 mod articulate;
 
-use crate::ast::{Context, Document, GroupKind, LyricsBlock, Music, PitchSpec, StaffBlock};
+use crate::ast::{
+    Context, Document, GroupBlock, GroupKind, LyricsBlock, Music, PitchSpec, StaffBlock,
+};
 use crate::events::{
     arpeggio_object, articulation_objects, breath_object, ornament_objects, ottava_type,
     AnnotationEvent, ChordContent, ChordEvent, EventKind, GraceEvent, InterpretedVoice, MetaEvent,
     RepeatSection, StaffTarget, VoiceEvent,
 };
-use crate::pitch::OctaveState;
+use crate::pitch::{Language, OctaveState};
 use crate::warnings::Warnings;
 use crate::Interpreter;
 
@@ -337,6 +339,17 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     let Some(score_ast) = &document.score else {
         return score;
     };
+    // `Timing` est un contexte de `Score` : un `\time` écrit dans une portée
+    // vaut pour les autres contextes du même `\score`. Les grilles
+    // `ChordNames` n'ont donc pas leur propre mesure : retrouver l'indication
+    // de la musique gravée pour aligner leurs symboles sur les temps.
+    let global_time = score_ast.groups.iter().find_map(|group| {
+        group
+            .staves
+            .iter()
+            .flat_map(|staff| staff.voices.iter())
+            .find_map(|voice| first_time_signature(&voice.music))
+    });
     // Un bloc `\new Lyrics \lyricsto "…"` peut être frère du `\new Voice`
     // dans un `<< … >>` de `\score` : il forme un groupe sans portée. Ces
     // paroles sont conservées et rattachées plus loin à la voix nommée, où
@@ -356,6 +369,74 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     // Les ruptures de section sont posées après la création des mesures :
     // `section_break_before` force l'export MusicXML à réécrire `<transpose>`.
     let mut transposition_breaks: Vec<Fraction> = Vec::new();
+    // Symboles des grilles `ChordNames` : ils sont interprétés avec leur
+    // propre trame (reprises dépliées, alternatives), puis posés sur la
+    // première portée gravée une fois celle-ci construite.
+    let mut pending_harmonies: Vec<(Fraction, Harmony)> = Vec::new();
+    {
+        // Une grille peut être sœur d'une `Staff` au niveau du `\score` ou
+        // imbriquée dans son `<< … >>`. Dans les deux cas, `ChordNames` est
+        // un contexte de gravure : retrouver toutes les grilles de l'arbre
+        // pour poser leurs symboles sur la portée, sans créer de piste.
+        let mut grids: Vec<&GroupBlock> = Vec::new();
+        for group in &score_ast.groups {
+            collect_chord_grids(group, &mut grids);
+        }
+        let language = Language::from_name(&document.language).unwrap_or_default();
+        for grid in grids {
+            let GroupKind::ChordNames { chord_changes } = grid.kind else {
+                continue;
+            };
+            let mut found: Vec<(Fraction, Harmony)> = Vec::new();
+            for staff in &grid.staves {
+                for voice in &staff.voices {
+                    let mut grid_music = voice.music.clone();
+                    if let Some((numerator, denominator)) = global_time {
+                        grid_music = Music::Seq(vec![
+                            Music::Context(Context::Time {
+                                numerator,
+                                denominator,
+                            }),
+                            grid_music,
+                        ]);
+                    }
+                    let (interpreted, _) = Interpreter::run(
+                        &grid_music,
+                        warnings,
+                        &mut next_voice_context,
+                        &mut voice_contexts,
+                        OctaveState {
+                            old_relative: octave_relatif.old_relative,
+                            ..OctaveState::default()
+                        },
+                        Fraction::ZERO,
+                        voice.name.as_deref(),
+                        document.auto_beaming.unwrap_or(true),
+                    );
+                    for event in &interpreted.events {
+                        let EventKind::Chord(chord) = &event.kind else {
+                            continue;
+                        };
+                        let Some(name) = &chord.chord_name else {
+                            continue;
+                        };
+                        if let Some(harmony) = crate::chordnames::harmony(language, name) {
+                            found.push((event.tick, harmony));
+                        }
+                    }
+                }
+            }
+            found.sort_by_key(|(tick, _)| *tick);
+            let mut previous: Option<String> = None;
+            for (tick, harmony) in found {
+                if chord_changes && previous.as_deref() == Some(harmony.text.as_str()) {
+                    continue;
+                }
+                previous = Some(harmony.text.clone());
+                pending_harmonies.push((tick, harmony));
+            }
+        }
+    }
     // Début de l'élément courant d'une séquence `{ … }` : les contextes
     // nommés qui y reparaissent continuent à cette date. Les éléments d'un
     // `<< … >>` ne portent pas la marque et gardent zéro.
@@ -378,6 +459,11 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
         // global de la séquence, qui suit la fin de toutes les portées déjà
         // construites et placerait l'ossia après la musique voisine.
         let group_start = group.absolute_start.unwrap_or(element_start);
+        if matches!(group.kind, GroupKind::ChordNames { .. }) {
+            // Les grilles sont collectées en amont, y compris celles qui sont
+            // imbriquées dans une portée : elles n'ont pas de portée propre.
+            continue;
+        }
         if group.staves.is_empty() {
             // Portée précédente : c'est elle qui porte la voix la plus proche
             // quand les paroles n'ont pas de cible explicite.
@@ -971,6 +1057,21 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
         }
     }
     place_measures(&mut score, &staves, &slots, warnings);
+    // Les grilles `ChordNames` n'ont pas de portée : poser leurs symboles sur
+    // la première portée gravée, à leur tick propre.
+    if let Some(first) = staves.first() {
+        let track = Track::new(first.staff, 0);
+        for (tick, harmony) in &pending_harmonies {
+            place_annotation(
+                &mut score,
+                *tick,
+                track,
+                &AnnotationEvent::Harmony {
+                    harmony: harmony.clone(),
+                },
+            );
+        }
+    }
     apply_accidentals(&mut score);
     place_spanners(&mut score, &staves);
     place_repeats(&mut score, &staves);
@@ -3522,6 +3623,124 @@ fn add_spanner(
     score.add_spanner(spanner);
 }
 
+/// Grilles `ChordNames` d'un groupe, y compris celles imbriquées dans ses
+/// voix (`\context Staff << { \context ChordNames … } … >>`).
+fn collect_chord_grids<'a>(group: &'a GroupBlock, out: &mut Vec<&'a GroupBlock>) {
+    if matches!(group.kind, GroupKind::ChordNames { .. }) {
+        out.push(group);
+        return;
+    }
+    for staff in &group.staves {
+        for voice in &staff.voices {
+            collect_chord_grids_in_music(&voice.music, out);
+        }
+    }
+}
+
+fn collect_chord_grids_in_music<'a>(music: &'a Music, out: &mut Vec<&'a GroupBlock>) {
+    match music {
+        Music::New(group) => {
+            if matches!(group.kind, GroupKind::ChordNames { .. }) {
+                out.push(group);
+            } else {
+                collect_chord_grids(group, out);
+            }
+        }
+        Music::Seq(items) | Music::Sim(items) | Music::SimVoices(items) => {
+            for item in items {
+                collect_chord_grids_in_music(item, out);
+            }
+        }
+        Music::Tag { music, .. } | Music::Filtered { music, .. } => {
+            collect_chord_grids_in_music(music, out)
+        }
+        Music::Context(context) => match context {
+            Context::Tuplet { music, .. }
+            | Context::Grace { music, .. }
+            | Context::Transpose { music, .. }
+            | Context::Harmonic { music, .. }
+            | Context::UnfoldRepeats { music }
+            | Context::Fixed { music, .. }
+            | Context::Relative { music, .. }
+            | Context::NonRelative { music }
+            | Context::Cue { music, .. }
+            | Context::Invisible { music }
+            | Context::Silent { music }
+            | Context::Skipped { music }
+            | Context::Volta { music, .. }
+            | Context::Voices { music, .. }
+            | Context::After { music, .. }
+            | Context::Retrograde { music } => collect_chord_grids_in_music(music, out),
+            Context::PartCombine { first, second } => {
+                collect_chord_grids_in_music(first, out);
+                collect_chord_grids_in_music(second, out);
+            }
+            Context::Repeat {
+                body, alternatives, ..
+            } => {
+                collect_chord_grids_in_music(body, out);
+                for item in alternatives {
+                    collect_chord_grids_in_music(item, out);
+                }
+            }
+            Context::Alternative(items) => {
+                for item in items {
+                    collect_chord_grids_in_music(item, out);
+                }
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+/// Première indication `\time` d'une musique, sous ses enveloppes.
+fn first_time_signature(music: &Music) -> Option<(i32, i32)> {
+    match music {
+        Music::Context(Context::Time {
+            numerator,
+            denominator,
+        }) => Some((*numerator, *denominator)),
+        Music::Seq(items) | Music::Sim(items) | Music::SimVoices(items) => {
+            items.iter().find_map(first_time_signature)
+        }
+        Music::New(group) => group
+            .staves
+            .iter()
+            .flat_map(|staff| staff.voices.iter())
+            .find_map(|voice| first_time_signature(&voice.music)),
+        Music::Tag { music, .. } | Music::Filtered { music, .. } => first_time_signature(music),
+        Music::Context(context) => match context {
+            Context::Tuplet { music, .. }
+            | Context::Grace { music, .. }
+            | Context::Transpose { music, .. }
+            | Context::Harmonic { music, .. }
+            | Context::UnfoldRepeats { music }
+            | Context::Fixed { music, .. }
+            | Context::Relative { music, .. }
+            | Context::NonRelative { music }
+            | Context::Cue { music, .. }
+            | Context::Invisible { music }
+            | Context::Silent { music }
+            | Context::Skipped { music }
+            | Context::Volta { music, .. }
+            | Context::Voices { music, .. }
+            | Context::After { music, .. }
+            | Context::Retrograde { music } => first_time_signature(music),
+            Context::PartCombine { first, second } => {
+                first_time_signature(first).or_else(|| first_time_signature(second))
+            }
+            Context::Repeat {
+                body, alternatives, ..
+            } => first_time_signature(body)
+                .or_else(|| alternatives.iter().find_map(first_time_signature)),
+            Context::Alternative(items) => items.iter().find_map(first_time_signature),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Place une annotation sur le segment du tick.
 fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation: &AnnotationEvent) {
     // Un marqueur de fin (`Fine`, `To Coda`…) ou un saut est gravé à la fin de
@@ -3634,6 +3853,7 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
             staff_text.placement = *placement;
             Annotation::StaffText(staff_text)
         }
+        AnnotationEvent::Harmony { harmony } => Annotation::Harmony(harmony.clone()),
     };
     if let Some(segment) = score.measures[measure_index]
         .segments

@@ -26,9 +26,9 @@ use std::collections::HashMap;
 
 use scoretk_core::model::Fraction;
 use scoretk_core::model::{
-    ArticulationType, BarLine, BarLineType, ChordRestKind, ClefType, DurationType, GraceType,
-    KeyMode, LyricsSyllabic, NoteHeadGroup, Placement, SegmentItem, SegmentType, StaffId, Track,
-    Transpose, Tremolo, TremoloKind,
+    Annotation, ArticulationType, BarLine, BarLineType, ChordRestKind, ClefType, DurationType,
+    GraceType, KeyMode, LyricsSyllabic, NoteHeadGroup, Placement, SegmentItem, SegmentType,
+    StaffId, Track, Transpose, Tremolo, TremoloKind,
 };
 use scoretk_lilypond_import::{
     read_lilypond, read_lilypond_reporting, read_lilypond_with_includes,
@@ -95,6 +95,21 @@ fn barre_normale_est_un_element_de_segment() {
 /// Hauteurs des notes de l'arène, dans l'ordre.
 fn hauteurs(score: &scoretk_core::model::Score) -> Vec<u8> {
     score.notes.iter().map(|note| note.pitch).collect()
+}
+
+/// Symboles d'accord gravés par les contextes `ChordNames`, par tick.
+fn textes_accords(score: &scoretk_core::model::Score) -> Vec<String> {
+    let mut result = Vec::new();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for entry in &segment.annotations {
+                if let Annotation::Harmony(harmony) = &entry.annotation {
+                    result.push(harmony.text.clone());
+                }
+            }
+        }
+    }
+    result
 }
 
 /// Durées des attaques seules (les prolongations d'un accord coupé à une
@@ -5039,9 +5054,9 @@ fn markup_sans_accolades_ne_mange_pas_la_musique() {
 
 #[test]
 fn grille_daccords_a_cote_dune_melodie() {
-    // `\chords` décrit une grille d'accords que LilyPond joue dans son MIDI
-    // (track dédié, vérifié en 2.26). La grille précède la mélodie dans la
-    // source : ses notes doivent donc venir en premier.
+    // `\chords` ouvre un contexte `ChordNames` (`lily/parser.yy`,
+    // `mode_changing_head_with_context`) : la grille fournit des symboles
+    // d'accord sur la portée de la mélodie, pas une portée de notes.
     let source = "\\version \"2.24.0\"\n\
          \\language \"english\"\n\
          \\score { <<\n\
@@ -5049,22 +5064,20 @@ fn grille_daccords_a_cote_dune_melodie() {
            \\new Staff { c'4 d'4 }\n\
          >> }";
     let score = read_lilypond(source).expect("lecture");
-    assert_eq!(
-        hauteurs(&score),
-        vec![60, 64, 67, 70, 62, 65, 69, 60, 62],
-        "accords joués puis mélodie"
-    );
+    assert_eq!(score.staves.len(), 1, "une seule portée");
+    assert_eq!(hauteurs(&score), vec![60, 62], "mélodie seule");
+    assert_eq!(textes_accords(&score), vec!["C7", "Dm"]);
     let durees_melodie: Vec<Fraction> = score
         .measures
         .iter()
         .flat_map(|measure| measure.segments.iter())
-        .filter_map(|segment| segment.chord_rest(Track::from_raw(4)))
+        .filter_map(|segment| segment.chord_rest(Track::from_raw(0)))
         .map(|chord_rest| chord_rest.duration.ticks())
         .collect();
     assert_eq!(
         durees_melodie,
         vec![Fraction::new(1, 4); 2],
-        "durées de la mélodie (piste 4)"
+        "durées de la mélodie"
     );
     assert_eq!(score.measures.len(), 1, "mesures");
 
@@ -5077,22 +5090,19 @@ fn grille_daccords_a_cote_dune_melodie() {
 
 #[test]
 fn grille_daccords_jouee_dans_le_midi() {
-    // Vérifié en compilant ces sources avec LilyPond 2.26 : `\chords` et les
-    // contextes ChordNames produisent une piste MIDI jouée, avec les notes des
-    // accords. Seules les grilles de chiffres (FiguredBass) restent muettes.
+    // `\chords` et les contextes ChordNames gravent leurs noms avec
+    // `Chord_name_engraver` (`scm/scheme-engravers.scm`) : ils ne créent pas
+    // une portée de notes. L'écrivain MIDI réalise ensuite ces symboles.
     let source = "\\version \"2.26.0\"\n\
          \\language \"english\"\n\
          \\score { <<\n\
            \\new Staff { \\time 2/4 c'4 d'4 | e'4 f'4 }\n\
            \\chords { c:7 d:m }\n\
          >> }";
-    let score = read_lilypond(source).expect("lecture de la grille jouée");
-    // C7 = 60/64/67/70, Dm = 62/65/69, puis la mélodie en do central.
-    assert_eq!(
-        hauteurs(&score),
-        vec![60, 62, 64, 65, 60, 64, 67, 70, 62, 65, 69],
-        "mélodie puis accords joués"
-    );
+    let score = read_lilypond(source).expect("lecture de la grille");
+    assert_eq!(score.staves.len(), 1, "une seule portée");
+    assert_eq!(hauteurs(&score), vec![60, 62, 64, 65], "mélodie seule");
+    assert_eq!(textes_accords(&score), vec!["C7", "Dm"]);
     assert_eq!(
         durees_ecrites(&score),
         vec![Fraction::new(1, 4); 4],
@@ -5104,19 +5114,16 @@ fn grille_daccords_jouee_dans_le_midi() {
         "deux mesures avec barre de contrôle"
     );
 
-    // `\new ChordNames` et `\context ChordNames` jouent aussi, y compris avec
-    // `\chordmode` explicite dans une variable et un `\with` sur le contexte.
+    // `\new ChordNames` et `\context ChordNames` portent aussi des symboles,
+    // y compris avec `\chordmode` explicite dans une variable et un `\with`.
     let new_context = read_lilypond(
         "grille = \\chordmode { c2 c:m7 }\n\
          \\score { << \\new ChordNames \\with { chordChanges = ##t } \\grille \
          \\new Staff { c'2 d'2 } >> }",
     )
     .expect("grille \\new ChordNames");
-    assert_eq!(
-        hauteurs(&new_context),
-        vec![60, 64, 67, 60, 63, 67, 70, 60, 62],
-        "accords de la grille puis mélodie"
-    );
+    assert_eq!(hauteurs(&new_context), vec![60, 62], "mélodie seule");
+    assert_eq!(textes_accords(&new_context), vec!["C", "Cm7"]);
     assert_eq!(new_context.measures.len(), 1, "une mesure");
     let existing = read_lilypond(
         "grille = \\chordmode { c1 c:m }\n\
@@ -5124,11 +5131,8 @@ fn grille_daccords_jouee_dans_le_midi() {
          \\new Staff { c'1 d'1 } >> }",
     )
     .expect("grille \\context ChordNames");
-    assert_eq!(
-        hauteurs(&existing),
-        vec![60, 64, 67, 60, 63, 67, 60, 62],
-        "accords du contexte puis mélodie"
-    );
+    assert_eq!(hauteurs(&existing), vec![60, 62], "mélodie seule");
+    assert_eq!(textes_accords(&existing), vec!["C", "Cm"]);
 
     // Cas « non concerné » : FiguredBass reste une grille muette.
     let figures = read_lilypond(
@@ -5137,25 +5141,31 @@ fn grille_daccords_jouee_dans_le_midi() {
     )
     .expect("grille de chiffres");
     assert_eq!(hauteurs(&figures), vec![60, 62, 64, 65], "mélodie seule");
+    assert!(textes_accords(&figures).is_empty());
 }
 
 #[test]
 fn grilles_de_chiffres_non_jouees_et_fin_de_flux() {
-    // Une grille d'accords comme seule musique est jouée, sans avertissement.
+    // Une grille d'accords comme seule musique ne crée pas de portée de
+    // notes. Sans portée gravée, le modèle n'a pas de segment où poser les
+    // harmonies : la grille est alors livrée sans symbole, sans avertissement
+    // (limite documentée dans `docs/agents/lilypond.md`).
     let (score, warnings) = read_lilypond_reporting("\\version \"2.24.0\"\n\\chords { c:7 d:m }")
         .expect("grille seule");
-    assert_eq!(hauteurs(&score), vec![60, 64, 67, 70, 62, 65, 69]);
+    assert!(hauteurs(&score).is_empty(), "pas de portée de notes");
+    assert!(textes_accords(&score).is_empty(), "pas de portée porteuse");
     assert!(
         !warnings.iter().any(|w| w.message.contains("grille")),
-        "aucun avertissement sur une grille jouée : {warnings:?}"
+        "aucun avertissement sur une grille de symboles : {warnings:?}"
     );
     // Cas limite : fin de fichier sans argument après `\chordmode`.
     let score = read_lilypond("\\version \"2.24.0\"\n\\chordmode").expect("chordmode seul en fin");
     assert!(hauteurs(&score).is_empty(), "aucune note en fin de fichier");
 
-    // `\figures` et `\new FiguredBass` restent des grilles muettes ; la grille
-    // `\new ChordNames` joue, avec des notes seules (pas de triade sans
-    // `\chordmode`, comme dans le MIDI de LilyPond 2.26).
+    // `\figures` et `\new FiguredBass` restent des grilles muettes ; un
+    // `\new ChordNames` sans `\chordmode` ne porte pas de nom d'accord
+    // analysable, donc aucun symbole (les notes n'en sont pas pour autant
+    // gravées sur une portée).
     let source = "\\version \"2.24.0\"\n\
          \\language \"english\"\n\
          \\score { <<\n\
@@ -5167,23 +5177,23 @@ fn grilles_de_chiffres_non_jouees_et_fin_de_flux() {
     let score = read_lilypond(source).expect("lecture");
     assert_eq!(
         hauteurs(&score),
-        vec![48, 50, 60, 62, 64, 65],
-        "grille jouée puis mélodie (chiffres ignorés)"
+        vec![60, 62, 64, 65],
+        "mélodie seule (chiffres et grille sans nom ignorés)"
     );
+    assert!(textes_accords(&score).is_empty());
     let durees_melodie: Vec<Fraction> = score
         .measures
         .iter()
         .flat_map(|measure| measure.segments.iter())
-        .filter_map(|segment| segment.chord_rest(Track::from_raw(4)))
+        .filter_map(|segment| segment.chord_rest(Track::from_raw(0)))
         .map(|chord_rest| chord_rest.duration.ticks())
         .collect();
     assert_eq!(
         durees_melodie,
         vec![Fraction::new(1, 4); 4],
-        "durées de la mélodie (piste 4)"
+        "durées de la mélodie"
     );
-    // La grille en blanches couvre deux mesures, la mélodie une seule.
-    assert_eq!(score.measures.len(), 2, "mesures");
+    assert_eq!(score.measures.len(), 1, "mesures");
 }
 
 #[test]
@@ -5653,7 +5663,7 @@ fn chordmode_marque_octave_et_duree() {
     let score = read_lilypond(
         "\\version \"2.24.0\"\n\
          \\score { <<\n\
-           \\new ChordNames \\chordmode { \\fixed c, { bes,2 f } }\n\
+           \\new Staff \\chordmode { \\fixed c, { bes,2 f } }\n\
            \\new Staff \\fixed c\'\' { c1 }\n\
          >> }",
     )
@@ -5736,28 +5746,25 @@ fn chordmode_dans_une_portee_joue_les_accords() {
     assert_eq!(hauteurs(&seul), vec![60, 63, 67]);
     assert_eq!(durees_ecrites(&seul), vec![Fraction::new(1, 4)]);
 
-    // Les deux idiomatiques `\new` et `\context` sous ChordNames jouent la
-    // grille (vérifié contre le MIDI de LilyPond 2.26) : c = 60/64/67,
-    // c:m = 60/63/67, puis la portée ordinaire.
+    // Les deux idiomatiques `\new` et `\context` sous ChordNames gravent des
+    // symboles sur la portée de la mélodie : c = « C », c:m = « Cm ».
     let jouee = read_lilypond(
         "\\score { << \\new ChordNames \\chords { c1 c:m } \
          \\new Staff { c'2 d' e' f' } >> }",
     )
     .expect("grille \\new ChordNames");
-    assert_eq!(
-        hauteurs(&jouee),
-        vec![60, 64, 67, 60, 63, 67, 60, 62, 64, 65]
-    );
+    assert_eq!(jouee.staves.len(), 1, "une seule portée");
+    assert_eq!(hauteurs(&jouee), vec![60, 62, 64, 65], "mélodie seule");
+    assert_eq!(textes_accords(&jouee), vec!["C", "Cm"]);
     let contexte = read_lilypond(
         "grille = \\chordmode { c1 c:m }\n\
          \\score { << \\context ChordNames \\with { chordChanges = ##t } \\grille \
          \\new Staff { c'2 d' e' f' } >> }",
     )
     .expect("grille en \\context");
-    assert_eq!(
-        hauteurs(&contexte),
-        vec![60, 64, 67, 60, 63, 67, 60, 62, 64, 65]
-    );
+    assert_eq!(contexte.staves.len(), 1, "une seule portée");
+    assert_eq!(hauteurs(&contexte), vec![60, 62, 64, 65], "mélodie seule");
+    assert_eq!(textes_accords(&contexte), vec!["C", "Cm"]);
 }
 
 /// `\ottava` ne transpose pas le MIDI de LilyPond (Notation Reference §1.3.3 :
@@ -8259,7 +8266,7 @@ fn make_clusters_ne_joue_pas_de_notes() {
 fn accord_chordmode_min7() {
     // `scm/chord-entry.scm:235,252` : `min` est un modificateur appliqué à
     // l'accord de base `7`, donc `c:min7` = do, mi♭, sol, si♭.
-    let src = "\\version \"2.24.0\"\n\\chords { c:min7 }\n";
+    let src = "\\version \"2.24.0\"\n\\new Staff \\chordmode { c:min7 }\n";
     let score = read_lilypond(src).expect("lecture");
     assert_eq!(
         score.notes.iter().map(|n| n.pitch).collect::<Vec<_>>(),
@@ -8316,7 +8323,7 @@ fn accord_chordmode_min11() {
     // appliqué à l'accord de base construit depuis le degré qui suit, donc
     // `c:min11` = do, mi♭, sol, si♭, ré, fa (vérifié dans le MIDI de
     // référence produit par LilyPond 2.24).
-    let src = "\\version \"2.24.0\"\n\\chords { c:min11 }\n";
+    let src = "\\version \"2.24.0\"\n\\new Staff \\chordmode { c:min11 }\n";
     let score = read_lilypond(src).expect("lecture");
     assert_eq!(
         score.notes.iter().map(|n| n.pitch).collect::<Vec<_>>(),
@@ -11066,13 +11073,15 @@ fn test_des_glyphes_genere_le_score_de_reference() {
         \\include \"accidental-glyphs-test.ily\"\n\
         \\test \"accidentals.sharp\" #1/2 ##f\n";
     let score = read_lilypond(source).expect("lecture");
-    assert_eq!(hauteurs(&score), vec![61, 73, 73, 73, 73, 73, 73, 73]);
+    // Sept notes de portée : la huitième venait du contexte `ChordNames`,
+    // qui grave désormais un symbole au lieu d'une portée de notes.
+    assert_eq!(hauteurs(&score), vec![61, 73, 73, 73, 73, 73, 73]);
     let quart = "\\version \"2.24.0\"\n\
         \\include \"accidental-glyphs-test.ily\"\n\
         \\test \"accidentals.flat\" #-1/4 ##t\n";
     assert_eq!(
         hauteurs(&read_lilypond(quart).expect("lecture")),
-        vec![60, 72, 72, 72, 72, 72, 72, 72]
+        vec![60, 72, 72, 72, 72, 72, 72]
     );
 }
 

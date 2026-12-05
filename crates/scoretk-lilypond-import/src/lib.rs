@@ -62,6 +62,7 @@
 mod ast;
 mod builder;
 pub mod capabilities;
+mod chordnames;
 
 pub use capabilities::CAPABILITIES;
 mod events;

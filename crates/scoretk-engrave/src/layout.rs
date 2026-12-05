@@ -2955,6 +2955,7 @@ fn place_directions(
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
         .unwrap_or(SP / 2);
     let staff_text_em = (text_em(spec, STAFF_TEXT_FONT_SIZE) as f64 * factor).round() as i32;
+    let harmony_em = (text_em(spec, HARMONY_FONT_SIZE) as f64 * factor).round() as i32;
     let tempo_em = (text_em(spec, TEMPO_FONT_SIZE) as f64 * factor).round() as i32;
     // A `<sym>` inside the tempo text uses that text's em: the 20 pt
     // `tempoMusicalSymbolSize` style applies to standalone symbols, not to
@@ -3042,6 +3043,25 @@ fn place_directions(
                         x,
                         baseline,
                         staff_text_em,
+                        false,
+                        0,
+                    );
+                }
+                DirectionKind::Harmony { text } => {
+                    // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
+                    // chord-symbol style uses its own 12 pt size and position.
+                    let baseline = if below {
+                        y + STAFF_HEIGHT + HARMONY_POS_BELOW
+                    } else {
+                        y + HARMONY_POS_ABOVE
+                    };
+                    place_text_baseline(
+                        out,
+                        ItemKind::Harmony,
+                        text,
+                        x,
+                        baseline,
+                        harmony_em,
                         false,
                         0,
                     );

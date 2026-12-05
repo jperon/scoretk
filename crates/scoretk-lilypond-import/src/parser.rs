@@ -1615,6 +1615,7 @@ impl<'a> Parser<'a> {
                 lyrics: Vec::new(),
             });
         }
+        let mut chord_changes = false;
         let mut kind = GroupKind::from_name(&name);
         // `\new Dynamics` ne porte normalement que des silences (et des
         // indications de nuance) : le jouer comme une portée ordinaire plutôt
@@ -1688,15 +1689,20 @@ impl<'a> Parser<'a> {
                     "midiMergeUnisons" => {
                         merge_unisons = matches!(value.trim(), "#t" | "##t" | "t" | "true")
                     }
+                    "chordChanges" => {
+                        chord_changes = matches!(value.trim(), "#t" | "##t" | "t" | "true")
+                    }
                     _ => {}
                 }
             }
         }
+        if matches!(kind, GroupKind::ChordNames { .. }) {
+            kind = GroupKind::ChordNames { chord_changes };
+        }
 
         // `\new FiguredBass` porte une grille de chiffres que LilyPond ne joue
-        // pas dans le MIDI. `\new ChordNames`, lui, produit bien une piste
-        // jouée (vérifié en compilant une grille avec LilyPond 2.26) : il suit
-        // le chemin ordinaire des portées, ci-dessous, comme `\new DrumStaff`.
+        // pas dans le MIDI. `\new ChordNames`, lui, grave des symboles sur la
+        // portée voisine (voir la branche `ChordNames` plus bas).
         if kind == GroupKind::Other && name == "FiguredBass" {
             self.skip_nonplaying_grid(&name);
             return None;
@@ -1874,13 +1880,71 @@ impl<'a> Parser<'a> {
                     });
                     staff.muted = true;
                 }
-                // Un contexte de **portée** imbriqué (`\context ChordNames`,
-                // `\new Dynamics`…) est un contexte enfant de `Staff`, donc
-                // une piste MIDI distincte (`ly/engraver-init.ly` l. 492 :
-                // `Staff` accepte `ChordNames`). Il doit devenir une portée
-                // sœur ; le laisser dans les voix de la portée faisait
-                // fusionner ses unissons avec la mélodie à l'oracle
-                // (`LullabyBrahms-C` : 17 accords confondus avec la voix).
+                if let GroupKind::ChordNames { .. } = kind {
+                    // Un `ChordNames` est un contexte `Engraver_group`
+                    // (`ly/engraver-init.ly:705`) : les noms sont gravés par
+                    // `Chord_name_engraver` (`scm/scheme-engravers.scm`), pas
+                    // joués comme une portée de notes. On garde la musique
+                    // telle quelle (y compris `\unfoldRepeats` et les
+                    // alternatives) : le constructeur l'interprétera pour
+                    // poser les harmonies sur les temps de la mélodie.
+                    let mut grid = StaffBlock::new();
+                    grid.name = context_name.clone();
+                    // `\new ChordNames \chords { … }` ouvre deux fois le même
+                    // contexte (`\chords` est un `mode_changing_head_with_context`)
+                    // : déplier la grille intérieure au lieu de la laisser
+                    // comme musique opaque de la voix.
+                    if let Music::New(inner) = &content {
+                        if let GroupKind::ChordNames {
+                            chord_changes: changes,
+                        } = inner.kind
+                        {
+                            let mut kind = kind;
+                            if changes && matches!(kind, GroupKind::ChordNames { .. }) {
+                                kind = GroupKind::ChordNames {
+                                    chord_changes: true,
+                                };
+                            }
+                            grid.voices = inner
+                                .staves
+                                .iter()
+                                .flat_map(|staff| staff.voices.iter().cloned())
+                                .collect();
+                            return Some(GroupBlock {
+                                kind,
+                                existing,
+                                sequence_start: false,
+                                absolute_start: None,
+                                instrument_name,
+                                short_instrument_name,
+                                midi_instrument,
+                                staves: vec![grid],
+                                lyrics: Vec::new(),
+                            });
+                        }
+                    }
+                    if !content.is_empty() {
+                        grid.voices.push(VoiceBlock {
+                            name: None,
+                            music: content,
+                        });
+                    }
+                    return Some(GroupBlock {
+                        kind,
+                        existing,
+                        sequence_start: false,
+                        absolute_start: None,
+                        instrument_name,
+                        short_instrument_name,
+                        midi_instrument,
+                        staves: vec![grid],
+                        lyrics: Vec::new(),
+                    });
+                }
+                // Un contexte de **portée** imbriqué (`\new Dynamics`…) est un
+                // contexte enfant de `Staff`, donc une piste MIDI distincte.
+                // Il doit devenir une portée sœur ; le laisser dans les voix de
+                // la portée faisait fusionner ses unissons avec la mélodie.
                 // Les `\new Voice` restent des voix de cette portée.
                 let mut staves = self.staff_blocks_from_content(
                     content,
@@ -4605,13 +4669,21 @@ impl<'a> Parser<'a> {
             // `\figures` et ses alias ouvrent une grille de chiffres non jouée
             // : la sauter, sans faire échouer le fichier.
             _ if is_nonplaying_mode_head(&name) => self.skip_nonplaying_grid(&name),
-            // `\drummode`, `\chordmode` et `\chords` changent l'interprétation
-            // des noms. LilyPond joue ces événements dans son MIDI (y compris
-            // sous ChordNames) : on les lit comme des notes à hauteur MIDI
-            // (tables de `modes.rs`). Le mode est restauré après l'expression
-            // pour ne pas déteindre sur la suite.
+            // `\drummode` et `\chordmode` changent l'interprétation des noms :
+            // dans une `Staff`, LilyPond **joue** ces événements, on les lit
+            // donc comme des notes à hauteur MIDI (tables de `modes.rs`).
+            // `\chords`, lui, est un `mode_changing_head_with_context`
+            // (`lily/parser.yy:2742-2759`) : il ouvre un contexte
+            // `ChordNames`, c'est-à-dire une grille de symboles, pas une
+            // portée. Le mode est restauré après l'expression pour ne pas
+            // déteindre sur la suite.
             "drummode" | "drums" | "chordmode" | "chords" => {
-                let mode = if name == "chordmode" || name == "chords" {
+                let grid = name == "chords";
+                let mut chord_changes = false;
+                if grid && self.eat_command("with") {
+                    chord_changes = chord_changes_in(&self.parse_with_block());
+                }
+                let mode = if name == "chordmode" || grid {
                     NoteMode::Chords
                 } else {
                     NoteMode::Drums
@@ -4625,6 +4697,23 @@ impl<'a> Parser<'a> {
                     // pour une grille ignorée, signaler la limite plutôt que
                     // de faire échouer la lecture.
                     self.warnings.mark_music_ignored();
+                }
+                if grid {
+                    let mut staff = StaffBlock::new();
+                    if !music.is_empty() {
+                        staff.voices.push(VoiceBlock { name: None, music });
+                    }
+                    return Music::New(Box::new(GroupBlock {
+                        kind: GroupKind::ChordNames { chord_changes },
+                        existing: false,
+                        sequence_start: false,
+                        absolute_start: None,
+                        instrument_name: None,
+                        short_instrument_name: None,
+                        midi_instrument: None,
+                        staves: vec![staff],
+                        lyrics: Vec::new(),
+                    }));
                 }
                 music
             }
@@ -5962,6 +6051,11 @@ impl<'a> Parser<'a> {
                         head_group: head.clone(),
                         midi: Some(pitch),
                         transposable: self.note_mode == NoteMode::Chords,
+                        chord_name: if self.note_mode == NoteMode::Chords {
+                            Some(nom.clone())
+                        } else {
+                            None
+                        },
                     })
                     .collect();
                 let chord_posts = self.parse_posts();
@@ -6043,6 +6137,7 @@ impl<'a> Parser<'a> {
             head_group: head,
             midi: None,
             transposable: false,
+            chord_name: None,
         }];
         let (duration, multiplier) = self.resolve_chord_duration(duration, multiplier);
         // Les post-événements peuvent suivre la durée d'un accord.
@@ -6085,6 +6180,7 @@ impl<'a> Parser<'a> {
                 head_group: head,
                 midi: None,
                 transposable: false,
+                chord_name: None,
             });
             self.guard_progress(before);
         }
@@ -8125,9 +8221,9 @@ fn wrap_staves(wrappers: &[Wrapper], staves: &mut [StaffBlock]) {
 fn has_staff_context(music: &Music, group_like: bool, anonyme: bool) -> bool {
     match music {
         Music::New(group) => {
-            group.kind == GroupKind::ChordNames
-                || group.kind == GroupKind::Other
-                || (group_like && group.kind == GroupKind::Staff)
+            // Un `ChordNames` n'est plus une portée : ses noms deviennent des
+            // harmonies sur la portée voisine (voir `parse_context_command`).
+            group.kind == GroupKind::Other || (group_like && group.kind == GroupKind::Staff)
         }
         Music::Sim(items) => items.iter().any(|item| {
             // `\new Staff` à l'intérieur d'un `<< … >>` est créé dans le
@@ -8250,6 +8346,17 @@ fn anonymous_group(music: Music) -> GroupBlock {
 /// par LilyPond et suit le chemin de `chordmode`.
 fn is_nonplaying_mode_head(name: &str) -> bool {
     matches!(name, "figuremode" | "figures")
+}
+
+/// `\with { chordChanges = ##t }` sur un contexte `ChordNames`.
+///
+/// `scm/define-context-properties.scm:233` : « Only show changes in chords
+/// scheme? ». `scm/scheme-engravers.scm` (`Chord_name_engraver`) ne pose le
+/// symbole que si son texte diffère de la propriété `lastChord`.
+fn chord_changes_in(properties: &[(String, String)]) -> bool {
+    properties.iter().any(|(name, value)| {
+        name == "chordChanges" && matches!(value.trim(), "#t" | "##t" | "t" | "true")
+    })
 }
 
 /// Commandes de changement de mode (`mode_changing_head` et

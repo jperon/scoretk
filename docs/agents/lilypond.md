@@ -536,10 +536,10 @@ not of reader regressions.
 ### Reading limits
 
 - **Subset**, not full LilyPond: Scheme, `\figuremode`,
-  `\partCombine`, `\paper` are ignored with a warning. `\chords` /
-  `\new ChordNames` remains a display grid that is not played (as before);
-  a conformant export would write `<harmony>` for these grids, which the pivot
-  model can carry but the reader does not yet produce. `\book` and
+  `\partCombine`, `\paper` are ignored with a warning. `\chords`,
+  `\new ChordNames` and `\context ChordNames` now produce `Annotation::Harmony`
+  symbols on the engraved staff (§18), not a staff of played notes; `\chordmode`
+  inside a `Staff` still produces played notes. `\book` and
   `\bookpart` are traversed (their `\header`, their `\score` and their
   top-level music).
 - **`\context Staff`**: found at score level, it opens a
@@ -11283,3 +11283,42 @@ the additive reading dialect (`scoretk::read_lilypond_with_dialect`) on the CLI
 and in the facade: without `--ly-gregorian`, a `\new VaticanaVoice` is read by
 the general parser and no Gregorian payload is restored. Without the flag,
 nothing changes. The honest measured figure is in `docs/agents/gabc.md` §26.
+
+## 18. Chord-name grids become harmonies (2026-12-05)
+
+`\chords`, `\new ChordNames` and `\context ChordNames` open an
+`Engraver_group` (`lily/parser.yy`, `mode_changing_head_with_context` at
+2742-2759; `ly/engraver-init.ly:705`), **not** a `Staff`: LilyPond engraves
+their names with `Chord_name_engraver` (`scm/scheme-engravers.scm:1581-1610`).
+The reader now interprets the grid with the score's global `\time`, unfolds
+its `\unfoldRepeats`/`\alternative` structure, and attaches each name as an
+`Annotation::Harmony` on the first engraved staff at its own tick. No staff or
+part is created for the grid; `\chordmode` inside a `Staff` still plays notes.
+The engraver draws `Annotation::Harmony` in the 12 pt chord-symbol style just
+above the staff, and the MusicXML writer emits `<harmony>` (`<root>`, `<kind>`,
+optional `<bass>`) for the same annotation.
+
+`chordChanges = ##t` is read from the context's `\with` block: only a change
+of displayed text produces a new symbol, mirroring
+`Chord_name_engraver`'s comparison with `lastChord`
+(`scm/scheme-engravers.scm:1597-1607`) and
+`scm/define-context-properties.scm:233`. Without the property, every chord
+gets a symbol. Names follow LilyPond's default nomenclature: the root uses
+`chordRootNamer = #(chord-name:markup 'english)` (`\englishChords`,
+`ly/property-init.ly:285-291`), capitalised by `conditional-string-capitalize`
+(`scm/chord-name.scm:166`), the minor modifier is `"m"`
+(`minorChordModifier`, `ly/engraver-init.ly:945`; `default-chord-modifier-list`,
+`scm/chord-entry.scm:251-257`) and the raised degrees come from
+`ignatzek-format-chord-name` (`scm/chord-ignatzek-names.scm:99-144`): `a:m` →
+`Am`, `c:7` → `C7`. Complex altered degrees are approximated by the written
+digits; a grid used as the score's only music has no staff to carry its
+harmonies and is therefore empty in the model.
+
+Reduced tests: `crates/scoretk-lilypond-import/tests/chordnames.rs` (single
+staff, exact harmony ticks, both `ChordNames` forms, `\chords`, `chordChanges`,
+MusicXML) and the two older grid tests updated to the new semantics. On
+`LaMouetteGrise_EtBerceDansLaBrise.ly`, the extra staff of chord notes is gone;
+`Am Dm Em Am` appear above the melody and the lyrics sit directly below it,
+both directly and through the MusicXML round trip. The remaining difference
+from LilyPond's PDF is page layout (the reference is A6, the render uses the
+CLI's 1072×1448 px page), not musical content.
