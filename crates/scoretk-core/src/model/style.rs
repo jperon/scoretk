@@ -376,12 +376,7 @@ impl StyleSettings {
             "pageEvenBottomMargin" => Self::set_number(&mut self.page_even_bottom_margin_in, value),
             "pageOddBottomMargin" => Self::set_number(&mut self.page_odd_bottom_margin_in, value),
             "pageTwosided" => self.page_two_sided = flag(value),
-            "lyricsPlacement" => {
-                self.lyrics_placement = match value {
-                    "above" | "1" => Placement::Above,
-                    _ => Placement::Below,
-                };
-            }
+            "lyricsPlacement" => Self::set_placement(&mut self.lyrics_placement, value),
             "titleFontSize" => Self::set_number(&mut self.title_font_size, value),
             "subtitleFontSize" => Self::set_number(&mut self.subtitle_font_size, value),
             "composerFontSize" => Self::set_number(&mut self.composer_font_size, value),
@@ -499,6 +494,17 @@ impl StyleSettings {
             if number > 0.0 && number.is_finite() {
                 *field = number;
             }
+        }
+    }
+
+    /// Lit un placement de style. MuseScore 4 écrit `PlacementV` en entier
+    /// (`Above = 0`, `Below = 1`, `engraving/types/types.h`) ; les fichiers 3.x
+    /// utilisent les graphies `above`/`below`. Une valeur inconnue est ignorée.
+    fn set_placement(field: &mut Placement, value: &str) {
+        match value {
+            "0" | "above" => *field = Placement::Above,
+            "1" | "below" => *field = Placement::Below,
+            _ => {}
         }
     }
 
@@ -635,5 +641,22 @@ mod tests {
         assert_eq!(style.page_even_top_margin_in, 0.0);
         style.set_value("Spatium", "0");
         assert!(style.spatium_mm > 0.0);
+    }
+
+    #[test]
+    fn placement_entier_du_style_lyrics() {
+        // MuseScore 4 stores `PlacementV` as an integer: 0 = ABOVE, 1 = BELOW
+        // (`score_style.mss`: lyricsPlacement 1, tempoPlacement 0…).
+        let mut style = StyleSettings::default();
+        style.set_value("lyricsPlacement", "1");
+        assert_eq!(style.lyrics_placement, Placement::Below);
+        style.set_value("lyricsPlacement", "0");
+        assert_eq!(style.lyrics_placement, Placement::Above);
+
+        // The 3.x string spellings remain valid.
+        style.set_value("lyricsPlacement", "above");
+        assert_eq!(style.lyrics_placement, Placement::Above);
+        style.set_value("lyricsPlacement", "below");
+        assert_eq!(style.lyrics_placement, Placement::Below);
     }
 }

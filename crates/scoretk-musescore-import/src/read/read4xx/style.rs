@@ -111,5 +111,14 @@ mod tests {
             read_placement("<Style><lyricsPlacement>above</lyricsPlacement></Style>"),
             Placement::Above
         );
+        // MuseScore 4 écrit `PlacementV` en entier : 0 = above, 1 = below.
+        assert_eq!(
+            read_placement("<Style><lyricsPlacement>1</lyricsPlacement></Style>"),
+            Placement::Below
+        );
+        assert_eq!(
+            read_placement("<Style><lyricsPlacement>0</lyricsPlacement></Style>"),
+            Placement::Above
+        );
     }
 }
