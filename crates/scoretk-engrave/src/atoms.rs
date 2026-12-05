@@ -1559,10 +1559,9 @@ pub struct TextMetrics {
     pub harmony_em: i32,
     /// Tempo text em (`computePadding`, `:1567-1581`).
     pub tempo_em: i32,
-    /// Whether enlarged chord symbols reserve their own width in the spacing
-    /// pass. Off on the print path (`TEXT_WIDTH_SPACING` and the 4.5 default
-    /// are byte-identical); on when the caller scales the text size, so two
-    /// neighbouring harmony labels cannot overlap after they grow.
+    /// Whether chord symbols reserve their own width, plus
+    /// `HARMONY_HARMONY_DISTANCE`, in the spacing pass. `TEXT_WIDTH_SPACING`
+    /// keeps the other text families off the print path.
     pub harmony_spacing: bool,
 }
 
@@ -1588,7 +1587,7 @@ impl TextMetrics {
             ),
             harmony_em: text_em(style.spatium_mm, 12.0, text_scale),
             tempo_em: text_em(style.spatium_mm, 12.0, text_scale),
-            harmony_spacing: false,
+            harmony_spacing: true,
         }
     }
 
@@ -1600,9 +1599,7 @@ impl TextMetrics {
             lyric_em: crate::layout::lyric_em(spec),
             harmony_em: crate::layout::harmony_em(spec),
             tempo_em: crate::layout::text_em(spec, 12.0),
-            harmony_spacing: spec
-                .lyric_size_mei
-                .is_some_and(|size| size != crate::options::VEROVIO_LYRIC_SIZE),
+            harmony_spacing: true,
         }
     }
 
@@ -1922,6 +1919,10 @@ fn compute_staff(
     // at a measure boundary; it is dropped when the system ends.
     let mut prev_lyrics: alloc::vec::Vec<Option<(i32, i32, LyricsSyllabic)>> =
         alloc::vec::Vec::new();
+    // Harmony shapes also reach across measure boundaries: a label on the
+    // first chord of a measure must clear the last one of the previous measure
+    // (`horizontalspacing.cpp:47-89` works on a whole system).
+    let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
     let mut system_x = 0;
 
     // Indices in the full `Score::measures`; the vector is compacted only for
@@ -2108,9 +2109,9 @@ fn compute_staff(
             }
         }
         // Harmony/tempo shapes are measured but kept off (§9.23), except for
-        // chord symbols when the caller enlarges them; lyrics use the pairwise
-        // shape spacing below instead.
-        let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
+        // chord symbols: `paddingtable.cpp:184` gives Harmony/Harmony a
+        // `harmonyHarmonyDistance` gap at every text size. Lyrics use the
+        // pairwise shape spacing below instead.
         let mut text_extra = 0;
         let last_cr_segment = measure
             .segments
@@ -2371,10 +2372,10 @@ fn compute_staff(
                 let text_widths = if TEXT_WIDTH_SPACING {
                     attached_text_widths(segment, metrics)
                 } else if metrics.harmony_spacing {
-                    // The default print path keeps its measured widths off;
-                    // once the caller enlarges chord symbols, their shapes
-                    // must take part in `minHorizontalDistance` to avoid
-                    // neighbouring labels running into each other.
+                    // MuseScore's padding table gives Harmony/Harmony a
+                    // `harmonyHarmonyDistance` gap at any text size. Reserve
+                    // the drawn width of the label here; the distance is
+                    // added when the next label is spaced.
                     let widths = attached_text_widths(segment, metrics);
                     [0, widths[1], 0]
                 } else {
@@ -2390,15 +2391,17 @@ fn compute_staff(
                     }
                     // A chord symbol is left aligned on its segment
                     // (`harmonyAlign`, `place_directions`): its ink occupies
-                    // `[x, x + width]`, so the previous label's *whole* width
-                    // must be cleared. The centred-text rule below halves the
-                    // two widths for tempo, which stays on the old path.
+                    // `[x, x + width]`, so the previous label's whole width
+                    // plus `harmonyHarmonyDistance` must be cleared
+                    // (`paddingtable.cpp:183-184`, `styledef.cpp:357-358`).
+                    // The centred-text rule below halves the two widths for
+                    // tempo, which stays on the old path.
                     let needed = if metrics.harmony_spacing && index == 1 {
-                        last_text[index].1
+                        last_text[index].1 + crate::style::HARMONY_HARMONY_DISTANCE
                     } else {
                         (last_text[index].1 + width) / 2
                     };
-                    let have = x - last_text[index].0;
+                    let have = measure_origin + x - last_text[index].0;
                     if have < needed {
                         let deficit = needed - have;
                         if metrics.harmony_spacing && index == 1 {
@@ -2423,7 +2426,7 @@ fn compute_staff(
                 }
                 for index in [1, 2] {
                     if text_widths[index] > 0 {
-                        last_text[index] = (x, text_widths[index]);
+                        last_text[index] = (measure_origin + x, text_widths[index]);
                     }
                 }
                 // // Port of `horizontalspacing.cpp:262-327`
@@ -3027,6 +3030,7 @@ fn compute_staff(
         if line_break {
             system_x = 0;
             prev_lyrics.clear();
+            last_text = [(0, 0); 3];
         }
     }
     atoms

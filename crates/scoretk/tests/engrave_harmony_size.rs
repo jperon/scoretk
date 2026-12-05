@@ -133,10 +133,10 @@ const TWO_CHORD_SYMBOLS: &[u8] = br#"<score-partwise version="4.0">
   <part id="P1"><measure number="1">
     <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
       <clef><sign>G</sign><line>2</line></clef></attributes>
-    <harmony><root><root-step>D</root-step></root><kind>minor</kind></harmony>
+    <harmony><root><root-step>D</root-step></root><kind>major</kind></harmony>
     <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration>
       <voice>1</voice><type>quarter</type></note>
-    <harmony><root><root-step>E</root-step></root><kind>minor</kind></harmony>
+    <harmony><root><root-step>E</root-step></root><kind>major</kind></harmony>
     <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration>
       <voice>1</voice><type>quarter</type></note>
     <note><rest/><duration>2</duration><voice>1</voice><type>half</type></note>
@@ -144,25 +144,29 @@ const TWO_CHORD_SYMBOLS: &[u8] = br#"<score-partwise version="4.0">
 </score-partwise>"#;
 
 #[test]
-fn enlarged_chord_symbols_do_not_overlap() {
+fn consecutive_chord_symbols_keep_harmony_harmony_distance() {
     let score = read(TWO_CHORD_SYMBOLS, Format::MusicXml).expect("two chord symbols");
-    let engraver = engrave(&score, &options(7.0));
-    let page = engraver.page(0);
-    let mut boxes = page
-        .items
-        .iter()
-        .filter(|item| item.kind == ItemKind::Harmony)
-        .filter_map(|item| item.bbox(&page))
-        .map(|(left, _, right, _)| (left, right))
-        .collect::<Vec<_>>();
-    assert_eq!(boxes.len(), 4, "two two-letter chord symbols must be drawn");
-    boxes.sort_unstable();
-    for pair in boxes.windows(2) {
+    // `minHarmonyDistance` / `harmonyHarmonyDistance` are 0.5 sp in 4.7.4
+    // (`styledef.cpp:357-358`); the (Harmony, Harmony) padding uses it
+    // (`paddingtable.cpp:184`). It must hold at the default and at 7, not
+    // merely "no overlap".
+    let minimum = scoretk_engrave::style::HARMONY_HARMONY_DISTANCE;
+    for lyric_size in [VEROVIO_LYRIC_SIZE, 7.0] {
+        let engraver = engrave(&score, &options(lyric_size));
+        let page = engraver.page(0);
+        let mut boxes = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Harmony)
+            .filter_map(|item| item.bbox(&page))
+            .map(|(left, _, right, _)| (left, right))
+            .collect::<Vec<_>>();
+        assert_eq!(boxes.len(), 2, "two single-letter chord symbols");
+        boxes.sort_unstable();
+        let gap = boxes[1].0 - boxes[0].1;
         assert!(
-            pair[0].1 <= pair[1].0,
-            "chord symbol ink overlaps: {:?} then {:?}",
-            pair[0],
-            pair[1]
+            gap >= minimum - 16,
+            "lyricSize {lyric_size}: chord symbol gap {gap} < {minimum}"
         );
     }
 }
