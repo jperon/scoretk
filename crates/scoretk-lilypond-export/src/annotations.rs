@@ -27,7 +27,7 @@
 //! (`rehearsalmark.h`), accords chiffrés (`harmony.h`) et points d'orgue
 //! (`fermata.h`).
 
-use scoretk_core::model::{Annotation, FermataType, Placement, Tick};
+use scoretk_core::model::{Annotation, FermataType, Placement, Tempo, Tick};
 
 use crate::event::{after, before, Event};
 use crate::text;
@@ -84,13 +84,12 @@ pub(crate) fn events(annotation: &Annotation, tick: Tick) -> Vec<Event> {
             // par LilyPond et relu comme le symbole du modèle. Le texte n'est
             // donc plus perdu quand il ne contient que `♩ = N`.
             let plain = text::rich_text_standard(&tempo.text);
-            let label = if plain.trim().is_empty() {
+            let metronome_only = is_metronome_mark(tempo);
+            let label = if plain.trim().is_empty() || metronome_only {
                 String::new()
             } else {
                 format!("\"{}\"", plain.trim())
             };
-            // LilyPond 2.26 n'accepte qu'un entier exact après `4 =` :
-            // `4 = 120.5` et `#(ly:make-moment 241 2)` sont refusés par le
             // compilateur (« n'est pas un nombre exact sans signe »). Un BPM
             // décimal n'a donc pas de représentation standard ici ; le texte
             // garde la valeur écrite par MuseScore.
@@ -186,6 +185,31 @@ fn fermata_command(kind: FermataType) -> Option<&'static str> {
     Some(command)
 }
 
+/// Vrai si le texte du tempo n'est qu'une marque métronomique cohérente avec
+/// l'unité et le tempo émis (`4 = N`), auquel cas l'écrire en texte ferait
+/// doublon avec la marque métronomique de LilyPond.
+fn is_metronome_mark(tempo: &Tempo) -> bool {
+    let Some(bpm) = tempo.beats_per_second else {
+        return false;
+    };
+    let expected = (bpm * 60.0).round() as i64;
+    let plain = tempo.text.plain().trim();
+    let Some(eq) = plain.find(" = ") else {
+        return false;
+    };
+    let (left, right) = plain.split_at(eq);
+    let right = right.trim_start_matches(" = ").trim();
+    if right.parse::<i64>().ok() != Some(expected) {
+        return false;
+    }
+    let left = left.trim();
+    if left.is_empty() {
+        return false;
+    }
+    left.chars()
+        .all(|character| matches!(character, '\u{ECA0}'..='\u{ECB5}' | '\u{ECB7}'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,7 +241,16 @@ mod tests {
         let mut tempo = Tempo::new("\u{ECA5} = 88");
         tempo.beats_per_second = Some(88.0 / 60.0);
         let events = events(&Annotation::Tempo(tempo), Tick::ZERO);
-        assert_eq!(events[0].text, "\\tempo \"♩ = 88\" 4 = 88");
+        assert_eq!(events[0].text, "\\tempo 4 = 88");
+    }
+
+    #[test]
+    fn tempo_metronome_musicxml_ne_double_pas() {
+        // Représentation issue de l'import MusicXML (`<sym>metNoteQuarterUp</sym> = 150`).
+        let mut tempo = Tempo::new("<sym>metNoteQuarterUp</sym> = 150");
+        tempo.beats_per_second = Some(150.0 / 60.0);
+        let events = events(&Annotation::Tempo(tempo), Tick::ZERO);
+        assert_eq!(events[0].text, "\\tempo 4 = 150");
     }
 
     #[test]
