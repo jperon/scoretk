@@ -22,7 +22,7 @@
 //! mesure du C++ réécrit `4/4` en `8/8`, ce que la `Fraction` toujours réduite
 //! du modèle ne peut pas représenter ; l'implémentation doit donc avancer).
 
-use scoretk_core::model::{BarLineType, Fraction, SegmentItem};
+use scoretk_core::model::{BarLineType, Fraction, LyricsSyllabic, Placement, SegmentItem};
 use scoretk_musicxml_import::read_musicxml;
 
 /// Document minimal d'une mesure 4/4 avec une ronde.
@@ -400,4 +400,49 @@ fn staff_details_portee_vide_masquee_pas_invisible() {
             && !score.engraving.style.dont_hide_staves_in_first_system,
         "le style hideEmptyStaves doit être déduit du print-object=\"no\""
     );
+}
+
+/// L'attribut XSD 4.0 `name` de `<lyric>` porte l'étiquette imprimée du
+/// couplet (le `\set stanza` de LilyPond), que `number` ne donne pas : ce
+/// dernier n'est qu'un rang de vers. MuseScore 4.7.4 ignore `name` à la
+/// lecture (`MusicXmlParserLyric::parse`) ; le lire ici permet de conserver
+/// les étiquettes « 1. », « 3. », « R. » à un aller-retour MusicXML.
+#[test]
+fn etiquette_de_couplet_depuis_l_attribut_name() {
+    let document = br#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes>
+      <divisions>1</divisions>
+      <time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef>
+    </attributes>
+    <note>
+      <pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>whole</type>
+      <lyric number="1" name="1."><syllabic>begin</syllabic><text>Cou</text></lyric>
+      <lyric number="3" name="R." placement="above"><syllabic>single</syllabic><text>Bergers</text></lyric>
+    </note>
+  </measure></part>
+</score-partwise>"#;
+    let score = read_musicxml(document).expect("lecture");
+    let lyrics: Vec<_> = score.measures[0]
+        .segments
+        .iter()
+        .flat_map(|segment| segment.iter_elements())
+        .filter_map(|(_, item)| match item {
+            SegmentItem::ChordRest(cr) => Some(cr.lyrics.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(lyrics.len(), 2, "{lyrics:?}");
+    assert_eq!(lyrics[0].verse, 0);
+    assert_eq!(lyrics[0].text, "Cou");
+    assert_eq!(lyrics[0].syllabic, LyricsSyllabic::Begin);
+    assert_eq!(lyrics[0].stanza.as_deref(), Some("1."));
+    assert_eq!(lyrics[1].verse, 2);
+    assert_eq!(lyrics[1].text, "Bergers");
+    assert_eq!(lyrics[1].stanza.as_deref(), Some("R."));
+    assert_eq!(lyrics[1].placement, Placement::Above);
 }
