@@ -3825,23 +3825,29 @@ doubles it. The same em feeds `atoms::TextMetrics::harmony_em`, the skyline
 
 Because `TEXT_WIDTH_SPACING` is off on the print path, chord symbols need
 their own horizontal demand at **every** size: the atom pass reserves each
-label's full drawn width (left-aligned `harmonyAlign`, not the centred-text
-half-sum) and shifts the segment base, its events and annotations by the
-deficit, as the lyric pass does. The gap between two consecutive labels is
-`harmonyHarmonyDistance` 0.5 sp (`styledef.cpp:357-358`), the value of the
-(Harmony, Harmony) entry of the padding table (`paddingtable.cpp:184`) and the
-default of `minHarmonyDistance` used by Harmony autoplace
-(`style.cpp:675`, `dom/harmony.cpp:317`, `tlayout.cpp:2519-2527`); it is kept
+label's Edwin *ink* box (left-aligned `harmonyAlign`, not the centred-text
+half-sum and not the sum of advances, which let 'm' overhang) and shifts the
+segment base, its events and annotations by the deficit, as the lyric pass
+does. This runs on **all** segments, not only ChordRests: LilyPond's
+`ChordNames` grid attaches labels to header/bar-line segments too, and the
+reader keeps the printed label in `Harmony::name` when `text` is empty.
+The gap between two consecutive labels is `harmonyHarmonyDistance` 0.5 sp
+(`styledef.cpp:357-358`), the value of the (Harmony, Harmony) entry of the
+padding table (`paddingtable.cpp:184`) and the default of `minHarmonyDistance`
+used by Harmony autoplace (`style.cpp:675`, `dom/harmony.cpp:317`,
+`tlayout.cpp:2519-2527`). Being a written distance, it is scaled by the same
+`lyricSize / 4.5` as the font: 512 fixed units at 4.5, 796 at 7. It is kept
 across measure boundaries until a real system break.
 
 Measured on `LaMouetteGrise_EtBerceDansLaBrise.ly` (26 harmony glyphs,
 1200 × 800 Verovio page): the first chord-symbol outline spans 3488 fixed
 units at 4.5 and 5426 at 7 (ratio 1.5556 = 7/4.5). The smallest gap between
-two chord *labels* on page 0 is 1181 fixed units (1.15 sp) at 4.5 and 509
-(0.50 sp) at 7, against touching/overlapping labels before the spacing fix.
-Reduced test `crates/scoretk/tests/engrave_harmony_size.rs` fails before the
-fix (2765 instead of 4740 fixed units at 4.5, then a 355-unit gap instead of
-512) and passes after; PNG/SVG in `~/tmp/scoretk/harm-png/`.
+two chord *labels* on page 0 is 1181 fixed units at 4.5 (minimum 512) and 802
+at 7 (minimum 796), against touching/overlapping labels before the spacing
+fix. Reduced test `crates/scoretk/tests/engrave_harmony_size.rs` fails before
+the fix (2765 instead of 4740 fixed units at 4.5, then a 795-unit gap instead
+of 796 for `Dm`/`Em` at 7) and passes after; PNG/SVG in
+`~/tmp/scoretk/harm-png/`.
 
 ## 51. Lyric width reserve at large text sizes (lyric-width, 2026-12-05)
 

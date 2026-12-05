@@ -1559,10 +1559,13 @@ pub struct TextMetrics {
     pub harmony_em: i32,
     /// Tempo text em (`computePadding`, `:1567-1581`).
     pub tempo_em: i32,
-    /// Whether chord symbols reserve their own width, plus
-    /// `HARMONY_HARMONY_DISTANCE`, in the spacing pass. `TEXT_WIDTH_SPACING`
-    /// keeps the other text families off the print path.
+    /// Whether chord symbols reserve their own width in the spacing pass.
+    /// `TEXT_WIDTH_SPACING` keeps the other text families off the print path.
     pub harmony_spacing: bool,
+    /// Minimum gap between two chord symbols, in fixed staff spaces. It is a
+    /// *text* distance: 0.5 sp (`HARMONY_HARMONY_DISTANCE`, `styledef.cpp:357`)
+    /// scaled by the same `lyricSize / 4.5` as the chord-symbol font.
+    pub harmony_distance: i32,
 }
 
 /// Font em in fixed staff spaces for a point size (`styledef.cpp:1209-1223`).
@@ -1572,6 +1575,15 @@ fn text_em(spatium_mm: f64, font_size: f64, text_scale: f64) -> i32 {
     let spatium = spatium_mm.max(0.1);
     let em = ((font_size * 25.4 / 72.0) / spatium * SP as f64) as i32;
     (em as f64 * text_scale.max(0.1)) as i32
+}
+
+/// `harmonyHarmonyDistance` scaled with the text size. It is a written
+/// indication like the chord symbol itself: at `lyricSize = 9` the 0.5 sp
+/// style gap becomes 1 sp. Without an explicit MEI value the style is kept.
+fn scaled_harmony_distance(lyric_size: f64) -> i32 {
+    (crate::style::HARMONY_HARMONY_DISTANCE as f64 * lyric_size.max(0.0)
+        / crate::options::VEROVIO_LYRIC_SIZE)
+        .round() as i32
 }
 
 impl TextMetrics {
@@ -1588,6 +1600,7 @@ impl TextMetrics {
             harmony_em: text_em(style.spatium_mm, 12.0, text_scale),
             tempo_em: text_em(style.spatium_mm, 12.0, text_scale),
             harmony_spacing: true,
+            harmony_distance: crate::style::HARMONY_HARMONY_DISTANCE,
         }
     }
 
@@ -1600,6 +1613,10 @@ impl TextMetrics {
             harmony_em: crate::layout::harmony_em(spec),
             tempo_em: crate::layout::text_em(spec, 12.0),
             harmony_spacing: true,
+            harmony_distance: scaled_harmony_distance(
+                spec.lyric_size_mei
+                    .unwrap_or(crate::options::VEROVIO_LYRIC_SIZE),
+            ),
         }
     }
 
@@ -1655,10 +1672,92 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
         };
         if let Some(index) = index {
             let em = if index == 1 { harmony_em } else { tempo_em };
-            widths[index] = widths[index].max(text_width(annotation.text(), em, false));
+            let fallback;
+            let text = if index == 1 {
+                match &annotation.annotation {
+                    Annotation::Harmony(harmony) if harmony.text.is_empty() => {
+                        fallback = harmony.name.as_str();
+                        fallback
+                    }
+                    _ => annotation.text(),
+                }
+            } else {
+                annotation.text()
+            };
+            // A chord symbol is left aligned at its segment x: its shape is
+            // the Edwin *ink* box, not the sum of advances. Reserving the
+            // advance let 'm' overhang the gap and left two labels touching.
+            let width = if index == 1 {
+                let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+                (right - left).max(0)
+            } else {
+                text_width(text, em, false)
+            };
+            widths[index] = widths[index].max(width);
         }
     }
     widths
+}
+
+/// Ink width of the chord symbols attached to any segment (not only a
+/// ChordRest one): LilyPond's `ChordNames` grid also puts them on header and
+/// bar-line segments, and they must take part in the same spacing.
+fn harmony_annotation_width(segment: &scoretk_core::model::Segment, em: i32) -> i32 {
+    let mut width = 0;
+    for annotation in &segment.annotations {
+        if let Annotation::Harmony(harmony) = &annotation.annotation {
+            // Same display text as `place_directions`: LilyPond's ChordNames
+            // reader keeps the label in `name` and leaves `text` empty.
+            let text = if harmony.text.is_empty() {
+                harmony.name.as_str()
+            } else {
+                harmony.text.as_str()
+            };
+            let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+            width = width.max((right - left).max(0));
+        }
+    }
+    width
+}
+
+/// Reserves a chord symbol's ink plus the scaled `harmonyHarmonyDistance` by
+/// moving this segment's x (and everything drawn on it) right. This is the
+/// horizontal counterpart of `spaceAgainstPreviousSegments`: the atom widths
+/// and the drawn grid share the shifted base, so the second label of a tight
+/// pair cannot stay glued to the first one.
+#[allow(clippy::too_many_arguments)] // page-local spacing helper
+fn reserve_harmony_width(
+    x: &mut i32,
+    base: &mut i32,
+    directions: &mut [DirectionAtom],
+    ordinal: usize,
+    segment: u16,
+    last: &mut (i32, i32),
+    width: i32,
+    distance: i32,
+    measure_origin: i32,
+) {
+    if width == 0 {
+        return;
+    }
+    if last.1 > 0 {
+        // Edwin outlines and the stretched display grid both round to fixed
+        // units: the drawn gap can end up ~0.1 sp below the atom gap. A small
+        // reserve keeps the *drawn* ink gap >= the requested minimum.
+        let needed = last.1 + distance + 128;
+        let have = measure_origin + *x - last.0;
+        if have < needed {
+            let deficit = needed - have;
+            *x += deficit;
+            *base += deficit;
+            for direction in directions.iter_mut() {
+                if direction.measure == ordinal && direction.segment == segment {
+                    direction.x += deficit;
+                }
+            }
+        }
+    }
+    *last = (measure_origin + *x, width);
 }
 
 /// Width a stanza label adds to the *left* of a syllable's shape.
@@ -2276,6 +2375,22 @@ fn compute_staff(
                     _ => {}
                 }
             }
+            if metrics.harmony_spacing {
+                let width = harmony_annotation_width(segment, metrics.harmony_em);
+                if let Some(base) = segment_bases.last_mut() {
+                    reserve_harmony_width(
+                        &mut x,
+                        base,
+                        &mut directions,
+                        ordinal,
+                        seg,
+                        &mut last_text[1],
+                        width,
+                        metrics.harmony_distance,
+                        measure_origin,
+                    );
+                }
+            }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
             // 1552-1583`): a segment of type BarLine inside the measure is a
@@ -2373,62 +2488,27 @@ fn compute_staff(
                 let text_widths = if TEXT_WIDTH_SPACING {
                     attached_text_widths(segment, metrics)
                 } else if metrics.harmony_spacing {
-                    // MuseScore's padding table gives Harmony/Harmony a
-                    // `harmonyHarmonyDistance` gap at any text size. Reserve
-                    // the drawn width of the label here; the distance is
-                    // added when the next label is spaced.
+                    // Harmony was already reserved for *every* segment above;
+                    // only tempo keeps the old centred-text rule here.
                     let widths = attached_text_widths(segment, metrics);
-                    [0, widths[1], 0]
+                    [0, 0, widths[2]]
                 } else {
                     [0; 3]
                 };
-                // Harmony/tempo only while their measured switch is on;
-                // lyrics are handled by `lyric_shape_widths` below.
+                // Tempo only while its measured switch is on; harmony was
+                // handled above, lyrics by `lyric_shape_widths` below.
                 let segment_start = events.len();
-                for index in [1, 2] {
-                    let width = text_widths[index];
-                    if width == 0 || last_text[index].1 == 0 {
-                        continue;
-                    }
-                    // A chord symbol is left aligned on its segment
-                    // (`harmonyAlign`, `place_directions`): its ink occupies
-                    // `[x, x + width]`, so the previous label's whole width
-                    // plus `harmonyHarmonyDistance` must be cleared
-                    // (`paddingtable.cpp:183-184`, `styledef.cpp:357-358`).
-                    // The centred-text rule below halves the two widths for
-                    // tempo, which stays on the old path.
-                    let needed = if metrics.harmony_spacing && index == 1 {
-                        last_text[index].1 + crate::style::HARMONY_HARMONY_DISTANCE
-                    } else {
-                        (last_text[index].1 + width) / 2
-                    };
-                    let have = measure_origin + x - last_text[index].0;
+                // Tempo keeps the centred-text rule; harmony uses the ink
+                // rule above on every segment, not just ChordRests.
+                if text_widths[2] > 0 && last_text[2].1 > 0 {
+                    let needed = (last_text[2].1 + text_widths[2]) / 2;
+                    let have = measure_origin + x - last_text[2].0;
                     if have < needed {
-                        let deficit = needed - have;
-                        if metrics.harmony_spacing && index == 1 {
-                            // As for lyrics, move the segment base, the
-                            // current segment's events (not pushed yet) and
-                            // its annotations, so the drawn ink follows the
-                            // reserved width instead of only widening the
-                            // measure spring.
-                            x += deficit;
-                            if let Some(base) = segment_bases.last_mut() {
-                                *base += deficit;
-                            }
-                            for direction in &mut directions {
-                                if direction.measure == ordinal && direction.segment == seg {
-                                    direction.x += deficit;
-                                }
-                            }
-                        } else {
-                            text_extra += deficit;
-                        }
+                        text_extra += needed - have;
                     }
                 }
-                for index in [1, 2] {
-                    if text_widths[index] > 0 {
-                        last_text[index] = (measure_origin + x, text_widths[index]);
-                    }
+                if text_widths[2] > 0 {
+                    last_text[2] = (measure_origin + x, text_widths[2]);
                 }
                 // // Port of `horizontalspacing.cpp:262-327`
                 // (`collectSegments`/`computeMinWidth`): a segment's minimum
@@ -3090,7 +3170,11 @@ pub fn compute(score: &Score) -> Vec<Vec<MeasureAtom>> {
 /// page geometry differs (a screen page, a zoom) calls
 /// [`compute_with_metrics`] with [`TextMetrics::from_page`] instead.
 pub fn compute_with_options(score: &Score, options: &EngraveOptions) -> Vec<Vec<MeasureAtom>> {
-    let metrics = TextMetrics::from_style(&score.engraving.style, options.text_scale);
+    let mut metrics = TextMetrics::from_style(&score.engraving.style, options.text_scale);
+    // The print-style path does not carry a PageSpec; the caller's text size
+    // still scales the harmonic distance as it scales the font.
+    metrics.harmony_distance =
+        scaled_harmony_distance(options.lyric_size_mei.unwrap_or(options.lyric_size));
     compute_with_metrics(score, options, metrics)
 }
 

@@ -22,7 +22,7 @@
 #![cfg(feature = "engrave")]
 
 use scoretk::{read, EngraveOptions, Engraver, Format, Score, VEROVIO_LYRIC_SIZE};
-use scoretk_engrave::{Geometry, ItemKind};
+use scoretk_engrave::{DisplayList, Geometry, ItemKind};
 
 const CHORD_SYMBOL: &[u8] = br#"<score-partwise version="4.0">
   <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
@@ -150,7 +150,10 @@ fn consecutive_chord_symbols_keep_harmony_harmony_distance() {
     // (`styledef.cpp:357-358`); the (Harmony, Harmony) padding uses it
     // (`paddingtable.cpp:184`). It must hold at the default and at 7, not
     // merely "no overlap".
-    let minimum = scoretk_engrave::style::HARMONY_HARMONY_DISTANCE;
+    let minimum = |size: f64| {
+        (scoretk_engrave::style::HARMONY_HARMONY_DISTANCE as f64 * size / VEROVIO_LYRIC_SIZE)
+            .round() as i32
+    };
     for lyric_size in [VEROVIO_LYRIC_SIZE, 7.0] {
         let engraver = engrave(&score, &options(lyric_size));
         let page = engraver.page(0);
@@ -164,11 +167,68 @@ fn consecutive_chord_symbols_keep_harmony_harmony_distance() {
         assert_eq!(boxes.len(), 2, "two single-letter chord symbols");
         boxes.sort_unstable();
         let gap = boxes[1].0 - boxes[0].1;
+        let minimum = minimum(lyric_size);
         assert!(
-            gap >= minimum - 16,
+            gap >= minimum,
             "lyricSize {lyric_size}: chord symbol gap {gap} < {minimum}"
         );
     }
+}
+
+/// Same fixture with two two-letter labels, as in the Mouette score's
+/// `Dm`/`Em`. Adjacent glyphs of one label are grouped by a gap smaller than
+/// half a staff space; the gap between labels must be the *scaled* minimum.
+const TWO_MINOR_CHORDS: &[u8] = br#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>8</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    <harmony><root><root-step>D</root-step></root><kind>minor</kind></harmony>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration>
+      <voice>1</voice><type>eighth</type></note>
+    <harmony><root><root-step>E</root-step></root><kind>minor</kind></harmony>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration>
+      <voice>1</voice><type>eighth</type></note>
+    <note><rest/><duration>16</duration><voice>1</voice><type>half</type></note>
+  </measure></part>
+</score-partwise>"#;
+
+fn harmony_labels(page: &DisplayList) -> Vec<(i32, i32)> {
+    let mut boxes = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Harmony)
+        .filter_map(|item| item.bbox(page))
+        .map(|(left, _, right, _)| (left, right))
+        .collect::<Vec<_>>();
+    boxes.sort_unstable();
+    let mut labels: Vec<(i32, i32)> = Vec::new();
+    for (left, right) in boxes {
+        if let Some(last) = labels.last_mut() {
+            if left - last.1 < 700 {
+                last.1 = last.1.max(right);
+                continue;
+            }
+        }
+        labels.push((left, right));
+    }
+    labels
+}
+
+#[test]
+fn dm_em_keep_the_scaled_minimum_at_lyric_size_seven() {
+    let score = read(TWO_MINOR_CHORDS, Format::MusicXml).expect("Dm and Em");
+    let engraver = engrave(&score, &options(7.0));
+    let labels = harmony_labels(&engraver.page(0));
+    assert_eq!(labels.len(), 2, "the two chord symbols must be drawn");
+    let minimum = (scoretk_engrave::style::HARMONY_HARMONY_DISTANCE as f64 * 7.0
+        / VEROVIO_LYRIC_SIZE)
+        .round() as i32;
+    let gap = labels[1].0 - labels[0].1;
+    assert!(
+        gap >= minimum,
+        "lyricSize 7: 'Dm' to 'Em' ink gap {gap} < scaled minimum {minimum}"
+    );
 }
 
 #[test]
