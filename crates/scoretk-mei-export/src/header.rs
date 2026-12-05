@@ -26,10 +26,8 @@ use scoretk_core::model::{CreditStyle, Part, Score, SegmentItem, SegmentType, St
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::XmlWriter;
 
-use crate::MeiOptions;
-
 /// `MeiExporter::writeHeader` (`meiexporter.cpp:198`).
-pub(crate) fn write_header(xml: &mut XmlWriter, score: &Score, date: &str, options: &MeiOptions) {
+pub(crate) fn write_header(xml: &mut XmlWriter, score: &Score, date: &str) {
     xml.start_element("meiHead", &[]);
     xml.start_element("fileDesc", &[]);
     xml.start_element("titleStmt", &[]);
@@ -44,7 +42,7 @@ pub(crate) fn write_header(xml: &mut XmlWriter, score: &Score, date: &str, optio
     // `workNumber`/`work_number` n'a pas d'élément MEI dédié : un `<title>`
     // typé est un porteur standard (`att.typed`) et reste lisible par
     // `readMeiHead` (porteur additionnel, 4.7.4 ne l'écrit pas).
-    if options.full_support && !score.metadata.work_number.is_empty() {
+    if !score.metadata.work_number.is_empty() {
         xml.tag_with(
             "title",
             &[("type", "work-number")],
@@ -78,11 +76,7 @@ pub(crate) fn write_header(xml: &mut XmlWriter, score: &Score, date: &str, optio
 ///
 /// Only the first-frame texts are carried: MuseScore writes one `<pgHead>`
 /// from the first `VBox`, grouping the texts into nine alignment cells.
-pub(crate) fn write_pg_head(xml: &mut XmlWriter, score: &Score, options: &MeiOptions) {
-    if options.full_support {
-        write_pg_head_ordered(xml, score);
-        return;
-    }
+fn write_pg_head_style_cells(xml: &mut XmlWriter, score: &Score) {
     let mut cells: [Vec<(&str, Option<String>, &str)>; 9] = Default::default();
     let style = &score.engraving.style;
     for credit in &score.engraving.credits {
@@ -148,15 +142,16 @@ pub(crate) fn write_pg_head(xml: &mut XmlWriter, score: &Score, options: &MeiOpt
     xml.end_element();
 }
 
-/// Variante additive de `writePgHead` : les texts sont écrits dans l'ordre
-/// du modèle (et non regroupés par cellule d'alignement), avec `@n` pour
-/// retrouver cet ordre et les attributs standard `@halign`/`@valign`/
-/// `@fontsize`. Le numéro de page et la hauteur du cadre n'ont pas de
-/// contrepartie MEI 5.1 : ils sont portés par `@label="mscore-frame-…"`.
-fn write_pg_head_ordered(xml: &mut XmlWriter, score: &Score) {
+/// `MeiExporter::writePgHead` (`meiexporter.cpp:386`) : les textes sont
+/// écrits dans l'ordre du modèle (et non regroupés par cellule d'alignement),
+/// avec `@n` pour retrouver cet ordre et les attributs standard
+/// `@halign`/`@valign`/`@fontsize`. Le numéro de page et la hauteur du cadre
+/// n'ont pas de contrepartie MEI 5.1 : ils sont portés par
+/// `@label="mscore-frame-…"`.
+pub(crate) fn write_pg_head(xml: &mut XmlWriter, score: &Score) {
     let style = &score.engraving.style;
     if score.engraving.credits.is_empty() {
-        write_pg_head(xml, score, &MeiOptions::default());
+        write_pg_head_style_cells(xml, score);
         return;
     }
     xml.start_element("pgHead", &[("func", "first")]);
@@ -212,7 +207,7 @@ fn write_pg_head_ordered(xml: &mut XmlWriter, score: &Score) {
 }
 
 /// `MeiExporter::writeScoreDef` (`meiexporter.cpp:324`).
-pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiOptions) {
+pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
     // `att.pages` and `att.spacing`/`@vu.height` belong to `att.scoreDef.vis`
     // (MEI 5.1, MEI.visual.xml). MEI has one margin set, so its single values
     // describe both even and odd pages.
@@ -258,7 +253,7 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
     xml.start_element("scoreDef", &page_refs);
-    write_pg_head(xml, score, options);
+    write_pg_head(xml, score);
     xml.start_element("staffGrp", &[]);
     for (index, part) in score.parts.iter().enumerate() {
         if !part.long_name.is_empty() || !part.short_name.is_empty() {
@@ -267,7 +262,7 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
             if !part.short_name.is_empty() {
                 xml.tag("labelAbbr", &part.short_name);
             }
-            let attributes = instr_def_attributes(part, options.full_support);
+            let attributes = instr_def_attributes(part);
             if !attributes.is_empty() {
                 let refs: Vec<(&str, &str)> = attributes
                     .iter()
@@ -337,8 +332,8 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
             // Une partie sans libellé n'a pas de `<staffGrp>` portant un
             // `<instrDef>` : écrire la définition dans son premier
             // `<staffDef>` rend l'identité et les paramètres MIDI lisibles.
-            if options.full_support && staff_index == 0 {
-                let attributes = instr_def_attributes(part, true);
+            if staff_index == 0 {
+                let attributes = instr_def_attributes(part);
                 if !attributes.is_empty() {
                     let refs: Vec<(&str, &str)> = attributes
                         .iter()
@@ -370,11 +365,7 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
                             }
                         })
                     };
-                    if options.full_support {
-                        pick(SegmentType::HeaderClef).or_else(|| pick(SegmentType::Clef))
-                    } else {
-                        pick(SegmentType::Clef)
-                    }
+                    pick(SegmentType::HeaderClef).or_else(|| pick(SegmentType::Clef))
                 })
                 .unwrap_or(staff.default_clef.concert);
             let (shape, line, dis, place) = convert::clef_to_mei(clef_type);
@@ -404,14 +395,10 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
 /// retrouve l'id du modèle par `recognize_musicxml_id` sans jeton privé.
 /// Le porteur `@type="mscore-instrument-*"` n'est plus écrit : c'était une
 /// extension scoretk, absente de `meiexporter.cpp` (§15 de `mei.md`).
-/// Les champs numériques additionnels restent derrière `full_support`.
-fn instr_def_attributes(part: &Part, full_support: bool) -> Vec<(String, String)> {
+fn instr_def_attributes(part: &Part) -> Vec<(String, String)> {
     let mut attributes = Vec::new();
     if let Some(program) = part.instrument.midi_program {
         attributes.push(("midi.instrnum".to_owned(), program.to_string()));
-    }
-    if !full_support {
-        return attributes;
     }
     if let Some(channel) = part.instrument.midi_channel {
         attributes.push(("midi.channel".to_owned(), channel.to_string()));
@@ -440,12 +427,11 @@ fn first_time_sig(score: &Score) -> (i32, i32, scoretk_core::model::TimeSigType)
 }
 
 /// Namespace declaration of the MEI root, as written by MuseScore.
-pub(crate) fn mei_start(xml: &mut XmlWriter, date: &str, full_support: bool) {
+pub(crate) fn mei_start(xml: &mut XmlWriter) {
     xml.start_document();
-    // Le mode additif écrit des éléments de `mei-all` : il annonce `mei-all`
-    // et la version de la RNG normative (`meiversion="5.1"`), tandis que le
-    // chemin 4.7.4 garde `mei-basic`/`5.1+basic` octet pour octet.
-    let schema = if full_support { "mei-all" } else { "mei-basic" };
+    // Le writer complet utilise les éléments de `mei-all` et annonce la version
+    // de la RNG normative (`meiversion="5.1"`).
+    let schema = "mei-all";
     for schematypens in [
         "http://relaxng.org/ns/structure/1.0",
         "http://purl.oclc.org/dsdl/schematron",
@@ -455,12 +441,7 @@ pub(crate) fn mei_start(xml: &mut XmlWriter, date: &str, full_support: bool) {
              type=\"application/xml\" schematypens=\"{schematypens}\""
         ));
     }
-    let _ = date;
-    let version = if full_support {
-        "5.1"
-    } else {
-        ids::MEI_VERSION
-    };
+    let version = "5.1";
     xml.start_element(
         "mei",
         &[("xmlns", ids::MEI_NAMESPACE), ("meiversion", version)],
@@ -471,6 +452,7 @@ pub(crate) fn mei_start(xml: &mut XmlWriter, date: &str, full_support: bool) {
 mod tests {
     use super::*;
     use crate::writer::write;
+    use crate::MeiOptions;
     use scoretk_core::model::{Credit, CreditStyle, RichText};
 
     /// `<instrDef>` porte l'identité et les paramètres MIDI d'une partie
@@ -503,11 +485,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
 
-        let options = MeiOptions {
-            full_support: true,
-            ..Default::default()
-        };
-        let output = write(&score, &options).expect("MEI with instrument data");
+        let output = write(&score, &MeiOptions::default()).expect("MEI with instrument data");
         assert!(output.contains("midi.instrnum=\"52\""));
         assert!(output.contains("midi.channel=\"3\""));
         assert!(output.contains("midi.volume=\"101\""));
@@ -542,14 +520,7 @@ mod tests {
         later.valign = scoretk_core::model::CreditValign::Top;
         score.engraving.credits.push(later);
 
-        let output = write(
-            &score,
-            &MeiOptions {
-                full_support: true,
-                ..Default::default()
-            },
-        )
-        .expect("extended MEI with credits");
+        let output = write(&score, &MeiOptions::default()).expect("complete MEI with credits");
         assert!(output.contains("n=\"1\""));
         let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
         assert_eq!(back.engraving.credits.len(), 3);
@@ -563,30 +534,5 @@ mod tests {
             scoretk_core::model::CreditJustify::Left
         );
         assert_eq!(back.engraving.credits[0].font_size, Some(22.0));
-    }
-
-    #[test]
-    fn pg_head_groups_first_page_texts_into_cells() {
-        let mut score = Score::new();
-        score
-            .engraving
-            .credits
-            .push(Credit::new(RichText::new("Title"), CreditStyle::Title));
-        score.engraving.credits.push(Credit::new(
-            RichText::new("Composer"),
-            CreditStyle::Composer,
-        ));
-        let mut later = Credit::new(RichText::new("Later"), CreditStyle::Title);
-        later.page = 2;
-        score.engraving.credits.push(later);
-        let mut xml = XmlWriter::new();
-        write_pg_head(&mut xml, &score, &MeiOptions::default());
-        let output = xml.finish();
-        assert!(output.contains("<pgHead func=\"first\">"));
-        assert!(output.contains("halign=\"center\" valign=\"top\""));
-        assert!(output.contains("type=\"title\" fontsize=\"22.00pt\">Title"));
-        assert!(output.contains("halign=\"right\" valign=\"bottom\""));
-        assert!(output.contains("type=\"composer\" fontsize=\"10.00pt\">Composer"));
-        assert!(!output.contains("Later"));
     }
 }

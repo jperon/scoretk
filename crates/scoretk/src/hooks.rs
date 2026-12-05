@@ -395,15 +395,9 @@ non_branche!(
 pub(crate) fn write_mei(score: &Score, _options: &Options) -> Result<Vec<u8>> {
     // MEI is the pivot format: the complete 5.1 carriers are always written,
     // even where MuseScore 4.7.4 wrote less.
-    scoretk_mei_export::write_mei_with(
-        score,
-        &scoretk_mei_export::MeiOptions {
-            full_support: true,
-            ..Default::default()
-        },
-    )
-    .map(String::into_bytes)
-    .map_err(|error| Error::Mei(error.to_string()))
+    scoretk_mei_export::write_mei_with(score, &scoretk_mei_export::MeiOptions::default())
+        .map(String::into_bytes)
+        .map_err(|error| Error::Mei(error.to_string()))
 }
 
 non_branche!(
