@@ -50,7 +50,7 @@ use super::pause_map::PauseMap;
 use super::repeat_list::{RepeatList, DIVISION, UNITS_PER_WHOLE};
 use super::smf_text;
 use super::timemap::{Attack, Builder, Timemap};
-use super::velocity::{ChangeDirection, ChangeMethod, VelocityMaps, DEFAULT_VALUE};
+use super::velocity::{ChangeDirection, ChangeMethod, VelocityMaps};
 
 /// Tempo de référence de MuseScore (`Constants::DEFAULT_TEMPO`), en
 /// battements par seconde, pour le rapport de tempo de `renderArpeggio`.
@@ -1018,17 +1018,13 @@ fn build_velocities(score: &Score) -> VelocityMaps {
     // (DEFAULT_VOLUME 90/127 puis égaliseur), portée par
     // `Instrument::default_velocity`.
     for staff in &score.staves {
-        let default = score.parts[staff.part.index()]
-            .instrument
-            .default_velocity
-            .unwrap_or(DEFAULT_VALUE as u8);
-        if default < 1 {
-            continue;
-        }
-        let value = i32::from(default).clamp(1, 127);
-        for voice in 0..VOICES {
-            maps.map_mut(track_raw(staff.id, voice))
-                .add_dynamic(0, value);
+        if let Some(default) = score.parts[staff.part.index()].instrument.default_velocity {
+            let value = i32::from(default).clamp(1, 127);
+            if value >= 1 {
+                for voice in 0..VOICES {
+                    maps.map_mut(track_raw(staff.id, voice)).default_value = value;
+                }
+            }
         }
     }
     for measure in &score.measures {

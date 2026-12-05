@@ -109,9 +109,22 @@ impl Event {
 }
 
 /// Carte des vélocités d'une piste.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct VelocityMap {
     events: BTreeMap<i64, Vec<Event>>,
+    /// Vélocité par défaut quand aucun évènement ne précède le tick
+    /// (`VelocityMap::DEFAULT_VALUE`), 80 pour les formats historiques ou la
+    /// valeur propre à l'instrument (LilyPond).
+    pub(crate) default_value: i32,
+}
+
+impl Default for VelocityMap {
+    fn default() -> Self {
+        Self {
+            events: BTreeMap::new(),
+            default_value: DEFAULT_VALUE,
+        }
+    }
 }
 
 impl VelocityMap {
@@ -122,7 +135,7 @@ impl VelocityMap {
     /// Vélocité en vigueur au tick donné (`VelocityMap::val`).
     pub(crate) fn val(&self, tick: i64) -> i32 {
         let Some((start, at_tick)) = self.events.range(..=tick).next_back() else {
-            return DEFAULT_VALUE;
+            return self.default_value;
         };
         if let Some(hairpin) = at_tick
             .iter()
@@ -134,7 +147,9 @@ impl VelocityMap {
             }
             return interpolate(*start, hairpin, tick);
         }
-        at_tick.last().map_or(DEFAULT_VALUE, |event| event.value)
+        at_tick
+            .last()
+            .map_or(self.default_value, |event| event.value)
     }
 
     /// Ajoute une nuance (`addDynamic`).
@@ -381,7 +396,7 @@ impl VelocityMap {
             }
             let start = start.unwrap_or_else(|| {
                 if index == 0 {
-                    DEFAULT_VALUE
+                    self.default_value
                 } else {
                     let (previous_tick, previous) = &flat[index - 1];
                     if previous.kind == EventKind::Hairpin {
