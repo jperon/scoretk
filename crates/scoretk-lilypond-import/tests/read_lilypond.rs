@@ -5197,13 +5197,16 @@ fn grille_daccords_jouee_dans_le_midi() {
 #[test]
 fn grilles_de_chiffres_non_jouees_et_fin_de_flux() {
     // Une grille d'accords comme seule musique ne crée pas de portée de
-    // notes. Sans portée gravée, le modèle n'a pas de segment où poser les
-    // harmonies : la grille est alors livrée sans symbole, sans avertissement
-    // (limite documentée dans `docs/agents/lilypond.md`).
+    // notes, mais LilyPond en grave malgré tout les noms : le modèle leur
+    // donne une portée porteuse aux silences invisibles, sans avertissement.
     let (score, warnings) = read_lilypond_reporting("\\version \"2.24.0\"\n\\chords { c:7 d:m }")
         .expect("grille seule");
     assert!(hauteurs(&score).is_empty(), "pas de portée de notes");
-    assert!(textes_accords(&score).is_empty(), "pas de portée porteuse");
+    assert_eq!(
+        textes_accords(&score),
+        vec!["C7", "Dm"],
+        "harmonies sur le porteur silencieux"
+    );
     assert!(
         !warnings.iter().any(|w| w.message.contains("grille")),
         "aucun avertissement sur une grille de symboles : {warnings:?}"

@@ -11318,8 +11318,21 @@ gets a symbol. Names follow LilyPond's default nomenclature: the root uses
 `scm/chord-entry.scm:251-257`) and the raised degrees come from
 `ignatzek-format-chord-name` (`scm/chord-ignatzek-names.scm:99-144`): `a:m` →
 `Am`, `c:7` → `C7`. Complex altered degrees are approximated by the written
-digits; a grid used as the score's only music has no staff to carry its
-harmonies and is therefore empty in the model.
+digits.
+
+A grid with no engraved staff used to lose every harmony: `ChordNames` is an
+`Engraver_group` (`ly/engraver-init.ly:705-721`), so the reader had no segment
+to attach symbols to. LilyPond nevertheless engraves the names on their own
+line (`lily/parser.yy:2697-2708`); the reader now gives such a grid a single
+part whose staff carries the symbols over invisible rests (`Rest::visible =
+false`, exported as `<note print-object="no"><rest/>`), with no new model
+field. The carrier keeps the grid's `\time` and measure grid, so `Annotation::Harmony`
+survives MusicXML, MEI and SVG. On `\new ChordNames \chordmode { c4 d:m7 g:7 c }`
+alone: 0 → 4 model harmonies, 0 → 4 `<harmony>`/`<harm>` elements, and SVG
+"no staff to engrave" → 7 `class="Harmony"` glyphs; reading that MusicXML back
+restores all four harmonies. With a `Staff` beside the grid the model is
+unchanged (one staff, four notes, four harmonies). Tests: `chordnames.rs` and
+the updated `grilles_de_chiffres_non_jouees_et_fin_de_flux` in `read_lilypond.rs`.
 
 Reduced tests: `crates/scoretk-lilypond-import/tests/chordnames.rs` (single
 staff, exact harmony ticks, both `ChordNames` forms, `\chords`, `chordChanges`,
