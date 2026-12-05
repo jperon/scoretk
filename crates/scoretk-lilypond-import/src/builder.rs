@@ -2208,10 +2208,33 @@ fn plan_measures(
     staff_local_timing: bool,
     warnings: &mut Warnings,
 ) -> Vec<MeasureSlot> {
-    if staff_local_timing {
-        return plan_measures_polymetric(staves, warnings);
+    let mut slots = if staff_local_timing {
+        plan_measures_polymetric(staves, warnings)
+    } else {
+        plan_measures_global(staves, warnings)
+    };
+    // Une partition qui s'arrête avant la fin de la dernière mesure grave
+    // cette mesure simplement incomplète (`\partial` en tête, `|.` en queue) :
+    // la durée réelle du contenu fait la longueur de la mesure. MuseScore porte
+    // cette durée dans `Measure::len` (`engraving/dom/measure.h:203`,
+    // `isIrregular()` compare `m_timesig != m_len`) et l'export MusicXML ne
+    // comble que jusqu'à `m->endTick()`
+    // (`importexport/musicxml/internal/export/exportmusicxml.cpp:8703`) : une
+    // mesure courte n'y produit aucun `<forward>`. Forcer la durée nominale
+    // faisait tomber un `\bar "|."` final en pleine mesure, puis deux barres
+    // finales gravées après comblement.
+    let end_tick = staves
+        .iter()
+        .flat_map(|staff| staff.voices.iter())
+        .map(|voice| voice.interpreted.end)
+        .max()
+        .unwrap_or(Fraction::ZERO);
+    if let Some(last) = slots.last_mut() {
+        if end_tick > last.start && end_tick < last.start + last.len {
+            last.len = end_tick - last.start;
+        }
     }
-    plan_measures_global(staves, warnings)
+    slots
 }
 
 /// Trame quand `Timing_translator` a été déplacé dans chaque `Staff` : chaque

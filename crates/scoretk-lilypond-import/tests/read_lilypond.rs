@@ -1439,8 +1439,11 @@ fn levees_et_n_olets() {
     let score = lire("\\partial 4 c4 | \\tuplet 3/2 { d8 e8 f8 } g2");
     assert_eq!(score.measures.len(), 2);
     assert_eq!(score.measures[0].len, Fraction::QUARTER);
-    assert_eq!(score.measures[1].len, Fraction::ONE);
+    // La dernière mesure garde la durée réelle de son contenu : un tuplet
+    // 3/2 de trois croches (1/4) plus une blanche (1/2), sous 4/4.
+    assert_eq!(score.measures[1].len, Fraction::new(3, 4));
     assert!(score.measures[0].is_irregular());
+    assert!(score.measures[1].is_irregular());
     assert_eq!(score.tuplets.len(), 1);
     let tuplet = &score.tuplets[0];
     assert_eq!(tuplet.ratio, Fraction::new(3, 2));
@@ -1894,7 +1897,9 @@ fn context_staff_nomme_garde_les_voix_sur_la_portee_englobante() {
     assert_eq!(score.staves.len(), 2);
     assert_eq!(score.measures.len(), 2);
     assert_eq!(score.measures[0].len, Fraction::new(1, 1));
-    assert_eq!(score.measures[1].len, Fraction::new(1, 1));
+    // La dernière mesure s'arrête à la fin du contenu écrit, sans comblement
+    // jusqu'à la mesure nominale de 4/4.
+    assert_eq!(score.measures[1].len, Fraction::new(1, 4));
     let mut notes = hauteurs(&score);
     notes.sort_unstable();
     assert_eq!(notes, vec![62, 62, 66, 66, 78, 82, 97, 98]);
@@ -10610,7 +10615,8 @@ fn r_avec_duree_courte_est_un_silence_date() {
         vec![
             Fraction::new(9, 8),
             Fraction::new(9, 8),
-            Fraction::new(9, 8)
+            // Dernière mesure : durée réelle du contenu, sans comblement.
+            Fraction::new(3, 8)
         ],
         "la première mesure ne doit pas être allongée de 3 noires"
     );
