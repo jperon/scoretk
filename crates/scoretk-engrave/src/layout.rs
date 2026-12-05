@@ -36,7 +36,8 @@ use scoretk_core::model::{
 use scoretk_smufl::{anchor, glyph, glyph_index, text_advance, text_glyph, units_to_fixed, UPEM};
 
 use crate::atoms::{
-    flag_name, rest_name, Atom, AtomKind, ChordAtom, LyricAtom, MeasureAtom, RepeatClass,
+    flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, LyricAtom, MeasureAtom,
+    RepeatClass,
 };
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::skyline::Skyline;
@@ -1182,14 +1183,19 @@ pub fn shared_measures(
 /// keep their own fixed x; a voice pushed by a collision keeps its offset
 /// from the segment it belongs to (`chordlayout.cpp:1887-2130`).
 pub fn shared_event_x(event: &Atom, grid: &SharedMeasure, left: i32) -> i32 {
-    let segment = usize::from(event.segment);
-    if segment == usize::from(u16::MAX)
-        || !matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
-    {
+    if event.segment == u16::MAX || !matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }) {
         return left + event.x;
     }
-    let base = grid.bases.get(segment).copied().unwrap_or(event.x);
-    left + grid.xs.get(segment).copied().unwrap_or(event.x) + event.x - base
+    shared_segment_x(event.x, event.segment, grid, left)
+}
+
+/// Absolute x of any item anchored to a source segment. Directions are not
+/// chord/rest events, but their annotation belongs to the same `Segment*`
+/// (`engraving/dom/segment.h`), so they follow the same justified grid.
+pub fn shared_segment_x(x: i32, segment: u16, grid: &SharedMeasure, left: i32) -> i32 {
+    let index = usize::from(segment);
+    let base = grid.bases.get(index).copied().unwrap_or(x);
+    left + grid.xs.get(index).copied().unwrap_or(x) + x - base
 }
 
 /// Right edge of a system's final bar line, used to clip its staff lines.
@@ -2781,6 +2787,113 @@ fn place_repeat_marks(
     }
 }
 
+/// Moves a run of just-drawn items clear of the staff outline by
+/// `minVerticalDistance` (`Autoplace::autoplaceMeasureElement`,
+/// `autoplace.cpp:128-200`; `Skyline::minDistance`, `skyline.cpp:198-206`).
+/// The skyline is built from every item drawn before the run, so a direction
+/// cannot overlap notes, lyrics or a text drawn earlier.
+fn autoplace_direction_run(
+    out: &mut DisplayList,
+    start: usize,
+    staff_y: i32,
+    below: bool,
+    base: &Skyline,
+    spec: &PageSpec,
+) {
+    let mut bounds: Option<(i32, i32, i32, i32)> = None;
+    for item in &out.items[start..] {
+        if let Some((x0, y0, x1, y1)) = item.bbox(out) {
+            bounds = Some(match bounds {
+                None => (x0, y0, x1, y1),
+                Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
+            });
+        }
+    }
+    let dy = bounds.map_or(0, |(x0, y0, x1, _)| {
+        if below {
+            let Some(south) = base.south().max_at(x0, x1) else {
+                return 0;
+            };
+            // The item's **top** edge must clear the skyline's lowest ink:
+            // using its bottom put a dynamic on top of the lyrics below
+            // the staff (visible on the Morandi page).
+            (south + staff_y + spec.min_vertical_distance - y0).max(0)
+        } else {
+            let Some(north) = base.north().min_at(x0, x1) else {
+                return 0;
+            };
+            (north + staff_y - spec.min_vertical_distance - y0).min(0)
+        }
+    });
+    for item in &mut out.items[start..] {
+        item.translate_y(dy);
+    }
+}
+
+/// Emits the segment annotations of one staff: dynamics below the staff,
+/// centred on the notehead (`dynamicsPlacement` and `centerOnNotehead`,
+/// `styledef.cpp:763,768`). // Port of `TLayout::layoutDynamic`
+/// (`tlayout.cpp:3505-3513`) and `DynamicsLayout::doLayoutDynamic`
+/// (`dynamicslayout.cpp:64-97`).
+#[allow(clippy::too_many_arguments)] // page-local helper: list, atoms, grid, style
+fn place_directions(
+    out: &mut DisplayList,
+    atoms: &[MeasureAtom],
+    system: &crate::breaking::SystemPlan,
+    grids: &[SharedMeasure],
+    left: i32,
+    y: i32,
+    part: usize,
+    spec: &PageSpec,
+    base: &Skyline,
+) {
+    // `dynamicsFontSize` and `lyricistFontSize` are both 10 pt in 4.7.4
+    // (`styledef.cpp:1114,878`); taking the lyric em keeps the direction in
+    // step with the "Taille du texte" override, as repeat text does.
+    let em = lyric_em(spec);
+    let mag = (em / 4).max(1);
+    // A direction must also clear the directions drawn before it: after each
+    // one, its shape joins the skyline used by the next one.
+    let mut base = base.clone();
+    let mut measure_x = left;
+    for (measure, atom) in atoms[system.first..system.first + system.count]
+        .iter()
+        .enumerate()
+    {
+        for direction in &atom.directions {
+            let DirectionKind::Dynamic { glyph: name } = &direction.kind;
+            let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                continue;
+            };
+            // Use the SMuFL optical centre when the font declares one
+            // (`dynamicslayout.cpp:87-96`).
+            let optical = anchor(outline, "opticalCenter")
+                .map(|(x, _)| units_to_fixed(x) * mag / 1024)
+                .unwrap_or_else(|| units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048);
+            let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
+            let below = direction.placement == Placement::Below;
+            let origin_y = if below {
+                y + STAFF_HEIGHT + DYNAMICS_POS_BELOW
+            } else {
+                y + DYNAMICS_POS_ABOVE
+            };
+            let start = out.items.len();
+            out.set_measure(atom.ordinal, part);
+            out.set_note(None);
+            out.push(DisplayItem::glyph_mag(
+                ItemKind::Dynamic,
+                index,
+                x + SP / 2 - optical,
+                origin_y,
+                mag,
+            ));
+            autoplace_direction_run(out, start, y, below, &base, spec);
+            base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
+        }
+        measure_x += grids[measure].end();
+    }
+}
+
 /// Builds the display list and skylines of one page range. The range may
 /// repeat a system from the previous page: it is redrawn from the top margin
 /// at the y recorded in `range.ys`.
@@ -3035,6 +3148,26 @@ pub fn build_page_with_skylines(
                 max_verse_above,
                 part,
             );
+            // // Port of `Segment::annotations()` / `DynamicsLayout`: an
+            // annotation is laid out after the notation and lyrics whose
+            // skyline it must clear, at its own segment's shared x.
+            if staff_atoms[system.first..system.first + system.count]
+                .iter()
+                .any(|atom| !atom.directions.is_empty())
+            {
+                let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, true);
+                place_directions(
+                    &mut out,
+                    staff_atoms,
+                    system,
+                    &grids,
+                    left,
+                    y,
+                    part,
+                    spec,
+                    &base,
+                );
+            }
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
             // notation and lyrics they must clear. Their shapes then enter

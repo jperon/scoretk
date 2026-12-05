@@ -59,6 +59,9 @@ pub enum ItemKind {
     Marker,
     /// Jump text such as `D.S.`, `D.C.` or `D.S. al Fine`.
     Jump,
+    /// A `<dynamics>` direction: a SMuFL `dynamic*` glyph
+    /// (`TDraw::draw(Dynamic*)`, `tdraw.cpp:1216-1219`).
+    Dynamic,
 }
 
 impl ItemKind {
@@ -82,6 +85,7 @@ impl ItemKind {
             Self::InstrumentName => "InstrumentName",
             Self::Marker => "Marker",
             Self::Jump => "Jump",
+            Self::Dynamic => "Dynamic",
         }
     }
 }

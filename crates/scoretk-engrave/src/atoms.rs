@@ -234,6 +234,69 @@ fn marker_text(kind: MarkerType, text: &str) -> String {
     String::from(fallback)
 }
 
+/// A direction attached to a segment, reduced to what the page pass draws.
+///
+/// // Port of `TLayout::layoutDynamic` (`tlayout.cpp:3505-3513`) and
+/// `DynamicsLayout::doLayoutDynamic` (`dynamicslayout.cpp:48-97`): a dynamic
+/// is a SMuFL glyph centred on the notehead, with the voice's placement.
+/// The other families are added by their own steps; all share the segment
+/// anchor, so one tick has one x for every direction as for every note
+/// (`horizontalspacing.cpp:262-327`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DirectionKind {
+    /// SMuFL glyph name of a `<dynamics>` direction.
+    Dynamic { glyph: &'static str },
+}
+
+/// One direction of a measure atom.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectionAtom {
+    pub kind: DirectionKind,
+    /// x offset from the beginning of the measure, in fixed staff spaces.
+    pub x: i32,
+    /// Index of the source segment, the shared horizontal alignment key.
+    pub segment: u16,
+    /// Vertical placement, from the annotation or the style default.
+    pub placement: Placement,
+    /// Index of the source measure.
+    pub measure: usize,
+}
+
+/// SMuFL glyph of a dynamic text. // Port of the `DYNAMIC_TYPES` table
+/// (`engraving/types/typesconv.cpp:1359-1416`), which maps a dynamic's text to
+/// the same glyph MuseScore renders through `drawTextBase`
+/// (`tdraw.cpp:1216-1219`).
+fn dynamic_glyph(text: &str) -> Option<&'static str> {
+    Some(match text {
+        "pppppp" => "dynamicPPPPPP",
+        "ppppp" => "dynamicPPPPP",
+        "pppp" => "dynamicPPPP",
+        "ppp" => "dynamicPPP",
+        "pp" => "dynamicPP",
+        "p" => "dynamicPiano",
+        "mp" => "dynamicMP",
+        "mf" => "dynamicMF",
+        "f" => "dynamicForte",
+        "ff" => "dynamicFF",
+        "fff" => "dynamicFFF",
+        "ffff" => "dynamicFFFF",
+        "fffff" => "dynamicFFFFF",
+        "ffffff" => "dynamicFFFFFF",
+        "fp" => "dynamicFortePiano",
+        "sf" => "dynamicSforzando1",
+        "sfz" => "dynamicSforzato",
+        "sffz" => "dynamicSforzatoFF",
+        "rfz" => "dynamicRinforzando1",
+        "rf" => "dynamicRinforzando",
+        "fz" => "dynamicForzando",
+        "m" => "dynamicMezzo",
+        "r" => "dynamicRinforzando",
+        "s" => "dynamicSforzando",
+        "z" => "dynamicZ",
+        _ => return None,
+    })
+}
+
 /// One event of a measure atom.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Atom {
@@ -312,6 +375,7 @@ impl Default for MeasureAtom {
             segment_bases: Vec::new(),
             header_width: 0,
             repeat_marks: Vec::new(),
+            directions: Vec::new(),
             mid_bars: Vec::new(),
         }
     }
@@ -392,6 +456,9 @@ pub struct MeasureAtom {
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
     pub repeat_marks: Vec<RepeatMarkAtom>,
+    /// Annotations placed at their segment's x: dynamics, tempo, breath,
+    /// staff text (`Segment::annotations()` in `engraving/dom/segment.h`).
+    pub directions: Vec<DirectionAtom>,
     /// Bar lines placed inside the measure (`SegmentType::BarLine`), as a
     /// source segment index and code. MuseScore draws them at the segment's
     /// x, with the same span as the measure-end bar line
@@ -442,6 +509,9 @@ impl MeasureAtom {
         }
         for base in &mut atom.segment_bases {
             *base += header_width;
+        }
+        for direction in &mut atom.directions {
+            direction.x += header_width;
         }
         atom.width += header_width;
         atom.header_width = header_width;
@@ -1836,6 +1906,7 @@ fn compute_staff(
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
         let mut mid_bars: Vec<(u16, BarCode)> = Vec::new();
+        let mut directions: Vec<DirectionAtom> = Vec::new();
         // A `SegmentType::BarLine` that closes the measure (no following
         // chord/rest) replaces the measure's end bar line instead of being
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
@@ -1895,6 +1966,29 @@ fn compute_staff(
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             segment_bases.push(x);
             let seg = segment_number as u16;
+            // // Port of `Segment::annotations()`: a text/dynamic annotation is
+            // attached to a segment and a track, so its x is this segment's
+            // shared x and it belongs to the staff of its track
+            // (`engraving/dom/segment.h`, `horizontalspacing.cpp:262-327`).
+            // Invisible annotations are not drawn (`ExportMusicXml::canWrite`).
+            for annotation in &segment.annotations {
+                if annotation.track().staff().index() != staff_index
+                    || !annotation.annotation.visible()
+                {
+                    continue;
+                }
+                if let Annotation::Dynamic(dynamic) = &annotation.annotation {
+                    if let Some(glyph) = dynamic_glyph(&dynamic.text) {
+                        directions.push(DirectionAtom {
+                            kind: DirectionKind::Dynamic { glyph },
+                            x,
+                            segment: seg,
+                            placement: dynamic.placement,
+                            measure: ordinal,
+                        });
+                    }
+                }
+            }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
             // 1552-1583`): a segment of type BarLine inside the measure is a
@@ -2537,6 +2631,7 @@ fn compute_staff(
             segment_bases,
             header_width: 0,
             repeat_marks: Vec::new(),
+            directions,
             mid_bars,
         };
         // // Port of `systemlayout.cpp:402-407`

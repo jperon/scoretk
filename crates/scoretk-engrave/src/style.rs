@@ -109,6 +109,24 @@ pub const REPEAT_SYMBOL_FONT_SIZE: f64 = 18.0;
 /// baseline (and the symbol origin) sits 2 sp above the top staff line.
 pub const REPEAT_POS_ABOVE: i32 = 2 * SP;
 
+/// Direction text styles (MuseScore 4.7.4, `engraving/style/styledef.cpp`):
+/// `dynamicsFontSize` 10.0 (`:1114`), `dynamicsPosAbove/Below` (0,-1)/(0,2)
+/// sp (`:764-765`), `tempoFontSize` 12.0 (`:1149`), `tempoPosAbove/Below`
+/// (0,-2)/(0,3) sp (`:1157-1158`), `staffTextFontSize` 10.0 (`:1311`),
+/// `staffTextPosAbove/Below` (0,-1)/(0,2.5) sp (`:1319-1320`). The hidden
+/// `<words>`/metronome text families use the lyric em when the caller sets
+/// `lyric_em_override`, as repeat marks do (`place_repeat_marks`).
+pub const DYNAMICS_FONT_SIZE: f64 = 10.0;
+pub const DYNAMICS_POS_ABOVE: i32 = -SP;
+pub const DYNAMICS_POS_BELOW: i32 = 2 * SP;
+pub const TEMPO_FONT_SIZE: f64 = 12.0;
+pub const TEMPO_SYMBOL_SIZE: f64 = 20.0; // tempoMusicalSymbolSize, :2074
+pub const TEMPO_POS_ABOVE: i32 = -2 * SP;
+pub const TEMPO_POS_BELOW: i32 = 3 * SP;
+pub const STAFF_TEXT_FONT_SIZE: f64 = 10.0;
+pub const STAFF_TEXT_POS_ABOVE: i32 = -SP;
+pub const STAFF_TEXT_POS_BELOW: i32 = 5 * SP / 2;
+
 /// Width of a segment in the P1 fixed proportional spacing.
 ///
 /// P2 replaces this with `HorizontalSpacing` (`horizontalspacing.cpp`).
