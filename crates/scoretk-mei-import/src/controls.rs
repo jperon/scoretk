@@ -195,10 +195,10 @@ impl<'a> Reader<'a> {
                 "ornam" => self.add_ornament(node, measure, OrnamentType::Other(String::new())),
                 "gliss" => self.add_span(node, measure, SpannerType::Glissando),
                 "repeatMark" => self.add_repeat_mark(node, measure),
-                "verse" => {
-                    let mut scratch = Fraction::ZERO;
-                    self.read_verses(parent, measure, Track::from_raw(0), &mut scratch);
-                }
+                // `<verse>` est lu par `reader.rs::read_note`/`read_chord`,
+                // avec la vraie piste. Le relire ici avec la piste 0 doublait
+                // chaque syllabe (et les déplaçait sur la première portée).
+                "verse" => {}
                 _ => {}
             }
         }
