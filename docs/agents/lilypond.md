@@ -329,7 +329,14 @@ Chords without a syllable for a verse yield `\skip 1` to keep
 alignment; rests are skipped by `\lyricsto` itself. Several
 verses receive `\set stanza = "n."` **inside** the lyrics block: this is
 `musicxml2ly`'s form, compilable by LilyPond 2.26 (unlike
-`\stanza "n."`, a music function added in 2.27). The
+`\stanza "n."`, a music function added in 2.27). The printed label is
+`Lyrics::stanza` when the model carries one (`\set stanza` of the source,
+`<lyric @name>` of MusicXML), not the verse rank: `"R."` is no longer written
+as `"4."`. A label is written even for a single verse, and a change of label
+inside one lyrics line emits another `\set stanza` at the exact syllable
+(`lily/stanza-number-engraver.cc:59-66`), once per change. Morandi's four
+labels `"1."`, `"2."`, `"3."`, `"R."` now survive both `.ly → .ly` and
+`.ly → MEI → .ly`. The
 hyphen is emitted for `Begin`/`Middle` whenever a later syllable of the same
 verse exists, even across `\skip` tokens (a syllable held over a melisma spans
 several chords): Notation Reference §2.1.2 "Lyrics hyphens" makes `--` the

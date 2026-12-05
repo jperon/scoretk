@@ -1304,6 +1304,24 @@ impl Emitter {
     }
 }
 
+/// Étiquette à imprimer devant un couplet (`\set stanza`).
+///
+/// Le rang du couplet ne donne qu'un numéro par défaut : le modèle porte dans
+/// `Lyrics::stanza` le libellé réel de la source (`"1."`, `"R."`), qui doit
+/// être réécrit tel quel sous peine de transformer un refrain en numéro.
+pub(crate) fn verse_stanza(
+    score: &Score,
+    staff: usize,
+    voice: usize,
+    verse: usize,
+) -> Option<String> {
+    collect_items(score, staff, voice)
+        .into_iter()
+        .flat_map(|item| item.chord_rest.lyrics.iter())
+        .find(|lyrics| lyrics.verse == verse)
+        .and_then(|lyrics| lyrics.stanza.clone())
+}
+
 /// Paroles d'une voix, par couplet.
 ///
 /// Renvoie une entrée `(couplet, syllabes)` par couplet, dans l'ordre des
@@ -1334,6 +1352,11 @@ pub(crate) fn lyrics_verses(
         .filter(|item| !is_tied_continuation(score, item.chord_rest))
         .collect();
     for (verse, syllables) in &mut verses {
+        // Un même `\lyricsto` peut contenir plusieurs `\set stanza` (par
+        // exemple un refrain « R. » après un couplet « 1. ») : la première
+        // étiquette ouvre la ligne, les suivantes changent le numéro imprimé
+        // en cours de ligne (`lily/stanza-number-engraver.cc`).
+        let mut current = verse_stanza(score, staff, voice, *verse);
         let entries: Vec<Option<&scoretk_core::model::Lyrics>> = chords
             .iter()
             .map(|item| {
@@ -1346,6 +1369,12 @@ pub(crate) fn lyrics_verses(
         for (index, entry) in entries.iter().enumerate() {
             match entry {
                 Some(lyrics) => {
+                    if let Some(label) = lyrics.stanza.as_deref() {
+                        if Some(label) != current.as_deref() {
+                            syllables.push(format!("\\set stanza = \"{}\"", text::escape(label)));
+                            current = Some(label.to_owned());
+                        }
+                    }
                     // Le trait d'union LilyPond porte la syllabicité : `\mot --`
                     // est `Begin`/`Middle`, et le syllabe qui suit (même après
                     // des `\skip`) devient `Middle`/`End`. La prochaine syllabe
