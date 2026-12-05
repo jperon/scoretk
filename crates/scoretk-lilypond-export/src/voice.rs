@@ -545,6 +545,17 @@ pub(crate) fn render_body(
         let mut cursor = measure.start_tick;
         let measure_items_start = item_index;
         let mut tuplets: Vec<OpenTuplet> = Vec::new();
+        // `lily/timing-translator.cc:86-117` : `\partial` pose une
+        // `measurePosition` négative, pas une durée à compléter. La dernière
+        // mesure s'arrête donc à la dernière note écrite : ni le silence « gap
+        // » que l'import MuseScore ajoute pour le curseur, ni un `s` de
+        // remplissage ne doivent être gravés après elle (Notation Reference
+        // §2.3.3).
+        let pickup_final = measure_index + 1 == score.measures.len()
+            && score
+                .measures
+                .first()
+                .is_some_and(|first| first.len < first.nominal_len);
 
         // Silence multi-mesures : le marqueur est posé sur la première mesure
         // du groupe et les suivantes n'existent pas dans le modèle. On écrit
@@ -589,6 +600,16 @@ pub(crate) fn render_body(
 
         while item_index < items.len() && items[item_index].measure == measure_index {
             let item = &items[item_index];
+            if pickup_final
+                && item.chord_rest.rest_ref().is_some_and(|rest| rest.gap)
+                && !items[item_index + 1..]
+                    .iter()
+                    .take_while(|later| later.measure == measure_index)
+                    .any(|later| !later.chord_rest.rest_ref().is_some_and(|rest| rest.gap))
+            {
+                item_index += 1;
+                continue;
+            }
             let chain = match item.chord_rest.tuplet {
                 Some(id) => tuplet_chain(score, id),
                 None => Vec::new(),
@@ -673,7 +694,7 @@ pub(crate) fn render_body(
                 // Aucun élément dans cette voix : trou, non silence.
                 emitter.token(&format!("s{}", length_token(len)));
             }
-        } else if cursor < measure.end_tick() {
+        } else if cursor < measure.end_tick() && !pickup_final {
             let end = measure.end_tick();
             if end > cursor {
                 emitter.token(&fill_rest(cursor, end, measure));
@@ -1461,8 +1482,8 @@ pub(crate) fn voice_variable(staff: usize, voice: usize) -> String {
 mod tests {
     use super::*;
     use scoretk_core::model::{
-        ChordRest, Duration, Lyrics, LyricsSyllabic, Measure, Part, Segment, SegmentItem,
-        SegmentType, Track, Tuplet,
+        Chord, ChordRest, ChordRestKind, Duration, Lyrics, LyricsSyllabic, Measure, Note, Part,
+        Segment, SegmentItem, SegmentType, TimeSig, Track, Tuplet,
     };
 
     fn score_avec_deux_voix() -> Score {
@@ -1564,6 +1585,68 @@ mod tests {
             !body.contains("measureLength"),
             "la mesure partielle ne doit pas figer measureLength : {}",
             body
+        );
+    }
+
+    /// Avec une levée, la dernière mesure reste incomplète dans le `.ly`
+    /// source : LilyPond n'ajoute aucun silence après la dernière note
+    /// (Notation Reference §2.3.3). Le remplissage de trou ne doit donc pas
+    /// écrire un `r4` synthétique en fin de partition.
+    #[test]
+    fn derniere_mesure_incomplete_sans_silence_invente() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Choeur", "Ch."));
+        let staff = score.add_staff(part);
+        let mut first = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
+        first.nominal_len = Fraction::new(3, 4);
+        let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        time.set_element(
+            Track::new(staff, 0),
+            SegmentItem::TimeSig(TimeSig::new(3, 4)),
+        );
+        first.add_segment(time);
+        let note = score.add_note(Note::new(72, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut pickup = ChordRest::chord(Duration::quarter());
+        pickup.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(pickup));
+        first.add_segment(segment);
+        score.add_measure(first);
+
+        let mut last = Measure::new(1, Fraction::new(1, 4), Fraction::new(3, 4));
+        last.nominal_len = Fraction::new(3, 4);
+        let note = score.add_note(Note::new(76, 18));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut half = ChordRest::chord(Duration::half());
+        half.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(half));
+        last.add_segment(segment);
+        // `scoretk-core::gap_rests::fill` (appelé par l'import MuseScore) pose
+        // un silence « gap » pour porter le curseur d'export jusqu'à la fin de
+        // la mesure : c'est ce silence que le writer réécrit en `r4`.
+        let mut gap = ChordRest::rest(Duration::quarter());
+        let mut gap_rest = scoretk_core::model::Rest::default();
+        gap_rest.gap = true;
+        gap.kind = ChordRestKind::Rest(gap_rest);
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(1, 2), 1);
+        segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(gap));
+        last.add_segment(segment);
+        score.add_measure(last);
+
+        let structure = crate::structure::Structure {
+            before: vec![Vec::new(); 2],
+            after: vec![Vec::new(); 2],
+        };
+        let body = render_body(&score, &structure, 0, 0, 1);
+        assert!(body.contains("\\partial 4"), "{body}");
+        assert!(body.contains("e'2"), "{body}");
+        assert!(
+            !body.contains("r4"),
+            "la dernière mesure incomplète ne doit pas être comblée : {body}"
         );
     }
 
