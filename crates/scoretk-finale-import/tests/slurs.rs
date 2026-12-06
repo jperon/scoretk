@@ -110,9 +110,13 @@ fn corelli_measures_cover_the_timeline_without_overlap() {
     let Some(score) = corpus_score() else { return };
     for (index, measure) in score.measures.iter().enumerate() {
         for segment in &measure.segments {
-            if segment.chord_rest(scoretk_core::model::Track::new(score.staves[0].id, 0)).is_some() {
+            if segment
+                .chord_rest(scoretk_core::model::Track::new(score.staves[0].id, 0))
+                .is_some()
+            {
                 assert!(
-                    segment.tick >= measure.start_tick && segment.tick < measure.start_tick + measure.len,
+                    segment.tick >= measure.start_tick
+                        && segment.tick < measure.start_tick + measure.len,
                     "mesure {} : accord à {} hors de [{}, {})",
                     index + 1,
                     segment.tick,

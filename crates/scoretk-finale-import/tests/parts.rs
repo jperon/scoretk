@@ -90,4 +90,3 @@ fn corelli_export_has_three_named_parts() {
         assert_eq!(part.staves.len(), 1);
     }
 }
-
