@@ -506,10 +506,11 @@ mod tests {
     use super::public_formats;
 
     #[test]
-    fn formats_contract_keeps_eleven_entries() {
+    fn formats_contract_includes_legacy_mus() {
         let names: Vec<&str> = public_formats().iter().map(|info| info.name()).collect();
         let expected = [
-            "mscz", "mscx", "musicxml", "mxl", "mei", "ly", "abc", "midi", "gabc", "capx", "musx",
+            "mscz", "mscx", "musicxml", "mxl", "mei", "ly", "abc", "midi", "gabc", "capx", "mus",
+            "musx",
         ];
         assert!(names.starts_with(&expected), "{names:?}");
         // Un test de tout l'espace de travail active `engrave` sur la façade
@@ -519,6 +520,11 @@ mod tests {
                 || (names.len() == expected.len() + 1 && names.last() == Some(&"svg")),
             "{names:?}"
         );
-        assert!(!names.contains(&"mus"));
+        let mus = public_formats()
+            .into_iter()
+            .find(|info| info.name() == "mus")
+            .expect("mus must be advertised");
+        assert!(mus.read);
+        assert!(!mus.write);
     }
 }

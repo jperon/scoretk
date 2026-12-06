@@ -21,7 +21,7 @@
 //   node crates/scoretk-wasm/tests/node-smoke.mjs
 //
 // Le test charge la variante ESM depuis `result/` (ou depuis SCORETK_PKG_DIR,
-// utilisé par le check de flake) et fige la liste des onze formats annoncés.
+// utilisé par le check de flake) et fige la liste des douze formats annoncés.
 // Les cas 22 à 25 couvrent l'option additive `includes` sur le lot CC0
 // `tests/corpus/ly/alde-friezen/` (deux .ly qui partagent noaten.ily).
 
@@ -122,20 +122,20 @@ function midiNotePitches(bytes) {
 const identity = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
 assert.equal(wasm.version(), identity.version, 'version() doit suivre package.json');
 
-// 2. formats() fige les onze formats de conversion, dans l'ordre de la façade :
-// capx est lisible et écrivable, musx est lisible seulement.
+// 2. formats() fige les douze formats de conversion, dans l'ordre de la façade :
+// capx est lisible et écrivable, mus et musx sont lisibles seulement.
 const formats = wasm.formats();
 assert.deepEqual(
   formats.map((format) => format.name),
-  ['mscz', 'mscx', 'musicxml', 'mxl', 'mei', 'ly', 'abc', 'midi', 'gabc', 'capx', 'musx'],
-  'formats() doit décrire les onze formats de conversion',
+  ['mscz', 'mscx', 'musicxml', 'mxl', 'mei', 'ly', 'abc', 'midi', 'gabc', 'capx', 'mus', 'musx'],
+  'formats() doit décrire les douze formats de conversion',
 );
 for (const format of formats) {
   assert.equal(format.read, true, `${format.name} doit être lisible`);
   assert.equal(
     format.write,
-    format.name !== 'musx',
-    `${format.name} doit être écrivable (sauf musx)`,
+    !['mus', 'musx'].includes(format.name),
+    `${format.name} doit être écrivable (sauf mus et musx)`,
   );
 }
 const musicxmlFormat = formats.find((format) => format.name === 'musicxml');
