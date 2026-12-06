@@ -37,14 +37,17 @@
 //! 300 %, 100 removes the override, 0-based part index); like `set scale` and
 //! `set text` these sizes apply to every `open` and only `set parts reset`
 //! clears them; `parts` lists the parts of the open document. The full syntax
-//! is in the `server` module. The same settings and the same [`Document`] are
-//! reused by the C ABI of `scoretk-ffi`; [`Settings`] holds the shared bounds.
+//! is in the `server` module. The same settings, the same [`Document`] and the
+//! same [`serve`] loop are reused by the C ABI of `scoretk-ffi`; [`Settings`]
+//! holds the shared bounds.
 
 mod document;
 mod reader;
+mod serve;
 mod server;
 mod settings;
 
 pub use document::{cycle, Document};
+pub use serve::serve;
 pub use server::Server;
 pub use settings::Settings;

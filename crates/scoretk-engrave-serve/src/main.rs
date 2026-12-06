@@ -17,15 +17,14 @@
 
 //! Persistent engraving process spoken to over stdin/stdout by KOReader.
 
-use std::io::{self, BufReader, BufWriter};
+use std::io::{self, BufReader};
 
-use scoretk_engrave_serve::Server;
+use scoretk_engrave_serve::serve;
 
 fn main() {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut server = Server::new(BufWriter::new(stdout.lock()));
-    if let Err(error) = server.serve(BufReader::new(stdin.lock())) {
+    if let Err(error) = serve(BufReader::new(stdin.lock()), stdout.lock()) {
         // stdout is reserved for the protocol; diagnostics go to stderr.
         eprintln!("scoretk-engrave-serve: {error}");
         std::process::exit(1);
