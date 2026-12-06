@@ -16,18 +16,21 @@
 # this program. If not, see the LICENSE file at the root of this repository or
 # <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-# Build the two Android cdylibs consumed by the KOReader score plugin.
+# Build the four Android cdylibs consumed by the KOReader score plugin.
 #
-# Usage: scripts/build-ffi-android.sh
+# Usage:
+#   nice -n 19 ionice -c3 scripts/build-ffi-android.sh
 #
 # The script re-execs itself in `nix develop .#android`: the Rust toolchain
-# (including the aarch64-linux-android and armv7-linux-androideabi standard
-# libraries) and the NDK come from nixpkgs, never from rustup. API 21 is the
-# minimum supported by KOReader, so both linkers are the API 21 wrappers.
+# (including the four Android standard libraries) and the NDK come from
+# nixpkgs, never from rustup. API 21 is the minimum supported by KOReader, so
+# all four linkers are the API 21 clang wrappers. Builds run one ABI at a time.
 #
 # Outputs:
 #   target/android/arm64-v8a/libscoretk_ffi.so
 #   target/android/armeabi-v7a/libscoretk_ffi.so
+#   target/android/x86/libscoretk_ffi.so
+#   target/android/x86_64/libscoretk_ffi.so
 
 set -euo pipefail
 
@@ -50,13 +53,19 @@ ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 [[ -d "$ndk_bin" ]] || { echo "NDK toolchain not found: $ndk_bin" >&2; exit 1; }
 clang64="$ndk_bin/aarch64-linux-android21-clang"
 clang32="$ndk_bin/armv7a-linux-androideabi21-clang"
-[[ -x "$clang64" && -x "$clang32" ]] || {
-  echo "API 21 clang wrappers not found in $ndk_bin" >&2
-  exit 1
-}
+clang_x86="$ndk_bin/i686-linux-android21-clang"
+clang_x86_64="$ndk_bin/x86_64-linux-android21-clang"
+for wrapper in "$clang64" "$clang32" "$clang_x86" "$clang_x86_64"; do
+  [[ -x "$wrapper" ]] || {
+    echo "API 21 clang wrapper not found: $wrapper" >&2
+    exit 1
+  }
+done
 
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang64"
 export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$clang32"
+export CARGO_TARGET_I686_LINUX_ANDROID_LINKER="$clang_x86"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$clang_x86_64"
 
 build() {
   local target="$1" abi="$2"
@@ -89,3 +98,5 @@ build() {
 
 build aarch64-linux-android arm64-v8a
 build armv7-linux-androideabi armeabi-v7a
+build i686-linux-android x86
+build x86_64-linux-android x86_64
