@@ -85,7 +85,7 @@ fn corelli_export_has_three_named_parts() {
     let score = read_musx(&bytes).unwrap();
     assert_eq!(score.parts.len(), 3);
     assert_eq!(score.parts[0].long_name, "Violino I.");
-    assert_eq!(score.parts[1].long_name, "Violino II");
+    assert_eq!(score.parts[1].long_name, "Violino II.");
     for part in &score.parts {
         assert_eq!(part.staves.len(), 1);
     }

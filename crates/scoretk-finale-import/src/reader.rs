@@ -350,10 +350,50 @@ fn clef_definitions(document: &Document) -> BTreeMap<i64, ClefType> {
     result
 }
 
-/// Regroupement des portées par accolade de piano (`details/staffGroup`
-/// dont le `bracket/id` vaut 3), comme musx2mxl (`converter.py:235-272`) et
-/// musxdom (`dom/Document.cpp:403-433`).
-fn piano_brace_leaders(document: &Document) -> BTreeMap<i64, i64> {
+/// Vrai si une portée subordonnée doit partager la partie de la portée du
+/// haut d'une accolade. musxdom `dom/Document.cpp:411-425` exige le même
+/// instrument (`Staff.h:192`, `Instrument.h:87`) **et** un nom masqué ou
+/// vide (`Staff.h:206,298`) : deux violons nommés restent deux parties,
+/// même sous la même accolade.
+fn subordinate_can_join(document: &Document, leader: &Element, other: &Element) -> bool {
+    let same_instrument = match (
+        leader.child_text("instUuid"),
+        other.child_text("instUuid"),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    let unnamed = other
+        .child_int("fullName")
+        .and_then(|id| staff_name(document, id))
+        .is_none_or(|name| name.trim().is_empty());
+    same_instrument
+        && (unnamed || other.children_named("hideStfNameInScore").next().is_some())
+}
+
+/// Nom d'une portée : `fullName`/`abbrvName` est un ID de `others/textBlock`,
+/// dont `textID` indexe `texts/blockText` (musxdom `Staff.cpp:284-292`).
+fn staff_name(document: &Document, id: i64) -> Option<String> {
+    let direct = document.block_text(id).map(str::to_owned);
+    if direct.is_some() {
+        return direct;
+    }
+    document
+        .elements("others", "textBlock")
+        .into_iter()
+        .find(|block| block.attribute("cmper") == Some(id.to_string().as_str()))
+        .and_then(|block| block.child_int("textID"))
+        .and_then(|number| document.block_text(number))
+        .map(plain_text)
+}
+
+/// Regroupement des portées par accolade de piano (`details/staffGroup` dont
+/// le `bracket/id` vaut `BracketStyle::PianoBrace`), sous les conditions de
+/// musxdom (`dom/Details.h:732-743`, `dom/Document.cpp:403-433`).
+fn piano_brace_leaders(
+    document: &Document,
+    staff_specs: &BTreeMap<i64, &Element>,
+) -> BTreeMap<i64, i64> {
     let mut leaders = BTreeMap::new();
     for group in document.elements("details", "staffGroup") {
         let (Some(start), Some(end)) = (group.child_int("startInst"), group.child_int("endInst"))
@@ -370,8 +410,16 @@ fn piano_brace_leaders(document: &Document) -> BTreeMap<i64, i64> {
         if !is_piano_brace {
             continue;
         }
-        for staff in start..=end {
-            leaders.entry(staff).or_insert(start);
+        let Some(leader) = staff_specs.get(&start) else {
+            continue;
+        };
+        for staff in start + 1..=end {
+            let Some(other) = staff_specs.get(&staff) else {
+                continue;
+            };
+            if subordinate_can_join(document, leader, other) {
+                leaders.entry(staff).or_insert(start);
+            }
         }
     }
     leaders
@@ -385,7 +433,7 @@ fn read_parts(
     score: &mut Score,
 ) -> BTreeMap<i64, StaffId> {
     let mut result = BTreeMap::new();
-    let leaders = piano_brace_leaders(document);
+    let leaders = piano_brace_leaders(document, staff_specs);
     let mut parts: BTreeMap<i64, PartId> = BTreeMap::new();
     for &finale_staff in staff_specs.keys() {
         // `cmper=32767` décrit les vues de partie, qui dupliquent les portées.
@@ -401,11 +449,11 @@ fn read_parts(
                 .or_else(|| staff_specs.get(&finale_staff));
             let full_name = spec
                 .and_then(|spec| spec.child_int("fullName"))
-                .and_then(|id| document.block_text(id))
+                .and_then(|id| staff_name(document, id))
                 .unwrap_or_default();
             let short_name = spec
                 .and_then(|spec| spec.child_int("abbrvName"))
-                .and_then(|id| document.block_text(id))
+                .and_then(|id| staff_name(document, id))
                 .unwrap_or_default();
             let mut part = Part::new(full_name, short_name);
             part.name = format!("P{key}");
