@@ -36,6 +36,12 @@ struct Stats {
     pitches: Vec<u8>,
     words: Vec<String>,
     dynamics: usize,
+    articulations: usize,
+    graces: usize,
+    accidentals: usize,
+    tempo: String,
+    metadata: String,
+    tuplets: String,
 }
 
 fn stats(score: &scoretk_core::model::Score) -> Stats {
@@ -49,8 +55,12 @@ fn stats(score: &scoretk_core::model::Score) -> Stats {
         for measure in &score.measures {
             for segment in &measure.segments {
                 for annotation in segment.annotations_on(track) {
-                    if matches!(annotation, scoretk_core::model::Annotation::Dynamic(_)) {
-                        result.dynamics += 1;
+                    match annotation {
+                        scoretk_core::model::Annotation::Dynamic(_) => result.dynamics += 1,
+                        scoretk_core::model::Annotation::Tempo(tempo) => {
+                            result.tempo = tempo.text.plain().to_owned()
+                        }
+                        _ => {}
                     }
                 }
                 if let Some(chord_rest) = segment.chord_rest(track) {
@@ -62,8 +72,13 @@ fn stats(score: &scoretk_core::model::Score) -> Stats {
                     if chord_rest.is_chord() {
                         result.chords += 1;
                         if let Some(chord) = chord_rest.chord_ref() {
+                            result.articulations += chord.articulations.len();
+                            result.graces += chord.grace_chords.len();
                             for id in &chord.notes {
                                 result.pitches.push(score.note(*id).pitch);
+                                if score.note(*id).accidental.is_some() {
+                                    result.accidentals += 1;
+                                }
                             }
                         }
                     } else {
@@ -73,6 +88,27 @@ fn stats(score: &scoretk_core::model::Score) -> Stats {
             }
         }
     }
+    result.accidentals = score
+        .notes
+        .iter()
+        .filter(|note| note.accidental.is_some())
+        .count();
+    result.metadata = format!(
+        "{}|{}|{}|{}",
+        score.metadata.composer,
+        score.metadata.work_title,
+        score.metadata.lyricist,
+        score.metadata.msc_version
+    );
+    result.tuplets = score
+        .tuplets
+        .iter()
+        .map(|tuplet| {
+            let (actual, normal) = tuplet.displayed_numbers();
+            format!("{actual}/{normal}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     result
 }
 
@@ -97,11 +133,27 @@ fn main() {
     let b = stats(&second);
     let equal = |x: &[u8], y: &[u8]| x == y;
     println!(
-        "{}\tnotes {}/{} measures {}/{} chords {}/{} syllables {}/{} rests {}/{} durations {}/{} dynamics {}/{} pitches={} lyrics={}",
+        "{}\tnotes {}/{} measures {}/{} chords {}/{} syllables {}/{} durations {}/{} dynamics {}/{} articulations {}/{} graces {}/{} accidentals {}/{} tuplets {} tempo {} metadata {} pitches={} lyrics={}",
         Path::new(&input).file_name().unwrap().to_string_lossy(),
         a.notes, b.notes, a.measures, b.measures, a.chords, b.chords,
-        a.lyrics, b.lyrics, a.rests, b.rests, a.durations, b.durations,
-        a.dynamics, b.dynamics,
+        a.lyrics, b.lyrics, a.durations, b.durations,
+        a.dynamics, b.dynamics, a.articulations, b.articulations,
+        a.graces, b.graces, a.accidentals, b.accidentals,
+        if a.tuplets == b.tuplets {
+            "exact".to_owned()
+        } else {
+            format!("{}→{}", a.tuplets, b.tuplets)
+        },
+        if a.tempo == b.tempo {
+            "exact".to_owned()
+        } else {
+            format!("{}→{}", a.tempo, b.tempo)
+        },
+        if a.metadata == b.metadata {
+            "exact".to_owned()
+        } else {
+            format!("{}→{}", a.metadata, b.metadata)
+        },
         if equal(&a.pitches, &b.pitches) { "exact" } else { "DIFF" },
         if a.words == b.words { "exact" } else { "DIFF" },
     );

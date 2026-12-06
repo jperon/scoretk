@@ -78,12 +78,11 @@ pub fn score_xml(score: &Score, options: &CapellaOptions) -> Result<String, Erro
     if !score.metadata.lyricist.is_empty() {
         writer.tag("comment", &score.metadata.lyricist);
     }
-    let software = if score.metadata.msc_version.is_empty() {
-        &options.software
-    } else {
-        &score.metadata.msc_version
-    };
-    writer.tag("encodingSoftware", software);
+    // Sans information source, n'écrire aucun `encodingSoftware` plutôt
+    // qu'inventer une valeur : l'aller-retour doit garder « absent ».
+    if !score.metadata.msc_version.is_empty() {
+        writer.tag("encodingSoftware", &score.metadata.msc_version);
+    }
     writer.end_element();
 
     write_layout(&mut writer, score);
@@ -441,11 +440,13 @@ fn annotation_text(annotation: &Annotation) -> Option<(String, String)> {
 /// combien de durées suivantes appartiennent au même n-olet.
 fn tuplet_brackets(
     score: &Score,
-    measures: &[scoretk_core::model::Measure],
+    _measures: &[scoretk_core::model::Measure],
     track: Track,
 ) -> BTreeMap<Fraction, (usize, u32)> {
+    // Les groupes sont calculés sur toute la partition, pas sur le système en
+    // cours : un n-olet qui chevauche deux systèmes ne doit pas être réouvert.
     let mut groups: BTreeMap<TupletId, Vec<Fraction>> = BTreeMap::new();
-    for measure in measures {
+    for measure in &score.measures {
         for segment in &measure.segments {
             if let Some(SegmentItem::ChordRest(chord_rest)) = segment.element(track) {
                 if let Some(id) = chord_rest.tuplet {
@@ -456,10 +457,10 @@ fn tuplet_brackets(
     }
     let mut result = BTreeMap::new();
     for (id, ticks) in groups {
-        if ticks.len() > 1 {
-            let count = score.tuplet(id).actual_notes.clamp(2, 15) as u32;
-            result.insert(ticks[0], (ticks.len() - 1, count));
-        }
+        // Même un n-olet d'une seule durée porte son `<bracket noteRange="0">`
+        // : sans lui, la relecture regrouperait les n-olets voisins.
+        let count = score.tuplet(id).actual_notes.clamp(2, 15) as u32;
+        result.insert(ticks[0], (ticks.len() - 1, count));
     }
     result
 }

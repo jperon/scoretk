@@ -34,15 +34,12 @@ pub struct CapellaOptions {
     /// Nombre de mesures par système. CapXML n'a pas de notion de mesure
     /// indépendante du système : ce découpage est purement visuel.
     pub measures_per_system: usize,
-    /// Nom écrit dans `<info><encodingSoftware>`.
-    pub software: String,
 }
 
 impl Default for CapellaOptions {
     fn default() -> Self {
         Self {
             measures_per_system: 4,
-            software: "scoretk".to_owned(),
         }
     }
 }
