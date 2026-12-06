@@ -289,6 +289,8 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
   nix develop -c cargo test -p scoretk-finale-import
 ```
 
+## 5. Known losses
+
 ### 5.1 Stable wasm contract
 
 `Format::Mus` is a read-only facade format (`from_extension("mus")`,
@@ -297,7 +299,6 @@ signature detection, `read`, `write` refusal). Because invariant 5 of
 wrapper filters `Mus` out of that array; `convert({from: "mus", …})` and
 content detection remain available. No TypeScript surface changed.
 
-## 5. Known losses
 
 - **Part grouping** follows musxdom and Finale's own export, not musx2mxl when
   they disagree. A piano brace (`staffGroup/bracket/id=3`,

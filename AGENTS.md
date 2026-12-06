@@ -136,7 +136,9 @@ crates/
    the 0-based measure index and the only anchoring key, `timeline.notes`
    is sorted by increasing `tick` then by a stable key). `convert` returns
    `Uint8Array`s that the consumer decodes with `TextDecoder`
-   (see `docs/agents/wasm.md`).
+   (see `docs/agents/wasm.md`). The read-only legacy `mus` format is
+   accepted through `convert({from: "mus"})`/detection but is deliberately
+   not added to this eleven-entry `formats()` list.
 6. **No distributed upstream C++.** The port is a rewrite; the
    reference copy `ref-musescore/` is read-only and not versioned.
 
