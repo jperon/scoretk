@@ -17,10 +17,12 @@
 
 //! Engraving settings shared by the line protocol and the C ABI.
 //!
-//! Both front ends expose the same five runtime settings (`scale`, `text`,
-//! `part`/`parts reset`, `overlap` and `hide-empty`) with the same bounds and
-//! the same "applies to the next `open` only" rule. Keeping them here avoids
-//! two subtly different copies of the protocol.
+//! Both front ends expose the same settings (`scale`, `text`, `part`/
+//! `parts reset`, `overlap` and `hide-empty`) with the same bounds and the
+//! same "applies to the next `open` only" rule. `ly-score` is a line-protocol
+//! setting (no direct C setter): it selects a LilyPond `\score` by index for
+//! the next `open`. Keeping them here avoids two subtly different copies of
+//! the protocol.
 
 use crate::Document;
 
@@ -49,6 +51,8 @@ pub struct Settings {
     pub(crate) part_sizes: Vec<(usize, i32)>,
     pub(crate) overlap: usize,
     pub(crate) hide_empty_staves: bool,
+    /// LilyPond `\score` index for the next `open`; `None` is `auto`.
+    pub(crate) ly_score: Option<usize>,
 }
 
 impl Default for Settings {
@@ -59,6 +63,7 @@ impl Default for Settings {
             part_sizes: Vec::new(),
             overlap: 0,
             hide_empty_staves: false,
+            ly_score: None,
         }
     }
 }
@@ -129,6 +134,17 @@ impl Settings {
         self.hide_empty_staves = value;
     }
 
+    /// Selects a LilyPond `\score` by index (`set ly-score <n>`) for the next
+    /// `open`, like wasm's `lyScore` and the CLI's `--ly-score`.
+    pub fn set_ly_score(&mut self, value: usize) {
+        self.ly_score = Some(value);
+    }
+
+    /// Follows the reader's recommendation again (`set ly-score auto`).
+    pub fn set_ly_score_auto(&mut self) {
+        self.ly_score = None;
+    }
+
     /// Reads `path` and engraves it for a `width × height` screen with the
     /// settings currently in force. A new document replaces the old one; the
     /// caller drops it to free all engraving memory.
@@ -140,6 +156,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ly_score_defaults_to_auto_and_can_be_reset() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.ly_score, None);
+        settings.set_ly_score(3);
+        assert_eq!(settings.ly_score, Some(3));
+        settings.set_ly_score_auto();
+        assert_eq!(settings.ly_score, None);
+    }
 
     #[test]
     fn bounds_and_part_reset_match_the_protocol() {

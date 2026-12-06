@@ -83,6 +83,8 @@ impl Document {
     /// `Settings::hide_empty_staves` is
     /// [`EngraveOptions::hide_empty_staves`]: staves with no note are hidden
     /// from the second system on (the first one keeps all its staves).
+    /// `Settings::ly_score` selects one LilyPond `\score` by index, with
+    /// `None` keeping the reader's recommendation.
     pub fn open_with(
         path: &str,
         width: u32,
@@ -101,7 +103,7 @@ impl Document {
         let (engraver, staff_px, parts) = {
             // Both the input bytes and the `Score` die at the end of this
             // block; `Engraver` keeps atoms, breaks, staves and credits only.
-            let score = reader::read_score(path)?;
+            let score = reader::read_score_with(path, settings.ly_score)?;
             let parts = scoretk_engrave::part_infos(&score);
             let staff_px = screen_staff_px_at(width, height, settings.scale);
             let mut spec = PageSpec::for_screen_with_score_at(

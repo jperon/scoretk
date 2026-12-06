@@ -38,8 +38,11 @@
 //! `set text` these sizes apply to every `open` and only `set parts reset`
 //! clears them; `parts` lists the parts of the open document. `set hide-empty
 //! on|off` hides staves with no note from the second system on (off by
-//! default), like wasm's `hideEmptyStaves`. The full syntax is in the `server`
-//! module. The same settings, the same [`Document`] and the
+//! default), like wasm's `hideEmptyStaves`. `scores <path>` lists a LilyPond
+//! file's `\score` candidates (one line each, `*` on the recommendation) and
+//! `set ly-score <n>|auto` selects one for later `open` commands, like wasm's
+//! `lyScore` and the CLI's `--ly-score` (`auto` restores the recommendation).
+//! The full syntax is in the `server` module. The same settings, the same [`Document`] and the
 //! same [`serve`] loop are reused by the C ABI of `scoretk-ffi`; [`Settings`]
 //! holds the shared bounds.
 
