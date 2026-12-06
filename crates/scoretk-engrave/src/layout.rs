@@ -1419,7 +1419,9 @@ fn place_measure(
     event_offset: usize,
     plan: &BeamPlan,
     bar_height: i32,
-    draw_end_bar: bool,
+    // `true` on the first staff of a bar-line group: that staff draws the
+    // strokes spanning the group. Every staff draws its own repeat dots.
+    draw_bar_strokes: bool,
     lines: u8,
     lyrics_em: i32,
     spec: &PageSpec,
@@ -1481,10 +1483,10 @@ fn place_measure(
     // with the group's span, like the measure-end bar line.
     // A text-only carrier has no bar lines: LilyPond engraves just the
     // chord-name line (`ly/engraver-init.ly:705-721`).
-    if draw_end_bar && lines > 0 {
+    if lines > 0 {
         for &(segment, code) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
-            place_barline(out, code, x, system_y, bar_height);
+            place_barline(out, code, x, system_y, bar_height, draw_bar_strokes);
         }
     }
     // // Port of `tdraw.cpp` bar-line drawing: thin lines use the style width,
@@ -1492,7 +1494,7 @@ fn place_measure(
     // // Port of `horizontalspacing.cpp:1148-1152`: a measure ends at the
     // last segment's right edge, shared by all staves of the system.
     let bar_x = left + grid.end();
-    if draw_end_bar && lines > 0 {
+    if lines > 0 {
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
@@ -1501,36 +1503,33 @@ fn place_measure(
         } else {
             atom.end_bar
         };
-        place_barline(out, end_bar, bar_x, system_y, bar_height);
+        place_barline(out, end_bar, bar_x, system_y, bar_height, draw_bar_strokes);
     }
     grid.end()
 }
 
-fn place_barline(out: &mut DisplayList, code: crate::atoms::BarCode, x: i32, y: i32, height: i32) {
+/// `y` is the top line of the staff being laid out, `height` the span of the
+/// bar-line group: only the group's first staff emits the shared strokes, but
+/// every staff emits its own repeat dots (MuseScore's `drawDots` is per staff).
+fn place_barline(
+    out: &mut DisplayList,
+    code: crate::atoms::BarCode,
+    x: i32,
+    y: i32,
+    height: i32,
+    draw_strokes: bool,
+) {
     let w = THIN_BARLINE_WIDTH;
+    let stroke = |out: &mut DisplayList, x: i32, width: i32| {
+        if draw_strokes {
+            out.push(DisplayItem::rect(ItemKind::BarLine, x, y, width, height));
+        }
+    };
     match code.0 {
-        1 => out.push(DisplayItem::rect(
-            ItemKind::BarLine,
-            x - w / 2,
-            y,
-            w,
-            height,
-        )),
+        1 => stroke(out, x - w / 2, w),
         2 => {
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                x - BARLINE_SEPARATION - w / 2,
-                y,
-                w,
-                height,
-            ));
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                x - w / 2,
-                y,
-                w,
-                height,
-            ));
+            stroke(out, x - BARLINE_SEPARATION - w / 2, w);
+            stroke(out, x - w / 2, w);
         }
         3 => {
             // // Port of `tdraw.cpp:752-805`: the thin stroke sits at the
@@ -1538,27 +1537,15 @@ fn place_barline(out: &mut DisplayList, code: crate::atoms::BarCode, x: i32, y: 
             // `endBarDistance` + half of `endBarWidth`. `breaking` excludes
             // that 0.92 sp from the justified springs, so x is already
             // shifted left from the printable margin.
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                x - THIN_BARLINE_WIDTH / 2,
-                y,
-                THIN_BARLINE_WIDTH,
-                height,
-            ));
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                x + BARLINE_SEPARATION,
-                y,
-                THICK_BARLINE_WIDTH,
-                height,
-            ));
+            stroke(out, x - THIN_BARLINE_WIDTH / 2, THIN_BARLINE_WIDTH);
+            stroke(out, x + BARLINE_SEPARATION, THICK_BARLINE_WIDTH);
         }
         // // Port of `tdraw.cpp`'s `draw(BarLine*)` cases START_REPEAT,
         // END_REPEAT and END_START_REPEAT. `barlineSeparation` and
         // `repeatBarlineDotSeparation` are edge-to-edge gaps, not offsets
         // between stroke centres: applying them centre-to-centre glued the
         // thick stroke to the thin one and the dots to the thin stroke.
-        4..=6 => place_repeat_barline(out, code.0, x, y, height),
+        4..=6 => place_repeat_barline(out, code.0, x, y, height, draw_strokes),
         _ => {}
     }
 }
@@ -1569,8 +1556,18 @@ fn place_barline(out: &mut DisplayList, code: crate::atoms::BarCode, x: i32, y: 
 /// `endBarWidth` (0.55 sp), the thin one `barWidth` (0.18 sp), and both gaps
 /// (`barlineSeparation`, `repeatBarlineDotSeparation`) are 0.37 sp measured
 /// between ink edges. `x` is the anchor: the thick stroke's centre for `|:`,
-/// the left thin stroke's centre for `:|` and `:|:`.
-fn place_repeat_barline(out: &mut DisplayList, code: u8, x: i32, y: i32, height: i32) {
+/// the left thin stroke's centre for `:|` and `:|:`. `y` is this staff's own
+/// top line: the strokes span the group, but each staff draws its dots in its
+/// own 2nd and 3rd interline spaces, including in a PianoStaff or a small
+/// staff (`drawDots` is called once per staff of the span).
+fn place_repeat_barline(
+    out: &mut DisplayList,
+    code: u8,
+    x: i32,
+    y: i32,
+    height: i32,
+    draw_strokes: bool,
+) {
     let thin = THIN_BARLINE_WIDTH;
     let thick = THICK_BARLINE_WIDTH;
     let sep = BARLINE_SEPARATION;
@@ -1580,18 +1577,22 @@ fn place_repeat_barline(out: &mut DisplayList, code: u8, x: i32, y: i32, height:
     let dot_width = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
 
     let stroke = |out: &mut DisplayList, centre: i32, width: i32| {
-        out.push(DisplayItem::rect(
-            ItemKind::BarLine,
-            centre - width / 2,
-            y,
-            width,
-            height,
-        ));
+        if draw_strokes {
+            out.push(DisplayItem::rect(
+                ItemKind::BarLine,
+                centre - width / 2,
+                y,
+                width,
+                height,
+            ));
+        }
     };
     // `drawDots`: for a five-line staff the two glyphs are centred at 1.5 sp
     // and 2.5 sp, i.e. the 2nd and 3rd spaces, ±0.5 sp from the middle line.
+    // The staff magnitude is applied later to this staff's item range, so the
+    // unscaled centres stay in the spaces of a reduced-size staff too.
     let dots = |out: &mut DisplayList, left_edge: i32| {
-        let centre = y + height / 2;
+        let centre = y + STAFF_HEIGHT / 2;
         for dot_y in [centre - SP / 2, centre + SP / 2] {
             out.push(DisplayItem::glyph(
                 ItemKind::BarLine,
@@ -3881,6 +3882,9 @@ pub fn build_page_with_skylines(
             system_for_decor,
             left,
         );
+        // The start-repeat bar line follows the header of the group's first
+        // staff; every staff then draws its dots at that same x.
+        let mut start_repeat_x = alloc::vec![None; visible.len()];
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2477-2582`):
         // each visible staff of the system is laid out in turn, with its own
         // clef/key/time and its own events at the shared segment x positions.
@@ -3889,7 +3893,7 @@ pub fn build_page_with_skylines(
             let span = groups
                 .iter()
                 .find(|&&(first, last)| position >= first && position <= last);
-            let (bar_height, draw_end_bar) = match span {
+            let (bar_height, draw_bar_strokes) = match span {
                 Some(&(first, last)) => {
                     let top = staff_offsets_local.get(first).copied().unwrap_or(0);
                     let bottom = staff_offsets_local.get(last).copied().unwrap_or(0)
@@ -3952,6 +3956,11 @@ pub fn build_page_with_skylines(
                 }
             }
             let events = system_events(staff_atoms, system, left, &grids);
+            if staff_atoms[system.first].start_bar.0 == 4 {
+                start_repeat_x[position] = Some(
+                    measure_header_end(&staff_atoms[system.first], &events, 0, left).max(left),
+                );
+            }
             let mut voices = alloc::vec::Vec::new();
             for (_, event) in &events {
                 if !voices.contains(&event.voice) {
@@ -3990,7 +3999,7 @@ pub fn build_page_with_skylines(
                     event_offset,
                     &plan,
                     bar_height,
-                    draw_end_bar,
+                    draw_bar_strokes,
                     lines,
                     lyrics_em,
                     spec,
@@ -4151,18 +4160,33 @@ pub fn build_page_with_skylines(
             // line is not drawn at the beginning of a system (the 4.7.4 SVG
             // has none). Repeats and double/final start bar lines are drawn.
             let start_bar = staff_atoms[system.first].start_bar;
-            if start_bar.0 > 1 && draw_end_bar {
+            if start_bar.0 > 1 {
                 // MuseScore's first segment of a repeating system is the
                 // header (clef/key/time), then the StartRepeatBarLine: in
                 // `repeat65`'s 4.7.4 SVG the clef is at 1187 and the `|:` at
                 // 3124. Drawing the sign at the bare staff edge put its dots
-                // on top of the clef glyph.
+                // on top of the clef glyph. The group shares the first
+                // staff's x, then each staff draws its own pair of dots.
+                let group_first = span.map_or(position, |&(first, _)| first);
                 let start_x = if start_bar.0 == 4 {
-                    measure_header_end(&staff_atoms[system.first], &events, 0, left).max(left)
+                    start_repeat_x[group_first]
+                        .or(start_repeat_x[position])
+                        .unwrap_or(left)
                 } else {
                     left
                 };
-                place_barline(&mut out, start_bar, start_x, y, bar_height);
+                let bar_start = out.items.len();
+                place_barline(
+                    &mut out,
+                    start_bar,
+                    start_x,
+                    y,
+                    bar_height,
+                    draw_bar_strokes,
+                );
+                // These items are emitted after the staff-wide magnitude
+                // pass, so apply it here as for the measure's other bars.
+                out.scale_staff_range(bar_start, out.items.len(), y, staff_mag);
             }
         }
         let system_end = out.items.len();

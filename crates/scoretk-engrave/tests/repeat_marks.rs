@@ -26,10 +26,11 @@
 use scoretk_core::model::{
     BarLine, BarLineType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction,
     Jump, KeySig, Marker, MarkerType, Measure, Note, Part, Placement, RepeatMark, Score, Segment,
-    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StemDirection, TimeSig,
-    Track, VoltaInfo,
+    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StaffBracket,
+    StemDirection, TimeSig, Track, VoltaInfo,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
+use std::collections::BTreeMap;
 
 fn header_segments(measure: &mut Measure) {
     let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
@@ -1163,4 +1164,150 @@ fn start_repeat_at_a_system_start_follows_the_header() {
         .min()
         .expect("start-repeat dots");
     assert!(dot_x > clef_right, "dots must clear the clef: {dot_x}");
+}
+
+/// A PianoStaff: one part, two staves joined by a brace, with the bar line
+/// shared between them (`barLineSpan`, as in a MuseScore grand staff).
+/// The three repeat signs cover `|:`, `:|` and `:|:` in the same system.
+fn piano_staff_repeat_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    let mut upper = Staff::new(part);
+    upper.brackets.push(StaffBracket {
+        kind: 1, // accolade
+        span: 2,
+        visible: true,
+    });
+    upper.bar_line_span = true;
+    score.add_staff_with(part, upper);
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut first = rest_measure(0);
+    first.start_bar_line = BarLineType::StartRepeat;
+    score.add_measure(first);
+    let mut second = rest_measure(1);
+    second.end_bar_line = BarLineType::EndRepeat;
+    score.add_measure(second);
+    let mut third = rest_measure(2);
+    third.end_bar_line = BarLineType::EndStartRepeat;
+    score.add_measure(third);
+    score
+}
+
+/// Centres of the five engraved staff lines of one staff.
+fn staff_line_centres(list: &DisplayList, staff: usize) -> Vec<i32> {
+    let mut lines: Vec<i32> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine && item.source.staff() == Some(staff))
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some(y + h / 2),
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// Every repeat sign must put two dots in the 2nd and 3rd spaces of *each*
+/// staff of the group, whatever that staff's magnitude. The strokes stay
+/// shared: one spanning bar per sign, not one bar per staff.
+fn assert_dots_on_every_staff(list: &DisplayList, staff_count: usize, dot_groups: usize) {
+    let lines: Vec<Vec<i32>> = (0..staff_count)
+        .map(|staff| staff_line_centres(list, staff))
+        .collect();
+    for (staff, staff_lines) in lines.iter().enumerate() {
+        assert_eq!(
+            staff_lines.len(),
+            5,
+            "staff {staff} must keep its five lines: {staff_lines:?}"
+        );
+    }
+
+    let mut dots: BTreeMap<(i32, usize), Vec<i32>> = BTreeMap::new();
+    for item in &list.items {
+        if item.kind != ItemKind::BarLine || !is_repeat_dot(item) {
+            continue;
+        }
+        if let Geometry::Glyph { x, y, .. } = item.geometry {
+            let staff = item.source.staff().expect("a staff on the dot");
+            dots.entry((x, staff)).or_default().push(y);
+        }
+    }
+    assert_eq!(
+        dots.len(),
+        dot_groups,
+        "one pair of dots per staff and per side of a repeat: {dots:?}"
+    );
+    for ((x, staff), mut ys) in dots {
+        ys.sort_unstable();
+        let staff_lines = &lines[staff];
+        let step = (staff_lines[4] - staff_lines[0]) / 4;
+        let expected = [staff_lines[0] + 3 * step / 2, staff_lines[0] + 5 * step / 2];
+        assert_eq!(
+            ys.len(),
+            2,
+            "staff {staff} at x={x} has {} dots: {ys:?}",
+            ys.len()
+        );
+        assert!(
+            // A small staff's magnitude (0.7) rounds each glyph's scaled
+            // position by a few fixed units (0.001 sp).
+            (ys[0] - expected[0]).abs() <= 4 && (ys[1] - expected[1]).abs() <= 4,
+            "dots at x={x} on staff {staff} must sit in its 2nd/3rd spaces \
+             {} and {}, got {ys:?} (lines {staff_lines:?})",
+            expected[0],
+            expected[1]
+        );
+    }
+
+    // The group's strokes span from the top line of the first staff to the
+    // bottom line of the last one: they are not repeated on each staff.
+    let span = lines[1][4] - lines[0][0];
+    let spanning: Vec<i32> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some((y, h)),
+            _ => None,
+        })
+        .filter(|(_, h)| *h >= span - 1)
+        .map(|(y, _)| y)
+        .collect();
+    assert!(
+        spanning.len() >= 7,
+        "|:, :| and :|: need seven spanning strokes: {spanning:?}"
+    );
+    assert!(
+        spanning.iter().all(|&y| y == lines[0][0]),
+        "spanned strokes start at the group's top line: {spanning:?}"
+    );
+}
+
+#[test]
+fn each_staff_of_a_piano_staff_gets_its_own_repeat_dots() {
+    let score = piano_staff_repeat_score();
+    let list = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    // |: and :| have one pair per staff, :|: has one pair on each side:
+    // (1 + 1 + 2) x 2 staves = 8 groups of dots.
+    assert_dots_on_every_staff(&list, 2, 8);
+}
+
+#[test]
+fn repeat_dots_follow_a_reduced_staff_magnitude() {
+    let mut score = piano_staff_repeat_score();
+    // An ossia/cue staff inside the group: its spatium (and therefore its
+    // interline spaces) is smaller than the first staff's.
+    score.staves[1].small = true;
+    let list = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    assert!(
+        staff_line_centres(&list, 1)[1] - staff_line_centres(&list, 1)[0]
+            < staff_line_centres(&list, 0)[1] - staff_line_centres(&list, 0)[0]
+    );
+    assert_dots_on_every_staff(&list, 2, 8);
 }
