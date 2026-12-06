@@ -31,18 +31,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, BarLineType, ChordRest, ChordRestKind, Clef, ClefType,
-    Duration, Dynamic, Fraction, Instrument, KeySig, Lyrics, LyricsSyllabic, Measure, Note, NoteId,
-    Part, Score, Segment, SegmentItem, SegmentType, SpannerAnchor, Staff, StaffId, StaffText,
-    TimeSig, Track, Tuplet, TupletId,
+    Duration, Dynamic, Fraction, Instrument, Key, KeySig, Lyrics, LyricsSyllabic, Measure, Note,
+    NoteId, Part, Score, Segment, SegmentItem, SegmentType, SpannerAnchor, Staff, StaffId,
+    StaffText, TimeSig, Track, Tuplet, TupletId,
 };
 use scoretk_xml_common::Element;
 
 use crate::container::read_enigma_xml;
 use crate::document::Document;
 use crate::tables::{
-    accidental_from_finale, barline_from_finale, clef_from_def, duration_from_edu, fifths_from_key,
-    fraction_from_edu, key_from_finale, pitch_from_finale, plain_text, time_signature,
-    EDU_PER_QUARTER,
+    accidental_from_finale, barline_from_finale, duration_from_edu, fraction_from_edu,
+    pitch_from_finale, plain_text, time_signature, EDU_PER_QUARTER,
 };
 use crate::{Error, Result};
 
@@ -65,8 +64,6 @@ fn build_score(document: &Document) -> Result<Score> {
     if parts.is_empty() || score.staves.is_empty() {
         return Err(Error::InvalidDocument("aucune partie ou portée".to_owned()));
     }
-    let staff_ids: Vec<StaffId> = score.staves.iter().map(|staff| staff.id).collect();
-
     let measure_specs = document.index_by("others", "measSpec", "cmper");
     let mut measure_numbers: Vec<i64> = measure_specs.keys().copied().collect();
     measure_numbers.extend(
@@ -117,11 +114,19 @@ fn build_score(document: &Document) -> Result<Score> {
         score.add_measure(measure);
     }
 
+    let staff_keys = crate::staff_attributes::staff_keys(
+        document,
+        &measure_specs,
+        &staff_specs,
+        &parts,
+        measure_count,
+    );
     project_signatures(
         &measure_specs,
         measure_count,
         &measure_ticks,
-        &staff_ids,
+        &parts,
+        &staff_keys,
         &mut score,
     );
     project_clefs(
@@ -165,7 +170,10 @@ fn build_score(document: &Document) -> Result<Score> {
         }
 
         if let Some(assignments) = lyrics.get(&located.entnum) {
-            let fifths = measure_key(&measure_specs, located.measure);
+            let fifths = staff_keys
+                .get(&(located.staff, located.measure))
+                .copied()
+                .unwrap_or(0);
             for assignment in assignments {
                 let Some(syllables) = read_syllables(document, assignment.lyric_number) else {
                     continue;
@@ -211,7 +219,10 @@ fn build_score(document: &Document) -> Result<Score> {
                 }
             }
         } else if let ChordRestKind::Chord(ref mut chord) = chord_rest.kind {
-            let fifths = measure_key(&measure_specs, located.measure);
+            let fifths = staff_keys
+                .get(&(located.staff, located.measure))
+                .copied()
+                .unwrap_or(0);
             for source in &located.notes {
                 let Some((pitch, tpc, _, alteration)) =
                     pitch_from_finale(source.harm_lev, source.harm_alt, fifths)
@@ -332,9 +343,7 @@ fn clef_definitions(document: &Document) -> BTreeMap<i64, ClefType> {
         let Some(index) = def.attribute("index").and_then(|value| value.parse().ok()) else {
             continue;
         };
-        let y = def.child_int("clefYDisp").unwrap_or(0);
-        let middle = def.child_int("adjust").unwrap_or(0);
-        if let Some(clef) = clef_from_def(y, middle) {
+        if let Some(clef) = crate::staff_attributes::clef_from_definition(def) {
             result.insert(index, clef);
         }
     }
@@ -479,28 +488,23 @@ fn project_signatures(
     specs: &BTreeMap<i64, &Element>,
     count: i64,
     ticks: &[Fraction],
-    staff_ids: &[StaffId],
+    parts: &BTreeMap<i64, StaffId>,
+    keys: &BTreeMap<(i64, i64), i8>,
     score: &mut Score,
 ) {
     for number in 1..=count {
         let Some(spec) = specs.get(&number) else {
             continue;
         };
-        let key = spec
-            .child("keySig")
-            .and_then(|sig| sig.child_int("key"))
-            .map(fifths_from_key);
         let time = spec
             .child("timeSig")
             .and_then(|sig| Some((sig.child_int("beats")?, sig.child_int("divbeat")?)))
             .or_else(|| Some((spec.child_int("beats")?, spec.child_int("divbeat")?)))
             .and_then(|(beats, divbeat)| time_signature(beats, divbeat));
-        if let Some(key) = key {
-            let mut signature = KeySig::new(key_from_finale(i64::from(key)));
-            signature.transposed_key = signature.concert_key;
-            for &staff_id in staff_ids {
-                let track = Track::new(staff_id, 0);
-                let signature = signature.clone();
+        for (&finale_staff, &staff_id) in parts {
+            let track = Track::new(staff_id, 0);
+            if let Some(&key) = keys.get(&(finale_staff, number)) {
+                let signature = KeySig::new(Key::new(key));
                 add_to_measure(
                     score,
                     number as usize - 1,
@@ -511,10 +515,7 @@ fn project_signatures(
                     },
                 );
             }
-        }
-        if let Some((numerator, denominator)) = time {
-            for &staff_id in staff_ids {
-                let track = Track::new(staff_id, 0);
+            if let Some((numerator, denominator)) = time {
                 let signature = TimeSig::new(numerator, denominator);
                 add_to_measure(
                     score,
@@ -761,19 +762,6 @@ fn collect_tuplets(
     }
     let _ = parts;
     result
-}
-
-/// Armure effective d'une mesure (la dernière déclarée avant elle).
-fn measure_key(specs: &BTreeMap<i64, &Element>, measure: i64) -> i8 {
-    let mut key = 0i8;
-    for number in 1..=measure {
-        if let Some(spec) = specs.get(&number) {
-            if let Some(value) = spec.child("keySig").and_then(|sig| sig.child_int("key")) {
-                key = fifths_from_key(value);
-            }
-        }
-    }
-    key
 }
 
 /// Paroles : `details/lyrDataVerse` indexées par numéro d'entrée.

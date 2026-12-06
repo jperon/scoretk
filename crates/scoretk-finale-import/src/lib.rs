@@ -32,6 +32,7 @@ pub mod container;
 pub mod document;
 pub mod reader;
 pub mod slurs;
+pub mod staff_attributes;
 pub mod tables;
 pub mod voices;
 

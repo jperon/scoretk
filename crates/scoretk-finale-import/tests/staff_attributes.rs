@@ -58,10 +58,12 @@ fn key_at(score: &scoretk_core::model::Score, staff_index: usize) -> Option<i8> 
     let staff = score.staves[staff_index].id;
     score.measures[0]
         .segments_of_type(SegmentType::KeySig)
-        .find_map(|segment| match segment.element(scoretk_core::model::Track::new(staff, 0)) {
-            Some(SegmentItem::KeySig(signature)) => Some(signature.concert_key.fifths()),
-            _ => None,
-        })
+        .find_map(
+            |segment| match segment.element(scoretk_core::model::Track::new(staff, 0)) {
+                Some(SegmentItem::KeySig(signature)) => Some(signature.concert_key.fifths()),
+                _ => None,
+            },
+        )
 }
 
 #[test]
