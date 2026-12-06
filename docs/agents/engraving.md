@@ -3986,3 +3986,42 @@ measured with the same drawn em as the label. Reduced facade tests live in
 and `engrave_harmony_size.rs` (fails before this reserve); both need
 `--features engrave` to run. The print-path SVGs stay byte for byte identical
 (Morandi SHA-256 `b2117d08…`, Mouette `8881f8f0…`).
+
+## 53. Negative SVG rectangle on a Finale beam (rect-negatif, 2026-12-06)
+
+`scoretk 1grave.musx -o page.svg` (Corelli, music21 corpus) emitted exactly one
+invalid `<rect class="Stem" x="95005" y="148073" width="102" height="-240"/>`
+in the group `m15-s2-v0-c2-n0` (part 2, staff 2, measure 15, chord 2): a note
+on the top staff line inside an eight-note beam whose first and last notes are
+on the bottom line. Chromium rejects the negative height. The Finale input is
+legitimate: the atoms hold the line sequence `8, 1, 0, 3, 2, 4, 1, 8`, all
+eighths with `beam_mode = Begin/Mid`, so the group is genuinely anchored at its
+first and last chords.
+
+`plan_beams` (`layout.rs`) derived the beam's y only from those two end chords.
+The `flat` rule flattened it when an inner note was more extreme, and the
+one-beam-width `flat_offset` was not enough to clear a note seven staff steps
+away: the beam centre landed on the inner notehead (`y = 148073`). The level-0
+stem override then gave that chord `(note_y - beam_y).max(0) = 0`, and
+`place_chord` drew the stem from its SMuFL anchor (`note_y - 240`) *backwards*
+to `note_y`, hence `-240`. No `abs()` or clamp is involved in the fix.
+
+The source fix ports `BeamTremoloLayout::offsetBeamToRemoveCollisions`
+(`beamtremololayout.cpp:102-212`) and `minStemLength` (`:88-100`): after the
+flat-beam offset is applied to the anchors, every inner chord is checked in x
+order; the beam is moved away one quarter space at a time until it clears the
+stem anchor and the stem reaches 11 quarter spaces (minus the upstream
+same-line exception). The flat offset now moves `dictator`/`pointer`
+themselves, so slabs and stems share one line. On `1grave.musx` the slab
+`M89357,147817 … 148329` becomes `M89357,145001 … 145513` and the offending
+stem becomes `y=145257 height=2576`; the whole page still has one negative
+rectangle before and none after.
+
+`crates/scoretk-engrave/tests/beam_inner_clearance.rs` reduces the case to a
+bass-clef group `G2, A3, G3, G2` with an explicit up beam: it fails on the
+parent commit with `height -240` and passes after. The new facade guard
+`crates/scoretk/tests/engrave_positive_geometry.rs` renders every page of all
+56 `.mscx` corpus files and asserts that every `<rect>` has positive width
+and height (0.19 s, 60 pages). `cargo test -p scoretk-engrave`,
+`cargo test -p scoretk --features engrave`, clippy `-D warnings` and
+`cargo fmt --all -- --check` pass.
