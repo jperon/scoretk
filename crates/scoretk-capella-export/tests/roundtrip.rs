@@ -366,7 +366,11 @@ fn roundtrip_keeps_page_layout_system_breaks_texts_and_hairpins() {
             .filter_map(|(index, measure)| measure.page_break.then_some(index))
             .collect::<Vec<_>>()
     };
-    assert_eq!(page_breaks(&original), vec![2], "@pageBreak du second système");
+    assert_eq!(
+        page_breaks(&original),
+        vec![2],
+        "@pageBreak du second système"
+    );
     assert_eq!(page_breaks(&rewritten), page_breaks(&original));
     assert!(
         written_xml(xml).contains(r#"pageBreak="true""#),

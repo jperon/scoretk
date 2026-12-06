@@ -69,7 +69,8 @@ fn a_page_break_starts_a_new_page() {
     assert_eq!(engraver.systems().len(), 2);
     assert_eq!(engraver.systems()[0].page, 0);
     assert_eq!(
-        engraver.systems()[1].page, 1,
+        engraver.systems()[1].page,
+        1,
         "the explicit page break moves the second system to page 2"
     );
     assert_eq!(engraver.page_count(), 2);

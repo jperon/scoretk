@@ -114,8 +114,7 @@ fn collect_systems(
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
             let encoded_break = count > 0
-                && (atoms[first + count - 1].line_break
-                    || atoms[first + count - 1].page_break)
+                && (atoms[first + count - 1].line_break || atoms[first + count - 1].page_break)
                 && !ignore_encoded_breaks;
             if count > 0 && (width + break_width > printable || encoded_break) {
                 break;
