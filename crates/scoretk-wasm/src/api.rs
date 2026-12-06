@@ -350,16 +350,19 @@ pub fn detect(input: &[u8]) -> JsValue {
 #[wasm_bindgen(skip_typescript)]
 pub fn formats() -> js_sys::Array {
     let array = js_sys::Array::new();
-    for info in scoretk::formats() {
-        // Le contrat public de `formats()` est celui documenté dans
-        // `AGENTS.md` § 5 : onze entrées. Le lecteur `.mus` est disponible
-        // via `convert({from: "mus"})` sans élargir cette énumération.
-        if info.format == scoretk::Format::Mus {
-            continue;
-        }
+    for info in public_formats() {
         array.push(&formats::to_js(info));
     }
     array
+}
+
+/// Formats annoncés au public, sans `mus` : le contrat de `AGENTS.md` § 5
+/// fixe onze entrées. Le lecteur reste disponible via `convert`/`detect`.
+fn public_formats() -> Vec<scoretk::FormatInfo> {
+    scoretk::formats()
+        .into_iter()
+        .filter(|info| info.format != scoretk::Format::Mus)
+        .collect()
 }
 
 /// Construit les options d'écriture de la façade à partir de `ConvertOptions`.
@@ -496,4 +499,21 @@ pub(crate) fn parse_format(text: &str) -> Result<scoretk::Format, JsError> {
 
 pub(crate) fn js_error(error: scoretk::Error) -> JsError {
     JsError::new(&error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_formats;
+
+    #[test]
+    fn formats_contract_keeps_eleven_entries() {
+        let names: Vec<&str> = public_formats().iter().map(|info| info.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "mscz", "mscx", "musicxml", "mxl", "mei", "ly", "abc", "midi", "gabc", "capx",
+                "musx"
+            ]
+        );
+    }
 }
