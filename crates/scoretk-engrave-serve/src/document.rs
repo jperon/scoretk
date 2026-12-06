@@ -107,7 +107,12 @@ impl Document {
             let score = reader::read_score(path)?;
             let parts = scoretk_engrave::part_infos(&score);
             let staff_px = screen_staff_px_at(width, height, scale);
-            let spec = PageSpec::for_screen_with_score_at(width, height, &score, scale, text_scale);
+            let mut spec =
+                PageSpec::for_screen_with_score_at(width, height, &score, scale, text_scale);
+            // The screen geometry helper has no options: the engraver reads
+            // this flag from the spec, not from `EngraveOptions`, so forward
+            // it here like `EngraveOptions::from_verovio` does for wasm.
+            spec.hide_empty_staves = hide_empty_staves;
             let options = EngraveOptions {
                 part_mag_percent: part_mag_percent.to_vec(),
                 overlap,
