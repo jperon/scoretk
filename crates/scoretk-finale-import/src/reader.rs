@@ -133,6 +133,7 @@ fn build_score(document: &Document) -> Result<Score> {
     );
 
     let entries = read_entries(document, &parts, measure_count);
+    let has_v2 = entries.iter().any(|entry| entry.element.has_child("v2"));
     let tuplets = collect_tuplets(document, &entries, &parts, &measure_ticks, &mut score);
     let lyrics = read_lyrics(document);
     let mut ties: Vec<(Track, u8, NoteId, bool, bool)> = Vec::new();
@@ -143,7 +144,7 @@ fn build_score(document: &Document) -> Result<Score> {
         };
         let measure_index = located.measure as usize - 1;
         let tick = measure_ticks[measure_index] + located.position;
-        let track = Track::new(*finale_staff, located.voice());
+        let track = Track::new(*finale_staff, located.voice(has_v2));
         let duration = duration_from_edu(located.duration).unwrap_or(Duration::whole());
         let mut chord_rest = if located.is_note() {
             ChordRest::chord(duration)
@@ -575,13 +576,8 @@ impl LocatedEntry<'_> {
         self.element.has_child("isNote")
     }
 
-    fn voice(&self) -> u8 {
-        let base = self.layer.min(3) as u8;
-        if self.element.has_child("v2") {
-            (base + 2).min(3)
-        } else {
-            base
-        }
+    fn voice(&self, has_v2: bool) -> u8 {
+        crate::voices::finale_voice(self.layer, self.element.has_child("v2"), has_v2)
     }
 }
 
