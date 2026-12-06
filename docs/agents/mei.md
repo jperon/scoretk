@@ -1484,3 +1484,69 @@ though the number of engraved beams fell to the source value. The exact
 §16's caveat about extension classes applies here too. The remaining
 differences of §17 (pagination, `visibleTexts`, `verseTooltips`, mNum) are
 unchanged by this campaign.
+
+## 20. Staff group symbols and Verovio's empty-stave condensation (2026-12-06, branch `mei-condense`)
+
+`condense: "auto"` does not hide empty staves unconditionally. Verovio 4.5.1's
+`Score::ScoreDefNeedsOptimization` (`src/score.cpp:129-140`) enables it only
+when `<scoreDef @optimize="true">` **or**, with no `@optimize`, when the
+scoreDef has **more than one** `grpSym` descendant. Its MusicXML reader creates
+one `grpSym` per `<part-group>` with a `<group-symbol>` (`iomusxml.cpp:918-931`)
+and one implicit brace per multi-staff part (`:1064-1067`). scoretk's MEI
+writer emitted none of these: `Staff::brackets`/`Staff::bar_line_span`, read
+from `<staffGrp @symbol/@bar.thru>` (`Reader::build_score_parts`), were dropped
+on export. The MEI therefore lost a declared fact **and** suppressed condensation.
+
+Probe with Cantus's own Verovio 4.5.1 (script in `/tmp/nix-shell.OAQNvb/probe-condense.mjs`,
+same options as `compare-verovio-mei.mjs`), on `suivi-groupes.xml.mei`:
+unmodified 3 pages / 11 systems / 6 staff groups engraved per system after the
+first; adding `optimize="true"` to `<scoreDef>` 2 pages / 3 groups; adding
+`symbol="bracket"` **and** `symbol="line"` to the two `<staffGrp>` 2 pages / 3
+groups; adding only one symbol stays at 3 pages / 6 groups. `@bar.thru` alone
+changes nothing. That matches the `grpSym` threshold exactly.
+
+Fix: `write_score_def` now ports `Convert::staffGrpToMEI`
+(`meiconverter.cpp:3135`) and `writeStaffGrpStart`/`writeStaffGrpEnd`
+(`meiexporter.cpp:614-660`): one `<staffGrp symbol="bracket|brace|line|bracketsq">`
+per MuseScore bracket level, with `@bar.thru="true"` where the staff declares a
+common barline, opened at the part carrying the bracket and closed after the
+last staff of its span. Groups are stacked outside the part-label groups so a
+bracket spanning several parts stays a single group, and closed in LIFO order
+so the XML does not cross. The reader now finds symbols on every nested
+`<staffGrp>` and attaches each bracket to the staves that group declares
+instead of to every staff; no private attribute or compatibility option is
+involved.
+
+Measurement: `nix build .#wasm -o /tmp/nix-shell.OAQNvb/res-final` then
+`SCORETK_PKG=/tmp/nix-shell.OAQNvb/res-final OUT=/tmp/nix-shell.OAQNvb/condense-after
+node tools/compare-verovio-mei.mjs` in Cantus (27 scores, same Verovio 4.5.1
+options). `before` is `/tmp/nix-shell.OAQNvb/cantus-mei-compare/table.md`,
+`after` is `/tmp/nix-shell.OAQNvb/condense-after/table.md`; only the
+`suivi-groupes` row changed, and the synthetic `.ly` row differs only by its
+`OUT` path. The six requested rows are:
+
+| Score | Before, MusicXML → MEI | After, MusicXML → MEI |
+| --- | --- | --- |
+| `suivi-groupes.xml` | **pages 2 → 3** | **pages 2 → 2** |
+| `Magnificat_Bach.xml` | pages 40 → 41, systems 80 → 81, … | unchanged |
+| `long.gabc` | systems 21 → 22, mNum 20 → 21 | unchanged |
+| `malveillant.gabc` | systems 2 → 3 | unchanged |
+| `fideo.ly` | pages 4 → 3, mNum 25 → 24 | unchanged |
+| `1grave.musx` | pages 4 → 3, systems 10 → 8, … | unchanged |
+
+`suivi-groupes` keeps 11 systems on both paths; the removed page was caused by
+the second staff being engraved on every system. The five other residuals are
+**not** condensation gaps: their sources have no part-group symbols/no empty
+staff to hide, so the proposed cause does not apply to them; their page,
+system, mNum and bar-marker differences are the layout/anchoring residuals of
+§16–§19 and are reported rather than silently attributed to this fix. In
+`suivi-groupes`, `visibleTexts 12 → 14` is likewise unchanged (glyph text, not
+staff visibility).
+
+Red test: `crates/scoretk-mei-export/tests/staff_group_symbols.rs` (4 tests:
+two group symbols, round trip of `@symbol`/`@bar.thru`, bracket spanning two
+parts, implicit brace of a multi-staff part). Full `cargo test --workspace
+-j 2`, `clippy --workspace --all-targets -- -D warnings`, `fmt --check`, the
+`mei_conformity` (7/7), `mei_residus` (8/8) and `layer_coverage` (25/25) suites
+pass after the change. No compatibility mode, no private carrier and no wasm
+contract change.
