@@ -274,10 +274,22 @@ pub enum DirectionKind {
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
     RehearsalMark { text: String },
-    /// Label of a volta spanner (`engraving/dom/volta.h`), 11 pt
-    /// (`styledef.cpp:620`). Kept once per measure on the top staff, like a
-    /// repeat mark, since a volta is a system decoration.
-    Volta { text: String },
+    /// Label and span of a volta spanner (`engraving/dom/volta.h`), 11 pt
+    /// (`styledef.cpp:620`). Kept once per spanned measure on the top staff,
+    /// like a repeat mark, since a volta is a system decoration: each system
+    /// draws the part of the bracket it carries. `start_measure` and
+    /// `end_measure` are model indices; the segment indices locate the exact
+    /// bar line at each end (`u16::MAX` means the measure's end bar line).
+    /// `closed` is `Volta::voltaType()` (`endHookType` in the `.mscx`), i.e.
+    /// whether the right end gets its vertical hook.
+    Volta {
+        text: String,
+        start_measure: usize,
+        end_measure: usize,
+        start_segment: u16,
+        end_segment: u16,
+        closed: bool,
+    },
 }
 
 /// One direction of a measure atom.
@@ -456,7 +468,8 @@ impl Atom {
     }
 }
 
-/// Bar-line code: 0 none, 1 single, 2 double, 3 final.
+/// Bar-line code: 0 none, 1 single, 2 double, 3 final, 4 start repeat,
+/// 5 end repeat, 6 end-start repeat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BarCode(pub u8);
 
@@ -1435,15 +1448,18 @@ fn bar_code(kind: BarLineType) -> BarCode {
     match kind {
         BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
         BarLineType::Double
-        | BarLineType::StartRepeat
-        | BarLineType::EndRepeat
-        | BarLineType::EndStartRepeat
         | BarLineType::DoubleShort
         | BarLineType::Dotted
         | BarLineType::DoubleDotted
         | BarLineType::Broken
         | BarLineType::Dashed => BarCode(2),
         BarLineType::End => BarCode(3),
+        // A repeat is a heavy/light (or light/heavy) double bar with the dots
+        // on the inside of the repeated passage. Folding it into a plain
+        // double bar loses the repeat sign.
+        BarLineType::StartRepeat => BarCode(4),
+        BarLineType::EndRepeat => BarCode(5),
+        BarLineType::EndStartRepeat => BarCode(6),
     }
 }
 
@@ -3395,17 +3411,41 @@ pub fn compute_with_metrics(
             }
         }
     }
-    // A volta label is a system decoration like a repeat mark: MuseScore's
-    // `VoltaSegment` carries the text of the spanner and lays it out once per
-    // system (`tlayout.cpp:6498`). The pivot model keeps the label on the
-    // spanner, so attach one direction to the measure holding its start tick
-    // on the top staff. An empty label or an invisible spanner draws nothing.
+    // A volta is a system decoration like a repeat mark: MuseScore's
+    // `VoltaSegment` carries the text of the spanner and lays out one bracket
+    // per system (`tlayout.cpp:6498`). The pivot model keeps the label and the
+    // ticks on the spanner. Attach a direction to **every** measure it spans
+    // on the top staff; the page pass draws only the first carried measure of
+    // each system (and the label only where the spanner actually starts), so a
+    // volta crossing a line break keeps its bracket on both systems. An empty
+    // label or an invisible spanner draws nothing.
+    //
+    // The bracket must begin and end on bar lines, not on the measure's
+    // edges: a `\repeat volta` can start or end *inside* a measure, where the
+    // reader has inserted a `SegmentType::BarLine`. `u16::MAX` marks the
+    // generated end bar line when no such segment exists.
+    let bar_segment = |measure: &scoretk_core::model::Measure, tick: Fraction| -> Option<u16> {
+        measure
+            .segments
+            .iter()
+            .position(|segment| {
+                segment.tick == tick
+                    && matches!(
+                        segment.kind,
+                        SegmentType::BarLine
+                            | SegmentType::BeginBarLine
+                            | SegmentType::StartRepeatBarLine
+                            | SegmentType::EndBarLine
+                            | SegmentType::ChordRest
+                    )
+            })
+            .map(|index| u16::try_from(index).unwrap_or(u16::MAX))
+    };
     if let Some(top) = all.first_mut() {
         for atom in top.iter_mut() {
             let Some(measure) = score.measures.get(atom.ordinal) else {
                 continue;
             };
-            let mut labels: Vec<String> = Vec::new();
             for spanner in &score.spanners {
                 if spanner.kind != SpannerType::Volta || !spanner.visible {
                     continue;
@@ -3413,18 +3453,52 @@ pub fn compute_with_metrics(
                 let Some(text) = spanner.text.as_deref().filter(|text| !text.is_empty()) else {
                     continue;
                 };
-                if spanner.start.tick < measure.start_tick
-                    || spanner.start.tick >= measure.end_tick()
-                {
+                let Some(start_measure) = score.measures.iter().position(|measure| {
+                    spanner.start.tick >= measure.start_tick
+                        && spanner.start.tick < measure.end_tick()
+                }) else {
+                    continue;
+                };
+                let end_measure = score
+                    .measures
+                    .iter()
+                    .position(|end| end.end_tick() >= spanner.end.tick)
+                    .unwrap_or(start_measure)
+                    .max(start_measure);
+                if atom.ordinal < start_measure || atom.ordinal > end_measure {
                     continue;
                 }
-                if labels.iter().any(|label| label == text) {
+                let start_segment = if spanner.start.tick == measure.start_tick {
+                    // The measure's own bar line, after the system header.
+                    0
+                } else {
+                    bar_segment(measure, spanner.start.tick).unwrap_or(0)
+                };
+                let end_segment =
+                    bar_segment(&score.measures[end_measure], spanner.end.tick).unwrap_or(u16::MAX);
+                let closed = spanner.volta.as_ref().is_some_and(|info| info.closed);
+                let duplicate = atom.directions.iter().any(|direction| {
+                    matches!(
+                        &direction.kind,
+                        DirectionKind::Volta {
+                            text: prior,
+                            start_measure: start,
+                            end_measure: end,
+                            ..
+                        } if prior == text && *start == start_measure && *end == end_measure
+                    )
+                });
+                if duplicate {
                     continue;
                 }
-                labels.push(String::from(text));
                 atom.directions.push(DirectionAtom {
                     kind: DirectionKind::Volta {
                         text: String::from(text),
+                        start_measure,
+                        end_measure,
+                        start_segment,
+                        end_segment,
+                        closed,
                     },
                     x: 0,
                     segment: 0,

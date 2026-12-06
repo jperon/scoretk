@@ -4087,51 +4087,83 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
     }
 }
 
+/// Pose une barre de reprise au tick donné, qu'il tombe ou non sur une
+/// frontière de mesure.
+///
+/// Un `\repeat volta` peut commencer après une note (`a16 \repeat volta 2`
+/// d'`Encantada.ly`) ou finir avant la fin de la mesure : la barre est alors
+/// un segment `BarLine` à ce tick, comme pour un `\bar` explicite. Sur une
+/// frontière, le champ de mesure sert, et la reprise l'emporte sur un
+/// `\bar "||"` voisin (LilyPond grave les deux marques), sauf sur `|.` qui
+/// reste la barre finale.
+fn place_repeat_bar(score: &mut Score, tick: Fraction, start: bool, kind: BarLineType) {
+    let boundary = |measure: &scoretk_core::model::Measure| {
+        if start {
+            measure.start_tick == tick
+        } else {
+            measure.end_tick() == tick
+        }
+    };
+    let Some(index) = score.measures.iter().position(boundary) else {
+        let Some(index) = score
+            .measures
+            .iter()
+            .position(|measure| measure.start_tick <= tick && tick < measure.end_tick())
+        else {
+            return;
+        };
+        let segment_index = ensure_segment(score, index, SegmentType::BarLine, tick);
+        let staff_count = score.staves.len().max(1);
+        if let Some(segment) = score.measures[index].segments.get_mut(segment_index) {
+            for staff in 0..staff_count {
+                let track = Track::new(StaffId::from_index(staff), 0);
+                segment.set_element(track, SegmentItem::BarLine(BarLine::new(kind)));
+            }
+        }
+        return;
+    };
+    let measure = &mut score.measures[index];
+    let current = if start {
+        measure.start_bar_line
+    } else {
+        measure.end_bar_line
+    };
+    if current == BarLineType::End {
+        return;
+    }
+    if start {
+        measure.start_bar_line = kind;
+    } else {
+        measure.end_bar_line = kind;
+    }
+}
+
 /// Place les reprises et volatas.
 fn place_repeats(score: &mut Score, staves: &[StaffBuild]) {
     let mut sections: Vec<RepeatSection> = Vec::new();
-    if let Some(staff) = staves.first() {
+    // Une reprise peut n'appartenir qu'à la seconde portée d'un `PianoStaff`
+    // (`Encantada.ly`) : toutes les portées contribuent, pas seulement la
+    // première. Plusieurs voix portant la même reprise ne la dupliquent pas.
+    for staff in staves {
         for voice in &staff.voices {
             sections.extend(voice.interpreted.repeats.iter().cloned());
         }
     }
-    sections.sort_by_key(|section| section.start);
-    sections.dedup_by_key(|section| section.start);
+    sections.sort_by_key(|section| (section.start, section.end));
+    sections.dedup_by_key(|section| (section.start, section.end));
 
     for section in &sections {
         if section.count < 2 {
             continue;
         }
-        let Some(start_index) = score
+        place_repeat_bar(score, section.start, true, BarLineType::StartRepeat);
+        place_repeat_bar(score, section.end, false, BarLineType::EndRepeat);
+        if let Some(measure) = score
             .measures
-            .iter()
-            .position(|measure| measure.start_tick == section.start)
-        else {
-            continue;
-        };
-        let end_index = score
-            .measures
-            .iter()
-            .position(|measure| measure.start_tick + measure.len == section.end)
-            .or_else(|| {
-                score
-                    .measures
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, measure)| measure.start_tick < section.end)
-                    .map(|(index, _)| index)
-            });
-        if let Some(measure) = score.measures.get_mut(start_index) {
-            if measure.start_bar_line == BarLineType::Normal {
-                measure.start_bar_line = BarLineType::StartRepeat;
-            }
-        }
-        if let Some(end_index) = end_index {
-            if let Some(measure) = score.measures.get_mut(end_index) {
-                measure.end_bar_line = BarLineType::EndRepeat;
-                measure.repeat_count = section.count;
-            }
+            .iter_mut()
+            .find(|measure| measure.end_tick() == section.end)
+        {
+            measure.repeat_count = section.count;
         }
         // LilyPond rejoue chaque bloc `\alternative` aux passes qui lui
         // reviennent : avec N lectures et k blocs, le bloc i (à partir de 1) se
@@ -4157,9 +4189,24 @@ fn place_repeats(score: &mut Score, staves: &[StaffBuild]) {
                 SpannerAnchor::new(alternative.start, Track::from_raw(0)),
                 SpannerAnchor::new(alternative.end, Track::from_raw(0)),
             );
+            // MuseScore porte le numéro affiché sur le spanner (`Volta::text`,
+            // `engraving/dom/volta.cpp`) : sans lui, ni l'export MusicXML ni
+            // la gravure ne peuvent dessiner le crochet et son étiquette.
+            volta.text = Some(
+                endings
+                    .iter()
+                    .map(|number| format!("{number}."))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            // Seule une volta suivie d'une autre alternative a un crochet à
+            // droite : la dernière reste ouverte, comme LilyPond et
+            // MuseScore la gravent (`Volta::voltaType() == OPEN` quand
+            // `endHookType == NONE`). L'export MusicXML écrit alors
+            // `discontinue` au lieu de `stop`.
             volta.volta = Some(scoretk_core::model::VoltaInfo {
                 endings,
-                closed: true,
+                closed: index + 1 < section.alternatives.len(),
             });
             score.add_spanner(volta);
         }

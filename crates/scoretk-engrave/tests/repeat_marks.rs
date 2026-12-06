@@ -26,7 +26,8 @@
 use scoretk_core::model::{
     BarLine, BarLineType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction,
     Jump, KeySig, Marker, MarkerType, Measure, Note, Part, Placement, RepeatMark, Score, Segment,
-    SegmentItem, SegmentType, Staff, StemDirection, TimeSig, Track,
+    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StemDirection, TimeSig,
+    Track, VoltaInfo,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -593,5 +594,282 @@ fn a_double_bar_line_is_not_drawn_like_a_final_one() {
     assert!(
         thin >= 3,
         "the double bar line and the final thin stroke must stay distinct, got {thin} thin strokes"
+    );
+}
+
+#[test]
+fn start_repeat_at_an_inner_measure_boundary_is_drawn() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let first = rest_measure(0);
+    score.add_measure(first);
+    let mut second = rest_measure(1);
+    second.start_bar_line = BarLineType::StartRepeat;
+    score.add_measure(second);
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let dots: Vec<i32> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { w, h, .. }
+                if item.kind == ItemKind::BarLine
+                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2
+                    && h == w =>
+            {
+                Some(w)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dots.len(), 2, "start-repeat dots at the inner boundary");
+}
+
+#[test]
+fn repeat_bar_lines_carry_a_heavy_stroke_and_dots() {
+    let mut score = repeat_score();
+    score.measures[0].start_bar_line = BarLineType::StartRepeat;
+    score.measures[1].end_bar_line = BarLineType::EndRepeat;
+    score.measures[1].repeat_count = 2;
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let mut thin = 0;
+    let mut thick = 0;
+    let mut dots = 0;
+    for item in &list.items {
+        if item.kind != ItemKind::BarLine {
+            continue;
+        }
+        if let Geometry::Rect { w, h, .. } = item.geometry {
+            if w == scoretk_engrave::style::THIN_BARLINE_WIDTH && h > scoretk_engrave::SP {
+                thin += 1;
+            } else if w == scoretk_engrave::style::THICK_BARLINE_WIDTH {
+                thick += 1;
+            } else if w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2 && h == w {
+                dots += 1;
+            }
+        }
+    }
+    assert!(thick >= 2, "|: and :| need a heavy stroke each: {thick}");
+    assert!(thin >= 2, "|: and :| need a thin stroke each: {thin}");
+    assert_eq!(dots, 4, "two dots on each repeat bar line");
+}
+
+#[test]
+fn a_volta_draws_its_bracket_over_the_spanned_measures() {
+    let mut score = repeat_score();
+    let mut volta = Spanner::new(
+        SpannerType::Volta,
+        SpannerAnchor::new(Fraction::ZERO, Track::from_raw(0)),
+        SpannerAnchor::new(Fraction::new(2, 1), Track::from_raw(0)),
+    );
+    volta.text = Some("1.".to_owned());
+    volta.volta = Some(VoltaInfo {
+        endings: vec![1],
+        closed: true,
+    });
+    score.add_spanner(volta);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let brackets: Vec<i32> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { w, h, .. }
+                if item.kind == ItemKind::Volta
+                    && w > scoretk_engrave::SP
+                    && h < scoretk_engrave::SP / 4 =>
+            {
+                Some(w)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        brackets.len(),
+        1,
+        "one bracket for the one volta: {brackets:?}"
+    );
+    assert!(
+        brackets[0] > scoretk_engrave::SP * 4,
+        "the bracket spans both measures: {}",
+        brackets[0]
+    );
+    let label_kinds: Vec<_> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Volta)
+        .map(|item| item.geometry)
+        .collect();
+    assert!(
+        label_kinds
+            .iter()
+            .any(|geometry| matches!(geometry, Geometry::Text { .. })),
+        "the label is drawn with the bracket: {label_kinds:?}"
+    );
+}
+
+fn volta_spanner(text: &str, start: i64, end: i64, closed: bool) -> Spanner {
+    let mut spanner = Spanner::new(
+        SpannerType::Volta,
+        SpannerAnchor::new(Fraction::new(start, 1), Track::from_raw(0)),
+        SpannerAnchor::new(Fraction::new(end, 1), Track::from_raw(0)),
+    );
+    spanner.text = Some(text.to_owned());
+    spanner.volta = Some(VoltaInfo {
+        endings: vec![1],
+        closed,
+    });
+    spanner
+}
+
+type VoltaRect = (i32, i32, i32, i32);
+type VoltaHook = (i32, i32);
+
+/// Horizontal brackets and vertical hooks, in their drawing order.
+fn volta_geometry(list: &DisplayList) -> (Vec<VoltaRect>, Vec<VoltaHook>) {
+    let mut lines = Vec::new();
+    let mut hooks = Vec::new();
+    for item in &list.items {
+        if item.kind != ItemKind::Volta {
+            continue;
+        }
+        if let Geometry::Rect { x, y, w, h } = item.geometry {
+            if w > scoretk_engrave::SP && h < scoretk_engrave::SP / 4 {
+                lines.push((x, y, w, h));
+            } else if w <= scoretk_engrave::style::THIN_BARLINE_WIDTH && h >= scoretk_engrave::SP {
+                hooks.push((x, y));
+            }
+        }
+    }
+    (lines, hooks)
+}
+
+#[test]
+fn a_closed_volta_has_both_hooks_and_its_label_inside_the_bracket() {
+    let mut score = repeat_score();
+    score.add_spanner(volta_spanner("1.", 0, 2, true));
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let (lines, hooks) = volta_geometry(&list);
+    assert_eq!(lines.len(), 1, "one horizontal bracket: {lines:?}");
+    assert_eq!(
+        hooks.len(),
+        2,
+        "a hook at each end of a closed volta: {hooks:?}"
+    );
+    let (x, y, w, _) = lines[0];
+    let width = scoretk_engrave::style::THIN_BARLINE_WIDTH;
+    assert!(
+        (hooks[0].0 + width / 2 - x).abs() <= width,
+        "left hook on the bracket start"
+    );
+    assert!(
+        (hooks[1].0 + width / 2 - (x + w)).abs() <= width,
+        "right hook on the bracket end"
+    );
+    let label = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Volta)
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { x, y, .. } => Some((x, y)),
+            _ => None,
+        })
+        .next()
+        .expect("volta label");
+    assert!(
+        label.0 > x && label.0 < x + w,
+        "the number sits just inside the opening hook"
+    );
+    assert!(label.1 >= y, "the number sits below the horizontal line");
+}
+
+#[test]
+fn the_last_volta_keeps_its_right_end_open() {
+    let mut score = repeat_score();
+    score.add_spanner(volta_spanner("1.", 0, 1, true));
+    score.add_spanner(volta_spanner("2.", 1, 2, false));
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let (lines, hooks) = volta_geometry(&list);
+    assert_eq!(lines.len(), 2, "one bracket per volta: {lines:?}");
+    let width = scoretk_engrave::style::THIN_BARLINE_WIDTH;
+    assert_eq!(
+        hooks.len(),
+        3,
+        "two openings and one closing hook: {hooks:?}"
+    );
+    let mut by_x: Vec<_> = hooks.iter().map(|hook| hook.0).collect();
+    by_x.sort_unstable();
+    for (index, (x, _, _, _)) in lines.iter().enumerate() {
+        assert!(
+            by_x.iter()
+                .any(|hook| (hook + width / 2 - x).abs() <= width),
+            "volta {index} opens with a hook"
+        );
+    }
+    let last_end = lines[1].0 + lines[1].2;
+    let last_hooks = by_x
+        .iter()
+        .filter(|hook| (**hook + width / 2 - last_end).abs() <= width)
+        .count();
+    assert_eq!(last_hooks, 0, "the last volta has no right hook");
+}
+
+#[test]
+fn a_volta_at_a_system_start_begins_after_the_clef() {
+    let mut score = repeat_score();
+    score.add_spanner(volta_spanner("1.", 0, 2, true));
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let clef_right = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Clef)
+        .filter_map(|item| item.bbox(&list))
+        .map(|(_, _, x, _)| x)
+        .max()
+        .expect("a generated clef");
+    let (lines, hooks) = volta_geometry(&list);
+    assert_eq!(lines.len(), 1, "one bracket: {lines:?}");
+    assert!(
+        lines[0].0 >= clef_right,
+        "the bracket starts after the clef/key header: bracket={}, clef right={clef_right}",
+        lines[0].0
+    );
+    assert_eq!(hooks.len(), 2, "the bracket is hooked at both ends");
+}
+
+#[test]
+fn a_volta_continuing_on_the_next_system_has_no_second_label() {
+    let mut score = repeat_score();
+    score.measures[0].line_break = true;
+    score.add_spanner(volta_spanner("1.", 0, 2, true));
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let (lines, hooks) = volta_geometry(&list);
+    assert_eq!(lines.len(), 2, "one bracket per system: {lines:?}");
+    assert_eq!(
+        hooks.len(),
+        3,
+        "a left hook on each system and the closing hook on the last one"
+    );
+    let mut baselines: Vec<i32> = items_of_kind(&list, "Volta")
+        .into_iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { y, .. } => Some(y),
+            _ => None,
+        })
+        .collect();
+    baselines.sort_unstable();
+    baselines.dedup();
+    assert_eq!(
+        baselines.len(),
+        1,
+        "only the system where the volta starts is labelled: {baselines:?}"
     );
 }
