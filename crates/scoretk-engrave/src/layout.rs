@@ -396,6 +396,9 @@ const BEAMLET_LEN: i32 = 1126;
 /// // Port of `beamtremololayout.cpp:48` (`_maxSlopes`): the maximum slant
 /// in quarter spaces for a given note interval (seconds, thirds, …).
 const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+/// // Port of `BeamTremoloLayout::minStemLength` (`beamtremololayout.cpp:88-100`):
+/// minimum stem length in quarter spaces, indexed by beam count minus one.
+const MIN_STEM_LENGTHS: [i32; 8] = [11, 13, 15, 18, 21, 24, 27, 30];
 
 /// Beam geometry of one system: display items plus a stem override per
 /// event (system-local event index).
@@ -843,28 +846,107 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
             } else {
                 pointer = dictator + slant * 256;
             }
-            let y1 = if start_dictator { dictator } else { pointer };
-            let y2 = if start_dictator { pointer } else { dictator };
             // // Port of `offsetBeamWithAnchorShortening`
             // (`beamtremololayout.cpp:213-286`): the anchors of a flat beam
             // are moved one beam width toward the beam when the shortening
             // rule cannot be satisfied. Measured on `Beam-CrossM1`'s second
             // group (lines 5,3,4,6): 4.7.4 puts the beam 1.25 sp above the
             // staff and gives stems 3.5/2.5/3/4 sp; without this step both
-            // were half a beam width short.
-            let flat_offset = if flat {
-                if up {
-                    -BEAM_WIDTH
-                } else {
-                    BEAM_WIDTH
+            // were half a beam width short. Applying it to the anchors
+            // themselves keeps the beam and the stems on the same line.
+            if flat {
+                let offset = if up { -BEAM_WIDTH } else { BEAM_WIDTH };
+                dictator += offset;
+                pointer += offset;
+            }
+            // // Port of `BeamTremoloLayout::offsetBeamToRemoveCollisions`
+            // (`beamtremololayout.cpp:102-212`): the beam is anchored on the
+            // first and last chords, so an inner note beyond both of them can
+            // end up *above* an up beam (or below a down beam). Walk the inner
+            // chords and move the beam away until it clears each stem anchor
+            // and that stem reaches `minStemLength`. A flat beam moves both
+            // ends together; a slanted one moves its shorter end first.
+            // Without this pass the stem of the extreme inner note is drawn
+            // backwards, which serialises as a `<rect height="-240">`.
+            let tolerance = if up { -BEAM_WIDTH / 4 } else { BEAM_WIDTH / 4 };
+            for (position, &index) in group.iter().enumerate() {
+                if position == 0 || position + 1 == group.len() {
+                    continue;
                 }
-            } else {
-                0
-            };
-            let beam_y = |x: i32| {
-                y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32
-                    + flat_offset
-            };
+                let Some(chord) = events[index].1.chord.as_ref() else {
+                    continue;
+                };
+                let head = if up {
+                    chord.notes.first()
+                } else {
+                    chord.notes.last()
+                }
+                .map_or("noteheadBlack", |note| note.head);
+                let anchor = anchor_line(index) * HALF_SP + stem_anchor_offset(head, up);
+                let anchor_x = stem_x(index);
+                // `sameLineException` (`beamtremololayout.cpp:128-149`): an
+                // inner chord on the same line as its outer neighbour needs
+                // one quarter space less.
+                let pitch_extreme = |index: usize| {
+                    let lines = events[group[index]]
+                        .1
+                        .chord
+                        .as_ref()
+                        .map(|chord| chord.notes.iter().map(|note| note.line))
+                        .into_iter()
+                        .flatten();
+                    if up {
+                        lines.min().unwrap_or(4)
+                    } else {
+                        lines.max().unwrap_or(4)
+                    }
+                };
+                let same_line = (position == 1 || position + 2 == group.len())
+                    && [0, group.len() - 1]
+                        .iter()
+                        .any(|&outer| pitch_extreme(position) == pitch_extreme(outer));
+                let min_len = MIN_STEM_LENGTHS[usize::from(events[index].1.beams)
+                    .saturating_sub(1)
+                    .min(MIN_STEM_LENGTHS.len() - 1)]
+                    - i32::from(same_line);
+                loop {
+                    let start = (if start_dictator { dictator } else { pointer }) + tolerance;
+                    let end = (if start_dictator { pointer } else { dictator }) + tolerance;
+                    let desired = start
+                        + ((i64::from(end - start) * i64::from(anchor_x - x1) / i64::from(x2 - x1))
+                            as i32);
+                    let slope = (dictator - pointer).abs() / 256;
+                    let reduction = if flat {
+                        0
+                    } else if slope <= 3 {
+                        256
+                    } else if slope <= 6 {
+                        512
+                    } else {
+                        768
+                    };
+                    let clears = if up {
+                        desired <= anchor + reduction
+                    } else {
+                        desired >= anchor - reduction
+                    };
+                    let min_stem = (desired - anchor).abs() / 256 + 1;
+                    if clears && min_stem >= min_len {
+                        break;
+                    }
+                    let step = if up { -256 } else { 256 };
+                    if flat || (dictator - pointer).abs() == 256 {
+                        dictator += step;
+                        pointer += step;
+                    } else {
+                        pointer += step;
+                    }
+                }
+            }
+            let y1 = if start_dictator { dictator } else { pointer };
+            let y2 = if start_dictator { pointer } else { dictator };
+            let beam_y =
+                |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
             let max_beams = group
                 .iter()
                 .map(|&index| usize::from(events[index].1.beams))
