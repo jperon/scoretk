@@ -22,9 +22,13 @@
 
 //! Header et `scoreDef` de l'écrivain MEI.
 
-use scoretk_core::model::{CreditStyle, Part, Score, SegmentItem, SegmentType, StaffId, Track};
+use scoretk_core::model::{
+    ClefType, CreditStyle, Extension, Part, Score, SegmentItem, SegmentType, StaffId, Track,
+};
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::XmlWriter;
+
+use crate::MeiOptions;
 
 /// `MeiExporter::writeHeader` (`meiexporter.cpp:198`).
 pub(crate) fn write_header(xml: &mut XmlWriter, score: &Score, date: &str) {
@@ -207,7 +211,7 @@ pub(crate) fn write_pg_head(xml: &mut XmlWriter, score: &Score) {
 }
 
 /// `MeiExporter::writeScoreDef` (`meiexporter.cpp:324`).
-pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
+pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiOptions) {
     // `att.pages` and `att.spacing`/`@vu.height` belong to `att.scoreDef.vis`
     // (MEI 5.1, MEI.visual.xml). MEI has one margin set, so its single values
     // describe both even and odd pages.
@@ -299,6 +303,12 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
         }
         for (staff_index, staff_id) in part.staves.iter().enumerate() {
             let staff = &score.staves[staff_id.index()];
+            // Même règle que `ExportOptions::gabc_modern_clef` du MusicXML
+            // (`effective_clef` d'`exportmusicxml.rs`) : la vue moderne du
+            // chant grégorien passe à la portée de cinq lignes et à la clé de
+            // sol, avec `8vb` si le registre descend sous le do médian.
+            let modern_chant = options.gabc_modern_clef
+                && matches!(&score.extensions.format, Some(Extension::Gregorian(_)));
             let (numerator, denominator, kind) = first_time_sig(score);
             let (count, unit, sym) = convert::meter_to_mei(&scoretk_core::model::TimeSig {
                 numerator,
@@ -308,7 +318,14 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
             });
             let mut attrs = vec![
                 ("n".to_owned(), (staff_id.index() + 1).to_string()),
-                ("lines".to_owned(), staff.lines.to_string()),
+                (
+                    "lines".to_owned(),
+                    if modern_chant {
+                        5.to_string()
+                    } else {
+                        staff.lines.to_string()
+                    },
+                ),
             ];
             // `Convert::staffToMEI`/`writeStaffDef` portent l'armure initiale
             // sur chaque `<staffDef>` (meiexporter.cpp:716). La clé de Do est
@@ -403,6 +420,15 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
                     pick(SegmentType::HeaderClef).or_else(|| pick(SegmentType::Clef))
                 })
                 .unwrap_or(staff.default_clef.concert);
+            let clef_type = if modern_chant {
+                if score.notes.iter().any(|note| note.pitch < 60) {
+                    ClefType::G8Vb
+                } else {
+                    ClefType::G
+                }
+            } else {
+                clef_type
+            };
             let (shape, line, dis, place) = convert::clef_to_mei(clef_type);
             let line_owned = line.to_string();
             let mut clef_attrs = vec![("shape", shape), ("line", &line_owned)];

@@ -46,7 +46,15 @@ fn gregorio_examples_round_trip_through_mei() {
     for path in paths {
         let source = fs::read(&path).expect("GABC source");
         let score = read(&source, Format::Gabc).expect("GABC import");
-        let mei = write(&score, Format::Mei, &Options::default()).expect("MEI export");
+        let mei = write(
+            &score,
+            Format::Mei,
+            &Options {
+                mei_gabc_neumes: true,
+                ..Options::default()
+            },
+        )
+        .expect("MEI export");
         let text = String::from_utf8(mei).expect("UTF-8 MEI");
         assert!(
             !text.contains("<annot type=\"gabc-"),

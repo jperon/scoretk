@@ -16,4 +16,5 @@ scoretk-mei-common = { path = "../scoretk-mei-common" }
 [dev-dependencies]
 scoretk-musescore-import = { path = "../scoretk-musescore-import" }
 scoretk-musicxml-import = { path = "../scoretk-musicxml-import" }
+scoretk-gabc-import = { path = "../scoretk-gabc-import" }
 scoretk-mei-import = { path = "../scoretk-mei-import" }

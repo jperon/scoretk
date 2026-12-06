@@ -42,10 +42,14 @@ pub(crate) fn write(
     score: &Score,
     options: &MeiOptions,
 ) -> Result<String, scoretk_mei_common::Error> {
-    // Une partition qui porte le flux L6 grégorien est écrite avec le module
-    // NEUMES de MEI 5.1, pas avec la vue moderne dérivée.
-    if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format {
-        return neumes::write(gregorian, options);
+    // Le module NEUMES 5.1 reste disponible pour les outils qui le lisent,
+    // mais la vue par défaut est la projection CMN dérivée : c'est elle que
+    // Verovio grave avec les paroles, comme le MusicXML du même `.gabc`.
+    if options.gabc_neume_view {
+        if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format
+        {
+            return neumes::write(gregorian, options);
+        }
     }
     let mut xml = XmlWriter::new();
     header::mei_start(&mut xml);
@@ -54,7 +58,7 @@ pub(crate) fn write(
     xml.start_element("body", &[]);
     xml.start_element("mdiv", &[]);
     xml.start_element("score", &[]);
-    header::write_score_def(&mut xml, score);
+    header::write_score_def(&mut xml, score, options);
     xml.start_element("section", &[("xml:id", "s1")]);
     // MuseScore crée ses objets `Beam` à la mise en page : les partitions
     // LilyPond, MuseScore, CapXML et Finale n'ont que `BeamMode::Auto` dans le

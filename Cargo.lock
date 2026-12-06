@@ -938,9 +938,11 @@ name = "scoretk-mei-export"
 version = "0.1.0"
 dependencies = [
  "scoretk-core",
+ "scoretk-gabc-import",
  "scoretk-mei-common",
  "scoretk-mei-import",
  "scoretk-musescore-import",
+ "scoretk-musicxml-import",
  "scoretk-xml-common",
 ]
 
