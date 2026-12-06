@@ -4025,3 +4025,29 @@ parent commit with `height -240` and passes after. The new facade guard
 and height (0.19 s, 60 pages). `cargo test -p scoretk-engrave`,
 `cargo test -p scoretk --features engrave`, clippy `-D warnings` and
 `cargo fmt --all -- --check` pass.
+
+## 54. Note placement under ottava clefs (cle-octaviee, 2026-12-06)
+
+The tenor staff of Bach's *Magnificat* (cantus test data, `01- Magnificat.mscz`
+and `Magnificat_Bach.xml`) carries a G8vb clef. Its first tenor note in measure
+32 is F#3 (MIDI 54). MuseScore 4.7.4 engraves that concert pitch at the **F#4**
+position (first space, 7 half-steps below the top line); the pivot stores the
+concert pitch, but `atoms.rs::bottom_line_note` used the *written* reference
+note G4 for `G8Vb`, so scoretk engraved it at F3 (14 half-steps below the top
+line). The clef glyph was correct, the notehead one octave too low.
+
+MuseScore's rule is `relStep = ClefInfo::pitchOffset(clef) - absStep(tpc, pitch)`
+(`utils.cpp:705-724`); `pOff` in `clef.cpp:49-80` drops by 7 steps for `G8_VB`
+(45 → 38), by 14 for `G15_MB`, and rises by 7 for `G8_VA`. The port adds
+`7 * ClefType::octave_change()` to the clef's concert reference in
+`bottom_line_note`, which covers G/F 8va/8vb/15ma/15mb. It is a localised fix:
+the MusicXML (`<clef-octave-change>-1</clef-octave-change>`), MEI
+(`dis="8" dis.place="below"`) and their Verovio renderings were already
+correct and are byte-identical before and after.
+
+Reduced tests in `crates/scoretk-engrave/tests/clef_octave.rs` failed first
+(G8vb `14, 13, 12, 9` instead of `7, 6, 5, 2` for F#3/G3/A3/D4) and pass after;
+F8vb and G8va are covered. On the real score, the F#3 notehead moves from
+`y=45939` to `y=43865` (staff top 38715 → 40225 after reflow), i.e. from 14 to
+7 half-steps below the top line. `cargo test -p scoretk-engrave`, clippy
+`-D warnings` and `cargo fmt --all -- --check` pass.
