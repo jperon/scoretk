@@ -395,6 +395,32 @@ mod tests {
     }
 
     #[test]
+    fn text_items_are_drawn_with_the_embedded_edwin_font() {
+        // Written text must be a real SVG <text> run: the browser then rasterises
+        // the same Edwin font that the layout measured with, with proper
+        // hinting, instead of a scale-transformed quadratic outline.
+        let mut list = DisplayList::new(0);
+        list.push(DisplayItem::text(ItemKind::Lyrics, u32::from('K') as u16, 100, 200, 2048, false));
+        list.push(DisplayItem::text(ItemKind::Tempo, u32::from('=') as u16, 300, 200, 2048, true));
+        let svg = render_page(&list, &PageSpec::default());
+        assert!(
+            svg.contains(
+                "<text class=\"Lyrics\" font-family=\"Edwin\" font-size=\"2048\" \
+                 font-weight=\"400\" x=\"100\" y=\"200\">K</text>"
+            ),
+            "lyrics are not drawn with Edwin: {svg}"
+        );
+        assert!(
+            svg.contains(
+                "<text class=\"Tempo\" font-family=\"Edwin\" font-size=\"2048\" \
+                 font-weight=\"700\" x=\"300\" y=\"200\">=</text>"
+            ),
+            "annotations are not drawn with Edwin: {svg}"
+        );
+        assert!(!svg.contains("class=\"Lyrics\" transform"), "text still outlined as a path");
+    }
+
+    #[test]
     fn bar_lines_are_rectangles_not_paths() {
         let mut list = sample_list();
         list.push(DisplayItem::rect(ItemKind::BarLine, 50, 20, 1, 40));
