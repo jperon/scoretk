@@ -542,10 +542,15 @@ impl<'a> Reader<'a> {
                 .and_then(|value| value.parse::<u8>().ok())
                 .unwrap_or(5);
             staff.visible = staff_def.attribute("lines.visible") != Some("false");
+            // `data.PERCENTAGE` is written with a trailing `%`; accept a bare
+            // number too (MuseScore's own files and hand-written MEI).
             staff.user_mag_percent = staff_def
                 .attribute("scale")
+                .map(|value| value.trim().trim_end_matches('%').trim())
                 .and_then(|value| value.parse::<f64>().ok())
-                .unwrap_or(100.0) as i32;
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .map(|value| value.round() as i32)
+                .unwrap_or(100);
             if let Some(clef) = staff_def.child("clef") {
                 staff.default_clef = Clef::new(clef_type_of(clef));
             } else if let (Some(shape), Some(line)) = (

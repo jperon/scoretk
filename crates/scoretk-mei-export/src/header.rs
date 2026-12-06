@@ -327,6 +327,17 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
                     },
                 ),
             ];
+            // `data.PERCENTAGE` (`att.staffDef.log/@scale`) carries the staff
+            // magnification. Verovio reads it to size the staves: without it
+            // a MusicXML `<staff-size>` of 76.67 % is engraved at 100 %, the
+            // measures become wider and the score gains systems and pages.
+            // The default (100 %) is omitted, as MuseScore 4.7.4 does.
+            if staff.user_mag_percent != 100 {
+                attrs.push((
+                    "scale".to_owned(),
+                    format!("{:.2}%", f64::from(staff.user_mag_percent)),
+                ));
+            }
             // `Convert::staffToMEI`/`writeStaffDef` portent l'armure initiale
             // sur chaque `<staffDef>` (meiexporter.cpp:716). La clé de Do est
             // omise, comme dans `Convert::keyToMEI`.
