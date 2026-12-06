@@ -121,7 +121,9 @@ fn justify_align(justify: CreditJustify) -> u8 {
 }
 
 /// Splits one logical line so that every output line fits `max_width`.
-fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
+/// Also used by the staff-text placement to keep a long annotation inside
+/// the page (`layout.rs`).
+pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
     let line = line.trim_end();
     if line.trim().is_empty() {
         return Vec::new();

@@ -22,10 +22,11 @@
 //! A `Fine` carried by `<words>` (rather than a Marker) uses the same class.
 
 use scoretk_core::model::{
-    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
-    Part, Segment, SegmentItem, SegmentType, Staff, StaffText, TimeSig, Track,
+    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Dynamic, Fraction,
+    Measure, Note, Part, Placement, RehearsalMark, Segment, SegmentItem, SegmentType, Staff,
+    StaffText, Tempo, TimeSig, Track,
 };
-use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
+use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec, SP};
 
 fn score_with_words(text: &str) -> scoretk_core::model::Score {
     let mut score = scoretk_core::model::Score::new();
@@ -128,6 +129,137 @@ fn fine_written_as_words_is_staff_text_not_a_marker() {
     assert!(
         !page.items.iter().any(|item| item.kind == ItemKind::Marker),
         "a words-only Fine must not be duplicated as a repeat Marker"
+    );
+}
+
+/// One segment carrying four above-staff directions: the scoretk model
+/// keeps annotations in insertion order, like MuseScore's segment elements.
+fn score_with_above_directions() -> scoretk_core::model::Score {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
+    let track = Track::from_raw(0);
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    measure.add_segment(time);
+    let note = score.add_note(Note::new(67, 14));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut rest = ChordRest::chord(Duration::quarter());
+    rest.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(track, SegmentItem::ChordRest(rest));
+    segment.add_annotation(track, Annotation::Tempo(Tempo::new("Adagio sostenuto")));
+    segment.add_annotation(
+        track,
+        Annotation::StaffText(StaffText::new(
+            "Si deve suonare tutto questo pezzo delicatissimamente e senza sordini",
+        )),
+    );
+    segment.add_annotation(track, Annotation::RehearsalMark(RehearsalMark::new("A")));
+    let mut dynamic = Dynamic::new("ff");
+    dynamic.placement = Placement::Above;
+    segment.add_annotation(track, Annotation::Dynamic(dynamic));
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn above_staff_directions_at_one_segment_are_stacked_clear_of_each_other() {
+    // `Autoplace::autoplaceSegmentElement` measures the distance from the
+    // skyline to the *whole* shape of the incoming item and pushes it up
+    // (`autoplace.cpp:75,84,101-119`, `skyline.cpp:208-215`). Tempo,
+    // StaffText, rehearsal mark and an above-staff dynamic share this
+    // segment's x, so their boxes must not overlap.
+    let page = Engraver::new(&score_with_above_directions(), PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    let kinds = [
+        ItemKind::StaffText,
+        ItemKind::Tempo,
+        ItemKind::RehearsalMark,
+        ItemKind::Dynamic,
+    ];
+    let boxes: Vec<_> = kinds
+        .iter()
+        .map(|kind| {
+            let boxes: Vec<_> = page
+                .items
+                .iter()
+                .filter(|item| item.kind == *kind)
+                .filter_map(|item| item.bbox(&page))
+                .collect();
+            assert!(!boxes.is_empty(), "{kind:?} was not drawn");
+            (
+                kind,
+                (
+                    boxes.iter().map(|box_| box_.0).min().unwrap(),
+                    boxes.iter().map(|box_| box_.1).min().unwrap(),
+                    boxes.iter().map(|box_| box_.2).max().unwrap(),
+                    boxes.iter().map(|box_| box_.3).max().unwrap(),
+                ),
+            )
+        })
+        .collect();
+    for (index, (kind, first)) in boxes.iter().enumerate() {
+        for (other, second) in &boxes[index + 1..] {
+            let overlap = first.0 < second.2
+                && second.0 < first.2
+                && first.1 < second.3
+                && second.1 < first.3;
+            assert!(
+                !overlap,
+                "{kind:?} overlaps {other:?}: {first:?} {second:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_staff_text_longer_than_the_page_wraps_inside_the_printable_width() {
+    // A segment-attached StaffText is not laid out to its parent's width in
+    // MuseScore 4.7.4 (`textlayout.cpp:56,84,174-199`), so a long run used to
+    // run past the page edge and get cut. The engraver shifts it to the left
+    // margin and wraps it instead.
+    let long = "Si deve suonare tutto questo pezzo delicatissimamente e senza sordini";
+    let spec = PageSpec::default();
+    let right = spec.margin_left + spec.printable_width;
+    let page = Engraver::new(&score_with_words(long), spec)
+        .expect("engrave")
+        .page(0);
+    let boxes: Vec<_> = staff_text_items(&page)
+        .into_iter()
+        .filter_map(|item| item.bbox(&page))
+        .collect();
+    assert!(boxes.len() > 1, "the long run must wrap: {boxes:?}");
+    for (left, _, _, right_edge) in &boxes {
+        assert!(
+            *left >= spec.margin_left - SP / 2,
+            "a line starts before the left margin: {boxes:?}"
+        );
+        assert!(
+            *right_edge <= right + SP / 2,
+            "a line reaches past the right margin: {boxes:?}"
+        );
+    }
+    let staff_top = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } => Some(y),
+            _ => None,
+        })
+        .min()
+        .expect("staff lines");
+    assert!(
+        boxes.iter().all(|(_, _, _, bottom)| *bottom <= staff_top),
+        "the wrapped lines must stay above the staff: {boxes:?}, staff={staff_top}"
     );
 }
 

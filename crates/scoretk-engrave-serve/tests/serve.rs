@@ -546,7 +546,9 @@ fn moonlight_page_zero_has_a_title_frame_and_no_clipped_credits() {
     let (bytes, height) = peer.page(0);
 
     // A scaled-down title fits inside the screen: no ink on the outermost
-    // rows or columns, even though the 3.x VBox holds long credit texts.
+    // rows or columns, even though the 3.x VBox holds long credit texts and
+    // the first measure carries a long StaffText (which must wrap inside the
+    // page instead of being cut at the right edge).
     for x in 0..WIDTH {
         assert_eq!(bytes[x], 255, "ink on the first row at x={x}");
         assert_eq!(bytes[(height - 1) * WIDTH + x], 255, "ink on the last row");
@@ -863,9 +865,14 @@ fn ink_below_the_screen(bytes: &[u8], height: usize) -> usize {
 }
 
 #[test]
-fn a_page_whose_content_is_taller_than_the_screen_grows() {
-    // `layout_elements` page 1 holds two systems of two staves and their
-    // lyrics; the lyrics of the last system reach below the 800-row screen.
+fn the_last_verses_are_paginated_inside_the_screen_height() {
+    // Commit eb4fe6f2 ("fix(engrave): count lyrics below the last staff when
+    // filling pages") added the system's `min_bottom` — the ink below the
+    // last staff, last verse included — to the page-fit test. On
+    // `layout_elements` page 1 that ink used to reach row 811 and grew the
+    // image to 868 rows; it is now laid out inside the 800-row screen. The
+    // growth path itself stays covered by
+    // `a_system_taller_than_the_screen_is_delivered_whole`.
     let file = corpus("v3/layout_elements.mscx");
     let path = file.to_str().unwrap();
     let mut peer = Peer::start();
@@ -875,14 +882,18 @@ fn a_page_whose_content_is_taller_than_the_screen_grows() {
     assert!(answer[3..].parse::<usize>().unwrap() > 1);
 
     let (bytes, height) = peer.page(1);
-    assert!(
-        height > HEIGHT,
-        "page 1 content reaches past the screen, got {height}"
+    assert_eq!(
+        height, HEIGHT,
+        "the last verses must now fit the screen (eb4fe6f2), got {height}"
     );
     assert_eq!(bytes.len(), WIDTH * height);
+    let last_ink = (0..height)
+        .rev()
+        .find(|&y| bytes[y * WIDTH..(y + 1) * WIDTH].iter().any(|v| *v < 128))
+        .expect("page 1 must still carry its two systems");
     assert!(
-        ink_below_the_screen(&bytes, height) > 0,
-        "the content below row {HEIGHT} was cut from the image"
+        (HEIGHT / 2..HEIGHT - 16).contains(&last_ink),
+        "the last verse is no longer inside the page: row {last_ink}"
     );
 
     peer.send("quit");

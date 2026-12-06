@@ -3007,7 +3007,7 @@ fn autoplace_direction_run(
             });
         }
     }
-    let dy = bounds.map_or(0, |(x0, y0, x1, _)| {
+    let dy = bounds.map_or(0, |(x0, y0, x1, y1)| {
         if below {
             let Some(south) = base.south().max_at(x0, x1) else {
                 return 0;
@@ -3020,7 +3020,14 @@ fn autoplace_direction_run(
             let Some(north) = base.north().min_at(x0, x1) else {
                 return 0;
             };
-            (north + staff_y - spec.min_vertical_distance - y0).min(0)
+            // MuseScore measures the distance from the skyline to the whole
+            // incoming shape and moves it up by that gap plus `minDistance`
+            // (`autoplace.cpp:75,101-119`, `skyline.cpp:208-215`). For an
+            // item above the staff that means its **bottom** edge must clear
+            // the north skyline: using its top only subtracted one
+            // `minVerticalDistance` and drew a tempo over the staff text at
+            // the same segment (moonlight measure 1).
+            (north + staff_y - spec.min_vertical_distance - y1).min(0)
         }
     });
     for item in &mut out.items[start..] {
@@ -3173,16 +3180,50 @@ fn place_directions(
                     } else {
                         y + STAFF_TEXT_POS_ABOVE
                     };
-                    place_text_baseline(
-                        out,
-                        ItemKind::StaffText,
-                        text,
-                        x,
-                        baseline,
-                        staff_text_em,
-                        false,
-                        0,
-                    );
+                    let text = display_text(text);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    // MuseScore 4.7.4 only limits text to a parent width for
+                    // items with `layoutToParentWidth()` (frames and pages,
+                    // `textlayout.cpp:56,84,174-199`); a StaffText is a
+                    // segment child (`tlayout.cpp:5108-5126`), so upstream
+                    // draws a long run past the system and clips it at the
+                    // page edge. The serve protocol delivers whole pages, so
+                    // keep the run inside the printable area: shift it to
+                    // the left margin when needed and wrap it to the
+                    // printable width, stacking extra lines above the
+                    // anchored one.
+                    let mut lines = Vec::new();
+                    for logical in text.split('\n') {
+                        lines.extend(crate::credits::wrap_line(
+                            logical,
+                            staff_text_em,
+                            spec.printable_width,
+                        ));
+                    }
+                    let widest = lines
+                        .iter()
+                        .map(|line| text_run_width(line, staff_text_em, false))
+                        .max()
+                        .unwrap_or(0);
+                    let left = spec.margin_left;
+                    let right = spec.margin_left + spec.printable_width;
+                    let text_x = x.clamp(left, right.saturating_sub(widest));
+                    let step = staff_text_em.max(1);
+                    for (index, line) in lines.iter().enumerate() {
+                        let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
+                        place_text_baseline(
+                            out,
+                            ItemKind::StaffText,
+                            line,
+                            text_x,
+                            line_baseline,
+                            staff_text_em,
+                            false,
+                            0,
+                        );
+                    }
                 }
                 DirectionKind::RehearsalMark { text } => {
                     // `rehearsalMarkAlign` is HCENTER/BASELINE and
