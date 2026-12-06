@@ -2066,6 +2066,12 @@ fn compute_staff(
     // (`horizontalspacing.cpp:47-89` works on a whole system).
     let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
     let mut system_x = 0;
+    // The imported model can repeat the same `<attributes>` in every measure
+    // of a silent staff. MuseScore only draws a clef, key and time signature
+    // at system starts (`with_system_header`) and when they actually change;
+    // remembering the value in force suppresses those redundant atoms without
+    // hiding a real change.
+    let mut time_in_force: Option<(u8, u8)> = None;
 
     // Indices in the full `Score::measures`; the vector is compacted only for
     // the engraving pass, never for the stable ids or the displayed numbering.
@@ -2233,6 +2239,7 @@ fn compute_staff(
                             },
                             0,
                         ));
+                        time_in_force = Some((numerator, denominator));
                         x += glyph_width("timeSig4") + time_sig_distance;
                     }
                 }
@@ -3064,18 +3071,26 @@ fn compute_staff(
             {
                 match item {
                     // The header pass already drew the clef at the measure's
-                    // start tick; the other clef segments of the measure are
-                    // real clef changes and must be kept.
-                    SegmentItem::Clef(new_clef)
-                        if segment.kind.is_clef_type()
-                            && !(has_clef && segment.tick == measure.start_tick) =>
-                    {
+                    // start tick; a repeated clef with the same value is not a
+                    // change and must not be drawn again (an imported
+                    // `<attributes>` in every measure is the common case).
+                    SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() => {
+                        let unchanged = new_clef.concert == clef;
+                        if !unchanged && !(has_clef && segment.tick == measure.start_tick) {
+                            let name = clef_name(new_clef.concert);
+                            let clef_x = x + CLEF_LEFT_MARGIN;
+                            events.push(Atom::at_segment(
+                                clef_x,
+                                AtomKind::Clef {
+                                    name,
+                                    clef: new_clef.concert,
+                                },
+                                seg,
+                            ));
+                            x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                        }
                         clef = new_clef.concert;
                         bottom = bottom_line_note(clef);
-                        let name = clef_name(clef);
-                        let clef_x = x + CLEF_LEFT_MARGIN;
-                        events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, seg));
-                        x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
                         has_clef = true;
                     }
                     SegmentItem::KeySig(key) if segment.kind == SegmentType::KeySig && !has_key => {
@@ -3083,7 +3098,7 @@ fn compute_staff(
                         let previous = (prev_fifths + key_shift).clamp(-7, 7);
                         key_fifths = fifths;
                         prev_fifths = fifths;
-                        if fifths != 0 || previous != 0 {
+                        if fifths != previous {
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::KeySig {
@@ -3115,19 +3130,22 @@ fn compute_staff(
                         groups = BeamGroups::from_time_sig(time);
                         let numerator = u8::try_from(time.numerator).unwrap_or(4);
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
-                        events.push(Atom::at_segment(
-                            x,
-                            AtomKind::TimeSig {
-                                numerator,
-                                denominator,
-                            },
-                            seg,
-                        ));
-                        // // Port of `horizontalspacing.cpp:1345-1353`: after
-                        // a system header time signature the gap is
-                        // `systemHeaderTimeSigDistance` (2 sp), not the
-                        // ordinary `barNoteDistance`.
-                        x += glyph_width("timeSig4") + time_sig_distance;
+                        if time_in_force != Some((numerator, denominator)) {
+                            events.push(Atom::at_segment(
+                                x,
+                                AtomKind::TimeSig {
+                                    numerator,
+                                    denominator,
+                                },
+                                seg,
+                            ));
+                            // // Port of `horizontalspacing.cpp:1345-1353`: after
+                            // a system header time signature the gap is
+                            // `systemHeaderTimeSigDistance` (2 sp), not the
+                            // ordinary `barNoteDistance`.
+                            x += glyph_width("timeSig4") + time_sig_distance;
+                        }
+                        time_in_force = Some((numerator, denominator));
                         has_time = true;
                     }
                     // A `SegmentType::Breath` follows the chord/rest it

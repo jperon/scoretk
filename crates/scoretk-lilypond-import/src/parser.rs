@@ -2011,6 +2011,13 @@ impl<'a> Parser<'a> {
         merge_unisons: bool,
         group_like: bool,
     ) -> Vec<StaffBlock> {
+        // LilyPond's `\context Staff` *finds* the enclosing staff when it has
+        // no name (`lily/context.cc`, `Context::find_create_context`). The
+        // `musicxml2ly` piano idiom writes `\new Staff << \clef …
+        // \context Staff << \context Voice … >> >>`: without unwrapping that
+        // transparent context, the clef and the voices land on two different
+        // staff blocks and the engraved part gains twice as many staves.
+        let content = flatten_existing_staff_contexts(content);
         // Un `\set Staff.midiInstrument` lu dans la musique de la portée est
         // une propriété de contexte, pas une musique : il ne doit pas ouvrir
         // de portée surnuméraire.
@@ -8238,6 +8245,87 @@ fn wrap_staves(wrappers: &[Wrapper], staves: &mut [StaffBlock]) {
     }
 }
 
+/// Unnamed `\context Staff` encountered inside an already open `Staff` finds
+/// that same context (`lily/context.cc:200-231,269-273`): its voices, clefs and
+/// keys belong to the enclosing staff. Unwrap those transparent contexts so
+/// `collect_staves` sees one staff instead of a clef-only staff followed by a
+/// voices-only staff (`musicxml2ly`'s `PianoStaff` idiom).
+///
+/// Named `\context Staff = "id"` are left alone: LilyPond may create a new
+/// named context and the builder reuses an earlier staff of the same name.
+fn flatten_existing_staff_contexts(music: Music) -> Music {
+    match music {
+        Music::New(group)
+            if group.existing
+                && group.kind == GroupKind::Staff
+                && group.staves.iter().all(|staff| staff.name.is_none()) =>
+        {
+            let mut items = Vec::new();
+            for staff in group.staves {
+                items.extend(staff.voices.into_iter().map(|voice| voice.music));
+                items.extend(
+                    staff
+                        .lyrics
+                        .into_iter()
+                        .map(|block| Music::Lyrics(Box::new(block))),
+                );
+            }
+            items.extend(
+                group
+                    .lyrics
+                    .into_iter()
+                    .map(|block| Music::Lyrics(Box::new(block))),
+            );
+            match items.len() {
+                0 => Music::Empty,
+                1 => items.pop().expect("one music item"),
+                _ => Music::Sim(items),
+            }
+        }
+        Music::Seq(items) => Music::Seq(
+            items
+                .into_iter()
+                .map(flatten_existing_staff_contexts)
+                .collect(),
+        ),
+        Music::Sim(items) => Music::Sim(
+            items
+                .into_iter()
+                .map(flatten_existing_staff_contexts)
+                .collect(),
+        ),
+        Music::SimVoices(items) => Music::SimVoices(
+            items
+                .into_iter()
+                .map(flatten_existing_staff_contexts)
+                .collect(),
+        ),
+        Music::Tag { tags, music } => Music::Tag {
+            tags,
+            music: Box::new(flatten_existing_staff_contexts(*music)),
+        },
+        Music::Filtered {
+            filter,
+            wanted,
+            groups,
+            music,
+        } => Music::Filtered {
+            filter,
+            wanted,
+            groups,
+            music: Box::new(flatten_existing_staff_contexts(*music)),
+        },
+        Music::Context(context) => match Wrapper::of(&context) {
+            Some((wrapper, inner)) => {
+                let inner = inner.clone();
+                wrapper.wrap(flatten_existing_staff_contexts(inner))
+            }
+            None => Music::Context(context),
+        },
+        other => other,
+    }
+}
+
 /// Vrai si la musique contient un contexte enfant de portée qui ouvre sa
 /// propre piste (`\context ChordNames`, `\new Dynamics`, `\new Staff` dans
 /// un groupe).
@@ -8266,13 +8354,16 @@ fn has_staff_context(music: &Music, group_like: bool, anonyme: bool) -> bool {
             // représenté comme `GroupKind::Staff` mais marqué `muted` : il
             // reste une portée silencieuse et ne doit pas déclencher ce
             // partage.
+            // Un `\context Staff` (existing) retrouve la portée englobante,
+            // seul un `\new Staff` y ouvre une portée sœur.
             let nouveau_staff = matches!(
                 item,
                 Music::New(group)
-                    if group.kind == GroupKind::Staff
-                    && !group.staves.first().is_some_and(|staff| {
-                        staff.muted || staff.name.is_some()
-                    })
+                    if !group.existing
+                        && group.kind == GroupKind::Staff
+                        && !group.staves.first().is_some_and(|staff| {
+                            staff.muted || staff.name.is_some()
+                        })
             );
             (nouveau_staff && anonyme && !group_like)
                 || has_staff_context(item, group_like, anonyme)
