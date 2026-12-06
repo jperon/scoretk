@@ -230,6 +230,9 @@ struct MusicFunction {
 
 /// Métadonnées d'un `\book`, relevées à la fin de son bloc.
 struct BookInfo {
+    /// Titre global en vigueur à l'ouverture du `\book` : un `\header` posé
+    /// dans un livre suivant ne doit pas changer celui des scores précédents.
+    global_title: Option<String>,
     /// `bookOutputSuffix` déclaré dans le `\header` du `\book`.
     output_suffix: Option<String>,
     /// Titre déclaré dans le `\header` du `\book`.
@@ -620,7 +623,12 @@ impl<'a> Parser<'a> {
                         .header
                         .get("title")
                         .or_else(|| book.and_then(|book| book.title.as_deref()))
-                        .or_else(|| document.header.get("title"))
+                        .or_else(|| book.and_then(|book| book.global_title.as_deref()))
+                        .or_else(|| {
+                            (partition.book.is_none())
+                                .then(|| document.header.get("title"))
+                                .flatten()
+                        })
                         .map(str::to_owned);
                     let piece = partition.header.get("piece").map(str::to_owned);
                     ScoreCandidate {
@@ -912,6 +920,7 @@ impl<'a> Parser<'a> {
         self.current_book = Some(index);
         let header_start = document.header.entries.len();
         self.books.push(BookInfo {
+            global_title: document.header.get("title").map(str::to_owned),
             output_suffix: None,
             title: None,
         });
