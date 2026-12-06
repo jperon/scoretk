@@ -1323,9 +1323,33 @@ pub fn shared_segment_x(x: i32, segment: u16, grid: &SharedMeasure, left: i32) -
 /// `barlineSeparation` (`styledef.cpp:147,149`).
 fn system_right_edge(atom: &MeasureAtom, x: i32) -> i32 {
     match atom.end_bar.0 {
-        3 | 5 => x + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
-        2 | 1 | 4 | 6 => x + THIN_BARLINE_WIDTH / 2,
+        // Final and end-repeat: thin stroke then `barlineSeparation` then
+        // the thick stroke. An end-repeat's thin stroke is centred on x.
+        3 => x + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
+        5 => x + THIN_BARLINE_WIDTH / 2 + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
+        // `:|:` ends with a second thin stroke and its dots.
+        6 => x + repeat_bar_right_ink(6),
+        2 | 1 | 4 => x + THIN_BARLINE_WIDTH / 2,
         _ => x,
+    }
+}
+
+/// Right edge of a repeat bar line's ink, relative to its anchor x.
+/// // Port of `tdraw.cpp`'s `draw(BarLine*)`: the gaps are edge to edge
+/// (`styledef.cpp:148-150`), and the dots are SMuFL `repeatDot` glyphs.
+fn repeat_bar_right_ink(code: u8) -> i32 {
+    let thin = THIN_BARLINE_WIDTH;
+    let thick = THICK_BARLINE_WIDTH;
+    let sep = BARLINE_SEPARATION;
+    let dot_sep = REPEAT_DOT_SEPARATION;
+    let dot = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
+    match code {
+        // thick centred on x, then thin, then the right-hand dots
+        4 => thick / 2 + sep + thin + dot_sep + dot,
+        // left dots, thin, thick, then (for `:|:`) thin and right dots
+        5 => thin / 2 + sep + thick,
+        6 => thin / 2 + sep + thick + sep + thin + dot_sep + dot,
+        _ => thin / 2,
     }
 }
 
@@ -1529,83 +1553,78 @@ fn place_barline(out: &mut DisplayList, code: crate::atoms::BarCode, x: i32, y: 
                 height,
             ));
         }
-        // `|:` is a heavy stroke followed by a thin one and two dots inside
-        // the repeated passage, `:|` the mirror image. The dots are small
-        // filled rectangles at the first and third quarter of the staff span;
-        // `BarCode` keeps them distinct from a plain double bar line.
-        4..=6 => {
-            let start = code.0 == 4;
-            let both = code.0 == 6;
-            if start {
-                out.push(DisplayItem::rect(
-                    ItemKind::BarLine,
-                    x - THICK_BARLINE_WIDTH / 2,
-                    y,
-                    THICK_BARLINE_WIDTH,
-                    height,
-                ));
-                out.push(DisplayItem::rect(
-                    ItemKind::BarLine,
-                    x + BARLINE_SEPARATION - w / 2,
-                    y,
-                    w,
-                    height,
-                ));
-            } else {
-                out.push(DisplayItem::rect(
-                    ItemKind::BarLine,
-                    x - w / 2,
-                    y,
-                    w,
-                    height,
-                ));
-                out.push(DisplayItem::rect(
-                    ItemKind::BarLine,
-                    x + BARLINE_SEPARATION,
-                    y,
-                    THICK_BARLINE_WIDTH,
-                    height,
-                ));
-                if both {
-                    out.push(DisplayItem::rect(
-                        ItemKind::BarLine,
-                        x + BARLINE_SEPARATION * 2 - w / 2,
-                        y,
-                        w,
-                        height,
-                    ));
-                }
-            }
-            let dot = w * 2;
-            let left_dots = !start;
-            let right_dots = start || both;
-            if left_dots {
-                place_repeat_dots(out, x - dot - dot / 2, y, height, dot);
-            }
-            if right_dots {
-                let edge = if start {
-                    x + BARLINE_SEPARATION + dot / 2
-                } else {
-                    x + BARLINE_SEPARATION * 2 + dot / 2
-                };
-                place_repeat_dots(out, edge, y, height, dot);
-            }
-        }
+        // // Port of `tdraw.cpp`'s `draw(BarLine*)` cases START_REPEAT,
+        // END_REPEAT and END_START_REPEAT. `barlineSeparation` and
+        // `repeatBarlineDotSeparation` are edge-to-edge gaps, not offsets
+        // between stroke centres: applying them centre-to-centre glued the
+        // thick stroke to the thin one and the dots to the thin stroke.
+        4..=6 => place_repeat_barline(out, code.0, x, y, height),
         _ => {}
     }
 }
 
-/// The two dots of a repeat bar line, centred in the first and third quarter
-/// of its span.
-fn place_repeat_dots(out: &mut DisplayList, x: i32, y: i32, height: i32, dot: i32) {
-    for fraction in [1, 3] {
+/// Draws one repeat bar line (`|:`, `:|`, `:|:`) with MuseScore's geometry.
+///
+/// // Port of `tdraw.cpp:draw(BarLine*)` (+ `drawDots`): the thick stroke is
+/// `endBarWidth` (0.55 sp), the thin one `barWidth` (0.18 sp), and both gaps
+/// (`barlineSeparation`, `repeatBarlineDotSeparation`) are 0.37 sp measured
+/// between ink edges. `x` is the anchor: the thick stroke's centre for `|:`,
+/// the left thin stroke's centre for `:|` and `:|:`.
+fn place_repeat_barline(out: &mut DisplayList, code: u8, x: i32, y: i32, height: i32) {
+    let thin = THIN_BARLINE_WIDTH;
+    let thick = THICK_BARLINE_WIDTH;
+    let sep = BARLINE_SEPARATION;
+    let dot_sep = REPEAT_DOT_SEPARATION;
+    let dot_glyph = glyph_index("repeatDot").unwrap_or(0);
+    // SMuFL `repeatDot` has bbox [0,-53,104,53]: 104 font units = 0.416 sp.
+    let dot_width = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
+
+    let stroke = |out: &mut DisplayList, centre: i32, width: i32| {
         out.push(DisplayItem::rect(
             ItemKind::BarLine,
-            x - dot / 2,
-            y + height * fraction / 4 - dot / 2,
-            dot,
-            dot,
+            centre - width / 2,
+            y,
+            width,
+            height,
         ));
+    };
+    // `drawDots`: for a five-line staff the two glyphs are centred at 1.5 sp
+    // and 2.5 sp, i.e. the 2nd and 3rd spaces, ±0.5 sp from the middle line.
+    let dots = |out: &mut DisplayList, left_edge: i32| {
+        let centre = y + height / 2;
+        for dot_y in [centre - SP / 2, centre + SP / 2] {
+            out.push(DisplayItem::glyph(
+                ItemKind::BarLine,
+                dot_glyph,
+                left_edge,
+                dot_y,
+            ));
+        }
+    };
+
+    match code {
+        // thick — thin — dots
+        4 => {
+            let thick_centre = x;
+            let thin_centre = thick_centre + thick / 2 + sep + thin / 2;
+            stroke(out, thick_centre, thick);
+            stroke(out, thin_centre, thin);
+            dots(out, thin_centre + thin / 2 + dot_sep);
+        }
+        // dots — thin — thick [— thin — dots]
+        5 | 6 => {
+            let thin_centre = x;
+            let thick_centre = thin_centre + thin / 2 + sep + thick / 2;
+            dots(out, thin_centre - thin / 2 - dot_sep - dot_width);
+            stroke(out, thin_centre, thin);
+            stroke(out, thick_centre, thick);
+            if code == 6 {
+                let right_thin = thick_centre + thick / 2 + sep + thin / 2;
+                stroke(out, right_thin, thin);
+                dots(out, right_thin + thin / 2 + dot_sep);
+            }
+        }
+        _ => {}
     }
 }
 

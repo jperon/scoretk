@@ -66,6 +66,10 @@ pub const SYSTEM_HEADER_MIN_START: i32 = 1280; // 1.25 sp
 pub const THIN_BARLINE_WIDTH: i32 = 184; // SMuFL thinBarlineThickness 0.18 sp
 pub const THICK_BARLINE_WIDTH: i32 = 563; // SMuFL thickBarlineThickness 0.55 sp
 pub const BARLINE_SEPARATION: i32 = 379; // SMuFL barlineSeparation 0.37 sp
+/// // Port of `styledef.cpp:150` (`repeatBarlineDotSeparation`, 0.37 sp):
+/// the edge-to-edge gap between a repeat bar's stroke and its `repeatDot`
+/// glyphs (SMuFL `repeatBarlineDotSeparation`, Leland `engravingDefaults`).
+pub const REPEAT_DOT_SEPARATION: i32 = 379;
 pub const ACCIDENTAL_DISTANCE: i32 = 256; // styledef.cpp:243 (0.25 sp)
 /// // Port of `styledef.cpp:156-159`: square bracket width and gap, piano
 /// brace width and gap to the first bar line.

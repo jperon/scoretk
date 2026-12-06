@@ -49,6 +49,28 @@ fn header_segments(measure: &mut Measure) {
     measure.add_segment(time);
 }
 
+/// Repeat dots are SMuFL `repeatDot` glyphs (not rectangles): MuseScore's
+/// `drawDots` emits that symbol twice, so the geometry oracle ignores them as
+/// bar lines just as it ignores MuseScore's dot paths.
+fn is_repeat_dot(item: &scoretk_engrave::DisplayItem) -> bool {
+    let Some(index) = scoretk_smufl::glyph_index("repeatDot") else {
+        return false;
+    };
+    matches!(item.geometry, Geometry::Glyph { glyph, .. } if glyph == index)
+}
+
+/// Horizontal extent of a bar-line rectangle, if the item is a stroke.
+fn stroke_width(item: &scoretk_engrave::DisplayItem) -> Option<i32> {
+    match item.geometry {
+        Geometry::Rect { w, h, .. }
+            if item.kind == ItemKind::BarLine && h > scoretk_engrave::SP =>
+        {
+            Some(w)
+        }
+        _ => None,
+    }
+}
+
 fn rest_measure(number: usize) -> Measure {
     let mut measure = Measure::new(number, Fraction::new(number as i64, 1), Fraction::new(1, 1));
     header_segments(&mut measure);
@@ -609,21 +631,12 @@ fn start_repeat_at_an_inner_measure_boundary_is_drawn() {
     score.add_measure(second);
     let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
     let list = engraver.page(0);
-    let dots: Vec<i32> = list
+    let dots = list
         .items
         .iter()
-        .filter_map(|item| match item.geometry {
-            Geometry::Rect { w, h, .. }
-                if item.kind == ItemKind::BarLine
-                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2
-                    && h == w =>
-            {
-                Some(w)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(dots.len(), 2, "start-repeat dots at the inner boundary");
+        .filter(|item| item.kind == ItemKind::BarLine && is_repeat_dot(item))
+        .count();
+    assert_eq!(dots, 2, "start-repeat dots at the inner boundary");
 }
 
 #[test]
@@ -642,14 +655,14 @@ fn repeat_bar_lines_carry_a_heavy_stroke_and_dots() {
         if item.kind != ItemKind::BarLine {
             continue;
         }
-        if let Geometry::Rect { w, h, .. } = item.geometry {
-            if w == scoretk_engrave::style::THIN_BARLINE_WIDTH && h > scoretk_engrave::SP {
+        if let Some(width) = stroke_width(item) {
+            if width == scoretk_engrave::style::THIN_BARLINE_WIDTH {
                 thin += 1;
-            } else if w == scoretk_engrave::style::THICK_BARLINE_WIDTH {
+            } else if width == scoretk_engrave::style::THICK_BARLINE_WIDTH {
                 thick += 1;
-            } else if w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2 && h == w {
-                dots += 1;
             }
+        } else if is_repeat_dot(item) {
+            dots += 1;
         }
     }
     assert!(thick >= 2, "|: and :| need a heavy stroke each: {thick}");
@@ -872,4 +885,226 @@ fn a_volta_continuing_on_the_next_system_has_no_second_label() {
         1,
         "only the system where the volta starts is labelled: {baselines:?}"
     );
+}
+
+/// A repeat sign must keep MuseScore's ink proportions: 0.55 sp thick,
+/// 0.18 sp thin, 0.37 sp between ink edges, and SMuFL `repeatDot` glyphs
+/// centred in the 2nd and 3rd spaces (±0.5 sp from the middle line).
+///
+/// // Port of `tdraw.cpp`'s `draw(BarLine*)` and `drawDots` (v4.7.4), measured
+/// on MuseScore's SVG of `v4/repeat65.mscx`: staff spacing 83.33, thin
+/// stroke 15.00, thick stroke 45.83, stroke centres 61.25 apart (0.735 sp),
+/// dot-to-thin gap 30.81 (0.37 sp), dot centres at +1.5 sp and +2.5 sp.
+#[test]
+fn repeat_barline_has_musescore_stroke_and_dot_geometry() {
+    use scoretk_engrave::style::{
+        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_LINE_WIDTH, THICK_BARLINE_WIDTH,
+        THIN_BARLINE_WIDTH,
+    };
+
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = rest_measure(0);
+    measure.start_bar_line = BarLineType::StartRepeat;
+    measure.end_bar_line = BarLineType::EndRepeat;
+    score.add_measure(measure);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let top = list
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } if item.kind == ItemKind::StaffLine => Some(y),
+            _ => None,
+        })
+        .expect("staff line");
+    // Staff-line rects are centred on their line, so their top edge is
+    // half a stroke above the staff's top line.
+    let staff_top = top + STAFF_LINE_WIDTH / 2;
+    let staff_height = 4 * SP;
+    let smufl_dot = scoretk_smufl::glyph("repeatDot").expect("SMuFL repeatDot");
+    let dot_width = scoretk_smufl::units_to_fixed(smufl_dot.bbox[2] - smufl_dot.bbox[0]);
+
+    let mut strokes: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::BarLine, Geometry::Rect { x, w, h, .. }) if h == staff_height => {
+                Some((x, w))
+            }
+            _ => None,
+        })
+        .collect();
+    strokes.sort_unstable();
+    let mut dots: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { x, y, .. }
+                if item.kind == ItemKind::BarLine && is_repeat_dot(item) =>
+            {
+                Some((x, y))
+            }
+            _ => None,
+        })
+        .collect();
+    dots.sort_unstable();
+
+    assert_eq!(
+        strokes.len(),
+        4,
+        "one thick and one thin per sign: {strokes:?}"
+    );
+    assert_eq!(dots.len(), 4, "two dots per sign: {dots:?}");
+    assert_eq!(strokes[0].1, THICK_BARLINE_WIDTH, "|: thick stroke");
+    assert_eq!(strokes[1].1, THIN_BARLINE_WIDTH, "|: thin stroke");
+    assert_eq!(strokes[2].1, THIN_BARLINE_WIDTH, ":| thin stroke");
+    assert_eq!(strokes[3].1, THICK_BARLINE_WIDTH, ":| thick stroke");
+
+    // Edge-to-edge gaps, not centre-to-centre offsets: the old code glued
+    // the thick stroke to the thin one (5 fixed units instead of 379).
+    // Odd stroke widths round by at most one fixed unit (0.001 sp).
+    let gap = |actual: i32, expected: i32, what: &str| {
+        assert!(
+            (actual - expected).abs() <= 1,
+            "{what}: gap {actual}, expected {expected}"
+        );
+    };
+    gap(
+        strokes[1].0 - (strokes[0].0 + strokes[0].1),
+        BARLINE_SEPARATION,
+        "thick-to-thin gap of |:",
+    );
+    gap(
+        strokes[3].0 - (strokes[2].0 + strokes[2].1),
+        BARLINE_SEPARATION,
+        "thin-to-thick gap of :|",
+    );
+
+    // Dots are sorted by x: `|:` is at the system's left, `:|` at the
+    // measure's right end. Their ink must clear the thin stroke by one
+    // SMuFL gap on each side.
+    gap(
+        strokes[2].0 - (dots[2].0 + dot_width),
+        REPEAT_DOT_SEPARATION,
+        ":| dot-to-stroke gap",
+    );
+    gap(
+        dots[0].0 - (strokes[1].0 + strokes[1].1),
+        REPEAT_DOT_SEPARATION,
+        "|: stroke-to-dot gap",
+    );
+
+    let centre = staff_top + staff_height / 2;
+    for &(x, y) in &dots {
+        assert!(
+            y == centre - SP / 2 || y == centre + SP / 2,
+            "dot at x={x}, y={y} must sit at the 2nd/3rd space centres \
+             {}/{} (staff top {staff_top})",
+            centre - SP / 2,
+            centre + SP / 2
+        );
+    }
+    assert_eq!(dots[0].1, centre - SP / 2);
+    assert_eq!(dots[1].1, centre + SP / 2);
+    assert_eq!(dots[2].1, centre - SP / 2);
+    assert_eq!(dots[3].1, centre + SP / 2);
+}
+
+/// `:|:` (end-start repeat) is the composition of `:|` and `|:`: three
+/// strokes (thin, thick, thin) and two pairs of dots, with symmetric gaps
+/// and the same 2nd/3rd-space dot centres.
+#[test]
+fn end_start_repeat_is_symmetric() {
+    use scoretk_engrave::style::{
+        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_LINE_WIDTH, THICK_BARLINE_WIDTH,
+        THIN_BARLINE_WIDTH,
+    };
+
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = rest_measure(0);
+    measure.end_bar_line = BarLineType::EndStartRepeat;
+    score.add_measure(measure);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let top = list
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } if item.kind == ItemKind::StaffLine => Some(y),
+            _ => None,
+        })
+        .expect("staff line");
+    // Staff-line rects are centred on their line, so their top edge is
+    // half a stroke above the staff's top line.
+    let staff_top = top + STAFF_LINE_WIDTH / 2;
+    let staff_height = 4 * SP;
+    let smufl_dot = scoretk_smufl::glyph("repeatDot").expect("SMuFL repeatDot");
+    let dot_width = scoretk_smufl::units_to_fixed(smufl_dot.bbox[2] - smufl_dot.bbox[0]);
+
+    let mut strokes: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::BarLine, Geometry::Rect { x, w, h, .. }) if h == staff_height => {
+                Some((x, w))
+            }
+            _ => None,
+        })
+        .collect();
+    strokes.sort_unstable();
+    let mut dots: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { x, y, .. }
+                if item.kind == ItemKind::BarLine && is_repeat_dot(item) =>
+            {
+                Some((x, y))
+            }
+            _ => None,
+        })
+        .collect();
+    dots.sort_unstable();
+
+    assert_eq!(strokes.len(), 3, "thin, thick, thin: {strokes:?}");
+    assert_eq!(dots.len(), 4, "two dots on each side: {dots:?}");
+    assert_eq!(strokes[0].1, THIN_BARLINE_WIDTH);
+    assert_eq!(strokes[1].1, THICK_BARLINE_WIDTH);
+    assert_eq!(strokes[2].1, THIN_BARLINE_WIDTH);
+    let gap = |actual: i32, expected: i32, what: &str| {
+        assert!(
+            (actual - expected).abs() <= 1,
+            "{what}: gap {actual}, expected {expected}"
+        );
+    };
+    for pair in strokes.windows(2) {
+        gap(
+            pair[1].0 - (pair[0].0 + pair[0].1),
+            BARLINE_SEPARATION,
+            "stroke pair of :|:",
+        );
+    }
+    gap(
+        strokes[0].0 - (dots[1].0 + dot_width),
+        REPEAT_DOT_SEPARATION,
+        "left dot-to-stroke gap",
+    );
+    gap(
+        dots[2].0 - (strokes[2].0 + strokes[2].1),
+        REPEAT_DOT_SEPARATION,
+        "right stroke-to-dot gap",
+    );
+    let centre = staff_top + staff_height / 2;
+    for &(_, y) in &dots {
+        assert!(
+            y == centre - SP / 2 || y == centre + SP / 2,
+            "dots at {dots:?}"
+        );
+    }
 }
