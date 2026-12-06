@@ -409,6 +409,7 @@ impl Default for MeasureAtom {
             start_bar: BarCode(0),
             end_bar: BarCode(0),
             line_break: false,
+            page_break: false,
             clef_name: "gClef",
             clef: ClefType::G,
             key_fifths: 0,
@@ -470,6 +471,9 @@ pub struct MeasureAtom {
     pub end_bar: BarCode,
     /// A `<LayoutBreak>` line ends the system after this measure.
     pub line_break: bool,
+    /// A `<LayoutBreak>` page ends the page after this measure (and implies
+    /// `line_break`).
+    pub page_break: bool,
     /// Clef in force at this measure, repeated as a system header when the
     /// measure opens a system (`measurelayout.cpp:2530-2590`, `genClef`).
     pub clef_name: &'static str,
@@ -2086,8 +2090,13 @@ fn compute_staff(
         // A line break carried by a folded measure still ends the displayed
         // system after the multi-measure rest.
         let mut line_break = measure.line_break;
+        let mut page_break = measure.page_break;
         for &skipped in &indices[position + 1..position + mm_count] {
             line_break |= score.measures[skipped].line_break;
+            page_break |= score.measures[skipped].page_break;
+        }
+        if page_break {
+            line_break = true;
         }
         position += mm_count;
         let mm_stretch = if mm_count > 1 {
@@ -3185,6 +3194,7 @@ fn compute_staff(
             start_bar: bar_code(measure.start_bar_line),
             end_bar: closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line)),
             line_break,
+            page_break,
             clef_name: clef_name(clef),
             clef,
             key_fifths,

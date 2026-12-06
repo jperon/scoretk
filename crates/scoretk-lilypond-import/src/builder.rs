@@ -3509,13 +3509,17 @@ fn place_meta(
                 measure.section_break_before = true;
             }
         }
-        MetaEvent::Break => {
+        MetaEvent::Break | MetaEvent::PageBreak => {
             let index = slots
                 .iter()
                 .position(|slot| slot.start + slot.len == tick)
                 .unwrap_or(measure_index);
             if let Some(measure) = score.measures.get_mut(index) {
-                measure.line_break = true;
+                if matches!(meta, MetaEvent::PageBreak) {
+                    measure.set_page_break();
+                } else {
+                    measure.line_break = true;
+                }
             }
         }
         MetaEvent::Partial(_)

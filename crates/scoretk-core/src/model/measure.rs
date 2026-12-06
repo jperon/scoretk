@@ -120,8 +120,18 @@ pub struct Measure {
     /// Sans moteur de mise en page, ce saut explicite est la seule façon de
     /// savoir qu'une mesure ouvre un nouveau système : MuseScore y place alors
     /// une barre de courtoisie (`light-light`) quand la mesure suivante change
-    /// d'armure ou d'indication de mesure.
+    /// d'armure ou d'indication de mesure. Poser [`Measure::page_break`]
+    /// implique toujours ce drapeau.
     pub line_break: bool,
+    /// Vrai quand la mesure finit une page (`LayoutBreak::PAGE` :
+    /// `engraving/dom/layoutbreak.h:66`, `engraving/types/types.h:396-398` de
+    /// MuseScore 4.7.4).
+    ///
+    /// Distinct de [`Measure::line_break`] : MuseScore consulte
+    /// `System::pageBreak()` pour décider de l'ouverture d'une page
+    /// (`rendering/score/pagelayout.cpp:246,266`). Utiliser
+    /// [`Measure::set_page_break`] pour poser les deux drapeaux ensemble.
+    pub page_break: bool,
     /// Marqueurs et sauts attachés à la mesure, dans l'ordre du fichier
     /// (`Measure::el()` dans MuseScore).
     pub repeat_marks: Vec<RepeatMark>,
@@ -150,9 +160,18 @@ impl Measure {
             section_keeps_numbering: false,
             measure_repeat: None,
             line_break: false,
+            page_break: false,
             repeat_marks: Vec::new(),
             segments: Vec::new(),
         }
+    }
+
+    /// Marque la fin d'une page : une page se termine toujours aussi par un
+    /// système (`LayoutBreak::isPageBreak` implique `isLineBreak` chez
+    /// MuseScore, `engraving/dom/layoutbreak.h:66-67`).
+    pub fn set_page_break(&mut self) {
+        self.page_break = true;
+        self.line_break = true;
     }
 
     /// Remplace la durée réelle (mesure d'anacrouse, mesure irrégulière).

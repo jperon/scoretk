@@ -84,7 +84,8 @@ elements that the reader re-reads to reconstruct that same model:
 - **measures**: `len` of irregular measures, `<startRepeat>`/`<endRepeat>`,
   `<multiMeasureRest>` (layout measure after the one that opens the group),
   `<LayoutBreak>` (`section` on the previous one, `line` on the one that ends
-  the system), `<Marker>`/`<Jump>`, `MeasureRepeat` (with
+  the system, `page` on the one that ends a page), `<Marker>`/`<Jump>`,
+  `MeasureRepeat` (with
   `measureRepeatCount`, `<durationType>measure</durationType>` and its
   duration: MuseScore 4.7 rejects the file without these two children; the
   content is copied by the reader, not rewritten);
@@ -103,7 +104,10 @@ elements that the reader re-reads to reconstruct that same model:
   rehearsal marks, instrument changes, chord symbols (`harmonyType`, degrees),
   figured bass, vibrato bars;
 - **frames**: credits (`<VBox>` per page, height, style, alignment), `TBox`
-  texts (above or below the measure, font size).
+  texts (above or below the measure, font size). The reader's `page_count`
+  includes every page break, but the writer subtracts the breaks carried by
+  measures before emitting padding `<VBox>` frames, so an explicit
+  `<subtype>page</subtype>` is not duplicated.
 
 Positions are written as exact fractions (`<location><fractions>`), which
 avoids any loss on n-tuplets (3, 5, 7…), unlike an integer `<tick>`.

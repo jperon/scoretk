@@ -56,6 +56,10 @@ pub struct SystemPlan {
     /// south skyline, which contains the lyric shapes (`lyricslayout.cpp:733,
     /// :739`), never from an arbitrary margin. Zero until the skyline pass.
     pub min_bottom: i32,
+    /// A `<LayoutBreak>` page ends the page after this system
+    /// (`pagelayout.cpp:246,266`). Set from the last measure atom of the
+    /// system; ignored in Verovio's `breaks: "auto"` mode.
+    pub page_break: bool,
     /// Top-line y of each **visible** staff, relative to `y` (the first
     /// visible staff's top line), indexed like `visible_staves`.
     pub staff_offsets: Vec<i32>,
@@ -109,8 +113,9 @@ fn collect_systems(
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
-            let encoded_break =
-                count > 0 && atoms[first + count - 1].line_break && !ignore_encoded_breaks;
+            let encoded_break = count > 0
+                && (atoms[first + count - 1].line_break || atoms[first + count - 1].page_break)
+                && !ignore_encoded_breaks;
             if count > 0 && (width + break_width > printable || encoded_break) {
                 break;
             }
@@ -119,7 +124,7 @@ fn collect_systems(
             stretch_sum += stretch;
             width += break_width;
             count += 1;
-            if atom.line_break && !ignore_encoded_breaks {
+            if (atom.line_break || atom.page_break) && !ignore_encoded_breaks {
                 break;
             }
         }
@@ -169,6 +174,7 @@ fn collect_systems(
             page: 0,
             height: 0,
             min_bottom: 0,
+            page_break: atoms[first + count - 1].page_break && !ignore_encoded_breaks,
             staff_offsets: alloc::vec![0],
             visible_staves: alloc::vec![0],
         });
@@ -207,7 +213,8 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
     let bottom = spec.page_height - spec.margin_top;
-    for system in systems.iter_mut() {
+    let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
+    for (index, system) in systems.iter_mut().enumerate() {
         let mut distance = if system.y == 0 && system.first == 0 {
             0
         } else {
@@ -217,7 +224,13 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
         // staff (`pagelayout.cpp:257,394`): lyrics of the last verse must not
         // be pushed past the bottom margin.
         let height = system.height + system.min_bottom;
-        if y + distance + height > bottom && system.first > 0 {
+        // An explicit page break ends the page after the *previous* system,
+        // so the next system starts a new one even if it would still fit
+        // (`pagelayout.cpp:246,266`).
+        if (forced[index.saturating_sub(1)] || y + distance + height > bottom)
+            && index > 0
+            && system.first > 0
+        {
             page += 1;
             // // Port of `pagelayout.cpp:179`: the first system of a page
             // starts below `staffUpperBorder`, and no system distance is
@@ -248,12 +261,13 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
         .map(|pair| (pair[1].y - pair[0].y - pair[0].height).max(spec.min_system_distance))
         .collect();
     let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
+    let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
     let mut y = spec.margin_top + spec.title_frame_height;
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
-            if y + gap + system.height + system.min_bottom > bottom {
+            if forced[index - 1] || y + gap + system.height + system.min_bottom > bottom {
                 page += 1;
                 // A page starts at its top border: the system distance only
                 // separates systems that share a page.
@@ -307,6 +321,7 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.start_bar.0 = merged.start_bar.0.max(atom.start_bar.0);
         merged.end_bar.0 = merged.end_bar.0.max(atom.end_bar.0);
         merged.line_break |= atom.line_break;
+        merged.page_break |= atom.page_break;
         merged.header_width = merged.header_width.max(atom.header_width);
     }
     merged
@@ -675,6 +690,7 @@ mod tests {
             page: 0,
             height,
             min_bottom: 0,
+            page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         };
@@ -705,6 +721,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom,
+            page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         };
@@ -734,6 +751,7 @@ mod tests {
             page: 0,
             height,
             min_bottom: 0,
+            page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         };
@@ -911,6 +929,7 @@ mod option_tests {
             page: 0,
             height: 4 * SP,
             min_bottom: 0,
+            page_break: false,
             staff_offsets: alloc::vec![0],
             visible_staves: alloc::vec![0],
         }

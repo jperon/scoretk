@@ -287,16 +287,21 @@ fn reads_staff_and_system_distances_into_the_style() {
 }
 
 /// `convertCapella` (`capella.cpp:1363-1383`) pose un `LayoutBreak::LINE` à la
-/// fin de chaque `CapSystem`. Le pivot n'a pas de drapeau de page distinct :
-/// comme le lecteur MusicXML (`pass1.rs:619-631`), les deux ruptures se lisent
-/// dans `Measure::line_break`.
+/// fin de chaque `CapSystem`. `@pageBreak` (`xsd:253`) distingue le système qui
+/// termine une page : le pivot porte alors `Measure::page_break`, qui implique
+/// le saut de système.
 #[test]
-fn reads_system_and_page_breaks_as_line_breaks() {
+fn reads_system_and_page_breaks() {
     let score = layout_score();
     assert_eq!(score.measures.len(), 3);
     assert!(score.measures[1].line_break, "deux systèmes dans la source");
     assert!(!score.measures[0].line_break);
-    assert!(!score.measures[2].line_break);
+    assert!(!score.measures[1].page_break);
+    assert!(score.measures[2].page_break, "@pageBreak du second système");
+    assert!(
+        score.measures[2].line_break,
+        "une page se termine aussi par un système"
+    );
     assert_eq!(
         score.engraving.style.first_system_indentation_sp, 3.0,
         "system/@leftIndent du premier système"

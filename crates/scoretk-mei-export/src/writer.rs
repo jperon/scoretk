@@ -98,10 +98,9 @@ pub(crate) fn write(
     // devant elle : l'écrire après la mesure, où `readSectionElements`
     // l'attache au dernier `<measure>`.
     if let Some(last) = score.measures.last() {
-        if last.section_break_before {
+        if last.section_break_before || last.page_break {
             xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
-        }
-        if last.line_break {
+        } else if last.line_break {
             xml.tag_empty("sb", &[("type", ids::BREAK_TYPE)]);
         }
     }
@@ -640,10 +639,9 @@ fn write_measure(
     // previous measure (`meiimporter.cpp:1502-1543`).
     if index > 0 {
         let previous = &score.measures[index - 1];
-        if options.layout && previous.section_break_before {
+        if options.layout && (previous.section_break_before || previous.page_break) {
             xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
-        }
-        if options.layout && previous.line_break {
+        } else if options.layout && previous.line_break {
             xml.tag_empty("sb", &[("type", ids::BREAK_TYPE)]);
         }
     }

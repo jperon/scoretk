@@ -124,8 +124,10 @@ pub struct EngraveOptions {
     pub page_height_px: Option<u32>,
     /// Page geometry used with the pixel dimensions above.
     pub page_units: PageUnits,
-    /// Ignore `<print new-system>`/`<print new-page>` inherited from the
-    /// MusicXML and break lines by width only (Verovio `breaks: "auto"`).
+    /// Ignore encoded line and page breaks (`<print new-system>`/`<print
+    /// new-page>`, `<LayoutBreak>`, `<pb>`/`<sb>`, `@pageBreak`,
+    /// `\break`/`\pageBreak`) and break lines by width only (Verovio
+    /// `breaks: "auto"`).
     pub ignore_encoded_breaks: bool,
     /// Maximum number of systems per page; 0 means unlimited (Verovio's
     /// `systemMaxPerPage: 0`).

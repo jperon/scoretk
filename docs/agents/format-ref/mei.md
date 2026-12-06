@@ -279,7 +279,9 @@ element name in `readControlEvents` (`meiimporter.cpp:2358-2430`) and
 - `<pb>`/`<sb>` are page/system breaks; MuseScore imports only those with a
   user `@type` (`meiimporter.cpp:1502-1543`) and exports them when the
   "layout" option is on (`mei/internal/meiconfiguration.cpp:28-45,
-  59-66`).
+  59-66`). scoretk maps `<pb type="mscore-manual">` to
+  `Measure::page_break` (which implies `line_break`) and `<sb>` to
+  `Measure::line_break`; the writer emits `<pb>` for a page break.
 - `<pgHead>` is the first-page header block (`:27407`), written into a
   MuseScore `VBox` (`meiexporter.cpp:386-459`).
 - `xml:id` is optional; MuseScore generates ids on export (`meiUseMuseScoreIds`

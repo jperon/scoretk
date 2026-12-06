@@ -4569,7 +4569,8 @@ impl<'a> Parser<'a> {
                 context(Context::Change { name, line, column })
             }
             "section" => context(Context::Section),
-            "break" | "noBreak" | "pageBreak" | "pageTurn" => context(Context::Break),
+            "break" | "noBreak" => context(Context::Break),
+            "pageBreak" | "pageTurn" => context(Context::PageBreak),
             "tempo" => self.parse_tempo(),
             "mark" => {
                 // `\mark \markup { … }` : contrairement aux autres appelants

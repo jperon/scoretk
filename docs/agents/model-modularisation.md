@@ -208,7 +208,7 @@ MuseScore and MusicXML carry the source data; MIDI is the main consumer.
 
 **L5 — Engraving/layout.** `StyleSettings`, `Credit` positions/fonts,
 `BeamMode`, `StemDirection`, `ArticulationAnchor`, `NoteHeadType/Group`,
-`TremoloBar`, `Measure::line_break`, `visible`/`placement` flags,
+`TremoloBar`, `Measure::line_break` and `Measure::page_break`, `visible`/`placement` flags,
 `TextLineInfo`, `LineFont`, `HookType`
 (`style.rs:48-111`, `chord.rs:45-85,110-120,354-361`, `tremolo_bar.rs:31-84`).
 This is where MuseScore's 4.7.4-only data lives; it is *not* musical core and

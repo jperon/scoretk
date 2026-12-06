@@ -4214,6 +4214,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom: 0,
+            page_break: false,
             staff_offsets: vec![0, 0],
             visible_staves: vec![0, 1],
         };

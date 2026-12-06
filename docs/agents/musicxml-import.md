@@ -239,8 +239,10 @@ traitées pendant la campagne `layer_coverage` (détails et mesure dans
 - `<print new-system>` / `<print new-page>` sont lus en première passe et la
   rupture est posée sur la mesure **précédente**, comme
   `MusicXmlParserPass1::print` et `createMeasuresAndVboxes`
-  (`importmusicxmlpass1.cpp:2916-2929, 1205-1214`). 48 items `line-break`
-  gagnés ; l'écriture symétrique est dans `exportmusicxml.rs`.
+  (`importmusicxmlpass1.cpp:2916-2929, 1205-1214`). `new-page` pose
+  `Measure::page_break` (qui implique `line_break`), `new-system` ne pose que
+  `line_break` ; 48 items `line-break` gagnés. L'écriture symétrique est dans
+  `exportmusicxml.rs` (`new-page` pour un saut de page).
 - `<credit-words font-size>` d'un crédit avec `<credit-type>` est une taille
   de **style**, pas une propriété `Pid::FONT_SIZE` de l'objet
   (`addCreditWords`, `:1041-1092`) : `Credit::font_size` reste `None`. 53

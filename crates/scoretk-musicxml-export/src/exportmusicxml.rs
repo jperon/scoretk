@@ -1020,8 +1020,16 @@ impl<'a> Context<'a> {
         // la gravure (`systemlayout.cpp`), absentes du modèle pivot : seul
         // l'attribut `new-system`, qui porte la rupture, est écrit ici (voir
         // `docs/agents/musicxml-export.md`).
-        if measure_index > 0 && self.score.measures[measure_index - 1].line_break {
-            out.xml.tag_empty("print", &[("new-system", "yes")]);
+        if measure_index > 0 {
+            let previous = &self.score.measures[measure_index - 1];
+            // MuseScore annonce `new-page` pour un `LayoutBreak::PAGE`
+            // (`exportmusicxml.cpp:7461-7478`) : ne pas écrire `new-system`
+            // en plus.
+            if previous.page_break {
+                out.xml.tag_empty("print", &[("new-page", "yes")]);
+            } else if previous.line_break {
+                out.xml.tag_empty("print", &[("new-system", "yes")]);
+            }
         }
 
         // La barre de gauche doit être le premier élément de la mesure.
@@ -1154,11 +1162,16 @@ impl<'a> Context<'a> {
         // `<print new-system="yes"/>` est le porteur XSD standard (`xsd:print`) ;
         // en mode secondaire, l'ancien marqueur `scoretk-own` est conservé.
         if measure_index + 1 == self.score.measures.len() && measure.line_break {
+            let carrier = if measure.page_break {
+                "new-page"
+            } else {
+                "new-system"
+            };
             if self.options.lossless_round_trip {
                 out.xml
-                    .tag_empty("print", &[("new-system", "yes"), ("scoretk-own", "yes")]);
+                    .tag_empty("print", &[(carrier, "yes"), ("scoretk-own", "yes")]);
             } else if self.options.full_support {
-                out.xml.tag_empty("print", &[("new-system", "yes")]);
+                out.xml.tag_empty("print", &[(carrier, "yes")]);
             }
         }
 

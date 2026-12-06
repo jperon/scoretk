@@ -812,6 +812,10 @@ impl Reader {
             // Un saut de page s'applique *après* l'élément qui le porte :
             // le cadre ou la mesure reste sur la page courante, le suivant
             // commence la page d'après (mise en page de MuseScore).
+            // Un saut de page s'applique après l'élément qui le porte : le
+            // cadre ou la mesure reste sur la page courante, le suivant
+            // commence la page d'après (mise en page de MuseScore). Le
+            // numéro de page des crédits en dépend.
             if staff_index == 0 && page_break(child) {
                 page += 1;
                 self.score.engraving.style.page_count =
@@ -1021,17 +1025,17 @@ impl Reader {
                         .push(scoretk_core::model::RepeatMark::Jump(jump));
                 }
                 // `<LayoutBreak><subtype>line|page</subtype>` : la mesure
-                // finit un système (voir `line_break`).
+                // finit un système ; `page` porte en plus le saut de page
+                // (`LayoutBreak::isPageBreak`, `engraving/dom/layoutbreak.h:66`).
                 "LayoutBreak" => {
                     // Un saut de section porte sur la mesure suivante : il est
                     // traité par `has_section_break`/`section_keeps_numbering` plus
                     // haut, pas ici (sinon la mesure courante serait marquée
                     // deux fois).
-                    if matches!(
-                        child.child("subtype").map(Element::text),
-                        Some("line" | "page")
-                    ) {
-                        self.score.measures[model_index].line_break = true;
+                    match child.child("subtype").map(Element::text) {
+                        Some("page") => self.score.measures[model_index].set_page_break(),
+                        Some("line") => self.score.measures[model_index].line_break = true,
+                        _ => {}
                     }
                 }
                 // `Measure::setMeasureNumberOffset` (`measureread.cpp:121`) :

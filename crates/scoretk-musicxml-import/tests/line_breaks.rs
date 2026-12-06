@@ -48,6 +48,7 @@ fn nouveau_systeme_marque_la_mesure_precedente() {
     let score = read_musicxml(&document(r#"<print new-system="yes"/>"#)).expect("lecture");
     assert_eq!(score.measures.len(), 2);
     assert!(score.measures[0].line_break);
+    assert!(!score.measures[0].page_break);
     assert!(!score.measures[1].line_break);
 }
 
@@ -55,7 +56,9 @@ fn nouveau_systeme_marque_la_mesure_precedente() {
 fn nouvelle_page_marque_aussi_la_mesure_precedente() {
     let score = read_musicxml(&document(r#"<print new-page="yes"/>"#)).expect("lecture");
     assert_eq!(score.measures.len(), 2);
+    assert!(score.measures[0].page_break);
     assert!(score.measures[0].line_break);
+    assert!(!score.measures[1].page_break);
     assert!(!score.measures[1].line_break);
 }
 
