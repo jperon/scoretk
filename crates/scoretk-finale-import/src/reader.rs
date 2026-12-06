@@ -237,6 +237,35 @@ fn build_score(document: &Document) -> Result<Score> {
         );
     }
 
+    // Une mesure sans entrée Finale sur une portée est une mesure vide : comme
+    // musx2mxl (`add_rest_to_empty_measure`) et MuseScore, on la représente par
+    // un silence de mesure entier plutôt que par rien.
+    let populated: BTreeSet<(i64, i64)> = entries
+        .iter()
+        .map(|entry| (entry.staff, entry.measure))
+        .collect();
+    for (&finale_staff, &staff_id) in &parts {
+        for measure in 1..=measure_count {
+            if populated.contains(&(finale_staff, measure)) {
+                continue;
+            }
+            let tick = measure_ticks[measure as usize - 1];
+            let track = Track::new(staff_id, 0);
+            add_to_measure(
+                &mut score,
+                measure as usize - 1,
+                SegmentType::ChordRest,
+                tick,
+                |segment| {
+                    segment.set_element(
+                        track,
+                        SegmentItem::ChordRest(ChordRest::full_measure_rest()),
+                    );
+                },
+            );
+        }
+    }
+
     link_ties(&mut score, &ties);
     read_expressions(document, &parts, &measure_ticks, &mut score);
     Ok(score)

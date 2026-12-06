@@ -114,3 +114,67 @@ fn reads_corpus_when_available() {
     assert!(!score.parts.is_empty());
     assert!(!score.measures.is_empty());
 }
+
+#[test]
+fn reference_corelli_counts_are_reproduced_measure_by_measure() {
+    let Ok(path) = std::env::var("SCORETK_FINALE_CORPUS") else {
+        return;
+    };
+    let Ok(reference) = std::env::var("SCORETK_FINALE_REFERENCE_XML") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let score = read_musx(&bytes).unwrap();
+    // Comparaison des comptages du modèle pivot avec l'export Finale de
+    // référence, mesure par mesure et par partie.
+    fn note_count(element: &scoretk_xml_common::Element) -> usize {
+        usize::from(element.name == "note")
+            + element.children.iter().map(note_count).sum::<usize>()
+    }
+    let reference_text = std::fs::read(reference).unwrap();
+    let root = scoretk_xml_common::parse(&reference_text).unwrap();
+    let parts: Vec<Vec<usize>> = root
+        .children_named("part")
+        .map(|part| part.children_named("measure").map(note_count).collect())
+        .collect();
+    assert_eq!(parts.len(), score.parts.len());
+    for (part_index, measures) in parts.iter().enumerate() {
+        assert_eq!(measures.len(), score.measures.len());
+        let staff = score.parts[part_index].staves[0];
+        for (measure_index, expected) in measures.iter().enumerate() {
+            let found = score.measures[measure_index]
+                .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
+                .filter_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff, 0)))
+                .count();
+            assert_eq!(found, *expected, "P{} mesure {}", part_index + 1, measure_index + 1);
+        }
+    }
+}
+
+#[test]
+fn empty_staff_gets_a_full_measure_rest() {
+    let xml = r#"<?xml version="1.0"?><finale><others>
+      <partDef cmper="1"><partOrder>0</partOrder><defaultNameStaff>1</defaultNameStaff></partDef>
+      <partDef cmper="2"><partOrder>1</partOrder><defaultNameStaff>2</defaultNameStaff></partDef>
+      <staffSpec cmper="1"><staffLines>5</staffLines></staffSpec>
+      <staffSpec cmper="2"><staffLines>5</staffLines></staffSpec>
+      <instUsed cmper="0" inci="0" part="1"><inst>1</inst></instUsed>
+      <instUsed cmper="0" inci="0" part="2"><inst>2</inst></instUsed>
+      <measSpec cmper="1"><beats>4</beats><divbeat>1024</divbeat></measSpec>
+      <frameSpec cmper="1" inci="0"><startEntry>1</startEntry><endEntry>1</endEntry></frameSpec>
+    </others><details>
+      <gfhold cmper1="1" cmper2="1"><clefID>0</clefID><frame1>1</frame1></gfhold>
+      <gfhold cmper1="2" cmper2="1"><clefID>0</clefID></gfhold>
+    </details><entries>
+      <entry entnum="1" next="0"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>0</harmLev><harmAlt>0</harmAlt></note></entry>
+    </entries></finale>"#;
+    let score = read_musx(&musx_from_xml(xml)).unwrap();
+    assert_eq!(score.staves.len(), 2);
+    let staff2 = score.staves[1].id;
+    let rests: Vec<_> = score.measures[0]
+        .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
+        .filter_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff2, 0)))
+        .collect();
+    assert_eq!(rests.len(), 1, "portée vide : un silence de mesure entier attendu");
+    assert!(rests[0].is_full_measure_rest());
+}
