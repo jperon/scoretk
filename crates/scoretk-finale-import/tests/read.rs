@@ -178,3 +178,20 @@ fn empty_staff_gets_a_full_measure_rest() {
     assert_eq!(rests.len(), 1, "portée vide : un silence de mesure entier attendu");
     assert!(rests[0].is_full_measure_rest());
 }
+
+#[test]
+fn reads_part_view_staff_when_score_has_no_real_entries() {
+    let xml = r#"<?xml version="1.0"?><finale><others>
+      <partDef cmper="0"><partOrder>0</partOrder></partDef>
+      <staffSpec cmper="32767"><customStaff/><staffLines>5</staffLines></staffSpec>
+      <instUsed cmper="0" inci="0"><inst>32767</inst></instUsed>
+      <measSpec cmper="1"><beats>4</beats><divbeat>1024</divbeat></measSpec>
+      <frameSpec cmper="1" inci="0"><startEntry>1</startEntry><endEntry>1</endEntry></frameSpec>
+    </others><details>
+      <gfhold cmper1="32767" cmper2="1"><clefID>0</clefID><frame1>1</frame1></gfhold>
+    </details><entries>
+      <entry entnum="1" next="0"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>0</harmLev><harmAlt>0</harmAlt></note></entry>
+    </entries></finale>"#;
+    let score = read_musx(&musx_from_xml(xml)).unwrap();
+    assert_eq!(score.notes.len(), 1, "la portée virtuelle 32767 porte seule la musique");
+}
