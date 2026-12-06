@@ -22,8 +22,13 @@
 //! byte-for-byte identical.
 
 use std::ffi::{CStr, CString};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::raw::{c_int, c_uint};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
 
 use scoretk_engrave_serve::Server;
 use scoretk_ffi::{
@@ -40,6 +45,9 @@ const HEIGHT: u32 = 800;
 mod ffi {
     use super::*;
 
+    pub fn serve(in_fd: c_int, out_fd: c_int) -> c_int {
+        unsafe { scoretk_ffi::scoretk_ffi_serve(in_fd, out_fd) }
+    }
     pub fn last_error(ctx: *mut Context) -> *const std::os::raw::c_char {
         unsafe { scoretk_ffi::scoretk_ffi_last_error(ctx) }
     }
@@ -102,6 +110,60 @@ fn corpus(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/corpus")
         .join(relative)
+}
+
+extern "C" {
+    fn pipe(fds: *mut c_int) -> c_int;
+}
+
+/// Two real unidirectional pipes; the returned `OwnedFd`s close them on drop.
+fn pipe_pair() -> (OwnedFd, OwnedFd) {
+    let mut fds = [0 as c_int; 2];
+    assert_eq!(unsafe { pipe(fds.as_mut_ptr()) }, 0, "pipe failed");
+    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+}
+
+/// The standalone helper built by the workspace, or the path given by the
+/// caller. A `cargo test -p scoretk-ffi` alone does not build that binary.
+fn server_binary() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("SCORETK_ENGRAVE_SERVE") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    // Cargo places integration tests under target/debug/build/<pkg>/<hash>/out;
+    // walk up until the workspace's binary is found.
+    let executable = std::env::current_exe().ok()?;
+    executable
+        .ancestors()
+        .map(|dir| dir.join("scoretk-engrave-serve"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Locates the `ok <count> <height>` reply in a raw protocol dialogue.
+fn page_from_dialogue(out: &[u8]) -> (Vec<u8>, usize) {
+    let mut offset = 0;
+    loop {
+        let end = out[offset..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .unwrap()
+            + offset;
+        let line = std::str::from_utf8(&out[offset..end]).unwrap();
+        if let Some(values) = line.strip_prefix("ok ") {
+            let mut fields = values.split(' ');
+            if let (Some(count), Some(height), None) = (fields.next(), fields.next(), fields.next())
+            {
+                if let (Ok(count), Ok(height)) = (count.parse::<usize>(), height.parse::<usize>()) {
+                    if count == WIDTH as usize * height {
+                        return (out[end + 1..].to_vec(), height);
+                    }
+                }
+            }
+        }
+        offset = end + 1;
+    }
 }
 
 struct Ctx(*mut Context);
@@ -363,4 +425,61 @@ fn host_checksum_for_device_smoke() {
             checksum(&bytes[row..row + 100 * WIDTH as usize])
         );
     }
+}
+
+#[test]
+fn serve_on_pipes_matches_the_standalone_server_byte_for_byte() {
+    let Some(binary) = server_binary() else {
+        eprintln!("skipping: scoretk-engrave-serve binary not built; run cargo test --workspace");
+        return;
+    };
+    let path = corpus("v3/voices.mscx");
+    let commands = format!(
+        "version\nopen {WIDTH} {HEIGHT} {}\npage 0\nquit\n",
+        path.display()
+    );
+
+    // The thread owns the child's pipe ends: when `serve` returns on `quit`,
+    // dropping them closes the reply pipe and the parent's read ends.
+    let (command_read, command_write) = pipe_pair();
+    let (reply_read, reply_write) = pipe_pair();
+    let served =
+        thread::spawn(move || ffi::serve(command_read.as_raw_fd(), reply_write.as_raw_fd()));
+    let mut writer = File::from(command_write);
+    writer.write_all(commands.as_bytes()).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    let mut from_abi = Vec::new();
+    File::from(reply_read).read_to_end(&mut from_abi).unwrap();
+    assert_eq!(served.join().unwrap(), OK);
+
+    let mut child = Command::new(binary)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(commands.as_bytes())
+        .unwrap();
+    let mut from_binary = Vec::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut from_binary)
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    assert_eq!(
+        from_abi, from_binary,
+        "the C ABI's serve loop must be the standalone server's byte-for-byte"
+    );
+    let (bytes, height) = page_from_dialogue(&from_abi);
+    assert_eq!(height, HEIGHT as usize);
+    assert_eq!(bytes.len(), WIDTH as usize * height);
+    assert_eq!(checksum(&bytes), 0x8f46_202e_0303_4d96);
 }

@@ -36,6 +36,10 @@
 
 use std::any::Any;
 use std::ffi::CStr;
+use std::fs::File;
+use std::io::BufReader;
+use std::mem::ManuallyDrop;
+use std::os::fd::FromRawFd;
 use std::os::raw::{c_char, c_int, c_uint};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -168,6 +172,47 @@ macro_rules! guarded {
 #[no_mangle]
 pub extern "C" fn scoretk_ffi_version() -> *const c_char {
     VERSION.as_ptr() as *const c_char
+}
+
+/// Runs the exact line protocol of `scoretk-engrave-serve` on two descriptors
+/// supplied by the caller, until `quit` or EOF. This is what the forked
+/// KOReader child calls: the parent only keeps the two pipe ends and never
+/// touches the ABI itself.
+///
+/// Returns [`OK`] on a clean `quit`/EOF, a negative code on an I/O error or a
+/// caught panic. Diagnostics go to stderr, never to `out_fd` (the protocol
+/// owns that descriptor). Neither descriptor is closed and 0/1/2 are left
+/// alone: the caller keeps ownership of both ends.
+///
+/// # Safety
+/// `in_fd` and `out_fd` must be valid, open descriptors readable and writable
+/// respectively, and must not be the standard streams unless that is intended.
+#[no_mangle]
+pub unsafe extern "C" fn scoretk_ffi_serve(in_fd: c_int, out_fd: c_int) -> c_int {
+    if in_fd < 0 || out_fd < 0 {
+        return ERR_ARGUMENT;
+    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        // `ManuallyDrop` prevents `File` from closing the caller's fds; only
+        // the borrows are used by the shared protocol loop.
+        let input = ManuallyDrop::new(File::from_raw_fd(in_fd));
+        let output = ManuallyDrop::new(File::from_raw_fd(out_fd));
+        scoretk_engrave_serve::serve(BufReader::new(&*input), &*output)
+    }));
+    match outcome {
+        Ok(Ok(())) => OK,
+        Ok(Err(error)) => {
+            eprintln!("scoretk-ffi: serve: {error}");
+            ERR_IO
+        }
+        Err(payload) => {
+            eprintln!(
+                "scoretk-ffi: serve: internal error: {}",
+                panic_text(&*payload)
+            );
+            ERR_INTERNAL
+        }
+    }
 }
 
 /// Returns the last error of `ctx` as a static NUL-terminated string, or an

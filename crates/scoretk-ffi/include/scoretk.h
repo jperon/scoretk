@@ -47,6 +47,7 @@
  *
  *   typedef struct scoretk_ffi_ctx scoretk_ffi_ctx;
  *   const char *scoretk_ffi_version(void);
+ *   int scoretk_ffi_serve(int in_fd, int out_fd);
  *   const char *scoretk_ffi_last_error(scoretk_ffi_ctx *ctx);
  *   scoretk_ffi_ctx *scoretk_ffi_context_new(void);
  *   void scoretk_ffi_context_free(scoretk_ffi_ctx *ctx);
@@ -70,7 +71,10 @@
  *                               uint8_t *buffer, size_t buffer_len);
  *
  * `ctx` is a single-threaded handle: one forked child process owns one
- * context, as in the Kobo process design.
+ * context, as in the Kobo process design. In the Android integration the
+ * parent never calls the ABI: the forked child calls scoretk_ffi_serve() on
+ * two inherited pipe descriptors (commands in, replies out) and exits on
+ * `quit`/EOF. That function does not close the descriptors or touch 0/1/2.
  */
 
 #ifndef SCORETK_H
@@ -97,6 +101,12 @@ typedef struct scoretk_ffi_ctx scoretk_ffi_ctx;
 
 /* Library version, e.g. "0.1.0". Static string, do not free. */
 const char *scoretk_ffi_version(void);
+
+/* Runs the line protocol (version/set/open/parts/page/measures/close/quit) on
+ * two caller-owned descriptors, until `quit` or EOF. Used by a forked child:
+ * neither fd is closed, and 0/1/2 are not touched. Returns 0 on a clean exit,
+ * a negative error code on I/O failure or a caught panic. */
+int scoretk_ffi_serve(int in_fd, int out_fd);
 
 /* Last error of ctx, "" after a success. Valid until ctx is freed. */
 const char *scoretk_ffi_last_error(scoretk_ffi_ctx *ctx);
