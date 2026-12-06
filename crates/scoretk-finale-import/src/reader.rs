@@ -298,7 +298,28 @@ fn build_score(document: &Document) -> Result<Score> {
         );
         anchors.entry(located.entnum).or_insert(anchor);
     }
-    crate::slurs::read_slurs(document, &anchors, &mut score);
+    // Toutes les extrémités déjà portées par un accord ou un silence servent
+    // d'ancre aux liaisons attachées au temps (denigma `createFloatingSpanAnchor`).
+    let mut tick_anchors: BTreeMap<(StaffId, Fraction), SpannerAnchor> = BTreeMap::new();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for (index, item) in segment.elements().iter().enumerate() {
+                if !matches!(item, Some(SegmentItem::ChordRest(_))) {
+                    continue;
+                }
+                let track = Track::from_raw(index as u32);
+                tick_anchors
+                    .entry((track.staff(), segment.tick))
+                    .or_insert(SpannerAnchor::new(segment.tick, track));
+            }
+        }
+    }
+    let context = crate::slurs::SlurContext {
+        parts: &parts,
+        measure_ticks: &measure_ticks,
+        tick_anchors: &tick_anchors,
+    };
+    crate::slurs::read_slurs(document, &anchors, &context, &mut score);
 
     link_ties(&mut score, &ties);
     read_expressions(document, &parts, &measure_ticks, &mut score);
