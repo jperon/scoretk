@@ -1106,7 +1106,11 @@ fn hide_empty_hides_the_empty_staff_but_rejects_other_values() {
     }
     // The refused values left the default (off) in place.
     let (plain_pages, plain_first, plain_staves) = open_and_last_staves(&mut peer, path);
-    assert_eq!(plain_staves.len(), 3, "the empty staff must be drawn by default");
+    assert_eq!(
+        plain_staves.len(),
+        3,
+        "the empty staff must be drawn by default"
+    );
 
     peer.send("set hide-empty on");
     assert_eq!(peer.line(), "ok");
