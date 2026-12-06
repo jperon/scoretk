@@ -145,10 +145,15 @@ pub struct MeasureData {
     /// `importmusicxmlpass1.cpp:2916-2929, 1205-1214`) : la rupture est portée
     /// par la mesure précédente dans le modèle MuseScore.
     pub line_break: bool,
+    /// Vrai si un `<print new-page="yes">` ouvre cette mesure : rupture de
+    /// page portée par la mesure précédente dans le modèle MuseScore.
+    pub page_break: bool,
     /// Vrai si un `<print new-system="yes"/>` porte la rupture sur cette
     /// mesure elle-même (utile sur la dernière mesure, qui n'a pas de
     /// successeur ; porteur XSD standard `xsd:print`).
     pub own_line_break: bool,
+    /// Comme [`MeasureData::own_line_break`], mais pour `new-page="yes"`.
+    pub own_page_break: bool,
 }
 
 /// Partie du document, telle que relevée en première passe.
@@ -349,12 +354,20 @@ pub fn analyse(root: &Element) -> Result<Analysis> {
         let own_line_break = states
             .iter()
             .any(|state| state.own_line_breaks.get(index).copied().unwrap_or(false));
+        let page_break = states
+            .iter()
+            .any(|state| state.page_breaks.get(index).copied().unwrap_or(false));
+        let own_page_break = states
+            .iter()
+            .any(|state| state.own_page_breaks.get(index).copied().unwrap_or(false));
         measures.push(MeasureData {
             len,
             time_sig_in_effect: time_sig,
             section_break,
             line_break,
+            page_break,
             own_line_break,
+            own_page_break,
         });
     }
 
@@ -376,6 +389,9 @@ struct PartState {
     /// `<print new-system>` / `<print new-page>` de chaque mesure.
     line_breaks: Vec<bool>,
     own_line_breaks: Vec<bool>,
+    /// `<print new-page>` de chaque mesure (sous-ensemble des précédents).
+    page_breaks: Vec<bool>,
+    own_page_breaks: Vec<bool>,
     voices: BTreeMap<i32, VoiceDesc>,
     divisions: u32,
     /// Valeur de `divisions` au début de chaque mesure, pour la seconde passe.
@@ -564,6 +580,8 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
         implicits: Vec::new(),
         line_breaks: Vec::new(),
         own_line_breaks: Vec::new(),
+        page_breaks: Vec::new(),
+        own_page_breaks: Vec::new(),
         voices: BTreeMap::new(),
         divisions: 1,
         measure_divisions: Vec::new(),
@@ -583,6 +601,8 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
         let mut duration = Fraction::ZERO;
         let mut line_break = false;
         let mut own_line_break = false;
+        let mut page_break = false;
+        let mut own_page_break = false;
         let measure_start = length_start(&state.lengths);
         // La valeur en vigueur à l'entrée de la mesure est celle que la
         // seconde passe utilisera pour les notes qui suivent (un éventuel
@@ -619,16 +639,20 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
                 "print" => {
                     // `print` (`importmusicxmlpass1.cpp:2916-2929`) ne lit
                     // que ces deux attributs et ignore le reste du bloc.
-                    if child.attribute("new-page") == Some("yes")
-                        || child.attribute("new-system") == Some("yes")
-                    {
+                    let is_page = child.attribute("new-page") == Some("yes");
+                    if is_page || child.attribute("new-system") == Some("yes") {
                         line_break = true;
                         // Une rupture avant les notes appartient à la mesure
                         // précédente. Une rupture *après* les notes (position
                         // utilisée par notre exporteur sur la dernière mesure)
                         // porte la mesure elle-même : `xsd:print` est le seul
                         // porteur XSD et n'a pas d'attribut de position.
-                        own_line_break = measure_time > Fraction::ZERO;
+                        if measure_time > Fraction::ZERO {
+                            own_line_break = true;
+                            own_page_break = is_page;
+                        } else {
+                            page_break = is_page;
+                        }
                     }
                 }
                 "forward" => {
@@ -669,6 +693,8 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
             .push(measure.attribute("implicit") == Some("yes"));
         state.line_breaks.push(line_break);
         state.own_line_breaks.push(own_line_break);
+        state.page_breaks.push(page_break);
+        state.own_page_breaks.push(own_page_break);
 
         for voice in detector.overlapping_voices() {
             if let Some(desc) = state.voices.get_mut(&voice) {

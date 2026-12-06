@@ -146,9 +146,13 @@ pub fn build(root: &Element, analysis: &Analysis) -> Result<Score> {
 
     // `addBreakToPreviousMeasureBase` (`importmusicxmlpass1.cpp:1205-1214`) :
     // `<print new-system>` / `new-page` d'une mesure marque la fin du système
-    // précédent, comme un `<LayoutBreak>` `line`/`page` du `.mscx`.
+    // précédent, comme un `<LayoutBreak>` `line`/`page` du `.mscx` (
+    // `LayoutBreak::isPageBreak`, `engraving/dom/layoutbreak.h:66`).
     for index in 1..score.measures.len() {
-        if analysis.measures[index].line_break {
+        let data = &analysis.measures[index];
+        if data.page_break {
+            score.measures[index - 1].set_page_break();
+        } else if data.line_break {
             score.measures[index - 1].line_break = true;
         }
     }
@@ -156,7 +160,10 @@ pub fn build(root: &Element, analysis: &Analysis) -> Result<Score> {
     // pas être appliquée à la mesure suivante : elle porte donc la sienne.
     // Porteur XSD standard `xsd:print`, valable dans les deux modes.
     if let Some(index) = analysis.measures.len().checked_sub(1) {
-        if analysis.measures[index].own_line_break {
+        let data = &analysis.measures[index];
+        if data.own_page_break {
+            score.measures[index].set_page_break();
+        } else if data.own_line_break {
             score.measures[index].line_break = true;
         }
     }

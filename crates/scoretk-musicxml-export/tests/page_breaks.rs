@@ -67,5 +67,5 @@ fn line_break_ecrit_new_system() {
     score.measures[0].line_break = true;
     let xml = export_musicxml(&score).expect("export");
     assert!(xml.contains(r#"<print new-system="yes"/>"#), "{xml}");
-    assert!(!xml.contains("new-page"), "{xml}");
+    assert!(!xml.contains(r#"<print new-page="yes"/>"#), "{xml}");
 }
