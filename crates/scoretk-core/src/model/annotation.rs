@@ -487,6 +487,13 @@ pub struct Harmony {
     /// `<frame>` dans `<harmony>` (`writeMusicXml(const FretDiagram*)`,
     /// `exportmusicxml.cpp:9049-9122`).
     pub fret_diagram: Option<super::fret_diagram::FretDiagram>,
+    /// Vrai pour un symbole issu d'un contexte LilyPond `ChordNames` :
+    /// `scm/scheme-engravers.scm` grave tous les noms sur une seule ligne,
+    /// sans évitement vertical entre eux.
+    pub from_chord_names: bool,
+    /// `chordChanges = ##t` du contexte `ChordNames` d'origine : le nom n'est
+    /// gravé qu'au changement, et de nouveau au début de chaque système.
+    pub chord_changes: bool,
 }
 
 /// Degré d'un accord chiffré (`<degree>` de MuseScore).
@@ -525,6 +532,8 @@ impl Harmony {
             placement: Placement::Above,
             play: true,
             fret_diagram: None,
+            from_chord_names: false,
+            chord_changes: false,
         }
     }
 }

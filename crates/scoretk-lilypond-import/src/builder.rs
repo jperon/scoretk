@@ -433,9 +433,15 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         let Some(name) = &chord.chord_name else {
                             continue;
                         };
-                        if let Some(harmony) = crate::chordnames::harmony_transposed(
+                        if let Some(mut harmony) = crate::chordnames::harmony_transposed(
                             language, name, diatonic, chromatic,
                         ) {
+                            // La grille est gravée comme une ligne de noms :
+                            // la gravure utilise ces drapeaux pour ne pas
+                            // empiler les symboles et pour les répéter en
+                            // tête de système quand `chordChanges` est vrai.
+                            harmony.from_chord_names = true;
+                            harmony.chord_changes = chord_changes;
                             found.push((event.tick, harmony));
                         }
                     }

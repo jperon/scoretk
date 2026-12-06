@@ -3235,6 +3235,7 @@ fn place_directions(
     out: &mut DisplayList,
     atoms: &[MeasureAtom],
     system: &crate::breaking::SystemPlan,
+    events: &[(i32, &Atom)],
     grids: &[SharedMeasure],
     left: i32,
     y: i32,
@@ -3269,6 +3270,46 @@ fn place_directions(
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
+    // LilyPond's `Chord_name_engraver` prints the current chord again at a
+    // line break (`chordChanges = ##t`): an unchanged symbol is suppressed
+    // *within* a system, but the first chord event of the next system is
+    // always printed. The reader dropped the repeated events from the model,
+    // so recover the last label from the preceding measures and draw it at
+    // the first event of this system when no new label is printed there.
+    let carried = atoms[..system.first].iter().rev().find_map(|atom| {
+        atom.directions
+            .iter()
+            .rev()
+            .find_map(|direction| match &direction.kind {
+                DirectionKind::Harmony {
+                    text,
+                    grid: true,
+                    chord_changes: true,
+                } => Some(text.clone()),
+                _ => None,
+            })
+    });
+    if let (Some(text), Some((event_x, first_event))) = (carried.as_deref(), events.first()) {
+        let first_has_label = atoms[system.first].directions.iter().any(|direction| {
+            direction.segment == first_event.segment
+                && matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. })
+        });
+        if !first_has_label {
+            out.set_measure(atoms[system.first].ordinal, part);
+            out.set_note(None);
+            place_text_baseline(
+                out,
+                ItemKind::Harmony,
+                text,
+                *event_x,
+                y + HARMONY_POS_ABOVE,
+                harmony_em,
+                false,
+                0,
+                staff_mag,
+            );
+        }
+    }
     let mut measure_x = left;
     for (measure, atom) in atoms[system.first..system.first + system.count]
         .iter()
@@ -3430,7 +3471,7 @@ fn place_directions(
                         staff_mag,
                     );
                 }
-                DirectionKind::Harmony { text } => {
+                DirectionKind::Harmony { text, .. } => {
                     // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
                     // chord-symbol style uses its own 12 pt size and position.
                     let baseline = if below {
@@ -3494,7 +3535,12 @@ fn place_directions(
                     }
                 }
             }
-            autoplace_direction_run(out, start, y, below, &base, spec);
+            if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
+                // A LilyPond `ChordNames` line keeps one baseline for every
+                // symbol: autoplacing each label against the previous one
+                // stacked "Am" above "Am" above "Am" in Encantada.
+                autoplace_direction_run(out, start, y, below, &base, spec);
+            }
             base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
         }
         measure_x += grids[measure].end();
@@ -3721,24 +3767,22 @@ pub fn build_page_with_skylines(
             // lyrics are placed: a dynamic below the staff then leaves the
             // space between the staff and the first lyric line, and the
             // lyrics move down through their own autoplace if they need it.
-            if staff_atoms[system.first..system.first + system.count]
-                .iter()
-                .any(|atom| !atom.directions.is_empty())
-            {
-                let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
-                place_directions(
-                    &mut out,
-                    staff_atoms,
-                    system,
-                    &grids,
-                    left,
-                    y,
-                    part,
-                    spec,
-                    &base,
-                    staff_mag,
-                );
-            }
+            // Even a system with no direction of its own may need the
+            // `chordChanges` label carried over from the previous system.
+            let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
+            place_directions(
+                &mut out,
+                staff_atoms,
+                system,
+                &events,
+                &grids,
+                left,
+                y,
+                part,
+                spec,
+                &base,
+                staff_mag,
+            );
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
             // lyrics are attached after the notation and its annotations,
             // so the staff skyline used for autoplace contains both. One
