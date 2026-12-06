@@ -727,6 +727,7 @@ mod tests {
     fn writes_the_mei_five_neume_module_skeleton() {
         let options = MeiOptions {
             gabc_tokens: true,
+            gabc_neume_view: true,
             ..MeiOptions::default()
         };
         let output = write(&chant(), &options).expect("MEI neumes");
@@ -743,7 +744,14 @@ mod tests {
 
     #[test]
     fn default_output_has_no_private_annotation() {
-        let output = write(&chant(), &MeiOptions::default()).expect("MEI neumes");
+        let output = write(
+            &chant(),
+            &MeiOptions {
+                gabc_neume_view: true,
+                ..MeiOptions::default()
+            },
+        )
+        .expect("MEI neumes");
         assert!(!output.contains("gabc-"), "the standard carriers suffice");
         assert!(output.contains("<syl wordpos=\"t\" con=\"s\">"));
         assert!(output.contains("<quilisma/>"));
@@ -754,7 +762,14 @@ mod tests {
         let mut gregorian = chant();
         gregorian.opening_separator = Some(" ".to_owned());
         gregorian.syllables[0].separator_after = Some("\n\n".to_owned());
-        let output = write(&gregorian, &MeiOptions::default()).expect("MEI neumes");
+        let output = write(
+            &gregorian,
+            &MeiOptions {
+                gabc_neume_view: true,
+                ..MeiOptions::default()
+            },
+        )
+        .expect("MEI neumes");
         assert!(output.contains("<layer n=\"1\" label=\"layout:open:S\">"));
         assert!(output.contains("<syl wordpos=\"t\" con=\"s\" label=\"layout:sep:LL\">"));
         assert!(!output.contains("gabc-"), "no private annotation is added");

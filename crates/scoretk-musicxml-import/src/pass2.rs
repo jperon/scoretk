@@ -1577,9 +1577,11 @@ fn read_lyrics(element: &Element) -> Vec<Lyrics> {
     let mut result = Vec::new();
     for lyric in element.children_named("lyric") {
         let text = lyric_text(lyric);
-        if text.is_empty() {
-            continue;
-        }
+        // Un `<text/>` vide n'est pas une absence de parole : MuseScore écrit
+        // un `<lyric>` sur chaque note d'un mélisme, avec un texte vide pour
+        // les notes qui prolongent la syllabe. Verovio en grave un `<syl>`
+        // (et le trait d'extension) pour chacun : conserver l'entrée permet à
+        // l'export MEI de rendre la même syllabisation que le MusicXML.
         // `<lyric number>` only carries a numeric verse (MuseScore's
         // `Lyrics::m_verse`): it has no printed stanza label like LilyPond's
         // `\set stanza`. The XSD 4.0 `name` attribute is the standard carrier

@@ -34,6 +34,7 @@ use scoretk_core::model::{
 use scoretk_mei_common::{convert, ids};
 use scoretk_xml_common::XmlWriter;
 
+use crate::beams::{BeamRole, Beams};
 use crate::{header, neumes, MeiOptions};
 
 /// `MeiExporter::write` (`meiexporter.cpp:100`).
@@ -41,10 +42,14 @@ pub(crate) fn write(
     score: &Score,
     options: &MeiOptions,
 ) -> Result<String, scoretk_mei_common::Error> {
-    // Une partition qui porte le flux L6 grégorien est écrite avec le module
-    // NEUMES de MEI 5.1, pas avec la vue moderne dérivée.
-    if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format {
-        return neumes::write(gregorian, options);
+    // Le module NEUMES 5.1 reste disponible pour les outils qui le lisent,
+    // mais la vue par défaut est la projection CMN dérivée : c'est elle que
+    // Verovio grave avec les paroles, comme le MusicXML du même `.gabc`.
+    if options.gabc_neume_view {
+        if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format
+        {
+            return neumes::write(gregorian, options);
+        }
     }
     let mut xml = XmlWriter::new();
     header::mei_start(&mut xml);
@@ -53,19 +58,41 @@ pub(crate) fn write(
     xml.start_element("body", &[]);
     xml.start_element("mdiv", &[]);
     xml.start_element("score", &[]);
-    header::write_score_def(&mut xml, score);
+    header::write_score_def(&mut xml, score, options);
     xml.start_element("section", &[("xml:id", "s1")]);
+    // MuseScore crée ses objets `Beam` à la mise en page : les partitions
+    // LilyPond, MuseScore, CapXML et Finale n'ont que `BeamMode::Auto` dans le
+    // modèle. Les groupes sont reconstitués ici, comme pour l'export MusicXML.
+    let beams = Beams::new(score);
+    let mmrests = mmrest_covered(score);
     let mut measure_n = 0;
     let mut signatures = measure_signatures(score.measures.first());
     for (index, measure) in score.measures.iter().enumerate() {
+        if mmrests[index] {
+            // `@n` avance quand même : le saut est le porteur standard des
+            // mesures couvertes pour le lecteur MEI (et pour MuseScore).
+            convert::measure_to_mei(measure, &mut measure_n);
+            // Une volta peut se terminer sur une mesure couverte : son
+            // `</ending>` doit être écrit même sans `<measure>`.
+            write_ending_end(&mut xml, score, index, &mmrests);
+            continue;
+        }
         let current = measure_signatures(Some(measure));
         write_score_def_change(&mut xml, &signatures, &current);
         signatures = current;
         write_staff_time_signatures(&mut xml, score, measure, &current);
         write_transposition_change(&mut xml, score, index);
         write_ending_start(&mut xml, score, index);
-        write_measure(&mut xml, score, measure, index, &mut measure_n, options);
-        write_ending_end(&mut xml, score, index);
+        write_measure(
+            &mut xml,
+            score,
+            measure,
+            index,
+            &mut measure_n,
+            &beams,
+            options,
+        );
+        write_ending_end(&mut xml, score, index, &mmrests);
     }
     // Une rupture sur la dernière mesure n'a pas de mesure suivante
     // devant elle : l'écrire après la mesure, où `readSectionElements`
@@ -96,6 +123,27 @@ pub(crate) fn write(
 /// `docs/agents/format-ref/mei.md` §6).
 fn round_trip_tstamp_denominator(measure: &scoretk_core::model::Measure) -> i64 {
     measure.nominal_len.denominator().max(1)
+}
+
+/// Mesures couvertes par un `<multiRest>` et donc absentes du MEI écrit.
+///
+/// *Guidelines* 5.1, ch. 5 : « The `<multiRest>` element is used to encode
+/// multiple measures of rest. » Un seul élément porte les `n` mesures : écrire
+/// aussi les `n-1` mesures couvertes fait graver `n` mesures par Verovio,
+/// alors que le MusicXML n'en grave qu'une pour le même groupe. Le lecteur MEI
+/// reconstruit les mesures couvertes depuis le saut de `@n`.
+fn mmrest_covered(score: &Score) -> Vec<bool> {
+    let mut covered = vec![false; score.measures.len()];
+    for (index, measure) in score.measures.iter().enumerate() {
+        let Some(count) = measure.multi_measure_rest else {
+            continue;
+        };
+        let end = (index + usize::from(count)).min(covered.len());
+        for hidden in covered[index + 1..end].iter_mut() {
+            *hidden = true;
+        }
+    }
+    covered
 }
 
 /// `@tstamp` (`data.NUMBER`, `att.timestamp`) with nine decimals: three
@@ -560,9 +608,18 @@ fn write_ending_start(xml: &mut XmlWriter, score: &Score, index: usize) {
 }
 
 /// `MeiExporter::writeEndingEnd` (`meiexporter.cpp:814`).
-fn write_ending_end(xml: &mut XmlWriter, score: &Score, index: usize) {
+fn write_ending_end(xml: &mut XmlWriter, score: &Score, index: usize, mmrests: &[bool]) {
     for spanner in &score.spanners {
         if spanner.kind == SpannerType::Volta && measure_at_end(score, spanner.end.tick) == index {
+            // Une mesure couverte par un `<multiRest>` n'est pas écrite : son
+            // `<ending>` n'a donc pas été ouvert et ne doit pas être fermé.
+            if mmrests
+                .get(measure_at(score, spanner.start.tick))
+                .copied()
+                .unwrap_or(false)
+            {
+                continue;
+            }
             xml.end_element();
         }
     }
@@ -575,6 +632,7 @@ fn write_measure(
     measure: &scoretk_core::model::Measure,
     index: usize,
     measure_n: &mut i32,
+    beams: &Beams,
     options: &MeiOptions,
 ) {
     // `MeiExporter::writeScore` (`meiexporter.cpp:296-307`) writes the break
@@ -623,7 +681,7 @@ fn write_measure(
         );
         for voice in 0..VOICES as u8 {
             let track = Track::new(staff_id, voice);
-            write_layer(xml, score, measure, track, voice, index);
+            write_layer(xml, score, measure, track, voice, index, beams);
         }
         xml.end_element();
     }
@@ -794,6 +852,7 @@ fn write_layer(
     track: Track,
     voice: u8,
     measure_index: usize,
+    beams: &Beams,
 ) {
     let events: Vec<(Fraction, &ChordRest)> = measure
         .segments
@@ -981,11 +1040,7 @@ fn write_layer(
                 write_graces(xml, score, chord, transpose);
             }
         }
-        // MuseScore wraps consecutive beamed events in a `<beam>` container.
-        if cr.engraving.beam_mode == BeamMode::Begin && !open_beam {
-            xml.start_element("beam", &[]);
-            open_beam = true;
-        }
+        let role = beams.role(measure_index, track, *tick);
         // Les deux enfants d'un `<fTrem>` portent le double de la valeur
         // sonante ; le lecteur les divisionne par deux (*Guidelines* §"Fingered
         // tremolo", `format-ref/mei.md` §9).
@@ -1037,6 +1092,10 @@ fn write_layer(
             .zip(&chain)
             .take_while(|(left, right)| left == right)
             .count();
+        if open_beam && common < open_tuplets.len() {
+            xml.end_element();
+            open_beam = false;
+        }
         for _ in common..open_tuplets.len() {
             xml.end_element();
         }
@@ -1063,6 +1122,15 @@ fn write_layer(
                 .collect();
             xml.start_element("tuplet", &refs);
             open_tuplets.push(*id);
+        }
+        // MuseScore 5.1 wraps consecutive beamed events in a `<beam>`
+        // container (`meiexporter.cpp:1157-1187`). Verovio only engraves a
+        // beam for that container, not for `type="mscore-beam-*"`. The beam
+        // opens inside the current `<tuplet>` so the nesting stays valid when
+        // a beam ends at the last event of an n-olet.
+        if role == Some(BeamRole::Start) && !open_beam {
+            xml.start_element("beam", &[]);
+            open_beam = true;
         }
         let stamp = convert::tstamp_from_fraction(
             *tick - measure.start_tick,
@@ -1158,12 +1226,7 @@ fn write_layer(
             xml.end_element();
             open_ftrem = None;
         }
-        if open_beam
-            && matches!(
-                cr.engraving.beam_mode,
-                BeamMode::End | BeamMode::None | BeamMode::ForwardHook | BeamMode::BackwardHook
-            )
-        {
+        if open_beam && role == Some(BeamRole::End) {
             xml.end_element();
             open_beam = false;
         }
@@ -1172,10 +1235,10 @@ fn write_layer(
     if open_ftrem.is_some() {
         xml.end_element();
     }
-    for _ in &open_tuplets {
+    if open_beam {
         xml.end_element();
     }
-    if open_beam {
+    for _ in &open_tuplets {
         xml.end_element();
     }
     // Barres après le dernier événement : elles sont à la position de fin de
@@ -1183,14 +1246,21 @@ fn write_layer(
     for (_, kind) in &barlines[next_bar..] {
         write_bar_line(xml, *kind);
     }
-    if voice == 0
-        && track.staff().raw() == 0
-        && measure.end_bar_line == BarLineType::Dashed
-        && next_bar == barlines.len()
-    {
-        // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et `Dotted`
-        // s'y confondent. Le `mei_barLine` final porte la rendition exacte.
-        write_bar_line(xml, BarLineType::Dashed);
+    if voice == 0 && track.staff().raw() == 0 && next_bar == barlines.len() {
+        // `@right` porte la barre de fin, mais Verovio ne grave explicitement
+        // que `<barLine form="...">` pour certaines renditions : les barres
+        // doubles de CapXML/Finale disparaissaient sinon de la gravure et des
+        // données. MEI 5.1 `mei_barLine`, `data.BARRENDITION` (RNG :5910).
+        match measure.end_bar_line {
+            // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et
+            // `Dotted` s'y confondent. Le `mei_barLine` final porte la
+            // rendition exacte.
+            BarLineType::Dashed => write_bar_line(xml, BarLineType::Dashed),
+            BarLineType::Double | BarLineType::DoubleDotted => {
+                write_bar_line(xml, BarLineType::Double)
+            }
+            _ => {}
+        }
     }
     // `<mRpt @n>` (`att.numbered`, `mei_mRpt`) porte le symbole de reprise de
     // mesure. Écrit en fin de couche avec un `@tstamp` explicite : il ne décale
@@ -1678,9 +1748,9 @@ fn write_control_events(
 mod tests {
     use super::*;
     use scoretk_core::model::{
-        BarLine, BarLineType, ChordRest, ChordRestKind, Duration, Fraction, Measure, Note, Part,
-        Score, Segment, SegmentType, Spanner, SpannerAnchor, SpannerType, StaffId, Track,
-        VoltaInfo,
+        BarLine, BarLineType, ChordRest, ChordRestKind, Duration, DurationType, Fraction, Measure,
+        Note, Part, Score, Segment, SegmentType, Spanner, SpannerAnchor, SpannerType, StaffId,
+        Track, VoltaInfo,
     };
 
     /// MEI 5.1 `<barLine form="dbl"/>` (`mei_barLine`, `data.BARRENDITION`,
@@ -2254,5 +2324,96 @@ mod tests {
                 .map(|transpose| transpose.chromatic),
             Some(-2)
         );
+    }
+
+    #[test]
+    fn a_final_double_bar_line_is_written_as_an_explicit_bar_line() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+        measure.end_bar_line = BarLineType::Double;
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        let mut chord_rest = ChordRest::chord(Duration::quarter());
+        let note = score.add_note(Note::new(60, 14));
+        if let ChordRestKind::Chord(chord) = &mut chord_rest.kind {
+            chord.notes = vec![note];
+        }
+        segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+        measure.add_segment(segment);
+        score.add_measure(measure);
+
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a final double bar");
+        assert!(
+            output.contains("<barLine form=\"dbl\"/>") || output.contains("<barLine form=\"dbl\">"),
+            "MEI 5.1 `mei_barLine` carries the final double bar: {output}"
+        );
+    }
+
+    #[test]
+    fn a_multi_measure_rest_is_one_written_measure() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        for index in 0..3 {
+            let mut measure = Measure::new(
+                index,
+                Fraction::from_integer(index as i64 * 4),
+                Fraction::new(4, 4),
+            );
+            let mut segment = Segment::new(SegmentType::ChordRest, measure.start_tick, 1);
+            let rest = ChordRest::rest(Duration::new(DurationType::Measure));
+            segment.set_element(track, SegmentItem::ChordRest(rest));
+            measure.add_segment(segment);
+            if index == 0 {
+                measure.multi_measure_rest = Some(3);
+            }
+            score.add_measure(measure);
+        }
+
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a multi-measure rest");
+        assert_eq!(
+            output.matches("<measure ").count(),
+            1,
+            "MEI 5.1 `<multiRest>` covers the three measures: {output}"
+        );
+        assert!(output.contains("<multiRest "), "{output}");
+        let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
+        assert_eq!(back.measures.len(), 3, "{output}");
+    }
+
+    /// MEI 5.1 `<beam>` est le seul porteur que Verovio grave comme ligature :
+    /// `type="mscore-beam-*"` n'est qu'un attribut d'identification et reste
+    /// sans effet sur la gravure. Une partition dont les croches sont en mode
+    /// `Auto` (LilyPond, MuseScore, CapXML, Finale) doit donc être ligaturée
+    /// par le writer, comme le fait déjà l'export MusicXML.
+    #[test]
+    fn auto_beamed_eighths_get_an_mei_beam_container() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+        for (index, pitch) in [60, 62].into_iter().enumerate() {
+            let mut segment =
+                Segment::new(SegmentType::ChordRest, Fraction::new(index as i64, 8), 1);
+            let mut chord_rest = ChordRest::chord(Duration::new(DurationType::Eighth));
+            let note = score.add_note(Note::new(pitch, 14));
+            if let ChordRestKind::Chord(chord) = &mut chord_rest.kind {
+                chord.notes = vec![note];
+            }
+            segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+            measure.add_segment(segment);
+        }
+        score.add_measure(measure);
+
+        let output = write(&score, &MeiOptions::default()).expect("MEI beamed eighths");
+        assert!(
+            output.contains("<beam>"),
+            "two auto-beamed eighths need a beam container: {output}"
+        );
+        assert_eq!(output.matches("</beam>").count(), 1, "{output}");
     }
 }

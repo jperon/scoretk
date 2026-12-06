@@ -21,6 +21,7 @@
 
 //! Écriture du MEI 5.1 complet (`mei-all`) depuis le modèle pivot.
 
+mod beams;
 mod capabilities;
 mod header;
 mod nabc;
@@ -50,6 +51,14 @@ pub struct MeiOptions {
     /// Extension scoretk, **désactivée par défaut** : le module NEUMES 5.1
     /// standard suffit à un lecteur conforme aux *Guidelines* ch. 6.
     pub gabc_tokens: bool,
+    /// Écrit le module NEUMES 5.1 au lieu de la projection CMN dérivée pour un
+    /// `.gabc`. Le défaut est `false` : Cantus grave le MEI avec Verovio, qui
+    /// n'y rend ni `<syl>` ni mesure pour le module NEUMES, alors que la
+    /// projection CMN donne la même gravure que le MusicXML du `.gabc`.
+    pub gabc_neume_view: bool,
+    /// Même effet que l'option `gabcModernClef` de l'export MusicXML : portée
+    /// à cinq lignes et clé de sol (avec `8vb` pour un registre grave).
+    pub gabc_modern_clef: bool,
 }
 
 impl Default for MeiOptions {
@@ -59,6 +68,8 @@ impl Default for MeiOptions {
             encoding_date: "2026-01-01T00:00:00".to_owned(),
             gabc_private: true,
             gabc_tokens: false,
+            gabc_neume_view: false,
+            gabc_modern_clef: false,
         }
     }
 }
@@ -83,6 +94,8 @@ mod tests {
         assert!(options.layout);
         assert!(options.gabc_private);
         assert!(!options.gabc_tokens);
+        assert!(!options.gabc_neume_view);
+        assert!(!options.gabc_modern_clef);
         assert_eq!(options.encoding_date, "2026-01-01T00:00:00");
     }
 }

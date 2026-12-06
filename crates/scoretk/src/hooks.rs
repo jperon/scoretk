@@ -410,10 +410,17 @@ non_branche!(
 // --- MEI (écriture) -------------------------------------------------------
 
 #[cfg(feature = "mei-export")]
-pub(crate) fn write_mei(score: &Score, _options: &Options) -> Result<Vec<u8>> {
+pub(crate) fn write_mei(score: &Score, options: &Options) -> Result<Vec<u8>> {
     // MEI is the pivot format: the complete 5.1 carriers are always written,
-    // even where MuseScore 4.7.4 wrote less.
-    scoretk_mei_export::write_mei_with(score, &scoretk_mei_export::MeiOptions::default())
+    // even where MuseScore 4.7.4 wrote less. Gregorian scores use the derived
+    // CMN view by default, because that is what Verovio engraves like the
+    // MusicXML of the same source; `mei_gabc_neumes` restores the NEUMES view.
+    let mei_options = scoretk_mei_export::MeiOptions {
+        gabc_neume_view: options.mei_gabc_neumes,
+        gabc_modern_clef: options.gabc_modern_clef,
+        ..scoretk_mei_export::MeiOptions::default()
+    };
+    scoretk_mei_export::write_mei_with(score, &mei_options)
         .map(String::into_bytes)
         .map_err(|error| Error::Mei(error.to_string()))
 }

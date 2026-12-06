@@ -107,8 +107,18 @@ fn mei_keeps_the_source_layout_carrier() {
     )
     .expect("Gregorio example");
     let score = read(&source, Format::Gabc).expect("GABC import");
-    let mei = String::from_utf8(write(&score, Format::Mei, &Options::default()).expect("MEI"))
-        .expect("UTF-8");
+    let mei = String::from_utf8(
+        write(
+            &score,
+            Format::Mei,
+            &Options {
+                mei_gabc_neumes: true,
+                ..Options::default()
+            },
+        )
+        .expect("MEI"),
+    )
+    .expect("UTF-8");
     assert!(mei.contains("<syl"), "native NEUMES carrier missing: {mei}");
     // The full-support carriers are independent of the exact layout carrier:
     // neither mode may dump the source tokens a second time in <annot>.
@@ -120,7 +130,15 @@ fn mei_keeps_the_source_layout_carrier() {
         mei.contains("gabc:layout:"),
         "the source layout carrier must survive MEI export: {mei}"
     );
-    let default = write(&score, Format::Mei, &Options::default()).expect("default MEI");
+    let default = write(
+        &score,
+        Format::Mei,
+        &Options {
+            mei_gabc_neumes: true,
+            ..Options::default()
+        },
+    )
+    .expect("default MEI");
     assert!(
         String::from_utf8_lossy(&default).contains("gabc:layout:"),
         "default private carrier removed"

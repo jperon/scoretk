@@ -64,6 +64,10 @@ pub struct Options {
     /// registre est bas) et portée à 5 lignes au lieu de la clé d'ut et des
     /// 4 lignes du `.gabc`. Additif : `false` par défaut.
     pub gabc_modern_clef: bool,
+    /// Écrit le module NEUMES 5.1 au lieu de la projection CMN pour un `.gabc`
+    /// exporté en MEI. Additif, `false` par défaut : Cantus grave le MEI avec
+    /// Verovio, qui ne rend ni `<syl>` ni mesure du module NEUMES.
+    pub mei_gabc_neumes: bool,
     /// Porteurs SMF standard au-delà de l'exporteur 4.7.4 (`FF 01`/`FF 02`/
     /// `FF 03`/`FF 06`/`FF 07`, balises RP-026, ticks exacts à la lecture).
     /// Additif : `false` par défaut, donc les octets MIDI restent conformes
@@ -115,6 +119,7 @@ impl Default for Options {
             midi: MidiOptions::default(),
             midi_full_support: false,
             gabc_modern_clef: false,
+            mei_gabc_neumes: false,
             gabc_neume_smufl: false,
             ly_gregorian: false,
             abc_gregorian: false,

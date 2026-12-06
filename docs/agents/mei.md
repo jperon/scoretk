@@ -1315,3 +1315,45 @@ private carrier, but the output is not free of private extensions: 81 files
 still rely on MuseScore 4.7.4's own `mscore-*` vocabulary (7 carried
 `staff-text` facts). No scoretk-private extension is needed to reach the
 figure.**
+
+## 16. MEI engraved by Verovio (2026-12-06, branch `mei-verovio`)
+
+Cantus refused the switch from MusicXML to MEI after measuring both
+representations through the same Verovio 4.5.1 options
+(`cantus/docs/agents/verovio-mei.md`): five gaps were attributed to scoretk.
+The measurement is reproducible with
+`SCORETK_PKG=<nix build .#wasm> OUT=<dir> node tools/compare-verovio-mei.mjs`
+in Cantus. The table below gives `MusicXML → MEI` counter values before and
+after; the full 27-score table is kept beside the SVGs in `OUT/table.md`.
+
+| Counter / source | Before | After | Cause and fix |
+| --- | ---: | ---: | --- |
+| beams, `morandi-courons.ly` | 22 → 0 | 22 → 22 | `BeamMode::Auto` on every event: MuseScore creates its `Beam` objects at layout time (`beamlayout.cpp`), and LilyPond, CapXML, Finale and `.mscz` import never set a beam mode. New `scoretk-mei-export/src/beams.rs` reconstructs `Groups::baseBeamMode`/`actualBeamMode` and the writer opens `<beam>` on the first event of each group. MEI 5.1 *Guidelines* ch. 5 defines `<beam>` as the container for explicitly beamed events; Verovio engraves a beam only for that container — a probe with `type="mscore-beam-begin"` gives 0 beams and 2 flags, with `<beam>` gives 1 beam and 0 flags. The `flags` counters fell accordingly (44 → 0, 296 → 0, 1077 → 0, 728 → 264). |
+| syllables, `Magnificat_Bach.xml` | 5052 → 2716 | 5052 → 5051 | `read_lyrics` in `scoretk-musicxml-import/src/pass2.rs` dropped every `<lyric>` whose `<text/>` is empty. MuseScore writes one `<lyric>` per melisma note; Verovio creates one `<syl>` for each, even empty. Empty entries are now kept, and the MEI writer emits `<syl></syl>` for them. The red test is `scoretk-mei-export/tests/lyrics_melisma.rs`. |
+| measures, `01- Magnificat.mscz` | 47 → 90 | 47 → 47 | The writer emitted a `<measure>` for every measure covered by `<multiRest @n>`. MEI 5.1 *Guidelines* ch. 5: `<multiRest>` encodes *multiple measures of rest* in one element; Verovio expands `<measure>` per written element and engraves 90. `mmrest_covered` now omits the covered `<measure>` elements, advances `@n`, and the reader rebuilds them from the `@n` jump (no private attribute). Pages 11 → 19 became 11 → 12. |
+| noteheads/syllables/measures, `kyrie.gabc` | 112/98/28 → 0/0/0 | 112/98/28 → 112/98/28 | The MEI writer returned early to the NEUMES 5.1 module for every `Extension::Gregorian`. Verovio 4.5.1 does not render `<syl>` inside `<syllable>` and does not build CMN measures there. The default is now the derived CMN projection (`Gregorian::build_derived_score`), the same L0/L1 view the MusicXML writer uses; `MeiOptions::gabc_neume_view` restores the NEUMES module, and `MeiOptions::gabc_modern_clef` is wired from the facade `gabc_modern_clef` (5-line G clef, `8vb` for low notes, verified with the wasm option). |
+| barMarkers, `Nu_rue_mit_sorgen.capx` | 3 → 0 | 3 → 3 | CapXML/Finale set `Measure::end_bar_line = Double`, which was only written as `@right="dbl"`. `write_layer` now emits the explicit `<barLine form="dbl"/>` (`mei_barLine`, `data.BARRENDITION`, RNG :5910), as it already did for `dashed`. |
+
+Commits (one per cause, each with a red test first): `30903bad`, `5aa226bd`,
+`585ca75f`, `f2c109a6`, `1dfa5af7`. All workspace tests,
+`mei_residus` (8/8), `mei_conformity` (7/7), `layer_coverage` (25/25),
+`clippy -D warnings` and `fmt --check` pass after the campaign; the
+`mei_conformity` figure and the default bytes for non-Gregorian scores are
+unchanged apart from the five carriers above.
+
+**Remaining differences** (not silent regressions): the `beams` counter is
+still inflated on MusicXML-derived scores because the MuseScore extension
+`type="mscore-beam-*"` lands in Verovio's SVG `class` attribute; the real
+`<g class="beam">` counts are 1242 (MusicXML) versus 1184 (MEI) on the Bach
+score. One `<lyric>` of the Bach score still has no `<syl>` (5051/5052); the cause
+of that single event is not isolated (the other 2335 empty syllables are now
+engraved). Layout is not identical: 40 → 57 pages on Bach,
+11 → 12 on 01- Magnificat, because Verovio redistributes systems when the
+layout carriers (`<sb>`, `<pb>`, `@page.*`) are read from MEI rather than from
+`<print>`; this is a layout difference, not a musical one. `mNum` is not
+rendered at all from the derived CMN chant view (9 → 0 on `kyrie.gabc`),
+though noteheads, syllables and measures now agree. The Finale `.musx` still
+shows 3 → 0 barMarkers: its final bar is `right="end"` (`light-heavy`), which
+is not a double bar and is not counted as `form="dbl"`. `pauses-tempo.xml`
+gains three `form="dbl"` markers (1 → 4), from explicitly written final
+double bars that its MusicXML had left implicit.

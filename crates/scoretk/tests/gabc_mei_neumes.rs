@@ -50,6 +50,7 @@ fn gabc_crosses_mei_with_the_whole_structured_payload() {
         let original = read(&source, Format::Gabc).expect("GABC read");
         let options = MeiOptions {
             gabc_tokens: true,
+            gabc_neume_view: true,
             ..MeiOptions::default()
         };
         let mei = scoretk_mei_export::write_mei_with(&original, &options)
@@ -90,7 +91,15 @@ fn standard_mei_neumes_carry_the_payload_without_any_private_annotation() {
     for path in gabc_corpus() {
         let source = fs::read(&path).expect("GABC source");
         let original = read(&source, Format::Gabc).expect("GABC read");
-        let mei = write(&original, Format::Mei, &Options::default()).expect("MEI neumes write");
+        let mei = write(
+            &original,
+            Format::Mei,
+            &Options {
+                mei_gabc_neumes: true,
+                ..Options::default()
+            },
+        )
+        .expect("MEI neumes write");
         let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
         assert!(
             !text.contains("<annot type=\"gabc-"),

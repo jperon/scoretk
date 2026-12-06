@@ -788,6 +788,7 @@ fn gabc_mei_totals(private: bool) -> (Totals, Layers, usize) {
         let reference_inventory = inventory(&reference);
         let options = MeiOptions {
             gabc_tokens: private,
+            gabc_neume_view: true,
             ..MeiOptions::default()
         };
         let mei = match scoretk_mei_export::write_mei_with(&reference, &options) {

@@ -45,7 +45,10 @@ fn corpus() -> Vec<PathBuf> {
 }
 
 fn mei_options() -> MeiOptions {
-    MeiOptions::default()
+    MeiOptions {
+        gabc_neume_view: true,
+        ..MeiOptions::default()
+    }
 }
 
 #[test]

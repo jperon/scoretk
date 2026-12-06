@@ -193,7 +193,8 @@ impl<'a> Reader<'a> {
 
     /// `MeiImporter::readSectionElements` (`meiimporter.cpp:1346`).
     pub(crate) fn read_section_elements(&mut self, parent: &Element) {
-        for child in &parent.children {
+        let children: Vec<&Element> = parent.children.iter().collect();
+        for (position, child) in children.iter().copied().enumerate() {
             match child.name.as_str() {
                 "scoreDef" => {
                     // MEI 5.1 permet le `<scoreDef>` initial à l'intérieur
@@ -209,11 +210,29 @@ impl<'a> Reader<'a> {
                 }
                 "section" => self.read_section_elements(child),
                 "measure" => {
-                    self.read_measure(child);
+                    // Le `@n` de la mesure suivante distingue un `<multiRest>`
+                    // dont les mesures couvertes sont omises (writer scoretk)
+                    // d'un groupe déjà déplié en mesures `<measure>` (writer
+                    // MuseScore 4.7.4). Aucun attribut privé n'est nécessaire.
+                    let next_number: Option<usize> = children
+                        .iter()
+                        .skip(position + 1)
+                        .find(|next| next.name == "measure")
+                        .map(|next| {
+                            convert::measure_from_mei(
+                                next.attribute("n"),
+                                next.attribute("left"),
+                                next.attribute("right"),
+                                next.attribute("type"),
+                            )
+                            .n
+                        })
+                        .filter(|number| *number > 0);
+                    self.read_measure(child, next_number);
                     // MuseScore 4.7.4 can write a measure inside another one;
                     // read those too, as the reference model has them all.
                     for nested in child.children_named("measure") {
-                        self.read_measure(nested);
+                        self.read_measure(nested, None);
                     }
                 }
                 "ending" => {
@@ -278,7 +297,7 @@ impl<'a> Reader<'a> {
     }
 
     /// `MeiImporter::readMeasure` (`meiimporter.cpp:1434`).
-    fn read_measure(&mut self, node: &Element) {
+    fn read_measure(&mut self, node: &Element, next_number: Option<usize>) {
         let info = convert::measure_from_mei(
             node.attribute("n"),
             node.attribute("left"),
@@ -430,9 +449,20 @@ impl<'a> Reader<'a> {
         let hidden = gap.max(jump).max(1) as usize;
         let explicit_rest = self.score.measures[index].multi_measure_rest.is_some();
         if explicit_rest {
-            // Un `<multiRest @n>` écrit par scoretk : la mesure ne saute pas
-            // son `@n`, mais porte explicitement le nombre de mesures couvertes.
+            // Un `<multiRest @n>` porte le nombre de mesures couvertes. Quand
+            // le `@n` de la mesure suivante avance de ce nombre, les mesures
+            // couvertes sont absentes du document (writer scoretk) : elles
+            // sont recréées ici. Quand la numérotation est continue, le writer
+            // MuseScore les a déjà écrites et il ne faut pas les dupliquer.
+            let count = self.score.measures[index].multi_measure_rest.unwrap_or(1) as usize;
             self.score.measures[index].len = nominal;
+            let covered_omitted = next_number.is_none_or(|number| number == info.n + count);
+            if count > 1 && covered_omitted {
+                let end_bar_line = self.score.measures[index].end_bar_line;
+                let repeat_count = self.score.measures[index].repeat_count;
+                self.score.measures[index].multi_measure_rest = Some(count as u16);
+                self.expand_mmrest(index, nominal, count, end_bar_line, repeat_count);
+            }
         } else if (node.attribute("metcon") == Some("false") || jump > 1) && hidden > 1 {
             // `Convert::measureToMEI` (meiconverter.cpp:2254) writes a single
             // `<measure>` for a whole multi-measure rest, and `writeScore`
