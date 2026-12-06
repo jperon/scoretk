@@ -29,7 +29,7 @@
 //! | `musicxml-export` | `scoretk-musicxml-export` | [`write_musicxml`], [`write_mxl`] |
 //! | `midi-import` | `scoretk-midi-import` | [`read_midi`] |
 //! | `midi-export` | `scoretk-midi-export` | [`write_midi`], [`write_playback`] |
-//! | `lilypond-import` | `scoretk-lilypond-import` | [`read_lilypond`], [`read_lilypond_with_includes`] |
+//! | `lilypond-import` | `scoretk-lilypond-import` | [`read_lilypond`], [`read_lilypond_with_includes`], [`lilypond_scores`], [`read_lilypond_with_options`] |
 //! | `lilypond-export` | `scoretk-lilypond-export` | [`write_lilypond`] |
 //! | `abc-import` | `scoretk-abc-import` | [`read_abc`] |
 //! | `abc-export` | `scoretk-abc-export` | [`write_abc`] |
@@ -50,6 +50,8 @@
 use scoretk_core::model::Score;
 #[cfg(feature = "engrave")]
 use scoretk_engrave::{EngraveOptions, Engraver};
+#[cfg(feature = "lilypond-import")]
+use scoretk_lilypond_import::{LyReadOptions, ScoreCandidates};
 
 use crate::error::Error;
 use crate::format::Format;
@@ -352,6 +354,47 @@ pub(crate) fn read_lilypond_with_includes_and_dialect(
         format: Format::Ly,
         sens: crate::format::Sens::Lecture,
     })
+}
+
+/// Liste les `\score` d'un `.ly` avec la recommandation du lecteur.
+#[cfg(feature = "lilypond-import")]
+pub(crate) fn lilypond_scores(bytes: &[u8]) -> Result<ScoreCandidates> {
+    let source = std::str::from_utf8(bytes).map_err(|error| Error::LilyPond(error.to_string()))?;
+    scoretk_lilypond_import::list_lilypond_scores(source)
+        .map_err(|error| Error::LilyPond(error.to_string()))
+}
+
+/// Liste les `\score` d'un `.ly` en résolvant ses `\include`.
+#[cfg(feature = "lilypond-import")]
+pub(crate) fn lilypond_scores_with_includes(
+    bytes: &[u8],
+    resolve: &mut LilypondResolver<'_>,
+) -> Result<ScoreCandidates> {
+    let source = std::str::from_utf8(bytes).map_err(|error| Error::LilyPond(error.to_string()))?;
+    scoretk_lilypond_import::list_lilypond_scores_with_includes(source, resolve)
+        .map_err(|error| Error::LilyPond(error.to_string()))
+}
+
+/// Lit un `.ly` en sélectionnant une partition par son index.
+#[cfg(feature = "lilypond-import")]
+pub(crate) fn read_lilypond_with_options(bytes: &[u8], options: &LyReadOptions) -> Result<Score> {
+    let source = std::str::from_utf8(bytes).map_err(|error| Error::LilyPond(error.to_string()))?;
+    scoretk_lilypond_import::read_lilypond_with_options(source, options)
+        .map(|(score, _)| score)
+        .map_err(|error| Error::LilyPond(error.to_string()))
+}
+
+/// Lit un `.ly` avec ses `\include` et une partition choisie par index.
+#[cfg(feature = "lilypond-import")]
+pub(crate) fn read_lilypond_with_includes_and_options(
+    bytes: &[u8],
+    resolve: &mut LilypondResolver<'_>,
+    options: &LyReadOptions,
+) -> Result<Score> {
+    let source = std::str::from_utf8(bytes).map_err(|error| Error::LilyPond(error.to_string()))?;
+    scoretk_lilypond_import::read_lilypond_with_includes_and_options(source, resolve, options)
+        .map(|(score, _)| score)
+        .map_err(|error| Error::LilyPond(error.to_string()))
 }
 
 // --- LilyPond (écriture) --------------------------------------------------
