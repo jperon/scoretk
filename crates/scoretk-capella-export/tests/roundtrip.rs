@@ -304,3 +304,86 @@ fn roundtrip_keeps_dynamics_ties_and_spanners() {
         .any(|note| note.tie_forward.is_some()));
     assert!(rewritten.notes.iter().any(|note| note.tie_back.is_some()));
 }
+
+/// Le format CapXML porte la mise en page : le lecteur la met dans `StyleSettings`,
+/// `Measure::line_break` et `Engraving::credits`. L'écrivain doit rendre ces
+/// données en retour (§ « Mise en page » de `docs/agents/capella.md`).
+#[test]
+fn roundtrip_keeps_page_layout_system_breaks_texts_and_hairpins() {
+    use scoretk_core::model::{Annotation, CreditStyle, HairpinType, SpannerType};
+
+    let xml = include_str!("../../scoretk-capella-import/tests/data/layout.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+
+    let layout = |score: &Score| {
+        let style = &score.engraving.style;
+        (
+            (style.page_width_in * 10000.0).round() as i64,
+            (style.page_height_in * 10000.0).round() as i64,
+            (style.page_odd_left_margin_in * 100000.0).round() as i64,
+            (style.page_odd_top_margin_in * 100000.0).round() as i64,
+            style.spatium_mm,
+            style.small_staff_mag,
+            style.min_system_distance_sp,
+            style.frame_system_distance_sp,
+            style.staff_distance_sp,
+            style.akkolade_distance_sp,
+            style.first_system_indentation_sp,
+        )
+    };
+    assert_eq!(layout(&original), layout(&rewritten));
+
+    let breaks = |score: &Score| {
+        score
+            .measures
+            .iter()
+            .enumerate()
+            .filter_map(|(index, measure)| measure.line_break.then_some(index))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(breaks(&original), vec![1]);
+    assert_eq!(breaks(&rewritten), breaks(&original));
+
+    let credits = |score: &Score| {
+        score
+            .engraving
+            .credits
+            .iter()
+            .map(|credit| (credit.style.clone(), credit.text.plain().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(credits(&original).len(), 3);
+    assert_eq!(credits(&rewritten), credits(&original));
+    assert!(credits(&rewritten).iter().any(|(style, _)| *style == CreditStyle::Title));
+
+    let track = Track::new(StaffId::from_index(0), 0);
+    let texts = |score: &Score| {
+        score
+            .measures
+            .iter()
+            .flat_map(|measure| measure.segments.iter())
+            .flat_map(|segment| segment.annotations_on(track))
+            .filter_map(|annotation| match annotation {
+                Annotation::StaffText(text) => Some(text.text.plain().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&original), vec!["first".to_owned()]);
+    assert_eq!(texts(&rewritten), texts(&original));
+
+    let hairpins = |score: &Score| {
+        score
+            .spanners
+            .iter()
+            .filter(|spanner| matches!(spanner.kind, SpannerType::Hairpin(_)))
+            .map(|spanner| match spanner.kind {
+                SpannerType::Hairpin(HairpinType::Diminuendo) => "decresc",
+                _ => "cresc",
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hairpins(&original), vec!["decresc"]);
+    assert_eq!(hairpins(&rewritten), hairpins(&original));
+}
