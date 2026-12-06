@@ -21,6 +21,7 @@
 
 //! Écriture du MEI 5.1 complet (`mei-all`) depuis le modèle pivot.
 
+mod beams;
 mod capabilities;
 mod header;
 mod nabc;
