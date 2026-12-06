@@ -353,7 +353,17 @@ pub fn place_instrument_names(
                 continue;
             }
             let line_y = first_top + index as i32 * em + cap - text_cap_height(line, em, false);
-            place_text_kind(out, ItemKind::InstrumentName, line, x, line_y, em, false, 2);
+            place_text_kind(
+                out,
+                ItemKind::InstrumentName,
+                line,
+                x,
+                line_y,
+                em,
+                false,
+                2,
+                1024,
+            );
         }
     }
 }

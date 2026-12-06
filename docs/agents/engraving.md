@@ -4056,3 +4056,67 @@ F8vb and G8va are covered. On the real score, the F#3 notehead moves from
 `y=45939` to `y=43865` (staff top 38715 → 40225 after reflow), i.e. from 14 to
 7 half-steps below the top line. `cargo test -p scoretk-engrave`, clippy
 `-D warnings` and `cargo fmt --all -- --check` pass.
+
+## 55. Stems detached from noteheads on reduced staves (staff-mag-stems, 2026-12-06)
+
+Cantus can give each part its own `part_mag_percent` while the systems keep a
+single horizontal segment grid (§ 41). `DisplayItem::scale_staff` scaled a
+staff's outline and y around the staff top line but left every x alone: the
+notehead outline shrank around its segment x while its stem, flag, dot,
+accidental and ledger line stayed at the full-size offset. On Bach's
+*Magnificat* (`01- Magnificat.mscz`, S1/S2/A at 60 %, T at 100 %) the measured
+SVG gap between an up stem and its head went from **−51** fixed units (half a
+stem width of overlap) at 100 %, to **+215** at 80 % and **+482** at 60 % —
+about half a staff space of visible air between head and stem.
+
+`Staff::staffMag` (`staff.cpp:977-1004`) changes the staff's spatium, so
+`Chord::layoutStem` (`chordlayout.cpp`) works in that smaller spatium: *all* of
+a chord's local offsets must follow the magnitude, not only its outline. The
+port keeps the shared segment x untouched and scales only the offsets inside
+one staff, with `staff_x(anchor, value, mag) = anchor + (value - anchor) × mag`
+in `layout.rs`: the mirrored-second head displacement, the accidental-to-head
+distance, dot spacing, the stem side, the ledger attachment, rest dots and
+beam ends (including beamlets). Beam and rest geometry is still computed in
+unscaled staff spaces, so slant and collision decisions do not change. As in
+`scale_staff`, `mag == 1024` is exact and the default output is byte-identical.
+
+The red test `crates/scoretk-engrave/tests/stem_staff_mag.rs` compares each
+note's local head offsets at 100/80/60 %, plus beam ends and rest widths; the
+headline assertion failed before the fix (`stem: got 1280, expected 767` at
+60 %) and passes now. Cantus covers the actual user flow in
+`tests/s25-taille-hampes.js`. Headless captures:
+`/tmp/cantus-staff-mag/before/staff-mag-{100,80,60}.png` and
+`/tmp/cantus-staff-mag/after/staff-mag-{100,80,60}.png`.
+
+## 56. Text advances on reduced staves (lyrics-staff-mag, 2026-12-06)
+
+The same reduced staves then exposed a second half of the same bug: syllables
+were drawn letter by letter ("M a g n i f i c a t") while the tenor at 100 %
+was normal. `scale_staff` shrank each `Geometry::Text` outline and its y, but
+Edwin pen advances had been computed at the unscaled page em and stayed put.
+
+MuseScore scales the whole text: `Staff::spatium` is `style().spatium() *
+staffMag` (`src/engraving/dom/staff.cpp:792-799`), and
+`TextFragment::calculatedFontSize` multiplies the style size by
+`spatiumScaling()` and `mag()` (`src/engraving/dom/textbase.cpp:935-947`);
+`spatiumScaling()` is `spatium()/defaultSpatium()` for a lyric, or the part's
+largest staff spatium for an instrument name (`:3421-3431`). Text items are
+spatium dependent by default (`src/engraving/dom/engravingobject.h:312`),
+so a 60 % staff gets 60 % lyrics — including 60 % advances. The Cantus
+"Taille du texte" knob is a separate em from `PageSpec` and is untouched.
+
+`place_text_kind` now takes the staff magnitude and uses
+`advance_em = staff_len(em, mag)` for the ink bounds, centring and pen
+increments, while the item's `size` stays the page em so `scale_staff` scales
+the outline exactly once. The magnitude is threaded through lyrics, stanza
+labels, hyphen/melisma dashes, staff text, tempo (including the metronome
+symbol's pen), harmony, rehearsal marks, voltas, repeat text and the
+dynamics/breath glyph offsets. Instrument names already carry their pre-scaled
+part magnitude (§ 41.2) and pass 1024.
+
+The red test `crates/scoretk-engrave/tests/lyrics_staff_mag.rs` measured an
+unchanged "Magnificat" advance at 60 % (`1057 → 1057`, expected 633); Cantus'
+`tests/s26-paroles-taille.js` measured an advance/height ratio ×1.67 on S1
+versus the tenor. Both pass after the fix. Headless captures:
+`/tmp/cantus-lyrics-mag/before/staff-mag-60.png` and
+`/tmp/cantus-lyrics-mag/after/staff-mag-60.png`.
