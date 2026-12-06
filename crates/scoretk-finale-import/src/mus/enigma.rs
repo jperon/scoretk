@@ -371,6 +371,63 @@ fn write_smart_shape_marks(out: &mut String, index: &Index) {
     }
 }
 
+/// Définitions d'articulations (`others/articulation_def.cpp:22-27,160-193`).
+fn write_articulation_defs(out: &mut String, index: &Index) {
+    const DEF_CLASS: u16 = 0x0079; // "IX"
+    const DEF_TAG: u16 = 0x4958;
+    for row in index.others(DEF_CLASS).chain(index.others(DEF_TAG)) {
+        if row.cmper1 == 0 || row.words.is_empty() {
+            continue;
+        }
+        // Les caractères 32 bits des enregistrements larges sont stockés mot
+        // haut d'abord ; les autres utilisent l'octet bas du premier mot.
+        let main = if row.payload.len() == 60 {
+            let high = u32::from(row.words.first().copied().unwrap_or(0));
+            let low = u32::from(row.words.get(1).copied().unwrap_or(0));
+            (high << 16) | low
+        } else {
+            u32::from(row.words[0] & 0x00ff)
+        };
+        let main = if main <= 0xff {
+            (main as u8) as i8 as i64
+        } else {
+            main as i64
+        };
+        out.push_str(&format!(
+            "<articDef cmper=\"{}\"><charMain>{main}</charMain></articDef>",
+            row.cmper1
+        ));
+    }
+}
+
+/// Attributions d'articulations (`details/articulation_assign.cpp:15-67`).
+fn write_articulation_assigns(out: &mut String, index: &Index) {
+    const ASSIGN_CLASS: u16 = 0x03f1; // "IM"
+    const ASSIGN_TAG: u16 = 0x494d;
+    for row in index.details(ASSIGN_CLASS).chain(index.details(ASSIGN_TAG)) {
+        if row.words.is_empty() {
+            continue;
+        }
+        let entnum = (u32::from(row.cmper1) << 16) | u32::from(row.cmper2);
+        let stride = if row.tag == ASSIGN_CLASS { 10 } else { 5 };
+        for chunk in row
+            .words
+            .as_chunks::<10>()
+            .0
+            .iter()
+            .take(row.words.len() / stride)
+        {
+            let def = chunk[0];
+            if def == 0 {
+                continue;
+            }
+            out.push_str(&format!(
+                "<articAssign entnum=\"{entnum}\" inci=\"0\"><articDef>{def}</articDef></articAssign>"
+            ));
+        }
+    }
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
     const STAFF: u16 = 0x00e7; // `others/staff.cpp:172`
@@ -437,6 +494,7 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
         }
     }
     write_smart_shapes(&mut out, index);
+    write_articulation_defs(&mut out, index);
     out.push_str("</others><details>");
     for row in index.details(GFRAME) {
         if row.cmper1 == 0 || row.cmper2 == 0 || row.cmper1 >= 32767 {
@@ -465,6 +523,7 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
         }
     }
     write_smart_shape_marks(&mut out, index);
+    write_articulation_assigns(&mut out, index);
     out.push_str("</details>");
     write_entries(&mut out, index, order);
     out.push_str("<texts>");
