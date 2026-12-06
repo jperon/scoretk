@@ -104,7 +104,10 @@ elements that the reader re-reads to reconstruct that same model:
   rehearsal marks, instrument changes, chord symbols (`harmonyType`, degrees),
   figured bass, vibrato bars;
 - **frames**: credits (`<VBox>` per page, height, style, alignment), `TBox`
-  texts (above or below the measure, font size).
+  texts (above or below the measure, font size). The reader's `page_count`
+  includes every page break, but the writer subtracts the breaks carried by
+  measures before emitting padding `<VBox>` frames, so an explicit
+  `<subtype>page</subtype>` is not duplicated.
 
 Positions are written as exact fractions (`<location><fractions>`), which
 avoids any loss on n-tuplets (3, 5, 7…), unlike an integer `<tick>`.
