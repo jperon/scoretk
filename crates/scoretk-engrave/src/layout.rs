@@ -4152,7 +4152,17 @@ pub fn build_page_with_skylines(
             // has none). Repeats and double/final start bar lines are drawn.
             let start_bar = staff_atoms[system.first].start_bar;
             if start_bar.0 > 1 && draw_end_bar {
-                place_barline(&mut out, start_bar, left, y, bar_height);
+                // MuseScore's first segment of a repeating system is the
+                // header (clef/key/time), then the StartRepeatBarLine: in
+                // `repeat65`'s 4.7.4 SVG the clef is at 1187 and the `|:` at
+                // 3124. Drawing the sign at the bare staff edge put its dots
+                // on top of the clef glyph.
+                let start_x = if start_bar.0 == 4 {
+                    measure_header_end(&staff_atoms[system.first], &events, 0, left).max(left)
+                } else {
+                    left
+                };
+                place_barline(&mut out, start_bar, start_x, y, bar_height);
             }
         }
         let system_end = out.items.len();

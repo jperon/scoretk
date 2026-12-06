@@ -1108,3 +1108,59 @@ fn end_start_repeat_is_symmetric() {
         );
     }
 }
+
+/// At a system start MuseScore puts the clef/key/time header before the
+/// start-repeat bar line (`measurelayout.cpp` / `repeat65`'s 4.7.4 SVG: clef
+/// at 1187, `|:` at 3124). Drawing `|:` at the bare staff edge put its dots
+/// on the clef glyph, especially once the dots got their full SMuFL gap.
+#[test]
+fn start_repeat_at_a_system_start_follows_the_header() {
+    use scoretk_engrave::style::THICK_BARLINE_WIDTH;
+
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = rest_measure(0);
+    measure.start_bar_line = BarLineType::StartRepeat;
+    score.add_measure(measure);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let clef_x = list
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::Clef)
+        .and_then(|item| match item.geometry {
+            Geometry::Glyph { x, .. } => Some(x),
+            _ => None,
+        })
+        .expect("clef glyph");
+    let smufl_clef = scoretk_smufl::glyph("gClef").expect("SMuFL gClef");
+    let clef_right =
+        clef_x + scoretk_smufl::units_to_fixed(smufl_clef.bbox[2] - smufl_clef.bbox[0]);
+    let thick = list
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::BarLine, Geometry::Rect { x, w, .. }) if w == THICK_BARLINE_WIDTH => Some(x),
+            _ => None,
+        })
+        .min()
+        .expect("start-repeat thick stroke");
+    assert!(
+        thick >= clef_right,
+        "the start-repeat bar line must follow the clef: clef ends at {clef_right}, stroke at {thick}"
+    );
+    let dot_x = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { x, .. } if item.kind == ItemKind::BarLine && is_repeat_dot(item) => {
+                Some(x)
+            }
+            _ => None,
+        })
+        .min()
+        .expect("start-repeat dots");
+    assert!(dot_x > clef_right, "dots must clear the clef: {dot_x}");
+}
