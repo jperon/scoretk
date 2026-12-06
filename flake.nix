@@ -278,6 +278,13 @@
           packages = sharedDevTools;
           # Pour rust-analyzer : les sources de la bibliothèque standard.
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+          # Active le hook versionné dès l'entrée dans le shell, sans écrire
+          # quoi que ce soit hors dépôt (§ 9 de docs/agents/developpement.md).
+          shellHook = ''
+            if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+              git config core.hooksPath .githooks
+            fi
+          '';
         };
 
         # Shell Android : même outillage, plus le SDK/NDK et les variables

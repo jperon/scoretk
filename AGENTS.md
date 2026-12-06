@@ -169,6 +169,8 @@ Derived data is regenerated with `scripts/gen-references.sh` and
 `scripts/gen-instruments-table.py`; the wasm package is tested with
 `crates/scoretk-wasm/tests/node-smoke.mjs` (after `nix build .#wasm`).
 
+The versioned `.githooks/pre-commit` (activated by the devShell's `shellHook`) gates commits on formatting, clippy and wasm32 for the staged crates; details in `docs/agents/developpement.md` § 9.
+
 ## Pitfalls that fail silently
 
 - **Outside `nix develop -c`, the `cargo` on PATH is a conflicting rustup shim**
