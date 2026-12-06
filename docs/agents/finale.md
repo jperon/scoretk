@@ -108,16 +108,15 @@ no pivot mapping is duplicated. Field sources:
 | 38-byte entry rows, flags and TCD | `entry/dura`, `isNote`, `v2`, `note/harmLev`, `harmAlt`, ties, accidentals |
 | text pool `^fileInfo(n)`, `^block(n)`, `^verse(n)`, `^expression(n)` | `texts/fileInfo`, `blockText`, `verse`, `expression` |
 
-Only the uncompressed and zlib eras are decoded. The 1.x-2.6 Coda banner and
-the 2001-2006 DCL compression are recognized but return
-`Error::UnsupportedVersion`: the PKWARE DCL decoder (`blast`, third-party C)
-was deliberately not ported, so no unverifiable substitute is used. A
-clef-definition pool is synthesized (treble at index 0, bass at index 1)
-instead of being decoded from legacy option records; the legacy key word is
-passed through unchanged to `<key>` (the pivot already interprets it as a
-signed byte). Part-specific records, slurs, articulations, tuplets,
-measure-text expressions and legacy text encodings are not projected yet
-(§ 5.2).
+All four eras are now decoded: the Coda banner (1.x-2.6) uses its chained
+512-byte pools and 32-byte entry rows with chained note fragments; the DCL
+era (2001-2006) uses the Rust port of zlib's `blast` PKWARE inflater
+(`mus/dcl.rs`, zlib licence, § NOTICE). The smart shapes, articulation
+definitions/assignments, tuplet definitions, measure expressions, staff
+groups, linked-part definitions and the real clef-definition table are
+projected into the same EnigmaXML nodes the `.musx` reader consumes. Text is
+decoded with the file's exact MacRoman or Windows-1252 page, selected from
+the `WIN`/`MAC` header field (§ 5.2 for what remains).
 
 ## 3. EnigmaXML → pivot mapping (second milestone)
 
@@ -365,24 +364,38 @@ unchanged; only the list content grew.
   reader. Finale's measure repeat marks are not distinguished from ordinary
   barlines.
 
-### 5.2 Legacy `.mus` losses
+### 5.2 Legacy `.mus` remaining gaps
 
-- **Coda-banner and DCL eras** are recognized but rejected as explicitly
-  unsupported; they are not silently misread.
-- **Linked parts** (class `0x011a`), part records and their masks are skipped:
-  only the score part is built. A file whose music lives only in a part view
-  (e.g. `F2008-parts-voiced`) has no notes in the resulting score.
-- **Clefs** come from two synthesized definitions; original clef-option
-  records, octave-clef variants and mid-measure changes are not decoded.
-  **Key signatures** pass the legacy word through unchanged; custom/non-linear
-  keys are not resolved.
-- **Slurs, articulations, tuplets, measure expressions/dynamics, repeats,
-  grace notes, cross-staff notes and layout** are not read from legacy
-  records, even though the `.musx` reader supports them once the equivalent
-  EnigmaXML nodes exist.
-- **Text encoding**: chunks are decoded lossily as UTF-8; the pre-2012
-  platform-specific glyph mapping (`docs/text_encoding.md` upstream) is not
-  applied. Enigma inserts are left for `plain_text` to strip.
+What the binary **does carry but this projection does not yet exploit**:
+
+- **Part-view entries** (class `0x011a`, masks on part records) are projected
+  as `<partDef>`/`<instUsed>`, but the shared `.musx` reader builds parts from
+  `staffSpec` and piano braces only: it ignores those two nodes. Consequently
+  a document whose notes exist only on the virtual part-view staff (32767)
+  keeps the same counts as Finale 27's own conversion (no notes), because that
+  conversion also discards that staff. Part-specific dynamics and ties on
+  merged streams are likewise not resolved.
+- **Early smart shapes** (Coda/uncompressed `Sx` fixed rows and the `GF`/`LL`
+  families) are projected when the shape uses the modern field indices;
+  shape-specific control points, hyphen/word-extension lyric shapes and
+  custom line styles are not interpreted.
+- **Composite/non-linear keys**, percussion maps, tempo marks, rehearsal
+  marks, jumps, endings, grace notes, cross-staff notes and page layout are
+  not projected. Measure repeats are not distinguished from barlines.
+- **Symbol-font glyphs** in articulation/clef definitions beyond the ASCII
+  and SMuFL ranges are emitted as code points, without font-based glyph
+  substitution.
+
+What the binary **does not carry** (so no Rust reader can recover it):
+
+- Finale 1.x-2.6 has no `WIN`/`MAC` header field: platform stays unknown and
+  falls back to MacRoman, as in `finale-mus-reader`; the header has no
+  encoding-date or software field either, so those come from the library
+  defaults.
+- The 2001-2006 DCL blocks store PKWare *implode* data with a CRC-32; there
+  is no EnigmaXML in them and no class-record payload before inflation.
+- Linked-part masks only select bits of a score record; they cannot create
+  music absent from the score.
 
 ## 6. Writing `.musx` is out of scope
 
@@ -421,24 +434,54 @@ implemented. `Format::Musx.supports_write()` is always `false`, and
   refusal to write.
 - `crates/scoretk-finale-import/tests/mus.rs`: builds a zlib-era `.mus` in
   memory (class records, 38-byte entries, CRC-32, zlib) and checks recognition,
-  notes, measures, part name, lyrics and rejection of damaged input. With
-  `SCORETK_MUS_CORPUS` it reads one real `.mus`; with
-  `SCORETK_MUS_REFERENCE` it compares note/measure counts against Finale's
-  own conversion of the same file to `.musx`. No fixture is versioned here.
+  notes, measures, part name, lyrics and rejection of damaged input; plus
+  DCL/Coda fixture reads, exact MacRoman/CP1252 decoding, clefs, expression
+  and linked-part projection.
+- `crates/scoretk-finale-import/tests/legacy_corpus.rs`: every versioned pair
+  is read twice (`.mus` and Finale 27's `.musx`) and compared on parts, staves,
+  measures, notes, lyrics, slurs, articulations and tuplets.
 - `crates/scoretk/tests/finale_mus.rs`: `Format::Mus` extension/name,
   signature detection and write refusal.
 
-## 8. Legacy fixtures and reproducibility
+## 8. Versioned legacy fixtures and measurements
 
-The controlled `.mus`/`.musx` pairs used for measurement live in the MIT
-`tests/evidence/` of <https://github.com/openmusx/finale-mus-reader> and the
-`tests/data/inputs/legacy-mus/` of <https://github.com/rpatters1/denigma>;
-none is versioned here. On the zlib-era pairs checked (F2008 and F2012
-families), note and measure counts are identical to Finale 27's conversion
-of the same documents; `F2008-16ths` has 8 notes / 1 measure on both sides,
-and `F2008-F2006-lyric-vcs` has 11 notes / 4 measures / 3 lyrics on both
-sides. The Coda and DCL fixtures are recognized and rejected as unsupported. Reproduction:
+Seventeen controlled `.mus`/`.musx` pairs (MIT, Copyright (C) 2026 Robert G.
+Patterson) are versioned in `crates/scoretk-finale-import/tests/data/legacy-mus/`
+with their SHA-256 and `LICENSE-MIT` next to them; no upstream clone is needed.
+Coverage spans all four eras: `F100`/`F263` (Coda), `F300`/`F97`
+(uncompressed), `F2002`/`F2005` (DCL) and `F2008`/`F2012` (zlib).
+
+Before the second campaign, only the zlib era was read: the 5 zlib fixtures
+matched on notes/measures/lyrics but had **0 slurs** where Finale has 1
+(`F2012-slur-part`), **0 articulations** where Finale has 1
+(`F2012-noteartexp`), the Coda/DCL fixtures were rejected, `F263-beatchart`
+had 0 tuplets against 2, and `F2012-piano` had 2 parts against 1.
+
+After (identical on both sides for all 17 pairs; `P/N/M/L/S/A/T` =
+parts/notes/measures/lyrics/slurs/articulations/tuplets):
+
+| Fixture | Era | P | N | M | L | S | A | T |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `F100-note` | Coda | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| `F100-tuplet` | Coda | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F263-beatchart` | Coda | 2 | 50 | 3 | 0 | 0 | 0 | 2 |
+| `F300-slur` | uncompressed | 1 | 2 | 1 | 0 | 0 | 0 | 0 |
+| `F97-fileinfo-long` | uncompressed | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F2002-16ths` | DCL | 1 | 8 | 1 | 0 | 0 | 0 | 0 |
+| `F2005-clef-baseline` | DCL | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| `F2008-16ths` | zlib | 1 | 8 | 1 | 0 | 0 | 0 | 0 |
+| `F2008-F2006-lyric-vcs` | zlib | 1 | 11 | 4 | 3 | 0 | 0 | 0 |
+| `F2008-BE-text-inserts` | zlib | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F2008-parts-voiced` | zlib | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F2012-slur-part` | zlib | 1 | 3 | 1 | 0 | 1 | 0 | 0 |
+| `F2012-chord` | zlib | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F2012-noteartexp` | zlib | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `F2012-piano` | zlib | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F2012-jwtempo` | zlib | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `F2012-noteartexp-unlnk-move` | zlib | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+
+Reproduction:
 
 ```sh
-SCORETK_MUS_CORPUS=/path/to/F2008-16ths.mus SCORETK_MUS_REFERENCE=/path/to/-finale27/F2008-16ths.musx   nix develop -c cargo test -p scoretk-finale-import --test mus -- --nocapture
+nix develop -c cargo test -p scoretk-finale-import --test legacy_corpus -- --nocapture
 ```
