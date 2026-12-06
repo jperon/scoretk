@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Copyright (C) 2026 jperon
+#
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 3 as published by
+# the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+# more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see the LICENSE file at the root of this repository or
+# <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+# Build the two Android cdylibs consumed by the KOReader score plugin.
+#
+# Usage: scripts/build-ffi-android.sh
+#
+# The script re-execs itself in `nix develop .#android`: the Rust toolchain
+# (including the aarch64-linux-android and armv7-linux-androideabi standard
+# libraries) and the NDK come from nixpkgs, never from rustup. API 21 is the
+# minimum supported by KOReader, so both linkers are the API 21 wrappers.
+#
+# Outputs:
+#   target/android/arm64-v8a/libscoretk_ffi.so
+#   target/android/armeabi-v7a/libscoretk_ffi.so
+
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+
+if [[ -z "${ANDROID_NDK_HOME:-}" && -z "${SCORETK_FFI_IN_NIX_ANDROID:-}" ]]; then
+  export SCORETK_FFI_IN_NIX_ANDROID=1
+  exec nix develop .#android -c bash "$0" "$@"
+fi
+
+: "${ANDROID_NDK_HOME:?ANDROID_NDK_HOME is missing: use nix develop .#android}"
+command -v cargo >/dev/null || { echo "cargo not found" >&2; exit 1; }
+
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+# Never let a rustup shim try to change the toolchain or install a target.
+export RUSTUP_AUTO_INSTALL=0
+
+ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+[[ -d "$ndk_bin" ]] || { echo "NDK toolchain not found: $ndk_bin" >&2; exit 1; }
+clang64="$ndk_bin/aarch64-linux-android21-clang"
+clang32="$ndk_bin/armv7a-linux-androideabi21-clang"
+[[ -x "$clang64" && -x "$clang32" ]] || {
+  echo "API 21 clang wrappers not found in $ndk_bin" >&2
+  exit 1
+}
+
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang64"
+export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$clang32"
+
+build() {
+  local target="$1" abi="$2"
+  cargo build --profile android -p scoretk-ffi --target "$target"
+
+  local built="target/$target/android/libscoretk_ffi.so"
+  local out="target/android/$abi/libscoretk_ffi.so"
+  [[ -f "$built" ]] || { echo "library not found: $built" >&2; exit 1; }
+  mkdir -p "target/android/$abi"
+  cp "$built" "$out"
+  "$ndk_bin/llvm-strip" --strip-unneeded "$out"
+
+  echo "== $abi: $out =="
+  file "$out"
+  "$ndk_bin/llvm-readelf" -h "$out" | grep 'Machine:'
+  "$ndk_bin/llvm-readelf" -d "$out" | grep 'NEEDED' || true
+  stat -c 'stripped shared library: %s bytes' "$out"
+
+  # Keep the dynamic dependencies to the Android system libraries; in
+  # particular no libc++_shared.so (which would have to be shipped too).
+  local needed
+  needed=$("$ndk_bin/llvm-readelf" -d "$out" | sed -n 's/.*NEEDED.*\[\(.*\)\].*/\1/p' | sort -u)
+  local unexpected
+  unexpected=$(echo "$needed" | grep -v -E '^(libc\.so|libdl\.so|libm\.so|liblog\.so)$' || true)
+  if [[ -n "$unexpected" ]]; then
+    echo "unexpected DT_NEEDED for $abi: $unexpected" >&2
+    exit 1
+  fi
+}
+
+build aarch64-linux-android arm64-v8a
+build armv7-linux-androideabi armeabi-v7a
