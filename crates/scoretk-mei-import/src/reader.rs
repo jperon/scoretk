@@ -1109,6 +1109,20 @@ impl<'a> Reader<'a> {
         let bar = &mut self.score.measures[measure];
         if tick >= bar.end_tick() {
             bar.end_bar_line = kind;
+            if kind.is_repeat_end() {
+                // `barlines::finalize` ne recrée pas les segments de fin de
+                // reprise (le marqueur de reprise les remplace dans les
+                // partitions MuseScore). Un `<barLine>` explicite prouve que
+                // le modèle source porte bien le segment : on le restitue.
+                Self::insert_segment(
+                    bar,
+                    staff_count,
+                    tick,
+                    SegmentType::EndBarLine,
+                    track.staff().raw() as usize,
+                    SegmentItem::BarLine(BarLine::new(kind)),
+                );
+            }
         } else {
             Self::insert_segment(
                 bar,

@@ -25,8 +25,8 @@ use scoretk::model::inventory::{
     compare, compare_with_kinds, inventory, InventoryItem, LayerInventory,
 };
 use scoretk::model::{
-    ChordRest, ChordRestKind, Duration, DurationType, Fraction, Layers, Measure, Part, Score,
-    Segment, SegmentItem, SegmentType, StaffId, Track, TremoloKind,
+    BarLine, BarLineType, ChordRest, ChordRestKind, Duration, DurationType, Fraction, Layers,
+    Measure, Part, Score, Segment, SegmentItem, SegmentType, StaffId, Track, TremoloKind,
 };
 use scoretk::{read, write, Format, Options};
 
@@ -446,7 +446,7 @@ fn one_note_score(part_name: &str, instrument_id: &str, program: u8) -> Score {
     let staff = score.add_staff(part_id);
     let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
     let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
-    let chord = ChordRest::chord(Duration::quarter());
+    let chord = ChordRest::chord(Duration::whole());
     segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(chord));
     measure.add_segment(segment);
     score.add_measure(measure);
@@ -480,4 +480,49 @@ fn instrument_ids_survive_the_mei_round_trip() {
         assert_eq!(cov.total.reference, 1, "{cov:?}");
         assert_eq!(cov.total.matched, 1, "{cov:?}");
     }
+}
+
+/// Deux pertes `barline` du corpus sont un segment `EndBarLine` de type
+/// `EndRepeat` (ticks 3 et 2). `@right="rptend"` porte la barre de fin sur
+/// la mesure, mais pas le segment ; un `<barLine form="rptend">` explicite
+/// dans la couche est le porteur MEI 5.1 du segment (`mei_barLine`,
+/// `data.BARRENDITION`).
+#[test]
+fn end_repeat_bar_line_segment_survives_the_mei_round_trip() {
+    let mut source = one_note_score("Piano", "keyboard.piano", 0);
+    let staff = source.staves[0].id;
+    let tick = source.measures[0].end_tick();
+    source.measures[0].end_bar_line = BarLineType::EndRepeat;
+    let mut segment = Segment::new(SegmentType::EndBarLine, tick, 1);
+    segment.set_element(
+        Track::new(staff, 0),
+        SegmentItem::BarLine(BarLine::new(BarLineType::EndRepeat)),
+    );
+    source.measures[0].add_segment(segment);
+
+    let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+    let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
+    assert!(
+        text.contains("<barLine form=\"rptend\"/>"),
+        "segment de fin de reprise absent du MEI : {text}"
+    );
+    let again = read(&mei, Format::Mei).expect("relecture MEI");
+    let cov = compare_with_kinds(
+        &inventory(&source),
+        &inventory(&again),
+        Layers::ALL,
+        Some(&["barline", "barline-end"]),
+    );
+    assert_eq!(cov.total.reference, 2, "{cov:?}");
+    assert_eq!(cov.total.matched, 2, "{cov:?}");
+    let bars: Vec<_> = again.measures[0]
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == SegmentType::EndBarLine)
+        .collect();
+    assert_eq!(bars.len(), 1, "{bars:?}");
+    assert!(matches!(
+        bars[0].element(Track::new(staff, 0)),
+        Some(SegmentItem::BarLine(bar)) if bar.kind == BarLineType::EndRepeat
+    ));
 }

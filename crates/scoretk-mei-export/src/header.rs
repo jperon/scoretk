@@ -530,15 +530,16 @@ mod tests {
         score.add_measure(measure);
 
         let output = write(&score, &MeiOptions::default()).expect("MEI with instrument data");
+        assert!(output.contains("label=\"voice.vocals\""));
         assert!(output.contains("midi.instrnum=\"52\""));
         assert!(output.contains("midi.channel=\"3\""));
         assert!(output.contains("midi.volume=\"101\""));
         assert!(output.contains("midi.pan=\"64\""));
         assert!(!output.contains("mscore-instrument-"), "{output}");
         let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
-        // Le porteur natif `@midi.instrnum` redonne l'identité MIDI sans le
-        // jeton privé ; la chaîne exacte `voice.vocals` n'est pas reconstruite.
-        assert_eq!(back.parts[0].instrument.id, "voice");
+        // Le porteur standard `@label` redonne l'identité exacte du catalogue
+        // sans jeton privé ; `@midi.instrnum` porte les paramètres MIDI.
+        assert_eq!(back.parts[0].instrument.id, "voice.vocals");
         assert_eq!(back.parts[0].instrument.midi_program, Some(52));
         assert_eq!(back.parts[0].instrument.midi_channel, Some(3));
         assert_eq!(back.parts[0].instrument.volume, Some(101));

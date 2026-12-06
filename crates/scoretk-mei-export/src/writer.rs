@@ -808,7 +808,17 @@ fn write_layer(
     let barlines: Vec<(Fraction, BarLineType)> = measure
         .segments
         .iter()
-        .filter(|segment| segment.kind == SegmentType::BarLine)
+        .filter(|segment| {
+            segment.kind == SegmentType::BarLine
+                // `@right="rptend"` porte la barre sur la mesure, mais pas le
+                // segment `EndBarLine` que le modèle peut porter en plus : un
+                // `<barLine form="rptend">` explicite le restitue à la lecture.
+                || (segment.kind == SegmentType::EndBarLine
+                    && matches!(
+                        segment.element(track),
+                        Some(SegmentItem::BarLine(bar)) if bar.kind.is_repeat_end()
+                    ))
+        })
         .filter_map(|segment| match segment.element(track) {
             Some(SegmentItem::BarLine(bar)) => Some((segment.tick, bar.kind)),
             _ => None,
