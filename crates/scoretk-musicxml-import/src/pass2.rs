@@ -385,7 +385,16 @@ fn read_measure(
 ) {
     let measure_start = score.measures[measure_index].start_tick;
     let measure_len = score.measures[measure_index].len;
-    let divisions = analysis.divisions.max(1);
+    // `MusicXmlParserPass2::divisions` : `m_divs` est lu dans les
+    // `<attributes>` de chaque partie et peut changer en cours de partition.
+    // La valeur de la première passe sert de repli quand la partie n'en
+    // déclare aucune (ou quand la mesure est absente de l'analyse).
+    let mut divisions = analysis.parts[part_index]
+        .divisions
+        .get(measure_index)
+        .copied()
+        .unwrap_or(analysis.divisions)
+        .max(1);
     let staves = analysis.parts[part_index].staves;
 
     let mut m_time = Fraction::ZERO;
@@ -407,6 +416,13 @@ fn read_measure(
             "attributes" => {
                 for attribute in &child.children {
                     match attribute.name.as_str() {
+                        "divisions" => {
+                            if let Ok(value) = attribute.text_trimmed().parse::<u32>() {
+                                if value > 0 {
+                                    divisions = value;
+                                }
+                            }
+                        }
                         "key" => read_key(
                             score,
                             analysis,
@@ -553,6 +569,7 @@ fn read_measure(
                 measure_index,
                 child,
                 m_time,
+                divisions,
                 directions,
             ),
             "sound" => {
@@ -1515,11 +1532,51 @@ fn read_notehead(name: &str, smufl: Option<&str>) -> (NoteHeadGroup, NoteHeadTyp
     }
 }
 
+/// Texte d'un `<lyric>`, dans l'ordre du document.
+///
+/// `MusicXmlParserLyric::parse` ajoute chaque `<text>` à `formattedText` et
+/// `readElision` y ajoute l'élision : les paroles chiffrées écrivent plusieurs
+/// `<text>` séparés par des `<elision>` dans un seul `<lyric>`. Prendre le
+/// premier `<text>` perd les syllabes suivantes (et les `<lyric>` qui
+/// commencent par un `<text/>` vide disparaissent entièrement).
+fn lyric_text(lyric: &Element) -> String {
+    fn append_text(target: &mut String, element: &Element) {
+        // Seuls les espaces ASCII sont retirés : l'espace insécable porté par
+        // une élision est un caractère significatif du texte chanté.
+        target.push_str(element.text.trim_matches(|c: char| c.is_ascii_whitespace()));
+        for child in &element.children {
+            append_text(target, child);
+        }
+    }
+
+    let mut text = String::new();
+    for child in &lyric.children {
+        match child.name.as_str() {
+            "text" => append_text(&mut text, child),
+            "elision" => {
+                let elision = child.text.trim_matches(|c: char| c.is_ascii_whitespace());
+                if !elision.is_empty() {
+                    text.push_str(elision);
+                } else if let Some(smufl) = child.attribute("smufl") {
+                    text.push_str(smufl);
+                } else {
+                    // `readElision` écrit `<sym>lyricsElision</sym>` ; le
+                    // modèle porte du texte brut, un espace insécable garde
+                    // la coupure visible.
+                    text.push('\u{a0}');
+                }
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
 /// Paroles d'une note (`MusicXmlParserLyric::parse`).
 fn read_lyrics(element: &Element) -> Vec<Lyrics> {
     let mut result = Vec::new();
     for lyric in element.children_named("lyric") {
-        let text = lyric.child_text("text").unwrap_or_default().to_owned();
+        let text = lyric_text(lyric);
         if text.is_empty() {
             continue;
         }
@@ -1535,7 +1592,13 @@ fn read_lyrics(element: &Element) -> Vec<Lyrics> {
             .attribute("name")
             .filter(|name| !name.is_empty())
             .map(str::to_owned);
-        let syllabic = match lyric.child_text("syllabic") {
+        // La dernière valeur lue l'emporte (`MusicXmlParserLyric::parse`
+        // réassigne `syllabic` à chaque enfant).
+        let syllabic = match lyric
+            .children_named("syllabic")
+            .last()
+            .map(Element::text_trimmed)
+        {
             Some("begin") => LyricsSyllabic::Begin,
             Some("middle") => LyricsSyllabic::Middle,
             Some("end") => LyricsSyllabic::End,

@@ -156,9 +156,12 @@ pub(crate) fn read_direction(
     measure_index: usize,
     element: &Element,
     m_time: Fraction,
+    divisions: u32,
     state: &mut DirectionState,
 ) {
-    let divisions = analysis.divisions.max(1);
+    // `<divisions>` est propre à la partie en cours de lecture : les offsets
+    // des directions utilisent la même valeur que les durées de ses notes.
+    let divisions = divisions.max(1);
     let placement_attribute = element.attribute("placement");
     let system = element.attribute("system") == Some("only-top");
     let visible = element.attribute("print-object") != Some("no");

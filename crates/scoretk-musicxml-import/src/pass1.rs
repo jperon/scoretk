@@ -174,6 +174,11 @@ pub struct PartData {
     pub bar_line_span: bool,
     /// Longueur calculée de chaque mesure, dans l'ordre du document.
     pub measures: Vec<Fraction>,
+    /// `<divisions>` en vigueur au début de chaque mesure, propre à cette
+    /// partie (`MusicXmlParserPass1::divisions`). La première passe lit les
+    /// durées avec cette valeur, la seconde doit faire de même : les parties
+    /// d'un même document peuvent déclarer des divisions différentes.
+    pub divisions: Vec<u32>,
 }
 
 /// Résultat de la première passe.
@@ -373,6 +378,8 @@ struct PartState {
     own_line_breaks: Vec<bool>,
     voices: BTreeMap<i32, VoiceDesc>,
     divisions: u32,
+    /// Valeur de `divisions` au début de chaque mesure, pour la seconde passe.
+    measure_divisions: Vec<u32>,
     max_staff: usize,
 }
 
@@ -501,6 +508,7 @@ fn part_data(score_part: &Element, id: &str) -> PartData {
         brackets: Vec::new(),
         bar_line_span: false,
         measures: Vec::new(),
+        divisions: Vec::new(),
     }
 }
 
@@ -558,6 +566,7 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
         own_line_breaks: Vec::new(),
         voices: BTreeMap::new(),
         divisions: 1,
+        measure_divisions: Vec::new(),
         max_staff: 0,
     };
 
@@ -575,6 +584,10 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
         let mut line_break = false;
         let mut own_line_break = false;
         let measure_start = length_start(&state.lengths);
+        // La valeur en vigueur à l'entrée de la mesure est celle que la
+        // seconde passe utilisera pour les notes qui suivent (un éventuel
+        // `<divisions>` du bloc `<attributes>` est relu par la seconde passe).
+        state.measure_divisions.push(state.divisions);
 
         for child in &measure.children {
             match child.name.as_str() {
@@ -666,6 +679,7 @@ fn measure_part(part: &mut PartData, element: Option<&Element>) -> Result<PartSt
 
     part.staves = state.max_staff.max(1);
     part.measures = state.lengths.clone();
+    part.divisions = state.measure_divisions.clone();
     allocate_voices(&mut state.voices);
     Ok(state)
 }
