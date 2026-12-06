@@ -651,6 +651,17 @@ fn write_measure(
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
         .collect::<Vec<_>>();
+    // The derived CMN view of a chant has irregular measures (one bar per
+    // GABC division), so `Convert::measureToMEI` omits `@n`. The MusicXML
+    // writer numbers every measure, and Verovio only engraves an `mNum` when
+    // consecutive `@n` values are present: restore the sequence here.
+    if matches!(
+        &score.extensions.format,
+        Some(scoretk_core::model::Extension::Gregorian(_))
+    ) && !attrs.iter().any(|(key, _)| key == "n")
+    {
+        attrs.push(("n".to_owned(), (index + 1).to_string()));
+    }
     attrs.insert(0, ("xml:id".to_owned(), format!("m{index}")));
     let refs: Vec<(&str, &str)> = attrs
         .iter()
