@@ -39,6 +39,18 @@ use scoretk_ffi::{
 const WIDTH: u32 = 600;
 const HEIGHT: u32 = 800;
 
+/// FNV-1a of page 0 of `v3/voices.mscx` at 600 × 800, default settings.
+///
+/// The engraving of the piano grand staff changed with commit `5d0da3c4`
+/// ("keep group symbols when empty staves are hidden"): the brace, spanning
+/// bar line and instrument name now follow the group's visible staves, and
+/// the vertical spread of that group is capped by `maxAkkoladeDistance`.
+/// Only those decorations and the inter-staff gap moved (the lower staff by
+/// 41 px); the notes and the Trombone system are unchanged. Verified by
+/// rendering page 0 before and after that commit and comparing the images.
+/// `scripts/test-ffi-android.sh` compares the device checksum with this one.
+const EXPECTED_PAGE0_FNV1A: u64 = 0x868a_bb67_f5bd_b613;
+
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still
 // going through the exact exported symbols, and check them in one place.
@@ -398,8 +410,7 @@ fn errors_are_codes_with_messages_and_never_panic() {
     ffi::context_free(std::ptr::null_mut());
 }
 
-/// FNV-1a of page 0 of `v3/voices.mscx` at 600 × 800, default settings.
-/// The Android smoke test prints the same checksum for comparison.
+/// FNV-1a of a page image, as computed by the Android smoke test.
 fn checksum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -411,7 +422,7 @@ fn host_checksum_for_device_smoke() {
     let ctx = Ctx::new();
     assert!(open(&ctx, &corpus("v3/voices.mscx")) > 0, "{}", ctx.error());
     let (bytes, height) = ffi_page(&ctx, 0);
-    assert_eq!(checksum(&bytes), 0x8f46_202e_0303_4d96);
+    assert_eq!(checksum(&bytes), EXPECTED_PAGE0_FNV1A);
     println!(
         "scoretk-ffi host: bytes={} height={} fnv1a={:016x}",
         bytes.len(),
@@ -481,5 +492,5 @@ fn serve_on_pipes_matches_the_standalone_server_byte_for_byte() {
     let (bytes, height) = page_from_dialogue(&from_abi);
     assert_eq!(height, HEIGHT as usize);
     assert_eq!(bytes.len(), WIDTH as usize * height);
-    assert_eq!(checksum(&bytes), 0x8f46_202e_0303_4d96);
+    assert_eq!(checksum(&bytes), EXPECTED_PAGE0_FNV1A);
 }

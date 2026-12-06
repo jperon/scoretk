@@ -183,11 +183,18 @@ The program checks three things:
 
 Measured on `hibreak.y:5555` (arm64-v8a, API 34, NDK r30), 600 × 800 screen,
 default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
-`render_ms=11`; forked serve `fork_pages=6` and the same `fnv1a=8f46202e03034d96`
-as the direct render and the host test; `kill9_signaled=1 parent_alive=1`.
-The host test prints the same checksum and band checksums, and the two raw
-page images were also compared byte for byte while investigating an initially
-wrong host FNV seed.
+`render_ms=11`; forked serve `fork_pages=6` and the same FNV-1a as the direct
+render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
+prints the same checksum and band checksums, and the two raw page images were
+also compared byte for byte while investigating an initially wrong host FNV
+seed. The expected checksum is now `868abb67f5bdb613`; it changed from
+`8f46202e03034d96` with the accolade engraving fix (`5d0da3c4`): page 0's
+piano brace, spanning bar line and instrument name now follow the group's
+visible staves, and the grand staff's inter-staff gap is capped by
+`maxAkkoladeDistance`; the notes and the Trombone system are unchanged. Rebuild
+the Android library before re-running the device smoke test. The single source
+of truth for the expected value is `EXPECTED_PAGE0_FNV1A` in
+`crates/scoretk-ffi/tests/abi.rs`, mirrored in `scripts/test-ffi-android.sh`.
 
 ## Plugin integration notes
 
