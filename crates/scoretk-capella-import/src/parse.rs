@@ -276,6 +276,8 @@ fn read_duration(object: &Element, is_chord: bool) -> DurEvent {
         played: Fraction::ZERO,
         grace: false,
         no_duration: false,
+        post_grace: false,
+        tremolo_bars: 0,
         invisible: false,
         full_measures: 0,
         heads: Vec::new(),
@@ -321,11 +323,18 @@ fn read_duration(object: &Element, is_chord: bool) -> DurEvent {
             }
             "display" => {
                 result.invisible |= child.attribute("invisible") == Some("true");
-                if child.attribute("postGrace") == Some("true") && result.played.is_zero() {
+                result.post_grace = child.attribute("postGrace") == Some("true");
+                if result.post_grace && result.played.is_zero() {
                     result.grace = true;
                 }
             }
-            "stem" => result.stem = Some(child.attribute("dir").unwrap_or("none").to_owned()),
+            "stem" => {
+                result.stem = Some(child.attribute("dir").unwrap_or("none").to_owned());
+                result.tremolo_bars = child
+                    .attribute("tremoloBars")
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+            }
             "articulation" => {
                 result.articulation = articulation_code(child.attribute("type").unwrap_or(""))
             }

@@ -667,18 +667,32 @@ fn build_grace(dur: &DurEvent, score: &mut Score) -> GraceChord {
     } else {
         scoretk_core::model::Duration::eighth()
     };
-    let mut grace = GraceChord::new(GraceType::Appoggiatura, duration);
+    // `SetCapGraceDuration` (`capella.cpp:119-155`) : les barres de trémolo
+    // distinguent l'acciaccature, `postGrace` place l'ornement après, et la
+    // figure donne les variantes courtes.
+    use scoretk_core::model::DurationType;
+    let kind = if dur.tremolo_bars > 0 {
+        GraceType::Acciaccatura
+    } else if dur.post_grace {
+        match duration.kind {
+            DurationType::Sixteenth => GraceType::Grace16After,
+            DurationType::ThirtySecond => GraceType::Grace32After,
+            _ => GraceType::Grace8After,
+        }
+    } else {
+        match duration.kind {
+            DurationType::Quarter => GraceType::Grace4,
+            DurationType::Sixteenth => GraceType::Grace16,
+            DurationType::ThirtySecond => GraceType::Grace32,
+            _ => GraceType::Appoggiatura,
+        }
+    };
+    let mut grace = GraceChord::new(kind, duration);
     for head in &dur.heads {
         let note = build_note(head);
         let id = score.add_note(note);
         grace.chord_mut().notes.push(id);
     }
-    score.report.record(
-        Layers::EVENTS,
-        "accord d'agrément CapXML (type inféré)",
-        None,
-        None,
-    );
     grace
 }
 

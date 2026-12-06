@@ -152,6 +152,33 @@ fn reads_prolonged_tuplet_without_ambiguity() {
     assert_eq!(tuplet.ratio, scoretk_core::model::Fraction::new(3, 4));
 }
 
+/// `SetCapGraceDuration` (`capella.cpp:119-155`) infère le type : barres de
+/// trémolo = acciaccature, `postGrace` = ornement après, sinon appoggiature.
+#[test]
+fn infers_grace_types_exactly() {
+    use scoretk_core::model::GraceType;
+
+    let score =
+        read_capx(&zip_xml(include_str!("data/graces-advanced.score.xml"))).expect("CapXML valide");
+    let kinds: Vec<Option<GraceType>> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .filter_map(|segment| segment.chord_rest(Track::new(StaffId::from_index(0), 0)))
+        .filter_map(|chord_rest| chord_rest.chord_ref())
+        .flat_map(|chord| chord.grace_chords.iter())
+        .map(|grace| grace.chord.grace)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            Some(GraceType::Acciaccatura),
+            Some(GraceType::Appoggiatura),
+            Some(GraceType::Grace16After),
+        ]
+    );
+}
+
 #[test]
 fn reads_notes_measures_and_lyrics() {
     let score = read_capx(&capx()).expect("CapXML valide");

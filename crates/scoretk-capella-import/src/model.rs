@@ -141,6 +141,10 @@ pub struct DurEvent {
     pub grace: bool,
     /// `@noDuration` de `<duration>`.
     pub no_duration: bool,
+    /// `@postGrace` de `<display>` : ornement après la note principale.
+    pub post_grace: bool,
+    /// `@tremoloBars` de `<stem>` : une barre signifie une acciaccature.
+    pub tremolo_bars: u8,
     /// Objet invisible (les objets invisibles de durée nulle sont retirés).
     pub invisible: bool,
     /// Nombre de mesures entières d'un silence (`base` entier).

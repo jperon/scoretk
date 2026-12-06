@@ -647,6 +647,18 @@ fn write_grace(writer: &mut XmlWriter, score: &Score, grace: &scoretk_core::mode
         ],
     );
     writer.end_element();
+    use scoretk_core::model::GraceType;
+    match grace.chord.grace {
+        Some(GraceType::Grace8After)
+        | Some(GraceType::Grace16After)
+        | Some(GraceType::Grace32After) => {
+            writer.tag_empty("display", &[("postGrace", "true")]);
+        }
+        Some(GraceType::Acciaccatura) => {
+            writer.tag_empty("stem", &[("tremoloBars", "1")]);
+        }
+        _ => {}
+    }
     if !grace.chord.notes.is_empty() {
         writer.start_element("heads", &[]);
         for id in &grace.chord.notes {
