@@ -580,11 +580,15 @@ fn diatonic(tpc_value: i8, pitch: u8) -> i32 {
     octave * 7 + order
 }
 
-/// Diatonic index of the bottom staff line for a clef.
+/// Diatonic index of the bottom staff line for a clef, in concert pitch.
 ///
-/// // Port of `engraving/dom/clef.cpp` (`ClefType::line`, 1..5 from bottom):
-/// the reference note sits on `line`, so the bottom line is two diatonic
-/// steps lower for each staff line below it.
+/// // Port of `engraving/dom/clef.cpp` (`ClefInfo::clefTable`, `line` column,
+/// 1..5 from bottom) and of its `pOff` column: the reference note sits on
+/// `line`, so the bottom line is two diatonic steps lower for each staff line
+/// below it. An ottava clef moves that reference one octave (7 steps) per
+/// `octave_change` — `G8_VB` has `pOff=38` against `G`'s `45` — because the
+/// model stores the concert pitch while the note is engraved at its written
+/// position (`utils.cpp:705-724`, `relStep = pitchOffset(clef) - absStep`).
 fn bottom_line_note(clef: ClefType) -> i32 {
     let (reference, line) = match clef {
         ClefType::G
@@ -607,7 +611,7 @@ fn bottom_line_note(clef: ClefType) -> i32 {
         ClefType::C5 => (4 * 7, 5),
         _ => (4 * 7 + 2, 1), // default: E4 on the bottom line
     };
-    reference - 2 * (line - 1)
+    reference + 7 * i32::from(clef.octave_change()) - 2 * (line - 1)
 }
 
 /// Note position in half-space units: top line = 0, bottom line = 8.
