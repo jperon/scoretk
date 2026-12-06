@@ -149,8 +149,14 @@ lines.
   an enclosing `<staffGrp><label>` the group name. The only model addition is
   `Part::group_name`/`Part::group_abbr`: a named outer `<staffGrp>` never
   becomes an empty part, and the inner `<staffGrp>` is the part. Reduced
-  tests are in `mei_residus.rs`; the 20-file round-trip corpus stays at
-  **2010/2024 = 99.31 %** before and after (§ `mei-bilan.md` lot).
+  tests are in `mei_residus.rs`; the 20-file round-trip corpus stayed at
+  **2010/2024 = 99.31 %** across those fixes (§ `mei-bilan.md` lot). Two
+  further standard carriers (2026-12-06, `mei-bilan.md` §8) closed the last
+  nine residuals: `<instrDef @label>` (MEI 5.1 `att.labelled`, RNG :17263,
+  :20990-21000) keeps the exact instrument id, and an explicit
+  `<barLine form="rptend"/>` restores a repeat-end bar line segment. The
+  corpus now reads **2019/2024 = 99.75 %**, the 56-score round trip
+  99.52 % → 99.74 %, with no model addition and no private carrier.
 - No model layer was added. The `GesturalTime` / `ExternalRef` / `MeiExpansion`
   slots proposed in `model-modularisation.md` §7.2 were **not** introduced:
   MuseScore 4.7.4 itself does not read `@dur.ges`, `@tstamp.ges`, `@copyof`,

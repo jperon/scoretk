@@ -86,7 +86,7 @@ Les nombres sont des objets d'inventaire.
 | **Signes grégoriens (GABC avec NABC)** | `gregorio_FactusEst.gabc` : `e:!`, `f:!`, `g:/`, `g:___//`, `g:v./`, `h:!` | ✓ | ✗ 6 | ✓ | **(b)** | Régressions **uniquement** quand le mode complet est activé : `scoretk/src/hooks.rs:400` fixe `gabc_private: !options.mei_full_support`. Mesure de contrôle dans `tmp` : `full_support=true` + `gabc_private=true` → **460/460**. Les porteurs `<signifLet type="gabc-*">` disparaissent sinon. |
 | **Numéro d'œuvre (`work_number`)** | `ly_layout`, `ly_tuplets`, `xml_harmony` | ✗ 3 | ✓ | ✓ | **(b)** | `mei-export/src/header.rs:47-50` : `<title type="work-number">` en mode complet seulement. |
 | **Crédits et positions de crédits** | Morandi : `credit` 2, `credit-position` 2 ; `xml_harmony` 1 | ✗ 5 | ✓ | ✓ | **(b)** | `writePgHead` (`mei-export/src/header.rs:155-195`) : `<rend @n/@halign/@valign/@fontsize>` en mode complet. |
-| **Identité exacte d'instrument** | ABC : `instrument value=0:voice.vocals` → `0:voice` | ✗ 2 | ✗ 2 | ✗ 2 | **(a)** | `mei-export/src/header.rs` écrit `<label>`/`<labelAbbr>` + `@midi.instrnum` ; le suffixe `.vocals` de l'identifiant MusicXML n'a pas de porteur MEI normalisé. Déclaré comme perte honnête en `mei.md` §15.3. |
+| **Identité exacte d'instrument** | ABC : `instrument value=0:voice.vocals` → `0:voice` | ✗ 2 | ✗ 2 | ✗ 2 | **(a)** → **(b)+(c)** | `mei-export/src/header.rs` écrivait `<label>`/`<labelAbbr>` + `@midi.instrnum` ; le lecteur reconstruisait l'id par `recognize_musicxml_id`. **Corrigé en §8** par le porteur standard `<instrDef @label>` : ce n'était pas une limite du format, mais l'absence de porteur dans l'écrivain et la priorité donnée au nom lisible à la relecture. |
 | **Transposition de lecture (L5, `playback-transposition`)** | Morandi : `PlaybackTransposition { chromatic: 0 }` | ✗ 1 | ✗ 1 | ✗ 1 | **(a)** | MEI 5.1 `att.transposition` ne porte que `@trans.diat`/`@trans.semi` (écrite → sonante) : RNG local `mei-all-5.1.rng:23262-23274` (`$SCORETK_SPECS_DIR/mei/`), `format-ref/mei.md:106`. Aucun attribut de transposition « lecture seule ». Ici la valeur est 0 (identité), impact musical nul. |
 | **Signatures dupliquées par voix** | Morandi : `key-sig`/`time-sig` 2 chacun (deux voix sur la même portée) | ✗ 4 | ✗ 4 | ✗ 4 | source | Le lecteur LilyPond crée une signature par voix ; MEI n'en écrit qu'une par portée. Ce n'est pas une perte musicale (le modèle source sur-représente le fait). |
 | **`style` : marges paire/impaire inventées** | 8 objets `page_even_*`/`page_odd_*` par fichier en mode complet | — | ✗+ 8/fichier | ✗+ 8/fichier | **(b)** | `mei-export/src/header.rs:234-238` écrit `page.*` ; `mei-import/src/header.rs` les déplie en `page_even_*` et `page_odd_*`, absents du modèle source. Faux faits, pas des pertes. |
@@ -291,3 +291,73 @@ source `ly/v3_testTuplets8`. Sortie `jing`-valide. Corpus des 20 fichiers
 Morandi sont des faits sur-représentés ou une identité sans porteur MEI ; les
 20 fichiers ne présentent plus de perte P4/P7, le résidu mesuré (14 objets)
 étant les pertes `instrument`/`barline` déjà documentées hors de ce périmètre.
+Ces 9 objets (7 `instrument`, 2 `barline`) ont depuis été corrigés : voir §8.
+
+## 8. Les neuf derniers résidus (2026-12-06, branche `mei-residus`)
+
+Méthode identique à §1, sur les mêmes 20 fichiers et le même inventaire
+`(layer, tick, staff, kind, value)` : `S → modèle → MEI (défaut) → modèle`.
+L'outil jetable `tmp/mr-measure/` (crate Rust hors workspace, dépendant de la
+façade) imprime chaque objet manquant avec son fichier et son porte ; il est
+supprimé avec les temporaires de la tâche. Mesure de départ reproduite :
+**2 010/2 024 = 99,31 %**, soit exactement le chiffre de §7. Les cinq autres
+objets manquants (2 `key-sig`, 2 `time-sig`, 1 `playback-transposition` de
+Morandi) sont ceux de §7 point 1 : faits sur-représentés par la source ou
+identité sans effet musical, exclus par normalisation, hors des neuf résidus.
+
+| # | Fichier | Objet perdu (`kind:valeur`) | Cause prouvée | Porteur / correctif | Statut |
+| :--: | --- | --- | --- | --- | --- |
+| 1 | `ly/v3_testTuplets8.ly` | `instrument:0:voice.vocals` | `<instrDef midi.instrnum="52">` + `<label>Voice</label>` ; la relecture prend `recognize_musicxml_id("Voice", None)` = `voice` avant le programme MIDI | `<instrDef @label="voice.vocals">` ; le lecteur priorise `@label` | corrigé |
+| 2 | `ly/v3_testChordSymbols.ly` | `instrument:0:voice.vocals` | `<label>Voice</label>` + programme 52 relus comme `voice` | `<instrDef @label="voice.vocals">` | corrigé |
+| 3 | `ly/v3_lyricsline01.ly` | `instrument:0:voice.vocals` | `<label>Voice</label>` + programme 52 relus comme `voice` | `<instrDef @label="voice.vocals">` | corrigé |
+| 4 | `v3/testHarmony6.ref.musicxml` | `instrument:0:voice.vocals` | `<label>Voice</label>` + programme 52 relus comme `voice` (les attributs `midi.channel/volume/pan` ne portent pas l'id) | `<instrDef @label="voice.vocals">` | corrigé |
+| 5 | `abc/v3_testChordSymbols.abc` | `instrument:0:voice.vocals` | `<label>Voice</label>` + programme 52 relus comme `voice` | `<instrDef @label="voice.vocals">` | corrigé |
+| 6 | `abc/v3_lyricsline01.abc` | `instrument:0:voice.vocals` | `<label>Voice</label>` + programme 52 relus comme `voice` | `<instrDef @label="voice.vocals">` | corrigé |
+| 7 | `ly/v4_hairpins_and_repeats.ly` | `instrument:0:Klavier` | Le nom d'instrument LilyPond sert d'id ; la relecture le reconnaît comme `keyboard.piano` (programme 0) | `<instrDef @label="Klavier">` ; le lecteur priorise `@label` | corrigé |
+| 8 | `ly/v3_repeat39.ly`, mesure 3 (tick 3, portée 0) | `barline:EndRepeat` | La source porte un segment `EndBarLine` de type `EndRepeat` ; l'écrivain ne collectionne que `SegmentType::BarLine` et se contente de `@right="rptend"`, tandis que `barlines::finalize` saute volontairement les fins de reprise : le segment n'est jamais recréé | `<barLine form="rptend"/>` explicite en fin de couche ; le lecteur insère le segment `EndBarLine` quand l'élément explicite est en fin de mesure | corrigé |
+| 9 | `ly/v4_hairpins_and_repeats.ly`, mesure 2 (tick 2, portée 0) | `barline:EndRepeat` | Même cause qu'en 8 : `@right="rptend"` sans `<barLine>`, `finalize` saute la fin de reprise | `<barLine form="rptend"/>` + segment `EndBarLine` à la relecture | corrigé |
+
+**Aucun des neuf résidus n'est une limite du format MEI 5.1.** Les deux
+porteurs sont standards et validés par la RNG locale
+`/home/jacques/programmes/musique/specs/mei/mei-all-5.1.rng` :
+
+- `<instrDef @label>` : `mei_instrDef` (:17258-17275) admet
+  `mei_att.labelled.attributes` (:17263), dont `@label` est un `data.string`
+  libre (:20990-21000). `@midi.instrnum` (:17034-17041) ne donne qu'un
+  programme GM et le `<label>` lisible ne distingue pas `voice` de
+  `voice.vocals` ni `Klavier` du piano GM. Le porteur privé
+  `@type="mscore-instrument-*"` n'est pas réintroduit (`mei.md` §15.3).
+- `<barLine @form>` : `mei_barLine` + `data.BARRENDITION`, la valeur `rptend`
+  étant celle de `Convert::barlineToMEI` (`meiconverter.cpp:604`,
+  `scoretk-mei-common/src/convert.rs:196-210`). L'élément reste dans la couche,
+  en fin de mesure, où MEI le place par défaut (Guidelines §4.2.6). Les
+  références MuseScore 4.7.4 n'ont que `@right` et aucun `<barLine>` : leur
+  mesure d'import n'est pas modifiée.
+
+Tests réduits écrits rouges avant correctif dans `crates/scoretk/tests/mei_residus.rs` :
+`instrument_ids_survive_the_mei_round_trip` (deux cas, id exact et paramètres
+MIDI) et `end_repeat_bar_line_segment_survives_the_mei_round_trip` (segment
+`EndBarLine` + `barline-end` au même tick). Le test unitaire
+`instr_def_carries_instrument_identity_when_enabled` de l'écrivain a été mis
+à jour : il attestait la perte (`voice`), il atteste maintenant la conservation
+(`voice.vocals`).
+
+| Étape | Corpus 20 fichiers | Manquants | Objets en excès |
+| --- | ---: | ---: | ---: |
+| Avant | 2 010/2 024 (**99,31 %**) | 9 + 5 Morandi normalisés | 56 |
+| Après correction `instrument` | 2 017/2 024 (**99,65 %**) | 2 + 5 | 56 |
+| Après correction `barline` | 2 019/2 024 (**99,75 %**) | 5 (tous normalisés) | 56 |
+
+Après normalisation de §7 point 1, le corpus est à **2 019/2 019 = 100 %** et
+Morandi reste à 561/561 (100 %). Mesuré sur le commit parent `e57cc312` avec
+le même outil, le taux d'aller-retour MEI des 56 partitions (`layer_coverage.rs`)
+passe de **99,52 %** à **99,74 %** (essentiel 100 %) ; l'import des références
+reste à 87,74 %, la conformité normalisée à 93,73 % (3 764/4 016) et les 130
+encodages officiels à 99,99 %, avant et après.
+
+Validation : `cargo test -p scoretk-mei-common -p scoretk-mei-import
+-p scoretk-mei-export`, `cargo test --workspace --no-fail-fast`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --
+--check` ; trois exports représentatifs (répétition, instrument GM, instrument
+non catalogué) validés par `jing` contre `mei-all-5.1.rng` (3/3). Les objets
+en excès mesurés sont inchangés (56).
