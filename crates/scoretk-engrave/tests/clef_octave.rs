@@ -20,12 +20,12 @@
 //! MuseScore 4.7.4 does (`utils.cpp::relStep` and `ClefInfo::pitchOffset` in
 //! `clef.cpp`). A plain G clef would put it an octave too low on the staff.
 
+use scoretk_core::model::tpc;
 use scoretk_core::model::{
     Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Key, Measure, Note, Part,
     Score, Segment, SegmentItem, SegmentType, Staff, Track,
 };
 use scoretk_engrave::{AtomKind, Engraver};
-use scoretk_core::model::tpc;
 
 fn score_with_clef(clef: ClefType, notes: &[(u8, i8)]) -> Score {
     let mut score = Score::new();
