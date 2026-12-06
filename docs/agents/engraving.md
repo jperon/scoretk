@@ -2451,9 +2451,9 @@ previous one ends. It reads `Engraver::page_measures` (page ranges and atoms)
 without rendering a page; errors are `err no document open`, `err invalid page
 index` and the same out-of-range message as `page`.
 
-`set` takes two settings, both multipliers defaulting to 1.0 and bounded to
-3.0 above (out-of-range, non-finite or unknown values are `err` and leave the
-current setting unchanged). The lower bound depends on the setting:
+`set scale` and `set text` are multipliers, both defaulting to 1.0 and bounded
+to 3.0 above (out-of-range, non-finite or unknown values are `err` and leave
+the current setting unchanged). The lower bound depends on the setting:
 `set scale` accepts down to 0.07 (a 10 % zoom-out is a common request, so the
 floor leaves headroom below it), `set text` down to 0.1.
 
@@ -2468,6 +2468,10 @@ floor leaves headroom below it), `set text` down to 0.1.
 - `set text <f>`: multiplier of every text style (titles/credits, lyrics,
   measure numbers, instrument names). It is applied on top of the automatic
   credit fit of `PageSpec::text_scale` and never changes the staff size.
+- `set hide-empty on|off`: hides staves with no note from the second system
+  on, like wasm's `hideEmptyStaves` (`EngraveOptions::hide_empty_staves`).
+  Off by default; any other value is `err invalid set value` and leaves the
+  setting unchanged. Like `overlap`, it applies to later `open` commands only.
 
 A `set` only affects later `open` commands, not the document already open.
 `version` replies with the crate version (`CARGO_PKG_VERSION`); the line

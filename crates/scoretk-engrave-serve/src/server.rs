@@ -36,6 +36,11 @@
 //! unchanged. `set overlap <n>` repeats the last `n` systems of each page at
 //! the top of the next one (0 by default, bounded to 0..=8); a non-integer or
 //! out-of-range value is likewise an `err` reply that changes nothing.
+//! `set hide-empty on|off` hides staves with no note from the second system
+//! on (off by default, like wasm's `hideEmptyStaves`); any other value is an
+//! `err invalid set value` reply that changes nothing. Like `scale`, `text`
+//! and `overlap`, the mode applies to later `open` commands only, so the
+//! already open document keeps its staves.
 //!
 //! `set part <index> <percent>` and `set parts reset` fill
 //! `EngraveOptions::part_mag_percent`, the **same** runtime part size cantus
@@ -136,6 +141,17 @@ impl<W: Write> Server<W> {
                 Ok(value) => self.settings.set_overlap(value),
                 Err(_) => Err("invalid set value".to_owned()),
             },
+            "hide-empty" => match value {
+                "on" => {
+                    self.settings.set_hide_empty(true);
+                    Ok(())
+                }
+                "off" => {
+                    self.settings.set_hide_empty(false);
+                    Ok(())
+                }
+                _ => Err("invalid set value".to_owned()),
+            },
             "parts" => {
                 if value != "reset" {
                     return Self::reply(
@@ -221,9 +237,9 @@ impl<W: Write> Server<W> {
             return Self::reply(&mut self.out, "err invalid height");
         };
         let path = path.trim_start();
-        // The settings are runtime values like `scale` and `text_scale`: they
-        // apply to whichever document `open` builds, whatever its path. Only
-        // `set parts reset` clears them.
+        // The settings are runtime values like `scale`, `text_scale` and
+        // `hide_empty_staves`: they apply to whichever document `open` builds,
+        // whatever its path. Only `set parts reset` clears the part sizes.
         let settings = self.settings.clone();
         let outcome = catch_unwind(AssertUnwindSafe(|| settings.open(path, width, height)));
         match outcome {

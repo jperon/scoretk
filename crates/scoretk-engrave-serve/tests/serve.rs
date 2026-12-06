@@ -1073,3 +1073,74 @@ fn measures_with_overlap_repeats_the_tail_and_rejects_bad_indices() {
     peer.send("quit");
     assert!(peer.finish().success());
 }
+
+/// Opens `path` and returns `(page count, first page, last page's staves)`.
+fn open_and_last_staves(peer: &mut Peer, path: &str) -> (usize, Vec<u8>, Vec<usize>) {
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+    let pages: usize = answer[3..].parse().unwrap();
+    assert!(pages > 0, "no page");
+    let (first, _) = peer.page(0);
+    let (last, _) = peer.page(pages - 1);
+    (pages, first, staff_pitches(&last))
+}
+
+#[test]
+fn hide_empty_hides_the_empty_staff_but_rejects_other_values() {
+    // `v3/barline01.mscx` has three flute staves; the last system holds only
+    // rests on staff 3. The default keeps that staff, `on` drops it, and the
+    // first system keeps all three, exactly like wasm's `hideEmptyStaves`.
+    let path = corpus("v3/barline01.mscx");
+    let path = path.to_str().unwrap();
+    let mut peer = Peer::start();
+
+    for command in [
+        "set hide-empty 1",
+        "set hide-empty ON",
+        "set hide-empty yes",
+        "set hide-empty on extra",
+    ] {
+        peer.send(command);
+        assert_eq!(peer.line(), "err invalid set value", "{command}");
+    }
+    // The refused values left the default (off) in place.
+    let (plain_pages, plain_first, plain_staves) = open_and_last_staves(&mut peer, path);
+    assert_eq!(
+        plain_staves.len(),
+        3,
+        "the empty staff must be drawn by default"
+    );
+
+    peer.send("set hide-empty on");
+    assert_eq!(peer.line(), "ok");
+    // A rejected value does not undo the accepted one: the next `open`
+    // still hides the staff.
+    peer.send("set hide-empty maybe");
+    assert_eq!(peer.line(), "err invalid set value");
+    let (hidden_pages, hidden_first, hidden_staves) = open_and_last_staves(&mut peer, path);
+    assert_eq!(
+        hidden_staves.len(),
+        plain_staves.len() - 1,
+        "hide-empty did not drop the empty staff: {hidden_staves:?}"
+    );
+    assert_eq!(
+        hidden_first, plain_first,
+        "the first system must keep all its staves"
+    );
+    assert!(
+        hidden_pages != plain_pages || hidden_staves != plain_staves,
+        "hide-empty changed no rendered page"
+    );
+
+    // `off` restores the exact original pages, as for `scale`/`text`.
+    peer.send("set hide-empty off");
+    assert_eq!(peer.line(), "ok");
+    let (restored_pages, restored_first, restored_staves) = open_and_last_staves(&mut peer, path);
+    assert_eq!(restored_pages, plain_pages);
+    assert_eq!(restored_first, plain_first);
+    assert_eq!(restored_staves, plain_staves);
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}

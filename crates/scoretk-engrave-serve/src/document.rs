@@ -68,17 +68,20 @@ fn content_bottom_of(list: &DisplayList) -> i32 {
 impl Document {
     /// Reads a score and prepares it for a `width × height` screen.
     pub fn open(path: &str, width: u32, height: u32) -> Result<Self, String> {
-        Self::open_with(path, width, height, 1.0, 1.0, &[], 0)
+        Self::open_with(path, width, height, 1.0, 1.0, &[], 0, false)
     }
 
     /// Same as [`Self::open`], with the caller's staff zoom, text
-    /// multiplier, runtime part sizes and page overlap. `scale` multiplies
-    /// the pixels per staff space (the stored `staff_px` is the effective,
-    /// rounded value); `text_scale` multiplies every text style and never
-    /// changes the staff size. `part_mag_percent` is exactly
+    /// multiplier, runtime part sizes, page overlap and empty-stave hiding.
+    /// `scale` multiplies the pixels per staff space (the stored `staff_px`
+    /// is the effective, rounded value); `text_scale` multiplies every text
+    /// style and never changes the staff size. `part_mag_percent` is exactly
     /// [`EngraveOptions::part_mag_percent`]: `(0-based part index, percent)`.
     /// `overlap` is [`EngraveOptions::overlap`]: systems repeated at the top
     /// of the next page (0 keeps the ordinary pagination).
+    /// `hide_empty_staves` is [`EngraveOptions::hide_empty_staves`]: staves
+    /// with no note are hidden from the second system on (the first one
+    /// keeps all its staves).
     pub fn open_with(
         path: &str,
         width: u32,
@@ -87,6 +90,7 @@ impl Document {
         text_scale: f64,
         part_mag_percent: &[(usize, i32)],
         overlap: usize,
+        hide_empty_staves: bool,
     ) -> Result<Self, String> {
         if width == 0 || height == 0 {
             return Err("invalid page size: width and height must be positive".to_owned());
@@ -103,10 +107,16 @@ impl Document {
             let score = reader::read_score(path)?;
             let parts = scoretk_engrave::part_infos(&score);
             let staff_px = screen_staff_px_at(width, height, scale);
-            let spec = PageSpec::for_screen_with_score_at(width, height, &score, scale, text_scale);
+            let mut spec =
+                PageSpec::for_screen_with_score_at(width, height, &score, scale, text_scale);
+            // The screen geometry helper has no options: the engraver reads
+            // this flag from the spec, not from `EngraveOptions`, so forward
+            // it here like `EngraveOptions::from_verovio` does for wasm.
+            spec.hide_empty_staves = hide_empty_staves;
             let options = EngraveOptions {
                 part_mag_percent: part_mag_percent.to_vec(),
                 overlap,
+                hide_empty_staves,
                 ..EngraveOptions::default()
             };
             let engraver = Engraver::new_with_options(&score, spec, &options)
