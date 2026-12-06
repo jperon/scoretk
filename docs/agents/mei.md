@@ -1341,6 +1341,9 @@ Commits (one per cause, each with a red test first): `30903bad`, `5aa226bd`,
 `mei_conformity` figure and the default bytes for non-Gregorian scores are
 unchanged apart from the five carriers above.
 
+The remaining differences listed below were re-measured and partly closed in
+§17; that section supersedes the figures given here.
+
 **Remaining differences** (not silent regressions): the `beams` counter is
 still inflated on MusicXML-derived scores because the MuseScore extension
 `type="mscore-beam-*"` lands in Verovio's SVG `class` attribute; the real
@@ -1357,3 +1360,44 @@ shows 3 → 0 barMarkers: its final bar is `right="end"` (`light-heavy`), which
 is not a double bar and is not counted as `form="dbl"`. `pauses-tempo.xml`
 gains three `form="dbl"` markers (1 → 4), from explicitly written final
 double bars that its MusicXML had left implicit.
+
+## 17. Verovio residuals (2026-12-06, branch `mei-verovio2`)
+
+The four gaps left by §16 were investigated with the same Cantus tool and the
+same options (`SCORETK_PKG=<nix build .#wasm> OUT=<dir> node
+tools/compare-verovio-mei.mjs`). "Before" is the wasm package at the start of
+the branch (`80604793`), "after" is the package at `93a57f64`; both tables are
+kept in `tmp/m3-before/table.md` and `tmp/m3-final/table.md` of the worktree.
+
+| Counter / source | Before | After | Proven cause |
+| --- | ---: | ---: | --- |
+| pages, `Magnificat_Bach.xml` | 40 → 57 | 40 → 41 | Two carriers, measured by injection into the MEI before any source change: `staffDef/@scale="76.67%"` (from MusicXML `<staff-size>`) gives 57 → 46 pages/113 → 92 systems; removing every `accid="…"` then gives 46 → 40 pages/92 → 79 systems. `@sb`, `@pb`, `@page.*`, `@vu.height`, `<pgHead>`, `@dur.ges` and `@tstamp` were removed one at a time with **no** effect on the page count. |
+| systems, `01- Magnificat.mscz` | 22 → 24 | 22 → 22 | Same `@scale` probe: 24 → 21 systems, then the final `@accid.ges` writer brought the page count to 11 and the system count to 22. |
+| syllables, `Magnificat_Bach.xml` | 5052 → 5051 | 5052 → 5052 | The lost syllable is P5 measure 60, `<lyric>` "ma" on the **second** `<note>` of a chord. The reader returned early for `<chord/>` notes and never attached it to the `ChordRest`. |
+| `mNum`, `kyrie.gabc` / `kyrie.mei` / `kyrie-gabc.musicxml` | 9 → 0 | 9 → 9 | Derived chant measures are irregular, so `Convert::measureToMEI` omitted `@n`; Verovio engraves no `mNum` without consecutive numbers. Injecting `n="1"…"9"` into the MEI produced 9 engraved numbers. |
+| `mNum`, `malveillant.gabc` | 1 → 0 | 1 → 1 | Same carrier. |
+| directions, `accords.gabc` | 4 → 0 | 4 → 4 | The four `[alt:…]` texts (`fis:m7/a`, `Organum`, `bes:maj7`, `c:7.9-`) are written by `chant::write_syllable_direction` in MusicXML but were absent from the MEI path. |
+| `D.S. al Fine`, `morandi-courons.ly` | absent | engraved | `<repeatMark>` carried the jump target (`segno`) instead of the printed text. The printed words now stay in the element and the target in `@label`, which the reader accepts. |
+| verse numbers, `morandi-courons.ly` / `Nu_rue_mit_sorgen.capx` | 0 labels / 5–9 tooltips | 5 / 9 labels | Same strings ("1.", "2.", …), now visible `<g class="label">` text instead of `<title class="labelAttr">` tooltips: a rendering gain, not a loss. |
+
+Each fix has a red test first: `pagination_layout.rs`, `accidental_carriers.rs`,
+`chord_lyrics.rs`, `gregorian_measure_numbers.rs` and `engraving_texts.rs` in
+`crates/scoretk-mei-export/tests/` (the chord fix itself is in
+`scoretk-musicxml-import/src/pass2.rs`). Commits, one cause each:
+`570714d1`, `8f7611a9`, `cbfe9bec`, `c2ec4d08`, `93a57f64`.
+
+**Remaining, with evidence:**
+
+- One page and one system still differ on the Bach score (40 → 41 pages,
+  80 → 81 systems). Both paths now carry 5052 `<syl>`; removing all `<syl>`
+  from the final MEI gives 40 pages/79 systems, so the residual is lyric
+  spacing, not a missing syllable. Probe: adding `con`/`wordpos`/`xml:lang`
+  attributes to every `<syl>` leaves 41/81 unchanged.
+- `long.gabc` engraves 21 numbers versus 20 in MusicXML (3, 7, … versus 4, 8,
+  …): the MEI still produces one more system (22 versus 21); the numbers
+  themselves are correct for their systems.
+- `verseTooltips` is 5 → 0 and 9 → 0 because the same numbers are engraved as
+  visible labels; no verse number is lost.
+- The `beams`, `barMarkers`, `tempo` and `visibleTexts` differences of §16 are
+  unchanged: they are extension-class counting, implicit final bars, hidden
+  tempo text and layout, not missing musical facts.
