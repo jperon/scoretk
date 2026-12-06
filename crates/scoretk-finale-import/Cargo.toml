@@ -1,0 +1,16 @@
+[package]
+name = "scoretk-finale-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Lecture Finale .musx (EnigmaXML) vers le modèle de scoretk"
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+scoretk-core = { path = "../scoretk-core" }
+scoretk-xml-common = { path = "../scoretk-xml-common" }
+flate2 = { workspace = true }
+zip = { workspace = true }
+thiserror = { workspace = true }

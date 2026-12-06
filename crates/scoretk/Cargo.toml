@@ -27,6 +27,7 @@ default = [
     "mei-export",
     "gabc-import",
     "gabc-export",
+    "finale-import",
 ]
 
 # Points d'accroche des convertisseurs optionnels. Tant qu'une feature est
@@ -51,6 +52,10 @@ gabc-export = ["dep:scoretk-gabc-export"]
 # stable `formats()`). Aucune direction n'est donc activée par défaut ici.
 capella-import = ["dep:scoretk-capella-import", "dep:scoretk-capella-common"]
 capella-export = ["dep:scoretk-capella-export"]
+
+# Lecture Finale uniquement : écrire un .musx demanderait de rechiffrer
+# score.dat et un EnigmaXML validé par Finale, sans oracle disponible.
+finale-import = ["dep:scoretk-finale-import"]
 # Gravure P1 (désactivée par défaut et dans le paquet wasm) : une seule portée,
 # sortie SVG. Aucune feature n'est activée par les autres formats.
 engrave = ["dep:scoretk-engrave", "dep:scoretk-render-svg"]
@@ -75,6 +80,7 @@ scoretk-gabc-export = { path = "../scoretk-gabc-export", optional = true }
 scoretk-capella-import = { path = "../scoretk-capella-import", optional = true }
 scoretk-capella-common = { path = "../scoretk-capella-common", optional = true }
 scoretk-capella-export = { path = "../scoretk-capella-export", optional = true }
+scoretk-finale-import = { path = "../scoretk-finale-import", optional = true }
 scoretk-engrave = { path = "../scoretk-engrave", optional = true }
 scoretk-render-svg = { path = "../scoretk-render-svg", optional = true }
 thiserror = { workspace = true }
@@ -106,6 +112,8 @@ scoretk-gabc-common = { path = "../scoretk-gabc-common" }
 scoretk-capella-import = { path = "../scoretk-capella-import" }
 scoretk-capella-export = { path = "../scoretk-capella-export" }
 scoretk-capella-common = { path = "../scoretk-capella-common" }
+scoretk-finale-import = { path = "../scoretk-finale-import" }
+flate2 = { workspace = true }
 quick-xml = { workspace = true }
 # Test d'identité entre les têtes de notes gravées et la carte des temps.
 scoretk-engrave = { path = "../scoretk-engrave" }

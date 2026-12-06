@@ -53,7 +53,7 @@ pub enum Error {
     ///
     /// [`Format::from_str`]: std::str::FromStr::from_str
     #[error(
-        "format inconnu : « {0} » (attendu mscz, mscx, musicxml, mxl, mei, ly, abc, midi, gabc ou capx)"
+        "format inconnu : « {0} » (attendu mscz, mscx, musicxml, mxl, mei, ly, abc, midi, gabc, musx ou capx)"
     )]
     FormatInconnu(String),
 
@@ -112,6 +112,11 @@ pub enum Error {
     /// `capella-export`).
     #[error("CapXML : {0}")]
     Capella(String),
+
+    /// Erreur renvoyée par la crate de lecture Finale (feature
+    /// `finale-import`). L'écriture `.musx` n'est pas branchée.
+    #[error("Finale : {0}")]
+    Finale(String),
 }
 
 impl Error {

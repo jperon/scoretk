@@ -34,6 +34,7 @@ scoretk = { path = "../scoretk", features = [
     "gabc-export",
     "capella-import",
     "capella-export",
+    "finale-import",
     "engrave",
 ] }
 clap = { workspace = true }

@@ -39,6 +39,7 @@
 //! | `gabc-export` | `scoretk-gabc-export` | [`write_gabc`] |
 //! | `capella-import` | `scoretk-capella-import` | [`read_capx`] |
 //! | `capella-export` | `scoretk-capella-export` | [`write_capx`] |
+//! | `finale-import` | `scoretk-finale-import` | [`read_musx`] |
 //!
 //! Chaque fonction a deux définitions exclusives : la vraie sous
 //! `#[cfg(feature = "…")]`, et un repli sous `#[cfg(not(feature = "…"))]` qui
@@ -88,6 +89,21 @@ non_branche!(
     "musescore-import",
     read_musescore(bytes: &[u8], format: Format) -> Result<Score>,
     format,
+    Lecture
+);
+
+// --- Finale (lecture) -----------------------------------------------------
+
+/// Lit un `.musx` (EnigmaXML) dans le modèle pivot.
+#[cfg(feature = "finale-import")]
+pub(crate) fn read_musx(bytes: &[u8]) -> Result<Score> {
+    scoretk_finale_import::read_musx(bytes).map_err(|error| Error::Finale(error.to_string()))
+}
+
+non_branche!(
+    "finale-import",
+    read_musx(bytes: &[u8]) -> Result<Score>,
+    Format::Musx,
     Lecture
 );
 
