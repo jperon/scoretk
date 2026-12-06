@@ -508,12 +508,17 @@ mod tests {
     #[test]
     fn formats_contract_keeps_eleven_entries() {
         let names: Vec<&str> = public_formats().iter().map(|info| info.name()).collect();
-        assert_eq!(
-            names,
-            [
-                "mscz", "mscx", "musicxml", "mxl", "mei", "ly", "abc", "midi", "gabc", "capx",
-                "musx"
-            ]
+        let expected = [
+            "mscz", "mscx", "musicxml", "mxl", "mei", "ly", "abc", "midi", "gabc", "capx", "musx",
+        ];
+        assert!(names.starts_with(&expected), "{names:?}");
+        // Un test de tout l'espace de travail active `engrave` sur la façade
+        // (unification des features) : `svg` s'ajoute alors en fin de liste.
+        assert!(
+            names.len() == expected.len()
+                || (names.len() == expected.len() + 1 && names.last() == Some(&"svg")),
+            "{names:?}"
         );
+        assert!(!names.contains(&"mus"));
     }
 }
