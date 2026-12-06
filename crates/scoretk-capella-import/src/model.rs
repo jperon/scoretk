@@ -211,9 +211,24 @@ pub struct System {
     pub page_break: bool,
 }
 
+/// Contenu de `<info>` (`CapXML-2.0.0.xsd`, type `Info`).
+#[derive(Clone, Debug, Default)]
+pub struct CapInfo {
+    /// Auteur/compositeur.
+    pub author: String,
+    /// Mots-clés, utilisés comme titre dans la convention de scoretk.
+    pub keywords: String,
+    /// Commentaire, utilisé comme parolier dans la convention de scoretk.
+    pub comment: String,
+    /// Logiciel d'origine, conservé comme version source.
+    pub encoding_software: String,
+}
+
 /// Partition CapXML intermédiaire.
 #[derive(Clone, Debug, Default)]
 pub struct Capella {
+    /// Métadonnées `<info>`.
+    pub info: CapInfo,
     /// Layouts de portées, dans l'ordre.
     pub layouts: Vec<Layout>,
     /// Accolades et crochets.

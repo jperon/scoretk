@@ -53,6 +53,15 @@ pub fn read(bytes: &[u8]) -> Result<Capella> {
         )));
     }
     let mut capella = Capella::default();
+    if let Some(info) = root.child("info") {
+        capella.info.author = info.child_text("author").unwrap_or_default().to_owned();
+        capella.info.keywords = info.child_text("keywords").unwrap_or_default().to_owned();
+        capella.info.comment = info.child_text("comment").unwrap_or_default().to_owned();
+        capella.info.encoding_software = info
+            .child_text("encodingSoftware")
+            .unwrap_or_default()
+            .to_owned();
+    }
     if let Some(layout) = root.child("layout") {
         read_layout(layout, &mut capella);
     }

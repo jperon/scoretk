@@ -66,8 +66,24 @@ pub fn score_xml(score: &Score, options: &CapellaOptions) -> Result<String, Erro
     writer.start_document();
     writer.start_element("score", &[("xmlns", NS_2_0)]);
 
+    // Ordre du schéma CapXML 2.0 (`Info`) : author, keywords, comment,
+    // encodingSoftware. Les champs vides sont omis (minOccurs="0").
     writer.start_element("info", &[]);
-    writer.tag("encodingSoftware", &options.software);
+    if !score.metadata.composer.is_empty() {
+        writer.tag("author", &score.metadata.composer);
+    }
+    if !score.metadata.work_title.is_empty() {
+        writer.tag("keywords", &score.metadata.work_title);
+    }
+    if !score.metadata.lyricist.is_empty() {
+        writer.tag("comment", &score.metadata.lyricist);
+    }
+    let software = if score.metadata.msc_version.is_empty() {
+        &options.software
+    } else {
+        &score.metadata.msc_version
+    };
+    writer.tag("encodingSoftware", software);
     writer.end_element();
 
     write_layout(&mut writer, score);

@@ -141,6 +141,31 @@ fn roundtrip_keeps_prolong_flag() {
 }
 
 #[test]
+fn roundtrip_keeps_info_metadata() {
+    let xml = include_str!("../../scoretk-capella-import/tests/data/tempo-metadata.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+    let metadata = |score: &Score| {
+        (
+            score.metadata.composer.clone(),
+            score.metadata.work_title.clone(),
+            score.metadata.lyricist.clone(),
+            score.metadata.msc_version.clone(),
+        )
+    };
+    assert_eq!(
+        metadata(&original),
+        (
+            "Ada Composer".to_owned(),
+            "Spring Song".to_owned(),
+            "Lyrics by Bea Poet".to_owned(),
+            "capella 10".to_owned(),
+        )
+    );
+    assert_eq!(metadata(&rewritten), metadata(&original));
+}
+
+#[test]
 fn roundtrip_keeps_system_tempo() {
     let xml = include_str!("../../scoretk-capella-import/tests/data/tempo-metadata.score.xml");
     let original = read_capx(&zip_xml(xml)).unwrap();

@@ -212,6 +212,19 @@ fn reads_explicit_accidental_display() {
     );
 }
 
+/// Le schéma CapXML n'a pas de champs dédiés au titre ou au parolier : sa
+/// convention réversible est `keywords` → titre, `comment` → parolier,
+/// `author` → compositeur et `encodingSoftware` → version source.
+#[test]
+fn reads_info_into_score_metadata() {
+    let score =
+        read_capx(&zip_xml(include_str!("data/tempo-metadata.score.xml"))).expect("CapXML valide");
+    assert_eq!(score.metadata.composer, "Ada Composer");
+    assert_eq!(score.metadata.work_title, "Spring Song");
+    assert_eq!(score.metadata.lyricist, "Lyrics by Bea Poet");
+    assert_eq!(score.metadata.msc_version, "capella 10");
+}
+
 #[test]
 fn reads_notes_measures_and_lyrics() {
     let score = read_capx(&capx()).expect("CapXML valide");

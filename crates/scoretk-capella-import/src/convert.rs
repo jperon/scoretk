@@ -62,6 +62,13 @@ type TimeChange = (Fraction, Fraction, i64);
 /// Conversion complète.
 pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
     let mut score = Score::new();
+    score.metadata.composer.clone_from(&cap.info.author);
+    score.metadata.work_title.clone_from(&cap.info.keywords);
+    score.metadata.lyricist.clone_from(&cap.info.comment);
+    score
+        .metadata
+        .msc_version
+        .clone_from(&cap.info.encoding_software);
     let mut streams = collect_streams(cap);
     let layout_to_staff = build_parts(cap, &mut score);
     let (boundaries, changes) = measure_boundaries(cap, &streams);
