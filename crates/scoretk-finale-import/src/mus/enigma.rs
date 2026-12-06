@@ -641,6 +641,24 @@ fn write_clef_defs(out: &mut String, index: &Index, platform: Platform) {
     }
 }
 
+/// Groupes de portées et accolades de piano (`details/staff_group.cpp:26-27,311-318`).
+fn write_staff_groups(out: &mut String, index: &Index) {
+    const GROUP_CLASS: u16 = 0x0421; // "NG"
+    const GROUP_TAG: u16 = 0x4e47;
+    for row in index.details(GROUP_CLASS).chain(index.details(GROUP_TAG)) {
+        if row.words.len() < 6 {
+            continue;
+        }
+        let start = row.words[0];
+        let end = row.words[1];
+        let style = row.words[5];
+        out.push_str(&format!(
+            "<staffGroup cmper=\"{}\"><startInst>{start}</startInst><endInst>{end}</endInst><bracket><id>{style}</id></bracket></staffGroup>",
+            row.cmper1
+        ));
+    }
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(
     index: &Index,
@@ -750,6 +768,7 @@ pub fn enigma_xml(
     write_smart_shape_marks(&mut out, index);
     write_articulation_assigns(&mut out, index);
     write_tuplets(&mut out, index);
+    write_staff_groups(&mut out, index);
     out.push_str("</details>");
     write_entries(&mut out, index, order, epoch);
     out.push_str("<texts>");

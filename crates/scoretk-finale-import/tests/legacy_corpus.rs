@@ -124,6 +124,7 @@ fn versioned_pairs_match_their_finale_conversions() {
         let a = count(&legacy);
         let b = count(&converted);
         println!("{name}: legacy {a:?} / Finale {b:?}");
+        assert_eq!(a.parts, b.parts, "{name}: parts");
         assert_eq!(a.measures, b.measures, "{name}: measures");
         assert_eq!(a.notes, b.notes, "{name}: notes");
         assert_eq!(a.lyrics, b.lyrics, "{name}: lyrics");
