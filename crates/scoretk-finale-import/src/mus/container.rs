@@ -97,6 +97,8 @@ pub struct Container {
     pub byte_order: ByteOrder,
     /// Blocs utiles, dans l'ordre du fichier.
     pub blocks: Vec<Block>,
+    /// Région de texte des fichiers à bannière Coda (`mus_container.cpp:343-393`).
+    pub text_region: Vec<u8>,
 }
 
 /// Lit un entier de 16 bits dans l'ordre déclaré (`mus_container.cpp:57-63`).
@@ -292,9 +294,7 @@ pub fn parse_container(bytes: &[u8]) -> Result<Container> {
         MusRecognition::Candidate => {}
     }
     if is_coda_banner(bytes) {
-        return Err(Error::UnsupportedVersion(
-            "Finale 1.x-2.6 (bannière Coda)".to_owned(),
-        ));
+        return parse_coda_container(bytes);
     }
     let order = stated_byte_order(bytes)
         .ok_or_else(|| Error::Decode("ordre des octets absent de l'en-tête".to_owned()))?;
@@ -365,7 +365,56 @@ pub fn parse_container(bytes: &[u8]) -> Result<Container> {
         epoch,
         byte_order: order,
         blocks,
+        text_region: Vec::new(),
     })
+}
+
+/// Chaîne de pools de l'ère Coda (`mus_container.cpp:349-393`) : chaque
+/// prologue de huit octets porte un nombre de pages de 512 octets et leur
+/// taille. Ce qui suit le dernier pool est la région de texte.
+fn parse_coda_container(bytes: &[u8]) -> Result<Container> {
+    let order = coda_byte_order(bytes)
+        .ok_or_else(|| Error::Decode("ordre des octets Coda introuvable".to_owned()))?;
+    let mut blocks = Vec::new();
+    let mut offset = DEFAULT_BODY_OFFSET;
+    let mut kind = 1u16;
+    while offset + 8 <= bytes.len() {
+        let pages = read_u32(&bytes[offset..offset + 4], order).unwrap_or(0) as usize;
+        let page_size = read_u32(&bytes[offset + 4..offset + 8], order).unwrap_or(0);
+        if page_size != DEFAULT_BODY_OFFSET as u32 {
+            break;
+        }
+        let body = offset + 8;
+        let span = pages * DEFAULT_BODY_OFFSET;
+        if span > MAX_DECODED_BLOCK || body + span > bytes.len() {
+            break;
+        }
+        blocks.push(Block {
+            kind,
+            data: bytes[body..body + span].to_vec(),
+        });
+        offset = body + span;
+        kind += 1;
+    }
+    Ok(Container {
+        epoch: Epoch::CodaBanner,
+        byte_order: order,
+        blocks,
+        text_region: bytes.get(offset..).unwrap_or_default().to_vec(),
+    })
+}
+
+/// L'ordre d'une bannière Coda se lit dans la taille de page du premier
+/// prologue (`mus_container.cpp:415-427`).
+fn coda_byte_order(bytes: &[u8]) -> Option<ByteOrder> {
+    let field = bytes.get(DEFAULT_BODY_OFFSET + 4..DEFAULT_BODY_OFFSET + 8)?;
+    if read_u32(field, ByteOrder::Little) == Some(DEFAULT_BODY_OFFSET as u32) {
+        return Some(ByteOrder::Little);
+    }
+    if read_u32(field, ByteOrder::Big) == Some(DEFAULT_BODY_OFFSET as u32) {
+        return Some(ByteOrder::Big);
+    }
+    None
 }
 
 #[cfg(test)]

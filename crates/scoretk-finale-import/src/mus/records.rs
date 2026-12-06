@@ -48,8 +48,10 @@ pub struct Row {
 /// Une entrée musicale : 38 octets (`legacy_record_index.h:174-180`).
 #[derive(Clone, Debug)]
 pub struct EntryRow {
-    /// Les 38 octets de l'entrée.
-    pub bytes: [u8; 38],
+    /// Les octets de l'entrée (38 pour les ères signées, 32 pour Coda).
+    pub bytes: Vec<u8>,
+    /// Numéro d'entrée, lu dans la ligne ou déduit de sa position.
+    pub number: u32,
 }
 
 /// Index complet d'un fichier `.mus`.
@@ -227,21 +229,33 @@ pub fn build_index(container: &Container) -> Index {
         )
     };
     let entry_bytes = block_data(entries_kind);
+    let coda = container.epoch == Epoch::CodaBanner;
+    let row_size = if coda { 32 } else { 38 };
     let entries = entry_bytes
-        .as_chunks::<38>()
-        .0
-        .iter()
-        .map(|chunk| {
-            let mut bytes = [0u8; 38];
-            bytes.copy_from_slice(chunk);
-            EntryRow { bytes }
+        .chunks(row_size)
+        .filter(|chunk| chunk.len() == row_size)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let number = if coda {
+                index as u32
+            } else {
+                read_u32(&chunk[0..4], order).unwrap_or(0)
+            };
+            EntryRow {
+                bytes: chunk.to_vec(),
+                number,
+            }
         })
         .collect();
+    let mut texts = block_data(texts_kind);
+    if coda && texts.is_empty() {
+        texts = container.text_region.clone();
+    }
     Index {
         others,
         details,
         entries,
-        texts: block_data(texts_kind),
+        texts,
     }
 }
 

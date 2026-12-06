@@ -28,7 +28,7 @@
 //! le reste de la chaîne (modèle pivot, MusicXML, MIDI…) est réutilisé tel quel.
 //! Les champs non nécessaires au modèle pivot ne sont pas émis.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::container::recognize_mus;
 use super::container::{parse_container, read_u16, read_u32, ByteOrder, Epoch, MusRecognition};
@@ -191,10 +191,10 @@ fn pitch_fields(tcd: u16) -> (i64, i64) {
 }
 
 /// Une entrée et ses lignes de continuation, indexées par numéro.
-fn group_entries(index: &Index, order: ByteOrder) -> BTreeMap<u32, Vec<&[u8; 38]>> {
-    let mut result: BTreeMap<u32, Vec<&[u8; 38]>> = BTreeMap::new();
+fn group_entries(index: &Index) -> BTreeMap<u32, Vec<&Vec<u8>>> {
+    let mut result: BTreeMap<u32, Vec<&Vec<u8>>> = BTreeMap::new();
     for entry in &index.entries {
-        let number = read_u32(&entry.bytes[0..4], order).unwrap_or(0);
+        let number = entry.number;
         if number != 0 {
             result.entry(number).or_default().push(&entry.bytes);
         }
@@ -202,9 +202,99 @@ fn group_entries(index: &Index, order: ByteOrder) -> BTreeMap<u32, Vec<&[u8; 38]
     result
 }
 
+/// Écrit les entrées de l'ère Coda : 32 octets par ligne, numéro = rang de
+/// ligne, notes réparties sur des fragments chaînés
+/// (`import/entries/entry.cpp:265-366`).
+fn write_coda_entries(out: &mut String, index: &Index, order: ByteOrder) {
+    out.push_str("<entries>");
+    let rows: BTreeMap<u32, &Vec<u8>> = index
+        .entries
+        .iter()
+        .map(|row| (row.number, &row.bytes))
+        .collect();
+    let mut fragments = BTreeSet::new();
+    for (&number, bytes) in &rows {
+        if number == 0 || fragments.contains(&number) || bytes.len() < 32 {
+            continue;
+        }
+        let long = |bytes: &Vec<u8>, offset: usize| {
+            read_u32(&bytes[offset..offset + 4], order).unwrap_or(0)
+        };
+        let flags = long(bytes, 20);
+        if flags & 0x8000_0000 == 0 {
+            continue;
+        }
+        let previous = long(bytes, 0);
+        let next = long(bytes, 4);
+        let duration = read_u16(&bytes[16..18], order).unwrap_or(0);
+        let mut note_rows = vec![*bytes];
+        let mut previous_fragment = number;
+        let mut next_fragment = long(bytes, 12);
+        while next_fragment != 0 && note_rows.len() < 6 {
+            let Some(candidate) = rows.get(&next_fragment) else {
+                break;
+            };
+            let candidate_flags = long(candidate, 20);
+            if fragments.contains(&next_fragment)
+                || long(candidate, 8) != previous_fragment
+                || long(candidate, 0) != 0
+                || long(candidate, 4) != 0
+                || candidate_flags & 0x8000_0000 == 0
+                || read_u16(&candidate[16..18], order).unwrap_or(0) != duration
+            {
+                break;
+            }
+            fragments.insert(next_fragment);
+            note_rows.push(candidate);
+            previous_fragment = next_fragment;
+            next_fragment = long(candidate, 12);
+        }
+        out.push_str(&format!(
+            "<entry entnum=\"{number}\" prev=\"{previous}\" next=\"{next}\"><dura>{duration}</dura>"
+        ));
+        if flags & 0x4000_0000 != 0 {
+            out.push_str("<isNote/>");
+        }
+        if flags & 0x3000_0000 != 0 {
+            out.push_str("<v2/>");
+        }
+        for note_row in note_rows {
+            for offset in [24usize, 28] {
+                let note_flags = long(note_row, offset);
+                if note_flags & 0x8000_0000 == 0 {
+                    continue;
+                }
+                let (harm_lev, harm_alt) = pitch_fields((note_flags & 0xffff) as u16);
+                out.push_str(&format!(
+                    "<note><harmLev>{harm_lev}</harmLev><harmAlt>{harm_alt}</harmAlt><isValid/>"
+                ));
+                for (mask, tag) in [
+                    (0x4000_0000u32, "tieStart"),
+                    (0x2000_0000, "tieEnd"),
+                    (0x0100_0000, "showAcci"),
+                    (0x0080_0000, "parenAcci"),
+                ] {
+                    if note_flags & mask != 0 {
+                        out.push('<');
+                        out.push_str(tag);
+                        out.push_str("/>");
+                    }
+                }
+                out.push_str("</note>");
+            }
+        }
+        out.push_str("</entry>");
+    }
+    out.push_str("</entries>");
+}
+
 /// Écrit l'élément `<entries>`.
-fn write_entries(out: &mut String, index: &Index, order: ByteOrder) {
-    let groups = group_entries(index, order);
+fn write_entries(out: &mut String, index: &Index, order: ByteOrder, epoch: Epoch) {
+    if epoch == Epoch::CodaBanner {
+        write_coda_entries(out, index, order);
+        return;
+    }
+    let groups = group_entries(index);
     out.push_str("<entries>");
     for (number, rows) in groups {
         let bytes = rows[0];
@@ -558,7 +648,7 @@ pub fn enigma_xml(index: &Index, order: ByteOrder, epoch: Epoch) -> String {
     write_smart_shape_marks(&mut out, index);
     write_articulation_assigns(&mut out, index);
     out.push_str("</details>");
-    write_entries(&mut out, index, order);
+    write_entries(&mut out, index, order, epoch);
     out.push_str("<texts>");
     for chunk in parse_text_chunks(&index.texts) {
         let body = escape(&chunk.body);
