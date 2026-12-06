@@ -370,10 +370,6 @@ fn subordinate_can_join(document: &Document, leader: &Element, other: &Element) 
 /// Nom d'une portée : `fullName`/`abbrvName` est un ID de `others/textBlock`,
 /// dont `textID` indexe `texts/blockText` (musxdom `Staff.cpp:284-292`).
 fn staff_name(document: &Document, id: i64) -> Option<String> {
-    let direct = document.block_text(id).map(str::to_owned);
-    if direct.is_some() {
-        return direct;
-    }
     document
         .elements("others", "textBlock")
         .into_iter()
@@ -381,6 +377,8 @@ fn staff_name(document: &Document, id: i64) -> Option<String> {
         .and_then(|block| block.child_int("textID"))
         .and_then(|number| document.block_text(number))
         .map(plain_text)
+        // Les fixtures synthétiques indexent directement `blockText`.
+        .or_else(|| document.block_text(id).map(str::to_owned))
 }
 
 /// Regroupement des portées par accolade de piano (`details/staffGroup` dont
