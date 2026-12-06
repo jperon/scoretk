@@ -4087,3 +4087,36 @@ headline assertion failed before the fix (`stem: got 1280, expected 767` at
 `tests/s25-taille-hampes.js`. Headless captures:
 `/tmp/cantus-staff-mag/before/staff-mag-{100,80,60}.png` and
 `/tmp/cantus-staff-mag/after/staff-mag-{100,80,60}.png`.
+
+## 56. Text advances on reduced staves (lyrics-staff-mag, 2026-12-06)
+
+The same reduced staves then exposed a second half of the same bug: syllables
+were drawn letter by letter ("M a g n i f i c a t") while the tenor at 100 %
+was normal. `scale_staff` shrank each `Geometry::Text` outline and its y, but
+Edwin pen advances had been computed at the unscaled page em and stayed put.
+
+MuseScore scales the whole text: `Staff::spatium` is `style().spatium() *
+staffMag` (`src/engraving/dom/staff.cpp:792-799`), and
+`TextFragment::calculatedFontSize` multiplies the style size by
+`spatiumScaling()` and `mag()` (`src/engraving/dom/textbase.cpp:935-947`);
+`spatiumScaling()` is `spatium()/defaultSpatium()` for a lyric, or the part's
+largest staff spatium for an instrument name (`:3421-3431`). Text items are
+spatium dependent by default (`src/engraving/dom/engravingobject.h:312`),
+so a 60 % staff gets 60 % lyrics — including 60 % advances. The Cantus
+"Taille du texte" knob is a separate em from `PageSpec` and is untouched.
+
+`place_text_kind` now takes the staff magnitude and uses
+`advance_em = staff_len(em, mag)` for the ink bounds, centring and pen
+increments, while the item's `size` stays the page em so `scale_staff` scales
+the outline exactly once. The magnitude is threaded through lyrics, stanza
+labels, hyphen/melisma dashes, staff text, tempo (including the metronome
+symbol's pen), harmony, rehearsal marks, voltas, repeat text and the
+dynamics/breath glyph offsets. Instrument names already carry their pre-scaled
+part magnitude (§ 41.2) and pass 1024.
+
+The red test `crates/scoretk-engrave/tests/lyrics_staff_mag.rs` measured an
+unchanged "Magnificat" advance at 60 % (`1057 → 1057`, expected 633); Cantus'
+`tests/s26-paroles-taille.js` measured an advance/height ratio ×1.67 on S1
+versus the tenor. Both pass after the fix. Headless captures:
+`/tmp/cantus-lyrics-mag/before/staff-mag-60.png` and
+`/tmp/cantus-lyrics-mag/after/staff-mag-60.png`.

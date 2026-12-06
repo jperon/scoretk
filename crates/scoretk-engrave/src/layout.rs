@@ -1813,6 +1813,7 @@ fn display_text(text: &str) -> String {
 
 /// Emits one Edwin glyph per character. `align` is 0 (left), 1 (centre) or
 /// 2 (right); the pen starts at `x` with a top at `y` (not the baseline).
+#[allow(clippy::too_many_arguments)] // page-local helper: list, run, style and staff magnitude
 pub(crate) fn place_text(
     out: &mut DisplayList,
     text: &str,
@@ -1821,8 +1822,9 @@ pub(crate) fn place_text(
     em: i32,
     bold: bool,
     align: u8,
+    mag: i32,
 ) {
-    place_text_kind(out, ItemKind::Text, text, x, y, em, bold, align);
+    place_text_kind(out, ItemKind::Text, text, x, y, em, bold, align, mag);
 }
 
 /// Same as [`place_text`], with an explicit display-list class (used by
@@ -1837,16 +1839,23 @@ pub(crate) fn place_text_kind(
     em: i32,
     bold: bool,
     align: u8,
+    mag: i32,
 ) {
     let text = display_text(text);
     let text = text.as_str();
+    // MuseScore reduces a staff's font (`TextFragment::calculatedFontSize`,
+    // `dom/textbase.cpp:935-947`) *and* its advances: Edwin advances are
+    // measured in the same em as the outline. `em` stays the page em so
+    // `DisplayItem::scale_staff` can scale the outline once; only the pen
+    // positions are scaled here, around the run's alignment point.
+    let advance_em = staff_len(em, mag);
     // Lyrics are centred on their *ink* bbox, not on the advance width: the
     // Edwin side bearings would otherwise leave the syllable off centre and
     // break the spacing reserved from the same ink bounds.
     let (ink_left, ink_right) = if kind == ItemKind::Lyrics {
-        crate::layout::text_ink_bounds(text, em, bold)
+        crate::layout::text_ink_bounds(text, advance_em, bold)
     } else {
-        (0, text_run_width(text, em, bold))
+        (0, text_run_width(text, advance_em, bold))
     };
     let width = ink_right - ink_left;
     let mut pen = match align {
@@ -1873,7 +1882,7 @@ pub(crate) fn place_text_kind(
         if text_glyph(codepoint, bold).is_some() {
             out.push(DisplayItem::text(kind, codepoint, pen, baseline, em, bold));
         }
-        pen += text_advance(codepoint, em, bold);
+        pen += text_advance(codepoint, advance_em, bold);
     }
 }
 
@@ -1891,9 +1900,10 @@ fn place_text_baseline(
     em: i32,
     bold: bool,
     align: u8,
+    mag: i32,
 ) {
     let top = baseline - text_cap_height(text, em, bold);
-    place_text_kind(out, kind, text, x, top, em, bold, align);
+    place_text_kind(out, kind, text, x, top, em, bold, align, mag);
 }
 
 /// Lyrics below their staff, as Edwin text in their own display-list class.
@@ -1914,6 +1924,7 @@ pub(crate) fn place_lyrics(
     below_offsets: &[i32],
     above_offsets: &[i32],
     max_verse_above: usize,
+    mag: i32,
 ) {
     for lyric in lyrics {
         let text = &lyric.text;
@@ -1947,7 +1958,17 @@ pub(crate) fn place_lyrics(
         // A melisma-only syllable with no text of its own would be left
         // aligned (`lyricsMelismaAlign`), which this plain-text subset does
         // not emit separately.
-        place_text_kind(out, ItemKind::Lyrics, text, x + SP / 2, top, em, false, 1);
+        place_text_kind(
+            out,
+            ItemKind::Lyrics,
+            text,
+            x + SP / 2,
+            top,
+            em,
+            false,
+            1,
+            mag,
+        );
     }
 }
 
@@ -1969,6 +1990,7 @@ fn place_stanza(
     below_offsets: &[i32],
     above_offsets: &[i32],
     max_verse_above: usize,
+    mag: i32,
 ) {
     let line = if lyric.placement == Placement::Above {
         lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
@@ -1987,7 +2009,7 @@ fn place_stanza(
     };
     let baseline = top + text_cap_height("M", em, false);
     // `place_lyrics` centres the syllable's ink on `event_x + SP / 2`.
-    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, em, false);
+    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, staff_len(em, mag), false);
     let syllable_left = event_x + SP / 2 - (ink_right - ink_left) / 2;
     let Some(label) = lyric.stanza.as_deref() else {
         return;
@@ -1996,11 +2018,12 @@ fn place_stanza(
         out,
         ItemKind::Stanza,
         label,
-        syllable_left - LYRIC_WORD_SPACE,
+        syllable_left - staff_len(LYRIC_WORD_SPACE, mag),
         baseline,
         em,
         false,
         2,
+        mag,
     );
 }
 
@@ -2035,21 +2058,23 @@ fn plan_lyric_lines(
     above_offsets: &[i32],
     max_verse_above: usize,
     part: usize,
+    mag: i32,
 ) {
     // `styledef.cpp:82` (`lyricsDashMaxDistance` 16 sp, not overridden by the
     // private score): one dash per 16 sp of gap at most, rounded down, or up
     // when the first and last gaps are half (`lyricslayout.cpp:315-316`).
     const DASH_MAX_DISTANCE: i32 = 16 * SP;
     let first_line = staff_y + STAFF_HEIGHT + spec.lyrics_pos_below;
+    let advance_em = staff_len(em, mag);
     for (index, (x, event)) in events.iter().enumerate() {
         for lyric in &event.lyrics {
             if lyric.text.is_empty() {
                 continue;
             }
-            let (_, ink_right) = text_ink_bounds(&lyric.text, em, false);
+            let (_, ink_right) = text_ink_bounds(&lyric.text, advance_em, false);
             // `place_text_kind` centres the run with its advance width, so
             // the glyph ink sits at `origin - advance / 2 + ink`.
-            let advance = text_run_width(&lyric.text, em, false);
+            let advance = text_run_width(&lyric.text, advance_em, false);
             let line = if lyric.placement == Placement::Above {
                 lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
             } else {
@@ -2070,7 +2095,7 @@ fn plan_lyric_lines(
             let y = text_baseline
                 - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
                 - spec.lyrics_dash_width / 2;
-            let text_right = *x + SP / 2 - advance / 2 + ink_right;
+            let text_right = *x + staff_len(SP / 2, mag) - advance / 2 + ink_right;
 
             if lyric.melisma {
                 // `LyricsLayout::createOrRemoveLyricsLine` ends the line at
@@ -2099,8 +2124,9 @@ fn plan_lyric_lines(
                             .map(|(next, _)| *next)
                     })
                     .unwrap_or(right);
-                let start = text_right + spec.lyrics_melisma_pad;
-                let end = (end - spec.lyrics_melisma_pad).max(start + LYRIC_LINE_WIDTH);
+                let pad = staff_len(spec.lyrics_melisma_pad, mag);
+                let start = text_right + pad;
+                let end = (end - pad).max(start + LYRIC_LINE_WIDTH);
                 // `layoutMelismaLine` adds one continuous LineF. A melisma
                 // overrides the hyphen of a `Begin`/`Middle` syllable: there
                 // is only one separator per syllable. The line is drawn for
@@ -2148,10 +2174,13 @@ fn plan_lyric_lines(
             if next_text.starts_with('-') {
                 continue;
             }
-            let next_ink = text_ink_bounds(next_text, em, false);
-            let next_left = next_x + SP / 2 - text_run_width(next_text, em, false) / 2 + next_ink.0;
-            let start = text_right + spec.lyrics_dash_pad;
-            let end = next_left - spec.lyrics_dash_pad;
+            let next_ink = text_ink_bounds(next_text, advance_em, false);
+            let next_left = next_x + staff_len(SP / 2, mag)
+                - text_run_width(next_text, advance_em, false) / 2
+                + next_ink.0;
+            let dash_pad = staff_len(spec.lyrics_dash_pad, mag);
+            let start = text_right + dash_pad;
+            let end = next_left - dash_pad;
             let gap = end - start;
             if gap <= 0 {
                 continue;
@@ -2159,12 +2188,13 @@ fn plan_lyric_lines(
             // `lyricslayout.cpp:315-320`: count by `lyricsDashMaxDistance`,
             // then force at least one dash when `lyricsDashForce` is set or
             // the gap exceeds `lyricsDashMinLength`.
-            let mut count = if gap > DASH_MAX_DISTANCE {
-                (gap + DASH_MAX_DISTANCE - 1) / DASH_MAX_DISTANCE
+            let max_distance = staff_len(DASH_MAX_DISTANCE, mag).max(1);
+            let mut count = if gap > max_distance {
+                (gap + max_distance - 1) / max_distance
             } else {
-                gap / DASH_MAX_DISTANCE
+                gap / max_distance
             };
-            if gap > spec.lyrics_dash_min || spec.lyrics_dash_force {
+            if gap > staff_len(spec.lyrics_dash_min, mag) || spec.lyrics_dash_force {
                 count = count.max(1);
             }
             // `:326-339`: a forced dash on a short gap is widened to
@@ -2172,7 +2202,7 @@ fn plan_lyric_lines(
             // centre. The horizontal spacing reserves that room, so the
             // extension stays inside the two syllables' ink; it never draws
             // on top of them (`startX -= 0.5 * diff`, `endX += 0.5 * diff`).
-            let shortfall = (spec.lyrics_dash_min - gap).max(0);
+            let shortfall = (staff_len(spec.lyrics_dash_min, mag) - gap).max(0);
             let left = (start - shortfall / 2).max(text_right);
             let right = (end + shortfall / 2).min(next_left);
             let length = right - left;
@@ -2210,7 +2240,9 @@ fn plan_lyric_lines(
 /// of `styledef.cpp` (title centred, subtitle centred, composer right).
 fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
-        place_text(out, &line.text, line.x, line.y, line.em, false, line.align);
+        place_text(
+            out, &line.text, line.x, line.y, line.em, false, line.align, 1024,
+        );
     }
 }
 
@@ -2923,6 +2955,7 @@ fn place_repeat_marks(
     part: usize,
     spec: &PageSpec,
     base: &Skyline,
+    staff_mag: i32,
 ) {
     // `Fine`, `To Coda`, `D.S. al Fine`… and the segno/coda symbols follow
     // the same "Taille du texte" knob as every other written indication:
@@ -2963,7 +2996,7 @@ fn place_repeat_marks(
             items.push(DisplayItem::glyph_mag(
                 kind,
                 index,
-                x - width / 2,
+                staff_x(x, x - width / 2, staff_mag),
                 baseline,
                 mag,
             ));
@@ -2978,6 +3011,7 @@ fn place_repeat_marks(
                 repeat_text_em,
                 false,
                 align,
+                staff_mag,
             );
         } else {
             continue;
@@ -3115,6 +3149,7 @@ fn place_directions(
     part: usize,
     spec: &PageSpec,
     base: &Skyline,
+    staff_mag: i32,
 ) {
     // Every text family goes through `text_font_em`: with cantus' `lyricSize`
     // it keeps its 4.7.4 style ratio to the effective lyric em (10/10 for
@@ -3174,7 +3209,7 @@ fn place_directions(
                     out.push(DisplayItem::glyph_mag(
                         ItemKind::Dynamic,
                         index,
-                        x + head_centre - optical,
+                        staff_x(x, x + head_centre - optical, staff_mag),
                         origin_y,
                         mag,
                     ));
@@ -3201,7 +3236,7 @@ fn place_directions(
                     out.push(DisplayItem::glyph_mag(
                         ItemKind::Breath,
                         index,
-                        x - units_to_fixed(outline.bbox[2]),
+                        staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag),
                         origin_y,
                         1024,
                     ));
@@ -3229,16 +3264,17 @@ fn place_directions(
                     // printable width, stacking extra lines above the
                     // anchored one.
                     let mut lines = Vec::new();
+                    let staff_text_adv = staff_len(staff_text_em, staff_mag);
                     for logical in text.split('\n') {
                         lines.extend(crate::credits::wrap_line(
                             logical,
-                            staff_text_em,
+                            staff_text_adv,
                             spec.printable_width,
                         ));
                     }
                     let widest = lines
                         .iter()
-                        .map(|line| text_run_width(line, staff_text_em, false))
+                        .map(|line| text_run_width(line, staff_text_adv, false))
                         .max()
                         .unwrap_or(0);
                     let left = spec.margin_left;
@@ -3256,6 +3292,7 @@ fn place_directions(
                             staff_text_em,
                             false,
                             0,
+                            staff_mag,
                         );
                     }
                 }
@@ -3277,6 +3314,7 @@ fn place_directions(
                         rehearsal_em,
                         true,
                         1,
+                        staff_mag,
                     );
                 }
                 DirectionKind::Volta { text } => {
@@ -3297,6 +3335,7 @@ fn place_directions(
                         volta_em,
                         false,
                         0,
+                        staff_mag,
                     );
                 }
                 DirectionKind::Harmony { text } => {
@@ -3316,6 +3355,7 @@ fn place_directions(
                         harmony_em,
                         false,
                         0,
+                        staff_mag,
                     );
                 }
                 DirectionKind::Tempo { text } => {
@@ -3338,8 +3378,10 @@ fn place_directions(
                                     baseline,
                                     mag,
                                 ));
-                                pen +=
-                                    units_to_fixed(outline.bbox[2] - outline.bbox[0]) * mag / 1024;
+                                pen += staff_len(
+                                    units_to_fixed(outline.bbox[2] - outline.bbox[0]) * mag / 1024,
+                                    staff_mag,
+                                );
                                 continue;
                             }
                         }
@@ -3353,8 +3395,9 @@ fn place_directions(
                                 tempo_em,
                                 true,
                                 0,
+                                staff_mag,
                             );
-                            pen += text_run_width(&text, tempo_em, true);
+                            pen += staff_len(text_run_width(&text, tempo_em, true), staff_mag);
                         }
                     }
                 }
@@ -3444,6 +3487,7 @@ pub fn build_page_with_skylines(
                 text_font_em(spec, MEASURE_NUMBER_FONT_SIZE),
                 false,
                 1,
+                1024,
             );
         }
         let groups = crate::decor::barline_groups(decor_staffs);
@@ -3605,6 +3649,7 @@ pub fn build_page_with_skylines(
                     part,
                     spec,
                     &base,
+                    staff_mag,
                 );
             }
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
@@ -3645,6 +3690,7 @@ pub fn build_page_with_skylines(
                     &below_offsets,
                     &above_offsets,
                     max_verse_above,
+                    staff_mag,
                 );
                 out.set_note(None);
                 for lyric in &event.lyrics {
@@ -3661,6 +3707,7 @@ pub fn build_page_with_skylines(
                         &below_offsets,
                         &above_offsets,
                         max_verse_above,
+                        staff_mag,
                     );
                 }
             }
@@ -3675,6 +3722,7 @@ pub fn build_page_with_skylines(
                 &above_offsets,
                 max_verse_above,
                 part,
+                staff_mag,
             );
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
@@ -3702,6 +3750,7 @@ pub fn build_page_with_skylines(
                             part,
                             spec,
                             &base,
+                            staff_mag,
                         );
                     }
                     mark_x += grids[measure].end();
@@ -3899,6 +3948,7 @@ mod tests {
             &[],
             0,
             0,
+            1024,
         );
         out.items
     }
@@ -4019,6 +4069,7 @@ mod tests {
             &[],
             &[],
             0,
+            1024,
         );
         assert_eq!(out.count(ItemKind::Lyrics), 2); // one Edwin glyph per character
         for item in &out.items {
@@ -4048,6 +4099,7 @@ mod tests {
             &[],
             &[],
             0,
+            1024,
         );
         assert_eq!(out.count(ItemKind::Lyrics), 2);
         for item in &out.items {
@@ -4088,6 +4140,7 @@ mod tests {
             &[],
             &[],
             0,
+            1024,
         );
         let first_line = 5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below;
         let expected = first_line + em * 906 / 1000;
@@ -4289,7 +4342,18 @@ mod tests {
         // The page pass hands the *segment* x to `place_lyrics`, which adds
         // the half-space centring once.
         for (x, event) in &events {
-            place_lyrics(&mut text, &event.lyrics, *x, 5 * SP, em, &spec, &[], &[], 0);
+            place_lyrics(
+                &mut text,
+                &event.lyrics,
+                *x,
+                5 * SP,
+                em,
+                &spec,
+                &[],
+                &[],
+                0,
+                1024,
+            );
         }
         let glyphs: Vec<_> = text
             .items
@@ -4461,6 +4525,7 @@ mod tests {
             &moves,
             &[],
             0,
+            1024,
         );
         for item in &out.items {
             assert!(item.origin().1 >= 10 * SP + STAFF_HEIGHT + spec.lyrics_pos_below + SP);
@@ -4513,6 +4578,7 @@ mod tests {
             &[],
             &moves,
             0,
+            1024,
         );
         for item in &out.items {
             let (_, y) = item.origin();
@@ -4549,6 +4615,7 @@ mod tests {
                 &[0],
                 &[],
                 0,
+                1024,
             );
         }
         let baselines: Vec<i32> = out
@@ -5402,7 +5469,7 @@ mod tests {
     fn named_entities_are_drawn_as_characters() {
         let glyphs = |text: &str| {
             let mut list = DisplayList::new(0);
-            place_text(&mut list, text, 0, 0, 1024, false, 0);
+            place_text(&mut list, text, 0, 0, 1024, false, 0, 1024);
             list.items
                 .iter()
                 .filter_map(|item| match item.geometry {
