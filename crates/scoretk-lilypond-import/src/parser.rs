@@ -43,6 +43,7 @@ use crate::ast::{
 };
 use crate::lexer::{self, Kind, Token};
 use crate::pitch::{self, Language};
+use crate::scores::{self, ScoreCandidate, ScoreCandidates};
 use crate::warnings::Warnings;
 use scoretk_lilypond_common::clefs;
 
@@ -77,6 +78,10 @@ pub(crate) struct Parser<'a> {
     pending_invisible_ottava: bool,
     /// Partitions rencontrées au niveau supérieur, dans l'ordre du fichier.
     partitions: Vec<Partition>,
+    /// `\book`/`\bookpart` rencontrés, dans l'ordre du fichier.
+    books: Vec<BookInfo>,
+    /// `\book` en cours, indexé dans `books`.
+    current_book: Option<usize>,
     /// `\transposition` trouvé dans le bloc `\midi` de la partition courante.
     midi_transposition: Option<PitchSpec>,
     /// Le bloc `\midi` déplace `Staff_performer` de `Staff` vers `Voice` :
@@ -88,6 +93,8 @@ pub(crate) struct Parser<'a> {
     last_markup_fontsize: Option<f64>,
     /// Champ `\header` en cours d'analyse, pour les marqueurs de markup.
     current_header_field: Option<String>,
+    /// Champs du `\header` d'un `\score` en cours d'analyse (`piece`, `title`).
+    pending_score_header: Option<Vec<(String, String)>>,
     /// Champs `\header` dont le markup contient `\bold`.
     header_bold_fields: Vec<String>,
     /// Vélocité lue dans `\set Staff.midiMinimumVolume = #n` (§24.4.2),
@@ -221,10 +228,24 @@ struct MusicFunction {
     warned: bool,
 }
 
+/// Métadonnées d'un `\book`, relevées à la fin de son bloc.
+struct BookInfo {
+    /// `bookOutputSuffix` déclaré dans le `\header` du `\book`.
+    output_suffix: Option<String>,
+    /// Titre déclaré dans le `\header` du `\book`.
+    title: Option<String>,
+}
+
 /// Une partition lue au niveau supérieur du fichier.
 struct Partition {
     /// Arbre de la partition.
     score: ScoreAst,
+    /// `\book` d'appartenance, le cas échéant.
+    book: Option<usize>,
+    /// Champs du `\header` propre à cette partition (`piece` notamment).
+    header: HeaderAst,
+    /// `\transpose` vu dans les jetons du `\score`.
+    transpose: bool,
     /// Vrai pour un bloc `\score` explicite.
     explicit: bool,
     /// Blocs de sortie vus dans ce `\score` (§24.3 : `\midi` sans `\layout`
@@ -383,11 +404,26 @@ fn scheme_tag_names(datum: &str) -> Vec<String> {
     }
 }
 
-/// Résultat de l'analyse.
+/// Résultat de l'analyse, avec la recommandation historique.
 pub(crate) fn parse(
     source: &str,
     resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
     warnings: &mut Warnings,
+) -> Document {
+    parse_with_score(source, resolve, warnings, None)
+}
+
+/// Résultat de l'analyse, avec une partition choisie explicitement.
+///
+/// `score` est l'index de [`ScoreCandidates`] ; `None` suit la recommandation.
+/// Un index hors limites est signalé dans `Document::score_selection_error` :
+/// l'appelant public en fait une erreur, plutôt que de lire une autre
+/// partition que celle demandée.
+pub(crate) fn parse_with_score(
+    source: &str,
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+    warnings: &mut Warnings,
+    score: Option<usize>,
 ) -> Document {
     let tokens = crate::include::expand(source, resolve, warnings);
     let mut parser = Parser {
@@ -404,11 +440,14 @@ pub(crate) fn parse(
         pending_invisible_rest: false,
         pending_invisible_ottava: false,
         partitions: Vec::new(),
+        books: Vec::new(),
+        current_book: None,
         midi_transposition: None,
         midi_voices_as_staves: false,
         staff_size: None,
         last_markup_fontsize: None,
         current_header_field: None,
+        pending_score_header: None,
         header_bold_fields: Vec::new(),
         pending_dynamic_velocity: None,
         pending_tremolo_kind: None,
@@ -436,7 +475,7 @@ pub(crate) fn parse(
         quotes: BTreeMap::new(),
         resolving_quotes: BTreeSet::new(),
     };
-    parser.document()
+    parser.document(score)
 }
 
 impl<'a> Parser<'a> {
@@ -536,8 +575,8 @@ impl<'a> Parser<'a> {
     // Document
     //------------------------------------------------------------------
 
-    /// Analyse un document complet.
-    fn document(&mut self) -> Document {
+    /// Analyse un document complet, en sélectionnant une partition.
+    fn document(&mut self, score: Option<usize>) -> Document {
         let mut document = Document {
             language: "nederlands".to_owned(),
             ..Document::default()
@@ -566,28 +605,68 @@ impl<'a> Parser<'a> {
             .get("showLastLength")
             .map(|music| music_duration(music, Duration::whole()));
 
-        // Le modèle sert d'abord à l'affichage (Cantus, liseuse) : il vient du
-        // premier `\score` gravé, celui qui porte `\layout` ou qui n'a ni
-        // `\layout` ni `\midi`. Un score `\midi`-seul ne fournit le modèle que
-        // s'il n'existe aucune partition gravée. À égalité, le premier gagne ;
-        // un `\score` explicite reste prioritaire sur la musique de haut niveau.
-        let est_grave = |partition: &Partition| partition.has_layout || !partition.has_midi;
-        let engraved = self
-            .partitions
-            .iter()
-            .position(|partition| partition.explicit && est_grave(partition))
-            .or_else(|| {
-                self.partitions
-                    .iter()
-                    .position(|partition| !partition.explicit && est_grave(partition))
-            })
-            .or_else(|| {
-                self.partitions
-                    .iter()
-                    .position(|partition| partition.explicit)
-                    .or((!self.partitions.is_empty()).then_some(0))
-            });
-        if let Some(engraved) = engraved {
+        // Les candidates sont relevés avant tout choix : les index sont ceux
+        // de `list_lilypond_scores` et restent stables, quel que soit le
+        // `\score` finalement lu.
+        document.candidates = ScoreCandidates {
+            scores: self
+                .partitions
+                .iter()
+                .enumerate()
+                .map(|(index, partition)| {
+                    let (staves, group_types, elements) = scores::score_stats(&partition.score);
+                    let book = partition.book.and_then(|index| self.books.get(index));
+                    let title = partition
+                        .header
+                        .get("title")
+                        .or_else(|| book.and_then(|book| book.title.as_deref()))
+                        .or_else(|| document.header.get("title"))
+                        .map(str::to_owned);
+                    let piece = partition.header.get("piece").map(str::to_owned);
+                    ScoreCandidate {
+                        index,
+                        book: partition.book,
+                        book_output_suffix: book.and_then(|book| book.output_suffix.clone()),
+                        title,
+                        piece,
+                        staves,
+                        group_types,
+                        elements,
+                        has_layout: partition.has_layout,
+                        midi_only: partition.has_midi && !partition.has_layout,
+                        unfold_repeats: partition.unfold_repeats,
+                        transpose: partition.transpose,
+                        explicit: partition.explicit,
+                        line: partition.line,
+                        column: partition.column,
+                        recommended: false,
+                    }
+                })
+                .collect(),
+            recommended: None,
+        }
+        .with_recommendation();
+
+        // Le modèle sert d'abord à l'affichage (Cantus, liseuse) : sans index
+        // explicite, la recommandation exclut les `\score` `\midi` seuls et
+        // `\unfoldRepeats`, préfère `\layout` puis la partition la plus
+        // complète, sur la règle historique (explicite avant implicite, premier
+        // à égalité). Voir `scores::recommend`.
+        if self.partitions.is_empty() {
+            return document;
+        }
+        let engraved = match score {
+            Some(index) if index >= self.partitions.len() => {
+                document.score_selection_error = Some(format!(
+                    "index de partition {index} hors limites (0..{})",
+                    self.partitions.len() - 1
+                ));
+                return document;
+            }
+            Some(index) => index,
+            None => document.candidates.recommended.unwrap_or(0),
+        };
+        {
             // LilyPond écrit un MIDI par score qui porte `\midi`, dans l'ordre
             // du fichier ; l'oracle retient le premier produit. Quand ce score
             // n'est pas la gravure, on ne lui demande que les écarts
@@ -702,9 +781,13 @@ impl<'a> Parser<'a> {
             }
             Kind::Command if token.text == "score" => {
                 self.position += 1;
-                let (score, has_layout, has_midi, unfold_repeats, articulate) = self.parse_score();
+                let (score, header, has_layout, has_midi, unfold_repeats, articulate, transpose) =
+                    self.parse_score();
                 self.partitions.push(Partition {
                     score,
+                    book: self.current_book,
+                    header,
+                    transpose,
                     explicit: true,
                     has_layout,
                     has_midi,
@@ -817,15 +900,34 @@ impl<'a> Parser<'a> {
     }
 
     /// Bloc `\book { … }` ou `\bookpart { … }` : mêmes éléments qu'au niveau
-    /// du fichier, `\score` et musique de haut niveau compris.
+    /// du fichier, `\score` et musique de haut niveau compris. Les `\score`
+    /// rencontrés portent l'index de ce `\book`, et son `\header` fournit
+    /// `bookOutputSuffix` et le titre du livre.
     fn parse_book(&mut self, document: &mut Document) {
         if !self.eat_punct('{') {
             return;
         }
+        let index = self.books.len();
+        let outer_book = self.current_book;
+        self.current_book = Some(index);
+        let header_start = document.header.entries.len();
+        self.books.push(BookInfo {
+            output_suffix: None,
+            title: None,
+        });
         while !self.at_end() && !self.eat_punct('}') {
             let before = self.position;
             self.toplevel_item(document);
             self.guard_progress(before);
+        }
+        self.current_book = outer_book;
+        let header = HeaderAst {
+            entries: document.header.entries[header_start..].to_vec(),
+            ..HeaderAst::default()
+        };
+        if let Some(book) = self.books.get_mut(index) {
+            book.output_suffix = header.get("bookOutputSuffix").map(str::to_owned);
+            book.title = header.get("title").map(str::to_owned);
         }
     }
 
@@ -881,6 +983,9 @@ impl<'a> Parser<'a> {
                 groups,
                 lyrics: Vec::new(),
             },
+            book: self.current_book,
+            header: HeaderAst::default(),
+            transpose: false,
             explicit: false,
             has_layout: false,
             has_midi: false,
@@ -919,6 +1024,9 @@ impl<'a> Parser<'a> {
             if !name.is_empty() {
                 header.entries.push((name, value));
             }
+        }
+        if let Some(fields) = self.pending_score_header.as_mut() {
+            fields.extend(header.entries.iter().cloned());
         }
         header.bold_fields = std::mem::take(&mut self.header_bold_fields);
         header
@@ -968,11 +1076,14 @@ impl<'a> Parser<'a> {
     // Bloc \score et contextes
     //------------------------------------------------------------------
 
-    /// Bloc `\score { … }`, avec les blocs de sortie vus (`\layout`, `\midi`).
-    fn parse_score(&mut self) -> (ScoreAst, bool, bool, bool, bool) {
+    /// Bloc `\score { … }`, avec les blocs de sortie vus (`\layout`, `\midi`)
+    /// et la présence d'un `\transpose` dans ses jetons.
+    fn parse_score(&mut self) -> (ScoreAst, HeaderAst, bool, bool, bool, bool, bool) {
+        let start = self.position;
         let mut score = ScoreAst::default();
         let mut has_layout = false;
         let mut has_midi = false;
+        self.pending_score_header = Some(Vec::new());
         self.midi_transposition = None;
         self.midi_voices_as_staves = false;
         // `\unfoldRepeats` est propre au score courant
@@ -983,7 +1094,16 @@ impl<'a> Parser<'a> {
         self.playback_articulate = false;
         if !self.eat_punct('{') {
             self.warn("\\score sans accolade");
-            return (score, has_layout, has_midi, false, false);
+            self.pending_score_header = None;
+            return (
+                score,
+                HeaderAst::default(),
+                has_layout,
+                has_midi,
+                false,
+                false,
+                false,
+            );
         }
         while !self.at_end() {
             if self.eat_punct('}') {
@@ -1023,12 +1143,24 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        // `\transpose` est une fonction musicale : le lui signaler suffit pour
+        // distinguer une gravure d'un `\score` MIDI transposé, même si la
+        // musique est fournie par une variable.
+        let transpose = self.tokens[start..self.position]
+            .iter()
+            .any(|token| token.kind == Kind::Command && token.text == "transpose");
+        let header = HeaderAst {
+            entries: self.pending_score_header.take().unwrap_or_default(),
+            ..HeaderAst::default()
+        };
         (
             score,
+            header,
             has_layout,
             has_midi,
             self.playback_unfold_repeats,
             self.playback_articulate,
+            transpose,
         )
     }
 
@@ -2949,9 +3081,13 @@ impl<'a> Parser<'a> {
         if self.peek().is_some_and(|token| token.is_command("score")) {
             let token = self.peek().cloned().expect("score token");
             self.position += 1;
-            let (score, has_layout, has_midi, unfold_repeats, articulate) = self.parse_score();
+            let (score, header, has_layout, has_midi, unfold_repeats, articulate, transpose) =
+                self.parse_score();
             self.partitions.push(Partition {
                 score,
+                book: self.current_book,
+                header,
+                transpose,
                 explicit: true,
                 has_layout,
                 has_midi,
@@ -9861,6 +9997,7 @@ mod tests {
             staff_size: None,
             last_markup_fontsize: None,
             current_header_field: None,
+            pending_score_header: None,
             header_bold_fields: Vec::new(),
             pending_dynamic_velocity: None,
             pending_tremolo_kind: None,
@@ -9868,6 +10005,8 @@ mod tests {
             pending_invisible_rest: false,
             pending_invisible_ottava: false,
             partitions: Vec::new(),
+            books: Vec::new(),
+            current_book: None,
             midi_transposition: None,
             midi_voices_as_staves: false,
             playback_articulate: false,
@@ -9926,6 +10065,7 @@ mod tests {
                 staff_size: None,
                 last_markup_fontsize: None,
                 current_header_field: None,
+                pending_score_header: None,
                 header_bold_fields: Vec::new(),
                 pending_dynamic_velocity: None,
                 pending_tremolo_kind: None,
@@ -9933,6 +10073,8 @@ mod tests {
                 pending_invisible_rest: false,
                 pending_invisible_ottava: false,
                 partitions: Vec::new(),
+                books: Vec::new(),
+                current_book: None,
                 midi_transposition: None,
                 midi_voices_as_staves: false,
                 playback_articulate: false,

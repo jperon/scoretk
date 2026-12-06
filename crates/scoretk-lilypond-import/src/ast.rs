@@ -829,6 +829,10 @@ pub(crate) struct Document {
     pub staff_size: Option<f64>,
     /// Bloc `\score`, s'il existe.
     pub score: Option<ScoreAst>,
+    /// Toutes les partitions candidates, avec la recommandation.
+    pub candidates: crate::scores::ScoreCandidates,
+    /// Message d'erreur quand un index de partition demandé n'existe pas.
+    pub score_selection_error: Option<String>,
     /// Écart chromatique (demi-tons) d'un second `\score` MIDI dont la musique
     /// est la même que la partition gravée enveloppée dans `\transpose`
     /// (Notation Reference §1.2.2, §24.3). `None` sinon : seul l'écrivain MIDI
