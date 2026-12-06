@@ -19,12 +19,13 @@
 # Build the four Android cdylibs consumed by the KOReader score plugin.
 #
 # Usage:
-#   nice -n 19 ionice -c3 scripts/build-ffi-android.sh
+#   nice -n 19 ionice -c3 scripts/build-ffi-android.sh [all|arm64|armv7|x86|x86_64]
 #
 # The script re-execs itself in `nix develop .#android`: the Rust toolchain
 # (including the four Android standard libraries) and the NDK come from
 # nixpkgs, never from rustup. API 21 is the minimum supported by KOReader, so
-# all four linkers are the API 21 clang wrappers. Builds run one ABI at a time.
+# all four linkers are the API 21 clang wrappers. By default the ABIs are
+# built one at a time; an explicit ABI builds only that one.
 #
 # Outputs:
 #   target/android/arm64-v8a/libscoretk_ffi.so
@@ -37,13 +38,25 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-if [[ -z "${ANDROID_NDK_HOME:-}" && -z "${SCORETK_FFI_IN_NIX_ANDROID:-}" ]]; then
+# The marker, not ANDROID_NDK_HOME, proves we are inside the Nix shell: CI
+# runners export ANDROID_NDK_HOME themselves, which must not short-circuit the
+# re-exec and leave us with a rustup cargo lacking the Android std (E0463).
+if [[ -z "${SCORETK_FFI_IN_NIX_ANDROID:-}" ]]; then
   export SCORETK_FFI_IN_NIX_ANDROID=1
   exec nix develop .#android -c bash "$0" "$@"
 fi
 
 : "${ANDROID_NDK_HOME:?ANDROID_NDK_HOME is missing: use nix develop .#android}"
-command -v cargo >/dev/null || { echo "cargo not found" >&2; exit 1; }
+
+# The Nix toolchain must be the only one visible in this shell, even when
+# rustup shims are on the inherited PATH.
+for tool in cargo rustc; do
+  tool_path=$(command -v "$tool" || true)
+  [[ "$tool_path" == /nix/store/* ]] || {
+    echo "$tool is not from Nix: ${tool_path:-not found}; use nix develop .#android" >&2
+    exit 1
+  }
+done
 
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 # Never let a rustup shim try to change the toolchain or install a target.
@@ -69,6 +82,14 @@ export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$clang_x86_64"
 
 build() {
   local target="$1" abi="$2"
+
+  local libdir
+  libdir=$(rustc --print target-libdir --target "$target")
+  [[ -d "$libdir" ]] || {
+    echo "missing std for $target: $libdir (the Nix toolchain must provide it)" >&2
+    exit 1
+  }
+
   cargo build --profile android -p scoretk-ffi --target "$target"
 
   local built="target/$target/android/libscoretk_ffi.so"
@@ -96,7 +117,33 @@ build() {
   fi
 }
 
-build aarch64-linux-android arm64-v8a
-build armv7-linux-androideabi armeabi-v7a
-build i686-linux-android x86
-build x86_64-linux-android x86_64
+[[ $# -le 1 ]] || {
+  echo "usage: $0 [all|arm64|armv7|x86|x86_64]" >&2
+  exit 2
+}
+
+case "${1:-all}" in
+  arm64)
+    build aarch64-linux-android arm64-v8a
+    ;;
+  armv7)
+    build armv7-linux-androideabi armeabi-v7a
+    ;;
+  x86)
+    build i686-linux-android x86
+    ;;
+  x86_64)
+    build x86_64-linux-android x86_64
+    ;;
+  all)
+    build aarch64-linux-android arm64-v8a
+    build armv7-linux-androideabi armeabi-v7a
+    build i686-linux-android x86
+    build x86_64-linux-android x86_64
+    ;;
+  *)
+    echo "unknown ABI: $1" >&2
+    echo "usage: $0 [all|arm64|armv7|x86|x86_64]" >&2
+    exit 2
+    ;;
+esac
