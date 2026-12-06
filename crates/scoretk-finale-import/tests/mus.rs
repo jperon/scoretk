@@ -259,19 +259,33 @@ fn legacy_and_finale_converted_scores_have_the_same_musical_counts() {
     let legacy = read_mus(&std::fs::read(path).unwrap()).unwrap();
     let converted = scoretk_finale_import::read_musx(&std::fs::read(reference).unwrap()).unwrap();
     println!(
-        "legacy: parts={} staves={} measures={} notes={}",
+        "legacy: parts={} staves={} measures={} notes={} lyrics={}",
         legacy.parts.len(),
         legacy.staves.len(),
         legacy.measures.len(),
-        legacy.notes.len()
+        legacy.notes.len(),
+        lyric_count(&legacy),
     );
     println!(
-        "Finale: parts={} staves={} measures={} notes={}",
+        "Finale: parts={} staves={} measures={} notes={} lyrics={}",
         converted.parts.len(),
         converted.staves.len(),
         converted.measures.len(),
-        converted.notes.len()
+        converted.notes.len(),
+        lyric_count(&converted),
     );
+    fn lyric_count(score: &scoretk_core::model::Score) -> usize {
+        score
+            .measures
+            .iter()
+            .flat_map(|measure| measure.segments_of_type(SegmentType::ChordRest))
+            .filter_map(|segment| {
+                segment.chord_rest(scoretk_core::model::Track::new(score.staves[0].id, 0))
+            })
+            .map(|chord| chord.lyrics.len())
+            .sum()
+    }
     assert_eq!(legacy.measures.len(), converted.measures.len());
     assert_eq!(legacy.notes.len(), converted.notes.len());
+    assert_eq!(lyric_count(&legacy), lyric_count(&converted));
 }

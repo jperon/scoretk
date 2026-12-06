@@ -434,8 +434,9 @@ The controlled `.mus`/`.musx` pairs used for measurement live in the MIT
 `tests/data/inputs/legacy-mus/` of <https://github.com/rpatters1/denigma>;
 none is versioned here. On the zlib-era pairs checked (F2008 and F2012
 families), note and measure counts are identical to Finale 27's conversion
-of the same documents; the Coda and DCL fixtures are recognized and rejected
-as unsupported. Reproduction:
+of the same documents; `F2008-16ths` has 8 notes / 1 measure on both sides,
+and `F2008-F2006-lyric-vcs` has 11 notes / 4 measures / 3 lyrics on both
+sides. The Coda and DCL fixtures are recognized and rejected as unsupported. Reproduction:
 
 ```sh
 SCORETK_MUS_CORPUS=/path/to/F2008-16ths.mus SCORETK_MUS_REFERENCE=/path/to/-finale27/F2008-16ths.musx   nix develop -c cargo test -p scoretk-finale-import --test mus -- --nocapture
