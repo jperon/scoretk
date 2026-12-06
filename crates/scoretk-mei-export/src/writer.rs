@@ -1278,15 +1278,18 @@ fn write_layer(
         }
         match &cr.kind {
             ChordRestKind::Rest(rest) if rest.full_measure => {
-                // `multiRest/@n` est le porteur MEI 5.1 d'un multi-repos
-                // (`att.numbered`, `mei_multiRest`) ; l'identifiant est
-                // unique par piste pour rester un `xml:id` valide.
+                // `multiRest/@num` est le porteur MEI 5.1 du nombre de
+                // mesures couvertes : `att.numbered` définit `@num`, pas `@n`
+                // (`mei-all-5.1.rng`, RNG `mei_att.numbered.attribute.num`).
+                // Verovio lit `ReadNumbered`, donc `@n` gravait « 1 » au lieu
+                // de « 15 ». L'identifiant est unique par piste pour rester un
+                // `xml:id` valide.
                 let rest_id = format!("mr{measure_index}s{}", track.raw());
                 if let Some(count) = measure.multi_measure_rest {
                     let count = count.to_string();
                     xml.tag_empty(
                         "multiRest",
-                        &[("xml:id", rest_id.as_str()), ("n", count.as_str())],
+                        &[("xml:id", rest_id.as_str()), ("num", count.as_str())],
                     );
                 } else {
                     xml.tag_empty("mRest", &[("xml:id", rest_id.as_str())]);
@@ -2516,6 +2519,7 @@ mod tests {
             "MEI 5.1 `<multiRest>` covers the three measures: {output}"
         );
         assert!(output.contains("<multiRest "), "{output}");
+        assert!(output.contains("num=\"3\""), "{output}");
         let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
         assert_eq!(back.measures.len(), 3, "{output}");
     }
