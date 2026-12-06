@@ -35,7 +35,7 @@ new third-party Cargo dependency was introduced by the GABC direction: the
 three new crates are workspace members using only `scoretk-core` and the
 already listed `thiserror`.
 
-### musxdom, denigma and finale-mus-reader (Finale format references, not linked)
+### musxdom, denigma, finale-mus-reader and zlib/blast (Finale references, not linked)
 
 The `scoretk-finale-import` crate implements the Finale `.musx` format.
 EnigmaXML has no official specification (Library of Congress fdd000358), so
@@ -53,8 +53,11 @@ Robert G. Patterson: container recognition and framing, normalized record
 pools and the layouts of the entry/staff/measure/frame/lyric/text records.
 The Rust files in `crates/scoretk-finale-import/src/mus/` are rewrites that
 cite the C++ file and lines. No C++ is distributed and no Cargo dependency
-was added. Its PKWARE DCL codec (`third_party/blast`) is deliberately **not**
-ported: the 2001-2006 era is recognized but rejected as unsupported.
+was added. The 2001-2006 DCL codec is ported from zlib's `contrib/blast/blast.c`,
+version 1.3 (Copyright (C) 2003, 2012, 2013 Mark Adler), under the **zlib
+license**, which permits redistribution under GPL-3.0-only with attribution.
+The Rust rewrite is `crates/scoretk-finale-import/src/mus/dcl.rs`; no C is
+compiled and no Cargo dependency was added for it.
 
 ### MEI Sample Encodings (measurement data, not linked)
 

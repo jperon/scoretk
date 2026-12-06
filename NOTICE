@@ -201,7 +201,7 @@ are re-expressed in the Rust code. The `.capx` test inputs used for measurement
 likewise stay outside the repository; only original CC0-1.0 fixtures are
 versioned in `crates/scoretk-capella-import/tests/data/`.
 
-## Code and behaviours reused from musxdom, denigma and finale-mus-reader
+## Code and behaviours reused from musxdom, denigma, finale-mus-reader and zlib/blast
 
 The `scoretk-finale-import` crate reads the Finale `.musx` format. No
 specification is published for EnigmaXML (Library of Congress fdd000358), so
@@ -226,6 +226,10 @@ licence**, Copyright (C) Robert Patterson:
   record pools (`src/records/legacy_record_index.cpp`) and the field layouts
   of entries, staves, measures, frames, lyric assignments and text chunks
   (`src/import/`). Its fixtures, authored by the same author, are MIT too.
+- **zlib `contrib/blast/blast.c`**, <https://github.com/madler/zlib>, version
+  1.3 (24 Aug 2013), Copyright (C) 2003, 2012, 2013 Mark Adler, **zlib
+  license**: the PKWare DCL inflater used for Finale 2001-2006 `.mus`
+  (`crates/scoretk-finale-import/src/mus/dcl.rs` is a Rust rewrite).
 
 All three licences permit redistribution under GPL-3.0-only with attribution. No
 upstream source file is distributed: the Rust files are rewrites and cite
