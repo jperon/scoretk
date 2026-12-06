@@ -140,17 +140,12 @@ fn write_layout(writer: &mut XmlWriter, score: &Score) {
     writer.start_element("staves", &[]);
     for (index, staff) in score.staves.iter().enumerate() {
         let part = score.part(staff.part);
+        // `description` est une clé de layout, pas un nom affiché : elle peut
+        // être inventée. Les noms d'instrument, eux, doivent rester vides si
+        // la source ne les portait pas (sinon MusicXML invente un `<part-name>`).
         let description = format!("Staff{}", index + 1);
-        let name = if part.long_name.is_empty() {
-            description.clone()
-        } else {
-            part.long_name.clone()
-        };
-        let abbrev = if part.short_name.is_empty() {
-            name.clone()
-        } else {
-            part.short_name.clone()
-        };
+        let name = &part.long_name;
+        let abbrev = &part.short_name;
         writer.start_element("staffLayout", &[("description", &description)]);
         writer.start_element(
             "notation",
@@ -166,9 +161,9 @@ fn write_layout(writer: &mut XmlWriter, score: &Score) {
         );
         writer.end_element(); // notation
         writer.tag_empty("distances", &[("top", "4"), ("bottom", "6")]);
-        writer.start_element("instrument", &[("name", &name), ("abbrev", &abbrev)]);
-        writer.tag("name", &name);
-        writer.tag("abbrev", &abbrev);
+        writer.start_element("instrument", &[("name", name), ("abbrev", abbrev)]);
+        writer.tag("name", name);
+        writer.tag("abbrev", abbrev);
         writer.tag("pairName", "");
         writer.tag("pairAbbrev", "");
         writer.end_element();

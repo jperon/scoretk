@@ -140,6 +140,31 @@ fn roundtrip_keeps_prolong_flag() {
     assert_eq!(original.tuplets[0].ratio, rewritten.tuplets[0].ratio);
 }
 
+/// Une portée sans nom dans la source doit rester sans nom : l'écrivain ne
+/// doit pas inventer `Staff1`, sinon l'export MusicXML diffère de c1.
+#[test]
+fn roundtrip_keeps_empty_staff_names_empty() {
+    use scoretk_capella_export::write_capx;
+
+    let xml = include_str!("../../scoretk-capella-import/tests/data/empty-names.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    assert!(original.parts[0].long_name.is_empty());
+    assert!(original.parts[0].short_name.is_empty());
+
+    let bytes = write_capx(&original).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut entry = archive.by_name("score.xml").unwrap();
+    let mut written = String::new();
+    std::io::Read::read_to_string(&mut entry, &mut written).unwrap();
+    assert!(written.contains("name=\"\" abbrev=\"\""), "{written}");
+    assert!(!written.contains("<name>Staff1</name>"), "{written}");
+
+    let rewritten = read_capx(&bytes).unwrap();
+    assert!(rewritten.parts[0].long_name.is_empty());
+    assert!(rewritten.parts[0].short_name.is_empty());
+    assert!(rewritten.parts[0].instrument.long_name.is_empty());
+}
+
 #[test]
 fn roundtrip_keeps_info_metadata() {
     let xml = include_str!("../../scoretk-capella-import/tests/data/tempo-metadata.score.xml");
