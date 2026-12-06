@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, BarLineType, ChordRest, ChordRestKind, Clef, ClefType,
     Duration, Dynamic, Fraction, Instrument, KeySig, Lyrics, LyricsSyllabic, Measure, Note, NoteId,
-    Part, Score, Segment, SegmentItem, SegmentType, Staff, StaffId, StaffText, TimeSig, Track,
-    Tuplet, TupletId,
+    Part, Score, Segment, SegmentItem, SegmentType, SpannerAnchor, Staff, StaffId, StaffText,
+    TimeSig, Track, Tuplet, TupletId,
 };
 use scoretk_xml_common::Element;
 
@@ -266,6 +266,20 @@ fn build_score(document: &Document) -> Result<Score> {
             );
         }
     }
+
+    let mut anchors = BTreeMap::new();
+    for located in &entries {
+        let Some(finale_staff) = parts.get(&located.staff) else {
+            continue;
+        };
+        let measure_index = located.measure as usize - 1;
+        let anchor = SpannerAnchor::new(
+            measure_ticks[measure_index] + located.position,
+            Track::new(*finale_staff, located.voice(has_v2)),
+        );
+        anchors.entry(located.entnum).or_insert(anchor);
+    }
+    crate::slurs::read_slurs(document, &anchors, &mut score);
 
     link_ties(&mut score, &ties);
     read_expressions(document, &parts, &measure_ticks, &mut score);

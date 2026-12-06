@@ -77,3 +77,12 @@ fn non_slur_smart_shape_is_ignored() {
     let score = read_musx(&musx_from_xml(&slur_xml("cresc"))).unwrap();
     assert!(score.spanners.is_empty());
 }
+
+#[test]
+fn degenerate_same_entry_slur_is_ignored() {
+    // musxdom `tests/entries/slurs.cpp:160-168` : un slur dont les deux
+    // extrémités sont la même entrée n'a pas d'étendue valide.
+    let xml = slur_xml("slurAuto").replace("<entryNum>2</entryNum>", "<entryNum>1</entryNum>");
+    let score = read_musx(&musx_from_xml(&xml)).unwrap();
+    assert!(score.spanners.is_empty());
+}

@@ -30,6 +30,7 @@ use scoretk_core::model::Score;
 pub mod container;
 pub mod document;
 pub mod reader;
+pub mod slurs;
 pub mod tables;
 pub mod voices;
 
