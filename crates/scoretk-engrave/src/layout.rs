@@ -2925,7 +2925,7 @@ fn autoplace_direction_run(
             });
         }
     }
-    let dy = bounds.map_or(0, |(x0, y0, x1, _)| {
+    let dy = bounds.map_or(0, |(x0, y0, x1, y1)| {
         if below {
             let Some(south) = base.south().max_at(x0, x1) else {
                 return 0;
@@ -2938,7 +2938,14 @@ fn autoplace_direction_run(
             let Some(north) = base.north().min_at(x0, x1) else {
                 return 0;
             };
-            (north + staff_y - spec.min_vertical_distance - y0).min(0)
+            // MuseScore measures the distance from the skyline to the whole
+            // incoming shape and moves it up by that gap plus `minDistance`
+            // (`autoplace.cpp:75,101-119`, `skyline.cpp:208-215`). For an
+            // item above the staff that means its **bottom** edge must clear
+            // the north skyline: using its top only subtracted one
+            // `minVerticalDistance` and drew a tempo over the staff text at
+            // the same segment (moonlight measure 1).
+            (north + staff_y - spec.min_vertical_distance - y1).min(0)
         }
     });
     for item in &mut out.items[start..] {
