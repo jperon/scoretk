@@ -334,3 +334,13 @@ fn dcl_era_fixtures_are_read() {
         assert!(!score.measures.is_empty(), "{name}");
     }
 }
+
+#[test]
+fn coda_banner_era_fixtures_are_read() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    for name in ["F100-note", "F100-tuplet", "F263-beatchart"] {
+        let bytes = std::fs::read(root.join(format!("{name}.mus"))).unwrap();
+        let score = read_mus(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(!score.measures.is_empty(), "{name}");
+    }
+}
