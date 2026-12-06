@@ -37,7 +37,8 @@ use scoretk_xml_common::Element;
 use zip::ZipArchive;
 
 use crate::model::{
-    Bracket, Capella, DrawObject, DurEvent, Event, Head, Layout, Staff, System, Voice,
+    Bracket, Capella, DrawObject, DurEvent, Event, Head, Layout, PageSetup, PageText, Staff,
+    System, TextData, Voice,
 };
 
 /// Lit l'archive ZIP et analyse `score.xml`.
@@ -64,6 +65,17 @@ pub fn read(bytes: &[u8]) -> Result<Capella> {
     }
     if let Some(layout) = root.child("layout") {
         read_layout(layout, &mut capella);
+    }
+    if let Some(page_objects) = root.child("pageObjects") {
+        for draw_obj in page_objects.children_named("drawObj") {
+            for child in &draw_obj.children {
+                match child.name.as_str() {
+                    "text" => capella.page_texts.push(PageText::Text(read_text(child))),
+                    "richText" => capella.page_texts.push(PageText::RichText),
+                    _ => {}
+                }
+            }
+        }
     }
     if let Some(systems) = root.child("systems") {
         for system in systems.children_named("system") {
@@ -103,8 +115,91 @@ fn decode_xml(bytes: &[u8]) -> Result<String> {
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
+fn attribute_f64(element: &Element, name: &str) -> Option<f64> {
+    element
+        .attribute(name)
+        .and_then(|value| value.parse().ok())
+        .filter(|value: &f64| value.is_finite())
+}
+
+fn attribute_bool(element: &Element, name: &str) -> bool {
+    matches!(element.attribute(name), Some("true" | "1"))
+}
+
+/// `PaperNorm` du schéma CapXML 5.4, en millimètres (feuille à l'endroit).
+fn paper_size_mm(name: &str) -> Option<(f64, f64)> {
+    Some(match name {
+        "A4" => (210.0, 297.0),
+        "A5" => (148.0, 210.0),
+        "A3" => (297.0, 420.0),
+        "B4" => (250.0, 353.0),
+        "B5" => (176.0, 250.0),
+        "Letter" => (215.9, 279.4),
+        "Legal" => (215.9, 355.6),
+        "Tabloid" => (279.4, 431.8),
+        _ => return None,
+    })
+}
+
+/// `<layout><pages>` : `@paperSize` prime `@paperSizeX/Y` (schéma `Pages`).
+fn read_page(element: &Element) -> PageSetup {
+    let (width_mm, height_mm) = element
+        .attribute("paperSize")
+        .and_then(paper_size_mm)
+        .or_else(|| {
+            let width = attribute_f64(element, "paperSizeX")?;
+            let height = attribute_f64(element, "paperSizeY")?;
+            Some((width, height))
+        })
+        .map(|(width, height)| {
+            if attribute_bool(element, "landscape") {
+                (height, width)
+            } else {
+                (width, height)
+            }
+        })
+        .unzip();
+    PageSetup {
+        even: attribute_bool(element, "even"),
+        left_mm: attribute_f64(element, "left"),
+        top_mm: attribute_f64(element, "top"),
+        right_mm: attribute_f64(element, "right"),
+        bottom_mm: attribute_f64(element, "bottom"),
+        width_mm,
+        height_mm,
+    }
+}
+
+/// `<layout><distances>` : `staffLines` en millimètres, `systems` en unités
+/// de distance entre lignes de portée (`capxLayoutDistances`, `capxml.cpp:1228`).
+fn read_layout_distances(element: &Element, capella: &mut Capella) {
+    for child in &element.children {
+        match child.name.as_str() {
+            "staffLines" => {
+                let small = attribute_f64(child, "small");
+                let normal = attribute_f64(child, "normal");
+                if let (Some(small), Some(normal)) = (small, normal) {
+                    capella.staff_lines = Some((small, normal));
+                }
+            }
+            "systems" => {
+                let top = attribute_f64(child, "top");
+                let between = attribute_f64(child, "between");
+                capella.system_distances = Some((top.unwrap_or(0.0), between.unwrap_or(0.0)));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `<layout><staves><staffLayout>` et `<layout><brackets><bracket>`.
 fn read_layout(layout: &Element, capella: &mut Capella) {
+    for page in layout.children_named("pages") {
+        capella.pages.push(read_page(page));
+    }
+    for distances in layout.children_named("distances") {
+        read_layout_distances(distances, capella);
+    }
     if let Some(staves) = layout.child("staves") {
         for staff in staves.children_named("staffLayout") {
             let mut result = Layout {
@@ -119,6 +214,12 @@ fn read_layout(layout: &Element, capella: &mut Capella) {
                 if let Some(barlines) = notation.child("barlines") {
                     result.bar_line_span = barlines.attribute("mode") == Some("internal");
                 }
+            }
+            // `<distances top bottom>` sont des `Gap` (unités de portée) et
+            // s'ajoutent aux distances globales (`StaffLayout` du schéma).
+            if let Some(distances) = staff.child("distances") {
+                result.distance_top = attribute_f64(distances, "top");
+                result.distance_bottom = attribute_f64(distances, "bottom");
             }
             if let Some(instrument) = staff.child("instrument") {
                 result.name = instrument.child_text("name").unwrap_or_default().to_owned();
@@ -169,7 +270,10 @@ fn read_layout(layout: &Element, capella: &mut Capella) {
 fn read_system(system: &Element, layouts: &[Layout]) -> System {
     let result = System {
         tempo: system.attribute("tempo").map(str::to_owned),
-        page_break: system.attribute("pageBreak") == Some("true"),
+        page_break: attribute_bool(system, "pageBreak"),
+        left_indent: system
+            .attribute("leftIndent")
+            .and_then(|value| value.parse().ok()),
         staves: Vec::new(),
     };
     let mut result = result;
@@ -432,6 +536,30 @@ fn tuplet_played(ticks: Fraction, count: u32, spec: crate::model::TupletSpec) ->
     ticks / tuplet_ratio(count, spec.tripartite, spec.prolong)
 }
 
+/// `SimpleTextObj::readCapx` (`capxml.cpp:595-624`) : police, alignement
+/// (`capxml.cpp:600-606`) et contenu d'un `<text>`.
+fn read_text(element: &Element) -> TextData {
+    let font = element.child("font");
+    TextData {
+        content: element.child_text("content").unwrap_or_default().to_owned(),
+        face: font
+            .and_then(|font| font.attribute("face"))
+            .unwrap_or("")
+            .to_owned(),
+        height: font
+            .and_then(|font| attribute_f64(font, "height"))
+            .unwrap_or(11.0),
+        italic: font.is_some_and(|font| attribute_bool(font, "italic")),
+        bold: font
+            .and_then(|font| font.attribute("weight"))
+            .and_then(|weight| weight.parse::<i32>().ok())
+            .is_some_and(|weight| weight >= 600),
+        align: element.attribute("align").unwrap_or("left").to_owned(),
+        x: attribute_f64(element, "x").unwrap_or(0.0),
+        y: attribute_f64(element, "y").unwrap_or(0.0),
+    }
+}
+
 /// `readCapxDrawObjectArray` (`capxml.cpp:729-818`). Le `<basic>` suit
 /// l'objet auquel il s'applique et porte `noteRange` (nombre de notes
 /// **suivantes** dans la portée).
@@ -446,26 +574,10 @@ fn read_draw_object(draw_obj: &Element) -> DrawObject {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0);
             }
-            "text" => {
-                let font = child
-                    .child("font")
-                    .and_then(|font| font.attribute("face"))
-                    .unwrap_or("")
-                    .to_owned();
-                result = Some(DrawObject::Text {
-                    font,
-                    text: child.child_text("content").unwrap_or("").to_owned(),
-                    x: child
-                        .attribute("x")
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0.0),
-                    y: child
-                        .attribute("y")
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0.0),
-                    align: child.attribute("align").unwrap_or("left").to_owned(),
-                });
-            }
+            "text" => result = Some(DrawObject::Text(read_text(child))),
+            // `capxml.cpp:764-765` : richText est ignoré par le lecteur de
+            // référence ; le schéma n'embarque pas son contenu (fichier RTF).
+            "richText" => result = Some(DrawObject::RichText { note_range }),
             "slur" => result = Some(DrawObject::Slur { note_range }),
             "wedge" => {
                 result = Some(DrawObject::Wedge {
@@ -492,12 +604,26 @@ fn read_draw_object(draw_obj: &Element) -> DrawObject {
                     note_range,
                 });
             }
+            // `OctaveClef` du schéma : ligne d'octave (8va/8vb/15ma/15mb).
+            "octaveClef" => {
+                result = Some(DrawObject::OctaveClef {
+                    octave: child
+                        .attribute("octave")
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(1),
+                    note_range,
+                })
+            }
             "bracket" => result = Some(DrawObject::TupletBracket { note_range }),
             other => result = Some(DrawObject::Skipped(other.to_owned())),
         }
     }
     match result {
         Some(DrawObject::Slur { .. }) => DrawObject::Slur { note_range },
+        Some(DrawObject::RichText { .. }) => DrawObject::RichText { note_range },
+        Some(DrawObject::OctaveClef { octave, .. }) => {
+            DrawObject::OctaveClef { octave, note_range }
+        }
         Some(DrawObject::Wedge { decrescendo, .. }) => DrawObject::Wedge {
             decrescendo,
             note_range,

@@ -42,6 +42,49 @@ pub struct Layout {
     pub clef: ClefType,
     /// `@mode` de `<barlines>` : 1 signifie barre commune aux portées.
     pub bar_line_span: bool,
+    /// `<distances top>` en unités « staffline distance » (`xsd:Gap`).
+    pub distance_top: Option<f64>,
+    /// `<distances bottom>` en unités « staffline distance » (`xsd:Gap`).
+    pub distance_bottom: Option<f64>,
+}
+
+/// `<layout><pages>` : géométrie papier, en millimètres pour le schéma
+/// (`CapXML-5.4.0.xsd`, type `Pages`, `Millimeter`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageSetup {
+    /// Le second `<pages>` décrit les pages paires (CapXML 7+).
+    pub even: bool,
+    pub left_mm: Option<f64>,
+    pub top_mm: Option<f64>,
+    pub right_mm: Option<f64>,
+    pub bottom_mm: Option<f64>,
+    /// `@paperSize` reconnu, sinon `@paperSizeX`/`@paperSizeY`.
+    pub width_mm: Option<f64>,
+    pub height_mm: Option<f64>,
+}
+
+/// Contenu d'un `<text>` CapXML (type `Text` du schéma), que l'objet soit
+/// ancré à une page, à une durée ou à une barre.
+#[derive(Clone, Debug, Default)]
+pub struct TextData {
+    pub content: String,
+    pub face: String,
+    pub height: f64,
+    pub italic: bool,
+    pub bold: bool,
+    /// `@align` : `left`, `center` ou `right` (`capxml.cpp:600-606`).
+    pub align: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Texte ancré à la page (`<score><pageObjects>`), converti en `Credit`.
+#[derive(Clone, Debug)]
+pub enum PageText {
+    Text(TextData),
+    /// `<richText>` : le texte est dans un fichier RTF/HTML externe, absent
+    /// de l'archive `.capx` (type `RichText` du schéma).
+    RichText,
 }
 
 /// Accolade ou crochet de portées (`<layout><brackets><bracket>`).
@@ -57,13 +100,9 @@ pub struct Bracket {
 #[derive(Clone, Debug)]
 pub enum DrawObject {
     /// `<text>` : police, contenu et position (L5 pour la position).
-    Text {
-        font: String,
-        text: String,
-        x: f64,
-        y: f64,
-        align: String,
-    },
+    Text(TextData),
+    /// `<richText>` : contenu externe à l'archive, non récupérable.
+    RichText { note_range: usize },
     /// `<slur>` ; l'étendue vient du `<basic noteRange>` suivant.
     Slur { note_range: usize },
     /// `<wedge>` ; `decrescendo` donne la direction du soufflet.
@@ -79,6 +118,8 @@ pub enum DrawObject {
     },
     /// `<trill tr="…">`.
     Trill { trill_sign: bool, note_range: usize },
+    /// `<octaveClef octave>` : ligne d'octave, portée par `SpannerType::Ottava`.
+    OctaveClef { octave: i8, note_range: usize },
     /// `<bracket noteRange>` d'un n-olet, consommé par la reconstruction.
     TupletBracket { note_range: usize },
     /// Objet graphique ou autre, non modélisé (perte L5).
@@ -209,6 +250,9 @@ pub struct System {
     pub tempo: Option<String>,
     /// `@pageBreak` : rupture de page explicite.
     pub page_break: bool,
+    /// `@leftIndent` du système, en unités « staffline distance » ; `-1`
+    /// (défaut du schéma) signifie indent automatique.
+    pub left_indent: Option<i32>,
 }
 
 /// Contenu de `<info>` (`CapXML-2.0.0.xsd`, type `Info`).
@@ -229,6 +273,14 @@ pub struct CapInfo {
 pub struct Capella {
     /// Métadonnées `<info>`.
     pub info: CapInfo,
+    /// `<layout><pages>` (un ou deux éléments, le second pour les pages paires).
+    pub pages: Vec<PageSetup>,
+    /// `<layout><distances><staffLines small normal>` (millimètres).
+    pub staff_lines: Option<(f64, f64)>,
+    /// `<layout><distances><systems top between>` (unités de portée).
+    pub system_distances: Option<(f64, f64)>,
+    /// Textes ancrés à la page (`<pageObjects>`).
+    pub page_texts: Vec<PageText>,
     /// Layouts de portées, dans l'ordre.
     pub layouts: Vec<Layout>,
     /// Accolades et crochets.
