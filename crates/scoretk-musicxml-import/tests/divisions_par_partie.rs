@@ -149,3 +149,38 @@ fn longueur_de_mesure_independante_des_divisions() {
     });
     assert!(!has_hidden_rest);
 }
+
+/// L'attribut `smufl` d'une élision choisit un glyphe, ce n'est pas du texte
+/// chanté : une élision vide reste un espace insécable, même avec `smufl`.
+#[test]
+fn elision_smufl_est_un_glyphe_pas_du_texte() {
+    let xml = r#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef>
+      </attributes>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type>
+        <lyric number="1"><syllabic>single</syllabic><text>6</text><elision smufl="lyricsElision"/><syllabic>single</syllabic><text>5</text></lyric>
+      </note>
+    </measure>
+  </part>
+</score-partwise>"#;
+    let score = read_musicxml(xml.as_bytes()).expect("lecture");
+    let track = Track::new(score.parts[0].staves[0], 0);
+    let text = score.measures[0]
+        .segments
+        .iter()
+        .filter_map(|segment| segment.chord_rest(track))
+        .flat_map(|element| element.lyrics.iter().map(|lyric| lyric.text.as_str()))
+        .next()
+        .expect("une syllabe");
+    assert_eq!(
+        text, "6\u{a0}5",
+        "le nom du glyphe SMuFL n'est pas du texte"
+    );
+}

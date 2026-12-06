@@ -1555,15 +1555,15 @@ fn lyric_text(lyric: &Element) -> String {
             "text" => append_text(&mut text, child),
             "elision" => {
                 let elision = child.text.trim_matches(|c: char| c.is_ascii_whitespace());
-                if !elision.is_empty() {
-                    text.push_str(elision);
-                } else if let Some(smufl) = child.attribute("smufl") {
-                    text.push_str(smufl);
-                } else {
-                    // `readElision` écrit `<sym>lyricsElision</sym>` ; le
-                    // modèle porte du texte brut, un espace insécable garde
-                    // la coupure visible.
+                if elision.is_empty() {
+                    // `readElision` écrit `<sym>lyricsElision</sym>` pour une
+                    // élision vide. L'attribut `smufl` choisit le glyphe à
+                    // afficher, il n'ajoute pas son nom au texte chanté. Le
+                    // modèle porte du texte brut : un espace insécable garde
+                    // la coupure visible dans les deux cas.
                     text.push('\u{a0}');
+                } else {
+                    text.push_str(elision);
                 }
             }
             _ => {}
