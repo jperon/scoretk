@@ -31,7 +31,7 @@
 use std::collections::BTreeMap;
 
 use super::container::recognize_mus;
-use super::container::{parse_container, read_u16, read_u32, ByteOrder, MusRecognition};
+use super::container::{parse_container, read_u16, read_u32, ByteOrder, Epoch, MusRecognition};
 use super::records::{build_index, pack_tag, Index};
 use crate::document::Document;
 use crate::reader::build_score;
@@ -457,7 +457,7 @@ fn aggregate_details(index: &Index, tags: &[u16]) -> BTreeMap<(u16, u16), (Vec<u
 }
 
 /// Construit l'EnigmaXML minimal à partir de l'index.
-pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
+pub fn enigma_xml(index: &Index, order: ByteOrder, epoch: Epoch) -> String {
     const STAFF: u16 = 0x00e7; // `others/staff.cpp:172`
     const MEASURE: u16 = 0x00b0; // `shared/measure_records.h:10`
     const FRAME: u16 = 0x0092; // `others/frame.cpp:17`
@@ -522,18 +522,27 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
     write_smart_shapes(&mut out, index);
     write_articulation_defs(&mut out, index);
     out.push_str("</others><details>");
+    // `details/gframe_hold.cpp:47-59` : la position du clef et des frames
+    // dépend de l'ère, pas de la version marketing.
+    let (clef_slot, frames_slot, frame_count) = match epoch {
+        Epoch::CodaBanner | Epoch::Uncompressed => (1usize, 0usize, 1usize),
+        Epoch::Dcl => (0, 2, 4),
+        Epoch::Zlib => (0, 3, 4),
+    };
     for ((staff, measure), (words, _)) in aggregate_details(index, &[GFRAME, 0x4746]) {
         if staff == 0 || measure == 0 || staff >= 32767 {
             continue;
         }
-        let clef_id = words.first().copied().unwrap_or(0);
+        let flags = words.get(1).copied().unwrap_or(0);
+        let clef = words.get(clef_slot).copied().unwrap_or(0);
+        let clef_id = if flags & 0x0400 != 0 { 0 } else { clef };
+        let frame = |index: usize| words.get(frames_slot + index).copied().unwrap_or(0);
         out.push_str(&format!(
-            "<gfhold cmper1=\"{staff}\" cmper2=\"{measure}\"><clefID>{}</clefID><frame1>{}</frame1><frame2>{}</frame2><frame3>{}</frame3><frame4>{}</frame4></gfhold>",
-            u16::from(clef_id != 0),
-            words.get(3).copied().unwrap_or(0),
-            words.get(4).copied().unwrap_or(0),
-            words.get(5).copied().unwrap_or(0),
-            words.get(6).copied().unwrap_or(0)
+            "<gfhold cmper1=\"{staff}\" cmper2=\"{measure}\"><clefID>{clef_id}</clefID><frame1>{}</frame1><frame2>{}</frame2><frame3>{}</frame3><frame4>{}</frame4></gfhold>",
+            frame(0),
+            if frame_count > 1 { frame(1) } else { 0 },
+            if frame_count > 2 { frame(2) } else { 0 },
+            if frame_count > 3 { frame(3) } else { 0 }
         ));
     }
     for tag in [VERSE, LATER_VERSE] {
@@ -595,7 +604,7 @@ pub fn read_mus(bytes: &[u8]) -> Result<scoretk_core::model::Score> {
             "aucune portée Finale dans le .mus".to_owned(),
         ));
     }
-    let xml = enigma_xml(&index, container.byte_order);
+    let xml = enigma_xml(&index, container.byte_order, container.epoch);
     let document = Document::parse(xml.as_bytes())?;
     build_score(&document)
 }
