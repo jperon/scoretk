@@ -46,7 +46,7 @@
 
 use std::collections::BTreeSet;
 
-use scoretk_core::model::{Fraction, Jump, RepeatMark, Score, SpannerType};
+use scoretk_core::model::{Fraction, Jump, Measure, RepeatMark, Score, SpannerType};
 
 /// Unités par ronde dans un fichier MIDI de MuseScore
 /// (`Constants::DIVISION * 4`).
@@ -705,6 +705,16 @@ fn collect_voltas(score: &Score, starts: &[i64]) -> Vec<VoltaSpan> {
     voltas
 }
 
+/// Vrai si la mesure termine une reprise à jouer.
+///
+/// `repeat_count` est le compteur de lectures porté par la mesure qui ferme la
+/// reprise. LilyPond peut écrire `\bar "|."` après un `\repeat volta` : le
+/// lecteur garde alors la barre finale `End` pour la gravure (`Measure::end_bar_line`)
+/// et pose seulement le compteur. Le déroulement doit tout de même reboucler.
+fn measure_ends_repeat(measure: &Measure) -> bool {
+    measure.end_bar_line.is_repeat_end() || measure.repeat_count > 0
+}
+
 /// Ferme la volta active en poussant un `VOLTA_END` sur la mesure `measure`,
 /// puis la retire (`repeatlist.cpp:490`, `:509`, `:535`, `:584`, `:597`,
 /// `:607`).
@@ -799,7 +809,7 @@ fn collect_sections(score: &Score, voltas: &[VoltaSpan]) -> Vec<Vec<Element>> {
                             let span = &voltas[volta];
                             let ends_here = span.end < measure_index
                                 || (span.end == measure_index && !span.closed);
-                            if ends_here && !measure.end_bar_line.is_repeat_end() {
+                            if ends_here && !measure_ends_repeat(measure) {
                                 close_volta(&mut elements, &mut volta_active, measure_index);
                             }
                         }
@@ -835,7 +845,7 @@ fn collect_sections(score: &Score, voltas: &[VoltaSpan]) -> Vec<Vec<Element>> {
             }
 
             // Fin de reprise.
-            if measure.end_bar_line.is_repeat_end() {
+            if measure_ends_repeat(measure) {
                 let mut element = Element::new(ElementKind::RepeatEnd, measure_index);
                 element.measure_repeat_count = i32::from(measure.repeat_count.max(2));
                 elements.push(element);
@@ -1200,5 +1210,28 @@ mod tests {
         assert_eq!(list.segments[0].measures, vec![0, 1]);
         assert_eq!(list.segments[1].measures, vec![0, 1, 2]);
         assert_eq!(list.segments[1].utick, 2 * 1920);
+    }
+
+    /// `\repeat volta 4 { … } \bar "|."` : la barre finale est gravée sur la
+    /// mesure de fermeture, mais `repeat_count` porte toujours quatre lectures.
+    #[test]
+    fn reprise_avec_barre_finale() {
+        let mut score = Score::new();
+        let whole = Fraction::ONE;
+        for number in 0..3 {
+            let mut value = measure(number, whole * Fraction::from_integer(number as i64), whole);
+            if number == 0 {
+                value.start_bar_line = BarLineType::StartRepeat;
+            }
+            if number == 1 {
+                value.end_bar_line = BarLineType::End;
+                value.repeat_count = 4;
+            }
+            score.add_measure(value);
+        }
+        let list = RepeatList::unwind(&score);
+        assert_eq!(list.segments.len(), 4);
+        assert_eq!(list.segments[3].measures, vec![0, 1, 2]);
+        assert_eq!(list.segments[3].utick, 3 * 2 * 1920);
     }
 }

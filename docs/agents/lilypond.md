@@ -11471,3 +11471,32 @@ test written first: `score_midi_retire_les_notes_etiquetees_sans_changer_la_grav
 reference pitches in the same order, and `node-smoke.mjs` passes. Preserving
 `\tag` also improves `read_corpus` from 24/56 to **27/56 core** and from 3/56 to
 **5/56 full**; the non-regression lists are unchanged.
+
+## 66. Final bar after `\repeat volta` no longer stops playback (2026-12-06)
+
+GitHub CI run `47705340526` failed `node-smoke.mjs` case 23: the MIDI for
+`partituer.ly` had 83 attacks instead of the 332 in `partituer.ref.mid` — one
+pass of the four verses. The regression came from `b97568fd` (`ly-repeats`):
+`builder::place_repeat_bar` gained an early return when the boundary bar is
+`BarLineType::End`. `noaten.ily:94-95` writes `\repeat volta 4 { … } \bar "|."`,
+so the last measure keeps its final bar (the intended engraving) but no longer
+gets `EndRepeat`. `RepeatList::collect_sections` detected the closing repeat
+only from `end_bar_line.is_repeat_end()`, so it emitted no `RepeatEnd` element
+and the four passes collapsed into one. The same measure still carries
+`repeat_count = 4`: the semantic count was present, only the consumer read the
+engraved glyph instead.
+
+The fix is in `scoretk-midi-export`'s `repeat_list.rs`: `measure_ends_repeat()`
+treats a positive `repeat_count` as a repeat end as well as `EndRepeat`, for
+both the `RepeatEnd` element and the volta-closing condition around jumps. The
+model, the engraved bar lines and the volta hooks are untouched: the
+`read_encantada` and `repeat_marks` tests stay green.
+
+New focused test `crates/scoretk-lilypond-import/tests/unfold_repeats.rs`:
+`partituer.ly` (with its `noaten.ily` include) exports exactly the 332 reference
+pitches, `write_midi_with_timemap` returns byte-identical MIDI and 100 played
+measures (25 × passes 1–4), while the final bar remains `End`. `Encantada`
+`--ly-score 0` plays the written measures `[0, 1, 2, 1, 3, 4]` with passes
+`[1, 1, 1, 2, 2, 2]`: six played measures from the upbeat, the repeated body,
+the two `\alternative`s and the closing measure. `node-smoke.mjs` covers both
+MIDI paths (cases 23 and 24) against the same LilyPond reference.
