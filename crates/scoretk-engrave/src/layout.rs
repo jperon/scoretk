@@ -3529,15 +3529,6 @@ pub fn build_page_with_skylines(
         // offsets are already indexed by that list, so no second style-only
         // offset pass is needed here.
         let visible = &system.visible_staves;
-        let hidden = visible.len() != staffs.len();
-        let subset: Vec<crate::staffs::StaffInfo> = if hidden {
-            visible
-                .iter()
-                .filter_map(|&index| staffs.get(index).cloned())
-                .collect()
-        } else {
-            Vec::new()
-        };
         let staff_offsets_local = &system.staff_offsets;
         // Brackets, braces and instrument names read `system.y`: a repeated
         // system must place them at its new top-of-page position too.
@@ -3549,7 +3540,6 @@ pub fn build_page_with_skylines(
             None
         };
         let system_for_decor = decor_system.as_ref().unwrap_or(system);
-        let decor_staffs: &[crate::staffs::StaffInfo] = if hidden { &subset } else { staffs };
         // Source identity of every item pushed from now on: the system index
         // is the one used by `data-system` in the SVG backend.
         out.set_system(system_index);
@@ -3582,20 +3572,25 @@ pub fn build_page_with_skylines(
                 1024,
             );
         }
-        let groups = crate::decor::barline_groups(decor_staffs);
-        crate::decor::place_brackets(&mut out, decor_staffs, system_for_decor, left);
+        // Decor is defined on the score's staves, not on this system's
+        // visible subset: a bracket or spanning bar line whose carrier staff
+        // is condensed still belongs to the group of the remaining staves.
+        let groups = crate::decor::barline_groups(staffs);
+        crate::decor::place_brackets(&mut out, staffs, visible, system_for_decor, left);
         crate::decor::place_instrument_names(
             &mut out,
             spec,
-            decor_staffs,
+            staffs,
+            visible,
             system_for_decor,
             left,
             system.first == 0 && page == 0,
         );
         crate::decor::place_initial_barline(
             &mut out,
-            decor_staffs,
+            staffs,
             &groups,
+            visible,
             system_for_decor,
             left,
         );

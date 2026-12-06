@@ -70,7 +70,7 @@ fn a_brace_fills_the_height_of_its_group_at_every_display_scale() {
         visible_staves: vec![0, 1],
     };
     let mut list = DisplayList::new(0);
-    place_brackets(&mut list, &staffs, &system, 10 * SP);
+    place_brackets(&mut list, &staffs, &system.visible_staves, &system, 10 * SP);
     assert_eq!(list.items.len(), 1, "one brace glyph");
     // `set scale` 0.35 to 2 on the reference screen spans roughly these
     // staff sizes; the brace must keep the same proportion at each of them.
