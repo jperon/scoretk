@@ -74,4 +74,16 @@ if ! printf '%s\n' "$output" | grep -q "fnv1a=$expected"; then
   echo "checksum differs from the host ($expected)" >&2
   exit 1
 fi
-echo "device checksum matches host fnv1a=$expected"
+if ! printf '%s\n' "$output" | grep -q "fork_page=0 .*fnv1a=$expected"; then
+  echo "forked serve dialogue differs from the host ($expected)" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q "fork_version=0.1.0"; then
+  echo "forked serve did not answer version" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q "kill9_signaled=1 parent_alive=1"; then
+  echo "kill -9 resilience check failed" >&2
+  exit 1
+fi
+echo "device, forked serve and kill -9 checks all match host fnv1a=$expected"

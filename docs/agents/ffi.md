@@ -21,10 +21,18 @@ in scoretk then cannot take down KOReader itself.
 - `Document::page_height` and `Document::page` share `content_bottom_of` and
   `image_height`: the height announced before rendering is exactly the height
   returned by rendering.
+- `serve` (`scoretk-engrave-serve/src/serve.rs`) is the **single** line-protocol
+  loop: the standalone binary connects it to stdin/stdout, and
+  `scoretk_ffi_serve` connects it to two pipe descriptors. There is no second
+  command dispatcher or reply formatter.
 
 `crates/scoretk-ffi/tests/abi.rs` calls the exported functions on the host,
 reads the same page through `Server` (line protocol) and asserts byte-for-byte
-equality, including with scale 1.5, text 0.5, part 0 at 50 % and overlap 1.
+equality, including with scale 1.5, text 0.5, part 0 at 50 % and overlap 1. A
+second test creates two real pipes, runs `scoretk_ffi_serve` in a thread, sends
+`version`, `open`, `page 0` and `quit`, and compares the whole raw dialogue
+(replies **and** page bytes) with the standalone `scoretk-engrave-serve`
+binary built by the workspace.
 
 ## C API
 
@@ -36,6 +44,7 @@ no preprocessor). Protocol correspondence:
 | Line command | C function |
 | --- | --- |
 | `version` | `scoretk_ffi_version()` (static NUL-terminated string) |
+| whole line protocol on two fds | `scoretk_ffi_serve(in_fd, out_fd)` → `0` on `quit`/EOF |
 | `set scale <f>` / `set text <f>` | `scoretk_ffi_set_scale(ctx, f)` / `..._set_text(ctx, f)` |
 | `set part <index> <percent>` / `set parts reset` | `scoretk_ffi_set_part` / `scoretk_ffi_set_parts_reset` |
 | `set overlap <n>` | `scoretk_ffi_set_overlap(ctx, n)` |
@@ -55,7 +64,10 @@ success. It belongs to the context and stays valid until `context_free`.
 
 Every exported function wraps its body in `catch_unwind`: a Rust panic becomes
 `ERR_INTERNAL` with `internal error: …` in `last_error`, never an unwind into
-LuaJIT. `context_free` also guards against a panic in `Drop`. A context is
+LuaJIT. `scoretk_ffi_serve` has no context to store a message, so it reports a
+panic as `ERR_INTERNAL` on stderr; I/O errors become `ERR_IO`. Neither of its
+descriptors is closed and 0/1/2 are left alone — the caller keeps ownership.
+`context_free` also guards against a panic in `Drop`. A context is
 single-threaded (one forked child owns one context); the caller must not call
 it concurrently and must not reuse the pointer after freeing it.
 
@@ -82,8 +94,8 @@ stripping) and keeps `panic = "unwind"` for `catch_unwind`. Each output is
 stripped again with `llvm-strip`, checked with `file` and `llvm-readelf -h/-d`:
 `DT_NEEDED` must stay within `libc.so`, `libdl.so`, `libm.so`, `liblog.so`, and
 in practice only `libc`, `libdl` and `libm` are present — no `libc++_shared.so`
-to ship. Measured on 2026-12-06: 5 368 312 bytes (arm64-v8a) and 3 559 016
-bytes (armeabi-v7a).
+to ship. Measured on 2026-12-06 after adding `serve`: 5 386 584 bytes
+(arm64-v8a) and 3 570 944 bytes (armeabi-v7a).
 
 ## Real-device smoke test
 
@@ -93,25 +105,42 @@ scripts/test-ffi-android.sh       # SCORETK_FFI_DEVICE=serial to override
 
 It compiles `crates/scoretk-ffi/tests/device_smoke.c` with the NDK clang,
 pushes the library, the small dynamically linked binary and
-`tests/corpus/v3/voices.mscx` into `/data/local/tmp/scoretk-ffi-smoke`, runs
-one `open` + page-0 render, prints the size, times and FNV-1a checksum,
-compares them with the host test `host_checksum_for_device_smoke`, and removes
-the directory on exit. Nothing is written elsewhere on the device.
+`tests/corpus/v3/voices.mscx` into `/data/local/tmp/scoretk-ffi-smoke`, and
+removes that directory on exit. Nothing is written elsewhere on the device.
+The program checks three things:
+
+1. direct ABI calls: one `open` + page-0 render into a caller-owned buffer,
+   with size, times, FNV-1a checksum and eight 100-row band checksums;
+2. a **forked child** owning two pipes: the parent only reads/writes the pipe
+   descriptors, while the child calls `scoretk_ffi_serve(in, out)` and
+   `_exit`s after `quit`. The parent checks `version`, `open`, the page header,
+   the 480 000 payload bytes and its checksum;
+3. resilience: a second child is killed with `SIGKILL` shortly after `page 0`
+   (while rendering); the parent survives, `waitpid` reports
+   `WIFSIGNALED && SIGKILL`, and the parent then exits normally.
 
 Measured on `hibreak.y:5555` (arm64-v8a, API 34, NDK r30), 600 × 800 screen,
-default settings, `v3/voices.mscx`, six pages: `open_ms=9`, `render_ms=16`,
-`height=800`, `bytes=480000`, `fnv1a=8f46202e03034d96`. The host test prints
-the same checksum and the same eight 100-row band checksums, and the two
-raw page images were also compared byte for byte while investigating an
-initially wrong host FNV seed.
+default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
+`render_ms=11`; forked serve `fork_pages=6` and the same `fnv1a=8f46202e03034d96`
+as the direct render and the host test; `kill9_signaled=1 parent_alive=1`.
+The host test prints the same checksum and band checksums, and the two raw
+page images were also compared byte for byte while investigating an initially
+wrong host FNV seed.
 
 ## Plugin integration notes
 
-- `dlopen` from the forked child, call `version`, create one context and keep
-  it for the child's lifetime; re-forking after a crash starts from a fresh
-  context and fresh settings, so the plugin must replay its `scale`, `text`,
-  `part`/`parts reset` and `overlap` settings before `open`, just as it already
-  replays them over the line protocol after a server restart.
+- `dlopen` inside the forked child; the parent must never call the ABI. The
+  child then either serves the line protocol with `scoretk_ffi_serve(in_fd,
+  out_fd)` on the two inherited pipes (simplest replacement of the Kobo
+  process), or calls the context functions directly. It must `_exit` rather
+  than return into the parent's Lua state.
+- Re-forking after a crash starts from a fresh context and fresh settings, so
+  the plugin must replay its `scale`, `text`, `part`/`parts reset` and
+  `overlap` settings before `open`, just as it already replays them over the
+  line protocol after a server restart. `waitpid` on the child reports a
+  `SIGKILL`/crash; the parent stays alive, as verified on the device.
+- `scoretk_ffi_serve` does not close the pipe descriptors or touch 0/1/2: the
+  parent keeps its own ends and can reopen a new child after a death.
 - Allocate the page buffer only after `scoretk_ffi_page_height`; do not assume
   `w × screen_height`, since a tall system grows the image.
 - Do not cache pages: the ABI renders into the caller's buffer and keeps only
