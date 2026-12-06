@@ -26,6 +26,7 @@ is involved: every fixture name starts with its Finale release prefix.
 | `F2012-jwtempo` | `tests/evidence/F2012/` | `db756a62f270e0d39c98adab3686ad26be20b1103beea330c422916c61a2289b` | `2f465e66755945039caec17e8c3c5a00c7113e9d36a690ff4f791eeb4bbc3d0f` | 3715 |
 | `F2012-noteartexp-unlnk-move` | `tests/evidence/F2012/` | `4a7e05d0278fdb3a1d280c7b37060aa27094fbca85b21316b272cdf18fce46e4` | `0553e198c13b82c5cdbf36c7afd86ed20ff23cdd16cd199a1a08650cf0bfda1d` | 3887 |
 | `F263-beatchart` | `tests/evidence/F263/` | `b12d08a78e322ea1023b9757119b621e927ff2bf22e8833643181cfb5177a95d` | `a2f35da4d6003c2ce719da9b82131e61d0e4a71df2f316957cb75fdf61b9a21a` | 15920 |
+| `F97-fileinfo-long` | `tests/evidence/F97/` | `01c845fbcdfc27a4f61033f66dbd16bf3a72a2bde6ff4cc4dda46733389ebf03` | `f523a49005afe9fc22416f9576796688d477fba2cc9850d8c952aa55fca1ce26` | 22620 |
 
 They are copied unchanged; `tests/mus.rs` reads them directly. No clone
 of the upstream repository is needed to run the test suite.

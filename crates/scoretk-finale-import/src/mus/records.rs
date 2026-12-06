@@ -268,3 +268,22 @@ mod tests {
         assert_eq!(pack_tag(b"GF"), 0x4746);
     }
 }
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+    use crate::mus::container::parse_container;
+
+    #[test]
+    fn dump_tuplet_rows() {
+        let bytes = include_bytes!("../../tests/data/legacy-mus/F263-beatchart.mus");
+        let c = parse_container(bytes).unwrap();
+        let idx = build_index(&c);
+        for row in idx.details(0x5450).chain(idx.details(0x0430)) {
+            println!(
+                "TP cmper {} {} words {:?}",
+                row.cmper1, row.cmper2, row.words
+            );
+        }
+    }
+}

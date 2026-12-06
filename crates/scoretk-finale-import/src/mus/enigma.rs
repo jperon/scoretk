@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::container::recognize_mus;
 use super::container::{parse_container, read_u16, read_u32, ByteOrder, Epoch, MusRecognition};
+use super::encoding::{self, Platform};
 use super::records::{build_index, pack_tag, Index};
 use crate::document::Document;
 use crate::reader::build_score;
@@ -45,8 +46,8 @@ fn clef_definitions() -> String {
 }
 
 /// Échappe le texte destiné à un nœud XML.
-fn escape(text: &[u8]) -> String {
-    let source = String::from_utf8_lossy(text);
+fn escape(text: &[u8], platform: Platform) -> String {
+    let source = encoding::to_utf8(text, platform);
     let mut result = String::with_capacity(source.len());
     for character in source.chars() {
         match character {
@@ -565,7 +566,13 @@ fn write_tuplets(out: &mut String, index: &Index) {
 }
 
 /// Construit l'EnigmaXML minimal à partir de l'index.
-pub fn enigma_xml(index: &Index, order: ByteOrder, epoch: Epoch) -> String {
+pub fn enigma_xml(
+    index: &Index,
+    order: ByteOrder,
+    epoch: Epoch,
+    source: &[u8],
+    platform: Platform,
+) -> String {
     const STAFF: u16 = 0x00e7; // `others/staff.cpp:172`
     const MEASURE: u16 = 0x00b0; // `shared/measure_records.h:10`
     const FRAME: u16 = 0x0092; // `others/frame.cpp:17`
@@ -669,8 +676,29 @@ pub fn enigma_xml(index: &Index, order: ByteOrder, epoch: Epoch) -> String {
     out.push_str("</details>");
     write_entries(&mut out, index, order, epoch);
     out.push_str("<texts>");
+    {
+        // Les champs File Info vivent à des offsets fixes de l'en-tête
+        // (`texts/file_info_text.cpp:50-55`) dans toutes les ères binaires ;
+        // un `^fileInfo(n)` du flux de texte les remplace s'il existe.
+        for (offset, kind) in [
+            (0x0d8usize, "title"),
+            (0x118, "composer"),
+            (0x138, "copyright"),
+            (0x178, "description"),
+        ] {
+            let raw = source.get(offset..).unwrap_or_default();
+            let end = raw
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(raw.len().min(0x80));
+            let value = escape(&raw[..end], platform);
+            if !value.is_empty() {
+                out.push_str(&format!("<fileInfo type=\"{kind}\">{value}</fileInfo>"));
+            }
+        }
+    }
     for chunk in parse_text_chunks(&index.texts) {
-        let body = escape(&chunk.body);
+        let body = escape(&chunk.body, platform);
         match chunk.keyword.as_str() {
             "fileInfo" => {
                 if let Some(kind) = file_info_type(chunk.number) {
@@ -713,7 +741,14 @@ pub fn read_mus(bytes: &[u8]) -> Result<scoretk_core::model::Score> {
             "aucune portée Finale dans le .mus".to_owned(),
         ));
     }
-    let xml = enigma_xml(&index, container.byte_order, container.epoch);
+    let platform = encoding::platform_of(bytes, container.epoch);
+    let xml = enigma_xml(
+        &index,
+        container.byte_order,
+        container.epoch,
+        bytes,
+        platform,
+    );
     let document = Document::parse(xml.as_bytes())?;
     build_score(&document)
 }

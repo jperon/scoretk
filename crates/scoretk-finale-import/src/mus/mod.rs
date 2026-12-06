@@ -19,6 +19,7 @@
 
 pub mod container;
 pub mod dcl;
+pub mod encoding;
 pub mod enigma;
 pub mod records;
 

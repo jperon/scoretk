@@ -40,6 +40,7 @@ const NAMES: &[&str] = &[
     "F2012-jwtempo",
     "F2012-noteartexp-unlnk-move",
     "F263-beatchart",
+    "F97-fileinfo-long",
 ];
 
 fn root() -> PathBuf {

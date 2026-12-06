@@ -308,6 +308,7 @@ pub const VERSIONED_FIXTURES: &[&str] = &[
     "F2012-jwtempo",
     "F2012-noteartexp-unlnk-move",
     "F263-beatchart",
+    "F97-fileinfo-long",
 ];
 
 #[test]
@@ -343,4 +344,36 @@ fn coda_banner_era_fixtures_are_read() {
         let score = read_mus(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(!score.measures.is_empty(), "{name}");
     }
+}
+
+#[test]
+fn legacy_header_metadata_and_platform_specific_text_are_recovered() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    let bytes = std::fs::read(root.join("F97-fileinfo-long.mus")).unwrap();
+    let score = read_mus(&bytes).unwrap();
+    assert_eq!(score.metadata.work_title, "File Info Long");
+    assert_eq!(score.metadata.composer, "Robert Patterson");
+    // Le text pool de cette fixture contient un © (0xa9) en MacRoman.
+    let xml = scoretk_finale_import::mus::enigma::enigma_xml(
+        &scoretk_finale_import::mus::records::build_index(
+            &scoretk_finale_import::mus::container::parse_container(&bytes).unwrap(),
+        ),
+        scoretk_finale_import::mus::container::parse_container(&bytes)
+            .unwrap()
+            .byte_order,
+        scoretk_finale_import::mus::container::parse_container(&bytes)
+            .unwrap()
+            .epoch,
+        &bytes,
+        scoretk_finale_import::mus::encoding::platform_of(
+            &bytes,
+            scoretk_finale_import::mus::container::parse_container(&bytes)
+                .unwrap()
+                .epoch,
+        ),
+    );
+    assert!(
+        xml.contains('©'),
+        "le texte MacRoman doit être décodé exactement"
+    );
 }
