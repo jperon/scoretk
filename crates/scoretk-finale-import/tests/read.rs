@@ -136,15 +136,9 @@ fn reference_corelli_counts_are_reproduced_measure_by_measure() {
         .children_named("part")
         .map(|part| part.children_named("measure").map(note_count).collect())
         .collect();
-    // L'export Finale de référence a trois parties ; l'oracle musx2mxl, comme
-    // le lecteur, regroupe les portées 1 et 2 de l'accolade de piano en une
-    // seule partie (157 notes = 80 + 77).
-    if parts.len() == 3 && score.parts.len() == 2 {
-        let second = parts.remove(1);
-        for (index, count) in second.into_iter().enumerate() {
-            parts[0][index] += count;
-        }
-    }
+    // L'export Finale de référence et le lecteur ont trois parties : les deux
+    // violons portent chacun leur nom, donc musxdom ne les regroupe pas malgré
+    // l'accolade partagée (`dom/Document.cpp:411-425`).
     assert_eq!(parts.len(), score.parts.len());
     for (part_index, measures) in parts.iter().enumerate() {
         assert_eq!(measures.len(), score.measures.len());
