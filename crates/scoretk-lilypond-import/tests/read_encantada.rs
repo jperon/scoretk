@@ -18,15 +18,34 @@
 //! Reduced version of `Encantada.ly`: two `\book`s, a MIDI-only `\score` with
 //! `\unfoldRepeats` after each engraved one, and `musicxml2ly`'s nested
 //! `\context Staff` inside `PianoStaff`. The first engraved score is the model.
+//! Both engraved scores also carry `\repeat volta`/`\alternative`, the second
+//! one beside a parallel `ChordNames` grid with its own repeats, under
+//! `\transpose a g`.
 
-use scoretk_core::model::{ClefType, SegmentItem, SegmentType, StaffId, Track};
-use scoretk_lilypond_import::read_lilypond_reporting;
+use scoretk_core::model::{
+    BarLineType, ClefType, Score, SegmentItem, SegmentType, Spanner, SpannerType, StaffId, Track,
+};
+use scoretk_lilypond_import::{
+    read_lilypond, read_lilypond_reporting, read_lilypond_with_options, LyReadOptions,
+};
 
 const SOURCE: &str = r#"
 \version "2.22.2"
 \header { title = "Encantada" }
 upper = \relative a' { \numericTimeSignature\time 4/4 \key c \major c'4 d' e' f' }
 lower = \relative a' { \numericTimeSignature\time 4/4 \key c \major c4 d e f }
+theme = \fixed c' { \numericTimeSignature\time 4/4 \key c \major
+    \partial 4. a16 b16 c8 b16 a16
+    \repeat volta 2 { c4 d e f | }
+    \alternative { { g4 a b c | } { g4 a b c | } }
+    d1
+}
+accords = \chordmode {
+    s4.
+    \repeat volta 2 { c4 c c c g4 g g g }
+    \alternative { { a4:m a:m a:m a:m } { a4:m a:m a:m a:m } }
+    c4 c c c
+}
 piano = \new PianoStaff <<
     \new Staff <<
         \clef "treble"
@@ -38,6 +57,7 @@ piano = \new PianoStaff <<
         \clef "bass"
         \context Staff <<
             \context Voice = "lower" { \lower }
+            \context Voice = "theme" { \theme }
         >>
     >>
 >>
@@ -48,16 +68,16 @@ piano = \new PianoStaff <<
 \book {
     \score {
         <<
-            \new ChordNames { c1 }
-            \new Staff << \context Staff << \context Voice = "upper" { \upper } >> >>
+            \new ChordNames { \set chordChanges = ##t \accords }
+            \new Staff << \context Staff << \context Voice = "theme" { \theme } >> >>
         >>
         \layout { }
     }
     \score {
         \unfoldRepeats
         <<
-            \new ChordNames { c1 }
-            \new Staff << \context Staff << \context Voice = "upper" { \upper } >> >>
+            \new ChordNames { \set chordChanges = ##t \accords }
+            \new Staff << \context Staff << \context Voice = "theme" { \theme } >> >>
         >>
         \midi { }
     }
@@ -126,4 +146,149 @@ fn first_engraved_score_gives_one_piano_staff_per_new_staff() {
         score.playback.unfold_repeats,
         "the MIDI-only score still drives playback"
     );
+}
+
+/// Number of repeat start/end bars, including those carried by a segment
+/// inside a measure (`a16 \repeat volta 2`).
+fn repeat_bars(score: &Score) -> (usize, usize) {
+    let mut starts = score
+        .measures
+        .iter()
+        .filter(|measure| measure.start_bar_line.is_repeat_start())
+        .count();
+    let mut ends = score
+        .measures
+        .iter()
+        .filter(|measure| measure.end_bar_line.is_repeat_end())
+        .count();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            if segment.kind != SegmentType::BarLine {
+                continue;
+            }
+            for (_, item) in segment.iter_elements() {
+                if let SegmentItem::BarLine(bar) = item {
+                    if bar.kind.is_repeat_start() {
+                        starts += 1;
+                    }
+                    if bar.kind.is_repeat_end() {
+                        ends += 1;
+                    }
+                }
+            }
+        }
+    }
+    (starts, ends)
+}
+
+fn voltas(score: &Score) -> Vec<&Spanner> {
+    score
+        .spanners
+        .iter()
+        .filter(|spanner| spanner.kind == SpannerType::Volta)
+        .collect()
+}
+
+fn assert_one_volta_repetition(score: &Score) {
+    let (starts, ends) = repeat_bars(score);
+    assert_eq!(starts, 1, "one start-repeat bar: {score:?}");
+    assert_eq!(ends, 1, "one end-repeat bar: {score:?}");
+    let found = voltas(score);
+    assert_eq!(found.len(), 2, "two alternatives: {score:?}");
+    assert_eq!(found[0].text.as_deref(), Some("1."));
+    assert_eq!(found[1].text.as_deref(), Some("2."));
+    assert_eq!(
+        found[0].volta.as_ref().map(|info| info.endings.as_slice()),
+        Some(&[1][..])
+    );
+    assert_eq!(
+        found[1].volta.as_ref().map(|info| info.endings.as_slice()),
+        Some(&[2][..])
+    );
+}
+
+#[test]
+fn engraved_repeats_and_voltas_survive_transpose_and_chordnames() {
+    let (piano, _) = read_lilypond_reporting(SOURCE).expect("first score");
+    // The repeat is in the second staff of the PianoStaff: collecting the
+    // sections from the first staff only used to drop it entirely.
+    assert_one_volta_repetition(&piano);
+
+    let options = LyReadOptions {
+        score: Some(2),
+        ..LyReadOptions::default()
+    };
+    let (grid, _) = read_lilypond_with_options(SOURCE, &options).expect("second-book score");
+    // `\transpose a g` and the parallel `ChordNames` (which has its own
+    // repeats) leave the engraved voice's bars and voltas intact.
+    assert_one_volta_repetition(&grid);
+    assert_eq!(grid.staves.len(), 1);
+    assert!(
+        grid.measures
+            .iter()
+            .any(|measure| measure.segments.iter().any(|segment| {
+                segment.annotations.iter().any(|annotation| {
+                    matches!(
+                        annotation.annotation,
+                        scoretk_core::model::Annotation::Harmony(_)
+                    )
+                })
+            })),
+        "the ChordNames grid is still read"
+    );
+}
+
+#[test]
+fn chordnames_and_voice_repeats_are_both_read() {
+    // Minimal version of the second-book score: a ChordNames context with its
+    // own `\repeat volta`/`\alternative` beside a voice with the same shape.
+    let source = r#"
+\score {
+    <<
+        \new ChordNames { \chordmode {
+            \repeat volta 2 { c4 d e f }
+            \alternative { { g4 } { a4 } }
+        } }
+        \new Staff { \fixed c' {
+            \time 4/4
+            \repeat volta 2 { c4 d e f }
+            \alternative { { g4 } { a4 } }
+            b1
+        } }
+    >>
+}
+"#;
+    let score = read_lilypond(source).expect("reading");
+    assert_eq!(repeat_bars(&score).0, 1);
+    assert_eq!(voltas(&score).len(), 2);
+    assert_eq!(
+        voltas(&score)
+            .iter()
+            .map(|spanner| spanner.text.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some("1."), Some("2.")]
+    );
+}
+
+#[test]
+fn a_repeat_after_a_bare_note_keeps_its_bar_and_voltas() {
+    // `musicxml2ly` often writes `a16 \repeat volta 2 { … }`: the body starts
+    // in the middle of the measure, so the repeat bar is a segment there.
+    let source = "\\score { \\fixed c' { \\time 4/4 c16 \\repeat volta 2 { c4 d e f } \
+                 \\alternative { { g4 } { a4 } } b1 } }";
+    let score = read_lilypond(source).expect("reading");
+    assert_eq!(repeat_bars(&score), (1, 1));
+    let start = score.measures[0]
+        .segments
+        .iter()
+        .find(|segment| {
+            segment.kind == SegmentType::BarLine
+                && segment.iter_elements().any(|(_, item)| {
+                    matches!(item, SegmentItem::BarLine(bar)
+                        if bar.kind == BarLineType::StartRepeat)
+                })
+        })
+        .expect("a start-repeat segment at the repeat's tick");
+    assert_eq!(start.tick, scoretk_core::model::Fraction::new(1, 16));
+    assert_eq!(voltas(&score).len(), 2);
 }
