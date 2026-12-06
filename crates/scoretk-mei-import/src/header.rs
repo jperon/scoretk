@@ -642,6 +642,15 @@ impl<'a> Reader<'a> {
         {
             part.instrument.pan = Some(pan);
         }
+        // Un `@label` explicite porte l'identifiant exact écrit par le writer
+        // (`mei_instrDef`, `mei_att.labelled.attributes`, RNG :17263,
+        // :20990-21000). Il est prioritaire sur la reconnaissance par nom ou
+        // par programme MIDI, qui ne peut pas distinguer `voice.vocals` de
+        // `voice` ni un instrument non catalogué du piano GM. Les fichiers
+        // sans `@label` gardent le comportement 4.7.4.
+        if let Some(id) = node.attribute("label").filter(|id| !id.is_empty()) {
+            part.instrument.id = id.to_owned();
+        }
         if let Some(id) = node
             .attribute("type")
             .and_then(|value| value.strip_prefix(scoretk_mei_common::ids::INSTRUMENT_TYPE))
