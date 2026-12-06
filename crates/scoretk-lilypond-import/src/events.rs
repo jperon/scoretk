@@ -2917,7 +2917,7 @@ fn reverse_voice(voice: &mut InterpretedVoice, start: Fraction, end: Fraction) {
 }
 
 /// Changement d'octave et d'altération d'une transposition.
-fn transpose_pitch(
+pub(crate) fn transpose_pitch(
     step: i32,
     alter: i32,
     octave: i32,
@@ -3000,7 +3000,7 @@ fn context_is_context_only(context: &Context) -> bool {
 }
 
 /// Intervalle d'un `\transpose from to`.
-fn transpose_delta(from: &PitchSpec, to: &PitchSpec) -> (i32, i32) {
+pub(crate) fn transpose_delta(from: &PitchSpec, to: &PitchSpec) -> (i32, i32) {
     let diatonic = i32::from(to.step) - i32::from(from.step)
         + 7 * (i32::from(to.octave) - i32::from(from.octave));
     let semitones = |pitch: &PitchSpec| {

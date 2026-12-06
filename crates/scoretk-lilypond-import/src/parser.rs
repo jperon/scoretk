@@ -113,6 +113,11 @@ pub(crate) struct Parser<'a> {
     /// contexte n'est **pas** une musique : l'émettre dans le flux en ferait
     /// une portée anonyme surnuméraire dans un `\new PianoStaff << … >>`.
     pending_midi_instrument: Option<String>,
+    /// `chordChanges` lu par `\set` dans le corps d'un contexte `ChordNames`
+    /// (`scm/define-context-properties.scm:233`), en attendant la fin de sa
+    /// musique : la propriété s'applique à la grille entière, y compris quand
+    /// elle est fournie par une variable (`\set chordChanges = ##t \accords`).
+    pending_chord_changes: Option<bool>,
     /// Fonctions musicales définies en Scheme (`define-music-function`…).
     music_functions: BTreeMap<String, MusicFunction>,
     /// Fonctions partielles `\shape #'(…) \etc` assignées à un nom : leur
@@ -458,6 +463,7 @@ pub(crate) fn parse_with_score(
         playback_articulate: false,
         playback_unfold_repeats: false,
         pending_midi_instrument: None,
+        pending_chord_changes: None,
         music_functions: BTreeMap::new(),
         tweak_functions: BTreeSet::new(),
         instrument_definitions: BTreeMap::new(),
@@ -1848,9 +1854,7 @@ impl<'a> Parser<'a> {
                     "midiMergeUnisons" => {
                         merge_unisons = matches!(value.trim(), "#t" | "##t" | "t" | "true")
                     }
-                    "chordChanges" => {
-                        chord_changes = matches!(value.trim(), "#t" | "##t" | "t" | "true")
-                    }
+                    "chordChanges" => chord_changes = chord_changes_true(&value),
                     _ => {}
                 }
             }
@@ -1948,7 +1952,7 @@ impl<'a> Parser<'a> {
         // contenu doit être réparti en portées comme celui d'un
         // `StaffGroup`, sinon les `\new Staff` enfants deviennent des voix
         // d'une seule portée (`caesura-style.ily` : quatre `\new Staff`).
-        let kind = if name.eq_ignore_ascii_case("score") {
+        let mut kind = if name.eq_ignore_ascii_case("score") {
             GroupKind::StaffGroup
         } else {
             kind
@@ -2040,6 +2044,13 @@ impl<'a> Parser<'a> {
                     staff.muted = true;
                 }
                 if let GroupKind::ChordNames { .. } = kind {
+                    // `\set chordChanges = ##t` écrit dans le corps de la
+                    // grille (Encantada : `\new ChordNames { \set … \accords }`)
+                    // porte sur toute sa musique, y compris une variable.
+                    if let Some(changes) = self.pending_chord_changes.take() {
+                        chord_changes = changes;
+                        kind = GroupKind::ChordNames { chord_changes };
+                    }
                     // Un `ChordNames` est un contexte `Engraver_group`
                     // (`ly/engraver-init.ly:705`) : les noms sont gravés par
                     // `Chord_name_engraver` (`scm/scheme-engravers.scm`), pas
@@ -2059,9 +2070,10 @@ impl<'a> Parser<'a> {
                         } = inner.kind
                         {
                             let mut kind = kind;
-                            if changes && matches!(kind, GroupKind::ChordNames { .. }) {
+                            let changes = self.pending_chord_changes.take().unwrap_or(changes);
+                            if matches!(kind, GroupKind::ChordNames { .. }) {
                                 kind = GroupKind::ChordNames {
-                                    chord_changes: true,
+                                    chord_changes: changes,
                                 };
                             }
                             grid.voices = inner
@@ -4877,6 +4889,11 @@ impl<'a> Parser<'a> {
                 self.note_mode = mode;
                 let music = self.parse_music();
                 self.note_mode = precedent;
+                if grid {
+                    if let Some(changes) = self.pending_chord_changes.take() {
+                        chord_changes = changes;
+                    }
+                }
                 if matches!(music, Music::Empty) {
                     // Cas limite (fin de fichier après la commande) : comme
                     // pour une grille ignorée, signaler la limite plutôt que
@@ -5579,6 +5596,19 @@ impl<'a> Parser<'a> {
             .any(|part| part.eq_ignore_ascii_case("midiinstrument"))
         {
             self.pending_midi_instrument = Some(self.parse_property_value());
+            return Music::Empty;
+        }
+        // `\set chordChanges = ##t` dans une grille `ChordNames` : la
+        // propriété porte sur toute la musique qui suit dans ce contexte
+        // (`scm/define-context-properties.scm:233`, `Chord_name_engraver`).
+        // Comme `midiInstrument`, elle n'est pas une musique : la retenir
+        // jusqu'à la fin de la grille, qui peut être une variable `\accords`.
+        if path
+            .last()
+            .is_some_and(|part| part.eq_ignore_ascii_case("chordchanges"))
+        {
+            let value = self.parse_property_value();
+            self.pending_chord_changes = Some(chord_changes_true(&value));
             return Music::Empty;
         }
         // Notation Reference §24.4.2 : `midiMinimumVolume` et
@@ -8623,9 +8653,15 @@ fn is_nonplaying_mode_head(name: &str) -> bool {
 /// scheme? ». `scm/scheme-engravers.scm` (`Chord_name_engraver`) ne pose le
 /// symbole que si son texte diffère de la propriété `lastChord`.
 fn chord_changes_in(properties: &[(String, String)]) -> bool {
-    properties.iter().any(|(name, value)| {
-        name == "chordChanges" && matches!(value.trim(), "#t" | "##t" | "t" | "true")
-    })
+    properties
+        .iter()
+        .any(|(name, value)| name == "chordChanges" && chord_changes_true(value))
+}
+
+/// Valeur vraie de `chordChanges`, écrite `##t` dans la source (le lexer
+/// délivre `#t`) ou `##f` pour la désactiver.
+fn chord_changes_true(value: &str) -> bool {
+    matches!(value.trim(), "#t" | "##t" | "t" | "true")
 }
 
 /// Commandes de changement de mode (`mode_changing_head` et
@@ -10021,6 +10057,7 @@ mod tests {
             playback_articulate: false,
             playback_unfold_repeats: false,
             pending_midi_instrument: None,
+            pending_chord_changes: None,
             music_functions: BTreeMap::new(),
             tweak_functions: BTreeSet::new(),
             instrument_definitions: BTreeMap::new(),
@@ -10062,6 +10099,7 @@ mod tests {
             let mut parser = Parser {
                 tokens: tokenize("c d"),
                 pending_midi_instrument: None,
+                pending_chord_changes: None,
                 position: 1,
                 language: Language::English,
                 variables: BTreeMap::new(),

@@ -131,6 +131,89 @@ fn grid_with_staff_keeps_its_svg() {
     assert!(count_class(&rendered, "Harmony") >= 2);
 }
 
+/// (x, y, text) of every `<text class="Harmony">` run of one SVG page.
+fn harmony_runs(rendered: &str) -> Vec<(i32, i32, &str)> {
+    let attribute = |piece: &str, name: &str| -> i32 {
+        let needle = format!(" {name}=\"");
+        let start = piece.find(&needle).expect(name) + needle.len();
+        let tail = &piece[start..];
+        tail[..tail.find('"').expect(name)].parse().expect(name)
+    };
+    rendered
+        .split("<text class=\"Harmony\"")
+        .skip(1)
+        .map(|piece| {
+            let split = piece.find('>').expect("end of Harmony attributes");
+            let attributes = &piece[..split];
+            let text = piece[split + 1..].split("</text>").next().expect("text");
+            (attribute(attributes, "x"), attribute(attributes, "y"), text)
+        })
+        .collect()
+}
+
+fn systems(rendered: &str) -> Vec<&str> {
+    rendered
+        .split("<g class=\"system\" data-system=")
+        .skip(1)
+        .collect()
+}
+
+fn read_grid(chords: &str) -> scoretk::Score {
+    let source = format!(
+        r#"\version "2.24.0"
+\score {{
+  \transpose a g <<
+    \new ChordNames {{ \set chordChanges = ##t \chordmode {{ {chords} }} }}
+    \new Staff {{ \fixed c' {{ {} }} }}
+  >>
+}}"#,
+        "a'4 ".repeat(chords.split_whitespace().count())
+    );
+    read_ly(&source)
+}
+
+/// A `ChordNames` grid is a single horizontal line: successive labels must
+/// not be pushed away vertically by the generic direction autoplacement.
+#[test]
+fn chord_grid_labels_share_one_baseline_per_system() {
+    let rendered = svg(&read_grid(&"a4:m d:m ".repeat(16)));
+    let all_systems = systems(&rendered);
+    assert!(all_systems.len() >= 2, "{rendered}");
+    for system in &all_systems {
+        let runs = harmony_runs(system);
+        assert!(runs.len() >= 4, "several labels per system: {runs:?}");
+        let ys: std::collections::BTreeSet<_> = runs.iter().map(|run| run.1).collect();
+        assert_eq!(ys.len(), 1, "labels stacked vertically: {runs:?}");
+    }
+}
+
+/// With `chordChanges`, an unchanged chord is printed once per system, at the
+/// first chord event of that system, and the `\transpose` reaches the name.
+#[test]
+fn chord_changes_repeats_transposed_name_at_each_system() {
+    let score = read_grid(&"a4:m ".repeat(40));
+    let names: Vec<_> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations.iter())
+        .filter_map(|entry| match &entry.annotation {
+            scoretk::model::Annotation::Harmony(harmony) => Some(harmony.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, vec!["Gm"], "transposed, deduplicated symbol");
+
+    let rendered = svg(&score);
+    let all_systems = systems(&rendered);
+    assert!(all_systems.len() >= 2, "{rendered}");
+    for system in &all_systems {
+        let runs = harmony_runs(system);
+        let roots: Vec<_> = runs.iter().filter(|run| run.2 == "G").collect();
+        assert_eq!(roots.len(), 1, "one Gm label per system: {runs:?}");
+    }
+}
+
 #[test]
 fn zero_lines_crosses_musicxml_and_mei() {
     let score = read_ly(GRID_ONLY);

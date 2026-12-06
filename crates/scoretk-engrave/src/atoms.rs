@@ -262,8 +262,15 @@ pub enum DirectionKind {
     /// annotation (`direction.rs:496-517` of the MusicXML reader).
     StaffText { text: String },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
-    /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`).
-    Harmony { text: String },
+    /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
+    /// LilyPond `ChordNames` line: those labels share one baseline instead
+    /// of repelling each other vertically, and `chord_changes` repeats the
+    /// last label at the start of every system.
+    Harmony {
+        text: String,
+        grid: bool,
+        chord_changes: bool,
+    },
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
     RehearsalMark { text: String },
@@ -2439,6 +2446,8 @@ fn compute_staff(
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::Harmony {
                                     text: String::from(text),
+                                    grid: harmony.from_chord_names,
+                                    chord_changes: harmony.chord_changes,
                                 },
                                 x,
                                 segment: seg,

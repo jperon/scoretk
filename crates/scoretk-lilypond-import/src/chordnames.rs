@@ -36,15 +36,25 @@
 
 use scoretk_core::model::Harmony;
 
+use crate::events::transpose_pitch;
 use crate::pitch::{tpc_of, Language};
 
-/// Symbole d'accord pour le modèle, à partir d'un nom écrit en `\chordmode`.
+/// Symbole d'accord pour le modèle, à partir d'un nom écrit en `\chordmode`,
+/// sous un `\transpose from to` éventuel. LilyPond transpose la musique
+/// **avant** de réaliser un accord, donc la fondamentale et la basse changent
+/// de hauteur (`ChordName` de `scm/scheme-engravers.scm`). Le suffixe, lui, ne
+/// bouge pas.
 ///
 /// `None` si la fondamentale ou la basse n'est pas un nom de note connu dans
 /// la langue courante : le contexte `ChordNames` ne produit alors aucun
 /// symbole, comme un nom d'accord inconnu ne produit pas de `ChordName` chez
 /// LilyPond.
-pub(crate) fn harmony(language: Language, lily_name: &str) -> Option<Harmony> {
+pub(crate) fn harmony_transposed(
+    language: Language,
+    lily_name: &str,
+    diatonic: i32,
+    chromatic: i32,
+) -> Option<Harmony> {
     let (head, bass) = lily_name
         .split_once('/')
         .map_or((lily_name, None), |(head, bass)| (head, Some(bass)));
@@ -56,6 +66,7 @@ pub(crate) fn harmony(language: Language, lily_name: &str) -> Option<Harmony> {
         .map_or((head, ""), |(root, q)| (root, q));
 
     let (step, alter) = language.parse(root)?;
+    let (step, alter) = transpose_step(step, alter, diatonic, chromatic);
     let root_tpc = tpc_of(step, alter);
     let root_name = english_name(step, alter);
     let (suffix, display_suffix) = suffix(quality);
@@ -63,6 +74,7 @@ pub(crate) fn harmony(language: Language, lily_name: &str) -> Option<Harmony> {
     let mut bass_tpc = None;
     if let Some(bass) = bass {
         let (bass_step, bass_alter) = language.parse(bass)?;
+        let (bass_step, bass_alter) = transpose_step(bass_step, bass_alter, diatonic, chromatic);
         bass_tpc = Some(tpc_of(bass_step, bass_alter));
         // `chordNoteNamer` reçoit `lowercase? = #f` (`scm/chord-name.scm:150`)
         // et `slashChordSeparator` vaut `"/"` (`ly/engraver-init.ly:948`).
@@ -75,6 +87,17 @@ pub(crate) fn harmony(language: Language, lily_name: &str) -> Option<Harmony> {
     harmony.root_tpc = root_tpc;
     harmony.bass_tpc = bass_tpc;
     Some(harmony)
+}
+
+/// Transpose une hauteur écrite d'un nom d'accord, sans changer son octave
+/// (`transpose_pitch` de `lily/pitch.cc`, déjà utilisé pour les notes).
+fn transpose_step(step: u8, alter: i8, diatonic: i32, chromatic: i32) -> (u8, i8) {
+    let (step, alter, _) =
+        transpose_pitch(i32::from(step), i32::from(alter), 0, diatonic, chromatic);
+    (
+        u8::try_from(step).unwrap_or(0),
+        i8::try_from(alter.clamp(-127, 127)).unwrap_or(0),
+    )
 }
 
 /// Nom anglais capitalisé d'une hauteur (`chord-name:markup 'english`).
@@ -175,18 +198,33 @@ mod tests {
             ("c:dim7", "Cdim7", "dim7"),
             ("bes:m", "Bbm", "m"),
         ] {
-            let h = harmony(Language::Nederlands, name).expect(name);
+            let h = harmony_transposed(Language::Nederlands, name, 0, 0).expect(name);
             assert_eq!(h.text, text, "{name}");
             assert_eq!(h.name, suffix, "{name}");
         }
     }
 
     #[test]
+    fn noms_transposes() {
+        // `\transpose a g` : deux demi-tons descendus, racine et basse comprises.
+        for (name, text, tpc, bass) in [
+            ("a:m", "Gm", 15, None),
+            ("c", "Bb", 12, None),
+            ("a:m/g", "Gm/F", 15, Some(13)),
+        ] {
+            let h = harmony_transposed(Language::Nederlands, name, -1, -2).expect(name);
+            assert_eq!(h.text, text, "{name}");
+            assert_eq!(h.root_tpc, tpc, "{name}");
+            assert_eq!(h.bass_tpc, bass, "{name}");
+        }
+    }
+
+    #[test]
     fn basse_et_langue() {
-        let h = harmony(Language::Nederlands, "c/g").expect("c/g");
+        let h = harmony_transposed(Language::Nederlands, "c/g", 0, 0).expect("c/g");
         assert_eq!(h.text, "C/G");
         assert!(h.bass_tpc.is_some());
-        let h = harmony(Language::Francais, "la:m").expect("la:m");
+        let h = harmony_transposed(Language::Francais, "la:m", 0, 0).expect("la:m");
         assert_eq!(h.text, "Am");
     }
 }

@@ -125,6 +125,70 @@ fn chord_changes_supprime_les_symboles_inchanges() {
     );
 }
 
+/// `\set chordChanges = ##t` **dans le corps** du contexte porte aussi sur
+/// une grille fournie par une variable (Encantada : `\new ChordNames {
+/// \set chordChanges = ##t \accords }`), pas seulement `\with { … }`.
+#[test]
+fn set_chord_changes_dans_le_corps_de_la_grille() {
+    let source = r#"\version "2.24.0"
+\language "english"
+accords = \chordmode { a4:m a:m d:m d:m e:m a:m }
+\score {
+  <<
+    \new ChordNames { \set chordChanges = ##t \accords }
+    \new Staff { \fixed c' { c'4 d' e' f' g' a' } }
+  >>
+}
+"#;
+    let score = read_lilypond(source).expect("lecture");
+    assert_eq!(
+        harmonies(&score)
+            .iter()
+            .map(|(_, h)| h.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Am", "Dm", "Em", "Am"],
+        r"le \set du corps de la grille supprime les symboles inchangés"
+    );
+
+    let sans_set = source.replace("\\set chordChanges = ##t ", "");
+    let score = read_lilypond(&sans_set).expect("lecture sans \\set");
+    assert_eq!(
+        harmonies(&score).len(),
+        6,
+        "sans la propriété, toutes les noires portent leur nom"
+    );
+}
+
+/// `\transpose a g` enveloppe la grille comme la portée : les noms
+/// d'accords sont transposés, racine et basse comprises (candidat 2
+/// d'`Encantada.ly`, où l'on lit `Am` au lieu de `Gm`).
+#[test]
+fn transpose_sapplique_aux_noms_daccords() {
+    let source = r#"\version "2.24.0"
+\language "english"
+accords = \chordmode { a4:m a:m c4 c a4:m/g a:m/g }
+\score {
+  \transpose a g <<
+    \new ChordNames { \set chordChanges = ##t \accords }
+    \new Staff { \fixed c' { c'4 d' e' f' g' a' } }
+  >>
+}
+"#;
+    let score = read_lilypond(source).expect("lecture transposée");
+    assert_eq!(
+        harmonies(&score)
+            .iter()
+            .map(|(_, h)| h.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Gm", "Bb", "Gm/F"],
+        "la racine et la basse suivent le \\transpose"
+    );
+    let xml = export_musicxml(&score).expect("MusicXML");
+    assert!(xml.contains("<root-step>G</root-step>"), "{xml}");
+    assert!(xml.contains("<root-step>B</root-step>"), "{xml}");
+    assert!(xml.contains("<bass-step>F</bass-step>"), "{xml}");
+}
+
 #[test]
 fn new_chordnames_et_chords_sont_aussi_des_harmonies() {
     let new = read_lilypond(
