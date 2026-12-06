@@ -272,6 +272,27 @@ them), exactly like a standalone staff; the MIDI track label
 `<staff>:<voice>` has no dedicated field in the model and is not carried.
 `StaffGroup` and `PianoStaff`/`GrandStaff` keep a single shared part.
 
+**Group symbols and nesting.** The reader carries each enclosing group down
+to its staves (`GroupRef` on `StaffBlock`, from the outermost to the
+innermost group) and turns them into `Staff::brackets`, in column order, plus
+`Staff::bar_line_span` (`ly/engraver-init.ly`):
+
+| LilyPond | `StaffBracket.kind` | Spanning bar lines |
+| --- | --- | --- |
+| `\\new StaffGroup` | 0 (bracket) | yes |
+| `\\new ChoirStaff` | 0 (bracket) | no |
+| `\\new PianoStaff` / `\\new GrandStaff` | 1 (brace) | yes |
+
+A nested `\\new PianoStaff` keeps its brace even inside a `\\new
+StaffGroup`/`\\new ChoirStaff`: the two brackets sit on the group's first
+staff, so MusicXML writes nested `<part-group>`s (`bracket`, `brace`,
+`group-barline`), MEI a `<staffGrp symbol="bracket" bar.thru="true">`
+containing `<staffGrp symbol="brace" bar.thru="true">`, and the engraver
+stacks the symbols. Inside a `ChoirStaff`, the nested `PianoStaff` regroups
+its staves in one part; elsewhere the whole non-choral top group keeps its
+shared part. `\\new ChoirStaff` alone keeps separate parts and no spanning
+bar lines.
+
 ## 4. Model → LilyPond mapping
 
 ### Score and measures

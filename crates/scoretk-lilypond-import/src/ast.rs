@@ -615,6 +615,25 @@ impl GroupKind {
     }
 }
 
+/// Groupe de portées englobant une portée, tel que rencontré par le lecteur.
+///
+/// Les groupes sont enregistrés du plus externe au plus interne sur chaque
+/// portée qu'ils contiennent. Le constructeur s'en sert pour empiler les
+/// accolades et crochets dans l'ordre des colonnes
+/// (`SystemLayout::setBracketsXPosition`) et pour reconstituer les parties
+/// partagées par un groupe imbriqué.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroupRef {
+    /// Nature du contexte (`PianoStaff`, `ChoirStaff`, `StaffGroup`…).
+    pub kind: GroupKind,
+    /// Position de la portée dans le groupe (0 pour celle qui porte le symbole).
+    pub position: usize,
+    /// Nombre de portées couvertes par le groupe.
+    pub count: usize,
+    /// Identifiant stable du groupe, distinct pour deux groupes frères.
+    pub id: usize,
+}
+
 /// Une voix nommée ou anonyme d'une portée.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VoiceBlock {
@@ -724,6 +743,9 @@ pub(crate) struct StaffBlock {
     pub voices: Vec<VoiceBlock>,
     /// Paroles attachées à une voix de la portée.
     pub lyrics: Vec<LyricsBlock>,
+    /// Groupes englobants, du plus externe au plus interne ; vide pour une
+    /// portée directement contenue dans le `\score`.
+    pub groups: Vec<GroupRef>,
 }
 
 impl StaffBlock {
@@ -745,6 +767,7 @@ impl StaffBlock {
             midi_voices_as_staves: false,
             voices: Vec::new(),
             lyrics: Vec::new(),
+            groups: Vec::new(),
         }
     }
 }
