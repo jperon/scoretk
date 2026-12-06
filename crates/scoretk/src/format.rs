@@ -373,7 +373,10 @@ fn detect_zip(bytes: &[u8]) -> Option<Format> {
         Some(Format::Musx)
     } else if has_mscx {
         Some(Format::Mscz)
-    } else if has_capella {
+    } else if has_capella && !has_container {
+        // Un `.capx` ne contient que `score.xml`. Dès qu'un
+        // `META-INF/container.xml` est présent, c'est un `.mxl`, même si sa
+        // partition s'appelle aussi `score.xml`.
         Some(Format::Capx)
     } else if has_container || has_xml {
         Some(Format::Mxl)
@@ -416,6 +419,29 @@ mod tests {
             zip.finish().unwrap();
         }
         assert_eq!(Format::detect(&bytes), Some(Format::Capx));
+
+        // Un `.mxl` peut aussi contenir un `score.xml` : le conteneur
+        // `META-INF/container.xml` l'emporte sur l'entrée CapXML.
+        let mut compressed_mxl = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut compressed_mxl));
+            zip.start_file(
+                "META-INF/container.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            std::io::Write::write_all(
+                &mut zip,
+                b"<container><rootfile full-path=\"score.xml\"/></container>",
+            )
+            .unwrap();
+            zip.start_file("score.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, b"<score-partwise/>").unwrap();
+            zip.finish().unwrap();
+        }
+        assert_eq!(Format::detect(&compressed_mxl), Some(Format::Mxl));
+
         assert_eq!(
             Format::detect(b"<score xmlns=\"http://www.capella.de/CapXML/5.4\"/>"),
             Some(Format::Capx)
