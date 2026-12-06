@@ -857,6 +857,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "scoretk-ffi"
+version = "0.1.0"
+dependencies = [
+ "scoretk-engrave-serve",
+]
+
+[[package]]
 name = "scoretk-finale-import"
 version = "0.1.0"
 dependencies = [

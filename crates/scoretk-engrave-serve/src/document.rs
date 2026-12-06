@@ -17,7 +17,9 @@
 
 //! One engraved score, its screen geometry and a reusable 8-bit grey buffer.
 
-use scoretk_engrave::{screen_staff_px_at, EngraveOptions, Engraver, PageSpec, PartInfo, SP};
+use scoretk_engrave::{
+    screen_staff_px_at, DisplayList, EngraveOptions, Engraver, PageSpec, PartInfo, SP,
+};
 use scoretk_render_raster::display::draw_display_list;
 use scoretk_render_raster::{Gray8, Point};
 
@@ -50,6 +52,17 @@ pub struct Document {
 fn length_px(fixed: i32, staff_px: i32) -> usize {
     let value = i64::from(fixed.max(0)) * i64::from(staff_px);
     ((value + i64::from(SP) - 1) / i64::from(SP)) as usize
+}
+
+/// Lowest drawn row of a page's display list, shared by the height query and
+/// the render so that both compute exactly the same image height.
+fn content_bottom_of(list: &DisplayList) -> i32 {
+    list.items
+        .iter()
+        .filter_map(|item| item.bbox(list))
+        .map(|(_, _, _, bottom)| bottom)
+        .max()
+        .unwrap_or(0)
 }
 
 impl Document {
@@ -122,6 +135,35 @@ impl Document {
         self.engraver.page_count()
     }
 
+    /// Engraved pixel height of a page, without drawing it.
+    ///
+    /// This is the `H` the line protocol's `page` reply announces and the C
+    /// ABI's caller needs before allocating the grey buffer. It uses the same
+    /// display list and the same rounding as [`Self::page`], so the two never
+    /// disagree. The reusable buffer is left untouched.
+    pub fn page_height(&self, page: usize) -> Result<usize, String> {
+        Ok(self.image_height(self.content_bottom(page)?))
+    }
+
+    fn content_bottom(&self, page: usize) -> Result<i32, String> {
+        if page >= self.page_count() {
+            return Err(format!(
+                "page {page} out of range (document has {} pages)",
+                self.page_count()
+            ));
+        }
+        Ok(content_bottom_of(&self.engraver.page(page)))
+    }
+
+    fn image_height(&self, content_bottom: i32) -> usize {
+        let content = length_px(content_bottom, self.staff_px);
+        if content > self.height {
+            length_px(content_bottom + self.bottom_margin, self.staff_px)
+        } else {
+            self.height
+        }
+    }
+
     /// 1-based ordinals of the first and last measure drawn on a page and
     /// the score's total measures. Reads the plan only: no page is rendered,
     /// so the reusable grey buffer is left untouched.
@@ -154,19 +196,7 @@ impl Document {
             ));
         }
         let list = self.engraver.page(page);
-        let content_bottom = list
-            .items
-            .iter()
-            .filter_map(|item| item.bbox(&list))
-            .map(|(_, _, _, bottom)| bottom)
-            .max()
-            .unwrap_or(0);
-        let content = length_px(content_bottom, self.staff_px);
-        let height = if content > self.height {
-            length_px(content_bottom + self.bottom_margin, self.staff_px)
-        } else {
-            self.height
-        };
+        let height = self.image_height(content_bottom_of(&list));
         let Some(bytes) = self.width.checked_mul(height) else {
             return Err("page size overflow".to_owned());
         };

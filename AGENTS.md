@@ -230,6 +230,9 @@ One line per document; read the one matching the subject before coding.
   sizes, API (convert/detect/formats/version), options, ESM/classic usage,
   Node tests: read before touching the
   `scoretk-wasm` crate.
+- `docs/agents/ffi.md` — C ABI of `scoretk-ffi` shared with the engraving
+  server, Android build/device verification and LuaJIT FFI integration: read
+  before touching the `scoretk-ffi` crate or the plugin's dlopen path.
 - `docs/agents/midi.md` — MIDI reading and writing, `RepeatList`, rests,
   velocities, references and discrepancies: read before touching the
   `scoretk-midi-*` crates.

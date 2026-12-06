@@ -1,0 +1,20 @@
+[package]
+name = "scoretk-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Minimal C ABI for the scoretk engraver, loaded by the KOReader plugin via LuaJIT FFI on Android"
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+name = "scoretk_ffi"
+# `cdylib` is loaded by LuaJIT; `rlib` lets the host ABI tests call the very
+# same exported functions directly.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Same settings, same document and same reader as the line server: the C ABI
+# and the persistent process must render byte-for-byte identical pages.
+scoretk-engrave-serve = { path = "../scoretk-engrave-serve" }

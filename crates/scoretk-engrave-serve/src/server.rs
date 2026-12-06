@@ -62,39 +62,16 @@ use std::any::Any;
 use std::io::{self, BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use crate::Document;
-
-/// Lower bound of `set scale`. At 0.07 on the reference 600 × 800 screen,
-/// `screen_staff_px_at` still yields 1 px per staff space (14 * 0.07 rounds
-/// down, then the 1 px floor applies), the smallest grid the rasteriser
-/// accepts without dividing by a zero pixel size.
-const SCALE_MIN: f64 = 0.07;
-/// Lower bound of `set text`. `text_em` already floors the user text
-/// multiplier at 0.1, so 0.1 is the smallest scale that has an effect.
-const TEXT_SCALE_MIN: f64 = 0.1;
-/// Upper bound shared by `set scale` and `set text`.
-const SCALE_MAX: f64 = 3.0;
-/// Bounds of `set part <index> <percent>` (a percentage of the part's
-/// model size). 100 removes the override.
-const PART_MAG_MIN: i32 = 10;
-const PART_MAG_MAX: i32 = 300;
-/// Bounds of `set overlap <n>`: number of systems repeated on the next page.
-const OVERLAP_MAX: usize = 8;
+use crate::{Document, Settings};
 
 /// The line protocol, owning one optional document at a time.
+///
+/// The settings behind `set` come from [`Settings`], shared with the C ABI so
+/// that both front ends have exactly the same bounds and semantics.
 pub struct Server<W: Write> {
     out: W,
     doc: Option<Document>,
-    /// Staff-size multiplier used by the next `open`.
-    scale: f64,
-    /// Text-style multiplier used by the next `open`.
-    text_scale: f64,
-    /// Runtime part sizes for the next `open`: `(0-based part index, percent)`,
-    /// exactly `EngraveOptions::part_mag_percent` / wasm `partSizes`.
-    part_sizes: Vec<(usize, i32)>,
-    /// Systems of the previous page repeated on the next one for the next
-    /// `open`, exactly `EngraveOptions::overlap`.
-    overlap: usize,
+    settings: Settings,
 }
 
 impl<W: Write> Server<W> {
@@ -102,10 +79,7 @@ impl<W: Write> Server<W> {
         Self {
             out,
             doc: None,
-            scale: 1.0,
-            text_scale: 1.0,
-            part_sizes: Vec::new(),
-            overlap: 0,
+            settings: Settings::default(),
         }
     }
 
@@ -156,21 +130,12 @@ impl<W: Write> Server<W> {
         };
         let key = key.trim();
         let value = value.trim();
-        match key {
+        let outcome = match key {
             "part" => return self.set_part(value),
-            "overlap" => {
-                let Ok(value) = value.parse::<usize>() else {
-                    return Self::reply(&mut self.out, "err invalid set value");
-                };
-                if value > OVERLAP_MAX {
-                    return Self::reply(
-                        &mut self.out,
-                        &format!("err set value out of range (expected 0..={OVERLAP_MAX})"),
-                    );
-                }
-                self.overlap = value;
-                return Self::reply(&mut self.out, "ok");
-            }
+            "overlap" => match value.parse::<usize>() {
+                Ok(value) => self.settings.set_overlap(value),
+                Err(_) => Err("invalid set value".to_owned()),
+            },
             "parts" => {
                 if value != "reset" {
                     return Self::reply(
@@ -178,33 +143,25 @@ impl<W: Write> Server<W> {
                         "err unknown setting (expected: set parts reset)",
                     );
                 }
-                self.part_sizes.clear();
+                self.settings.reset_parts();
                 return Self::reply(&mut self.out, "ok");
             }
-            _ => {}
-        }
-        let (text, min) = match key {
-            // `scale` sizes notes, `text` sizes every text style: the two
-            // settings do not share the same lower bound.
-            "scale" => (false, SCALE_MIN),
-            "text" => (true, TEXT_SCALE_MIN),
+            "scale" | "text" => match value.parse::<f64>() {
+                Ok(value) => {
+                    if key == "scale" {
+                        self.settings.set_scale(value)
+                    } else {
+                        self.settings.set_text(value)
+                    }
+                }
+                Err(_) => Err("invalid set value".to_owned()),
+            },
             _ => return Self::reply(&mut self.out, "err unknown setting"),
         };
-        let Ok(value) = value.parse::<f64>() else {
-            return Self::reply(&mut self.out, "err invalid set value");
-        };
-        if !value.is_finite() || !(min..=SCALE_MAX).contains(&value) {
-            return Self::reply(
-                &mut self.out,
-                &format!("err set value out of range (expected {min}..={SCALE_MAX})"),
-            );
+        match outcome {
+            Ok(()) => Self::reply(&mut self.out, "ok"),
+            Err(message) => Self::reply(&mut self.out, &format!("err {message}")),
         }
-        if text {
-            self.text_scale = value;
-        } else {
-            self.scale = value;
-        }
-        Self::reply(&mut self.out, "ok")
     }
 
     /// `set part <index> <percent>`: fills `EngraveOptions::part_mag_percent`
@@ -225,21 +182,10 @@ impl<W: Write> Server<W> {
         let Ok(percent) = percent.parse::<i32>() else {
             return Self::reply(&mut self.out, "err invalid set value");
         };
-        if !(PART_MAG_MIN..=PART_MAG_MAX).contains(&percent) {
-            return Self::reply(
-                &mut self.out,
-                &format!("err set value out of range (expected {PART_MAG_MIN}..={PART_MAG_MAX})"),
-            );
+        match self.settings.set_part(index, percent) {
+            Ok(()) => Self::reply(&mut self.out, "ok"),
+            Err(message) => Self::reply(&mut self.out, &format!("err {message}")),
         }
-        if percent == 100 {
-            self.part_sizes.retain(|(part, _)| *part != index);
-        } else if let Some(entry) = self.part_sizes.iter_mut().find(|(part, _)| *part == index) {
-            entry.1 = percent;
-        } else {
-            self.part_sizes.push((index, percent));
-            self.part_sizes.sort_unstable_by_key(|(part, _)| *part);
-        }
-        Self::reply(&mut self.out, "ok")
     }
 
     /// `parts`: `ok <n>` then one `<index>\t<name>` line per part of the open
@@ -275,14 +221,11 @@ impl<W: Write> Server<W> {
             return Self::reply(&mut self.out, "err invalid height");
         };
         let path = path.trim_start();
-        let (scale, text_scale, overlap) = (self.scale, self.text_scale, self.overlap);
-        // Part sizes are a runtime setting like `scale` and `text_scale`: they
+        // The settings are runtime values like `scale` and `text_scale`: they
         // apply to whichever document `open` builds, whatever its path. Only
         // `set parts reset` clears them.
-        let part_sizes = self.part_sizes.clone();
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            Document::open_with(path, width, height, scale, text_scale, &part_sizes, overlap)
-        }));
+        let settings = self.settings.clone();
+        let outcome = catch_unwind(AssertUnwindSafe(|| settings.open(path, width, height)));
         match outcome {
             Ok(Ok(document)) => {
                 let pages = document.page_count();
