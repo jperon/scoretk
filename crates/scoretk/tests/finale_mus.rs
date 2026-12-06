@@ -31,7 +31,7 @@ fn mus_extension_name_and_signature_detection() {
     assert!(!Format::Mus.supports_write());
 
     let mut signature = vec![0u8; 0x200];
-    signature[..18].copy_from_slice(b"ENIGMA BINARY FILE\0");
+    signature[..19].copy_from_slice(b"ENIGMA BINARY FILE\0");
     assert_eq!(Format::detect(&signature), Some(Format::Mus));
     assert_eq!(Format::detect(b"ENIGMA BINARY FILE"), None);
 }

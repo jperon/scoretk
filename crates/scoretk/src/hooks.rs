@@ -94,6 +94,19 @@ non_branche!(
 
 // --- Finale (lecture) -----------------------------------------------------
 
+/// Lit un `.mus` binaire (Finale ≤ 2012) dans le modèle pivot.
+#[cfg(feature = "finale-import")]
+pub(crate) fn read_mus(bytes: &[u8]) -> Result<Score> {
+    scoretk_finale_import::read_mus(bytes).map_err(|error| Error::Finale(error.to_string()))
+}
+
+non_branche!(
+    "finale-import",
+    read_mus(bytes: &[u8]) -> Result<Score>,
+    Format::Mus,
+    Lecture
+);
+
 /// Lit un `.musx` (EnigmaXML) dans le modèle pivot.
 #[cfg(feature = "finale-import")]
 pub(crate) fn read_musx(bytes: &[u8]) -> Result<Score> {

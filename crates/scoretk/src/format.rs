@@ -85,6 +85,8 @@ pub enum Format {
     /// CapXML de capella (`.capx`, ZIP contenant `score.xml`).
     Capx,
 
+    /// Finale `.mus` binaire (Finale 1.x-2012, lecture).
+    Mus,
     /// Finale `.musx` (Finale 25+, EnigmaXML dans un ZIP).
     Musx,
     /// Gravure SVG d'une page (feature `engrave`, sortie seulement).
@@ -93,7 +95,7 @@ pub enum Format {
 
 impl Format {
     /// Tous les formats, dans l'ordre d'affichage de `--list-formats`.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Mscz,
         Self::Mscx,
         Self::MusicXml,
@@ -104,6 +106,7 @@ impl Format {
         Self::Midi,
         Self::Gabc,
         Self::Capx,
+        Self::Mus,
         Self::Musx,
         Self::Svg,
     ];
@@ -121,6 +124,7 @@ impl Format {
             Self::Midi => "midi",
             Self::Gabc => "gabc",
             Self::Capx => "capx",
+            Self::Mus => "mus",
             Self::Musx => "musx",
             Self::Svg => "svg",
         }
@@ -139,6 +143,7 @@ impl Format {
             Self::Midi => &["mid", "midi"],
             Self::Gabc => &["gabc"],
             Self::Capx => &["capx"],
+            Self::Mus => &["mus"],
             Self::Musx => &["musx"],
             Self::Svg => &["svg"],
         }
@@ -160,7 +165,7 @@ impl Format {
             Self::Midi => cfg!(feature = "midi-import"),
             Self::Gabc => cfg!(feature = "gabc-import"),
             Self::Capx => cfg!(feature = "capella-import"),
-            Self::Musx => cfg!(feature = "finale-import"),
+            Self::Mus | Self::Musx => cfg!(feature = "finale-import"),
             Self::Svg => false,
         }
     }
@@ -182,7 +187,7 @@ impl Format {
             Self::Capx => cfg!(feature = "capella-export"),
             // Écrire un .musx exigerait de rechiffrer score.dat et de produire
             // un EnigmaXML accepté par Finale, sans oracle disponible.
-            Self::Musx => false,
+            Self::Mus | Self::Musx => false,
             Self::Svg => cfg!(feature = "engrave"),
         }
     }
@@ -203,6 +208,7 @@ impl Format {
             "mid" | "midi" => Some(Self::Midi),
             "gabc" => Some(Self::Gabc),
             "capx" => Some(Self::Capx),
+            "mus" => Some(Self::Mus),
             "musx" => Some(Self::Musx),
             "svg" => Some(Self::Svg),
             _ => None,
@@ -251,6 +257,11 @@ impl Format {
         }
         if bytes.starts_with(b"MThd") {
             return Some(Self::Midi);
+        }
+        // Signature `ENIGMA BINARY FILE\0` des `.mus` binaires (Finale
+        // 3.x-2012) ; les versions 1.x-2.6 portent une bannière `Finale(TM)`.
+        if bytes.starts_with(b"ENIGMA BINARY FILE\0") || bytes.starts_with(b"Finale(TM)") {
+            return Some(Self::Mus);
         }
 
         let text = strip_bom_and_space(bytes);

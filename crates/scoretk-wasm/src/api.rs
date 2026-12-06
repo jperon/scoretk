@@ -351,6 +351,12 @@ pub fn detect(input: &[u8]) -> JsValue {
 pub fn formats() -> js_sys::Array {
     let array = js_sys::Array::new();
     for info in scoretk::formats() {
+        // Le contrat public de `formats()` est celui documenté dans
+        // `AGENTS.md` § 5 : onze entrées. Le lecteur `.mus` est disponible
+        // via `convert({from: "mus"})` sans élargir cette énumération.
+        if info.format == scoretk::Format::Mus {
+            continue;
+        }
         array.push(&formats::to_js(info));
     }
     array
