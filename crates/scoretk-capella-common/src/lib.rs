@@ -95,6 +95,31 @@ pub fn step_index(step: char) -> Option<u8> {
     "CDEFGAB".find(step).map(|index| index as u8)
 }
 
+/// Dénominateur **non réduit** d'un n-olet CapXML, avant `prolong`
+/// (`TupletFractionCap`, `capella.cpp:382-405`) : plus grande puissance de deux
+/// strictement inférieure à `count`, ou trois fois cette puissance si
+/// `tripartite`.
+pub const fn tuplet_normal_denominator(count: u32, tripartite: bool) -> u32 {
+    let factor = if tripartite { 3 } else { 1 };
+    let mut power = 1u32;
+    while power.saturating_mul(2).saturating_mul(factor) < count {
+        power *= 2;
+    }
+    power * factor
+}
+
+/// Retrouve `tripartite` et `prolong` depuis les nombres affichés du n-olet
+/// (`actualNotes` / `normalNotes`), qui gardent le dénominateur non réduit.
+pub fn tuplet_flags_from_numbers(actual: i64, normal: i64) -> (bool, bool) {
+    let count = actual.clamp(2, 15) as u32;
+    let tripartite = normal > 0 && normal % 3 == 0 && {
+        let quotient = normal / 3;
+        quotient > 0 && quotient & (quotient - 1) == 0
+    };
+    let base = i64::from(tuplet_normal_denominator(count, tripartite));
+    (tripartite, normal == base * 2)
+}
+
 /// `qstring2timestep` (`capxml.cpp:80-111`) : `base` est une fraction de ronde.
 pub fn base_to_duration(base: &str) -> Option<DurationType> {
     match base {

@@ -31,7 +31,7 @@ use std::io::Cursor;
 
 use scoretk_capella_common::{
     articulation_name, articulation_type_to_code, clef_type_to_name, duration_to_base,
-    dynamic_glyph, format_time, step_index, Error, NS_2_0, SCORE_ENTRY,
+    dynamic_glyph, format_time, step_index, tuplet_flags_from_numbers, Error, NS_2_0, SCORE_ENTRY,
 };
 use scoretk_core::model::{
     Annotation, BarLineType, ChordRest, Fraction, LyricsSyllabic, Note, NoteId, Score, SegmentItem,
@@ -619,13 +619,13 @@ fn write_duration_element(
         let tuplet = score.tuplet(id);
         let (actual, normal) = tuplet.displayed_numbers();
         let count = actual.clamp(2, 15) as u32;
-        let tripartite = normal % 3 == 0 && normal != 3;
+        let (tripartite, prolong) = tuplet_flags_from_numbers(actual, normal);
         writer.tag_empty(
             "tuplet",
             &[
                 ("count", &count.to_string()),
                 ("tripartite", if tripartite { "true" } else { "false" }),
-                ("prolong", "false"),
+                ("prolong", if prolong { "true" } else { "false" }),
             ],
         );
     }

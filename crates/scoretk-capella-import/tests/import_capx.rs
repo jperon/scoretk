@@ -140,6 +140,18 @@ fn reads_system_tempo_into_the_model() {
     assert_eq!(tempos[0].beats_per_second, Some(80.0 / 60.0));
 }
 
+/// `prolong` ne doit pas être réduit avec le ratio : les nombres affichés
+/// du n-olet portent le dénominateur non réduit (3/4 au lieu de 3/4 réduit).
+#[test]
+fn reads_prolonged_tuplet_without_ambiguity() {
+    let score =
+        read_capx(&zip_xml(include_str!("data/tuplet-prolong.score.xml"))).expect("CapXML valide");
+    assert_eq!(score.tuplets.len(), 1);
+    let tuplet = &score.tuplets[0];
+    assert_eq!(tuplet.displayed_numbers(), (3, 4));
+    assert_eq!(tuplet.ratio, scoretk_core::model::Fraction::new(3, 4));
+}
+
 #[test]
 fn reads_notes_measures_and_lyrics() {
     let score = read_capx(&capx()).expect("CapXML valide");

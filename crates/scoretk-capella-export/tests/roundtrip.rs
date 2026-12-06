@@ -88,6 +88,27 @@ fn roundtrip_keeps_notes_lyrics_and_measures() {
 }
 
 #[test]
+fn roundtrip_keeps_prolong_flag() {
+    use scoretk_capella_export::write_capx;
+
+    let xml = include_str!("../../scoretk-capella-import/tests/data/tuplet-prolong.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let bytes = write_capx(&original).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut entry = archive.by_name("score.xml").unwrap();
+    let mut written = String::new();
+    std::io::Read::read_to_string(&mut entry, &mut written).unwrap();
+    assert!(written.contains("prolong=\"true\""), "{written}");
+    let rewritten = read_capx(&bytes).unwrap();
+    assert_eq!(original.tuplets.len(), rewritten.tuplets.len());
+    assert_eq!(
+        original.tuplets[0].displayed_numbers(),
+        rewritten.tuplets[0].displayed_numbers()
+    );
+    assert_eq!(original.tuplets[0].ratio, rewritten.tuplets[0].ratio);
+}
+
+#[test]
 fn roundtrip_keeps_system_tempo() {
     let xml = include_str!("../../scoretk-capella-import/tests/data/tempo-metadata.score.xml");
     let original = read_capx(&zip_xml(xml)).unwrap();

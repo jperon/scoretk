@@ -30,7 +30,7 @@ use std::ops::Bound;
 
 use scoretk_capella_common::{
     articulation_code_to_type, glyph_dynamic, pitch_str_to_midi, step_alter_to_tpc, step_index,
-    Layers,
+    tuplet_normal_denominator, Layers,
 };
 use scoretk_core::model::{
     Annotation, Articulation, BarLineType, BeamMode, ChordRest, Clef, ClefType, Dynamic, Fermata,
@@ -570,7 +570,10 @@ fn reconstruct_tuplets(stream: &mut Stream, tuplets: &mut Vec<Tuplet>) {
             tuplet.bracket = spec.bracket.is_some();
             tuplet.bracket_explicit = spec.bracket.is_some();
             tuplet.actual_notes = i64::from(spec.count);
-            tuplet.normal_notes = ratio.denominator();
+            // Le dénominateur non réduit garde `prolong` sans ambiguïté :
+            // 4/4 prolongé reste (4, 4), alors que le ratio réduit vaut 1/1.
+            let normal = tuplet_normal_denominator(spec.count, spec.tripartite);
+            tuplet.normal_notes = i64::from(if spec.prolong { normal * 2 } else { normal });
             tuplets.push(tuplet);
             dur.tuplet_id = Some(id);
             counter = notes.saturating_sub(1);

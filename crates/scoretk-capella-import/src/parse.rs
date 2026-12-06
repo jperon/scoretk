@@ -29,8 +29,8 @@
 use std::io::{Cursor, Read};
 
 use scoretk_capella_common::{
-    articulation_code, barline_type, base_to_duration, clef_name_to_type, parse_time, Error,
-    Result, SCORE_ENTRY,
+    articulation_code, barline_type, base_to_duration, clef_name_to_type, parse_time,
+    tuplet_normal_denominator, Error, Result, SCORE_ENTRY,
 };
 use scoretk_core::model::{BarLineType, Duration, Fraction};
 use scoretk_xml_common::Element;
@@ -401,15 +401,13 @@ fn read_duration(object: &Element, is_chord: bool) -> DurEvent {
 /// grande puissance de deux (ou de trois fois une puissance de deux) strictement
 /// inférieure à `count`, augmentée d'une octave si `prolong` est posé.
 pub(crate) fn tuplet_ratio(count: u32, tripartite: bool, prolong: bool) -> Fraction {
-    let factor = if tripartite { 3 } else { 1 };
-    let mut power = 1u32;
-    while power.saturating_mul(2).saturating_mul(factor) < count {
-        power *= 2;
-    }
-    if prolong {
-        power *= 2;
-    }
-    Fraction::new(i64::from(count), i64::from(power * factor))
+    let denominator = tuplet_normal_denominator(count, tripartite);
+    let denominator = if prolong {
+        denominator * 2
+    } else {
+        denominator
+    };
+    Fraction::new(i64::from(count), i64::from(denominator))
 }
 
 fn tuplet_played(ticks: Fraction, count: u32, spec: crate::model::TupletSpec) -> Fraction {
@@ -495,6 +493,9 @@ fn read_draw_object(draw_obj: &Element) -> DrawObject {
             trill_sign,
             note_range,
         },
+        // Le `<basic>` suit toujours l'objet : sa portée doit être relue ici,
+        // y compris pour le `<bracket>` d'un n-olet.
+        Some(DrawObject::TupletBracket { .. }) => DrawObject::TupletBracket { note_range },
         Some(other) => other,
         None => DrawObject::Skipped("vide".to_owned()),
     }
