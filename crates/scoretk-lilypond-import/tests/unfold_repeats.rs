@@ -17,14 +17,14 @@
 
 //! Non-régression du déroulement des reprises lues depuis LilyPond.
 //!
-//! Le graveur peut garder `\bar "|."` sur la mesure qui ferme un `\repeat
-//! volta` : cette mesure porte alors la barre finale et le compteur de
-//! lectures. Les deux tests vérifient que le MIDI déplie quand même la reprise,
-//! sans toucher aux barres ni aux voltas gravées.
+//! Un `\bar "|."` peut suivre un `\repeat volta` : la fermeture porte à la fois
+//! les points de reprise et le trait épais final, avec le compteur de lectures.
+//! Ces tests vérifient que la barre gravée garde les points et que le MIDI
+//! déplie quand même la reprise, sans toucher aux voltas.
 
-use scoretk_core::model::BarLineType;
+use scoretk_core::model::{BarLineType, SegmentItem};
 use scoretk_lilypond_import::{
-    read_lilypond_with_includes, read_lilypond_with_options, LyReadOptions,
+    read_lilypond, read_lilypond_with_includes, read_lilypond_with_options, LyReadOptions,
 };
 use scoretk_midi_export::write_midi_with_timemap;
 
@@ -63,11 +63,12 @@ fn partituer_barre_finale_et_reprise_dépliée() {
     })
     .expect("lecture avec include");
 
-    // `\repeat volta 4 { … } \bar "|."` : la barre finale reste gravée, mais
-    // la mesure ferme bien une reprise à quatre lectures.
+    // `\repeat volta 4 { … } \bar "|."` : la mesure ferme bien une reprise à
+    // quatre lectures. `EndRepeat` garde les points de reprise et le trait
+    // épais de la barre finale (`:|.`), sans casser le déroulement ci-dessous.
     assert_eq!(score.measures[0].start_bar_line, BarLineType::StartRepeat);
     let last = score.measures.last().expect("dernière mesure");
-    assert_eq!(last.end_bar_line, BarLineType::End);
+    assert_eq!(last.end_bar_line, BarLineType::EndRepeat);
     assert_eq!(last.repeat_count, 4);
 
     let reference = std::fs::read(format!("{CORPUS}partituer.ref.mid")).expect("référence MIDI");
@@ -193,4 +194,64 @@ fn encantada_score_zero_joue_chaque_alternative_une_fois() {
         vec![1, 1, 1, 2, 2, 2],
         "deux passages"
     );
+}
+
+/// `\bar "|."` juste après un `\repeat volta` : la fin de reprise garde ses
+/// deux points et son trait épais final, et le compteur joue toujours deux
+/// passages.
+#[test]
+fn barre_finale_apres_reprise_garde_les_points() {
+    let score = read_lilypond(
+        r#"\score { \fixed c' { \time 4/4
+            \repeat volta 2 { c'4 d' e' f' }
+            \bar "|."
+        } }"#,
+    )
+    .expect("lecture");
+    assert_eq!(score.measures.len(), 1);
+    let measure = &score.measures[0];
+    assert_eq!(measure.start_bar_line, BarLineType::StartRepeat);
+    assert_eq!(measure.end_bar_line, BarLineType::EndRepeat);
+    assert_eq!(measure.repeat_count, 2);
+    assert!(
+        measure.segments.iter().any(|segment| {
+            segment.tick == measure.end_tick()
+                && segment.iter_elements().any(|(_, item)| {
+                    matches!(item, SegmentItem::BarLine(bar)
+                        if bar.kind == BarLineType::EndRepeat)
+                })
+        }),
+        "le segment final synchronisé porte aussi la fin de reprise"
+    );
+    let (_, timeline) = write_midi_with_timemap(&score).expect("MIDI");
+    assert_eq!(timeline.measures.len(), 2, "deux passages joués");
+}
+
+/// Un `\bar "||"` au même tick que la fin de reprise (et un autre à l'intérieur
+/// de la mesure) ne doit ni effacer les points de reprise ni déplacer la
+/// double barre interne.
+#[test]
+fn double_barre_avant_la_fin_de_reprise_garde_les_points() {
+    let score = read_lilypond(
+        r#"\score { \fixed c' { \time 4/4
+            \repeat volta 2 { c'4 d' \bar "||" e' f' \bar "||" }
+            \bar "|."
+        } }"#,
+    )
+    .expect("lecture");
+    let measure = &score.measures[0];
+    assert_eq!(measure.end_bar_line, BarLineType::EndRepeat);
+    assert_eq!(measure.repeat_count, 2);
+    assert!(
+        measure.segments.iter().any(|segment| {
+            segment.tick == scoretk_core::model::Fraction::new(1, 2)
+                && segment.iter_elements().any(|(_, item)| {
+                    matches!(item, SegmentItem::BarLine(bar)
+                        if bar.kind == BarLineType::Double)
+                })
+        }),
+        "la double barre au milieu de la mesure reste à son tick"
+    );
+    let (_, timeline) = write_midi_with_timemap(&score).expect("MIDI");
+    assert_eq!(timeline.measures.len(), 2, "deux passages joués");
 }
