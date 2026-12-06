@@ -1120,7 +1120,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             );
         }
     }
-    apply_accidentals(&mut score);
+    scoretk_core::model::apply_accidentals(&mut score);
     place_spanners(&mut score, &staves);
     place_repeats(&mut score, &staves);
     sync_end_bar_segments(&mut score);
@@ -4259,114 +4259,6 @@ fn attach_lyrics(
             chord_index += 1;
         }
     }
-}
-
-/// Ajoute les altérations affichées d'après l'armure et la mesure.
-///
-/// MuseScore stocke un objet `Accidental` pour chaque altération affichée ;
-/// LilyPond, lui, laisse l'éditeur décider. On applique donc la règle de
-/// gravure : une note porte une altération quand son `tpc` écrit diffère de
-/// l'altération en vigueur pour ce degré et cette octave (armure au début de
-/// la mesure, dernière altération affichée ensuite).
-fn apply_accidentals(score: &mut Score) {
-    let staff_count = score.staves.len();
-    for staff_index in 0..staff_count {
-        let staff = StaffId::from_index(staff_index);
-        let track = Track::new(staff, 0);
-        let mut key_fifths = 0i8;
-        for measure_index in 0..score.measures.len() {
-            // Armure en vigueur au début de la mesure.
-            for segment in &score.measures[measure_index].segments {
-                if !segment.kind.is_key_sig_type()
-                    || segment.tick > score.measures[measure_index].start_tick
-                {
-                    continue;
-                }
-                if let Some(SegmentItem::KeySig(key)) = segment.element(track) {
-                    key_fifths = key.transposed_key.fifths();
-                }
-            }
-            let mut state: BTreeMap<(u8, i8), i8> = BTreeMap::new();
-            let mut positions: Vec<(Fraction, usize)> = score.measures[measure_index]
-                .segments
-                .iter()
-                .enumerate()
-                .filter(|(_, segment)| segment.kind == SegmentType::ChordRest)
-                .map(|(index, segment)| (segment.tick, index))
-                .collect();
-            positions.sort();
-            for (_, segment_index) in positions {
-                for voice in 0..VOICES {
-                    let note_ids: Vec<NoteId> = score.measures[measure_index].segments
-                        [segment_index]
-                        .chord_rest(Track::new(staff, u8::try_from(voice).unwrap_or(0)))
-                        .and_then(ChordRest::chord_ref)
-                        .map(|chord| chord.notes.clone())
-                        .unwrap_or_default();
-                    for id in note_ids {
-                        let note = score.note(id);
-                        let tpc = note.tpc_transposed;
-                        if !(0..=40).contains(&tpc) {
-                            continue;
-                        }
-                        // `tpc2step` de MuseScore : la spirale des quintes
-                        // parcourt fa, do, sol, ré, la, mi, si.
-                        let index =
-                            usize::try_from((i32::from(tpc) + 8).rem_euclid(7)).unwrap_or(0);
-                        let step = [3u8, 0, 4, 1, 5, 2, 6][index];
-                        let alter = ((i32::from(tpc) + 8) / 7 - 3) as i8;
-                        let octave = (i32::from(note.pitch) - i32::from(alter)).div_euclid(12) - 1;
-                        let octave = i8::try_from(octave).unwrap_or(4);
-                        let current = state
-                            .get(&(step, octave))
-                            .copied()
-                            .unwrap_or_else(|| key_alter(key_fifths, step));
-                        if alter == current {
-                            continue;
-                        }
-                        state.insert((step, octave), alter);
-                        if note.accidental.is_some() {
-                            continue;
-                        }
-                        let kind = match alter {
-                            -2 => AccidentalType::DoubleFlat,
-                            -1 => AccidentalType::Flat,
-                            0 => AccidentalType::Natural,
-                            1 => AccidentalType::Sharp,
-                            2 => AccidentalType::DoubleSharp,
-                            _ => continue,
-                        };
-                        score.note_mut(id).accidental = Some(Accidental {
-                            kind,
-                            bracket: false,
-                            parentheses: false,
-                            visible: true,
-                            user: false,
-                            small: false,
-                        });
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Altération d'un degré naturel donnée par une armure.
-fn key_alter(fifths: i8, step: u8) -> i8 {
-    let sharps = [3u8, 0, 4, 1, 5, 2, 6];
-    let flats = [6u8, 2, 5, 1, 4, 0, 3];
-    if fifths > 0 {
-        let count = usize::try_from(fifths).unwrap_or(0).min(7);
-        if sharps[..count].contains(&step) {
-            return 1;
-        }
-    } else if fifths < 0 {
-        let count = usize::try_from(-fifths).unwrap_or(0).min(7);
-        if flats[..count].contains(&step) {
-            return -1;
-        }
-    }
-    0
 }
 
 /// (attaque, fin écrite, fin MIDI, id, liaison, tête d'un `<< … >>`,

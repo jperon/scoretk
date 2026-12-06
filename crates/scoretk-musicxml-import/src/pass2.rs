@@ -782,6 +782,23 @@ fn read_note(
                 apply_chord_attributes(element, chord);
                 notations::apply_chord(&notation_info, chord);
             }
+            // MusicXML allows the `<lyric>` of a chord to be written on any
+            // of its `<note>` elements, not only the first one (Bach's
+            // Magnificat, P5 measure 60: the syllable "ma" is on the second
+            // note of the chord). Lyrics belong to the whole `ChordRest`;
+            // the last note carrying a verse wins, as in MuseScore's
+            // `MusicXmlParserPass2::note`.
+            for lyric in read_lyrics(element) {
+                if let Some(existing) = chord_rest
+                    .lyrics
+                    .iter_mut()
+                    .find(|l| l.verse == lyric.verse)
+                {
+                    *existing = lyric;
+                } else {
+                    chord_rest.lyrics.push(lyric);
+                }
+            }
         }
         apply_ties(element, id, track, score, ties);
         notations::apply_score(

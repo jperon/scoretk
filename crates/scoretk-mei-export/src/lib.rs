@@ -81,7 +81,13 @@ pub fn write_mei(score: &Score) -> Result<String, Error> {
 
 /// Écrit une partition avec des options explicites.
 pub fn write_mei_with(score: &Score, options: &MeiOptions) -> Result<String, Error> {
-    writer::write(score, options)
+    // MuseScore engraves only explicit accidentals, but MusicXML, MEI and
+    // LilyPond often omit the sign and rely on the notation rule. Use the
+    // shared `apply_accidentals` (key signature + per-measure state on the
+    // same step/octave, ties included) on a copy so the pivot stays untouched.
+    let mut resolved = score.clone();
+    scoretk_core::model::apply_accidentals(&mut resolved);
+    writer::write(&resolved, options)
 }
 
 #[cfg(test)]

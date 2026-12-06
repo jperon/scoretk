@@ -651,6 +651,17 @@ fn write_measure(
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
         .collect::<Vec<_>>();
+    // The derived CMN view of a chant has irregular measures (one bar per
+    // GABC division), so `Convert::measureToMEI` omits `@n`. The MusicXML
+    // writer numbers every measure, and Verovio only engraves an `mNum` when
+    // consecutive `@n` values are present: restore the sequence here.
+    if matches!(
+        &score.extensions.format,
+        Some(scoretk_core::model::Extension::Gregorian(_))
+    ) && !attrs.iter().any(|(key, _)| key == "n")
+    {
+        attrs.push(("n".to_owned(), (index + 1).to_string()));
+    }
     attrs.insert(0, ("xml:id".to_owned(), format!("m{index}")));
     let refs: Vec<(&str, &str)> = attrs
         .iter()
@@ -713,7 +724,7 @@ fn write_measure(
     // `MeiExporter::writeMeasure`: jumps and markers are direct children of
     // the measure (`writeRepeatMark`, meiexporter.cpp:2057/2112).
     for mark in &measure.repeat_marks {
-        let (type_name, func, text) = match mark {
+        let (type_name, func, text, label) = match mark {
             scoretk_core::model::RepeatMark::Marker(marker) => {
                 let func = if marker.kind.is_stop_marker()
                     && marker.kind != scoretk_core::model::MarkerType::Fine
@@ -727,6 +738,15 @@ fn write_measure(
                         _ => "coda",
                     }
                 };
+                // MusicXML engraves the printed text (`Fine`, `To Coda`),
+                // not the internal label (`fine`, `coda`). Keep the label in
+                // `@label` so both the engraving and the jump matching
+                // survive the MEI round trip.
+                let text = if marker.text.is_empty() {
+                    marker.label.clone()
+                } else {
+                    marker.text.clone()
+                };
                 (
                     format!(
                         "{}{}",
@@ -734,9 +754,8 @@ fn write_measure(
                         convert::marker_type_to_mei(marker.kind)
                     ),
                     func,
-                    // MEI 5.1 `<repeatMark>` : le texte porte l'étiquette
-                    // MuseScore (label), distinct du libellé affiché.
-                    marker.label.clone(),
+                    text,
+                    Some(marker.label.clone()),
                 )
             }
             scoretk_core::model::RepeatMark::Jump(jump) => {
@@ -745,10 +764,20 @@ fn write_measure(
                 } else {
                     "dalSegno"
                 };
+                // MusicXML engraves the jump's printed text (`D.S. al Fine`),
+                // not its target (`segno`). MEI 5.1 `@label` keeps the target
+                // while `<repeatMark>` carries the visible text, so Verovio
+                // prints the same words on both paths.
+                let text = if jump.text.is_empty() {
+                    jump.jump_to.clone()
+                } else {
+                    jump.text.clone()
+                };
                 (
                     format!("{}{}", ids::JUMP_TYPE, convert::jump_type_to_mei(jump.kind)),
                     func,
-                    jump.jump_to.clone(),
+                    text,
+                    Some(jump.jump_to.clone()),
                 )
             }
         };
@@ -768,11 +797,40 @@ fn write_measure(
         .raw()
             + 1;
         attrs.push(("staff".to_owned(), staff.to_string()));
+        if let Some(label) = &label {
+            attrs.push(("label".to_owned(), label.clone()));
+        }
         let refs: Vec<(&str, &str)> = attrs
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
         xml.tag_with("repeatMark", &refs, &text);
+    }
+    // The MusicXML writer engraves a chant's `[alt:…]` text as a direction
+    // at the first measure (`chant::write_syllable_direction`). Without it
+    // Verovio loses those words in the MEI path. Place them as standard
+    // measure-anchored `<dir>` control events. An annotation of the same text
+    // (read back from an earlier MEI) already carries them: skip it to keep
+    // a second export idempotent.
+    if index == 0 {
+        if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format
+        {
+            let existing: Vec<&str> = measure
+                .segments
+                .iter()
+                .flat_map(|segment| segment.annotations.iter())
+                .map(|annotation| annotation.annotation.text())
+                .collect();
+            for syllable in &gregorian.syllables {
+                if let Some(above) = &syllable.above_text {
+                    if above.is_empty() || existing.contains(&above.as_str()) {
+                        continue;
+                    }
+                    let attrs = [("staff", "1"), ("tstamp", "1.000"), ("place", "above")];
+                    xml.tag_with("dir", &attrs, above);
+                }
+            }
+        }
     }
     xml.end_element();
 }
@@ -815,7 +873,11 @@ fn write_graces(
         xml.start_element("graceGrp", &refs);
         for id in &grace.chord.notes {
             let note = &score.notes[id.index()];
-            let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, transpose);
+            let (pname, oct, accid, ges) = convert::pitch_to_mei_written(
+                note.pitch,
+                note.accidental.as_ref().map(|accidental| accidental.kind),
+                transpose,
+            );
             // Les notes d'agrément portent l'`xml:id` de leur index de
             // modèle : un `<tie @startid/@endid>` peut ainsi viser une note
             // de grâce. Le lecteur enregistre cet identifiant dans `id_notes`
@@ -833,6 +895,9 @@ fn write_graces(
             }
             if let Some(accid) = accid {
                 note_attrs.push(("accid".to_owned(), accid.to_owned()));
+            }
+            if let Some(ges) = ges {
+                note_attrs.push(("accid.ges".to_owned(), ges.to_owned()));
             }
             let note_refs: Vec<(&str, &str)> = note_attrs
                 .iter()
@@ -1335,7 +1400,11 @@ fn write_note(
     pitch: NotePitchContext,
 ) {
     let note = &score.notes[id.index()];
-    let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, pitch.transpose);
+    let (pname, oct, accid, ges) = convert::pitch_to_mei_written(
+        note.pitch,
+        note.accidental.as_ref().map(|accidental| accidental.kind),
+        pitch.transpose,
+    );
     let mut attrs = extra.to_vec();
     let uid = format!("n{}", id.index());
     attrs.push(("xml:id", &uid));
@@ -1345,6 +1414,9 @@ fn write_note(
     attrs.push(("oct", &oct_owned));
     if let Some(accid) = accid {
         attrs.push(("accid", accid));
+    }
+    if let Some(ges) = ges {
+        attrs.push(("accid.ges", ges));
     }
     // MEI 5.1 `att.noteHeads` : `@head.shape` (`data.HEADSHAPE`) quand le
     // terme est non ambigu, sinon `@glyph.name` avec `@glyph.auth="smufl"`.
