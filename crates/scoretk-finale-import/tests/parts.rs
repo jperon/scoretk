@@ -71,3 +71,23 @@ fn staves_without_brace_stay_in_separate_parts() {
     assert_eq!(score.parts.len(), 2);
     assert_ne!(score.staves[0].part, score.staves[1].part);
 }
+
+#[test]
+fn corelli_export_has_three_named_parts() {
+    // L'export MusicXML de Finale (`1grave.xml`) a trois parties : Violon I,
+    // Violon II et Continuo. Les deux violons partagent bien une accolade,
+    // mais la portée 2 porte son propre nom : musxdom
+    // `dom/Document.cpp:411-425` ne la regroupe alors pas avec la portée 1.
+    let Ok(path) = std::env::var("SCORETK_FINALE_CORPUS") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let score = read_musx(&bytes).unwrap();
+    assert_eq!(score.parts.len(), 3);
+    assert_eq!(score.parts[0].long_name, "Violino I.");
+    assert_eq!(score.parts[1].long_name, "Violino II");
+    for part in &score.parts {
+        assert_eq!(part.staves.len(), 1);
+    }
+}
+
