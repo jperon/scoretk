@@ -724,7 +724,7 @@ fn write_measure(
     // `MeiExporter::writeMeasure`: jumps and markers are direct children of
     // the measure (`writeRepeatMark`, meiexporter.cpp:2057/2112).
     for mark in &measure.repeat_marks {
-        let (type_name, func, text) = match mark {
+        let (type_name, func, text, label) = match mark {
             scoretk_core::model::RepeatMark::Marker(marker) => {
                 let func = if marker.kind.is_stop_marker()
                     && marker.kind != scoretk_core::model::MarkerType::Fine
@@ -748,6 +748,7 @@ fn write_measure(
                     // MEI 5.1 `<repeatMark>` : le texte porte l'étiquette
                     // MuseScore (label), distinct du libellé affiché.
                     marker.label.clone(),
+                    None,
                 )
             }
             scoretk_core::model::RepeatMark::Jump(jump) => {
@@ -756,10 +757,20 @@ fn write_measure(
                 } else {
                     "dalSegno"
                 };
+                // MusicXML engraves the jump's printed text (`D.S. al Fine`),
+                // not its target (`segno`). MEI 5.1 `@label` keeps the target
+                // while `<repeatMark>` carries the visible text, so Verovio
+                // prints the same words on both paths.
+                let text = if jump.text.is_empty() {
+                    jump.jump_to.clone()
+                } else {
+                    jump.text.clone()
+                };
                 (
                     format!("{}{}", ids::JUMP_TYPE, convert::jump_type_to_mei(jump.kind)),
                     func,
-                    jump.jump_to.clone(),
+                    text,
+                    Some(jump.jump_to.clone()),
                 )
             }
         };
@@ -779,11 +790,40 @@ fn write_measure(
         .raw()
             + 1;
         attrs.push(("staff".to_owned(), staff.to_string()));
+        if let Some(label) = &label {
+            attrs.push(("label".to_owned(), label.clone()));
+        }
         let refs: Vec<(&str, &str)> = attrs
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
         xml.tag_with("repeatMark", &refs, &text);
+    }
+    // The MusicXML writer engraves a chant's `[alt:…]` text as a direction
+    // at the first measure (`chant::write_syllable_direction`). Without it
+    // Verovio loses those words in the MEI path. Place them as standard
+    // measure-anchored `<dir>` control events. An annotation of the same text
+    // (read back from an earlier MEI) already carries them: skip it to keep
+    // a second export idempotent.
+    if index == 0 {
+        if let Some(scoretk_core::model::Extension::Gregorian(gregorian)) = &score.extensions.format
+        {
+            let existing: Vec<&str> = measure
+                .segments
+                .iter()
+                .flat_map(|segment| segment.annotations.iter())
+                .map(|annotation| annotation.annotation.text())
+                .collect();
+            for syllable in &gregorian.syllables {
+                if let Some(above) = &syllable.above_text {
+                    if above.is_empty() || existing.contains(&above.as_str()) {
+                        continue;
+                    }
+                    let attrs = [("staff", "1"), ("tstamp", "1.000"), ("place", "above")];
+                    xml.tag_with("dir", &attrs, above);
+                }
+            }
+        }
     }
     xml.end_element();
 }
