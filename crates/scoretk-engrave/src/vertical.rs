@@ -131,11 +131,6 @@ fn page_gaps(
         // Gaps and brackets follow the visible staves, as in MuseScore's
         // `visibleStaves` loop (`systemlayout.cpp:2472-2483, 2499-2579`).
         for position in 0..system.staff_offsets.len() {
-            let staff_index = system
-                .visible_staves
-                .get(position)
-                .copied()
-                .unwrap_or(position);
             if index == 0 && position == 0 {
                 // `VerticalGapData` for the first staff on a page has
                 // `m_fixedHeight` set (`pagelayout.cpp:629,179`,
@@ -156,7 +151,7 @@ fn page_gaps(
                 });
                 continue;
             }
-            let bracket = staffs.get(staff_index).and_then(StaffInfo::bracket_span);
+            let bracket = crate::decor::bracket_at(staffs, &system.visible_staves, position);
             // The gap is the *measured* one, after the skyline pass. Spreading
             // only ever adds space: a skyline-forced distance is never shrunk
             // back to the nominal style distance (`verticalgapdata.cpp:35-54`).

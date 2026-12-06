@@ -80,6 +80,48 @@ pub fn instrument_names_visible(staffs: &[StaffInfo]) -> bool {
     })
 }
 
+/// Positions of the first and last **visible** staves of a group, indexed like
+/// [`SystemPlan::visible_staves`] and `SystemPlan::staff_offsets`.
+///
+/// // Port of `SystemLayout::createBracket` (`systemlayout.cpp:2377-2407`) and
+/// `layoutBracketsVertical` (`:2714-2744`): a group is defined on a range of
+/// *model* staves; when empty staves are hidden its symbol is trimmed to the
+/// first and last visible staff of that range, not dropped with its carrier
+/// staff. A fully hidden group yields `None`.
+fn visible_group_positions(
+    staffs: &[StaffInfo],
+    visible: &[usize],
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    let end = end.min(staffs.len().saturating_sub(1));
+    if start > end {
+        return None;
+    }
+    let first = visible
+        .iter()
+        .position(|&index| (start..=end).contains(&index))?;
+    let last = visible
+        .iter()
+        .rposition(|&index| (start..=end).contains(&index))?;
+    Some((first, last))
+}
+
+/// Bracket spanning a visible staff position. Unlike [`StaffInfo::bracket_span`]
+/// this also finds a group whose first (carrier) staff is hidden on this
+/// system, which is needed for the vertical spread factor
+/// (`systemlayout.cpp:2730-2744`).
+pub fn bracket_at(staffs: &[StaffInfo], visible: &[usize], position: usize) -> Option<(i8, usize)> {
+    let index = *visible.get(position)?;
+    staffs.iter().enumerate().find_map(|(start, staff)| {
+        staff
+            .brackets
+            .iter()
+            .find(|bracket| bracket.visible && (start..start + bracket.span).contains(&index))
+            .map(|bracket| (bracket.kind, bracket.span))
+    })
+}
+
 /// Lines of an instrument name. // Port of `TextBase::createBlocks`
 /// (`dom/textbase.cpp`): a `\n` (or a `<br/>` in the model, turned into `\n`
 /// by `StaffInfo::from_score_with_options`) ends a text block. MuseScore's
@@ -139,17 +181,27 @@ fn instrument_name_em(spec: &PageSpec, style_size: f64, part_mag: i32) -> i32 {
 fn bracket_offset(staffs: &[StaffInfo]) -> i32 {
     staffs
         .iter()
-        .filter_map(|staff| {
-            staff.bracket_span().map(|(kind, _)| {
-                if kind == 1 {
-                    AKKOLADE_WIDTH + AKKOLADE_BAR_DISTANCE
-                } else {
-                    BRACKET_WIDTH + BRACKET_DISTANCE
-                }
-            })
+        .map(|staff| {
+            staff
+                .brackets
+                .iter()
+                .filter(|bracket| bracket.visible)
+                .map(|bracket| bracket_width(bracket.kind))
+                .sum::<i32>()
         })
         .max()
         .unwrap_or(0)
+}
+
+/// Space taken by one bracket column, including its gap to the staff
+/// (`systemlayout.cpp:2215-2277`). Nested brackets accumulate these widths
+/// from the staff outwards.
+fn bracket_width(kind: i8) -> i32 {
+    if kind == 1 {
+        AKKOLADE_WIDTH + AKKOLADE_BAR_DISTANCE
+    } else {
+        BRACKET_WIDTH + BRACKET_DISTANCE
+    }
 }
 
 /// Left indent of a system from the printable margin. // Port of
@@ -208,9 +260,10 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
     }
 }
 
-/// Draws the brackets and braces starting on a system's staves.
+/// Draws the brackets and braces of a system, trimmed to its visible staves.
 ///
-/// // Port of `layoutBracketsVertical` (`systemlayout.cpp:2714-2746`): the
+/// // Port of `createBracket` (`systemlayout.cpp:2377-2407`) and
+/// `layoutBracketsVertical` (`:2714-2746`): the
 /// bracket spans from the top of `SysStaff::bbox()` of its first visible
 /// staff to the bottom of its last one — the staff's own height, not the
 /// default `STAFF_HEIGHT`, so a small staff ends at its real bottom line.
@@ -219,58 +272,98 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
 /// `glyphHeight`); a normal bracket adds `0.5 sp` above and below
 /// (`tdraw.cpp:1114-1127`, the Leland `bd`) for a thin vertical rule with
 /// the two SMuFL hook glyphs.
-pub fn place_brackets(out: &mut DisplayList, staffs: &[StaffInfo], system: &SystemPlan, left: i32) {
-    let y_at =
-        |staff: usize| -> i32 { system.y + system.staff_offsets.get(staff).copied().unwrap_or(0) };
+pub fn place_brackets(
+    out: &mut DisplayList,
+    staffs: &[StaffInfo],
+    visible: &[usize],
+    system: &SystemPlan,
+    left: i32,
+) {
+    let y_at = |position: usize| -> i32 {
+        system.y + system.staff_offsets.get(position).copied().unwrap_or(0)
+    };
     for (start, staff) in staffs.iter().enumerate() {
-        let Some((kind, span)) = staff.bracket_span() else {
-            continue;
-        };
-        let end = (start + span.saturating_sub(1)).min(staffs.len().saturating_sub(1));
-        let group_top = y_at(start);
-        let group_bottom = y_at(end) + staffs.get(end).map_or(STAFF_HEIGHT, StaffInfo::height);
-        if kind == 1 {
-            let Some(index) = glyph_index("brace") else {
+        // Every bracket item is a group of its own: nested brackets are
+        // defined on the same carrier staff, in column order
+        // (`systemlayout.cpp:2330-2360`).
+        for (column, bracket) in staff
+            .brackets
+            .iter()
+            .filter(|bracket| bracket.visible)
+            .enumerate()
+        {
+            let column_shift: i32 = staff
+                .brackets
+                .iter()
+                .filter(|bracket| bracket.visible)
+                .take(column)
+                .map(|bracket| bracket_width(bracket.kind))
+                .sum();
+            let Some((first, last)) = visible_group_positions(
+                staffs,
+                visible,
+                start,
+                start + bracket.span.saturating_sub(1),
+            ) else {
                 continue;
             };
-            let Some(glyph) = GLYPHS.get(usize::from(index)) else {
-                continue;
-            };
-            let bbox = glyph.bbox;
-            let width = units_to_fixed(bbox[2] - bbox[0]).max(1);
-            let glyph_height = units_to_fixed(bbox[3] - bbox[1]).max(1);
-            // `akkoladeWidth` is the distance between the brace's right edge
-            // and the system's staff lines (`tlayout.cpp:1426-1429`).
-            let sx = (AKKOLADE_WIDTH.max(1)) * 1024 / width;
-            let sy = (group_bottom - group_top).max(1) * 1024 / glyph_height;
-            let x =
-                left - AKKOLADE_BAR_DISTANCE - AKKOLADE_WIDTH - units_to_fixed(bbox[0]) * sx / 1024;
-            let y = group_top + units_to_fixed(bbox[3]) * sy / 1024;
-            out.push(DisplayItem::scaled(index, x, y, sx, sy));
-        } else {
-            // A choir square bracket: a line plus two short hooks, inside
-            // `bracketWidth` (`tdraw.cpp:1120-1135`). `bd` is half the
-            // *staff's* spatium (`tdraw.cpp:1119`), so a reduced part gets a
-            // proportionally shorter overhang.
-            let x = left - BRACKET_DISTANCE - BRACKET_WIDTH / 2;
-            let bd = SP / 2 * staffs.get(start).map_or(1024, |staff| staff.mag) / 1024;
-            let top = group_top - bd;
-            let bottom = group_bottom + bd;
-            out.push(DisplayItem::rect(
-                ItemKind::Bracket,
-                x - BRACKET_WIDTH / 2,
-                top,
-                BRACKET_WIDTH,
-                bottom - top,
-            ));
-            for (name, y) in [("bracketTop", top), ("bracketBottom", bottom)] {
-                if let Some(index) = glyph_index(name) {
-                    out.push(DisplayItem::glyph(
-                        ItemKind::Bracket,
-                        index,
-                        x - BRACKET_WIDTH / 2,
-                        y,
-                    ));
+            let group_top = y_at(first);
+            let group_bottom = y_at(last)
+                + visible
+                    .get(last)
+                    .and_then(|&index| staffs.get(index))
+                    .map_or(STAFF_HEIGHT, StaffInfo::height);
+            if bracket.kind == 1 {
+                let Some(index) = glyph_index("brace") else {
+                    continue;
+                };
+                let Some(glyph) = GLYPHS.get(usize::from(index)) else {
+                    continue;
+                };
+                let bbox = glyph.bbox;
+                let width = units_to_fixed(bbox[2] - bbox[0]).max(1);
+                let glyph_height = units_to_fixed(bbox[3] - bbox[1]).max(1);
+                // `akkoladeWidth` is the distance between the brace's right edge
+                // and the system's staff lines (`tlayout.cpp:1426-1429`).
+                let sx = (AKKOLADE_WIDTH.max(1)) * 1024 / width;
+                let sy = (group_bottom - group_top).max(1) * 1024 / glyph_height;
+                let x = left
+                    - AKKOLADE_BAR_DISTANCE
+                    - AKKOLADE_WIDTH
+                    - column_shift
+                    - units_to_fixed(bbox[0]) * sx / 1024;
+                let y = group_top + units_to_fixed(bbox[3]) * sy / 1024;
+                out.push(DisplayItem::scaled(index, x, y, sx, sy));
+            } else {
+                // A choir square bracket: a line plus two short hooks, inside
+                // `bracketWidth` (`tdraw.cpp:1120-1135`). `bd` is half the
+                // *staff's* spatium (`tdraw.cpp:1119`), so a reduced part gets a
+                // proportionally shorter overhang.
+                let x = left - BRACKET_DISTANCE - BRACKET_WIDTH / 2 - column_shift;
+                let bd = SP / 2
+                    * visible
+                        .get(first)
+                        .and_then(|&index| staffs.get(index))
+                        .map_or(1024, |staff| staff.mag)
+                    / 1024;
+                let top = group_top - bd;
+                let bottom = group_bottom + bd;
+                out.push(DisplayItem::rect(
+                    ItemKind::Bracket,
+                    x - BRACKET_WIDTH / 2,
+                    top,
+                    BRACKET_WIDTH,
+                    bottom - top,
+                ));
+                for (name, y) in [("bracketTop", top), ("bracketBottom", bottom)] {
+                    if let Some(index) = glyph_index(name) {
+                        out.push(DisplayItem::glyph(
+                            ItemKind::Bracket,
+                            index,
+                            x - BRACKET_WIDTH / 2,
+                            y,
+                        ));
+                    }
                 }
             }
         }
@@ -289,6 +382,7 @@ pub fn place_instrument_names(
     out: &mut DisplayList,
     spec: &PageSpec,
     staffs: &[StaffInfo],
+    visible: &[usize],
     system: &SystemPlan,
     left: i32,
     first_system: bool,
@@ -303,14 +397,32 @@ pub fn place_instrument_names(
         {
             continue;
         }
-        let mut end = index;
-        while end + 1 < staffs.len() && staffs[end + 1].part == staff.part {
-            end += 1;
-        }
-        let top = system.y + system.staff_offsets.get(index).copied().unwrap_or(0);
-        let bottom = system.y
-            + system.staff_offsets.get(end).copied().unwrap_or(0)
-            + staffs.get(end).map_or(STAFF_HEIGHT, StaffInfo::height);
+        // `layoutInstrumentNames` (`systemlayout.cpp:2759-2773`): the name
+        // lives on the part's first *model* staff, but it is centred on that
+        // part's visible staves, which may start lower when empty staves are
+        // condensed.
+        let in_part = |staff_index: usize| {
+            staffs
+                .get(staff_index)
+                .is_some_and(|other| other.part == staff.part)
+        };
+        let (Some(first), Some(last)) = (
+            visible.iter().position(|&staff_index| in_part(staff_index)),
+            visible
+                .iter()
+                .rposition(|&staff_index| in_part(staff_index)),
+        ) else {
+            continue;
+        };
+        let y_at = |position: usize| -> i32 {
+            system.y + system.staff_offsets.get(position).copied().unwrap_or(0)
+        };
+        let top = y_at(first);
+        let bottom = y_at(last)
+            + visible
+                .get(last)
+                .and_then(|&staff_index| staffs.get(staff_index))
+                .map_or(STAFF_HEIGHT, StaffInfo::height);
         let size = if first_system {
             spec.long_instrument_font_size
         } else {
@@ -326,13 +438,12 @@ pub fn place_instrument_names(
         if text.is_empty() {
             continue;
         }
-        let bracket = staff.bracket_span().map_or(0, |(kind, _)| {
-            if kind == 1 {
-                AKKOLADE_WIDTH + AKKOLADE_BAR_DISTANCE
-            } else {
-                BRACKET_WIDTH + BRACKET_DISTANCE
-            }
-        });
+        let bracket: i32 = staff
+            .brackets
+            .iter()
+            .filter(|bracket| bracket.visible)
+            .map(|bracket| bracket_width(bracket.kind))
+            .sum();
         let x = left - bracket - spec.instrument_name_offset;
         // `layoutInstrumentNames` (`systemlayout.cpp:2770-2793`) centres the
         // text block on the staff range; the line step is one em: a 12 pt
@@ -375,28 +486,38 @@ pub fn place_initial_barline(
     out: &mut DisplayList,
     staffs: &[StaffInfo],
     groups: &[(usize, usize)],
+    visible: &[usize],
     system: &SystemPlan,
     left: i32,
 ) {
     for &(first, last) in groups {
+        // `nextVisibleSpannedStaff` (`barline.cpp:193-210`): a spanning bar
+        // line follows the visible staves of the group. A fully hidden group
+        // has none and draws nothing.
+        let Some((first, last)) = visible_group_positions(staffs, visible, first, last) else {
+            continue;
+        };
         // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) has
         // no bar line. Clip the spanning stroke to the runs of staves that
         // actually have lines; ordinary grand staves keep their single stroke.
         let mut run = None;
-        for index in first..=last {
-            let has_lines = staffs.get(index).is_some_and(|staff| staff.lines > 0);
+        for position in first..=last {
+            let has_lines = visible
+                .get(position)
+                .and_then(|&index| staffs.get(index))
+                .is_some_and(|staff| staff.lines > 0);
             if has_lines {
                 if run.is_none() {
-                    run = Some(index);
+                    run = Some(position);
                 }
                 continue;
             }
             if let Some(begin) = run.take() {
-                place_group_barline(out, staffs, system, left, begin, index - 1);
+                place_group_barline(out, staffs, visible, system, left, begin, position - 1);
             }
         }
         if let Some(begin) = run {
-            place_group_barline(out, staffs, system, left, begin, last);
+            place_group_barline(out, staffs, visible, system, left, begin, last);
         }
     }
 }
@@ -404,15 +525,21 @@ pub fn place_initial_barline(
 fn place_group_barline(
     out: &mut DisplayList,
     staffs: &[StaffInfo],
+    visible: &[usize],
     system: &SystemPlan,
     left: i32,
     first: usize,
     last: usize,
 ) {
-    let top = system.y + system.staff_offsets.get(first).copied().unwrap_or(0);
-    let bottom = system.y
-        + system.staff_offsets.get(last).copied().unwrap_or(0)
-        + staffs.get(last).map_or(STAFF_HEIGHT, StaffInfo::height);
+    let y_at = |position: usize| -> i32 {
+        system.y + system.staff_offsets.get(position).copied().unwrap_or(0)
+    };
+    let top = y_at(first);
+    let bottom = y_at(last)
+        + visible
+            .get(last)
+            .and_then(|&index| staffs.get(index))
+            .map_or(STAFF_HEIGHT, StaffInfo::height);
     out.push(DisplayItem::rect(
         ItemKind::BarLine,
         left - THIN_BARLINE_WIDTH / 2,
@@ -490,7 +617,7 @@ mod tests {
             staffs[1].mag = end_mag;
             let system = system(2);
             let mut out = DisplayList::new(0);
-            place_brackets(&mut out, &staffs, &system, 20 * SP);
+            place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
             let brace = out
                 .items
                 .iter()
@@ -531,7 +658,15 @@ mod tests {
         let system = system(2);
         let left = spec.margin_left + 20 * SP;
         let mut out = DisplayList::new(0);
-        place_instrument_names(&mut out, &spec, &staffs, &system, left, true);
+        place_instrument_names(
+            &mut out,
+            &spec,
+            &staffs,
+            &system.visible_staves,
+            &system,
+            left,
+            true,
+        );
 
         let text_item = |codepoint: u8| {
             out.items
@@ -577,11 +712,12 @@ mod tests {
         let staffs = vec![staff(0, 0, 2, false), staff(1, 0, 2, false)];
         let system = system(2);
         let mut out = DisplayList::new(0);
-        place_brackets(&mut out, &staffs, &system, 20 * SP);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
         place_instrument_names(
             &mut out,
             &PageSpec::default(),
             &staffs,
+            &system.visible_staves,
             &system,
             20 * SP,
             true,
@@ -591,7 +727,7 @@ mod tests {
 
         let staffs = vec![staff(1, 1, 2, true), staff(1, 1, 2, true)];
         let mut out = DisplayList::new(0);
-        place_brackets(&mut out, &staffs, &system, 20 * SP);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
         assert_eq!(out.count(ItemKind::Bracket), 2); // two scaled brace glyphs
     }
 
@@ -613,7 +749,15 @@ mod tests {
         let mut out = DisplayList::new(0);
         let system = system(3);
         let left = spec.margin_left + indent;
-        place_instrument_names(&mut out, &spec, &staffs, &system, left, true);
+        place_instrument_names(
+            &mut out,
+            &spec,
+            &staffs,
+            &system.visible_staves,
+            &system,
+            left,
+            true,
+        );
         let boxes: Vec<(i32, i32, i32, i32)> = out
             .items
             .iter()
@@ -665,7 +809,15 @@ mod tests {
         let drawn = |staffs: &[StaffInfo]| {
             let plan = system(staffs);
             let mut out = DisplayList::new(0);
-            place_instrument_names(&mut out, &spec, staffs, &plan, 20 * SP, true);
+            place_instrument_names(
+                &mut out,
+                &spec,
+                staffs,
+                &plan.visible_staves,
+                &plan,
+                20 * SP,
+                true,
+            );
             let items: Vec<(i32, i32)> = out
                 .items
                 .iter()
@@ -733,7 +885,15 @@ mod tests {
         let system = system(2);
         let drawn_sizes = |staffs: &[StaffInfo], spec: &PageSpec, first: bool| {
             let mut out = DisplayList::new(0);
-            place_instrument_names(&mut out, spec, staffs, &system, 20 * SP, first);
+            place_instrument_names(
+                &mut out,
+                spec,
+                staffs,
+                &system.visible_staves,
+                &system,
+                20 * SP,
+                first,
+            );
             let sizes: Vec<i32> = out
                 .items
                 .iter()
@@ -790,7 +950,15 @@ mod tests {
         let system = system(2);
         let drawn_sizes = |spec: &PageSpec, first: bool| {
             let mut out = DisplayList::new(0);
-            place_instrument_names(&mut out, spec, &staffs, &system, 20 * SP, first);
+            place_instrument_names(
+                &mut out,
+                spec,
+                &staffs,
+                &system.visible_staves,
+                &system,
+                20 * SP,
+                first,
+            );
             let sizes: Vec<i32> = out
                 .items
                 .iter()
@@ -828,5 +996,134 @@ mod tests {
             staff(1, 1, 2, false),
         ];
         assert_eq!(barline_groups(&staffs), vec![(0, 1)]);
+    }
+
+    /// System whose carrier staff of a group is hidden, with the offsets of
+    /// the remaining staves recomputed as the page pass does.
+    fn condensed_system(staffs: &[StaffInfo], visible: Vec<usize>) -> SystemPlan {
+        let spec = PageSpec::default();
+        let mut plan = system(staffs.len());
+        plan.staff_offsets = crate::staffs::system_offsets(staffs, &visible, &spec);
+        plan.height = plan.staff_offsets.last().copied().unwrap_or(0)
+            + visible
+                .last()
+                .and_then(|&index| staffs.get(index))
+                .map_or(STAFF_HEIGHT, StaffInfo::height);
+        plan.visible_staves = visible;
+        plan
+    }
+
+    #[test]
+    fn a_bracket_is_trimmed_to_the_visible_staves_of_its_group() {
+        let mut staffs = vec![
+            staff(0, 1, 3, false),
+            staff(0, 0, 1, false),
+            staff(0, 0, 1, false),
+            staff(1, 0, 1, false),
+        ];
+        for staff in staffs.iter_mut().skip(1) {
+            staff.brackets.clear();
+        }
+        let system = condensed_system(&staffs, vec![1, 2]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        let brace = out
+            .items
+            .iter()
+            .find(|item| matches!(item.geometry, Geometry::Scaled { .. }))
+            .expect("the brace survives its hidden carrier staff");
+        let (_, y0, _, y1) = brace.bbox(&out).expect("a brace box");
+        let top = system.y + system.staff_offsets[0];
+        let bottom = system.y + system.staff_offsets[1] + staffs[2].height();
+        assert!((y0 - top).abs() <= SP / 8, "brace top {y0} != {top}");
+        assert!(
+            (y1 - bottom).abs() <= SP / 8,
+            "brace bottom {y1} != {bottom}"
+        );
+
+        // A group with no visible staff keeps no symbol at all.
+        let hidden = condensed_system(&staffs, vec![3]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &hidden.visible_staves, &hidden, 20 * SP);
+        assert_eq!(out.count(ItemKind::Bracket), 0);
+    }
+
+    #[test]
+    fn nested_brackets_survive_condensation_in_their_columns() {
+        let mut carrier = staff(0, 1, 3, false);
+        carrier.brackets.push(StaffBracket {
+            kind: 0,
+            span: 3,
+            visible: true,
+        });
+        let mut staffs = vec![carrier, staff(0, 0, 1, false), staff(0, 0, 1, false)];
+        for staff in staffs.iter_mut().skip(1) {
+            staff.brackets.clear();
+        }
+        let system = condensed_system(&staffs, vec![1, 2]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        // One brace glyph plus the square bracket's line and two hooks.
+        assert_eq!(out.count(ItemKind::Bracket), 4);
+        let scaled = out
+            .items
+            .iter()
+            .find_map(|item| match item.geometry {
+                Geometry::Scaled { x, .. } => Some(x),
+                _ => None,
+            })
+            .expect("the brace");
+        let square = out
+            .items
+            .iter()
+            .find_map(|item| match item.geometry {
+                Geometry::Rect { x, .. } if item.kind == ItemKind::Bracket => Some(x),
+                _ => None,
+            })
+            .expect("the square bracket");
+        assert!(
+            square < scaled,
+            "the outer column sits left of the inner one: {square} >= {scaled}"
+        );
+    }
+
+    #[test]
+    fn a_spanning_bar_line_follows_the_visible_staves_of_its_group() {
+        let staffs = vec![
+            staff(0, 0, 1, true),
+            staff(0, 0, 1, false),
+            staff(1, 0, 1, false),
+        ];
+        let groups = barline_groups(&staffs);
+        let system = condensed_system(&staffs, vec![1, 2]);
+        let mut out = DisplayList::new(0);
+        place_initial_barline(
+            &mut out,
+            &staffs,
+            &groups,
+            &system.visible_staves,
+            &system,
+            20 * SP,
+        );
+        assert_eq!(out.count(ItemKind::BarLine), 1);
+        let (_, y0, _, y1) = out.items[0].bbox(&out).expect("a bar line box");
+        assert_eq!(y0, system.y);
+        assert_eq!(y1, system.y + staffs[1].height());
+
+        let hidden = condensed_system(&staffs, vec![2]);
+        let mut out = DisplayList::new(0);
+        place_initial_barline(
+            &mut out,
+            &staffs,
+            &groups,
+            &hidden.visible_staves,
+            &hidden,
+            20 * SP,
+        );
+        assert_eq!(
+            out.count(ItemKind::BarLine),
+            0,
+            "a fully hidden group draws no spanning bar line"
+        );
     }
 }
