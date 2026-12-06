@@ -400,3 +400,21 @@ fn legacy_measure_expressions_are_projected() {
         "affectation d'expression manquante"
     );
 }
+
+#[test]
+fn legacy_clefs_match_finale_conversion() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    let legacy = read_mus(&std::fs::read(root.join("F2012-piano.mus")).unwrap()).unwrap();
+    let converted = scoretk_finale_import::read_musx(
+        &std::fs::read(root.join("-finale27/F2012-piano.musx")).unwrap(),
+    )
+    .unwrap();
+    let clefs = |score: &scoretk_core::model::Score| {
+        score
+            .staves
+            .iter()
+            .map(|staff| staff.default_clef.concert)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clefs(&legacy), clefs(&converted));
+}

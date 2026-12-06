@@ -39,10 +39,18 @@ use crate::reader::build_score;
 use crate::{Error, Result};
 
 /// Lot de clefs synthétiques, aligné sur un document Finale 27 usuel.
-fn clef_definitions() -> String {
-    "<clefDef index=\"0\"><clefYDisp>-6</clefYDisp><adjust>-10</adjust><clefChar>38</clefChar></clefDef>\
-     <clefDef index=\"1\"><clefYDisp>-2</clefYDisp><adjust>2</adjust><clefChar>63</clefChar></clefDef>"
-        .to_owned()
+fn clef_definitions(index: &Index, platform: Platform) -> String {
+    let mut result = String::new();
+    write_clef_defs(&mut result, index, platform);
+    if result.is_empty() {
+        // Les ères qui ne portent pas de table utilisent les deux clefs
+        // usuelles ; c'est un défaut explicite, pas une lecture hasardeuse.
+        result.push_str(
+            "<clefDef index=\"0\"><clefYDisp>-6</clefYDisp><adjust>-10</adjust><clefChar>38</clefChar></clefDef>\
+             <clefDef index=\"1\"><clefYDisp>-2</clefYDisp><adjust>2</adjust><clefChar>63</clefChar></clefDef>",
+        );
+    }
+    result
 }
 
 /// Échappe le texte destiné à un nœud XML.
@@ -595,6 +603,44 @@ fn write_expressions(out: &mut String, index: &Index) {
     }
 }
 
+/// Définitions de clefs réelles, lues dans la table d'options 95
+/// (`options/clef_options.cpp:32,74-79,121-134`). Le tuple étroit stocke huit
+/// mots par clef définie, le large dix depuis Finale 2012.
+fn write_clef_defs(out: &mut String, index: &Index, platform: Platform) {
+    const CLEF_CLASS: u16 = 95 + 0x0e; // `numericGlobalClass(95)`
+    const CLEF_TAG: u16 = 0x3935; // "95"
+    for row in index.others(CLEF_CLASS).chain(index.others(CLEF_TAG)) {
+        let wide = row.payload.len() % 20 == 0;
+        let stride = if wide { 10 } else { 9 };
+        if row.words.len() < stride {
+            continue;
+        }
+        for (number, tuple) in row
+            .words
+            .as_chunks::<10>()
+            .0
+            .iter()
+            .take(row.words.len() / stride)
+            .enumerate()
+        {
+            let char_code = if wide {
+                u32::from(tuple[1]) | (u32::from(tuple[2]) << 16)
+            } else {
+                encoding::codepoint_of((tuple[1] & 0xff) as u8, platform)
+            };
+            let adjust = tuple[0] as i16;
+            let y_disp = if wide {
+                tuple[3] as i16
+            } else {
+                tuple[2] as i16
+            };
+            out.push_str(&format!(
+                "<clefDef index=\"{number}\"><clefChar>{char_code}</clefChar><clefYDisp>{y_disp}</clefYDisp><adjust>{adjust}</adjust></clefDef>"
+            ));
+        }
+    }
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(
     index: &Index,
@@ -613,7 +659,7 @@ pub fn enigma_xml(
     let mut out =
         String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><finale version=\"27.0\">");
     out.push_str("<options><clefOptions>");
-    out.push_str(&clef_definitions());
+    out.push_str(&clef_definitions(index, platform));
     out.push_str("</clefOptions></options><others>");
 
     for (cmper, (words, _)) in aggregate_others(index, &[STAFF, 0x4953]) {

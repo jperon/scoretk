@@ -116,6 +116,19 @@ pub fn to_utf8(bytes: &[u8], platform: Platform) -> String {
     result
 }
 
+/// Point de code d'un octet Enigma dans la page de la plateforme
+/// (`text_encoding.cpp:659-664`).
+pub fn codepoint_of(byte: u8, platform: Platform) -> u32 {
+    if byte < 0x80 {
+        return u32::from(byte);
+    }
+    let table = match platform {
+        Platform::Mac => &MAC_ROMAN,
+        Platform::Windows => &WINDOWS_1252,
+    };
+    u32::from(table[(byte - 0x80) as usize])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
