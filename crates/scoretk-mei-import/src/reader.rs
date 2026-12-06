@@ -452,7 +452,8 @@ impl<'a> Reader<'a> {
         let hidden = gap.max(jump).max(1) as usize;
         let explicit_rest = self.score.measures[index].multi_measure_rest.is_some();
         if explicit_rest {
-            // Un `<multiRest @n>` porte le nombre de mesures couvertes. Quand
+            // Un `<multiRest @num>` (ou `@n` dans MuseScore 4.7.4) porte le
+            // nombre de mesures couvertes. Quand
             // le `@n` de la mesure suivante avance de ce nombre, les mesures
             // couvertes sont absentes du document (writer scoretk) : elles
             // sont recréées ici. Quand la numérotation est continue, le writer
@@ -929,8 +930,10 @@ impl<'a> Reader<'a> {
         *ticks += nominal;
     }
 
-    /// `<multiRest @n>` (MEI 5.1 `att.numbered`, `mei_multiRest`) porte le
-    /// nombre de mesures couvertes, sans décaler la numérotation `@n`.
+    /// `<multiRest @num>` (MEI 5.1 `att.numbered`, `mei_multiRest`) porte le
+    /// nombre de mesures couvertes, sans décaler la numérotation `@n` de la
+    /// mesure. `@n` reste accepté pour les fichiers de MuseScore 4.7.4, qui
+    /// écrivent le même nombre sous cet attribut.
     fn read_multi_rest(
         &mut self,
         node: &Element,
@@ -939,7 +942,8 @@ impl<'a> Reader<'a> {
         ticks: &mut Fraction,
     ) {
         let count = node
-            .attribute("n")
+            .attribute("num")
+            .or_else(|| node.attribute("n"))
             .and_then(|value| value.parse::<u16>().ok())
             .filter(|count| *count > 0)
             .unwrap_or(1);

@@ -855,6 +855,15 @@ fn read_note(
         ) {
             chord_rest.engraving.beam_direction = read_stem(element);
         }
+    } else if chord_rest.duration.kind.hooks() > 0 {
+        // Un `<beam>` est une déclaration dans les deux sens : son absence sur
+        // une croche signifie « pas de ligature », pas « laisser le moteur de
+        // mise en page décider ». `Magnificat_Bach.xml` m. 92 porte une croche
+        // par syllabe sans `<beam>` ; l'export MusicXML de MuseScore ne lui en
+        // ajoute pas non plus. `Auto` est réservé aux formats qui ne disent
+        // rien (.mscx, LilyPond, CapXML, Finale) : les writer reconstruisent
+        // alors les groupes comme `Groups::actualBeamMode`.
+        chord_rest.engraving.beam_mode = scoretk_core::model::BeamMode::None;
     }
     if let Some(chord) = chord_rest.chord_mut() {
         chord.staff_move = staff_move;

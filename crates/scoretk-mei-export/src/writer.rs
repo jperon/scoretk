@@ -65,6 +65,11 @@ pub(crate) fn write(
     // modèle. Les groupes sont reconstitués ici, comme pour l'export MusicXML.
     let beams = Beams::new(score);
     let mmrests = mmrest_covered(score);
+    let end_bar_lines = effective_end_bar_lines(score, &mmrests);
+    let context = WriteContext {
+        beams: &beams,
+        end_bar_lines: &end_bar_lines,
+    };
     let mut measure_n = 0;
     let mut signatures = measure_signatures(score.measures.first());
     for (index, measure) in score.measures.iter().enumerate() {
@@ -89,7 +94,7 @@ pub(crate) fn write(
             measure,
             index,
             &mut measure_n,
-            &beams,
+            &context,
             options,
         );
         write_ending_end(&mut xml, score, index, &mmrests);
@@ -143,6 +148,68 @@ fn mmrest_covered(score: &Score) -> Vec<bool> {
         }
     }
     covered
+}
+
+/// Precomputed facts shared by `write_measure` and `write_layer`.
+struct WriteContext<'a> {
+    beams: &'a Beams,
+    end_bar_lines: &'a [BarLineType],
+}
+
+/// Effective right barline of every *written* `<measure>`, including the
+/// measures covered by a `<multiRest>` (`01- Magnificat.mscz`: the visible
+/// `<measure n="76">` covers 15 measures and the final bar belongs to the last
+/// one). `writeScore` omits the covered measures, so their barline would be
+/// lost without this pass. An implicit final bar is added exactly where the
+/// MusicXML writer adds one (`end_bar_line_type`, `repeats.rs`): on the last
+/// measure when neither `Measure::end_bar_line` nor an `EndBarLine` segment
+/// says otherwise. *Guidelines* 5.1 `att.measure/@right`, `data.BARRENDITION`.
+fn effective_end_bar_lines(score: &Score, mmrests: &[bool]) -> Vec<BarLineType> {
+    let track = Track::new(scoretk_core::model::StaffId::from_index(0), 0);
+    score
+        .measures
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let mut last = index;
+            while mmrests.get(last + 1).copied().unwrap_or(false) {
+                last += 1;
+            }
+            let source = &score.measures[last];
+            let explicit = source
+                .segments
+                .iter()
+                .filter(|segment| {
+                    segment.kind == SegmentType::EndBarLine && segment.tick == source.end_tick()
+                })
+                .filter_map(|segment| segment.element(track))
+                .find_map(|item| match item {
+                    SegmentItem::BarLine(bar) => Some(bar.kind),
+                    _ => None,
+                });
+            let kind = explicit.unwrap_or(source.end_bar_line);
+            if explicit.is_none() && kind == BarLineType::Normal && last + 1 == score.measures.len()
+            {
+                BarLineType::End
+            } else {
+                kind
+            }
+        })
+        .collect()
+}
+
+/// A repeat-end barline is already carried by an explicit `<barLine>` in the
+/// layer (`write_layer` writes it for an `EndBarLine` segment). Keep only that
+/// carrier: `@right` would engrave a second double bar (`partituer.ly`).
+fn has_explicit_repeat_end_bar_line(measure: &scoretk_core::model::Measure, track: Track) -> bool {
+    measure.segments.iter().any(|segment| {
+        segment.tick == measure.end_tick()
+            && (segment.kind == SegmentType::BarLine || segment.kind == SegmentType::EndBarLine)
+            && matches!(
+                segment.element(track),
+                Some(SegmentItem::BarLine(bar)) if bar.kind.is_repeat_end()
+            )
+    })
 }
 
 /// `@tstamp` (`data.NUMBER`, `att.timestamp`) with nine decimals: three
@@ -631,9 +698,10 @@ fn write_measure(
     measure: &scoretk_core::model::Measure,
     index: usize,
     measure_n: &mut i32,
-    beams: &Beams,
+    context: &WriteContext<'_>,
     options: &MeiOptions,
 ) {
+    let end_bar_line = context.end_bar_lines[index];
     // `MeiExporter::writeScore` (`meiexporter.cpp:296-307`) writes the break
     // *before* the measure that follows it; the reader attaches it to the
     // previous measure (`meiimporter.cpp:1502-1543`).
@@ -659,6 +727,26 @@ fn write_measure(
     ) && !attrs.iter().any(|(key, _)| key == "n")
     {
         attrs.push(("n".to_owned(), (index + 1).to_string()));
+    }
+    // `@right` porte la barre de la dernière mesure du groupe de multi-repos
+    // (et la barre finale implicite), même quand cette mesure n'est pas écrite.
+    // Exception : un `<barLine form="rptend"/>` explicite est déjà gravé pour
+    // ce segment, et Verovio ajouterait une troisième barre double avec
+    // `@right="rptend"` (`partituer.ly` : 3 contre 2 dans le MusicXML). Le
+    // lecteur MEI déduit `end_bar_line` *et* le segment de ce seul `<barLine>`.
+    let track = Track::new(scoretk_core::model::StaffId::from_index(0), 0);
+    let explicit_repeat_end =
+        end_bar_line.is_repeat_end() && has_explicit_repeat_end_bar_line(measure, track);
+    if end_bar_line != BarLineType::Normal && !explicit_repeat_end {
+        let value = convert::barline_to_mei(end_bar_line).to_owned();
+        if let Some((_, right)) = attrs.iter_mut().find(|(key, _)| key == "right") {
+            *right = value;
+        } else {
+            attrs.push(("right".to_owned(), value));
+        }
+    }
+    if explicit_repeat_end {
+        attrs.retain(|(key, _)| key != "right");
     }
     attrs.insert(0, ("xml:id".to_owned(), format!("m{index}")));
     let refs: Vec<(&str, &str)> = attrs
@@ -690,7 +778,7 @@ fn write_measure(
         );
         for voice in 0..VOICES as u8 {
             let track = Track::new(staff_id, voice);
-            write_layer(xml, score, measure, track, voice, index, beams);
+            write_layer(xml, score, measure, track, voice, index, context.beams);
         }
         xml.end_element();
     }
@@ -740,11 +828,19 @@ fn write_measure(
                 // not the internal label (`fine`, `coda`). Keep the label in
                 // `@label` so both the engraving and the jump matching
                 // survive the MEI round trip.
-                let text = if marker.text.is_empty() {
+                let mut text = if marker.text.is_empty() {
                     marker.label.clone()
                 } else {
                     marker.text.clone()
                 };
+                // `directionMarker` (exportmusicxml.cpp:6354-6365) engraves a
+                // `<segno/>`/`<coda/>` glyph for a *start* marker, whatever its
+                // model text. Verovio does the same for `<repeatMark>` with no
+                // text: `RepeatMark::GetMarkGlyph` returns SMuFL E047/E048.
+                // A printed word (`Fine`, `To Coda`, `D.S. al Fine`) stays text.
+                if marker.kind.is_start_marker() {
+                    text.clear();
+                }
                 (
                     format!(
                         "{}{}",
@@ -1212,15 +1308,18 @@ fn write_layer(
         }
         match &cr.kind {
             ChordRestKind::Rest(rest) if rest.full_measure => {
-                // `multiRest/@n` est le porteur MEI 5.1 d'un multi-repos
-                // (`att.numbered`, `mei_multiRest`) ; l'identifiant est
-                // unique par piste pour rester un `xml:id` valide.
+                // `multiRest/@num` est le porteur MEI 5.1 du nombre de
+                // mesures couvertes : `att.numbered` définit `@num`, pas `@n`
+                // (`mei-all-5.1.rng`, RNG `mei_att.numbered.attribute.num`).
+                // Verovio lit `ReadNumbered`, donc `@n` gravait « 1 » au lieu
+                // de « 15 ». L'identifiant est unique par piste pour rester un
+                // `xml:id` valide.
                 let rest_id = format!("mr{measure_index}s{}", track.raw());
                 if let Some(count) = measure.multi_measure_rest {
                     let count = count.to_string();
                     xml.tag_empty(
                         "multiRest",
-                        &[("xml:id", rest_id.as_str()), ("n", count.as_str())],
+                        &[("xml:id", rest_id.as_str()), ("num", count.as_str())],
                     );
                 } else {
                     xml.tag_empty("mRest", &[("xml:id", rest_id.as_str())]);
@@ -2450,6 +2549,7 @@ mod tests {
             "MEI 5.1 `<multiRest>` covers the three measures: {output}"
         );
         assert!(output.contains("<multiRest "), "{output}");
+        assert!(output.contains("num=\"3\""), "{output}");
         let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
         assert_eq!(back.measures.len(), 3, "{output}");
     }
