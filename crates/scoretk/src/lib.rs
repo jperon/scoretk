@@ -109,6 +109,8 @@ pub use scoretk_engrave::{
     options::{PageUnits, VEROVIO_DEFAULT_SCALE_PERCENT, VEROVIO_LYRIC_SIZE},
     EngraveOptions, Engraver, MeasureRange,
 };
+#[cfg(feature = "lilypond-import")]
+pub use scoretk_lilypond_import::{LyReadOptions, ScoreCandidate, ScoreCandidates};
 
 /// Types de la carte des temps, réexportés pour les consommateurs de
 /// [`write_playback`] (wasm, CLI) sans dépendre directement de
@@ -242,6 +244,44 @@ pub fn read_lilypond_with_includes_and_dialect(
     gregorian: bool,
 ) -> Result<Score> {
     hooks::read_lilypond_with_includes_and_dialect(bytes, resolve, gregorian)
+}
+
+/// Liste les `\score` d'un `.ly` avec la recommandation du lecteur.
+///
+/// Les index renvoyés sont stables et servent à
+/// [`LyReadOptions::score`]. Chaque candidat porte son `\book`, ses métadonnées
+/// et les marqueurs `\layout`/`\midi` seul/`\unfoldRepeats`/`\transpose`.
+#[cfg(feature = "lilypond-import")]
+pub fn lilypond_scores(bytes: &[u8]) -> Result<ScoreCandidates> {
+    hooks::lilypond_scores(bytes)
+}
+
+/// Variante de [`lilypond_scores`] avec résolveur d'`\include`.
+#[cfg(feature = "lilypond-import")]
+pub fn lilypond_scores_with_includes(
+    bytes: &[u8],
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+) -> Result<ScoreCandidates> {
+    hooks::lilypond_scores_with_includes(bytes, resolve)
+}
+
+/// Lit un `.ly` en choisissant un candidat par son index.
+///
+/// `options.score: None` suit la recommandation : le résultat est alors celui
+/// de [`read`]. Un index hors limites renvoie une erreur explicite.
+#[cfg(feature = "lilypond-import")]
+pub fn read_lilypond_with_options(bytes: &[u8], options: &LyReadOptions) -> Result<Score> {
+    hooks::read_lilypond_with_options(bytes, options)
+}
+
+/// Variante de [`read_lilypond_with_options`] avec résolveur d'`\include`.
+#[cfg(feature = "lilypond-import")]
+pub fn read_lilypond_with_includes_and_options(
+    bytes: &[u8],
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+    options: &LyReadOptions,
+) -> Result<Score> {
+    hooks::read_lilypond_with_includes_and_options(bytes, resolve, options)
 }
 
 /// Écrit le modèle pivot dans le format demandé.

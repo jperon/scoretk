@@ -52,6 +52,7 @@ no preprocessor). Protocol correspondence:
 | `set part <index> <percent>` / `set parts reset` | `scoretk_ffi_set_part` / `scoretk_ffi_set_parts_reset` |
 | `set overlap <n>` | `scoretk_ffi_set_overlap(ctx, n)` |
 | `set hide-empty on\|off` | line protocol only (same `Settings` in `scoretk_ffi_serve`) |
+| `scores <path>` / `set ly-score <n>\|auto` | line protocol only (`Server::scores`, shared `Settings::ly_score`) |
 | `open <w> <h> <path>` | `scoretk_ffi_open(ctx, w, h, path)`, returns the page count |
 | `close` | `scoretk_ffi_close(ctx)` |
 | `parts` | `scoretk_ffi_parts_count` then `scoretk_ffi_part(ctx, i, buf, len)` |
@@ -76,7 +77,13 @@ single-threaded (one forked child owns one context); the caller must not call
 it concurrently and must not reuse the pointer after freeing it.
 
 Settings follow the server rules: they affect every subsequent `open`, survive
-a `close` and a reopen, and only `set_parts_reset` clears part overrides. The
+a `close` and a reopen, and only `set_parts_reset` clears part overrides.
+`scores <path>` replies `ok <n>` then one line per LilyPond `\score` candidate,
+with `*` on the recommendation; the leading index of a line is the argument of
+`set ly-score <n>`, and `set ly-score auto` restores the recommended score.
+A non-LilyPond path is an `err` reply that changes nothing. Like `hide-empty`,
+`ly-score` has no direct C setter: it is set in the line protocol and read from
+the shared `Settings` by the next `open`. The
 grey buffer is `w × H` bytes without padding, 0 = black, 255 = white. Its
 height is at least the screen height given to `open` and grows when a system
 is taller than the screen, exactly as in the line protocol.
@@ -187,11 +194,12 @@ wrong host FNV seed.
 - `dlopen` inside the forked child; the parent must never call the ABI. The
   child then either serves the line protocol with `scoretk_ffi_serve(in_fd,
   out_fd)` on the two inherited pipes (simplest replacement of the Kobo
-  process), or calls the context functions directly. It must `_exit` rather
-  than return into the parent's Lua state.
+  process), or calls the context functions directly. `scores`, `set ly-score`
+  and `set hide-empty` are available only on the line-protocol path. It must
+  `_exit` rather than return into the parent's Lua state.
 - Re-forking after a crash starts from a fresh context and fresh settings, so
-  the plugin must replay its `scale`, `text`, `part`/`parts reset`, `overlap`
-  and `hide-empty` settings before `open`, just as it already replays them
+  the plugin must replay its `scale`, `text`, `part`/`parts reset`, `overlap`,
+  `hide-empty` and `ly-score` settings before `open`, just as it already replays them
   over the line protocol after a server restart. `waitpid` on the child reports a
   `SIGKILL`/crash; the parent stays alive, as verified on the device.
 - `scoretk_ffi_serve` does not close the pipe descriptors or touch 0/1/2: the

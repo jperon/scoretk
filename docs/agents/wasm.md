@@ -23,7 +23,7 @@ the list itself).
 
 | Crate | Surface | Nix package |
 | --- | --- | --- |
-| `crates/scoretk-wasm` | `convert`, `convertWithTimeline`, `convertDetailed` (additive), `detect`, `formats`, `version` | `packages.wasm` (`nix build .#wasm`) |
+| `crates/scoretk-wasm` | `convert`, `convertWithTimeline`, `convertDetailed`, `lyScores` (additifs), `detect`, `formats`, `version` | `packages.wasm` (`nix build .#wasm`) |
 | `crates/scoretk-wasm` with `--features engrave` | same conversion API + `engrave` / `Engraving`, under the prefixed `scoretk_engrave*` files | same package, optional module loaded on demand |
 
 The engraving module is a **separate wasm binary** in the same package: the
@@ -51,7 +51,7 @@ esm/scoretk_engrave_bg.wasm   its optimised binary
 esm/scoretk_engrave.d.ts      its types (EngraveOptions, Engraving, engrave)
 classic/scoretk_wasm.js       classic script (--target no-modules)
 classic/scoretk_wasm_bg.wasm  same binary, optimised separately
-classic/scoretk.js            wrapper: self.scoretk = { ready, convert, version, detect, formats, baseUrl }
+classic/scoretk.js            wrapper: self.scoretk = { ready, convert, convertWithTimeline, convertDetailed, lyScores, version, detect, formats, baseUrl }
 classic/scoretk_engrave.js    optional classic glue (--target no-modules)
 classic/scoretk_engrave_bg.wasm  same engraving binary, optimised separately
 classic/scoretk-engrave.js    wrapper: same self.scoretk + engrave
@@ -711,6 +711,7 @@ as `string | null`, `formats` as `FormatInfo[]` and `convertWithTimeline` as
 | `convert` | `(input: Uint8Array, options?: ConvertOptions) => Uint8Array` | bytes in both directions, all formats |
 | `convertWithTimeline` | `(input: Uint8Array, options?: ConvertOptions) => PlaybackResult` | identified MusicXML + MIDI + time map; `to` ignored |
 | `convertDetailed` | `(input: Uint8Array, options?: ConvertOptions) => DetailedResult` | additive: same bytes as `convert` plus `{ bytes, losses }` |
+| `lyScores` | `(input: Uint8Array, options?: ConvertOptions) => LyScoreList` | additive: LilyPond `\score` candidates and recommendation; errors on other formats |
 | `detect` | `(input: Uint8Array) => string \| null` | `Format::detect` (content) |
 | `formats` | `() => FormatInfo[]` | twelve entries in the main package, actual capabilities |
 | `version` | `() => string` | library version |
@@ -737,6 +738,7 @@ interface ConvertOptions {
   midiText?: boolean; // export MIDI : textes génériques, copyrights et repères FF 01/FF 02/FF 06 (défaut false)
   midiFullSupport?: boolean; // MIDI : porteurs SMF standard uniquement (textes, cue points, RP-026, ticks exacts à la lecture), sans préfixe privé ; défaut false
   includes?: Record<string, Uint8Array>; // folder files by relative path, for LilyPond \include resolution
+  lyScore?: number; // LilyPond : index du \score à lire (voir lyScores ; défaut : recommandation)
   gabcModernClef?: boolean; // chant grégorien : clé de sol (8vb si besoin) et 5 lignes, au lieu de la clé d'ut/4 lignes (défaut false)
   gabcNeumeSmufl?: boolean; // carry Gregorian neumes with SMuFL glyphs (smufl="chant…", MusicXML 4.0 XSD); default false
   xmlFullSupport?: boolean; // additional standard MusicXML 4.0 XSD carriers beyond 4.7.4, no private attributes; default false
@@ -749,6 +751,15 @@ interface FormatInfo {
   read: boolean;
   write: boolean;
 }
+
+interface LyScoreCandidate {
+  index: number; book: number | null; bookOutputSuffix: string | null;
+  title: string | null; piece: string | null; staves: number;
+  groupTypes: string[]; elements: number; layout: boolean; midiOnly: boolean;
+  unfoldRepeats: boolean; transpose: boolean; explicit: boolean;
+  line: number; column: number; recommended: boolean;
+}
+interface LyScoreList { recommended: number | null; scores: LyScoreCandidate[] }
 
 interface TimelineTempo { tick: number; timeUs: number; microsPerQuarter: number }
 interface TimelineMeasure { measure: number; ordinal: number; segment: number; passage: number; xmlId: string; tick: number; endTick: number; timeUs: number; endTimeUs: number; timeMs: number }
@@ -900,6 +911,18 @@ normalised. An unknown include keeps the previous behaviour: a warning, no
 failure. Other formats ignore the option; without it, `convert` and
 `convertWithTimeline` behave exactly as before. The classic wrapper forwards
 the options object unchanged.
+
+`lyScores` is additive and only meaningful for LilyPond input. It returns
+`{ recommended, scores }` with one `LyScoreCandidate` per `\score` in file
+order: stable index, `\book` index, `bookOutputSuffix`/`title`/`piece`, staff
+count, group types, element count and the `layout`/`midiOnly`/`unfoldRepeats`/
+`transpose` markers. `includes` is honoured there too. `lyScore: n` selects
+that candidate for `convert`, `convertWithTimeline`, `convertDetailed` and
+`engrave`; an out-of-range index raises a JS `Error`. Absent, the reader
+recommends an engraved score and excludes MIDI-only/unfolded variants.
+`engraveOptions` also accept `lyScore`, so selecting a variant is a read
+option shared by conversion and engraving. The classic wrappers expose the
+same `lyScores` member.
 
 ## 4. Errors
 

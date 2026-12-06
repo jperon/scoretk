@@ -17,8 +17,9 @@
 
 //! Line protocol of the persistent engraving process.
 //!
-//! Commands: `version`, `set <key> <value>`, `open <width> <height> <path>`,
-//! `parts`, `page <n>`, `measures <n>`, `close`, `quit`. Replies are `ok …` or
+//! Commands: `version`, `set <key> <value>`, `scores <path>`,
+//! `open <width> <height> <path>`, `parts`, `page <n>`, `measures <n>`,
+//! `close`, `quit`. Replies are `ok …` or
 //! `err <one-line message>`; a `page` reply is `ok <bytes> <height>` followed by exactly
 //! `<bytes> = width × height` raw grey bytes. `height` is the screen height
 //! given to `open`, unless the page's content is taller: it is then the
@@ -49,6 +50,12 @@
 //! apply to every `open`, whatever its path; only `set parts reset` clears
 //! them. An unknown index is accepted and simply has no effect, exactly as in
 //! the wasm wrapper.
+//!
+//! `scores <path>` lists the `\score` candidates of a LilyPond file: `ok <n>`
+//! followed by one line per candidate, with `*` marking the recommendation.
+//! The index of a line is the key of `set ly-score <n>|auto`, which selects
+//! another candidate for the next `open` (`auto` restores the recommendation,
+//! the default). Non-LilyPond paths are an `err` reply that changes nothing.
 //!
 //! `parts` replies `ok <n>` followed by `n` lines `<index>\t<name>`, in
 //! `Score::parts` order. `index` is the key of `set part`/`partSizes`;
@@ -98,6 +105,7 @@ impl<W: Write> Server<W> {
         match command {
             "version" => Self::reply(&mut self.out, &format!("ok {}", env!("CARGO_PKG_VERSION")))?,
             "set" => self.set(rest)?,
+            "scores" => self.scores(rest)?,
             "open" => self.open(rest)?,
             "parts" => self.parts()?,
             "page" => self.page(rest)?,
@@ -152,6 +160,19 @@ impl<W: Write> Server<W> {
                 }
                 _ => Err("invalid set value".to_owned()),
             },
+            "ly-score" => match value {
+                "auto" => {
+                    self.settings.set_ly_score_auto();
+                    Ok(())
+                }
+                _ => match value.parse::<usize>() {
+                    Ok(index) => {
+                        self.settings.set_ly_score(index);
+                        Ok(())
+                    }
+                    Err(_) => Err("invalid set value".to_owned()),
+                },
+            },
             "parts" => {
                 if value != "reset" {
                     return Self::reply(
@@ -201,6 +222,33 @@ impl<W: Write> Server<W> {
         match self.settings.set_part(index, percent) {
             Ok(()) => Self::reply(&mut self.out, "ok"),
             Err(message) => Self::reply(&mut self.out, &format!("err {message}")),
+        }
+    }
+
+    /// `scores <path>`: `ok <n>` then one line per LilyPond `\score` candidate,
+    /// with `*` on the recommended one. Each line starts with its index, the
+    /// key of `set ly-score`. The same lines are printed by the CLI's
+    /// `--ly-list-scores`.
+    fn scores(&mut self, rest: &str) -> io::Result<()> {
+        let path = rest.trim();
+        if path.is_empty() {
+            return Self::reply(
+                &mut self.out,
+                "err invalid scores arguments (expected: scores <path>)",
+            );
+        }
+        let outcome = catch_unwind(AssertUnwindSafe(|| crate::reader::list_scores(path)));
+        match outcome {
+            Ok(Ok(list)) => {
+                let mut text = format!("ok {}", list.scores.len());
+                for line in list.to_lines() {
+                    text.push('\n');
+                    text.push_str(&one_line(&line));
+                }
+                Self::reply_block(&mut self.out, &text)
+            }
+            Ok(Err(message)) => Self::reply(&mut self.out, &format!("err {}", one_line(&message))),
+            Err(payload) => Self::reply(&mut self.out, &format!("err {}", internal_error(payload))),
         }
     }
 

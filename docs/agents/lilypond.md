@@ -22,9 +22,31 @@ pub fn read_lilypond_with_includes(
     src: &str,
     resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
 ) -> Result<(Score, Vec<Warning>), Error>;
+pub fn list_lilypond_scores(src: &str) -> Result<ScoreCandidates, Error>;
+pub fn list_lilypond_scores_with_includes(
+    src: &str,
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+) -> Result<ScoreCandidates, Error>;
+pub struct LyReadOptions { pub score: Option<usize>, pub gregorian: bool }
+pub fn read_lilypond_with_options(src: &str, options: &LyReadOptions)
+    -> Result<(Score, Vec<Warning>), Error>;
+pub fn read_lilypond_with_includes_and_options(
+    src: &str,
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+    options: &LyReadOptions,
+) -> Result<(Score, Vec<Warning>), Error>;
 // crates/scoretk (facade) : read_lilypond_with_includes(bytes, resolve) -> Result<Score>
 // crates/scoretk-lilypond-common : `Error`, `Result`, `pitch`, `clefs`
 ```
+
+`ScoreCandidate` porte l'index stable, le `\book` d'appartenance (0-basé),
+`bookOutputSuffix`/`title`/`piece`, le nombre de portées, les types de groupes,
+le nombre d'éléments et les marqueurs `\layout`, `\midi` seul,
+`\unfoldRepeats` et `\transpose`. `ScoreCandidates` porte aussi l'index
+recommandé et se sérialise en JSON (`to_json`) et en lignes (`to_lines`),
+partagées par la CLI et le serveur de gravure. Les index sont ceux de
+`LyReadOptions::score`, du `--ly-score` de la CLI, de `lyScore` du wasm et du
+`scores`/`set ly-score` du protocole.
 
 `read_lilypond` and `read_lilypond_reporting` do not follow `\include`s of
 ordinary files: they ignore them with a warning. The function
@@ -66,6 +88,7 @@ not use it.
 | Voice framework, lyrics, event attachment | `crates/scoretk-lilypond-export/src/voice.rs` |
 | Header, variables, `\score` block, groupings | `crates/scoretk-lilypond-export/src/writer.rs` |
 | Reading API | `crates/scoretk-lilypond-import/src/lib.rs` |
+| Candidate scores, recommendation, JSON/lines | `crates/scoretk-lilypond-import/src/scores.rs` |
 | Reading: lexer, grammar, tree, interpreter, building | `crates/scoretk-lilypond-import/src/` |
 | Corpus snapshots (writing) | `crates/scoretk-lilypond-export/tests/corpus_lilypond.rs`, `tests/corpus/ly/` |
 | LilyPond compilation | `crates/scoretk-lilypond-export/tests/lilypond_compile.rs` |
@@ -428,6 +451,10 @@ half depends on the other: reading compares to the MusicXML of the original
   SHOW_DIFF=1 nix develop -c cargo test -p scoretk-lilypond-import --test read_corpus -- --nocapture
   ```
 
+- `crates/scoretk-lilypond-import/tests/score_candidates.rs` lists the four
+  scores of a reduced two-`\book` fixture (two books, engraving plus a
+  transposed `\unfoldRepeats` MIDI score in each), checks the recommendation,
+  reads another candidate by index and rejects an unknown index.
 - `crates/scoretk-lilypond-import/tests/read_lilypond.rs` covers what the writer does not emit: `\relative`,
   absolute notation, default Dutch, variables, repeats, `\transpose`,
   `\partial`, n-tuplets, ornaments, lyrics via `\addlyrics`, commands
@@ -590,14 +617,23 @@ not of reader regressions.
   resolution is limited to named staves of the same part. An unknown name
   or one foreign to the part warns once per voice, at the position of the
   `\change`, and leaves the notes on their original staff.
-- **One score only**: when a file contains several (`\score`
-  blocks or successive top-level expressions), the first explicit `\score`
-  wins, otherwise the first expression; each other is ignored
-  with a warning. This is the case of `regression/trill-spanner-consecutive.ly`
+- **One score read, many candidates listed**: when a file contains several
+  (`\score` blocks or successive top-level expressions), `list_lilypond_scores`
+  reports all of them and recommends one. The recommendation keeps the
+  historical rule as its base (explicit engraved `\score` before top-level
+  music, then the first in file order) but excludes `\midi`-only and
+  `\unfoldRepeats` scores, prefers `\layout` and then the score with the most
+  staves; the number of elements is reported but does not break ties, because
+  a voice supplied by a variable is not counted there. If every score is
+  excluded, the historical rule applies unchanged, so a file with a single
+  MIDI `\score` still reads. `LyReadOptions { score: Some(n), .. }` selects
+  candidate `n` instead; an out-of-range index is an explicit error. Without
+  an index, the recommendation is used: this is the case of
+  `regression/trill-spanner-consecutive.ly`
   (`\test 2.0 \test 2.1 \test 2.2 \test 2.3`), of which only the first
   expression (2 notes) is kept. The MusicXML represents the engraved score:
   even if a later `\score` carries a `\midi` (a score LilyPond plays,
-  transposed), the first engraved `\score` prevails; any
+  transposed), the engraved `\score` prevails; any
   difference from the MIDI reference is a limit of the measurement tool.
   `\articulate` (`ly/articulate.ly`, a music function taking the following
   music) is transparent: it does not change pitches and lets `\transpose`/`\unfoldRepeats` wrappers pass through.

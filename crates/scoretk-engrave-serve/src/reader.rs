@@ -23,13 +23,15 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use scoretk::{Format, Score};
+use scoretk::{Format, LyReadOptions, Score, ScoreCandidates};
 
 /// Reads one file into the pivot model. Identical to `read_score` in
 /// `crates/scoretk-cli/src/main.rs`: extension first, then content sniffing;
 /// LilyPond includes are resolved relative to the including file and to the
-/// main file; all non-Gregorian dialects are the defaults.
-pub(crate) fn read_score(path: &str) -> Result<Score, String> {
+/// main file; all non-Gregorian dialects are the defaults. `ly_score` comes
+/// from `set ly-score`: `None` follows the reader's recommendation, exactly as
+/// before the option existed, and an out-of-range index is an explicit error.
+pub(crate) fn read_score_with(path: &str, ly_score: Option<usize>) -> Result<Score, String> {
     let file = Path::new(path);
     let bytes = std::fs::read(file).map_err(|error| format!("cannot read {path}: {error}"))?;
     let format = Format::from_path(file)
@@ -39,11 +41,32 @@ pub(crate) fn read_score(path: &str) -> Result<Score, String> {
 
     let score = if format == Format::Ly {
         let mut resolve = lilypond_resolver(file);
-        scoretk::read_lilypond_with_includes_and_dialect(&bytes, &mut resolve, false)
+        scoretk::read_lilypond_with_includes_and_options(
+            &bytes,
+            &mut resolve,
+            &LyReadOptions {
+                score: ly_score,
+                gregorian: false,
+            },
+        )
     } else {
         scoretk::read(&bytes, format)
     };
     score.map_err(|error| format!("{path}: {error}"))
+}
+
+/// Lists the `\score` candidates of a LilyPond file with the disk resolver,
+/// for the `scores` line-protocol command.
+pub(crate) fn list_scores(path: &str) -> Result<ScoreCandidates, String> {
+    let file = Path::new(path);
+    let bytes = std::fs::read(file).map_err(|error| format!("cannot read {path}: {error}"))?;
+    let format = Format::from_path(file).or_else(|| Format::detect(&bytes));
+    if format != Some(Format::Ly) {
+        return Err(format!("not a LilyPond file: {path}"));
+    }
+    let mut resolve = lilypond_resolver(file);
+    scoretk::lilypond_scores_with_includes(&bytes, &mut resolve)
+        .map_err(|error| format!("{path}: {error}"))
 }
 
 /// Resolves a LilyPond `\include`: first next to the including file, then

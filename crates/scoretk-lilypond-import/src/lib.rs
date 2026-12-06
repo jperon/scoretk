@@ -76,8 +76,10 @@ mod partcombine;
 mod pitch;
 mod playback;
 mod quote;
+pub mod scores;
 mod warnings;
 
+pub use scores::{ScoreCandidate, ScoreCandidates};
 pub use warnings::Warning;
 
 pub use scoretk_lilypond_common::{
@@ -87,6 +89,44 @@ pub use scoretk_lilypond_common::{
 use scoretk_core::model::Score;
 
 pub(crate) use events::Interpreter;
+
+/// Options de lecture du LilyPond, additives.
+///
+/// `score` sélectionne une partition par son index dans
+/// [`list_lilypond_scores`] ; `None` (défaut) garde la recommandation du
+/// lecteur, c'est-à-dire le comportement historique. `gregorian` active le
+/// dialecte de notation ancienne, comme [`read_lilypond_with_dialect`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LyReadOptions {
+    /// Index de la partition à lire, ou `None` pour la recommandation.
+    pub score: Option<usize>,
+    /// Dialecte grégorien (`VaticanaVoice`/`VaticanaStaff`).
+    pub gregorian: bool,
+}
+
+/// Liste les partitions d'une source LilyPond, sans résoudre les `\include`.
+///
+/// Voir [`list_lilypond_scores_with_includes`] pour la variante avec
+/// résolveur : les index sont les mêmes que ceux de [`LyReadOptions::score`].
+pub fn list_lilypond_scores(src: &str) -> Result<ScoreCandidates> {
+    list_lilypond_scores_with_includes(src, &mut |_, _| None)
+}
+
+/// Liste les partitions d'une source LilyPond, avec la recommandation.
+///
+/// Chaque candidat porte son `\book` d'appartenance, ses métadonnées
+/// (`bookOutputSuffix`, titre, `piece`), ses portées, ses types de groupes et
+/// les marqueurs `\layout`/`\midi` seul/`\unfoldRepeats`/`\transpose`. Le
+/// résolveur a le même contrat que dans [`read_lilypond_with_includes`]. Aucune
+/// entrée/sortie n'est faite ici.
+pub fn list_lilypond_scores_with_includes(
+    src: &str,
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+) -> Result<ScoreCandidates> {
+    let mut warnings = warnings::Warnings::new();
+    let document = parser::parse(src, resolve, &mut warnings);
+    Ok(document.candidates.with_recommendation())
+}
 
 /// Lit une source LilyPond et renvoie le modèle pivot.
 ///
@@ -100,6 +140,17 @@ pub fn read_lilypond(src: &str) -> Result<Score> {
 /// Lit une source LilyPond et renvoie aussi les avertissements collectés.
 pub fn read_lilypond_reporting(src: &str) -> Result<(Score, Vec<Warning>)> {
     read_lilypond_with_includes(src, &mut |_, _| None)
+}
+
+/// Lit une source LilyPond avec des options de lecture explicites.
+///
+/// Sans `\include` résolu : pour les résoudre, utiliser
+/// [`read_lilypond_with_includes_and_options`].
+pub fn read_lilypond_with_options(
+    src: &str,
+    options: &LyReadOptions,
+) -> Result<(Score, Vec<Warning>)> {
+    read_lilypond_with_includes_and_options(src, &mut |_, _| None, options)
 }
 
 /// Lit une source LilyPond en choisissant explicitement le dialecte grégorien.
@@ -147,14 +198,38 @@ pub fn read_lilypond_with_includes_and_dialect(
     resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
     gregorian: bool,
 ) -> Result<(Score, Vec<Warning>)> {
+    read_lilypond_with_includes_and_options(
+        src,
+        resolve,
+        &LyReadOptions {
+            gregorian,
+            ..LyReadOptions::default()
+        },
+    )
+}
+
+/// Lit une source avec ses `\include` et des options de lecture explicites.
+///
+/// `options.score` choisit une partition par son index (voir
+/// [`list_lilypond_scores_with_includes`]) ; `None` garde la recommandation,
+/// qui reproduit le comportement historique. Un index hors limites est une
+/// erreur explicite plutôt qu'une sélection silencieuse.
+pub fn read_lilypond_with_includes_and_options(
+    src: &str,
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+    options: &LyReadOptions,
+) -> Result<(Score, Vec<Warning>)> {
     let mut warnings = warnings::Warnings::new();
-    if gregorian {
+    if options.gregorian {
         let mut gregorian_score = Score::default();
         if gregorian::restore(src, &mut gregorian_score) {
             return Ok((gregorian_score, Vec::new()));
         }
     }
-    let document = parser::parse(src, resolve, &mut warnings);
+    let document = parser::parse_with_score(src, resolve, &mut warnings, options.score);
+    if let Some(message) = document.score_selection_error.as_deref() {
+        return Err(Error::Syntaxe(message.to_owned()));
+    }
     if document.score.is_none() {
         if warnings.music_ignored() {
             // Un `\include` ignoré peut porter le `\score` (gabarits

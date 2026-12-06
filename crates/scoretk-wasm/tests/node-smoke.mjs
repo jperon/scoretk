@@ -410,6 +410,26 @@ assert.ok(
   'midiFullSupport ne doit pas écrire de préfixe privé',
 );
 
+// 29. lyScores : liste JSON des \score et option lyScore sur convert.
+const lySource = `\\version "2.24.0"
+\\score { \\new Staff { \\fixed c' { c4 d e f } } \\layout { } }
+\\score { \\new Staff { \\fixed c' { g4 a b c' } } \\midi { } }
+`;
+const lyList = wasm.lyScores(encoder.encode(lySource), { from: 'ly' });
+assert.equal(lyList.scores.length, 2, 'lyScores doit lister les deux scores');
+assert.equal(lyList.recommended, 0, 'la gravure est recommandée');
+assert.equal(lyList.scores[1].midiOnly, true, 'le second score est MIDI seul');
+assert.equal(lyList.scores[1].book, null, 'aucun \\book ici');
+const lyBytes = encoder.encode(lySource);
+assert.ok(
+  text(wasm.convert(lyBytes, { from: 'ly', lyScore: 1 })).includes('<step>G</step>'),
+  'lyScore sélectionne le second score',
+);
+assert.ok(
+  text(wasm.convert(lyBytes, { from: 'ly' })).includes('<step>C</step>'),
+  'sans lyScore, la recommandation est lue',
+);
+
 console.log(
   `node-smoke: ok (${pkgDir}, format détecté ${wasm.detect(mscx)}, ` +
     `taille ${new Uint8Array(readFileSync(join(esmDir, 'scoretk_wasm_bg.wasm'))).length} octets, ` +

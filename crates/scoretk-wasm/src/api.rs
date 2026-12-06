@@ -68,6 +68,8 @@ export interface ConvertOptions {
   midiText?: boolean;
   /** MIDI : porteurs SMF standard uniquement (textes, cue points, RP-026, ticks exacts à la lecture), sans préfixe privé. Option additive : absente, le comportement reste celui de MuseScore 4.7.4. */
   midiFullSupport?: boolean;
+  /** LilyPond : index du `\score` à lire, tel que renvoyé par `lyScores`. Absent ou `null` : recommandation du lecteur (comportement historique). Un index hors limites lève une `Error`. */
+  lyScore?: number;
   /** Fichiers d'un dossier, indexés par leur chemin relatif à sa racine (ex. `"noaten.ily"`, `"sub/x.ily"`), avec leurs octets UTF-8. Résout les `\include` des sources LilyPond ; ignoré pour les autres formats. Option additive : absente, le comportement est inchangé. */
   includes?: Record<string, Uint8Array>;
   /** Vue moderne du chant grégorien : clé de sol (`8vb` si le registre est bas) et portée à 5 lignes au lieu de la clé d'ut/4 lignes. Additive, défaut `false`. */
@@ -98,6 +100,28 @@ export interface DetailedLoss { layer: string; item: string; tick: number | null
 /** Résultat de `convertDetailed` : mêmes octets que `convert`, plus le rapport. */
 export interface DetailedResult { bytes: Uint8Array; losses: DetailedLoss[] }
 
+/** Un `\score` d'un fichier LilyPond. `book` est l'index 0-basé du `\book` d'appartenance, `null` hors `\book`. */
+export interface LyScoreCandidate {
+  index: number;
+  book: number | null;
+  bookOutputSuffix: string | null;
+  title: string | null;
+  piece: string | null;
+  staves: number;
+  groupTypes: string[];
+  elements: number;
+  layout: boolean;
+  midiOnly: boolean;
+  unfoldRepeats: boolean;
+  transpose: boolean;
+  explicit: boolean;
+  line: number;
+  column: number;
+  recommended: boolean;
+}
+/** Liste des candidats LilyPond et index recommandé (`null` sans musique lisible). */
+export interface LyScoreList { recommended: number | null; scores: LyScoreCandidate[] }
+
 /** Capacités d'un format, telles que compilées dans ce paquet. */
 export interface FormatInfo {
   name: string;
@@ -118,6 +142,8 @@ export function version(): string;
 export function detect(input: Uint8Array): string | null;
 /** Formats reconnus et sens pris en charge. */
 export function formats(): FormatInfo[];
+/** Liste les `\score` d'un fichier LilyPond (`from` doit valoir `"ly"`, ou être détecté) avec la recommandation. Lève une `Error` pour les autres formats. */
+export function lyScores(input: Uint8Array, options?: ConvertOptions): LyScoreList;
 "#;
 
 /// Déclarations de l'API de gravure, compilée seulement avec `engrave`.
@@ -244,7 +270,9 @@ pub fn convert_detailed(input: &[u8], options: Option<ConvertOptions>) -> Result
             "format « {to} » non pris en charge en écriture"
         )));
     }
-    let (score, _) = scoretk::read_with_report(input, from).map_err(js_error)?;
+    // Passe par `read_score` comme `convert` : `lyScore`, `includes` et les
+    // options d'import MIDI s'appliquent donc aussi à cette variante.
+    let score = read_score(input, from, &options)?;
     let write_options = build_write_options(&options);
     let (bytes, report) =
         scoretk::write_with_report(&score, to, &write_options).map_err(js_error)?;
@@ -356,6 +384,35 @@ pub fn formats() -> js_sys::Array {
     array
 }
 
+/// Liste les `\score` d'un fichier LilyPond, avec la recommandation.
+///
+/// Le résultat est l'objet JSON décrit par `LyScoreList` (les noms de champs
+/// sont déjà ceux du type TypeScript). `includes` est utilisé pour résoudre
+/// les `\include`, comme dans `convert`. Un format d'entrée autre que LilyPond
+/// est une erreur explicite plutôt qu'une liste vide.
+#[wasm_bindgen(js_name = "lyScores", skip_typescript)]
+pub fn ly_scores(input: &[u8], options: Option<ConvertOptions>) -> Result<JsValue, JsError> {
+    let options = ApiOptions::from_js(options.as_ref());
+    let from = match options.from.as_deref() {
+        Some(text) => parse_format(text)?,
+        None => scoretk::Format::detect(input).ok_or_else(|| JsError::new(UNKNOWN_INPUT))?,
+    };
+    if from != scoretk::Format::Ly {
+        return Err(JsError::new(
+            "lyScores : le format d'entrée doit être LilyPond",
+        ));
+    }
+    let list = if let Some(files) = options.includes.as_ref() {
+        let mut resolve = lilypond_resolver(files);
+        scoretk::lilypond_scores_with_includes(input, &mut resolve)
+    } else {
+        scoretk::lilypond_scores(input)
+    }
+    .map_err(js_error)?;
+    js_sys::JSON::parse(&list.to_json())
+        .map_err(|error| JsError::new(&format!("lyScores : JSON invalide : {error:?}")))
+}
+
 /// Formats annoncés au public : la façade complète, y compris `mus`
 /// (lecture seule), conformément au contrat mis à jour de `AGENTS.md` § 5.
 fn public_formats() -> Vec<scoretk::FormatInfo> {
@@ -427,9 +484,21 @@ fn read_score(
     from: scoretk::Format,
     options: &ApiOptions,
 ) -> Result<scoretk::Score, JsError> {
-    if let (true, Some(files)) = (from == scoretk::Format::Ly, options.includes.as_ref()) {
-        let mut resolve = lilypond_resolver(files);
-        return scoretk::read_lilypond_with_includes(input, &mut resolve).map_err(js_error);
+    if from == scoretk::Format::Ly {
+        let ly_options = scoretk::LyReadOptions {
+            score: options.ly_score,
+            gregorian: false,
+        };
+        if let Some(files) = options.includes.as_ref() {
+            let mut resolve = lilypond_resolver(files);
+            return scoretk::read_lilypond_with_includes_and_options(
+                input,
+                &mut resolve,
+                &ly_options,
+            )
+            .map_err(js_error);
+        }
+        return scoretk::read_lilypond_with_options(input, &ly_options).map_err(js_error);
     }
     if from == scoretk::Format::Midi
         && (options.midi_exact_ticks == Some(true) || options.midi_full_support == Some(true))

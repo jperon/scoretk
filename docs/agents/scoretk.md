@@ -32,6 +32,21 @@ pub enum Format { Mscz, Mscx, MusicXml, Mxl, Mei, Ly, Abc, Midi, Gabc, Capx, Mus
 pub enum Sens { Lecture, Ecriture }
 
 pub fn read(bytes: &[u8], format: Format) -> Result<Score>;
+#[cfg(feature = "lilypond-import")]
+pub fn lilypond_scores(bytes: &[u8]) -> Result<ScoreCandidates>;
+#[cfg(feature = "lilypond-import")]
+pub fn lilypond_scores_with_includes(
+    bytes: &[u8],
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+) -> Result<ScoreCandidates>;
+#[cfg(feature = "lilypond-import")]
+pub fn read_lilypond_with_options(bytes: &[u8], options: &LyReadOptions) -> Result<Score>;
+#[cfg(feature = "lilypond-import")]
+pub fn read_lilypond_with_includes_and_options(
+    bytes: &[u8],
+    resolve: &mut dyn FnMut(&str, Option<&str>) -> Option<String>,
+    options: &LyReadOptions,
+) -> Result<Score>;
 pub fn write(score: &Score, format: Format, options: &Options) -> Result<Vec<u8>>;
 
 pub struct FormatInfo { format: Format, read: bool, write: bool }
@@ -117,7 +132,7 @@ exactly one crate:
 | `musicxml-export` | `scoretk-musicxml-export` | `write_musicxml`, `write_mxl` |
 | `midi-import` | `scoretk-midi-import` | `read_midi` |
 | `midi-export` | `scoretk-midi-export` | `write_midi`, `write_playback` |
-| `lilypond-import` | `scoretk-lilypond-import` | `read_lilypond`, `read_lilypond_with_includes` |
+| `lilypond-import` | `scoretk-lilypond-import` | `read_lilypond`, `read_lilypond_with_includes`, `lilypond_scores`, `read_lilypond_with_options` |
 | `lilypond-export` | `scoretk-lilypond-export` | `write_lilypond` |
 | `abc-import` | `scoretk-abc-import` | `read_abc` |
 | `abc-export` | `scoretk-abc-export` | `write_abc` |
@@ -182,7 +197,11 @@ MuseScore's `saveMxl`). Details of container extraction and fallbacks:
 `read_lilypond` (t40, `scoretk-lilypond-import`) decodes UTF-8 then reads a
 subset of LilyPond; `read_lilypond_with_includes` additionally follows
 `\include` via a callback supplied by the caller (no I/O in the
-facade, the CLI reads the files); `write_lilypond` (t36,
+facade, the CLI reads the files). `lilypond_scores`/`lilypond_scores_with_includes` list every
+candidate with its `\book`, metadata and engraving/playback markers plus the
+recommended index; `read_lilypond_with_options`/`read_lilypond_with_includes_and_options`
+read the candidate selected by `LyReadOptions::score` (or the recommendation
+when absent). `write_lilypond` (t36,
 `scoretk-lilypond-export`) writes in `\fixed c'` voices. Both crates share
 `scoretk-lilypond-common` (error, `tpc`, clefs). Subset, limits and
 measured round trip: `docs/agents/lilypond.md`.
@@ -208,6 +227,8 @@ scoretk input.musicxml -o output.mid       # MusicXML → MIDI
 scoretk input.mscx -o output.mid           # MuseScore → MIDI
 scoretk input.mid -o output.musicxml       # MIDI → MusicXML (import)
 scoretk input.ly -o output.musicxml        # LilyPond (subset) → MusicXML
+scoretk input.ly --ly-list-scores          # liste des \score + recommandation
+scoretk input.ly --ly-score 2 -o out.xml   # lit le candidat d'index 2
 scoretk input.mscx -o output.abc           # MuseScore → ABC
 scoretk input.abc -o output.musicxml       # ABC → MusicXML
 scoretk input.musx -o output.musicxml      # Finale .musx → MusicXML (lecture)
@@ -225,6 +246,11 @@ scoretk --version                           # version + licence (GPL-3.0-only)
   UTC, like `scoretk-core`).
 - `--no-expand-repeats` does not unfold repeats in the MIDI output
   (`Options::midi.expand_repeats = false`); the output is then "flat".
+- `--ly-list-scores` prints one line per LilyPond `\score` candidate (index,
+  `*`, `\book`, staves, elements, group types, flags and metadata) then the
+  recommended index, without converting. `--ly-score N` reads that candidate
+  instead of the recommendation; an unknown index is a conversion error. Both
+  work with the disk resolver for `\include` and with stdin for the list.
 
 Exit codes (also in `scoretk --help`):
 
@@ -294,6 +320,8 @@ helper `scripts/oracle/common.py` — never to hide a regression.
 - `crates/scoretk/tests/lilypond_read.rs` (feature `lilypond-import`):
   `read(..., Format::Ly)` returns an exportable model, a source without
   `\score` is an error.
+- `crates/scoretk/tests/lilypond_scores.rs`: facade listing, JSON, resolver
+  variant and reading of a selected candidate.
 - Per-direction tests: `crates/scoretk-musescore-import/tests/`,
   `crates/scoretk-musicxml-import/tests/`,
   `crates/scoretk-musicxml-export/tests/`,
