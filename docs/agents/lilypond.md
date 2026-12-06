@@ -11363,7 +11363,7 @@ A grid with no engraved staff used to lose every harmony: `ChordNames` is an
 to attach symbols to. LilyPond nevertheless engraves the names on their own
 line (`lily/parser.yy:2697-2708`); the reader now gives such a grid a single
 part whose staff carries the symbols over invisible rests (`Rest::visible =
-false`, exported as `<note print-object="no"><rest/>`), with no new model
+false`, exported as `<note print-object="no"><rest/>`), with no new staff
 field. The carrier keeps the grid's `\time` and measure grid, so `Annotation::Harmony`
 survives MusicXML, MEI and SVG. On `\new ChordNames \chordmode { c4 d:m7 g:7 c }`
 alone: 0 → 4 model harmonies, 0 → 4 `<harmony>`/`<harm>` elements, and SVG
@@ -11399,6 +11399,37 @@ The MusicXML and MEI round trips restore `lines = 0` with both harmonies. The
 witness with a `Staff` beside the grid stays byte-identical (7 287 bytes,
 FNV-1a `a67d83c5f643d2ca`, still 5/1/3/4). Reduced test:
 `crates/scoretk/tests/chordnames_sans_lignes.rs` (with `--features engrave`).
+
+### 18.1 Grid engraving and transposition (2026-12-06)
+
+`Encantada.ly`'s second engraved candidate exposed three defects, all fixed:
+
+- `chordChanges` was only read from `\with { … }`. A `\set chordChanges =
+  ##t` **inside** the context body (`\new ChordNames { \set … \accords }`)
+  is now applied to the whole grid, including a variable's music. `##f`
+  cancels a `\with` setting. Checked against LilyPond 2.27: an unchanged
+  chord is suppressed within a system but printed again at the first chord
+  event of the next system (a leading `s` in the new system suppresses it).
+- `\transpose a g` around a `<< ChordNames, Staff >>` transposed the notes
+  but not the chord symbols. The grid voice already carries the
+  `Context::Transpose` wrapper; the reader composes it and transposes the
+  root and bass of each name before building `Harmony` (the suffix is
+  unchanged). `Am` is now engraved `Gm`, `C` becomes `Bb`, `a:m/g` becomes
+  `Gm/F`.
+- Each symbol went through the generic direction autoplacement, so repeated
+  names were stacked vertically. `Harmony` now carries `from_chord_names`
+  and `chord_changes` (both false by default, set by the LilyPond reader);
+  the engraver keeps grid labels on one baseline (no vertical repulsion)
+  and draws the last label again at the first event of a system that has no
+  new label of its own. Other text still avoids the grid's skyline.
+
+Tests: `chordnames.rs` (body `\set`, transposed names and bass, MusicXML)
+and `chordnames_sans_lignes.rs` (one y per system, one transposed label per
+system). Rendering
+`scoretk Encantada.ly --ly-score 2 --to svg --page-width-px 1600
+--page-height-px 1200` and rasterising the page shows `Gm`, `F`, `Gm`, `Bb`
+and `F7` on a single line above the staff, with a label at the head of each
+of the three systems.
 
 ## 65. `\removeWithTag` of a MIDI-only score — `partituer.ly` (2026-12-06)
 
