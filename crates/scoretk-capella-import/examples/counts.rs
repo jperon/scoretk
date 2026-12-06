@@ -58,6 +58,11 @@ fn main() {
                             })
                         })
                 };
+                let page = format!(
+                    "{:.2}x{:.2}",
+                    score.engraving.style.page_width_in * 25.4,
+                    score.engraving.style.page_height_in * 25.4
+                );
                 println!(
                     "{}\tnotes={}\tchords={}\tmeasures={}\tsyllables={}\trests={}\ttpclets={}\tspanners={}\tannotations={}\tdynamics={}\tparts={}\tstaves={}\tlosses={}\tbreaks={}\ttexts={}\tcredits={}\twedges={}\tspatium={}\tpage={}",
                     Path::new(&argument).file_name().unwrap_or_default().to_string_lossy(),
@@ -86,11 +91,7 @@ fn main() {
                         .filter(|spanner| matches!(spanner.kind, SpannerType::Hairpin(_)))
                         .count(),
                     score.engraving.style.spatium_mm,
-                    format!(
-                        "{:.2}x{:.2}",
-                        score.engraving.style.page_width_in * 25.4,
-                        score.engraving.style.page_height_in * 25.4
-                    ),
+                    page,
                 );
             }
             Err(error) => eprintln!("{argument} : {error}"),

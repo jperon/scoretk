@@ -461,8 +461,12 @@ fn write_system(
             ],
         );
         writer.start_element("voices", &[]);
-        let any_events = (0..VOICES)
-            .any(|voice| has_events(measures, Track::new(StaffId::from_index(staff_index), voice as u8)));
+        let any_events = (0..VOICES).any(|voice| {
+            has_events(
+                measures,
+                Track::new(StaffId::from_index(staff_index), voice as u8),
+            )
+        });
         if any_events {
             for voice in 0..VOICES {
                 let track = Track::new(StaffId::from_index(staff_index), voice as u8);
@@ -492,11 +496,7 @@ fn write_empty_voice(writer: &mut XmlWriter, measures: usize) {
     let base = measures.max(1).to_string();
     writer.tag_empty(
         "duration",
-        &[
-            ("base", &base),
-            ("dots", "0"),
-            ("noDuration", "false"),
-        ],
+        &[("base", &base), ("dots", "0"), ("noDuration", "false")],
     );
     writer.end_element(); // rest
     writer.end_element(); // noteObjects
