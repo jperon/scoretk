@@ -77,7 +77,8 @@ fn percussion_clef_comes_from_the_glyph_not_the_position() {
 fn floated_key_is_specific_to_its_staff() {
     let details =
         r#"<floats cmper1="2" cmper2="1"><hasKey/><keySig><key>258</key></keySig></floats>"#;
-    let score = read_musx(&musx_from_xml(&score_xml("", details, ""))).unwrap();
+    let second = r#"<staffSpec cmper="2"><staffLines>5</staffLines></staffSpec>"#;
+    let score = read_musx(&musx_from_xml(&score_xml(second, details, ""))).unwrap();
     assert_eq!(key_at(&score, 0), Some(0));
     assert_eq!(key_at(&score, 1), Some(2));
 }

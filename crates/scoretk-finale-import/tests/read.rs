@@ -132,19 +132,35 @@ fn reference_corelli_counts_are_reproduced_measure_by_measure() {
     }
     let reference_text = std::fs::read(reference).unwrap();
     let root = scoretk_xml_common::parse(&reference_text).unwrap();
-    let parts: Vec<Vec<usize>> = root
+    let mut parts: Vec<Vec<usize>> = root
         .children_named("part")
         .map(|part| part.children_named("measure").map(note_count).collect())
         .collect();
+    // L'export Finale de référence a trois parties ; l'oracle musx2mxl, comme
+    // le lecteur, regroupe les portées 1 et 2 de l'accolade de piano en une
+    // seule partie (157 notes = 80 + 77).
+    if parts.len() == 3 && score.parts.len() == 2 {
+        let second = parts.remove(1);
+        for (index, count) in second.into_iter().enumerate() {
+            parts[0][index] += count;
+        }
+    }
     assert_eq!(parts.len(), score.parts.len());
     for (part_index, measures) in parts.iter().enumerate() {
         assert_eq!(measures.len(), score.measures.len());
-        let staff = score.parts[part_index].staves[0];
         for (measure_index, expected) in measures.iter().enumerate() {
-            let found = score.measures[measure_index]
-                .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
-                .filter_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff, 0)))
-                .count();
+            let found: usize = score.parts[part_index]
+                .staves
+                .iter()
+                .map(|&staff| {
+                    score.measures[measure_index]
+                        .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
+                        .filter_map(|segment| {
+                            segment.chord_rest(scoretk_core::model::Track::new(staff, 0))
+                        })
+                        .count()
+                })
+                .sum();
             assert_eq!(
                 found,
                 *expected,

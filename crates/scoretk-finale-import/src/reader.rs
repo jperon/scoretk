@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, BarLineType, ChordRest, ChordRestKind, Clef, ClefType,
     Duration, Dynamic, Fraction, Instrument, Key, KeySig, Lyrics, LyricsSyllabic, Measure, Note,
-    NoteId, Part, Score, Segment, SegmentItem, SegmentType, SpannerAnchor, Staff, StaffId,
+    NoteId, Part, PartId, Score, Segment, SegmentItem, SegmentType, SpannerAnchor, Staff, StaffId,
     StaffText, TimeSig, Track, Tuplet, TupletId,
 };
 use scoretk_xml_common::Element;
@@ -350,109 +350,79 @@ fn clef_definitions(document: &Document) -> BTreeMap<i64, ClefType> {
     result
 }
 
-/// Parties Finale : `others/partDef` et leurs portées (`instUsed`).
+/// Regroupement des portées par accolade de piano (`details/staffGroup`
+/// dont le `bracket/id` vaut 3), comme musx2mxl (`converter.py:235-272`) et
+/// musxdom (`dom/Document.cpp:403-433`).
+fn piano_brace_leaders(document: &Document) -> BTreeMap<i64, i64> {
+    let mut leaders = BTreeMap::new();
+    for group in document.elements("details", "staffGroup") {
+        let (Some(start), Some(end)) = (group.child_int("startInst"), group.child_int("endInst"))
+        else {
+            continue;
+        };
+        if start >= end {
+            continue;
+        }
+        let is_piano_brace = group
+            .child("bracket")
+            .and_then(|bracket| bracket.child_int("id"))
+            == Some(3);
+        if !is_piano_brace {
+            continue;
+        }
+        for staff in start..=end {
+            leaders.entry(staff).or_insert(start);
+        }
+    }
+    leaders
+}
+
+/// Parties Finale : une partie par instrument, les portées d'une accolade de
+/// piano partageant la leur (`others/staffSpec`, `details/staffGroup`).
 fn read_parts(
     document: &Document,
     staff_specs: &BTreeMap<i64, &Element>,
     score: &mut Score,
 ) -> BTreeMap<i64, StaffId> {
     let mut result = BTreeMap::new();
-    let inst_used = document.index_by_pair("others", "instUsed", "part", "inci");
-    let score_inst_used = document.index_by_pair("others", "instUsed", "cmper", "inci");
-    let first_staff = staff_specs
-        .keys()
-        .copied()
-        .find(|cmper| *cmper < 32767)
-        .unwrap_or(1);
-    let all_part_defs: Vec<&Element> = document.elements("others", "partDef");
-    let mut part_defs: Vec<&Element> = all_part_defs
-        .iter()
-        .copied()
-        .filter(|element| {
-            element
-                .attribute("cmper")
-                .and_then(|value| value.parse::<i64>().ok())
-                != Some(0)
-        })
-        .collect();
-    // Un fichier à une seule portée ne définit souvent que la partie
-    // « score » (cmper 0). On la traite alors comme une partie normale.
-    if part_defs.is_empty() {
-        part_defs = all_part_defs;
-    }
-    part_defs.sort_by_key(|element| {
-        element.child_int("partOrder").unwrap_or_else(|| {
-            element
-                .attribute("cmper")
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(0)
-        })
-    });
-    for part_def in part_defs {
-        let cmper = part_def
-            .attribute("cmper")
-            .and_then(|value| value.parse::<i64>().ok())
-            .unwrap_or(0);
-        let top_staff = part_def
-            .child_int("defaultNameStaff")
-            .unwrap_or(if cmper == 0 { first_staff } else { cmper });
-        let staff_spec = staff_specs.get(&top_staff).copied();
-        let full_name = staff_spec
-            .and_then(|spec| spec.child_int("fullName"))
-            .and_then(|id| document.block_text(id))
-            .unwrap_or_default();
-        let short_name = staff_spec
-            .and_then(|spec| spec.child_int("abbrvName"))
-            .and_then(|id| document.block_text(id))
-            .unwrap_or_default();
-        let mut part = Part::new(full_name, short_name);
-        part.name = format!("P{cmper}");
-        part.instrument = Instrument::new(
-            format!("P{cmper}"),
-            part.long_name.clone(),
-            part.short_name.clone(),
-        );
-        let part_id = score.add_part(part);
-
-        // `cmper=65400` décrit les vues de partie (staff 32767), qui dupliquent
-        // les portées réelles et ne doivent pas être ajoutées.
-        let from_part = inst_used
-            .iter()
-            .filter(|((part_number, _), _)| *part_number == cmper)
-            .flat_map(|(_, instances)| instances.iter())
-            .filter(|element| {
-                element
-                    .attribute("cmper")
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .is_some_and(|value| value < 32767)
-            })
-            .filter_map(|element| element.child_int("inst"))
-            .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
-            .collect::<Vec<i64>>();
-        let mut staves: Vec<i64> = if cmper == 0 && from_part.is_empty() {
-            score_inst_used
-                .iter()
-                .filter(|((cmper, _), _)| *cmper == 0)
-                .flat_map(|(_, instances)| instances.iter())
-                .filter_map(|element| element.child_int("inst"))
-                .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
-                .collect()
+    let leaders = piano_brace_leaders(document);
+    let mut parts: BTreeMap<i64, PartId> = BTreeMap::new();
+    for &finale_staff in staff_specs.keys() {
+        // `cmper=32767` décrit les vues de partie, qui dupliquent les portées.
+        if finale_staff >= 32767 {
+            continue;
+        }
+        let key = leaders.get(&finale_staff).copied().unwrap_or(finale_staff);
+        let part_id = if let Some(&part_id) = parts.get(&key) {
+            part_id
         } else {
-            from_part
+            let spec = staff_specs
+                .get(&key)
+                .or_else(|| staff_specs.get(&finale_staff));
+            let full_name = spec
+                .and_then(|spec| spec.child_int("fullName"))
+                .and_then(|id| document.block_text(id))
+                .unwrap_or_default();
+            let short_name = spec
+                .and_then(|spec| spec.child_int("abbrvName"))
+                .and_then(|id| document.block_text(id))
+                .unwrap_or_default();
+            let mut part = Part::new(full_name, short_name);
+            part.name = format!("P{key}");
+            part.instrument = Instrument::new(
+                format!("P{key}"),
+                part.long_name.clone(),
+                part.short_name.clone(),
+            );
+            score.add_part(part)
         };
-        staves.sort_unstable();
-        staves.dedup();
-        if staves.is_empty() {
-            staves.push(top_staff);
+        parts.insert(key, part_id);
+        let mut staff = Staff::new(part_id);
+        if let Some(spec) = staff_specs.get(&finale_staff) {
+            staff.lines = spec.child_int("staffLines").unwrap_or(5).clamp(1, 32) as u8;
         }
-        for finale_staff in staves {
-            let mut staff = Staff::new(part_id);
-            if let Some(spec) = staff_specs.get(&finale_staff) {
-                staff.lines = spec.child_int("staffLines").unwrap_or(5).clamp(1, 32) as u8;
-            }
-            let staff_id = score.add_staff_with(part_id, staff);
-            result.insert(finale_staff, staff_id);
-        }
+        let staff_id = score.add_staff_with(part_id, staff);
+        result.insert(finale_staff, staff_id);
     }
     result
 }
