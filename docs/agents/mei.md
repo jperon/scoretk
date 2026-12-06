@@ -1439,3 +1439,48 @@ state, repeated alterations, tie) and the updated `accidental_carriers.rs`
 (printed sign versus `@accid.ges`). The full 27-score Verovio table is
 unchanged by this correction: Bach stays at 40 → 41 pages and
 `01- Magnificat.mscz` at 11 → 11.
+
+## 19. Relecture Verovio 4.5.1 : multi-repos, ligatures et marqueurs (2026-12-06, branche `mei-verovio3`)
+
+Five engraving defects reported by Cantus after switching to MEI were
+reproduced with the same tool and options as §16/§17:
+`SCORETK_PKG=<nix build .#wasm> OUT=<dir> node tools/compare-verovio-mei.mjs`
+in Cantus (27 scores, Verovio 4.5.1 worker options). "Before" is the wasm
+package at `a1209484`, "after" the package at the end of this campaign; the
+full tables and SVGs are in `tmp/m4-before/` and `tmp/m4-after/`, and headless
+PNG captures of the affected systems in `tmp/m4-shots/`, in the worktree.
+Every fix was introduced by a red test, then checked with
+`cargo test --workspace`, `clippy -D warnings`, `fmt --check`, and the
+`mei_conformity` (7/7), `mei_residus` (8/8) and `layer_coverage` (25/25)
+suites. One commit per cause: `a80755c7`, `3aec406f`, `6d74bc02`, `eef80ac0`,
+`84998596`.
+
+| # | Proven cause and fix | Red test |
+| --- | --- | ---: |
+| 1 | `01- Magnificat.mscz` m. 90 ends with `light-heavy`; its MEI wrote `<measure n="76">` with `<multiRest n="15"/>` and no `@right`, because the barline belongs to the *last* covered measure, which is not written. `effective_end_bar_lines` now carries that measure's barline onto the written one, and adds the implicit final `End` of `end_bar_line_type` (the MusicXML writer's rule) when no `EndBarLine` segment exists — this also restores `1grave.musx` m. 19. Verovio engraves the final bar from `@right`; an added `<barLine form="end"/>` would draw an extra bar. | `final_barline.rs` |
+| 2 | MEI 5.1 `mei_att.multiRest.log.attributes` inherits `att.numbered`, whose attribute is `@num` (`mei-all-5.1.rng` :9460-9468), not `@n` (`att.common`). Verovio's `MEIInput::ReadMultiRest` calls `ReadNumbered`, so `n="15"` engraved the numeral 1. The writer now emits `@num`; the reader prefers `@num` and still accepts `@n` from 4.7.4 references. The historical §12/§16 descriptions of `multiRest/@n` are superseded by this carrier fix. | `multi_rest_num.rs` |
+| 3 | `Magnificat_Bach.xml` m. 92 voice 1 has five eighths, one per syllable, with no `<beam>`; the MEI writer beamed them from `BeamMode::Auto`. The writer already honours explicit modes (`None` breaks a group, `Begin`/`End` open and close it): the defect was in the MusicXML reader, which left `Auto` when `<beam>` was absent. A beamable note with no `<beam>` is now `BeamMode::None`; `Auto` remains the "model says nothing" mode of `.mscx`, LilyPond, CapXML and Finale. scoretk's MusicXML export and MuseScore's own MusicXML export now agree on that measure: no `<beam>` on the five eighths, the same two-level beams on the two sixteenths. | `beam_absence.rs`, `beam_modes.rs` |
+| 4 | `morandi-courons.ly` repeats the same `\repeat segno` and `\fine` in each of four voices: the LilyPond reader created four identical marks per fact (two per staff) and the MEI writer wrote all of them, whereas the MusicXML writer keeps the top part only. `same_repeat_mark` now deduplicates markers/jumps by kind, text, target and tick in `place_annotation`; the doubling came from the reader, not from the writer. A start marker (`segno`, `coda`) is written without text: `RepeatMark::GetMarkGlyph` then draws SMuFL E047/E048, like the `<segno/>` glyph of the MusicXML path. | `mei_repeat_marks.rs` |
+| 5 | `partituer.ly` carried both `@right="rptend"` and `<barLine form="rptend"/>`, and Verovio engraved three double bars where the MusicXML has two. `read_bar_line` derives both `Measure::end_bar_line` and the `EndBarLine` segment from the explicit `<barLine>` at the end of the layer, so the measure-level `@right` is suppressed when that segment exists: no fact is lost in the MEI round trip. | `mei_rptend.rs` |
+
+### Measured before → after
+
+| Score / carrier | Before | After |
+| --- | ---: | ---: |
+| `01- Magnificat.mscz`, `barMarkers` in the MEI data | 0 | 1 |
+| `01- Magnificat.mscz`, paths of the final barline group (SVG) | 5 | 10 |
+| `1grave.musx`, `barMarkers` in the MEI data / final barline paths | 0 / 3 | 1 / 6 |
+| `morandi-courons.ly`, engraved `segno` / `Fine` texts | 4 / 8 | 1 / 2 (one tooltip + one text per mark) |
+| `partituer.ly`, engraved double bars (SVG) | 3 | 2 |
+| `Magnificat_Bach.xml`, exact `<g class="beam">` groups (MEI / MusicXML) | 1402 / 1242 | **1242 / 1242** |
+| `telemann-…xml`, exact `<g class="beam">` groups (MEI / MusicXML) | 290 / 290 | **290 / 290** |
+
+The tool's raw `beams` counter is intentionally reported as still inflated
+(3644 → 4393 on Bach): `cls(s, 'beam')` also counts the `type="mscore-beam-*"`
+identification attributes that Verovio copies into the SVG `class`. Explicit
+`BeamMode::None` adds `type="mscore-beam-none"`, so the counter grows even
+though the number of engraved beams fell to the source value. The exact
+`class="beam"` group count in the table above is the musical measurement;
+§16's caveat about extension classes applies here too. The remaining
+differences of §17 (pagination, `visibleTexts`, `verseTooltips`, mNum) are
+unchanged by this campaign.
