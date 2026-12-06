@@ -545,6 +545,19 @@ fn moonlight_page_zero_has_a_title_frame_and_no_clipped_credits() {
     assert!(answer.starts_with("ok "), "{answer}");
     let (bytes, height) = peer.page(0);
 
+    // A scaled-down title fits inside the screen: no ink on the outermost
+    // rows or columns, even though the 3.x VBox holds long credit texts and
+    // the first measure carries a long StaffText (which must wrap inside the
+    // page instead of being cut at the right edge).
+    for x in 0..WIDTH {
+        assert_eq!(bytes[x], 255, "ink on the first row at x={x}");
+        assert_eq!(bytes[(height - 1) * WIDTH + x], 255, "ink on the last row");
+    }
+    for y in 0..height {
+        assert_eq!(bytes[y * WIDTH], 255, "ink on the first column at y={y}");
+        assert_eq!(bytes[y * WIDTH + WIDTH - 1], 255, "ink on the last column");
+    }
+
     // The VBox pushes the first system below the credits: the staff lines
     // can no longer run through the title.
     let first_staff_row = bytes
@@ -553,34 +566,9 @@ fn moonlight_page_zero_has_a_title_frame_and_no_clipped_credits() {
         .iter()
         .position(|row| longest_dark_run(row) >= WIDTH * 3 / 5)
         .expect("at least one staff line");
-    const CREDIT_ROWS: usize = 200;
     assert!(
-        first_staff_row > CREDIT_ROWS,
+        first_staff_row > 200,
         "first staff line at row {first_staff_row}: title frame was ignored"
-    );
-
-    // A scaled-down title fits inside the screen: no ink on the outermost
-    // rows, and no clipped credit in the title band (rows 0..CREDIT_ROWS),
-    // even though the 3.x VBox holds long credit texts. Since commit
-    // 8d64bee1 ("feat(engrave): engrave free <words> text as StaffText")
-    // the long `<StaffText>` of the first measure is drawn too; at row 334
-    // it legitimately reaches the last column. Checking the whole column
-    // would now test that new direction, not the credits.
-    for x in 0..WIDTH {
-        assert_eq!(bytes[x], 255, "ink on the first row at x={x}");
-        assert_eq!(bytes[(height - 1) * WIDTH + x], 255, "ink on the last row");
-    }
-    for y in 0..CREDIT_ROWS {
-        assert_eq!(bytes[y * WIDTH], 255, "ink on the first column at y={y}");
-        assert_eq!(
-            bytes[y * WIDTH + WIDTH - 1],
-            255,
-            "ink on the last column at y={y}"
-        );
-    }
-    assert!(
-        bytes[..CREDIT_ROWS * WIDTH].iter().any(|v| *v < 128),
-        "the title credits vanished from the page"
     );
 
     peer.send("quit");

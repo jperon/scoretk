@@ -25,7 +25,7 @@ use scoretk_core::model::{
     Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
     Part, Segment, SegmentItem, SegmentType, Staff, StaffText, TimeSig, Track,
 };
-use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
+use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec, SP};
 
 fn score_with_words(text: &str) -> scoretk_core::model::Score {
     let mut score = scoretk_core::model::Score::new();
@@ -128,6 +128,49 @@ fn fine_written_as_words_is_staff_text_not_a_marker() {
     assert!(
         !page.items.iter().any(|item| item.kind == ItemKind::Marker),
         "a words-only Fine must not be duplicated as a repeat Marker"
+    );
+}
+
+#[test]
+fn a_staff_text_longer_than_the_page_wraps_inside_the_printable_width() {
+    // A segment-attached StaffText is not laid out to its parent's width in
+    // MuseScore 4.7.4 (`textlayout.cpp:56,84,174-199`), so a long run used to
+    // run past the page edge and get cut. The engraver shifts it to the left
+    // margin and wraps it instead.
+    let long = "Si deve suonare tutto questo pezzo delicatissimamente e senza sordini";
+    let spec = PageSpec::default();
+    let right = spec.margin_left + spec.printable_width;
+    let page = Engraver::new(&score_with_words(long), spec)
+        .expect("engrave")
+        .page(0);
+    let boxes: Vec<_> = staff_text_items(&page)
+        .into_iter()
+        .filter_map(|item| item.bbox(&page))
+        .collect();
+    assert!(boxes.len() > 1, "the long run must wrap: {boxes:?}");
+    for (left, _, _, right_edge) in &boxes {
+        assert!(
+            *left >= spec.margin_left - SP / 2,
+            "a line starts before the left margin: {boxes:?}"
+        );
+        assert!(
+            *right_edge <= right + SP / 2,
+            "a line reaches past the right margin: {boxes:?}"
+        );
+    }
+    let staff_top = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } => Some(y),
+            _ => None,
+        })
+        .min()
+        .expect("staff lines");
+    assert!(
+        boxes.iter().all(|(_, _, _, bottom)| *bottom <= staff_top),
+        "the wrapped lines must stay above the staff: {boxes:?}, staff={staff_top}"
     );
 }
 
