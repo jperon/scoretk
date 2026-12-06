@@ -356,10 +356,7 @@ fn clef_definitions(document: &Document) -> BTreeMap<i64, ClefType> {
 /// vide (`Staff.h:206,298`) : deux violons nommés restent deux parties,
 /// même sous la même accolade.
 fn subordinate_can_join(document: &Document, leader: &Element, other: &Element) -> bool {
-    let same_instrument = match (
-        leader.child_text("instUuid"),
-        other.child_text("instUuid"),
-    ) {
+    let same_instrument = match (leader.child_text("instUuid"), other.child_text("instUuid")) {
         (Some(a), Some(b)) => a == b,
         _ => true,
     };
@@ -367,8 +364,7 @@ fn subordinate_can_join(document: &Document, leader: &Element, other: &Element) 
         .child_int("fullName")
         .and_then(|id| staff_name(document, id))
         .is_none_or(|name| name.trim().is_empty());
-    same_instrument
-        && (unnamed || other.children_named("hideStfNameInScore").next().is_some())
+    same_instrument && (unnamed || other.children_named("hideStfNameInScore").next().is_some())
 }
 
 /// Nom d'une portée : `fullName`/`abbrvName` est un ID de `others/textBlock`,
@@ -478,7 +474,12 @@ fn read_parts(
 /// Longueurs cumulées des mesures, en ticks de ronde.
 fn measure_layout(specs: &BTreeMap<i64, &Element>, count: i64) -> Vec<Fraction> {
     let mut ticks = vec![Fraction::ZERO; count as usize + 1];
-    let mut time = (4i64, 4i64);
+    // `divbeat` est le nombre d'EDU par pulsation : une mesure 4/4 dure
+    // 4 × 1024 EDU, soit un tick de ronde. La formule précédente divisait
+    // par le dénominateur de la signature (4) et donnait une mesure d'un
+    // quart de temps : les entrées débordaient et le même accord était
+    // réécrit dans plusieurs mesures, dupliquant ses liaisons.
+    let mut edu_per_measure = 4 * EDU_PER_QUARTER;
     for number in 1..=count {
         if let Some(spec) = specs.get(&number) {
             let beats = spec
@@ -490,13 +491,12 @@ fn measure_layout(specs: &BTreeMap<i64, &Element>, count: i64) -> Vec<Fraction> 
                 .and_then(|sig| sig.child_int("divbeat"))
                 .or_else(|| spec.child_int("divbeat"));
             if let (Some(beats), Some(divbeat)) = (beats, divbeat) {
-                if let Some((numerator, denominator)) = time_signature(beats, divbeat) {
-                    time = (i64::from(numerator), i64::from(denominator));
+                if beats > 0 && divbeat > 0 && time_signature(beats, divbeat).is_some() {
+                    edu_per_measure = beats * divbeat;
                 }
             }
         }
-        let edu = time.0 * EDU_PER_QUARTER / time.1;
-        ticks[number as usize] = ticks[number as usize - 1] + fraction_from_edu(edu);
+        ticks[number as usize] = ticks[number as usize - 1] + fraction_from_edu(edu_per_measure);
     }
     ticks
 }

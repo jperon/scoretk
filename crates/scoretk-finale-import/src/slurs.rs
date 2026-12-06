@@ -37,7 +37,7 @@
 
 //! Liaisons d'expression (`Slur`) issues des smart shapes Finale.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use scoretk_core::model::{
     Placement, Score, Slur, Spanner, SpannerAnchor, SpannerNotation, SpannerType,
@@ -69,14 +69,24 @@ fn placement(shape_type: &str) -> Option<Placement> {
 /// Crée les spanners de liaison pour les formes de type slur du document.
 pub fn read_slurs(document: &Document, anchors: &EntryAnchors, score: &mut Score) {
     let shapes = document.index_by("others", "smartShape", "cmper");
-    let mut seen = BTreeSet::new();
+    // Une forme peut n'avoir que des marques d'entrée (`smartShapeEntryMark`)
+    // sans `entryNum` explicite sur ses segments : les garder toutes pour ne
+    // créer qu'un seul spanner par forme, jamais un par extrémité.
+    let mut marks: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     for mark in document.elements("details", "smartShapeEntryMark") {
-        let Some(number) = mark.child_int("shapeNum") else {
+        let (Some(number), Some(entnum)) = (
+            mark.child_int("shapeNum"),
+            mark.attribute("entnum")
+                .and_then(|value| value.parse().ok()),
+        ) else {
             continue;
         };
-        if !seen.insert(number) {
-            continue;
+        let entries = marks.entry(number).or_default();
+        if !entries.contains(&entnum) {
+            entries.push(entnum);
         }
+    }
+    for (number, marked) in marks {
         let Some(shape) = shapes.get(&number) else {
             continue;
         };
@@ -86,10 +96,9 @@ pub fn read_slurs(document: &Document, anchors: &EntryAnchors, score: &mut Score
         if !shape_type.to_ascii_lowercase().contains("slur") {
             continue;
         }
-        let (Some(start), Some(end)) = (
-            endpoint(shape, "startTermSeg"),
-            endpoint(shape, "endTermSeg"),
-        ) else {
+        let start = endpoint(shape, "startTermSeg").or_else(|| marked.first().copied());
+        let end = endpoint(shape, "endTermSeg").or_else(|| marked.last().copied());
+        let (Some(start), Some(end)) = (start, end) else {
             continue;
         };
         if start == end {
