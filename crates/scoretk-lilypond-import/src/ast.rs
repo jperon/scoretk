@@ -837,6 +837,9 @@ pub(crate) struct Document {
     pub playback_articulate: bool,
     /// `\unfoldRepeats` a été rencontré : les reprises sont dépliées.
     pub playback_unfold_repeats: bool,
+    /// Tags retirés par le second `\score` MIDI (`\removeWithTag`) : les notes
+    /// de la gravure qui les portent restent écrites mais ne sont pas jouées.
+    pub playback_removed_tags: Vec<String>,
     /// `\set melismaBusyProperties = #'()` a été lu : `\lyricsto` ne saute
     /// alors aucune note. Par défaut, les notes sous une liaison
     /// d'expression et les continuations de liaison sont sautées.

@@ -609,6 +609,9 @@ impl<'a> Parser<'a> {
                 .and_then(|(differences, _)| differences.transposition);
             if let Some((differences, unfold_repeats)) = &differences {
                 document.playback_unfold_repeats |= differences.unfold_repeats || *unfold_repeats;
+                document
+                    .playback_removed_tags
+                    .clone_from(&differences.removed_tags);
             }
             for (index, partition) in self.partitions.iter().enumerate() {
                 if index != engraved {
@@ -1092,9 +1095,24 @@ impl<'a> Parser<'a> {
         match music {
             Music::Empty => Vec::new(),
             // Un `\tag` peut envelopper un contexte (`\tag #'x \new Staff …`) :
-            // le filtre a déjà été appliqué à l'analyse, l'étiquette n'a plus
-            // de rôle ici et la structure est celle de la musique intérieure.
-            Music::Tag { music, .. } => self.score_groups_in(*music, wrappers, base, in_branch),
+            // la structure est celle de la musique intérieure, mais l'étiquette
+            // doit survivre sur chaque voix pour que l'interprétation sache
+            // quelles notes sont retirées par un `\removeWithTag` d'un autre
+            // `\score` (la gravure, elle, les garde).
+            Music::Tag { tags, music } => {
+                let mut result = self.score_groups_in(*music, wrappers, base, in_branch);
+                for group in &mut result {
+                    for staff in &mut group.staves {
+                        for voice in &mut staff.voices {
+                            voice.music = Music::Tag {
+                                tags: tags.clone(),
+                                music: Box::new(std::mem::replace(&mut voice.music, Music::Empty)),
+                            };
+                        }
+                    }
+                }
+                result
+            }
             Music::Filtered {
                 filter,
                 wanted,

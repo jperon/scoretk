@@ -452,11 +452,12 @@ Only `v3/moonlight.mscx` produces layout warnings
 
 ### Measured round trip (t40)
 
-Measured state on 2026-11-17 by `tests/read_corpus.rs`: **24/56 files
-identical at the musical core level** and **3/56 at full parity**
-(`v3_copypaste_tuplet_01`, `v3_grace`, `v3_lyricsline01`). The 24 core files are
-listed in `EXPECTED_CORE`. The remaining discrepancies have three causes,
-all documented:
+Measured state on 2026-12-06 by `tests/read_corpus.rs`: **27/56 files
+identical at the musical core level** and **5/56 at full parity**
+(`v3_copypaste_tuplet_01`, `v3_grace`, `v3_lyricsline01` among them; 24/56 and
+3/56 on 2026-11-17, §65). The files of the earlier measurement remain listed in
+`EXPECTED_CORE` / `EXPECTED_FULL`. The remaining discrepancies have three
+causes, all documented:
 
 1. **Information absent from the `.ly`** (the writer cannot write it):
    time-signature subtype (`C`, `C cut` become numbers), ending texts and
@@ -11361,3 +11362,44 @@ The MusicXML and MEI round trips restore `lines = 0` with both harmonies. The
 witness with a `Staff` beside the grid stays byte-identical (7 287 bytes,
 FNV-1a `a67d83c5f643d2ca`, still 5/1/3/4). Reduced test:
 `crates/scoretk/tests/chordnames_sans_lignes.rs` (with `--features engrave`).
+
+## 65. `\removeWithTag` of a MIDI-only score — `partituer.ly` (2026-12-06)
+
+`node-smoke.mjs` case 23 failed after `c4e56501` (the model now comes from the
+engraved score, not from a MIDI-only one): `partituer.ly` → MIDI produced 9 100
+bytes and 352 note-ons against 3 216 bytes and 332 in `partituer.ref.mid`.
+The written hypothesis, `\repeat volta 4` (`noaten.ily:94`), is disproved: both
+files contain **four** verses, and the first divergence is the five cue notes
+`62 64 66 67 69` (D4/E4/F#4/G4/A4) inserted after every verse. Those are the
+`\tag #'partituer \new CueVoice { g16[ d e fis g a] }` of `noaten.ily:37-41`:
+the engraved score prints them four times, while the second `\score` of
+`partituer.ly:45-47` plays `\unfoldRepeats \removeWithTag #'partituer { \muzyk }`
+and therefore omits them. The old reader selected that MIDI score as the
+model; the new one kept the engraved notes but did not carry the tag removal
+into playback. The byte-count gap is the extra notes and their track events,
+not an extra volta pass.
+
+The reference is sound: `references.py --sandbox --inject-midi` injects
+`\midi { }` into the last `\score` (`regen-refs.py:58-70`), i.e. precisely this
+MIDI-only score. A fresh LilyPond 2.26 compile of the unmodified sources is
+**byte-identical** to `partituer.ref.mid` (`cmp`, 3 216 bytes, 332 note-ons).
+Upstream: `removeWithTag` is `music-filter` on `tags-remove-predicate`
+(`ly/music-functions-init.ly:2084-2097`, `scm/music-functions.scm:110-112`),
+`CueVoice` inherits `Note_performer` (`ly/performer-init.ly:100-115`),
+`unfold-repeats` rewrites only repeated music (`scm/music-functions.scm:408-438`)
+and `write-performances-midis` emits one MIDI per performance
+(`scm/midi.scm:244`). Aligning scoretk to a reference without the cue notes
+would therefore have been wrong; the engraved model must keep them.
+
+The playback detection (`playback.rs`) now also collects the tags of a
+`\removeWithTag` when the MIDI score is otherwise the engraved music, ignoring
+the four `\new Lyrics` groups that the MIDI score does not repeat. The parser
+stores them on `Document::playback_removed_tags`; `score_groups_in` keeps
+`\tag` on voices, and the interpreter marks the matching notes with
+`Note::playback.play = false`, which the MIDI writer already honours. All
+written notes stay in the model and in the engraved MusicXML. Failing reduced
+test written first: `score_midi_retire_les_notes_etiquetees_sans_changer_la_gravure`
+(`tests/read_lilypond.rs`). After the fix, the CLI emits exactly the 332
+reference pitches in the same order, and `node-smoke.mjs` passes. Preserving
+`\tag` also improves `read_corpus` from 24/56 to **27/56 core** and from 3/56 to
+**5/56 full**; the non-regression lists are unchanged.

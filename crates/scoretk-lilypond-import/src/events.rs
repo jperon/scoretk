@@ -541,6 +541,9 @@ pub(crate) struct Interpreter<'a> {
     tag_stack: Vec<Vec<String>>,
     /// Pile des filtres keepWithTag/removeWithTag actifs.
     filter_stack: Vec<(TagFilter, Vec<String>, Vec<Vec<String>>)>,
+    /// Tags retirés par le second `\score` MIDI : les notes qui les portent
+    /// restent gravées mais ne sont pas jouées (`Note::playback.play`).
+    muted_tags: &'a [String],
     /// Rang d'émission.
     order: usize,
     /// Avertissements.
@@ -563,6 +566,7 @@ impl<'a> Interpreter<'a> {
         start: Fraction,
         name: Option<&str>,
         auto_beaming: bool,
+        muted_tags: &'a [String],
     ) -> (InterpretedVoice, OctaveState) {
         let voice_context = *next_voice_context;
         *next_voice_context += 1;
@@ -610,6 +614,7 @@ impl<'a> Interpreter<'a> {
             auto_beaming,
             tag_stack: Vec::new(),
             filter_stack: Vec::new(),
+            muted_tags,
             order: 0,
             warnings,
         };
@@ -1041,6 +1046,7 @@ impl<'a> Interpreter<'a> {
             auto_beaming: self.auto_beaming,
             tag_stack: self.tag_stack.clone(),
             filter_stack: self.filter_stack.clone(),
+            muted_tags: self.muted_tags,
             order: 0,
             warnings: &mut *self.warnings,
         };
@@ -2455,7 +2461,7 @@ impl<'a> Interpreter<'a> {
                 head_group: note_head_group(note),
                 small: self.cue,
                 visible: !self.invisible_notes,
-                play: !self.silent_notes,
+                play: !self.silent_notes && !self.tag_muted(),
                 unperformed: self.silent_notes || self.invisible_notes,
             });
         }
@@ -2513,9 +2519,17 @@ impl<'a> Interpreter<'a> {
             head_group: note_head_group(note),
             small: self.cue,
             visible: !self.invisible_notes,
-            play: !self.silent_notes,
+            play: !self.silent_notes && !self.tag_muted(),
             unperformed: self.silent_notes || self.invisible_notes,
         })
+    }
+
+    /// Vrai si une expression taguée courante est retirée par le score MIDI.
+    fn tag_muted(&self) -> bool {
+        self.tag_stack
+            .iter()
+            .flatten()
+            .any(|tag| self.muted_tags.contains(tag))
     }
 
     /// Vrai si les tags courants passent tous les filtres actifs.
@@ -2729,6 +2743,7 @@ impl<'a> Interpreter<'a> {
             auto_beaming: self.auto_beaming,
             tag_stack: self.tag_stack.clone(),
             filter_stack: self.filter_stack.clone(),
+            muted_tags: self.muted_tags,
             order: 0,
             warnings: &mut *self.warnings,
         };

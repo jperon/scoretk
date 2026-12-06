@@ -10894,6 +10894,35 @@ fn cue_voice_jouee_et_tag_retire_ses_notes() {
     assert_eq!(pitches, vec![60, 62, 64, 65]);
 }
 
+/// La gravure garde les notes de cue, mais le second `\score` ne jouant que
+/// du MIDI retire leur tag (`partituer.ly` de `noaten.ily`, §48) : le modèle
+/// doit rester gravé avec toutes les notes, tandis que l'écrivain MIDI ne
+/// joue que celles de la partition MIDI.
+#[test]
+fn score_midi_retire_les_notes_etiquetees_sans_changer_la_gravure() {
+    let source = "\\version \"2.24.0\"\n\
+        mus = \\fixed c' { c4 d4 e4 f4 }\n\
+        cue = \\tag #'partituer \\new CueVoice { g4 fis4 }\n\
+        \\score { << \\new Voice = \"m\" { \\mus } \\cue >> }\n\
+        \\score { \\unfoldRepeats \\removeWithTag #'partituer \
+            { << \\new Voice = \"m\" { \\mus } \\cue >> } \\midi { } }";
+    let score = read_lilypond(source).expect("lecture");
+    let mut ecrites = score
+        .notes
+        .iter()
+        .map(|note| note.pitch)
+        .collect::<Vec<_>>();
+    ecrites.sort_unstable();
+    assert_eq!(ecrites, vec![54, 55, 60, 62, 64, 65]);
+    let jouees = score
+        .notes
+        .iter()
+        .filter(|note| note.playback.play)
+        .map(|note| note.pitch)
+        .collect::<Vec<_>>();
+    assert_eq!(jouees, vec![60, 62, 64, 65]);
+}
+
 /// Une grâce placée avant un silence est jouée par LilyPond :
 /// `Grace_iterator::process` (`lily/grace-iterator.cc:24-42`) traite la
 /// musique du moment dans sa partie « grâce » avant l'élément principal,
