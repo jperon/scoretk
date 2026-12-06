@@ -148,12 +148,18 @@ Recommendation for cantus: keep loading the small main package for
 conversion; load `scoretk_engrave*` only when its engraving option is on, and
 then use that module for both conversion and engraving (it exposes the whole
 conversion API plus `engrave`). The added download is ≈ 465 kB raw / ≈ 156 kB
-gzip, paid only by users who enable engraving. No font file is shipped: only
-the generated SMuFL subset is compiled in —
-`crates/scoretk-smufl/src/glyphs.rs` is 528 710 bytes (308 Leland glyphs) and
-`crates/scoretk-smufl/src/text.rs` 410 662 bytes (2 × 167 Edwin glyphs,
-12 312 edges); the raw Leland/Edwin `.otf` files (89 132 / 121 404 bytes)
-stay out of the package.
+gzip, paid only by users who enable engraving. The generated SMuFL subset is
+compiled in (`crates/scoretk-smufl/src/glyphs.rs`, 308 Leland glyphs;
+`crates/scoretk-smufl/src/text.rs`, 2 × 360 Edwin glyphs for advances and
+bboxes). Since the SVG backend emits real `<text font-family="Edwin">` runs,
+the package now also ships the **unmodified OFL-1.1 font binaries** in
+`fonts/` (`Edwin-Roman.otf` 120 408 B, `Edwin-Bold.otf` 121 404 B, with
+`LICENSE.txt`, `README.md` and `FONTLOG.txt`) so a consumer can serve them
+via `@font-face` and rasterise the same font the layout measured with. The
+fonts are optional assets, not Cargo dependencies and not embedded in the
+wasm binary. Measured on 2026-12-06: `scoretk_wasm_bg.wasm` 3 291 413 B
+(1 283 180 gzip), `scoretk_engrave_bg.wasm` 3 683 483 B (1 428 891 gzip),
+fonts 241 812 B in total.
 
 ### Linear memory (Node, engraving module)
 

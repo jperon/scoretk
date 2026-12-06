@@ -75,7 +75,10 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-const WITNESS_SVG_FNV1A: u64 = 0xa67d83c5_f643d2ca;
+// The chord labels are now real <text> runs in Edwin (the browser rasterises
+// the same font the layout measured), so the witness changes while the
+// staff/clef/bar geometry stays byte-identical.
+const WITNESS_SVG_FNV1A: u64 = 0x980ffcb3_71a06368;
 
 #[test]
 fn carrier_staff_has_zero_lines() {

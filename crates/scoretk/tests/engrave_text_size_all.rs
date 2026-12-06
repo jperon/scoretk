@@ -21,7 +21,7 @@
 //! labels, instrument names and stanza labels. Titles and composers are page
 //! credits and stay at their own style size.
 //!
-//! The two assertions are deliberately separate: the *ink* of the SVG outlines
+//! The two assertions are deliberately separate: the *ink* of the SVG text runs
 //! must double from 4.5 to 9, and the drawn em of each class must equal
 //! `lyric_em * style_size / 10` (the style values cited in `style.rs`).
 
@@ -29,6 +29,7 @@
 
 use scoretk::{read, EngraveOptions, Engraver, Format, Score, VEROVIO_LYRIC_SIZE};
 use scoretk_engrave::Geometry;
+use scoretk_smufl::{text_glyph, UPEM};
 
 /// Reduced case: all the text families of the rule on one page. Measure 2
 /// starts a new system so its measure number is drawn on page 0.
@@ -111,28 +112,30 @@ fn text_sizes(engraver: &Engraver, kind: &str) -> Vec<i32> {
     sizes
 }
 
-/// Vertical ink extent of one `<path class="…" transform="translate(…)"
-/// d="…">` text glyph, in the SVG's fixed staff-space coordinates. One glyph
-/// of a run is enough: doubling its em doubles its outline.
+/// Vertical ink extent of one `<text class="…">` run, in the SVG's fixed
+/// staff-space coordinates: the Edwin bbox scaled by the run's font em.
+/// The SMuFL metronome note stays a `<path>` and is not measured here.
 fn svg_ink_spans(svg: &str, class: &str) -> Vec<i32> {
-    let marker = format!("<path class=\"{class}\" transform=\"translate(");
+    let marker = format!("<text class=\"{class}\" ");
+    let attribute = |head: &str, name: &str| {
+        let needle = format!(" {name}=\"");
+        head.split(&needle)
+            .nth(1)?
+            .split('"')
+            .next()?
+            .parse::<i32>()
+            .ok()
+    };
     svg.split(&marker)
         .skip(1)
         .filter_map(|piece| {
-            // A SMuFL metronome/symbol outline carries its magnitude in a
-            // `scale(...)` transform and keeps unscaled font-unit path data.
-            // Only Edwin text outlines (translate only) are measured here.
-            if piece.split("d=\"").next().unwrap_or("").contains("scale(") {
-                return None;
-            }
-            let data = piece.split("d=\"").nth(1)?.split('"').next()?;
-            let numbers = data
-                .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
-                .filter(|value| !value.is_empty())
-                .filter_map(|value| value.parse::<i32>().ok())
-                .collect::<Vec<_>>();
-            let ys: Vec<i32> = numbers.iter().skip(1).step_by(2).copied().collect();
-            Some(*ys.iter().max()? - *ys.iter().min()?)
+            let head = piece.split('>').next()?;
+            let character = piece.split('>').nth(1)?.split('<').next()?.chars().next()?;
+            let size = attribute(head, "font-size")?;
+            let bold = head.contains(" font-weight=\"700\"");
+            let glyph = text_glyph(u32::from(character).try_into().ok()?, bold)?;
+            let scale = f64::from(size) / f64::from(UPEM);
+            Some(((f64::from(glyph.bbox[3]) - f64::from(glyph.bbox[1])) * scale).round() as i32)
         })
         .collect()
 }

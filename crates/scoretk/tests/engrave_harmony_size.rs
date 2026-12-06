@@ -24,6 +24,7 @@
 
 use scoretk::{read, EngraveOptions, Engraver, Format, Score, VEROVIO_LYRIC_SIZE};
 use scoretk_engrave::{DisplayList, Geometry, ItemKind};
+use scoretk_smufl::{text_glyph, UPEM};
 
 const CHORD_SYMBOL: &[u8] = br#"<score-partwise version="4.0">
   <part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>
@@ -65,9 +66,58 @@ fn engrave(score: &Score, options: &EngraveOptions) -> Engraver {
     scoretk::engrave(score.clone(), options).expect("engrave")
 }
 
+/// One parsed `<text>` run of the SVG: the same Edwin bbox the layout used,
+/// scaled by the run's font em (1/1024 staff space units).
+struct TextRun {
+    baseline: i32,
+    pen: i32,
+    left: i32,
+    right: i32,
+    ink_height: i32,
+}
+
+fn attribute(piece: &str, name: &str) -> Option<String> {
+    // The leading space avoids matching `y=` inside `font-family=`.
+    let needle = format!(" {name}=\"");
+    let value = piece.split(&needle).nth(1)?.split('"').next()?;
+    Some(value.to_owned())
+}
+
+fn svg_text_runs(svg: &str, class: &str) -> Vec<TextRun> {
+    let marker = format!("<text class=\"{class}\" ");
+    let mut runs = Vec::new();
+    for piece in svg.split(&marker).skip(1) {
+        let head = piece.split('>').next().unwrap_or("");
+        let content = piece.split('>').nth(1).unwrap_or("");
+        let character = content.split('<').next().and_then(|s| s.chars().next());
+        let (Some(codepoint), Some(x), Some(y), Some(size)) = (
+            character.map(u32::from),
+            attribute(head, "x").and_then(|v| v.parse::<i32>().ok()),
+            attribute(head, "y").and_then(|v| v.parse::<i32>().ok()),
+            attribute(head, "font-size").and_then(|v| v.parse::<i32>().ok()),
+        ) else {
+            continue;
+        };
+        let bold = attribute(head, "font-weight").as_deref() == Some("700");
+        let Some(glyph) = text_glyph(u16::try_from(codepoint).unwrap_or(u16::MAX), bold) else {
+            continue;
+        };
+        let scale = size as f64 / f64::from(UPEM);
+        runs.push(TextRun {
+            baseline: y,
+            pen: x,
+            left: x + (f64::from(glyph.bbox[0]) * scale).round() as i32,
+            right: x + (f64::from(glyph.bbox[2]) * scale).round() as i32,
+            ink_height: ((f64::from(glyph.bbox[3]) - f64::from(glyph.bbox[1])) * scale).round()
+                as i32,
+        });
+    }
+    runs
+}
+
 /// Font em of the drawn chord symbol, in 1/1024 staff space. This is the size
-/// the SVG backend uses to scale the Edwin outline of each `class="Harmony"`
-/// path, and the size the atom pass must reserve.
+/// the SVG backend uses for each `class="Harmony"` text run, and the size the
+/// atom pass must reserve.
 fn harmony_em(engraver: &Engraver) -> i32 {
     let page = engraver.page(0);
     let mut sizes = page.items.iter().filter_map(|item| {
@@ -126,30 +176,15 @@ fn default_lyric_size_keeps_the_style_ratio_and_print_keeps_12pt() {
     );
 }
 
-/// Vertical ink extent of the `class="Harmony"` SVG outlines, in display-list
-/// units. The SVG emits text as paths, so their coordinates carry the em.
+/// Vertical ink extent of the `class="Harmony"` SVG text runs, in display-list
+/// units: the Edwin bbox scaled by the run's `font-size`.
 fn svg_harmony_span(svg: &str) -> f64 {
-    let mut span: f64 = 0.0;
-    for path in svg.split("<path class=\"Harmony\"").skip(1) {
-        // The marker already consumed `<path class="Harmony"`: the next
-        // quoted fields are the transform and then the path data.
-        let data = path.split('"').nth(3).unwrap_or("");
-        let numbers = data
-            .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
-            .filter(|value| !value.is_empty())
-            .filter_map(|value| value.parse::<i32>().ok())
-            .collect::<Vec<_>>();
-        let ys = numbers
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .copied()
-            .collect::<Vec<_>>();
-        if let (Some(min), Some(max)) = (ys.iter().min(), ys.iter().max()) {
-            span = span.max(f64::from(*max - *min));
-        }
-    }
-    assert!(span > 0.0, "the SVG must contain a Harmony outline: {svg}");
+    let span = svg_text_runs(svg, "Harmony")
+        .iter()
+        .map(|run| run.ink_height)
+        .max()
+        .unwrap_or(0) as f64;
+    assert!(span > 0.0, "the SVG must contain Harmony text: {svg}");
     span
 }
 
@@ -278,39 +313,15 @@ const TIGHT_CHORD_GRID: &[u8] = br#"\version "2.23.9"
 }
 "#;
 
-/// Ink boxes of the `<path class="Harmony">` glyphs, keyed by SVG baseline.
+/// Ink boxes of the `<text class="Harmony">` runs, keyed by SVG baseline.
 /// Each tuple is `(pen x, ink left, ink right)`; labels are pairs of glyphs
 /// (`Dm`, `Em`, `Am`) in drawing order.
 fn svg_harmony_glyphs(svg: &str) -> std::collections::BTreeMap<i32, Vec<(i32, i32, i32)>> {
     let mut rows = std::collections::BTreeMap::new();
-    for piece in svg
-        .split("<path class=\"Harmony\" transform=\"translate(")
-        .skip(1)
-    {
-        let transform = piece.split(')').next().unwrap_or("");
-        let mut coords = transform
-            .split(',')
-            .filter_map(|value| value.parse::<i32>().ok());
-        let (pen, baseline) = match (coords.next(), coords.next()) {
-            (Some(x), Some(y)) => (x, y),
-            _ => continue,
-        };
-        let data = piece
-            .split("d=\"")
-            .nth(1)
-            .and_then(|tail| tail.split('"').next())
-            .unwrap_or("");
-        let numbers = data
-            .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
-            .filter(|value| !value.is_empty())
-            .filter_map(|value| value.parse::<i32>().ok())
-            .collect::<Vec<_>>();
-        let xs = numbers.iter().step_by(2).copied().collect::<Vec<_>>();
-        if let (Some(left), Some(right)) = (xs.iter().min(), xs.iter().max()) {
-            rows.entry(baseline)
-                .or_insert_with(Vec::new)
-                .push((pen, pen + left, pen + right));
-        }
+    for run in svg_text_runs(svg, "Harmony") {
+        rows.entry(run.baseline)
+            .or_insert_with(Vec::new)
+            .push((run.pen, run.left, run.right));
     }
     for glyphs in rows.values_mut() {
         glyphs.sort_unstable();
@@ -401,10 +412,18 @@ fn svg_paths(chunk: &str, class: &str) -> Vec<(i32, i32, i32, i32)> {
 
 fn svg_glyph_rows(svg: &str, class: &str) -> std::collections::BTreeMap<i32, Vec<(i32, i32, i32)>> {
     let mut rows = std::collections::BTreeMap::new();
-    for (baseline, pen, left, right) in svg_paths(svg, class) {
-        rows.entry(baseline)
-            .or_insert_with(Vec::new)
-            .push((pen, left, right));
+    if class == "Note" {
+        for (baseline, pen, left, right) in svg_paths(svg, class) {
+            rows.entry(baseline)
+                .or_insert_with(Vec::new)
+                .push((pen, left, right));
+        }
+    } else {
+        for run in svg_text_runs(svg, class) {
+            rows.entry(run.baseline)
+                .or_insert_with(Vec::new)
+                .push((run.pen, run.left, run.right));
+        }
     }
     for glyphs in rows.values_mut() {
         glyphs.sort_unstable();
@@ -499,25 +518,12 @@ fn tight_chords_lyrics_and_notes_share_one_reserved_grid() {
     assert!(notes > 0, "noteheads in the SVG");
 }
 
-/// Vertical ink extent of one `<path class="…" transform="translate(…)"
-/// d="…">` text outline, in the SVG's fixed staff-space coordinates. The
-/// path data is a sequence of x/y pairs; every text path here is one glyph.
+/// Vertical ink extent of each `<text class="…">` run, in the SVG's fixed
+/// staff-space coordinates: the Edwin bbox scaled by the run's font em.
 fn svg_text_ink_spans(svg: &str, class: &str) -> Vec<i32> {
-    let marker = format!("<path class=\"{class}\" transform=\"translate(");
-    svg.split(&marker)
-        .skip(1)
-        .filter_map(|piece| {
-            let data = piece.split("d=\"").nth(1)?.split('"').next()?;
-            let numbers = data
-                .split(|c: char| !(c.is_ascii_digit() || c == '-'))
-                .filter(|value| !value.is_empty())
-                .filter_map(|value| value.parse::<i32>().ok())
-                .collect::<Vec<_>>();
-            let ys = numbers.iter().skip(1).step_by(2).copied();
-            let top = ys.clone().max()?;
-            let bottom = ys.min()?;
-            Some(top - bottom)
-        })
+    svg_text_runs(svg, class)
+        .iter()
+        .map(|run| run.ink_height)
         .collect()
 }
 
