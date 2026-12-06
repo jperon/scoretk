@@ -1,7 +1,8 @@
-# Finale `.musx` reading
+# Finale `.musx` and legacy `.mus` reading
 
-Reading of Finale 25+ `.musx` files into the pivot model. The old binary
-`.mus` format is out of scope. Writing `.musx` is deliberately not implemented
+Reading of Finale 25+ `.musx` files and of the older binary `.mus` files
+(Finale 1.x-2012) into the pivot model. Both produce the same EnigmaXML
+structure and share the whole `.musx` reader. Writing `.musx` is deliberately not implemented
 (§ 6). The library crate is `crates/scoretk-finale-import`; it is wired into
 the facade, the CLI and the wasm package behind the read-only `finale-import`
 feature. `formats()` therefore reports `musx` with `read: true` and
@@ -23,6 +24,21 @@ read-only and never vendored:
 - **denigma**, <https://github.com/rpatters1/denigma>:
   `src/score_encoder/score_encoder.h` (obfuscation of `score.dat`, credited
   there to Deguerre) and its MusicXML exporter as correspondence reference.
+- **finale-mus-reader**, <https://github.com/openmusx/finale-mus-reader>
+  (MIT, Copyright (C) 2026 Robert G. Patterson): the legacy binary format.
+  `src/container/mus_container.cpp:395-399,431-440,503-567,569-595`
+  (recognition, byte order, block chain), `:170-214,235-341` (uncompressed and
+  zlib framing), `:225-233,457-496` (compressed types, pool numbers),
+  `src/records/legacy_record_index.cpp:121-162,230-290,443-504` (fixed rows,
+  class records, entry rows and text pool), `src/import/entries/entry.cpp:24-89,382-481`
+  (entry flags, TCD and note slots), `src/import/others/measure.cpp:77-98,377-385,445-461`
+  (measure words and barlines), `src/import/others/staff.cpp:171-177,207-230`
+  (staff records), `src/import/others/frame.cpp:16-51`,
+  `src/import/details/gframe_hold.cpp:31-59,124-126`,
+  `src/import/details/lyric_details.cpp:19-27,80-88`,
+  `src/import/texts/text_pool.cpp:81-109,185-260` (text chunks),
+  `src/import/shared/barline_type.h:13-27`. None of this C++ is vendored;
+  the derived Rust files are rewrites and cite their source in their headers.
 
 The attributions are recorded in `NOTICE` and `docs/licences-tierces.md`; each
 derived Rust file carries the MIT attribution and the GPL-3.0-only header.
@@ -52,6 +68,56 @@ mappings, header, options, others, details, entries, texts
 The same seven children are asserted by the `decode` test on a synthetic
 fixture. `decode.rs` also runs against the real corpus when
 `SCORETK_FINALE_CORPUS` points at a `.musx`.
+
+## 2.1 Legacy binary `.mus` (Finale ≤ 2012)
+
+`.mus` is not a ZIP: it is a 512-byte header followed by a chain of typed
+blocks. The four eras are `CodaBanner` (1.x-2.6, `Finale(TM)` banner and
+chained pools), `Uncompressed` (3.x-2000, block types `1`/`2`/`3`/`4`),
+`Dcl` (2001-2006, `0x000f`/`0x0010`/`0x0011`/`0x0012`) and `Zlib`
+(2007-2012, `0x001a`/`0x001b`/`0x0016`/`0x0017`). Recognition walks the block
+headers and requires all four pools: a truncated file is `Damaged`, a Finale
+file missing a pool is `FinaleNonScore`, and a score is `Candidate`
+(`mus/container.rs`, port of `recognize`). The byte order is the flag byte at
+`0x62` (bit 0 = big-endian) and the body starts at `0x200`, or at the 16-bit
+offset stored at `0x60` when plausible.
+
+Each compressed block is a CRC-32 (stored just after the six-byte block
+header) followed by a zlib stream; the decompressed bytes are validated
+against that CRC. The zlib era's "others" and "details" blocks are streams of
+class records (class, `cmper1`, `part`, 32-bit length, payload, mask length),
+while entries are fixed 38-byte rows and texts a continuous stream of
+`^keyword(n) … ^end` chunks. Earlier eras use fixed 16-byte rows and are
+normalized to the same shape. Part records are skipped: the reader builds the
+score part only.
+
+`mus/enigma.rs` projects those records onto a **minimal EnigmaXML** with the
+same nodes the `.musx` reader already consumes: `options/clefOptions/clefDef`,
+`others/staffSpec`, `others/measSpec`, `others/frameSpec`, `details/gfhold`,
+`details/lyrDataVerse`, `entries/entry` and `texts/fileInfo|blockText|verse|
+expression`. `mus::read_mus` then calls the same `build_score` as `read_musx`:
+no pivot mapping is duplicated. Field sources:
+
+| Legacy record | EnigmaXML / pivot |
+| --- | --- |
+| others class `0x00e7` (`IS`), words 8/15/16 | `staffSpec/staffLines`, `fullName`, `abbrvName` |
+| others class `0x00b0` (`MS`), words 1/2/3/5/8 | `measSpec/keySig/key`, `beats`, `divbeat`, `barline`, `leftBarline` |
+| others class `0x0092` (`FR`), 12-byte incidences | `frameSpec/startEntry`, `endEntry` |
+| details class `0x0414` (`GF`), words 0/3-6 | `gfhold/clefID`, `frame1`…`frame4` |
+| details class `0x041a`/`0x0454`, words 0/1 | `lyrDataVerse/lyricNumber`, `syll` |
+| 38-byte entry rows, flags and TCD | `entry/dura`, `isNote`, `v2`, `note/harmLev`, `harmAlt`, ties, accidentals |
+| text pool `^fileInfo(n)`, `^block(n)`, `^verse(n)`, `^expression(n)` | `texts/fileInfo`, `blockText`, `verse`, `expression` |
+
+Only the uncompressed and zlib eras are decoded. The 1.x-2.6 Coda banner and
+the 2001-2006 DCL compression are recognized but return
+`Error::UnsupportedVersion`: the PKWARE DCL decoder (`blast`, third-party C)
+was deliberately not ported, so no unverifiable substitute is used. A
+clef-definition pool is synthesized (treble at index 0, bass at index 1)
+instead of being decoded from legacy option records; the legacy key word is
+passed through unchanged to `<key>` (the pivot already interprets it as a
+signed byte). Part-specific records, slurs, articulations, tuplets,
+measure-text expressions and legacy text encodings are not projected yet
+(§ 5.2).
 
 ## 3. EnigmaXML → pivot mapping (second milestone)
 
@@ -223,6 +289,14 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
   nix develop -c cargo test -p scoretk-finale-import
 ```
 
+### 5.1 Stable wasm contract
+
+`Format::Mus` is a read-only facade format (`from_extension("mus")`,
+signature detection, `read`, `write` refusal). Because invariant 5 of
+`AGENTS.md` fixes the wasm `formats()` array at eleven entries, the wasm
+wrapper filters `Mus` out of that array; `convert({from: "mus", …})` and
+content detection remain available. No TypeScript surface changed.
+
 ## 5. Known losses
 
 - **Part grouping** follows musxdom and Finale's own export, not musx2mxl when
@@ -289,6 +363,25 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
   reader. Finale's measure repeat marks are not distinguished from ordinary
   barlines.
 
+### 5.2 Legacy `.mus` losses
+
+- **Coda-banner and DCL eras** are recognized but rejected as explicitly
+  unsupported; they are not silently misread.
+- **Linked parts** (class `0x011a`), part records and their masks are skipped:
+  only the score part is built. A file whose music lives only in a part view
+  (e.g. `F2008-parts-voiced`) has no notes in the resulting score.
+- **Clefs** come from two synthesized definitions; original clef-option
+  records, octave-clef variants and mid-measure changes are not decoded.
+  **Key signatures** pass the legacy word through unchanged; custom/non-linear
+  keys are not resolved.
+- **Slurs, articulations, tuplets, measure expressions/dynamics, repeats,
+  grace notes, cross-staff notes and layout** are not read from legacy
+  records, even though the `.musx` reader supports them once the equivalent
+  EnigmaXML nodes exist.
+- **Text encoding**: chunks are decoded lossily as UTF-8; the pre-2012
+  platform-specific glyph mapping (`docs/text_encoding.md` upstream) is not
+  applied. Enigma inserts are left for `plain_text` to strip.
+
 ## 6. Writing `.musx` is out of scope
 
 Writing a `.musx` would require (a) re-encrypting `score.dat` with Finale's
@@ -324,3 +417,25 @@ implemented. `Format::Musx.supports_write()` is always `false`, and
 - `tests/corpus_measure.rs`: non-blocking counts over an external directory.
 - `crates/scoretk/tests/finale.rs`: facade detection, `read`, `formats()` and
   refusal to write.
+- `crates/scoretk-finale-import/tests/mus.rs`: builds a zlib-era `.mus` in
+  memory (class records, 38-byte entries, CRC-32, zlib) and checks recognition,
+  notes, measures, part name, lyrics and rejection of damaged input. With
+  `SCORETK_MUS_CORPUS` it reads one real `.mus`; with
+  `SCORETK_MUS_REFERENCE` it compares note/measure counts against Finale's
+  own conversion of the same file to `.musx`. No fixture is versioned here.
+- `crates/scoretk/tests/finale_mus.rs`: `Format::Mus` extension/name,
+  signature detection and write refusal.
+
+## 8. Legacy fixtures and reproducibility
+
+The controlled `.mus`/`.musx` pairs used for measurement live in the MIT
+`tests/evidence/` of <https://github.com/openmusx/finale-mus-reader> and the
+`tests/data/inputs/legacy-mus/` of <https://github.com/rpatters1/denigma>;
+none is versioned here. On the zlib-era pairs checked (F2008 and F2012
+families), note and measure counts are identical to Finale 27's conversion
+of the same documents; the Coda and DCL fixtures are recognized and rejected
+as unsupported. Reproduction:
+
+```sh
+SCORETK_MUS_CORPUS=/path/to/F2008-16ths.mus SCORETK_MUS_REFERENCE=/path/to/-finale27/F2008-16ths.musx   nix develop -c cargo test -p scoretk-finale-import --test mus -- --nocapture
+```

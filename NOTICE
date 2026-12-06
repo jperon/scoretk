@@ -201,7 +201,7 @@ are re-expressed in the Rust code. The `.capx` test inputs used for measurement
 likewise stay outside the repository; only original CC0-1.0 fixtures are
 versioned in `crates/scoretk-capella-import/tests/data/`.
 
-## Code and behaviours reused from musxdom and denigma
+## Code and behaviours reused from musxdom, denigma and finale-mus-reader
 
 The `scoretk-finale-import` crate reads the Finale `.musx` format. No
 specification is published for EnigmaXML (Library of Congress fdd000358), so
@@ -220,8 +220,14 @@ licence**, Copyright (C) Robert Patterson:
   `rand()` XOR, `INITIAL_STATE` and `RESET_LIMIT`), credited there to
   Deguerre (<https://github.com/Deguerre>). Its MusicXML exporter is the
   correspondence reference for the pivot model.
+- **finale-mus-reader**, <https://github.com/openmusx/finale-mus-reader>
+  (MIT, Copyright (C) 2026 Robert G. Patterson): recognition and framing of
+  the legacy binary `.mus` (`src/container/mus_container.cpp`), normalized
+  record pools (`src/records/legacy_record_index.cpp`) and the field layouts
+  of entries, staves, measures, frames, lyric assignments and text chunks
+  (`src/import/`). Its fixtures, authored by the same author, are MIT too.
 
-Both licences permit redistribution under GPL-3.0-only with attribution. No
+All three licences permit redistribution under GPL-3.0-only with attribution. No
 upstream source file is distributed: the Rust files are rewrites and cite
 their origin in their headers. The rules are recorded in
 `docs/licences-tierces.md`.

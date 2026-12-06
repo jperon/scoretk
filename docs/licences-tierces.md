@@ -35,7 +35,7 @@ new third-party Cargo dependency was introduced by the GABC direction: the
 three new crates are workspace members using only `scoretk-core` and the
 already listed `thiserror`.
 
-### musxdom and denigma (Finale `.musx` format reference, not linked)
+### musxdom, denigma and finale-mus-reader (Finale format references, not linked)
 
 The `scoretk-finale-import` crate implements the Finale `.musx` format.
 EnigmaXML has no official specification (Library of Congress fdd000358), so
@@ -46,6 +46,15 @@ Copyright (C) Robert Patterson, and are read-only references: no C++ file is
 distributed and no additional Cargo dependency is introduced (`zip`,
 `flate2` and `thiserror` are already listed above). The MIT attribution is
 recorded in `NOTICE` and in the headers of the derived Rust files.
+
+The legacy binary `.mus` reader additionally follows **finale-mus-reader**
+(<https://github.com/openmusx/finale-mus-reader>), **MIT**, Copyright (C) 2026
+Robert G. Patterson: container recognition and framing, normalized record
+pools and the layouts of the entry/staff/measure/frame/lyric/text records.
+The Rust files in `crates/scoretk-finale-import/src/mus/` are rewrites that
+cite the C++ file and lines. No C++ is distributed and no Cargo dependency
+was added. Its PKWARE DCL codec (`third_party/blast`) is deliberately **not**
+ported: the 2001-2006 era is recognized but rejected as unsupported.
 
 ### MEI Sample Encodings (measurement data, not linked)
 
