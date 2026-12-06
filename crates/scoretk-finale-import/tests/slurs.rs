@@ -86,3 +86,40 @@ fn degenerate_same_entry_slur_is_ignored() {
     let score = read_musx(&musx_from_xml(&xml)).unwrap();
     assert!(score.spanners.is_empty());
 }
+
+fn corpus_score() -> Option<scoretk_core::model::Score> {
+    let path = std::env::var("SCORETK_FINALE_CORPUS").ok()?;
+    let bytes = std::fs::read(path).unwrap();
+    Some(read_musx(&bytes).unwrap())
+}
+
+#[test]
+fn corelli_has_exactly_one_spanner_per_finale_slur() {
+    // `1grave.enigmaxml` contient dix formes de type slur ; chacune doit
+    // produire un seul spanner, même quand ses extrémités ne portent pas
+    // d'`entryNum` et sont retrouvées par `smartShapeEntryMark`.
+    let Some(score) = corpus_score() else { return };
+    assert_eq!(score.spanners.len(), 10);
+}
+
+#[test]
+fn corelli_measures_cover_the_timeline_without_overlap() {
+    // Une mesure de 4/4 dure un tick de ronde : les positions d'entrées ne
+    // doivent pas déborder sur la mesure suivante, sinon le même accord (et
+    // ses liaisons) est réécrit dans plusieurs mesures.
+    let Some(score) = corpus_score() else { return };
+    for (index, measure) in score.measures.iter().enumerate() {
+        for segment in &measure.segments {
+            if segment.chord_rest(scoretk_core::model::Track::new(score.staves[0].id, 0)).is_some() {
+                assert!(
+                    segment.tick >= measure.start_tick && segment.tick < measure.start_tick + measure.len,
+                    "mesure {} : accord à {} hors de [{}, {})",
+                    index + 1,
+                    segment.tick,
+                    measure.start_tick,
+                    measure.start_tick + measure.len
+                );
+            }
+        }
+    }
+}

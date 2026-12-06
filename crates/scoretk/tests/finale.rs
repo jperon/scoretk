@@ -60,6 +60,21 @@ fn musx() -> Vec<u8> {
 }
 
 #[test]
+fn corelli_slur_count_matches_the_finale_export() {
+    // `corelli/opus3no1/1grave.xml`, export MusicXML de Finale, contient
+    // 20 balises `<slur>` (dix liaisons start+stop). Une liaison Finale ne
+    // doit produire qu'un seul spanner et qu'un seul départ/arrêt exporté.
+    let Ok(path) = std::env::var("SCORETK_FINALE_CORPUS") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let score = scoretk::read(&bytes, Format::Musx).unwrap();
+    let xml = scoretk::write(&score, Format::MusicXml, &Options::default()).unwrap();
+    let text = String::from_utf8(xml).unwrap();
+    assert_eq!(text.matches("<slur ").count(), 20);
+}
+
+#[test]
 fn facade_reads_musx_and_refuses_to_write_it() {
     let bytes = musx();
     assert_eq!(Format::from_extension("musx"), Some(Format::Musx));
