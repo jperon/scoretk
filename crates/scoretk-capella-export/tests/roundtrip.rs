@@ -355,7 +355,9 @@ fn roundtrip_keeps_page_layout_system_breaks_texts_and_hairpins() {
     };
     assert_eq!(credits(&original).len(), 3);
     assert_eq!(credits(&rewritten), credits(&original));
-    assert!(credits(&rewritten).iter().any(|(style, _)| *style == CreditStyle::Title));
+    assert!(credits(&rewritten)
+        .iter()
+        .any(|(style, _)| *style == CreditStyle::Title));
 
     let track = Track::new(StaffId::from_index(0), 0);
     let texts = |score: &Score| {

@@ -256,7 +256,10 @@ fn layout_score() -> scoretk_core::model::Score {
 fn reads_page_size_and_margins_into_the_style() {
     let score = layout_score();
     let style = &score.engraving.style;
-    assert!((style.page_width_in - 11.0).abs() < 0.01, "Letter en paysage");
+    assert!(
+        (style.page_width_in - 11.0).abs() < 0.01,
+        "Letter en paysage"
+    );
     assert!((style.page_height_in - 8.5).abs() < 0.01);
     assert!((style.page_odd_left_margin_in - 20.0 / 25.4).abs() < 1e-6);
     assert!((style.page_odd_top_margin_in - 15.0 / 25.4).abs() < 1e-6);
@@ -295,8 +298,7 @@ fn reads_system_and_page_breaks_as_line_breaks() {
     assert!(!score.measures[0].line_break);
     assert!(!score.measures[2].line_break);
     assert_eq!(
-        score.engraving.style.first_system_indentation_sp,
-        3.0,
+        score.engraving.style.first_system_indentation_sp, 3.0,
         "system/@leftIndent du premier système"
     );
 }
@@ -349,10 +351,10 @@ fn reads_decrescendo_and_reports_unreadable_rich_text() {
     use scoretk_core::model::{HairpinType, Layers, SpannerType};
 
     let score = layout_score();
-    assert!(score.spanners.iter().any(|spanner| matches!(
-        spanner.kind,
-        SpannerType::Hairpin(HairpinType::Diminuendo)
-    )));
+    assert!(score
+        .spanners
+        .iter()
+        .any(|spanner| matches!(spanner.kind, SpannerType::Hairpin(HairpinType::Diminuendo))));
     assert!(score
         .spanners
         .iter()
