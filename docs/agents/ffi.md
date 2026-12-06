@@ -12,9 +12,11 @@ in scoretk then cannot take down KOReader itself.
 
 `crates/scoretk-ffi` is a thin ABI over `crates/scoretk-engrave-serve`:
 
-- `Settings` (`scoretk-engrave-serve/src/settings.rs`) holds the four runtime
+- `Settings` (`scoretk-engrave-serve/src/settings.rs`) holds the five runtime
   settings and their bounds for **both** front ends. `Server::set` and the
   `scoretk_ffi_set_*` functions only parse their arguments and call it.
+  `set hide-empty on|off` is available through the line protocol (including
+  `scoretk_ffi_serve`); the direct C ABI has no separate setter.
 - `Document` (`scoretk-engrave-serve/src/document.rs`) owns the engraver, the
   part list and one reusable grey buffer. `Document::open_with` does the same
   work for `open <w> <h> <path>` and `scoretk_ffi_open`.
@@ -48,6 +50,7 @@ no preprocessor). Protocol correspondence:
 | `set scale <f>` / `set text <f>` | `scoretk_ffi_set_scale(ctx, f)` / `..._set_text(ctx, f)` |
 | `set part <index> <percent>` / `set parts reset` | `scoretk_ffi_set_part` / `scoretk_ffi_set_parts_reset` |
 | `set overlap <n>` | `scoretk_ffi_set_overlap(ctx, n)` |
+| `set hide-empty on\|off` | line protocol only (same `Settings` in `scoretk_ffi_serve`) |
 | `open <w> <h> <path>` | `scoretk_ffi_open(ctx, w, h, path)`, returns the page count |
 | `close` | `scoretk_ffi_close(ctx)` |
 | `parts` | `scoretk_ffi_parts_count` then `scoretk_ffi_part(ctx, i, buf, len)` |
@@ -135,9 +138,9 @@ wrong host FNV seed.
   process), or calls the context functions directly. It must `_exit` rather
   than return into the parent's Lua state.
 - Re-forking after a crash starts from a fresh context and fresh settings, so
-  the plugin must replay its `scale`, `text`, `part`/`parts reset` and
-  `overlap` settings before `open`, just as it already replays them over the
-  line protocol after a server restart. `waitpid` on the child reports a
+  the plugin must replay its `scale`, `text`, `part`/`parts reset`, `overlap`
+  and `hide-empty` settings before `open`, just as it already replays them
+  over the line protocol after a server restart. `waitpid` on the child reports a
   `SIGKILL`/crash; the parent stays alive, as verified on the device.
 - `scoretk_ffi_serve` does not close the pipe descriptors or touch 0/1/2: the
   parent keeps its own ends and can reopen a new child after a death.

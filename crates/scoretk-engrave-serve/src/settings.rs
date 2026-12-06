@@ -17,10 +17,10 @@
 
 //! Engraving settings shared by the line protocol and the C ABI.
 //!
-//! Both front ends expose the same four runtime settings (`scale`, `text`,
-//! `part`/`parts reset` and `overlap`) with the same bounds and the same
-//! "applies to the next `open` only" rule. Keeping them here avoids two
-//! subtly different copies of the protocol.
+//! Both front ends expose the same five runtime settings (`scale`, `text`,
+//! `part`/`parts reset`, `overlap` and `hide-empty`) with the same bounds and
+//! the same "applies to the next `open` only" rule. Keeping them here avoids
+//! two subtly different copies of the protocol.
 
 use crate::Document;
 
@@ -48,6 +48,7 @@ pub struct Settings {
     text_scale: f64,
     part_sizes: Vec<(usize, i32)>,
     overlap: usize,
+    hide_empty_staves: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +58,7 @@ impl Default for Settings {
             text_scale: 1.0,
             part_sizes: Vec::new(),
             overlap: 0,
+            hide_empty_staves: false,
         }
     }
 }
@@ -121,6 +123,12 @@ impl Settings {
         Ok(())
     }
 
+    /// Hides staves with no note on the systems after the first one
+    /// (`set hide-empty on|off`), like wasm's `hideEmptyStaves`.
+    pub fn set_hide_empty(&mut self, value: bool) {
+        self.hide_empty_staves = value;
+    }
+
     /// Reads `path` and engraves it for a `width × height` screen with the
     /// settings currently in force. A new document replaces the old one; the
     /// caller drops it to free all engraving memory.
@@ -133,6 +141,7 @@ impl Settings {
             self.text_scale,
             &self.part_sizes,
             self.overlap,
+            self.hide_empty_staves,
         )
     }
 }
@@ -144,6 +153,11 @@ mod tests {
     #[test]
     fn bounds_and_part_reset_match_the_protocol() {
         let mut settings = Settings::default();
+        assert!(!settings.hide_empty_staves, "hide-empty defaults to off");
+        settings.set_hide_empty(true);
+        assert!(settings.hide_empty_staves);
+        settings.set_hide_empty(false);
+        assert!(!settings.hide_empty_staves);
         assert!(settings.set_scale(SCALE_MIN).is_ok());
         assert!(settings.set_text(TEXT_SCALE_MIN).is_ok());
         assert!(settings.set_overlap(OVERLAP_MAX).is_ok());
