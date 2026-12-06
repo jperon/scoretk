@@ -130,6 +130,8 @@ pub(crate) enum MetaEvent {
     Section,
     /// `\break`.
     Break,
+    /// `\pageBreak` / `\pageTurn`.
+    PageBreak,
 }
 
 /// Annotation datée.
@@ -1137,6 +1139,7 @@ impl<'a> Interpreter<'a> {
             }
             Context::Section => self.meta(MetaEvent::Section),
             Context::Break => self.meta(MetaEvent::Break),
+            Context::PageBreak => self.meta(MetaEvent::PageBreak),
             // Hors d'un `\repeat segno`, le `Jump_engraver` ne grave un
             // « Fine » que s'il n'est pas à la fin de la musique
             // (`finalFineTextVisibility`, `lily/jump-engraver.cc:222-239`) :

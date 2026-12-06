@@ -230,6 +230,8 @@ pub(crate) enum Context {
     Section,
     /// `\break`.
     Break,
+    /// `\pageBreak` / `\pageTurn` : rupture de page explicite.
+    PageBreak,
     /// `\fine` : `FineEvent` (`ly/declarations-init.ly:68`), gravé par
     /// `Jump_engraver` (`lily/jump-engraver.cc:177-191`).
     Fine,

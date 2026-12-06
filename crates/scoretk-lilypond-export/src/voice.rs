@@ -722,7 +722,13 @@ pub(crate) fn render_body(
         ));
         emitter.flush_line();
         if voice == 0 && measure.line_break {
-            emitter.line("\\break");
+            // `\pageBreak` est la commande LilyPond pour un saut de page ;
+            // `\break` ne termine que le système (`lily/parser.yy`).
+            emitter.line(if measure.page_break {
+                "\\pageBreak"
+            } else {
+                "\\break"
+            });
         }
         for token in structure.after_measure(measure_index) {
             emitter.structure(*token);
