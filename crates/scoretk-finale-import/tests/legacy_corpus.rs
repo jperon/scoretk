@@ -38,6 +38,8 @@ const NAMES: &[&str] = &[
     "F2012-noteartexp",
     "F2012-piano",
     "F2012-jwtempo",
+    "F2012-noteartexp-unlnk-move",
+    "F263-beatchart",
 ];
 
 fn root() -> PathBuf {
@@ -52,6 +54,8 @@ struct Counts {
     notes: usize,
     lyrics: usize,
     slurs: usize,
+    articulations: usize,
+    tuplets: usize,
 }
 
 fn count(score: &Score) -> Counts {
@@ -69,6 +73,23 @@ fn count(score: &Score) -> Counts {
         })
         .map(|chord| chord.lyrics.len())
         .sum();
+    let articulations: usize = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments_of_type(SegmentType::ChordRest))
+        .filter_map(|segment| {
+            let staff = score
+                .staves
+                .first()
+                .map(|s| s.id)
+                .unwrap_or_else(|| StaffId::from_index(0));
+            segment.chord_rest(Track::new(staff, 0))
+        })
+        .map(|chord| match &chord.kind {
+            scoretk_core::model::ChordRestKind::Chord(c) => c.articulations.len(),
+            scoretk_core::model::ChordRestKind::Rest(_) => 0,
+        })
+        .sum();
     Counts {
         parts: score.parts.len(),
         staves: score.staves.len(),
@@ -80,6 +101,8 @@ fn count(score: &Score) -> Counts {
             .iter()
             .filter(|spanner| spanner.kind == SpannerType::Slur)
             .count(),
+        articulations,
+        tuplets: score.tuplets.len(),
     }
 }
 
@@ -104,5 +127,7 @@ fn versioned_pairs_match_their_finale_conversions() {
         assert_eq!(a.notes, b.notes, "{name}: notes");
         assert_eq!(a.lyrics, b.lyrics, "{name}: lyrics");
         assert_eq!(a.slurs, b.slurs, "{name}: slurs");
+        assert_eq!(a.articulations, b.articulations, "{name}: articulations");
+        assert_eq!(a.tuplets, b.tuplets, "{name}: tuplets");
     }
 }

@@ -24,6 +24,8 @@ is involved: every fixture name starts with its Finale release prefix.
 | `F2012-noteartexp` | `tests/evidence/F2012/` | `4ffcb6b07d802e7cc2f1d0a8313e484a074bb0e099665ead8c23c3387a22c830` | `844b927b851ec77c3860e9ecdbeabe0bb9226c2f0cb88d7f157a4961e5c2c05a` | 3868 |
 | `F2012-piano` | `tests/evidence/F2012/` | `490270f73e3f31b28ffabb87d52f36896264065e24e6634a05445bce327a6560` | `f7ba88aa769b39dea7b9b9ce8102b26f944e89b8aa8347818b6ecf306386cb12` | 3864 |
 | `F2012-jwtempo` | `tests/evidence/F2012/` | `db756a62f270e0d39c98adab3686ad26be20b1103beea330c422916c61a2289b` | `2f465e66755945039caec17e8c3c5a00c7113e9d36a690ff4f791eeb4bbc3d0f` | 3715 |
+| `F2012-noteartexp-unlnk-move` | `tests/evidence/F2012/` | `4a7e05d0278fdb3a1d280c7b37060aa27094fbca85b21316b272cdf18fce46e4` | `0553e198c13b82c5cdbf36c7afd86ed20ff23cdd16cd199a1a08650cf0bfda1d` | 3887 |
+| `F263-beatchart` | `tests/evidence/F263/` | `b12d08a78e322ea1023b9757119b621e927ff2bf22e8833643181cfb5177a95d` | `a2f35da4d6003c2ce719da9b82131e61d0e4a71df2f316957cb75fdf61b9a21a` | 15920 |
 
 They are copied unchanged; `tests/mus.rs` reads them directly. No clone
 of the upstream repository is needed to run the test suite.

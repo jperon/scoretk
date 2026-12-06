@@ -306,6 +306,8 @@ pub const VERSIONED_FIXTURES: &[&str] = &[
     "F2012-noteartexp",
     "F2012-piano",
     "F2012-jwtempo",
+    "F2012-noteartexp-unlnk-move",
+    "F263-beatchart",
 ];
 
 #[test]
