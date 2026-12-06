@@ -117,6 +117,7 @@ pub(crate) fn boolean(value: &JsValue, name: &str) -> Option<bool> {
 
 /// Lit un tableau d'indices entiers non négatifs (`excludeParts`). Les entrées
 /// invalides sont ignorées, comme le sont les clés inconnues de `partSizes`.
+#[cfg(feature = "engrave")]
 pub(crate) fn usize_array(value: &JsValue, name: &str) -> Option<Vec<usize>> {
     let array = property(value, name)?.dyn_into::<js_sys::Array>().ok()?;
     Some(

@@ -128,7 +128,8 @@ crates/
    formats, baseUrl }` ;
    `convert(Uint8Array, { from?, to?, encodingDate?, software?, concertPitch?,
    expandRepeats? }) → Uint8Array` (`to` defaults to `"musicxml"`) ;
-   `detect(bytes) → string | null` ; `formats() → FormatInfo[]` ;
+   `detect(bytes) → string | null` ; `formats() → FormatInfo[]` (eleven
+   entries: `capx` read/write, `musx` read-only) ;
    `version() → string` ; `convertWithTimeline(bytes, options?) →
    { musicxml, midi, timeline }` (additive: identified MusicXML and time map,
    see `docs/agents/timemap.md`; `timeline.measures[].ordinal` is

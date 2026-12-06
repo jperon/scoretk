@@ -48,13 +48,14 @@ mei-import = ["dep:scoretk-mei-import"]
 mei-export = ["dep:scoretk-mei-export"]
 gabc-import = ["dep:scoretk-gabc-import", "dep:scoretk-gabc-common"]
 gabc-export = ["dep:scoretk-gabc-export"]
-# CapXML : features actives dans la CLI, pas dans le paquet wasm (contrat
-# stable `formats()`). Aucune direction n'est donc activée par défaut ici.
+# CapXML : activé explicitement par la CLI et le paquet wasm, pas par défaut
+# ici. Le contrat `formats()` du paquet wasm annonce maintenant les deux sens.
 capella-import = ["dep:scoretk-capella-import", "dep:scoretk-capella-common"]
 capella-export = ["dep:scoretk-capella-export"]
 
-# Lecture Finale uniquement : écrire un .musx demanderait de rechiffrer
-# score.dat et un EnigmaXML validé par Finale, sans oracle disponible.
+# Lecture Finale uniquement (actif par défaut, et explicitement dans le paquet
+# wasm) : écrire un .musx demanderait de rechiffrer score.dat et un EnigmaXML
+# validé par Finale, sans oracle disponible.
 finale-import = ["dep:scoretk-finale-import"]
 # Gravure P1 (désactivée par défaut et dans le paquet wasm) : une seule portée,
 # sortie SVG. Aucune feature n'est activée par les autres formats.

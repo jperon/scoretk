@@ -19,9 +19,13 @@ Le paquet contient deux variantes du même binaire :
 | MuseScore `.mscz` / `.mscx` | `mscz`, `mscx` | oui | oui |
 | MusicXML | `musicxml`, `xml` | oui | oui |
 | MusicXML compressé `.mxl` | `mxl` | oui | oui |
+| MEI 5.1 | `mei` | oui | oui |
 | LilyPond | `ly`, `lilypond` | oui | oui |
 | ABC | `abc` | oui | oui |
 | MIDI | `mid`, `midi` | oui | oui |
+| GABC | `gabc` | oui | oui |
+| CapXML `.capx` | `capx` | oui | oui |
+| Finale `.musx` | `musx` | oui | non |
 
 Le format d'entrée est détecté par le contenu (`detect`), ou forcé avec
 l'option `from`. Le format de sortie vaut `musicxml` par défaut.
@@ -80,7 +84,7 @@ propre URL ; si l'environnement ne le permet pas, définir
 
 | Option         | Type      | Défaut              | Rôle |
 | -------------- | --------- | ------------------- | ---- |
-| `from`         | `string`  | détection           | format d'entrée (`mscz`, `mscx`, `musicxml`, `xml`, `mxl`, `ly`, `lilypond`, `abc`, `mid`, `midi`) |
+| `from`         | `string`  | détection           | format d'entrée (`mscz`, `mscx`, `musicxml`, `xml`, `mxl`, `mei`, `ly`, `lilypond`, `abc`, `mid`, `midi`, `gabc`, `capx`, `musx`) |
 | `to`           | `string`  | `"musicxml"`        | format de sortie |
 | `encodingDate` | `string`  | constante Rust      | contenu de `<encoding-date>` (AAAA-MM-JJ) |
 | `software`     | `string`  | constante Rust      | contenu de `<software>` (MusicXML) |

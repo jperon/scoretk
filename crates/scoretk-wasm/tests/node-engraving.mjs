@@ -57,11 +57,16 @@ const engrave = engraveModule.module;
 const main = mainModule.module;
 const read = (path) => new Uint8Array(readFileSync(join(corpus, path)));
 
-// 1. The main package is unchanged: no `engrave`, nine conversion formats.
+// 1. The main package has no `engrave` and announces the eleven conversion
+// formats (including read-only musx); only the optional module adds svg.
 const identity = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
 assert.equal(main.version(), identity.version);
 assert.equal(typeof main.engrave, 'undefined', 'main package must not expose engrave');
-assert.equal(main.formats().length, 9);
+assert.deepEqual(
+  main.formats().map((format) => format.name),
+  ['mscz', 'mscx', 'musicxml', 'mxl', 'mei', 'ly', 'abc', 'midi', 'gabc', 'capx', 'musx'],
+  'main package must announce the eleven conversion formats in facade order',
+);
 assert.equal(engrave.version(), identity.version);
 assert.equal(typeof engrave.engrave, 'function');
 const engraveFormats = engrave.formats().map((format) => format.name);

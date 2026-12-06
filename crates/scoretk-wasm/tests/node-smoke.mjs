@@ -21,7 +21,7 @@
 //   node crates/scoretk-wasm/tests/node-smoke.mjs
 //
 // Le test charge la variante ESM depuis `result/` (ou depuis SCORETK_PKG_DIR,
-// utilisé par le check de flake) et couvre les sept formats sur le corpus.
+// utilisé par le check de flake) et fige la liste des onze formats annoncés.
 // Les cas 22 à 25 couvrent l'option additive `includes` sur le lot CC0
 // `tests/corpus/ly/alde-friezen/` (deux .ly qui partagent noaten.ily).
 
@@ -122,20 +122,32 @@ function midiNotePitches(bytes) {
 const identity = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
 assert.equal(wasm.version(), identity.version, 'version() doit suivre package.json');
 
-// 2. formats() décrit les neuf formats, tous lisibles et écrivables ici.
+// 2. formats() fige les onze formats de conversion, dans l'ordre de la façade :
+// capx est lisible et écrivable, musx est lisible seulement.
 const formats = wasm.formats();
-assert.equal(formats.length, 9, 'formats() doit décrire neuf formats');
-const names = new Set(formats.map((format) => format.name));
-for (const name of ['mscz', 'mscx', 'musicxml', 'mxl', 'mei', 'ly', 'abc', 'midi', 'gabc']) {
-  assert.ok(names.has(name), `formats() doit contenir ${name}`);
-}
+assert.deepEqual(
+  formats.map((format) => format.name),
+  ['mscz', 'mscx', 'musicxml', 'mxl', 'mei', 'ly', 'abc', 'midi', 'gabc', 'capx', 'musx'],
+  'formats() doit décrire les onze formats de conversion',
+);
 for (const format of formats) {
   assert.equal(format.read, true, `${format.name} doit être lisible`);
-  assert.equal(format.write, true, `${format.name} doit être écrivable`);
+  assert.equal(
+    format.write,
+    format.name !== 'musx',
+    `${format.name} doit être écrivable (sauf musx)`,
+  );
 }
 const musicxmlFormat = formats.find((format) => format.name === 'musicxml');
 assert.ok(musicxmlFormat.extensions.includes('musicxml'));
 assert.ok(musicxmlFormat.extensions.includes('xml'));
+assert.deepEqual(formats.find((format) => format.name === 'capx').extensions, ['capx']);
+assert.deepEqual(formats.find((format) => format.name === 'musx').extensions, ['musx']);
+assert.throws(
+  () => wasm.convert(new Uint8Array(), { from: 'mscx', to: 'musx' }),
+  /non pris en charge en écriture/,
+  'musx doit rester non écrivable',
+);
 
 // 3. Détection d'un .mscx.
 const mscx = read(join('v4', 'dynamics.mscx'));

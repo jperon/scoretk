@@ -29,6 +29,12 @@ use wasm_bindgen::prelude::*;
 use crate::formats;
 use crate::options::ApiOptions;
 
+/// Erreur de détection : mêmes noms lisibles que ceux de `formats()` dans
+/// cette compilation (y compris `capx` et `musx`).
+const UNKNOWN_INPUT: &str = "format d'entrée non reconnu d'après le contenu ; \
+     précisez `from` (mscz, mscx, musicxml, xml, mxl, mei, ly, lilypond, abc, \
+     mid, midi, gabc, capx, musx)";
+
 /// Options de [`convert`], objet littéral JavaScript (voir [`TS_API`]).
 #[wasm_bindgen]
 extern "C" {
@@ -44,7 +50,7 @@ extern "C" {
 const TS_API: &'static str = r#"
 /** Options de `convert`. Toutes sont facultatives. */
 export interface ConvertOptions {
-  /** Format d'entrée, `--from` de la CLI (`mscz`, `mscx`, `musicxml`, `xml`, `mxl`, `mei`, `ly`, `lilypond`, `abc`, `mid`, `midi`, `gabc`). Détecté par le contenu si absent. */
+  /** Format d'entrée, `--from` de la CLI (`mscz`, `mscx`, `musicxml`, `xml`, `mxl`, `mei`, `ly`, `lilypond`, `abc`, `mid`, `midi`, `gabc`, `capx`, `musx`). Détecté par le contenu si absent. */
   from?: string;
   /** Format de sortie (`--to` de la CLI). Défaut : `"musicxml"`. */
   to?: string;
@@ -188,12 +194,7 @@ pub fn convert(input: &[u8], options: Option<ConvertOptions>) -> Result<Vec<u8>,
 
     let from = match options.from.as_deref() {
         Some(text) => parse_format(text)?,
-        None => scoretk::Format::detect(input).ok_or_else(|| {
-            JsError::new(
-                "format d'entrée non reconnu d'après le contenu ; \
-                 précisez `from` (mscz, mscx, musicxml, xml, mxl, ly, lilypond, abc, mid, midi)",
-            )
-        })?,
+        None => scoretk::Format::detect(input).ok_or_else(|| JsError::new(UNKNOWN_INPUT))?,
     };
     let to = match options.to.as_deref() {
         Some(text) => parse_format(text)?,
@@ -227,12 +228,7 @@ pub fn convert_detailed(input: &[u8], options: Option<ConvertOptions>) -> Result
     let options = ApiOptions::from_js(options.as_ref());
     let from = match options.from.as_deref() {
         Some(text) => parse_format(text)?,
-        None => scoretk::Format::detect(input).ok_or_else(|| {
-            JsError::new(
-                "format d'entrée non reconnu d'après le contenu ; \
-                 précisez `from` (mscz, mscx, musicxml, xml, mxl, ly, lilypond, abc, mid, midi)",
-            )
-        })?,
+        None => scoretk::Format::detect(input).ok_or_else(|| JsError::new(UNKNOWN_INPUT))?,
     };
     let to = match options.to.as_deref() {
         Some(text) => parse_format(text)?,
@@ -309,12 +305,7 @@ pub fn convert_with_timeline(
 
     let from = match options.from.as_deref() {
         Some(text) => parse_format(text)?,
-        None => scoretk::Format::detect(input).ok_or_else(|| {
-            JsError::new(
-                "format d'entrée non reconnu d'après le contenu ; \
-                 précisez `from` (mscz, mscx, musicxml, xml, mxl, ly, lilypond, abc, mid, midi)",
-            )
-        })?,
+        None => scoretk::Format::detect(input).ok_or_else(|| JsError::new(UNKNOWN_INPUT))?,
     };
     if !from.supports_read() {
         return Err(JsError::new(&format!(
@@ -412,12 +403,7 @@ pub(crate) fn read_input(input: &[u8], value: &JsValue) -> Result<scoretk::Score
     let options = ApiOptions::from_value(value);
     let from = match options.from.as_deref() {
         Some(text) => parse_format(text)?,
-        None => scoretk::Format::detect(input).ok_or_else(|| {
-            JsError::new(
-                "format d'entrée non reconnu d'après le contenu ; \
-                 précisez `from` (mscz, mscx, musicxml, xml, mxl, ly, lilypond, abc, mid, midi)",
-            )
-        })?,
+        None => scoretk::Format::detect(input).ok_or_else(|| JsError::new(UNKNOWN_INPUT))?,
     };
     if !from.supports_read() {
         return Err(JsError::new(&format!(

@@ -28,7 +28,7 @@ the only one to touch the disk.
 ## 2. API
 
 ```rust
-pub enum Format { Mscz, Mscx, MusicXml, Mxl, Mei, Ly, Abc, Midi, Gabc, Musx, Svg }
+pub enum Format { Mscz, Mscx, MusicXml, Mxl, Mei, Ly, Abc, Midi, Gabc, Capx, Musx, Svg }
 pub enum Sens { Lecture, Ecriture }
 
 pub fn read(bytes: &[u8], format: Format) -> Result<Score>;
@@ -121,7 +121,15 @@ exactly one crate:
 | `lilypond-export` | `scoretk-lilypond-export` | `write_lilypond` |
 | `abc-import` | `scoretk-abc-import` | `read_abc` |
 | `abc-export` | `scoretk-abc-export` | `write_abc` |
+| `capella-import` | `scoretk-capella-import` | `read_capx` |
+| `capella-export` | `scoretk-capella-export` | `write_capx` |
 | `finale-import` | `scoretk-finale-import` | `read_musx` |
+
+The two CapXML features are wired in the CLI and in the wasm package, but are
+not in the facade's `default` set; `finale-import` is in `default` and is also
+listed explicitly by both consumers. The wasm manifest disables the facade
+defaults so its eleven-entry `formats()` contract is fixed by its own feature
+list.
 
 All conditional code is in `hooks.rs`: each function has **two mutually
 exclusive definitions**, the real one under `#[cfg(feature = "…")]` and a fallback under

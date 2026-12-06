@@ -9,14 +9,16 @@ project core (rules, commands, index) remains in `AGENTS.md`.
 `crates/scoretk-wasm` is a **wasm-bindgen wrapper** of the
 `crates/scoretk` facade: no conversion logic, only exposure of
 `read`/`write`/`Format` to JavaScript. It enables **all conversion features**
-of the facade (the twelve import/export directions), like the `scoretk` CLI;
+of the facade (every import/export direction), like the `scoretk` CLI;
 the optional `engrave` feature stays disabled here for size reasons. The
-browser package can therefore read and write the nine conversion formats.
-`formats()` uses the facade helper `scoretk::formats()`, which lists only
-formats with at least one compiled direction: it reports `gabc` with
-extensions `["gabc"]` and both directions enabled, and omits `svg` because
-neither direction is compiled. No other API signature changed
-(AGENTS.md invariant 5).
+browser package can therefore read eleven formats and write ten of them:
+`musx` is deliberately read-only. `formats()` uses the facade helper
+`scoretk::formats()`, which lists only formats with at least one compiled
+direction: it reports `capx` with both directions, `musx` with
+`read: true`/`write: false`, and omits `svg` because neither direction is
+compiled. The list grew from nine to eleven entries (the stable API signatures
+of AGENTS.md invariant 5 are unchanged; no backward compatibility is kept for
+the list itself).
 
 | Crate | Surface | Nix package |
 | --- | --- | --- |
@@ -101,6 +103,24 @@ The +2 % budget is respected and the total remains below the ≈ 2.5 MB cap.
 (The older 2 331 942-byte figure of `model-modularisation.md` §10.6 predates
 several fixes on `master`; it is not the right baseline for this delta.)
 
+### CapXML and Finale reading (2026-12-06)
+
+Measured with `nix build .#wasm` on the same worktree, before and after
+enabling `capella-import`/`capella-export` in the wasm crate. `finale-import`
+was already compiled into the baseline through the facade's default features;
+listing it explicitly in the wasm manifest and disabling those defaults keeps
+the same eleven-format build.
+
+| Binary | Raw | Gzip -9 |
+| --- | ---: | ---: |
+| Main `scoretk_wasm_bg.wasm` before | 3 107 507 | 1 210 846 |
+| Main after (`capx` read/write, `musx` read-only) | **3 224 108** | **1 255 806** |
+| Delta | +116 601 (+3.75 %) | +44 960 (+3.71 %) |
+| Optional `scoretk_engrave_bg.wasm` before → after | 3 785 758 → 3 902 124 | 1 424 800 → 1 469 826 |
+
+The added bytes are essentially the CapXML reader/writer; the Finale reader was
+already present in the baseline binary.
+
 ### Engraving option: measured on 2026-11-28 (same pipeline)
 
 The `engrave` feature of `scoretk-wasm` adds `scoretk-engrave`,
@@ -117,7 +137,7 @@ and once with the feature only in the separate `scoretk_engrave*` module:
 Integrating engraving into the main package would add **+465 220 raw bytes
 (+15.7 %)**, **+156 846 gzip (+13.6 %)** and **+119 508 brotli (+13.8 %)**:
 well beyond the 2 % budget and above Cantus's ≈ 2.5 MB raw cap. It also makes
-`formats()` list `svg` and breaks the nine-format contract of `node-smoke.mjs`.
+`formats()` list `svg` and breaks the eleven-format contract of `node-smoke.mjs`.
 The retained layout therefore keeps the feature **off by default** in the main
 binary and ships the engraving build as the separate optional module. The main
 `esm/scoretk_wasm.js`, `.d.ts` and `_bg.wasm` and `classic/scoretk.js` are
@@ -685,14 +705,18 @@ as `string | null`, `formats` as `FormatInfo[]` and `convertWithTimeline` as
 | `convertWithTimeline` | `(input: Uint8Array, options?: ConvertOptions) => PlaybackResult` | identified MusicXML + MIDI + time map; `to` ignored |
 | `convertDetailed` | `(input: Uint8Array, options?: ConvertOptions) => DetailedResult` | additive: same bytes as `convert` plus `{ bytes, losses }` |
 | `detect` | `(input: Uint8Array) => string \| null` | `Format::detect` (content) |
-| `formats` | `() => FormatInfo[]` | nine entries in the main package, actual capabilities |
+| `formats` | `() => FormatInfo[]` | eleven entries in the main package, actual capabilities |
 | `version` | `() => string` | library version |
 | `engrave` (optional module only) | `(input: Uint8Array, options?: EngraveOptions) => Engraving` | keeps the score once; `formats()` there also lists `svg` |
 
 The `FormatInfo[]` is built from `scoretk::formats()`: a format whose read and
 write features are both disabled is not listed. In this package that excludes
-`svg`; cantus sees the same nine `{ name, extensions, read, write }` objects as
-before the SVG format was added.
+`svg`; cantus sees eleven `{ name, extensions, read, write }` objects, in
+`Format::ALL` order: `mscz`, `mscx`, `musicxml`, `mxl`, `mei`, `ly`, `abc`,
+`midi`, `gabc`, `capx` (read and write) and `musx` (read only). The facade
+features are listed explicitly in `crates/scoretk-wasm/Cargo.toml` with
+`default-features = false`, so the wasm contract does not change when a default
+is added to the facade.
 
 ```ts
 interface ConvertOptions {
@@ -944,7 +968,9 @@ as produced by `nix build` and covers the following cases (numbered 1 to 27
 in the script):
 
 - `version()` equals `package.json` ;
-- `formats()`: nine entries, `read`/`write` `true`, MusicXML extensions ;
+- `formats()`: eleven entries in facade order, all readable, all writable
+  except `musx` (`capx` is both), with the extensions of `capx`/`musx` and a
+  refusal to write `musx` ;
 - `detect`: `.mscx`, `.musicxml`, `.abc`, `.ly`, unknown content (`null`) ;
 - `convert`: default MusicXML with `encodingDate`/`software`, `.mscx` → `.mscx`,
   `.mscx` → `.mscz` read back then → MIDI, MusicXML → LilyPond/ABC/MIDI,
@@ -973,7 +999,8 @@ in the script):
 - `convertDetailed`: additive API, same bytes as `convert` plus the loss report.
 
 `crates/scoretk-wasm/tests/node-engraving.mjs` loads the optional ESM module
-and checks: the main package is unchanged (no `engrave`, nine formats); the
+and checks: the main package exposes no `engrave` and announces the eleven
+conversion formats; the
 handle's page count, structured SVG groups, layout JSON (single page and all
 pages), `pageOfElement` and out-of-range errors; every `timeline.notes[].xmlId`
 of three corpus files drawn on some page; Verovio-style options and
