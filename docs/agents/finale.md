@@ -294,10 +294,11 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
 ### 5.1 Stable wasm contract
 
 `Format::Mus` is a read-only facade format (`from_extension("mus")`,
-signature detection, `read`, `write` refusal). Because invariant 5 of
-`AGENTS.md` fixes the wasm `formats()` array at eleven entries, the wasm
-wrapper filters `Mus` out of that array; `convert({from: "mus", …})` and
-content detection remain available. No TypeScript surface changed.
+signature detection, `read`, `write` refusal). Invariant 5 of `AGENTS.md`
+was updated with the user's agreement: the wasm `formats()` array now has
+**twelve** entries (`mus` read-only, between `capx` and `musx`), so Cantus
+can offer the legacy format next to `.musx`. The function signatures are
+unchanged; only the list content grew.
 
 
 - **Part grouping** follows musxdom and Finale's own export, not musx2mxl when

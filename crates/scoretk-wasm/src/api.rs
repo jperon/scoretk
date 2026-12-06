@@ -33,7 +33,7 @@ use crate::options::ApiOptions;
 /// cette compilation (y compris `capx` et `musx`).
 const UNKNOWN_INPUT: &str = "format d'entrée non reconnu d'après le contenu ; \
      précisez `from` (mscz, mscx, musicxml, xml, mxl, mei, ly, lilypond, abc, \
-     mid, midi, gabc, capx, musx)";
+     mid, midi, gabc, capx, mus, musx)";
 
 /// Options de [`convert`], objet littéral JavaScript (voir [`TS_API`]).
 #[wasm_bindgen]
@@ -356,13 +356,10 @@ pub fn formats() -> js_sys::Array {
     array
 }
 
-/// Formats annoncés au public, sans `mus` : le contrat de `AGENTS.md` § 5
-/// fixe onze entrées. Le lecteur reste disponible via `convert`/`detect`.
+/// Formats annoncés au public : la façade complète, y compris `mus`
+/// (lecture seule), conformément au contrat mis à jour de `AGENTS.md` § 5.
 fn public_formats() -> Vec<scoretk::FormatInfo> {
     scoretk::formats()
-        .into_iter()
-        .filter(|info| info.format != scoretk::Format::Mus)
-        .collect()
 }
 
 /// Construit les options d'écriture de la façade à partir de `ConvertOptions`.

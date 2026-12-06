@@ -128,7 +128,7 @@ exactly one crate:
 The two CapXML features are wired in the CLI and in the wasm package, but are
 not in the facade's `default` set; `finale-import` is in `default` and is also
 listed explicitly by both consumers. The wasm manifest disables the facade
-defaults so its eleven-entry `formats()` contract is fixed by its own feature
+defaults so its twelve-entry `formats()` contract is fixed by its own feature
 list.
 
 All conditional code is in `hooks.rs`: each function has **two mutually

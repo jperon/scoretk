@@ -128,8 +128,8 @@ crates/
    formats, baseUrl }` ;
    `convert(Uint8Array, { from?, to?, encodingDate?, software?, concertPitch?,
    expandRepeats? }) → Uint8Array` (`to` defaults to `"musicxml"`) ;
-   `detect(bytes) → string | null` ; `formats() → FormatInfo[]` (eleven
-   entries: `capx` read/write, `musx` read-only) ;
+   `detect(bytes) → string | null` ; `formats() → FormatInfo[]` (twelve
+   entries: `capx` read/write, `mus` and `musx` read-only) ;
    `version() → string` ; `convertWithTimeline(bytes, options?) →
    { musicxml, midi, timeline }` (additive: identified MusicXML and time map,
    see `docs/agents/timemap.md`; `timeline.measures[].ordinal` is
@@ -137,8 +137,7 @@ crates/
    is sorted by increasing `tick` then by a stable key). `convert` returns
    `Uint8Array`s that the consumer decodes with `TextDecoder`
    (see `docs/agents/wasm.md`). The read-only legacy `mus` format is
-   accepted through `convert({from: "mus"})`/detection but is deliberately
-   not added to this eleven-entry `formats()` list.
+   advertised there too, as a twelfth entry.
 6. **No distributed upstream C++.** The port is a rewrite; the
    reference copy `ref-musescore/` is read-only and not versioned.
 

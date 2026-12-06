@@ -32,7 +32,7 @@ La façade expose `Format::Capx` (`"capx"`, extension `.capx`), détecté par
 l'entrée `score.xml` d'un ZIP ou par l'espace de noms `capella.de/CapXML`.
 Les features `capella-import` / `capella-export` sont activées par la CLI et
 par le paquet wasm, **pas** par défaut dans `scoretk`. Le contrat `formats()`
-de cantus est étendu sans compatibilité ascendante : il annonce onze formats,
+de cantus est étendu sans compatibilité ascendante : il annonce douze formats,
 dont `capx` en lecture et écriture.
 
 ```sh
