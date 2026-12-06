@@ -426,14 +426,21 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score) {
     xml.end_element();
 }
 
-/// Attributs d'un `<instrDef>` (MEI 5.1 `att.midiInstrument`, `att.channelized`).
-/// L'identité de l'instrument est portée par les éléments MEI 5.1
-/// `<label>`/`<labelAbbr>` du `<staffGrp>` et par `@midi.instrnum` : le lecteur
-/// retrouve l'id du modèle par `recognize_musicxml_id` sans jeton privé.
+/// Attributs d'un `<instrDef>` (MEI 5.1 `att.midiInstrument`, `att.channelized`,
+/// `att.labelled`).
+///
+/// Les paramètres MIDI sont portés par les attributs standard du MEI 5.1.
+/// L'identifiant exact du catalogue est porté par `@label` (RNG
+/// `mei-all-5.1.rng:17263` → `mei_att.labelled.attributes` :20990-21000,
+/// `data.string`) : ni le `<label>` lisible ni `@midi.instrnum` ne
+/// distinguent `voice.vocals` d'un `voice` générique, ni `Klavier` du piano GM.
 /// Le porteur `@type="mscore-instrument-*"` n'est plus écrit : c'était une
 /// extension scoretk, absente de `meiexporter.cpp` (§15 de `mei.md`).
 fn instr_def_attributes(part: &Part) -> Vec<(String, String)> {
     let mut attributes = Vec::new();
+    if !part.instrument.id.is_empty() {
+        attributes.push(("label".to_owned(), part.instrument.id.clone()));
+    }
     if let Some(program) = part.instrument.midi_program {
         attributes.push(("midi.instrnum".to_owned(), program.to_string()));
     }

@@ -24,7 +24,10 @@ use std::collections::HashSet;
 use scoretk::model::inventory::{
     compare, compare_with_kinds, inventory, InventoryItem, LayerInventory,
 };
-use scoretk::model::{ChordRestKind, DurationType, Layers, StaffId, Track, TremoloKind};
+use scoretk::model::{
+    ChordRest, ChordRestKind, Duration, DurationType, Fraction, Layers, Measure, Part, Score,
+    Segment, SegmentItem, SegmentType, StaffId, Track, TremoloKind,
+};
 use scoretk::{read, write, Format, Options};
 
 /// Normalisation de la mesure, pas de l'export (`mei-bilan.md` §2 et §7).
@@ -430,4 +433,51 @@ fn morandi_signatures_are_one_fact_per_staff_after_normalization() {
         compared.total.matched, compared.total.reference,
         "{compared:?}"
     );
+}
+
+/// Partition minimale avec une seule note, utilisée par les deux tests
+/// suivants : elle suffit à faire écrire une couche MEI au writer.
+fn one_note_score(part_name: &str, instrument_id: &str, program: u8) -> Score {
+    let mut score = Score::new();
+    let mut part = Part::new(part_name, "");
+    part.instrument.id = instrument_id.to_owned();
+    part.instrument.midi_program = Some(program);
+    let part_id = score.add_part(part);
+    let staff = score.add_staff(part_id);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    let chord = ChordRest::chord(Duration::quarter());
+    segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(chord));
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    score
+}
+
+/// Les sept pertes `instrument` du corpus sont l'identifiant exact du
+/// catalogue : `voice.vocals` (six fichiers) et `Klavier` (un fichier).
+/// Le porteur MEI est l'attribut standard `@label` de `<instrDef>` (RNG
+/// `mei_instrDef`, `mei_att.labelled.attributes` :20990-21000) : ni
+/// `@midi.instrnum` ni le `<label>` lisible ne distinguent le catalogue
+/// MuseScore d'un instrument GM de même programme.
+#[test]
+fn instrument_ids_survive_the_mei_round_trip() {
+    for (name, id, program) in [("Voice", "voice.vocals", 52u8), ("Klavier", "Klavier", 0u8)] {
+        let source = one_note_score(name, id, program);
+        let mei = write(&source, Format::Mei, &Options::default()).expect("écriture MEI");
+        let text = String::from_utf8(mei.clone()).expect("UTF-8 MEI");
+        assert!(
+            text.contains(&format!("label=\"{id}\"")),
+            "identifiant {id:?} absent du MEI : {text}"
+        );
+        let again = read(&mei, Format::Mei).expect("relecture MEI");
+        assert_eq!(again.parts[0].instrument.id, id, "{text}");
+        let cov = compare_with_kinds(
+            &inventory(&source),
+            &inventory(&again),
+            Layers::ALL,
+            Some(&["instrument"]),
+        );
+        assert_eq!(cov.total.reference, 1, "{cov:?}");
+        assert_eq!(cov.total.matched, 1, "{cov:?}");
+    }
 }
