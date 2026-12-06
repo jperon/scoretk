@@ -172,6 +172,7 @@ pub fn read_with_report(bytes: &[u8], format: Format) -> Result<(Score, model::C
         Format::Abc => hooks::read_abc(bytes, false)?,
         Format::Midi => hooks::read_midi(bytes)?,
         Format::Gabc => hooks::read_gabc(bytes)?,
+        Format::Musx => hooks::read_musx(bytes)?,
         Format::Svg => {
             return Err(Error::FormatNonPrisEnCharge {
                 format,
@@ -272,6 +273,12 @@ pub fn write_with_report(
         Format::Ly => hooks::write_lilypond(score, options.ly_gregorian)?,
         Format::Abc => hooks::write_abc(score, options.abc_gregorian)?,
         Format::Gabc => hooks::write_gabc(score)?,
+        Format::Musx => {
+            return Err(Error::FormatNonPrisEnCharge {
+                format,
+                sens: Sens::Ecriture,
+            })
+        }
         Format::Svg => hooks::write_svg(score, options.page.unwrap_or(0))?,
     };
     let mut report = score.report.clone();

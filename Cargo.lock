@@ -726,12 +726,14 @@ name = "scoretk"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "flate2",
  "midly",
  "quick-xml",
  "scoretk-abc-export",
  "scoretk-abc-import",
  "scoretk-core",
  "scoretk-engrave",
+ "scoretk-finale-import",
  "scoretk-gabc-common",
  "scoretk-gabc-export",
  "scoretk-gabc-import",
@@ -815,6 +817,17 @@ dependencies = [
  "scoretk",
  "scoretk-engrave",
  "scoretk-render-raster",
+]
+
+[[package]]
+name = "scoretk-finale-import"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "scoretk-core",
+ "scoretk-xml-common",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]

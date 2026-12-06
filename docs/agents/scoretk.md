@@ -28,7 +28,7 @@ the only one to touch the disk.
 ## 2. API
 
 ```rust
-pub enum Format { Mscz, Mscx, MusicXml, Mxl, Mei, Ly, Abc, Midi, Gabc, Svg }
+pub enum Format { Mscz, Mscx, MusicXml, Mxl, Mei, Ly, Abc, Midi, Gabc, Musx, Svg }
 pub enum Sens { Lecture, Ecriture }
 
 pub fn read(bytes: &[u8], format: Format) -> Result<Score>;
@@ -65,7 +65,7 @@ formulas and its client-side use are described in
 `Format` provides `from_extension`, `from_path` (extension only, no disk
 access), `detect` (content), `supports_read`/`supports_write` (actual state,
 including features) and `FromStr` (`mscz`, `mscx`, `musicxml`/`xml`, `mxl`,
-`ly`/`lilypond`, `abc`, `mid`/`midi`).
+`ly`/`lilypond`, `abc`, `mid`/`midi`, `gabc`, `musx`).
 
 ### Content-based detection
 
@@ -83,8 +83,8 @@ Nothing matches → `None` (the CLI then asks for `--from`).
 
 ### Current limits
 
-Each direction has its feature, and all ten are enabled by default; the `scoretk`
-CLI and the wasm crate enable them all. `--list-formats` shows the actual state of the
+Each direction has its feature; all seven read/write pairs plus the read-only
+`finale-import` are enabled by default. `--list-formats` shows the actual state of the
 compiled library.
 
 | Format | Reading | Writing |
@@ -95,6 +95,7 @@ compiled library.
 | LilyPond `.ly` | feature `lilypond-import` (t40) | feature `lilypond-export` (t36) |
 | ABC `.abc` | feature `abc-import` (t41) | feature `abc-export` (t41) |
 | MIDI `.mid` | feature `midi-import` (t42) | feature `midi-export` (t35) |
+| Finale `.musx` | feature `finale-import` | — (see `docs/agents/finale.md` § 6) |
 
 A format absent in the requested direction returns
 `Error::FormatNonPrisEnCharge { format, sens }`, never an empty output.
@@ -120,6 +121,7 @@ exactly one crate:
 | `lilypond-export` | `scoretk-lilypond-export` | `write_lilypond` |
 | `abc-import` | `scoretk-abc-import` | `read_abc` |
 | `abc-export` | `scoretk-abc-export` | `write_abc` |
+| `finale-import` | `scoretk-finale-import` | `read_musx` |
 
 All conditional code is in `hooks.rs`: each function has **two mutually
 exclusive definitions**, the real one under `#[cfg(feature = "…")]` and a fallback under
@@ -200,6 +202,7 @@ scoretk input.mid -o output.musicxml       # MIDI → MusicXML (import)
 scoretk input.ly -o output.musicxml        # LilyPond (subset) → MusicXML
 scoretk input.mscx -o output.abc           # MuseScore → ABC
 scoretk input.abc -o output.musicxml       # ABC → MusicXML
+scoretk input.musx -o output.musicxml      # Finale .musx → MusicXML (lecture)
 cat input.mscx | scoretk - --from mscx --to musicxml
 scoretk --list-formats                      # supported formats and directions
 scoretk --version                           # version + licence (GPL-3.0-only)

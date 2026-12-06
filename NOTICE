@@ -184,6 +184,31 @@ and `src/dump/dump.c`, kept read-only outside the repository.
   from Gregorio's `doc/` and `examples/` at the same commit, under the same
   GPL-3.0-or-later licence; they are declared here as reused data.
 
+## Code and behaviours reused from musxdom and denigma
+
+The `scoretk-finale-import` crate reads the Finale `.musx` format. No
+specification is published for EnigmaXML (Library of Congress fdd000358), so
+the mapping follows two reference implementations, both under the **MIT
+licence**, Copyright (C) Robert Patterson:
+
+- **musxdom**, <https://github.com/rpatters1/musxdom>, documented model at
+  <https://rpatters1.github.io/musxdom>: structure of `score.dat` (`finale`,
+  `header`, `options`, `others`, `details`, `entries`, `texts`), duration
+  coding (`calcDurationInfoFromEdu`), clef calculation
+  (`ClefDef::calcInfo`), key/pitch calculation
+  (`KeySignature::calcPitch`, `calcTonalCenterIndex`) and the entry/frame/
+  lyrics relationships.
+- **denigma**, <https://github.com/rpatters1/denigma>, file
+  `src/score_encoder/score_encoder.h`: the obfuscation of `score.dat` (BSD
+  `rand()` XOR, `INITIAL_STATE` and `RESET_LIMIT`), credited there to
+  Deguerre (<https://github.com/Deguerre>). Its MusicXML exporter is the
+  correspondence reference for the pivot model.
+
+Both licences permit redistribution under GPL-3.0-only with attribution. No
+upstream source file is distributed: the Rust files are rewrites and cite
+their origin in their headers. The rules are recorded in
+`docs/licences-tierces.md`.
+
 ## Reused data
 
 ### Test corpus
