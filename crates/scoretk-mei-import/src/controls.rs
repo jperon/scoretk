@@ -908,20 +908,28 @@ impl<'a> Reader<'a> {
             },
         };
         if let Some(kind) = kind {
-            let label = if text.is_empty() {
-                marker_suffix
-                    .map(|_| convert::marker_type_to_mei(kind))
-                    .unwrap_or(func)
-                    .to_owned()
-            } else {
-                // Le texte de `<repeatMark>` est l'étiquette MuseScore
-                // (`Marker::label`) ; `@type` ne donne que le genre.
-                text.clone()
-            };
+            // A 4.7.4 reference stores the internal label as the element
+            // text; this port stores the printed words there and the label
+            // in `@label`. Accept both forms.
+            let label = node
+                .attribute("label")
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned)
+                .or_else(|| (!text.is_empty()).then(|| text.clone()))
+                .unwrap_or_else(|| {
+                    marker_suffix
+                        .map(|_| convert::marker_type_to_mei(kind))
+                        .unwrap_or(func)
+                        .to_owned()
+                });
             let marker = Marker {
                 kind,
                 label: label.clone(),
-                text: label,
+                text: if text.is_empty() {
+                    label.clone()
+                } else {
+                    text.clone()
+                },
                 placement: Placement::Above,
                 track,
                 tick: None,

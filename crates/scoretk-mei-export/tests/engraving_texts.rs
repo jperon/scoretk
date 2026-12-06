@@ -19,7 +19,7 @@
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
 use scoretk_core::model::{
-    Fraction, Jump, Measure, Part, Placement, RepeatMark, Score, StaffId, Track,
+    Fraction, Jump, Marker, MarkerType, Measure, Part, Placement, RepeatMark, Score, StaffId, Track,
 };
 use scoretk_gabc_import::read_gabc;
 use scoretk_mei_export::write_mei;
@@ -56,6 +56,42 @@ fn jump_prints_its_text_and_keeps_its_target() {
     };
     assert_eq!(jump.text, "D.S. al Fine");
     assert_eq!(jump.jump_to, "segno");
+}
+
+#[test]
+fn marker_prints_its_text_and_keeps_its_label() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Voice", "V"));
+    let staff = score.add_staff(part);
+    score
+        .measures
+        .push(Measure::new(0, Fraction::ZERO, Fraction::ONE));
+    let marker = Marker {
+        kind: MarkerType::Fine,
+        label: "fine".to_owned(),
+        text: "Fine".to_owned(),
+        placement: Placement::Above,
+        track: Track::new(StaffId::from_index(staff.index()), 0),
+        tick: None,
+        visible: true,
+    };
+    score.measures[0]
+        .repeat_marks
+        .push(RepeatMark::Marker(marker));
+
+    let mei = write_mei(&score).expect("MEI export");
+    assert!(
+        mei.contains(">Fine</repeatMark>"),
+        "MusicXML engraves 'Fine', not the internal label: {mei}"
+    );
+    assert!(mei.contains("label=\"fine\""), "{mei}");
+
+    let back = read_mei(mei.as_bytes()).expect("MEI import");
+    let Some(RepeatMark::Marker(marker)) = back.measures[0].repeat_marks.first() else {
+        panic!("no marker after the MEI round trip");
+    };
+    assert_eq!(marker.label, "fine");
+    assert_eq!(marker.text, "Fine");
 }
 
 #[test]

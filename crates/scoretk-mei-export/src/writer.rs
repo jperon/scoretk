@@ -738,6 +738,15 @@ fn write_measure(
                         _ => "coda",
                     }
                 };
+                // MusicXML engraves the printed text (`Fine`, `To Coda`),
+                // not the internal label (`fine`, `coda`). Keep the label in
+                // `@label` so both the engraving and the jump matching
+                // survive the MEI round trip.
+                let text = if marker.text.is_empty() {
+                    marker.label.clone()
+                } else {
+                    marker.text.clone()
+                };
                 (
                     format!(
                         "{}{}",
@@ -745,10 +754,8 @@ fn write_measure(
                         convert::marker_type_to_mei(marker.kind)
                     ),
                     func,
-                    // MEI 5.1 `<repeatMark>` : le texte porte l'étiquette
-                    // MuseScore (label), distinct du libellé affiché.
-                    marker.label.clone(),
-                    None,
+                    text,
+                    Some(marker.label.clone()),
                 )
             }
             scoretk_core::model::RepeatMark::Jump(jump) => {
