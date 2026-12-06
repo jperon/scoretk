@@ -26,10 +26,11 @@
 use scoretk_core::model::{
     BarLine, BarLineType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction,
     Jump, KeySig, Marker, MarkerType, Measure, Note, Part, Placement, RepeatMark, Score, Segment,
-    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StemDirection, TimeSig,
-    Track, VoltaInfo,
+    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StaffBracket,
+    StemDirection, TimeSig, Track, VoltaInfo,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
+use std::collections::BTreeMap;
 
 fn header_segments(measure: &mut Measure) {
     let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
@@ -47,6 +48,28 @@ fn header_segments(measure: &mut Measure) {
     let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
     time.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(1, 1)));
     measure.add_segment(time);
+}
+
+/// Repeat dots are SMuFL `repeatDot` glyphs (not rectangles): MuseScore's
+/// `drawDots` emits that symbol twice, so the geometry oracle ignores them as
+/// bar lines just as it ignores MuseScore's dot paths.
+fn is_repeat_dot(item: &scoretk_engrave::DisplayItem) -> bool {
+    let Some(index) = scoretk_smufl::glyph_index("repeatDot") else {
+        return false;
+    };
+    matches!(item.geometry, Geometry::Glyph { glyph, .. } if glyph == index)
+}
+
+/// Horizontal extent of a bar-line rectangle, if the item is a stroke.
+fn stroke_width(item: &scoretk_engrave::DisplayItem) -> Option<i32> {
+    match item.geometry {
+        Geometry::Rect { w, h, .. }
+            if item.kind == ItemKind::BarLine && h > scoretk_engrave::SP =>
+        {
+            Some(w)
+        }
+        _ => None,
+    }
 }
 
 fn rest_measure(number: usize) -> Measure {
@@ -609,21 +632,12 @@ fn start_repeat_at_an_inner_measure_boundary_is_drawn() {
     score.add_measure(second);
     let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
     let list = engraver.page(0);
-    let dots: Vec<i32> = list
+    let dots = list
         .items
         .iter()
-        .filter_map(|item| match item.geometry {
-            Geometry::Rect { w, h, .. }
-                if item.kind == ItemKind::BarLine
-                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2
-                    && h == w =>
-            {
-                Some(w)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(dots.len(), 2, "start-repeat dots at the inner boundary");
+        .filter(|item| item.kind == ItemKind::BarLine && is_repeat_dot(item))
+        .count();
+    assert_eq!(dots, 2, "start-repeat dots at the inner boundary");
 }
 
 #[test]
@@ -642,14 +656,14 @@ fn repeat_bar_lines_carry_a_heavy_stroke_and_dots() {
         if item.kind != ItemKind::BarLine {
             continue;
         }
-        if let Geometry::Rect { w, h, .. } = item.geometry {
-            if w == scoretk_engrave::style::THIN_BARLINE_WIDTH && h > scoretk_engrave::SP {
+        if let Some(width) = stroke_width(item) {
+            if width == scoretk_engrave::style::THIN_BARLINE_WIDTH {
                 thin += 1;
-            } else if w == scoretk_engrave::style::THICK_BARLINE_WIDTH {
+            } else if width == scoretk_engrave::style::THICK_BARLINE_WIDTH {
                 thick += 1;
-            } else if w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2 && h == w {
-                dots += 1;
             }
+        } else if is_repeat_dot(item) {
+            dots += 1;
         }
     }
     assert!(thick >= 2, "|: and :| need a heavy stroke each: {thick}");
@@ -872,4 +886,428 @@ fn a_volta_continuing_on_the_next_system_has_no_second_label() {
         1,
         "only the system where the volta starts is labelled: {baselines:?}"
     );
+}
+
+/// A repeat sign must keep MuseScore's ink proportions: 0.55 sp thick,
+/// 0.18 sp thin, 0.37 sp between ink edges, and SMuFL `repeatDot` glyphs
+/// centred in the 2nd and 3rd spaces (±0.5 sp from the middle line).
+///
+/// // Port of `tdraw.cpp`'s `draw(BarLine*)` and `drawDots` (v4.7.4), measured
+/// on MuseScore's SVG of `v4/repeat65.mscx`: staff spacing 83.33, thin
+/// stroke 15.00, thick stroke 45.83, stroke centres 61.25 apart (0.735 sp),
+/// dot-to-thin gap 30.81 (0.37 sp), dot centres at +1.5 sp and +2.5 sp.
+#[test]
+fn repeat_barline_has_musescore_stroke_and_dot_geometry() {
+    use scoretk_engrave::style::{
+        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_LINE_WIDTH, THICK_BARLINE_WIDTH,
+        THIN_BARLINE_WIDTH,
+    };
+
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = rest_measure(0);
+    measure.start_bar_line = BarLineType::StartRepeat;
+    measure.end_bar_line = BarLineType::EndRepeat;
+    score.add_measure(measure);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let top = list
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } if item.kind == ItemKind::StaffLine => Some(y),
+            _ => None,
+        })
+        .expect("staff line");
+    // Staff-line rects are centred on their line, so their top edge is
+    // half a stroke above the staff's top line.
+    let staff_top = top + STAFF_LINE_WIDTH / 2;
+    let staff_height = 4 * SP;
+    let smufl_dot = scoretk_smufl::glyph("repeatDot").expect("SMuFL repeatDot");
+    let dot_width = scoretk_smufl::units_to_fixed(smufl_dot.bbox[2] - smufl_dot.bbox[0]);
+
+    let mut strokes: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::BarLine, Geometry::Rect { x, w, h, .. }) if h == staff_height => {
+                Some((x, w))
+            }
+            _ => None,
+        })
+        .collect();
+    strokes.sort_unstable();
+    let mut dots: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { x, y, .. }
+                if item.kind == ItemKind::BarLine && is_repeat_dot(item) =>
+            {
+                Some((x, y))
+            }
+            _ => None,
+        })
+        .collect();
+    dots.sort_unstable();
+
+    assert_eq!(
+        strokes.len(),
+        4,
+        "one thick and one thin per sign: {strokes:?}"
+    );
+    assert_eq!(dots.len(), 4, "two dots per sign: {dots:?}");
+    assert_eq!(strokes[0].1, THICK_BARLINE_WIDTH, "|: thick stroke");
+    assert_eq!(strokes[1].1, THIN_BARLINE_WIDTH, "|: thin stroke");
+    assert_eq!(strokes[2].1, THIN_BARLINE_WIDTH, ":| thin stroke");
+    assert_eq!(strokes[3].1, THICK_BARLINE_WIDTH, ":| thick stroke");
+
+    // Edge-to-edge gaps, not centre-to-centre offsets: the old code glued
+    // the thick stroke to the thin one (5 fixed units instead of 379).
+    // Odd stroke widths round by at most one fixed unit (0.001 sp).
+    let gap = |actual: i32, expected: i32, what: &str| {
+        assert!(
+            (actual - expected).abs() <= 1,
+            "{what}: gap {actual}, expected {expected}"
+        );
+    };
+    gap(
+        strokes[1].0 - (strokes[0].0 + strokes[0].1),
+        BARLINE_SEPARATION,
+        "thick-to-thin gap of |:",
+    );
+    gap(
+        strokes[3].0 - (strokes[2].0 + strokes[2].1),
+        BARLINE_SEPARATION,
+        "thin-to-thick gap of :|",
+    );
+
+    // Dots are sorted by x: `|:` is at the system's left, `:|` at the
+    // measure's right end. Their ink must clear the thin stroke by one
+    // SMuFL gap on each side.
+    gap(
+        strokes[2].0 - (dots[2].0 + dot_width),
+        REPEAT_DOT_SEPARATION,
+        ":| dot-to-stroke gap",
+    );
+    gap(
+        dots[0].0 - (strokes[1].0 + strokes[1].1),
+        REPEAT_DOT_SEPARATION,
+        "|: stroke-to-dot gap",
+    );
+
+    let centre = staff_top + staff_height / 2;
+    for &(x, y) in &dots {
+        assert!(
+            y == centre - SP / 2 || y == centre + SP / 2,
+            "dot at x={x}, y={y} must sit at the 2nd/3rd space centres \
+             {}/{} (staff top {staff_top})",
+            centre - SP / 2,
+            centre + SP / 2
+        );
+    }
+    assert_eq!(dots[0].1, centre - SP / 2);
+    assert_eq!(dots[1].1, centre + SP / 2);
+    assert_eq!(dots[2].1, centre - SP / 2);
+    assert_eq!(dots[3].1, centre + SP / 2);
+}
+
+/// `:|:` (end-start repeat) is the composition of `:|` and `|:`: three
+/// strokes (thin, thick, thin) and two pairs of dots, with symmetric gaps
+/// and the same 2nd/3rd-space dot centres.
+#[test]
+fn end_start_repeat_is_symmetric() {
+    use scoretk_engrave::style::{
+        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_LINE_WIDTH, THICK_BARLINE_WIDTH,
+        THIN_BARLINE_WIDTH,
+    };
+
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = rest_measure(0);
+    measure.end_bar_line = BarLineType::EndStartRepeat;
+    score.add_measure(measure);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let top = list
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } if item.kind == ItemKind::StaffLine => Some(y),
+            _ => None,
+        })
+        .expect("staff line");
+    // Staff-line rects are centred on their line, so their top edge is
+    // half a stroke above the staff's top line.
+    let staff_top = top + STAFF_LINE_WIDTH / 2;
+    let staff_height = 4 * SP;
+    let smufl_dot = scoretk_smufl::glyph("repeatDot").expect("SMuFL repeatDot");
+    let dot_width = scoretk_smufl::units_to_fixed(smufl_dot.bbox[2] - smufl_dot.bbox[0]);
+
+    let mut strokes: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::BarLine, Geometry::Rect { x, w, h, .. }) if h == staff_height => {
+                Some((x, w))
+            }
+            _ => None,
+        })
+        .collect();
+    strokes.sort_unstable();
+    let mut dots: Vec<(i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { x, y, .. }
+                if item.kind == ItemKind::BarLine && is_repeat_dot(item) =>
+            {
+                Some((x, y))
+            }
+            _ => None,
+        })
+        .collect();
+    dots.sort_unstable();
+
+    assert_eq!(strokes.len(), 3, "thin, thick, thin: {strokes:?}");
+    assert_eq!(dots.len(), 4, "two dots on each side: {dots:?}");
+    assert_eq!(strokes[0].1, THIN_BARLINE_WIDTH);
+    assert_eq!(strokes[1].1, THICK_BARLINE_WIDTH);
+    assert_eq!(strokes[2].1, THIN_BARLINE_WIDTH);
+    let gap = |actual: i32, expected: i32, what: &str| {
+        assert!(
+            (actual - expected).abs() <= 1,
+            "{what}: gap {actual}, expected {expected}"
+        );
+    };
+    for pair in strokes.windows(2) {
+        gap(
+            pair[1].0 - (pair[0].0 + pair[0].1),
+            BARLINE_SEPARATION,
+            "stroke pair of :|:",
+        );
+    }
+    gap(
+        strokes[0].0 - (dots[1].0 + dot_width),
+        REPEAT_DOT_SEPARATION,
+        "left dot-to-stroke gap",
+    );
+    gap(
+        dots[2].0 - (strokes[2].0 + strokes[2].1),
+        REPEAT_DOT_SEPARATION,
+        "right stroke-to-dot gap",
+    );
+    let centre = staff_top + staff_height / 2;
+    for &(_, y) in &dots {
+        assert!(
+            y == centre - SP / 2 || y == centre + SP / 2,
+            "dots at {dots:?}"
+        );
+    }
+}
+
+/// At a system start MuseScore puts the clef/key/time header before the
+/// start-repeat bar line (`measurelayout.cpp` / `repeat65`'s 4.7.4 SVG: clef
+/// at 1187, `|:` at 3124). Drawing `|:` at the bare staff edge put its dots
+/// on the clef glyph, especially once the dots got their full SMuFL gap.
+#[test]
+fn start_repeat_at_a_system_start_follows_the_header() {
+    use scoretk_engrave::style::THICK_BARLINE_WIDTH;
+
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = rest_measure(0);
+    measure.start_bar_line = BarLineType::StartRepeat;
+    score.add_measure(measure);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let clef_x = list
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::Clef)
+        .and_then(|item| match item.geometry {
+            Geometry::Glyph { x, .. } => Some(x),
+            _ => None,
+        })
+        .expect("clef glyph");
+    let smufl_clef = scoretk_smufl::glyph("gClef").expect("SMuFL gClef");
+    let clef_right =
+        clef_x + scoretk_smufl::units_to_fixed(smufl_clef.bbox[2] - smufl_clef.bbox[0]);
+    let thick = list
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::BarLine, Geometry::Rect { x, w, .. }) if w == THICK_BARLINE_WIDTH => Some(x),
+            _ => None,
+        })
+        .min()
+        .expect("start-repeat thick stroke");
+    assert!(
+        thick >= clef_right,
+        "the start-repeat bar line must follow the clef: clef ends at {clef_right}, stroke at {thick}"
+    );
+    let dot_x = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { x, .. } if item.kind == ItemKind::BarLine && is_repeat_dot(item) => {
+                Some(x)
+            }
+            _ => None,
+        })
+        .min()
+        .expect("start-repeat dots");
+    assert!(dot_x > clef_right, "dots must clear the clef: {dot_x}");
+}
+
+/// A PianoStaff: one part, two staves joined by a brace, with the bar line
+/// shared between them (`barLineSpan`, as in a MuseScore grand staff).
+/// The three repeat signs cover `|:`, `:|` and `:|:` in the same system.
+fn piano_staff_repeat_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    let mut upper = Staff::new(part);
+    upper.brackets.push(StaffBracket {
+        kind: 1, // accolade
+        span: 2,
+        visible: true,
+    });
+    upper.bar_line_span = true;
+    score.add_staff_with(part, upper);
+    score.add_staff_with(part, Staff::new(part));
+
+    let mut first = rest_measure(0);
+    first.start_bar_line = BarLineType::StartRepeat;
+    score.add_measure(first);
+    let mut second = rest_measure(1);
+    second.end_bar_line = BarLineType::EndRepeat;
+    score.add_measure(second);
+    let mut third = rest_measure(2);
+    third.end_bar_line = BarLineType::EndStartRepeat;
+    score.add_measure(third);
+    score
+}
+
+/// Centres of the five engraved staff lines of one staff.
+fn staff_line_centres(list: &DisplayList, staff: usize) -> Vec<i32> {
+    let mut lines: Vec<i32> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine && item.source.staff() == Some(staff))
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some(y + h / 2),
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// Every repeat sign must put two dots in the 2nd and 3rd spaces of *each*
+/// staff of the group, whatever that staff's magnitude. The strokes stay
+/// shared: one spanning bar per sign, not one bar per staff.
+fn assert_dots_on_every_staff(list: &DisplayList, staff_count: usize, dot_groups: usize) {
+    let lines: Vec<Vec<i32>> = (0..staff_count)
+        .map(|staff| staff_line_centres(list, staff))
+        .collect();
+    for (staff, staff_lines) in lines.iter().enumerate() {
+        assert_eq!(
+            staff_lines.len(),
+            5,
+            "staff {staff} must keep its five lines: {staff_lines:?}"
+        );
+    }
+
+    let mut dots: BTreeMap<(i32, usize), Vec<i32>> = BTreeMap::new();
+    for item in &list.items {
+        if item.kind != ItemKind::BarLine || !is_repeat_dot(item) {
+            continue;
+        }
+        if let Geometry::Glyph { x, y, .. } = item.geometry {
+            let staff = item.source.staff().expect("a staff on the dot");
+            dots.entry((x, staff)).or_default().push(y);
+        }
+    }
+    assert_eq!(
+        dots.len(),
+        dot_groups,
+        "one pair of dots per staff and per side of a repeat: {dots:?}"
+    );
+    for ((x, staff), mut ys) in dots {
+        ys.sort_unstable();
+        let staff_lines = &lines[staff];
+        let step = (staff_lines[4] - staff_lines[0]) / 4;
+        let expected = [staff_lines[0] + 3 * step / 2, staff_lines[0] + 5 * step / 2];
+        assert_eq!(
+            ys.len(),
+            2,
+            "staff {staff} at x={x} has {} dots: {ys:?}",
+            ys.len()
+        );
+        assert!(
+            // A small staff's magnitude (0.7) rounds each glyph's scaled
+            // position by a few fixed units (0.001 sp).
+            (ys[0] - expected[0]).abs() <= 4 && (ys[1] - expected[1]).abs() <= 4,
+            "dots at x={x} on staff {staff} must sit in its 2nd/3rd spaces \
+             {} and {}, got {ys:?} (lines {staff_lines:?})",
+            expected[0],
+            expected[1]
+        );
+    }
+
+    // The group's strokes span from the top line of the first staff to the
+    // bottom line of the last one: they are not repeated on each staff.
+    let span = lines[1][4] - lines[0][0];
+    let spanning: Vec<i32> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some((y, h)),
+            _ => None,
+        })
+        .filter(|(_, h)| *h >= span - 1)
+        .map(|(y, _)| y)
+        .collect();
+    assert!(
+        spanning.len() >= 7,
+        "|:, :| and :|: need seven spanning strokes: {spanning:?}"
+    );
+    assert!(
+        spanning.iter().all(|&y| y == lines[0][0]),
+        "spanned strokes start at the group's top line: {spanning:?}"
+    );
+}
+
+#[test]
+fn each_staff_of_a_piano_staff_gets_its_own_repeat_dots() {
+    let score = piano_staff_repeat_score();
+    let list = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    // |: and :| have one pair per staff, :|: has one pair on each side:
+    // (1 + 1 + 2) x 2 staves = 8 groups of dots.
+    assert_dots_on_every_staff(&list, 2, 8);
+}
+
+#[test]
+fn repeat_dots_follow_a_reduced_staff_magnitude() {
+    let mut score = piano_staff_repeat_score();
+    // An ossia/cue staff inside the group: its spatium (and therefore its
+    // interline spaces) is smaller than the first staff's.
+    score.staves[1].small = true;
+    let list = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    assert!(
+        staff_line_centres(&list, 1)[1] - staff_line_centres(&list, 1)[0]
+            < staff_line_centres(&list, 0)[1] - staff_line_centres(&list, 0)[0]
+    );
+    assert_dots_on_every_staff(&list, 2, 8);
 }
