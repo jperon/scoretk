@@ -96,3 +96,61 @@ fn v2_and_layer_2_stay_separate() {
     // sans écraser la voix 2 de la layer 2/V1 (schéma `layer * 2 + v1v2`).
     assert_eq!(voices(&two_frames(true)), vec![0, 3]);
 }
+
+fn six_streams_xml() -> String {
+    let mut frames = String::new();
+    let mut holders = String::new();
+    let mut entries = String::new();
+    let mut entnum = 1;
+    // Couches 1, 3 et 4, chacune avec un flux V1 et un flux V2 (une même
+    // frame enchaîne les deux flux, comme dans `crazy_jumps.musx`) : six
+    // entrées simultanées pour quatre voix seulement dans le pivot.
+    for (layer, frame) in [(1, 1), (3, 2), (4, 3)] {
+        let first = entnum;
+        let second = entnum + 1;
+        frames.push_str(&format!(
+            r#"<frameSpec cmper="{frame}" inci="0"><startEntry>{first}</startEntry><endEntry>{second}</endEntry></frameSpec>"#
+        ));
+        holders.push_str(&format!("<frame{layer}>{frame}</frame{layer}>"));
+        for (entry, v2) in [(first, ""), (second, "<v2/>")] {
+            entries.push_str(&format!(
+                r#"<entry entnum="{entry}" next="{second}"><dura>1024</dura><numNotes>1</numNotes><isValid/><isNote/>{v2}
+                   <note id="1"><harmLev>{entry}</harmLev><harmAlt>0</harmAlt></note></entry>"#
+            ));
+        }
+        entnum += 2;
+    }
+    format!(
+        r#"<?xml version="1.0"?><finale><others>
+      <partDef cmper="1"><partOrder>0</partOrder><defaultNameStaff>1</defaultNameStaff></partDef>
+      <staffSpec cmper="1"><staffLines>5</staffLines></staffSpec>
+      <instUsed cmper="0" inci="0" part="1"><inst>1</inst></instUsed>
+      <measSpec cmper="1"><beats>4</beats><divbeat>1024</divbeat></measSpec>
+      {frames}
+    </others><details>
+      <gfhold cmper1="1" cmper2="1"><clefID>0</clefID>{holders}</gfhold>
+    </details><entries>{entries}</entries></finale>"#
+    )
+}
+
+#[test]
+fn v2_with_layers_3_and_4_loses_no_note() {
+    // denigma numérote huit flux par portée (`musicxml.h:84-90`) ; le pivot
+    // n'en a que quatre. Les flux surnuméraires sont fusionnés dans les
+    // accords d'une voix libre, jamais écrasés silencieusement.
+    let score = read_musx(&musx_from_xml(&six_streams_xml())).unwrap();
+    let attached: usize = score
+        .measures
+        .iter()
+        .flat_map(|measure| &measure.segments)
+        .flat_map(|segment| segment.elements().iter().flatten())
+        .filter_map(|item| item.as_chord_rest())
+        .filter_map(|chord_rest| chord_rest.chord_ref())
+        .map(|chord| chord.notes.len())
+        .sum();
+    assert_eq!(
+        attached, 6,
+        "six flux doivent restersix notes dans les mesures"
+    );
+    assert_eq!(voices(&six_streams_xml()), vec![0, 1, 2, 3]);
+}

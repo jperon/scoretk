@@ -79,12 +79,78 @@ fn non_slur_smart_shape_is_ignored() {
 }
 
 #[test]
-fn degenerate_same_entry_slur_is_ignored() {
-    // musxdom `tests/entries/slurs.cpp:160-168` : un slur dont les deux
-    // extrémités sont la même entrée n'a pas d'étendue valide.
+fn same_entry_slur_is_kept_as_a_zero_length_spanner() {
+    // musxdom `tests/entries/slurs.cpp:160-168` ne classe comme `InvalidSpan`
+    // qu'une étendue *à rebours* : quand les deux extrémités sont la même
+    // entrée, la ligne reste valable (`Contour::Down`). denigma
+    // (`src/classify/smartshapes.cpp:541-546`, `musicxml_smartshapes.cpp:344-391`)
+    // attache alors `curveStart` et `curveStop` aux deux notes de cette entrée.
     let xml = slur_xml("slurAuto").replace("<entryNum>2</entryNum>", "<entryNum>1</entryNum>");
     let score = read_musx(&musx_from_xml(&xml)).unwrap();
-    assert!(score.spanners.is_empty());
+    assert_eq!(score.spanners.len(), 1);
+    let slur = &score.spanners[0];
+    assert_eq!(slur.kind, SpannerType::Slur);
+    assert_eq!(slur.start.tick, slur.end.tick);
+    assert_eq!(slur.start.track, slur.end.track);
+    assert_eq!(slur.start.tick, scoretk_core::model::Fraction::ZERO);
+}
+
+fn beat_slur_xml() -> String {
+    let mut entries = String::new();
+    for entnum in 1..=4 {
+        let next = if entnum == 4 { 0 } else { entnum + 1 };
+        entries.push_str(&format!(
+            r#"<entry entnum="{entnum}" next="{next}"><dura>1024</dura><numNotes>1</numNotes><isValid/><isNote/>
+                 <note id="1"><harmLev>0</harmLev><harmAlt>0</harmAlt></note></entry>"#
+        ));
+    }
+    format!(
+        r#"<?xml version="1.0"?><finale><others>
+      <partDef cmper="1"><partOrder>0</partOrder><defaultNameStaff>1</defaultNameStaff></partDef>
+      <staffSpec cmper="1"><staffLines>5</staffLines></staffSpec>
+      <instUsed cmper="0" inci="0" part="1"><inst>1</inst></instUsed>
+      <measSpec cmper="1"><beats>4</beats><divbeat>1024</divbeat></measSpec>
+      <frameSpec cmper="1" inci="0"><startEntry>1</startEntry><endEntry>4</endEntry></frameSpec>
+      <smartShape cmper="7"><shapeType>slurUp</shapeType>
+        <startTermSeg><endPt><inst>1</inst><meas>1</meas><edu>1024</edu></endPt></startTermSeg>
+        <endTermSeg><endPt><inst>1</inst><meas>1</meas><edu>2048</edu></endPt></endTermSeg>
+      </smartShape>
+    </others><details>
+      <gfhold cmper1="1" cmper2="1"><clefID>0</clefID><frame1>1</frame1></gfhold>
+    </details><entries>{entries}</entries></finale>"#
+    )
+}
+
+#[test]
+fn beat_attached_slur_uses_edu_endpoints() {
+    // denigma `src/classify/smartshapes.cpp:541-544` résout les extrémités
+    // sans `entryNum` par `calcAssociatedEntry()` (positions EDU), puis
+    // `musicxml_smartshapes.cpp:319-340` ancre les extrémités flottantes.
+    let score = read_musx(&musx_from_xml(&beat_slur_xml())).unwrap();
+    assert_eq!(score.spanners.len(), 1);
+    let slur = &score.spanners[0];
+    let staff = score.staves[0].id;
+    assert_eq!(slur.start.tick, scoretk_core::model::Fraction::new(1, 4));
+    assert_eq!(slur.end.tick, scoretk_core::model::Fraction::new(1, 2));
+    assert_eq!(slur.start.track, Track::new(staff, 0));
+    assert_eq!(slur.end.track, Track::new(staff, 0));
+}
+
+fn corpus_slur_ties() -> Option<scoretk_core::model::Score> {
+    let directory = std::env::var("SCORETK_FINALE_CORPUS_DIR").ok()?;
+    let bytes = std::fs::read(std::path::Path::new(&directory).join("slur_ties.musx")).unwrap();
+    Some(read_musx(&bytes).unwrap())
+}
+
+#[test]
+fn slur_ties_keeps_the_same_entry_shapes() {
+    // Les six formes `slur*` de `slur_ties.musx` produisent six spanners :
+    // deux avec des extrémités sur la même entrée (23 et 38) et quatre
+    // attachées au temps (positions EDU), dont deux aux extrémités confondues.
+    let Some(score) = corpus_slur_ties() else {
+        return;
+    };
+    assert_eq!(score.spanners.len(), 6);
 }
 
 fn corpus_score() -> Option<scoretk_core::model::Score> {

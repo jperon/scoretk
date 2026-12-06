@@ -75,6 +75,40 @@ fn corelli_slur_count_matches_the_finale_export() {
 }
 
 #[test]
+fn corelli_tie_convention_matches_the_finale_export() {
+    // musx2mxl n'écrit que `<tie>`, alors que l'export MusicXML de Finale
+    // (et MuseScore 4.7.4) écrit aussi `<tied>` pour la même liaison. Le
+    // tableau corpus 92/48 compare ces deux conventions, pas des liaisons
+    // surnuméraires.
+    let (Ok(path), Ok(export)) = (
+        std::env::var("SCORETK_FINALE_CORPUS"),
+        std::env::var("SCORETK_FINALE_EXPORT"),
+    ) else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let score = scoretk::read(&bytes, Format::Musx).unwrap();
+    let xml = scoretk::write(&score, Format::MusicXml, &Options::default()).unwrap();
+    let ours = String::from_utf8(xml).unwrap();
+    let reference = std::fs::read_to_string(export).unwrap();
+    let count = |text: &str, tag: &str| text.matches(tag).count();
+    for tag in [
+        "<tie type=\"start\"/>",
+        "<tie type=\"stop\"/>",
+        "<tied type=\"start\"/>",
+        "<tied type=\"stop\"/>",
+    ] {
+        assert_eq!(count(&ours, tag), count(&reference, tag), "balise {tag}");
+    }
+    // Aucune liaison surnuméraire : chaque `<tie>` est accompagné de son
+    // `<tied>` (doublage propre à la convention MuseScore/Finale).
+    assert_eq!(
+        count(&ours, "<tie type=\"start\"/>"),
+        count(&ours, "<tied type=\"start\"/>")
+    );
+}
+
+#[test]
 fn facade_reads_musx_and_refuses_to_write_it() {
     let bytes = musx();
     assert_eq!(Format::from_extension("musx"), Some(Format::Musx));
