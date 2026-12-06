@@ -71,10 +71,7 @@ fn engraver_character_46_is_staccato() {
 
 #[test]
 fn strong_accent_direction_comes_from_the_character() {
-    assert_eq!(
-        articulation_kinds(94),
-        vec![ArticulationType::Marcato]
-    );
+    assert_eq!(articulation_kinds(94), vec![ArticulationType::Marcato]);
 }
 
 #[test]

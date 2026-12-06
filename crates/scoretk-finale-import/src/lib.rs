@@ -27,6 +27,7 @@
 
 use scoretk_core::model::Score;
 
+pub mod articulations;
 pub mod container;
 pub mod document;
 pub mod reader;

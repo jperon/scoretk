@@ -60,6 +60,7 @@ fn build_score(document: &Document) -> Result<Score> {
 
     let staff_specs = document.index_by("others", "staffSpec", "cmper");
     let clef_defs = clef_definitions(document);
+    let articulation_defs = document.index_by("others", "articDef", "cmper");
     let parts = read_parts(document, &staff_specs, &mut score);
     if parts.is_empty() || score.staves.is_empty() {
         return Err(Error::InvalidDocument("aucune partie ou portée".to_owned()));
@@ -152,6 +153,13 @@ fn build_score(document: &Document) -> Result<Score> {
             ChordRest::rest(duration)
         };
         chord_rest.ticks = Some(fraction_from_edu(located.duration));
+        if let ChordRestKind::Chord(ref mut chord) = chord_rest.kind {
+            chord.articulations = crate::articulations::read_articulations(
+                document,
+                located.entnum,
+                &articulation_defs,
+            );
+        }
         if let Some(tuplet) = tuplets.get(&(located.staff, located.layer, located.entnum)) {
             chord_rest.tuplet = Some(*tuplet);
         }
