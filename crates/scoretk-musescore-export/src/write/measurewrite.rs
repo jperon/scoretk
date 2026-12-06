@@ -126,7 +126,15 @@ pub(crate) fn write_measure(
             }
             xml.end_element();
         }
-        if measure.line_break {
+        // `TWrite::write(const LayoutBreak*)` sérialise
+        // `LayoutBreakType::PAGE` et `LINE` sous des sous-types distincts
+        // (`engraving/dom/layoutbreak.h:66-67`). `page_break` implique
+        // `line_break` dans le pivot : n'écrire qu'un saut.
+        if measure.page_break {
+            xml.start_element("LayoutBreak", &[]);
+            xml.tag("subtype", "page");
+            xml.end_element();
+        } else if measure.line_break {
             xml.start_element("LayoutBreak", &[]);
             xml.tag("subtype", "line");
             xml.end_element();

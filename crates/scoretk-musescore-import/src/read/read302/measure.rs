@@ -90,19 +90,22 @@ pub(crate) fn read_measure(
                     .push(scoretk_core::model::RepeatMark::Jump(jump));
             }
             // `<LayoutBreak><subtype>line|page</subtype>` : la mesure finit un
-            // système. Un saut de section n'en est pas un pour l'export (pas de
-            // barre de courtoisie).
+            // système ; `page` porte en plus le saut de page. Un saut de
+            // section n'en est pas un pour l'export (pas de barre de
+            // courtoisie).
             // Un saut de section porte sur la mesure suivante : il est traité
             // par `read302::read_staff`, pas ici.
             "LayoutBreak" => {
-                if matches!(
-                    child
-                        .child("subtype")
-                        .map(|node| node.trimmed_text())
-                        .as_deref(),
-                    Some("line" | "page")
-                ) {
-                    reader.score.measures[index].line_break = true;
+                match child
+                    .child("subtype")
+                    .map(|node| node.trimmed_text())
+                    .as_deref()
+                {
+                    // `LayoutBreak::isPageBreak` / `isLineBreak`
+                    // (`engraving/dom/layoutbreak.h:66-67`).
+                    Some("page") => reader.score.measures[index].set_page_break(),
+                    Some("line") => reader.score.measures[index].line_break = true,
+                    _ => {}
                 }
             }
             // `<noOffset>` : décalage de numérotation (`read206.cpp:3117`).
