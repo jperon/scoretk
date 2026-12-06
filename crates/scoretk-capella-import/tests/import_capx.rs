@@ -244,3 +244,127 @@ fn reads_notes_measures_and_lyrics() {
         .collect();
     assert_eq!(syllables, ["Sa", "lu"]);
 }
+
+fn layout_score() -> scoretk_core::model::Score {
+    read_capx(&zip_xml(include_str!("data/layout.score.xml"))).expect("CapXML valide")
+}
+
+/// `CapXML-5.4.0.xsd`, type `Pages` : `paperSize`, `paperSizeX/Y` et les quatre
+/// marges sont des `Millimeter`, `landscape` inverse largeur/hauteur. Le pivot
+/// porte ces valeurs en pouces dans `StyleSettings` (`style.rs`).
+#[test]
+fn reads_page_size_and_margins_into_the_style() {
+    let score = layout_score();
+    let style = &score.engraving.style;
+    assert!(
+        (style.page_width_in - 11.0).abs() < 0.01,
+        "Letter en paysage"
+    );
+    assert!((style.page_height_in - 8.5).abs() < 0.01);
+    assert!((style.page_odd_left_margin_in - 20.0 / 25.4).abs() < 1e-6);
+    assert!((style.page_odd_top_margin_in - 15.0 / 25.4).abs() < 1e-6);
+    assert!((style.page_odd_right_margin_in - 25.0 / 25.4).abs() < 1e-6);
+    assert!((style.page_odd_bottom_margin_in - 18.0 / 25.4).abs() < 1e-6);
+    assert!((style.page_even_left_margin_in - 20.0 / 25.4).abs() < 1e-6);
+}
+
+/// `capxLayoutDistances` (`capxml.cpp:1228-1244`) lit `staffLines/@normal`
+/// (millimètres) et `staffLines/@small`, et `convertCapella`
+/// (`capella.cpp:1189-1191`) en tire `Spatium` et `smallStaffMag`. Les
+/// distances `systems/@between` et `staffLayout/distances` sont en unités
+/// « staffline distance » (`xsd:Gap` du schéma) : le pivot les porte dans
+/// `StyleSettings` (`style.rs`).
+#[test]
+fn reads_staff_and_system_distances_into_the_style() {
+    let score = layout_score();
+    let style = &score.engraving.style;
+    assert_eq!(style.spatium_mm, 2.0);
+    assert!((style.small_staff_mag - 0.55).abs() < 1e-9);
+    assert_eq!(style.min_system_distance_sp, 11.0);
+    assert_eq!(style.frame_system_distance_sp, 8.0);
+    assert_eq!(style.staff_distance_sp, 9.0);
+    assert_eq!(style.akkolade_distance_sp, 5.0);
+}
+
+/// `convertCapella` (`capella.cpp:1363-1383`) pose un `LayoutBreak::LINE` à la
+/// fin de chaque `CapSystem`. Le pivot n'a pas de drapeau de page distinct :
+/// comme le lecteur MusicXML (`pass1.rs:619-631`), les deux ruptures se lisent
+/// dans `Measure::line_break`.
+#[test]
+fn reads_system_and_page_breaks_as_line_breaks() {
+    let score = layout_score();
+    assert_eq!(score.measures.len(), 3);
+    assert!(score.measures[1].line_break, "deux systèmes dans la source");
+    assert!(!score.measures[0].line_break);
+    assert!(!score.measures[2].line_break);
+    assert_eq!(
+        score.engraving.style.first_system_indentation_sp, 3.0,
+        "system/@leftIndent du premier système"
+    );
+}
+
+/// `readCapxDrawObjectArray` (`capxml.cpp:759-765`) lit `<text>` et ignore
+/// `<richText>`. Un `<text>` ancré à une page devient un titre/compositeur/
+/// parolier selon `align` (`capella.cpp:1293-1335`) ; ancré à une durée, il
+/// devient un `StaffText` (`capella.cpp:280-330`).
+#[test]
+fn reads_page_texts_as_credits_and_chord_texts_as_staff_text() {
+    use scoretk_core::model::{Annotation, CreditStyle};
+
+    let score = layout_score();
+    let styles: Vec<_> = score
+        .engraving
+        .credits
+        .iter()
+        .map(|credit| credit.style.clone())
+        .collect();
+    assert_eq!(
+        styles,
+        vec![
+            CreditStyle::Title,
+            CreditStyle::Composer,
+            CreditStyle::Lyricist
+        ]
+    );
+    assert_eq!(score.engraving.credits[0].text.plain(), "Layout Title");
+    assert_eq!(score.engraving.credits[1].text.plain(), "Layout Composer");
+    let track = Track::new(StaffId::from_index(0), 0);
+    let mut staff_texts = Vec::new();
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for annotation in segment.annotations_on(track) {
+                if let Annotation::StaffText(text) = annotation {
+                    staff_texts.push(text.text.plain().to_owned());
+                }
+            }
+        }
+    }
+    assert_eq!(staff_texts, vec!["first".to_owned()]);
+}
+
+/// `<wedge decrescendo>` est un soufflet (`capxml.cpp:783-787`,
+/// `capella.cpp:1101-1130`) ; `<richText>` n'a pas de contenu inline dans le
+/// schéma (`RichText` : `file`, `fileHtml`, `textFormat`, géométrie) et est
+/// signalé comme perte, pas confondu avec un texte lu.
+#[test]
+fn reads_decrescendo_and_reports_unreadable_rich_text() {
+    use scoretk_core::model::{HairpinType, Layers, SpannerType};
+
+    let score = layout_score();
+    assert!(score
+        .spanners
+        .iter()
+        .any(|spanner| matches!(spanner.kind, SpannerType::Hairpin(HairpinType::Diminuendo))));
+    assert!(score
+        .spanners
+        .iter()
+        .any(|spanner| matches!(spanner.kind, SpannerType::Volta)));
+    let rich = score
+        .report
+        .losses
+        .iter()
+        .filter(|loss| loss.item.contains("richText"))
+        .count();
+    assert_eq!(rich, 2, "une ancrée à la page, une ancrée à une durée");
+    assert!(score.report.lost(Layers::ENGRAVING) > 0);
+}

@@ -34,10 +34,11 @@ use scoretk_capella_common::{
 };
 use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, ChordRest, Clef,
-    ClefType, Dynamic, Fermata, FermataType, Fraction, GraceChord, GraceType, HairpinType, Key,
-    KeySig, Lyrics, LyricsSyllabic, Measure, Note, NoteHeadGroup, NoteId, Part, PartId, Placement,
-    Score, Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff,
-    StaffBracket, StaffId, StemDirection, TimeSig, TimeSigType, Track, Tuplet, TupletId, VoltaInfo,
+    ClefType, Credit, CreditJustify, CreditStyle, Dynamic, Fermata, FermataType, Fraction,
+    GraceChord, GraceType, HairpinType, Key, KeySig, Lyrics, LyricsSyllabic, Measure, Note,
+    NoteHeadGroup, NoteId, OttavaType, Part, PartId, Placement, RichText, Score, Segment,
+    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StaffBracket, StaffId,
+    StaffText, StemDirection, TextFormat, TimeSig, TimeSigType, Track, Tuplet, TupletId, VoltaInfo,
 };
 
 use crate::model::{Bracket, Capella, DrawObject, DurEvent, Event, Head, TupletSpec};
@@ -69,10 +70,24 @@ pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
         .metadata
         .msc_version
         .clone_from(&cap.info.encoding_software);
+    apply_layout(&mut score, cap);
     let mut streams = collect_streams(cap);
     let layout_to_staff = build_parts(cap, &mut score);
     let (boundaries, changes) = measure_boundaries(cap, &streams);
     build_measures(cap, &mut score, &boundaries, &changes);
+    apply_system_breaks(&mut score, cap, &boundaries);
+    for page_text in &cap.page_texts {
+        if let crate::model::PageText::Text(text) = page_text {
+            score.engraving.credits.push(page_credit(text));
+        } else {
+            score.report.record(
+                Layers::TEXT,
+                "richText ancré à la page : contenu dans un fichier RTF/HTML externe absent de l'archive",
+                None,
+                None,
+            );
+        }
+    }
 
     // Les n-olets n'ont pas de conteneur dans CapXML : ils sont reconstruits
     // par comptage, comme `readCapxVoice` (`capxml.cpp:833-933`).
@@ -211,14 +226,8 @@ pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
                     }
                     for draw in &dur.draw {
                         match draw {
-                            DrawObject::Text {
-                                font,
-                                text,
-                                x,
-                                y,
-                                align,
-                            } => {
-                                let annotation = glyph_annotation(&mut score, font, text);
+                            DrawObject::Text(text) => {
+                                let annotation = glyph_annotation(&mut score, text);
                                 add_annotation(
                                     &mut score,
                                     measure_index,
@@ -226,13 +235,33 @@ pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
                                     track,
                                     annotation,
                                 );
+                                if text.align != "left" {
+                                    score.report.record(
+                                        Layers::ENGRAVING,
+                                        format!(
+                                            "alignement « {} » du texte CapXML non conservé",
+                                            text.align
+                                        ),
+                                        Some(*dur_tick),
+                                        Some(track),
+                                    );
+                                }
                                 score.report.record(
                                     Layers::ENGRAVING,
-                                    format!("position de texte CapXML ({x}, {y}, {align}) non conservée"),
+                                    format!(
+                                        "position de texte CapXML ({}, {}) non conservée",
+                                        text.x, text.y
+                                    ),
                                     Some(*dur_tick),
                                     Some(track),
                                 );
                             }
+                            DrawObject::RichText { .. } => score.report.record(
+                                Layers::TEXT,
+                                "richText CapXML : contenu dans un fichier RTF/HTML externe absent de l'archive",
+                                Some(*dur_tick),
+                                Some(track),
+                            ),
                             DrawObject::Skipped(kind) => score.report.record(
                                 Layers::ENGRAVING,
                                 format!("objet graphique {kind} ignoré"),
@@ -275,19 +304,165 @@ pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
             Annotation::Tempo(tempo),
         );
     }
+    Ok(score)
+}
+
+/// `capLayout` / `capxLayout` (`capella.cpp:1186-1191`, `capxml.cpp:1228-1244`)
+/// et `Pages` du schéma CapXML : le pivot n'a pas d'objets de mise en page,
+/// mais `StyleSettings` porte la géométrie de page, le spatium, les distances
+/// entre portées et l'indentation du premier système.
+fn apply_layout(score: &mut Score, cap: &Capella) {
+    let style = &mut score.engraving.style;
+    let two_sided = cap.pages.iter().any(|page| page.even);
+    style.page_two_sided = two_sided;
+    for page in &cap.pages {
+        if let (Some(width), Some(height)) = (page.width_mm, page.height_mm) {
+            style.page_width_in = width / 25.4;
+            style.page_height_in = height / 25.4;
+        }
+        let margins = [page.left_mm, page.top_mm, page.right_mm, page.bottom_mm];
+        for (index, margin) in margins.into_iter().enumerate() {
+            let Some(margin) = margin else {
+                continue;
+            };
+            // Une page sans `@even` s'applique aux deux ; avec deux éléments
+            // `<pages>`, le second ne concerne que les pages paires.
+            if !page.even || !two_sided {
+                set_margin(style, false, index, margin);
+            }
+            if page.even || !two_sided {
+                set_margin(style, true, index, margin);
+            }
+        }
+    }
+    if let Some((small, normal)) = cap.staff_lines {
+        if normal > 0.0 && small > 0.0 {
+            style.spatium_mm = normal;
+            style.small_staff_mag = small / normal;
+        }
+    }
+    if let Some((top, between)) = cap.system_distances {
+        if between > 0.0 {
+            style.min_system_distance_sp = between;
+        }
+        if top > 0.0 {
+            // `capella.cpp:1338-1348` utilise `topDist` comme hauteur d'un
+            // cadre vertical ; le pivot n'a que la distance cadre→système.
+            style.frame_system_distance_sp = top;
+        }
+    }
+    let max_top = cap
+        .layouts
+        .iter()
+        .filter_map(|layout| layout.distance_top)
+        .fold(0.0, f64::max);
+    let max_bottom = cap
+        .layouts
+        .iter()
+        .filter_map(|layout| layout.distance_bottom)
+        .fold(0.0, f64::max);
+    if max_top > 0.0 {
+        style.akkolade_distance_sp = max_top;
+    }
+    if max_bottom > 0.0 {
+        style.staff_distance_sp = max_bottom;
+    }
+    if let Some(indent) = cap.systems.first().and_then(|system| system.left_indent) {
+        if indent >= 0 {
+            style.first_system_indentation_sp = f64::from(indent);
+            style.enable_indentation_on_first_system = true;
+        }
+    }
+}
+
+/// Marge 0 = gauche, 1 = haut, 2 = droite, 3 = bas ; les valeurs CapXML sont
+/// en millimètres, le pivot en pouces.
+fn set_margin(style: &mut scoretk_core::model::StyleSettings, even: bool, index: usize, mm: f64) {
+    let inches = mm / 25.4;
+    match (even, index) {
+        (true, 0) => style.page_even_left_margin_in = inches,
+        (true, 1) => style.page_even_top_margin_in = inches,
+        (true, 2) => style.page_even_right_margin_in = inches,
+        (true, 3) => style.page_even_bottom_margin_in = inches,
+        (false, 0) => style.page_odd_left_margin_in = inches,
+        (false, 1) => style.page_odd_top_margin_in = inches,
+        (false, 2) => style.page_odd_right_margin_in = inches,
+        (false, 3) => style.page_odd_bottom_margin_in = inches,
+        _ => {}
+    }
+}
+
+/// `convertCapella` (`capella.cpp:1363-1383`) pose un `LayoutBreak::LINE` à la
+/// fin de chaque système. Comme le lecteur MusicXML (`pass1.rs:619-631`), le
+/// pivot ne distingue pas saut de ligne et saut de page.
+fn apply_system_breaks(score: &mut Score, cap: &Capella, boundaries: &[Fraction]) {
+    let mut offset = Fraction::ZERO;
+    let ends: Vec<Fraction> = cap
+        .systems
+        .iter()
+        .map(|system| {
+            let end = system
+                .staves
+                .iter()
+                .flat_map(|staff| staff.voices.iter())
+                .map(|voice| voice.tick)
+                .max()
+                .unwrap_or_default();
+            offset += end;
+            offset
+        })
+        .collect();
+    for end in ends.iter().take(ends.len().saturating_sub(1)) {
+        let index = measure_ending_at(boundaries, *end);
+        if *end > Fraction::ZERO && index < score.measures.len() {
+            score.measures[index].line_break = true;
+        }
+    }
     for system in &cap.systems {
         if system.page_break {
-            // MuseScore 4.7.4 recalcule les systèmes et ne garde que les
-            // ruptures explicites ; la position CapXML est une perte L5.
             score.report.record(
                 Layers::ENGRAVING,
-                "rupture de page CapXML non conservée",
+                "rupture de page CapXML conservée comme saut de système (pas de drapeau de page dans le pivot)",
                 None,
                 None,
             );
         }
     }
-    Ok(score)
+}
+
+/// Mesure qui se termine au tick donné, ou celle qui le contient.
+fn measure_ending_at(boundaries: &[Fraction], tick: Fraction) -> usize {
+    let index = boundaries
+        .partition_point(|start| *start < tick)
+        .saturating_sub(1);
+    if index > 0 && boundaries[index] == tick {
+        index - 1
+    } else {
+        index
+    }
+}
+
+/// `<text>` ancré à la page : `textalign` 0/1/2 → parolier/titre/compositeur
+/// (`capella.cpp:1293-1335`), comme un `Credit` du modèle.
+fn page_credit(text: &crate::model::TextData) -> Credit {
+    let (style, justify) = match text.align.as_str() {
+        "center" => (CreditStyle::Title, CreditJustify::Center),
+        "right" => (CreditStyle::Composer, CreditJustify::Right),
+        _ => (CreditStyle::Lyricist, CreditJustify::Left),
+    };
+    let format = TextFormat {
+        font_family: (!text.face.is_empty()).then(|| text.face.clone()),
+        font_size: (text.height > 0.0).then_some(text.height),
+        italic: text.italic,
+        bold: text.bold,
+        ..TextFormat::default()
+    };
+    let mut credit = Credit::new(RichText::from_markup_with(&text.content, &format), style);
+    credit.justify = justify;
+    if text.height > 0.0 {
+        credit.font_size = Some(text.height);
+    }
+    credit
 }
 
 /// Toutes les voix de tous les systèmes, aplaties par layout et numéro de voix.
@@ -752,7 +927,9 @@ fn span_end(events: &[Event], position: usize, draw: &DrawObject) -> Fraction {
         DrawObject::Slur { note_range }
         | DrawObject::Wedge { note_range, .. }
         | DrawObject::Volta { note_range, .. }
-        | DrawObject::Trill { note_range, .. } => *note_range,
+        | DrawObject::Trill { note_range, .. }
+        | DrawObject::OctaveClef { note_range, .. }
+        | DrawObject::RichText { note_range } => *note_range,
         _ => 0,
     };
     let mut remaining = range;
@@ -803,9 +980,9 @@ fn add_annotation(
 
 /// Textes `capella3` : nuances, points d'orgue et arpèges, pas du texte
 /// (`format-ref/capella.md` §7). Les autres polices donnent du texte de portée.
-fn glyph_annotation(score: &mut Score, font: &str, text: &str) -> Annotation {
-    if font == "capella3" {
-        if let Some(glyph) = text.chars().next() {
+fn glyph_annotation(score: &mut Score, text: &crate::model::TextData) -> Annotation {
+    if text.face == "capella3" {
+        if let Some(glyph) = text.content.chars().next() {
             if let Some(dynamic) = glyph_dynamic(glyph) {
                 let mut result = Dynamic::new(dynamic);
                 result.placement = Placement::Below;
@@ -817,12 +994,21 @@ fn glyph_annotation(score: &mut Score, font: &str, text: &str) -> Annotation {
         }
         score.report.record(
             Layers::TEXT,
-            format!("glyphe capella3 « {text} » non converti"),
+            format!("glyphe capella3 « {} » non converti", text.content),
             None,
             None,
         );
     }
-    Annotation::StaffText(scoretk_core::model::StaffText::new(text))
+    let format = TextFormat {
+        font_family: (!text.face.is_empty()).then(|| text.face.clone()),
+        font_size: (text.height > 0.0).then_some(text.height),
+        italic: text.italic,
+        bold: text.bold,
+        ..TextFormat::default()
+    };
+    let mut staff_text = StaffText::new(text.content.clone());
+    staff_text.text = RichText::from_markup_with(&text.content, &format);
+    Annotation::StaffText(staff_text)
 }
 
 fn build_spanners(score: &mut Score, spanned: &[(DrawObject, Fraction, Fraction, Track)]) {
@@ -872,6 +1058,21 @@ fn build_spanners(score: &mut Score, spanned: &[(DrawObject, Fraction, Fraction,
                     None
                 };
                 score.add_spanner(spanner);
+            }
+            // `OctaveClef` du schéma CapXML : la ligne d'octave a son
+            // équivalent direct dans le pivot.
+            DrawObject::OctaveClef { octave, .. } => {
+                let kind = match octave {
+                    -2 => OttavaType::FifteenthDown,
+                    -1 => OttavaType::OctaveDown,
+                    2 => OttavaType::FifteenthUp,
+                    _ => OttavaType::OctaveUp,
+                };
+                score.add_spanner(Spanner::new(
+                    SpannerType::Ottava(kind),
+                    anchor_start,
+                    anchor_end,
+                ));
             }
             _ => {}
         }

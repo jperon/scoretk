@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<score xmlns="http://www.capella.de/CapXML/2.0">
+  <info><encodingSoftware>scoretk test fixture (CC0-1.0)</encodingSoftware></info>
+  <layout>
+    <pages left="20" top="15" right="25" bottom="18" paperSize="Letter" landscape="true"/>
+    <distances>
+      <staffLines small="1.1" normal="2"/>
+      <systems top="8" between="11"/>
+    </distances>
+    <staves>
+      <staffLayout description="Upper">
+        <notation defaultClef="treble"><barlines mode="full" from="1" to="2"/></notation>
+        <distances lineDist="normal" top="5" bottom="9"/>
+        <instrument name="Piano" abbrev="Pno."><name>Piano</name><abbrev>Pno.</abbrev><pairName/><pairAbbrev/></instrument>
+        <sound instr="0" volume="90"/>
+      </staffLayout>
+      <staffLayout description="Lower">
+        <notation defaultClef="bass"><barlines mode="full" from="1" to="2"/></notation>
+        <distances lineDist="normal" top="5" bottom="9"/>
+        <instrument name="Piano" abbrev="Pno."><name>Piano</name><abbrev>Pno.</abbrev><pairName/><pairAbbrev/></instrument>
+        <sound instr="0" volume="90"/>
+      </staffLayout>
+    </staves>
+    <brackets><bracket from="0" to="1" curly="true"/></brackets>
+  </layout>
+  <pageObjects>
+    <drawObj>
+      <text x="0" y="10" align="center"><font face="Times New Roman" height="22"/><content>Layout Title</content></text>
+    </drawObj>
+    <drawObj>
+      <text x="0" y="0" align="right"><font face="Times New Roman" height="10"/><content>Layout Composer</content></text>
+    </drawObj>
+    <drawObj>
+      <text x="0" y="0" align="left"><font face="Times New Roman" height="10"/><content>Layout Poet</content></text>
+    </drawObj>
+    <drawObj><richText file="note.rtf" x="0" y="0" width="10"/></drawObj>
+  </pageObjects>
+  <systems>
+    <system tempo="80" justified="true" leftIndent="3">
+      <staves>
+        <staff layout="Upper" defaultTime="4/4">
+          <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
+            <noteObjects>
+              <clefSign clef="treble"/><timeSign time="4/4"/>
+              <chord>
+                <duration base="1/4"/>
+                <drawObjects>
+                  <drawObj>
+                    <text x="0" y="-6" align="center"><font face="Times New Roman" height="11"/><content>first</content></text>
+                  </drawObj>
+                  <drawObj><wedge x1="0" y1="-6" x2="1" y2="-6" decrescendo="true" span="1"/><basic noteRange="1"/></drawObj>
+                  <drawObj><volta x1="0" x2="2" y="-6" firstNumber="1" lastNumber="2"/><basic noteRange="2"/></drawObj>
+                  <drawObj><slur x1="0" y1="0" x2="1" y2="0" x3="1" y3="0" x4="2" y4="0"/><basic noteRange="1"/></drawObj>
+                  <drawObj><line x1="0" y1="0" x2="1" y2="0"/></drawObj>
+                  <drawObj><richText file="solo.rtf" x="0" y="0" width="10"/><basic noteRange="1"/></drawObj>
+                </drawObjects>
+                <heads><head pitch="C5"/></heads>
+              </chord>
+              <chord><duration base="1/4"/><heads><head pitch="D5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="E5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="F5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="G5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="A5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="B5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="C6"/></heads></chord>
+              <barline type="single"/>
+            </noteObjects>
+          </voice></voices>
+        </staff>
+        <staff layout="Lower" defaultTime="4/4">
+          <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
+            <noteObjects>
+              <clefSign clef="bass"/><timeSign time="4/4"/>
+              <chord><duration base="1/4"/><heads><head pitch="C3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="D3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="E3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="F3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="G3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="A3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="B3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="C4"/></heads></chord>
+              <barline type="single"/>
+            </noteObjects>
+          </voice></voices>
+        </staff>
+      </staves>
+    </system>
+    <system pageBreak="true" leftIndent="-1">
+      <staves>
+        <staff layout="Upper" defaultTime="4/4">
+          <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
+            <noteObjects>
+              <chord><duration base="1/4"/><heads><head pitch="C5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="D5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="E5"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="F5"/></heads></chord>
+              <barline type="end"/>
+            </noteObjects>
+          </voice></voices>
+        </staff>
+        <staff layout="Lower" defaultTime="4/4">
+          <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
+            <noteObjects>
+              <chord><duration base="1/4"/><heads><head pitch="C3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="D3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="E3"/></heads></chord>
+              <chord><duration base="1/4"/><heads><head pitch="F3"/></heads></chord>
+              <barline type="end"/>
+            </noteObjects>
+          </voice></voices>
+        </staff>
+      </staves>
+    </system>
+  </systems>
+</score>

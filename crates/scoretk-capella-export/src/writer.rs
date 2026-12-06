@@ -34,8 +34,8 @@ use scoretk_capella_common::{
     dynamic_glyph, format_time, step_index, tuplet_flags_from_numbers, Error, NS_2_0, SCORE_ENTRY,
 };
 use scoretk_core::model::{
-    Annotation, BarLineType, ChordRest, Fraction, LyricsSyllabic, Note, NoteId, Score, SegmentItem,
-    SpannerType, StaffId, Track, TupletId, VOICES,
+    Annotation, BarLineType, ChordRest, CreditStyle, Fraction, LyricsSyllabic, Note, NoteId,
+    OttavaType, RichText, Score, SegmentItem, SpannerType, StaffId, Track, TupletId, VOICES,
 };
 use scoretk_xml_common::XmlWriter;
 use zip::write::SimpleFileOptions;
@@ -43,11 +43,22 @@ use zip::ZipWriter;
 
 use crate::CapellaOptions;
 
+/// Texte d'un `<text>` CapXML, avec la police du `<font>` enfant.
+#[derive(Clone, Debug, Default)]
+struct DrawText {
+    content: String,
+    face: String,
+    height: f64,
+    italic: bool,
+    bold: bool,
+    align: &'static str,
+}
+
 /// Objet de dessin CapXML attaché à la durée qui commence à un tick.
 #[derive(Clone, Debug, Default)]
 struct Draw {
-    /// Texte `(police, contenu)`, pour les nuances et les textes de portée.
-    text: Option<(String, String)>,
+    /// Texte libre (nuance, texte de portée, tempo…).
+    text: Option<DrawText>,
     /// `<slur>`.
     slur: bool,
     /// `<wedge decrescendo="…">`.
@@ -56,6 +67,8 @@ struct Draw {
     volta: Option<(u32, u32)>,
     /// `<trill tr="…">`.
     trill: Option<bool>,
+    /// `<octaveClef octave="…">`.
+    octave: Option<i8>,
     /// Nombre de durées suivantes couvertes (`<basic noteRange>`).
     note_range: usize,
 }
@@ -86,21 +99,127 @@ pub fn score_xml(score: &Score, options: &CapellaOptions) -> Result<String, Erro
     writer.end_element();
 
     write_layout(&mut writer, score);
+    write_page_objects(&mut writer, score);
 
     writer.start_element("systems", &[]);
-    let per_system = options.measures_per_system.max(1);
     let tempo = tempo_text(score);
-    for (index, chunk) in score.measures.chunks(per_system).enumerate() {
+    for (index, range) in system_ranges(score, options).into_iter().enumerate() {
+        let measures: Vec<_> = score.measures[range.0..range.1].iter().collect();
         write_system(
             &mut writer,
             score,
-            chunk,
+            &measures,
+            index == 0,
             if index == 0 { tempo.as_deref() } else { None },
         );
     }
     writer.end_element(); // systems
     writer.end_element(); // score
     Ok(writer.finish())
+}
+
+/// Découpage en systèmes : les sauts lus du pivot sont réécrits tels quels ;
+/// sans saut explicite, on retombe sur l'option `measures_per_system`.
+fn system_ranges(score: &Score, options: &CapellaOptions) -> Vec<(usize, usize)> {
+    let count = score.measures.len();
+    let breaks: Vec<usize> = (1..count)
+        .filter(|&index| {
+            score.measures[index - 1].line_break || score.measures[index].section_break_before
+        })
+        .collect();
+    if breaks.is_empty() {
+        let per_system = options.measures_per_system.max(1);
+        return (0..count)
+            .step_by(per_system)
+            .map(|start| (start, (start + per_system).min(count)))
+            .collect();
+    }
+    let mut result = Vec::new();
+    let mut start = 0;
+    for end in breaks.into_iter().chain(std::iter::once(count)) {
+        if end > start {
+            result.push((start, end));
+        }
+        start = end;
+    }
+    result
+}
+
+/// Écrit les textes ancrés à la page comme `<pageObjects>` : CapXML n'a pas
+/// d'autre emplacement pour les titres et noms d'auteur.
+fn write_page_objects(writer: &mut XmlWriter, score: &Score) {
+    if score.engraving.credits.is_empty() {
+        return;
+    }
+    writer.start_element("pageObjects", &[]);
+    for credit in &score.engraving.credits {
+        let align = match credit.style {
+            CreditStyle::Title | CreditStyle::Subtitle => "center",
+            CreditStyle::Composer => "right",
+            CreditStyle::Lyricist | CreditStyle::Other(_) => "left",
+        };
+        let size = credit.font_size.unwrap_or(match credit.style {
+            CreditStyle::Title => score.engraving.style.title_font_size,
+            CreditStyle::Composer => score.engraving.style.composer_font_size,
+            CreditStyle::Lyricist => score.engraving.style.lyricist_font_size,
+            _ => 11.0,
+        });
+        let text = draw_text(credit.text.plain(), "Times New Roman", size);
+        writer.start_element("drawObj", &[]);
+        writer.start_element("text", &[("x", "0"), ("y", "0"), ("align", align)]);
+        writer.tag_empty(
+            "font",
+            &[
+                ("face", &text.face),
+                ("height", &format!("{:.2}", text.height)),
+                ("italic", if text.italic { "true" } else { "false" }),
+                ("weight", if text.bold { "700" } else { "400" }),
+            ],
+        );
+        writer.tag("content", &text.content);
+        writer.end_element();
+        writer.end_element();
+    }
+    writer.end_element();
+}
+
+/// Attributs d'un `<text>` : la police du fragment conservée par le pivot.
+fn font_attrs(text: &DrawText) -> Vec<(&'static str, String)> {
+    vec![
+        ("face", text.face.clone()),
+        ("height", format!("{:.2}", text.height)),
+        (
+            "italic",
+            if text.italic { "true" } else { "false" }.to_owned(),
+        ),
+        ("weight", if text.bold { "700" } else { "400" }.to_owned()),
+    ]
+}
+
+fn draw_text(content: impl Into<String>, face: &str, height: f64) -> DrawText {
+    DrawText {
+        content: content.into(),
+        face: face.to_owned(),
+        height,
+        italic: false,
+        bold: false,
+        align: "left",
+    }
+}
+
+fn text_from_rich(rich: &RichText, face: &str, height: f64) -> DrawText {
+    let mut result = draw_text(rich.plain(), face, height);
+    if let Some(format) = rich.fragments().first().map(|fragment| &fragment.format) {
+        if let Some(family) = &format.font_family {
+            result.face.clone_from(family);
+        }
+        if let Some(size) = format.font_size {
+            result.height = size;
+        }
+        result.italic = format.italic;
+        result.bold = format.bold;
+    }
+    result
 }
 
 /// Texte du tempo tel que lu du format source, conservé sans conversion.
@@ -119,22 +238,101 @@ fn tempo_text(score: &Score) -> Option<String> {
 
 /// `<layout>` : une `staffLayout` par portée, avec noms, clef et instrument ;
 /// les portées d'une même partie forment un `<bracket>`.
+/// `PaperNorm` du schéma : écrire le nom normé quand les dimensions du style
+/// en sont proches, sinon les dimensions explicites `paperSizeX/Y`.
+fn paper_name(width_mm: f64, height_mm: f64) -> Option<&'static str> {
+    let (short, long) = (width_mm.min(height_mm), width_mm.max(height_mm));
+    let near = |value: f64, expected: f64| (value - expected).abs() < 0.6;
+    Some(match (short, long) {
+        (w, h) if near(w, 210.0) && near(h, 297.0) => "A4",
+        (w, h) if near(w, 148.0) && near(h, 210.0) => "A5",
+        (w, h) if near(w, 297.0) && near(h, 420.0) => "A3",
+        (w, h) if near(w, 250.0) && near(h, 353.0) => "B4",
+        (w, h) if near(w, 176.0) && near(h, 250.0) => "B5",
+        (w, h) if near(w, 215.9) && near(h, 279.4) => "Letter",
+        (w, h) if near(w, 215.9) && near(h, 355.6) => "Legal",
+        (w, h) if near(w, 279.4) && near(h, 431.8) => "Tabloid",
+        _ => return None,
+    })
+}
+
+fn write_pages(writer: &mut XmlWriter, score: &Score) {
+    let style = &score.engraving.style;
+    let width = style.page_width_in * 25.4;
+    let height = style.page_height_in * 25.4;
+    let landscape = width > height;
+    let even_pages = style.page_two_sided
+        && (style.page_even_left_margin_in != style.page_odd_left_margin_in
+            || style.page_even_top_margin_in != style.page_odd_top_margin_in
+            || style.page_even_right_margin_in != style.page_odd_right_margin_in
+            || style.page_even_bottom_margin_in != style.page_odd_bottom_margin_in);
+    for even in [false, true]
+        .into_iter()
+        .take(if even_pages { 2 } else { 1 })
+    {
+        let (left, top, right, bottom) = if even {
+            (
+                style.page_even_left_margin_in,
+                style.page_even_top_margin_in,
+                style.page_even_right_margin_in,
+                style.page_even_bottom_margin_in,
+            )
+        } else {
+            (
+                style.page_odd_left_margin_in,
+                style.page_odd_top_margin_in,
+                style.page_odd_right_margin_in,
+                style.page_odd_bottom_margin_in,
+            )
+        };
+        let mut attributes = vec![
+            ("left", format!("{:.2}", left * 25.4)),
+            ("top", format!("{:.2}", top * 25.4)),
+            ("right", format!("{:.2}", right * 25.4)),
+            ("bottom", format!("{:.2}", bottom * 25.4)),
+        ];
+        if let Some(name) = paper_name(width, height) {
+            attributes.push(("paperSize", name.to_owned()));
+        } else {
+            attributes.push(("paperSizeX", format!("{width:.2}")));
+            attributes.push(("paperSizeY", format!("{height:.2}")));
+        }
+        if landscape {
+            attributes.push(("landscape", "true".to_owned()));
+        }
+        if even {
+            attributes.push(("even", "true".to_owned()));
+        }
+        let borrowed: Vec<(&str, &str)> = attributes
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        writer.tag_empty("pages", &borrowed);
+    }
+}
+
 fn write_layout(writer: &mut XmlWriter, score: &Score) {
+    let style = &score.engraving.style;
     writer.start_element("layout", &[]);
+    write_pages(writer, score);
+    writer.start_element("distances", &[]);
     writer.tag_empty(
-        "pages",
+        "staffLines",
         &[
-            ("landscape", "false"),
-            ("left", "18"),
-            ("top", "20"),
-            ("right", "18"),
-            ("bottom", "20"),
-            ("paperSize", "A4"),
+            (
+                "small",
+                &format!("{:.4}", style.spatium_mm * style.small_staff_mag),
+            ),
+            ("normal", &format!("{:.4}", style.spatium_mm)),
         ],
     );
-    writer.start_element("distances", &[]);
-    writer.tag_empty("staffLines", &[("small", "1.2"), ("normal", "1.75")]);
-    writer.tag_empty("systems", &[("top", "8"), ("between", "9")]);
+    writer.tag_empty(
+        "systems",
+        &[
+            ("top", &format!("{:.0}", style.frame_system_distance_sp)),
+            ("between", &format!("{:.0}", style.min_system_distance_sp)),
+        ],
+    );
     writer.end_element();
 
     writer.start_element("staves", &[]);
@@ -160,7 +358,14 @@ fn write_layout(writer: &mut XmlWriter, score: &Score) {
             ],
         );
         writer.end_element(); // notation
-        writer.tag_empty("distances", &[("top", "4"), ("bottom", "6")]);
+        writer.tag_empty(
+            "distances",
+            &[
+                ("lineDist", "normal"),
+                ("top", &format!("{:.0}", style.akkolade_distance_sp)),
+                ("bottom", &format!("{:.0}", style.staff_distance_sp)),
+            ],
+        );
         writer.start_element("instrument", &[("name", name), ("abbrev", abbrev)]);
         writer.tag("name", name);
         writer.tag("abbrev", abbrev);
@@ -205,21 +410,29 @@ fn write_layout(writer: &mut XmlWriter, score: &Score) {
 fn write_system(
     writer: &mut XmlWriter,
     score: &Score,
-    measures: &[scoretk_core::model::Measure],
+    measures: &[&scoretk_core::model::Measure],
+    first_system: bool,
     tempo: Option<&str>,
 ) {
-    if let Some(tempo) = tempo {
-        writer.start_element(
-            "system",
-            &[
-                ("beamGrouping", "2"),
-                ("justified", "true"),
-                ("tempo", tempo),
-            ],
-        );
+    let style = &score.engraving.style;
+    let indent = if first_system && style.enable_indentation_on_first_system {
+        format!("{:.0}", style.first_system_indentation_sp)
     } else {
-        writer.start_element("system", &[("beamGrouping", "2"), ("justified", "true")]);
+        "-1".to_owned()
+    };
+    let mut attributes = vec![
+        ("beamGrouping", "2".to_owned()),
+        ("justified", "true".to_owned()),
+        ("leftIndent", indent),
+    ];
+    if let Some(tempo) = tempo {
+        attributes.push(("tempo", tempo.to_owned()));
     }
+    let borrowed: Vec<(&str, &str)> = attributes
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    writer.start_element("system", &borrowed);
     writer.start_element("staves", &[]);
     for (staff_index, staff) in score.staves.iter().enumerate() {
         let part = score.part(staff.part);
@@ -248,11 +461,23 @@ fn write_system(
             ],
         );
         writer.start_element("voices", &[]);
-        for voice in 0..VOICES {
-            let track = Track::new(StaffId::from_index(staff_index), voice as u8);
-            if has_events(measures, track) {
-                write_voice(writer, score, measures, track, &part.long_name);
+        let any_events = (0..VOICES).any(|voice| {
+            has_events(
+                measures,
+                Track::new(StaffId::from_index(staff_index), voice as u8),
+            )
+        });
+        if any_events {
+            for voice in 0..VOICES {
+                let track = Track::new(StaffId::from_index(staff_index), voice as u8);
+                if has_events(measures, track) {
+                    write_voice(writer, score, measures, track, &part.long_name);
+                }
             }
+        } else {
+            // Une portée vide d'un système doit quand même contenir une voix
+            // (schéma `Staves`) : `convertCapella` la remplit de silences.
+            write_empty_voice(writer, measures.len());
         }
         writer.end_element(); // voices
         writer.end_element(); // staff
@@ -261,7 +486,24 @@ fn write_system(
     writer.end_element(); // system
 }
 
-fn has_events(measures: &[scoretk_core::model::Measure], track: Track) -> bool {
+fn write_empty_voice(writer: &mut XmlWriter, measures: usize) {
+    writer.start_element("voice", &[("stemDir", "none")]);
+    writer.start_element("lyricsSettings", &[("firstLine", "6"), ("lineDist", "2.5")]);
+    writer.tag_empty("font", &[("face", "Times New Roman"), ("height", "11")]);
+    writer.end_element(); // lyricsSettings
+    writer.start_element("noteObjects", &[]);
+    writer.start_element("rest", &[]);
+    let base = measures.max(1).to_string();
+    writer.tag_empty(
+        "duration",
+        &[("base", &base), ("dots", "0"), ("noDuration", "false")],
+    );
+    writer.end_element(); // rest
+    writer.end_element(); // noteObjects
+    writer.end_element(); // voice
+}
+
+fn has_events(measures: &[&scoretk_core::model::Measure], track: Track) -> bool {
     measures.iter().any(|measure| {
         measure
             .segments
@@ -274,7 +516,7 @@ fn has_events(measures: &[scoretk_core::model::Measure], track: Track) -> bool {
 fn write_voice(
     writer: &mut XmlWriter,
     score: &Score,
-    measures: &[scoretk_core::model::Measure],
+    measures: &[&scoretk_core::model::Measure],
     track: Track,
     _part_name: &str,
 ) {
@@ -347,16 +589,16 @@ fn write_voice(
 /// Nuances, textes, slurs, soufflets, voltas et trilles, rangés par tick de début.
 fn collect_draws(
     score: &Score,
-    measures: &[scoretk_core::model::Measure],
+    measures: &[&scoretk_core::model::Measure],
     track: Track,
 ) -> BTreeMap<Fraction, Vec<Draw>> {
     let mut result: BTreeMap<Fraction, Vec<Draw>> = BTreeMap::new();
     for measure in measures {
         for segment in &measure.segments {
             for annotation in segment.annotations_on(track) {
-                if let Some((font, text)) = annotation_text(annotation) {
+                if let Some(text) = annotation_draw_text(annotation) {
                     result.entry(segment.tick).or_default().push(Draw {
-                        text: Some((font, text)),
+                        text: Some(text),
                         note_range: 0,
                         ..Draw::default()
                     });
@@ -401,6 +643,14 @@ fn collect_draws(
                 draw.volta = Some((u32::from(first), u32::from(last)));
             }
             SpannerType::Trill => draw.trill = Some(true),
+            SpannerType::Ottava(kind) => {
+                draw.octave = Some(match kind {
+                    OttavaType::FifteenthUp => 2,
+                    OttavaType::OctaveUp => 1,
+                    OttavaType::OctaveDown => -1,
+                    OttavaType::FifteenthDown => -2,
+                });
+            }
             _ => continue,
         }
         result.entry(spanner.start.tick).or_default().push(draw);
@@ -408,24 +658,21 @@ fn collect_draws(
     result
 }
 
-fn annotation_text(annotation: &Annotation) -> Option<(String, String)> {
+fn annotation_draw_text(annotation: &Annotation) -> Option<DrawText> {
     match annotation {
-        Annotation::Dynamic(dynamic) => Some((
-            "capella3".to_owned(),
+        Annotation::Dynamic(dynamic) => Some(draw_text(
             dynamic_glyph(&dynamic.text).map_or(dynamic.text.clone(), |glyph| glyph.to_string()),
+            "capella3",
+            11.0,
         )),
-        Annotation::StaffText(text) => {
-            Some(("Times New Roman".to_owned(), text.text.plain().to_owned()))
-        }
-        Annotation::SystemText(text) => {
-            Some(("Times New Roman".to_owned(), text.text.plain().to_owned()))
-        }
-        Annotation::Fermata(_) => Some(("capella3".to_owned(), "u".to_owned())),
-        Annotation::Tempo(tempo) => {
-            Some(("Times New Roman".to_owned(), tempo.text.plain().to_owned()))
-        }
+        Annotation::StaffText(text) => Some(text_from_rich(&text.text, "Times New Roman", 11.0)),
+        Annotation::SystemText(text) => Some(text_from_rich(&text.text, "Times New Roman", 11.0)),
+        Annotation::Fermata(_) => Some(draw_text("u", "capella3", 11.0)),
+        // Le tempo est réécrit dans `@tempo` du système, pas comme texte :
+        // le relire ici produirait un StaffText supplémentaire.
+        Annotation::Tempo(_) => None,
         Annotation::RehearsalMark(mark) => {
-            Some(("Times New Roman".to_owned(), mark.text.plain().to_owned()))
+            Some(text_from_rich(&mark.text, "Times New Roman", 11.0))
         }
         _ => None,
     }
@@ -435,7 +682,7 @@ fn annotation_text(annotation: &Annotation) -> Option<(String, String)> {
 /// combien de durées suivantes appartiennent au même n-olet.
 fn tuplet_brackets(
     score: &Score,
-    _measures: &[scoretk_core::model::Measure],
+    _measures: &[&scoretk_core::model::Measure],
     track: Track,
 ) -> BTreeMap<Fraction, (usize, u32)> {
     // Les groupes sont calculés sur toute la partition, pas sur le système en
@@ -535,10 +782,15 @@ fn write_duration(
 
 fn write_draw(writer: &mut XmlWriter, draw: &Draw) {
     writer.start_element("drawObj", &[]);
-    if let Some((font, text)) = &draw.text {
-        writer.start_element("text", &[("x", "0"), ("y", "-6"), ("align", "left")]);
-        writer.tag_empty("font", &[("face", font), ("height", "11")]);
-        writer.tag("content", text);
+    if let Some(text) = &draw.text {
+        writer.start_element("text", &[("x", "0"), ("y", "-6"), ("align", text.align)]);
+        let attributes = font_attrs(text);
+        let borrowed: Vec<(&str, &str)> = attributes
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        writer.tag_empty("font", &borrowed);
+        writer.tag("content", &text.content);
         writer.end_element();
     }
     if draw.slur {
@@ -590,6 +842,17 @@ fn write_draw(writer: &mut XmlWriter, draw: &Draw) {
                 ("x2", "1"),
                 ("y", "0"),
                 ("tr", if trill { "true" } else { "false" }),
+            ],
+        );
+    }
+    if let Some(octave) = draw.octave {
+        writer.tag_empty(
+            "octaveClef",
+            &[
+                ("x1", "0"),
+                ("x2", "1"),
+                ("y", "0"),
+                ("octave", &octave.to_string()),
             ],
         );
     }
