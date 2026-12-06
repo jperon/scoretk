@@ -74,12 +74,32 @@ pub fn score_xml(score: &Score, options: &CapellaOptions) -> Result<String, Erro
 
     writer.start_element("systems", &[]);
     let per_system = options.measures_per_system.max(1);
-    for chunk in score.measures.chunks(per_system) {
-        write_system(&mut writer, score, chunk);
+    let tempo = tempo_text(score);
+    for (index, chunk) in score.measures.chunks(per_system).enumerate() {
+        write_system(
+            &mut writer,
+            score,
+            chunk,
+            if index == 0 { tempo.as_deref() } else { None },
+        );
     }
     writer.end_element(); // systems
     writer.end_element(); // score
     Ok(writer.finish())
+}
+
+/// Texte du tempo tel que lu du format source, conservé sans conversion.
+fn tempo_text(score: &Score) -> Option<String> {
+    let track = Track::new(scoretk_core::model::StaffId::from_index(0), 0);
+    score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations_on(track))
+        .find_map(|annotation| match annotation {
+            scoretk_core::model::Annotation::Tempo(tempo) => Some(tempo.text.plain().to_owned()),
+            _ => None,
+        })
 }
 
 /// `<layout>` : une `staffLayout` par portée, avec noms, clef et instrument ;
@@ -172,8 +192,24 @@ fn write_layout(writer: &mut XmlWriter, score: &Score) {
 }
 
 /// Un système CapXML contient toutes les portées pour une tranche de mesures.
-fn write_system(writer: &mut XmlWriter, score: &Score, measures: &[scoretk_core::model::Measure]) {
-    writer.start_element("system", &[("beamGrouping", "2"), ("justified", "true")]);
+fn write_system(
+    writer: &mut XmlWriter,
+    score: &Score,
+    measures: &[scoretk_core::model::Measure],
+    tempo: Option<&str>,
+) {
+    if let Some(tempo) = tempo {
+        writer.start_element(
+            "system",
+            &[
+                ("beamGrouping", "2"),
+                ("justified", "true"),
+                ("tempo", tempo),
+            ],
+        );
+    } else {
+        writer.start_element("system", &[("beamGrouping", "2"), ("justified", "true")]);
+    }
     writer.start_element("staves", &[]);
     for (staff_index, staff) in score.staves.iter().enumerate() {
         let part = score.part(staff.part);

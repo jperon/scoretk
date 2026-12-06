@@ -117,6 +117,29 @@ fn reads_all_eight_articulation_codes() {
     assert_eq!(score.report.lost(scoretk_core::model::Layers::EVENTS), 0);
 }
 
+/// `<system tempo="80 0 84.3">` est une liste de BPM pour les reprises
+/// successives : elle est conservée intégralement dans un `Tempo` du modèle.
+#[test]
+fn reads_system_tempo_into_the_model() {
+    use scoretk_core::model::Annotation;
+
+    let score =
+        read_capx(&zip_xml(include_str!("data/tempo-metadata.score.xml"))).expect("CapXML valide");
+    let tempos: Vec<&scoretk_core::model::Tempo> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations_on(Track::new(StaffId::from_index(0), 0)))
+        .filter_map(|annotation| match annotation {
+            Annotation::Tempo(tempo) => Some(tempo),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tempos.len(), 1);
+    assert_eq!(tempos[0].text.plain(), "80 0 84.3");
+    assert_eq!(tempos[0].beats_per_second, Some(80.0 / 60.0));
+}
+
 #[test]
 fn reads_notes_measures_and_lyrics() {
     let score = read_capx(&capx()).expect("CapXML valide");

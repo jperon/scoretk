@@ -244,15 +244,31 @@ pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
     }
     link_ties(&mut score, &ties);
     build_spanners(&mut score, &spanned);
+    let system_tempos: Vec<&str> = cap
+        .systems
+        .iter()
+        .filter_map(|system| system.tempo.as_deref())
+        .collect();
+    if !system_tempos.is_empty() && !score.measures.is_empty() && !score.staves.is_empty() {
+        // Le schéma autorise une liste de BPM, un par passage de reprise.
+        // La chaîne exacte est conservée dans `Tempo::text` pour un aller-retour
+        // sans ambiguïté ; la première valeur donne `beats_per_second`.
+        let text = system_tempos.join(" ");
+        let first = system_tempos[0]
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse::<f64>().ok());
+        let mut tempo = scoretk_core::model::Tempo::new(&text);
+        tempo.beats_per_second = first.map(|bpm| bpm / 60.0);
+        add_annotation(
+            &mut score,
+            0,
+            Fraction::ZERO,
+            Track::new(StaffId::from_index(0), 0),
+            Annotation::Tempo(tempo),
+        );
+    }
     for system in &cap.systems {
-        if let Some(tempo) = &system.tempo {
-            score.report.record(
-                Layers::PLAYBACK,
-                format!("tempo système {tempo} non repris (4.7.4)"),
-                None,
-                None,
-            );
-        }
         if system.page_break {
             // MuseScore 4.7.4 recalcule les systèmes et ne garde que les
             // ruptures explicites ; la position CapXML est une perte L5.

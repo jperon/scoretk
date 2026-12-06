@@ -88,6 +88,27 @@ fn roundtrip_keeps_notes_lyrics_and_measures() {
 }
 
 #[test]
+fn roundtrip_keeps_system_tempo() {
+    let xml = include_str!("../../scoretk-capella-import/tests/data/tempo-metadata.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+    let tempos = |score: &Score| {
+        score
+            .measures
+            .iter()
+            .flat_map(|measure| measure.segments.iter())
+            .flat_map(|segment| segment.annotations_on(Track::new(StaffId::from_index(0), 0)))
+            .filter_map(|annotation| match annotation {
+                Annotation::Tempo(tempo) => Some(tempo.text.plain().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tempos(&original), vec!["80 0 84.3".to_owned()]);
+    assert_eq!(tempos(&rewritten), tempos(&original));
+}
+
+#[test]
 fn roundtrip_keeps_all_articulation_codes() {
     let xml = include_str!("../../scoretk-capella-import/tests/data/articulations.score.xml");
     let original = read_capx(&zip_xml(xml)).unwrap();
