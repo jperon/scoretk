@@ -606,6 +606,7 @@ mod tests {
             page: 0,
             height: STAFF_HEIGHT,
             min_bottom: 0,
+            page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
         }
@@ -620,6 +621,7 @@ mod tests {
             page: 0,
             height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
             min_bottom: 0,
+            page_break: false,
             visible_staves: (0..offsets.len()).collect(),
             staff_offsets: offsets,
         }
