@@ -415,6 +415,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         Fraction::ZERO,
                         voice.name.as_deref(),
                         document.auto_beaming.unwrap_or(true),
+                        &[],
                     );
                     // La plus longue grille porte la trame commune quand
                     // plusieurs grilles se partagent le même `\score`.
@@ -569,6 +570,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         &occupied,
                         element_start,
                         document.auto_beaming.unwrap_or(true),
+                        &document.playback_removed_tags,
                     );
                     octave_relatif = octave_suivante;
                     let mut built = built.into_iter();
@@ -674,6 +676,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         &occupied,
                         start,
                         document.auto_beaming.unwrap_or(true),
+                        &document.playback_removed_tags,
                     );
                     octave_relatif = octave_suivante;
                     let mut built = built.into_iter();
@@ -905,6 +908,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                 &[],
                 debut_sequence,
                 document.auto_beaming.unwrap_or(true),
+                &document.playback_removed_tags,
             );
             octave_relatif = octave_suivante;
             let mut built = built.into_iter();
@@ -1441,6 +1445,7 @@ fn build_voices(
     occupied: &[Option<Fraction>],
     start: Fraction,
     auto_beaming: bool,
+    muted_tags: &[String],
 ) -> (Vec<BuiltVoices>, OctaveState) {
     let mut queue: VecDeque<PendingVoice> = VecDeque::new();
     // `lily/music-sequence.cc:143-158` : les voix d'un `<< … >>` s'enchaînent
@@ -1482,6 +1487,7 @@ fn build_voices(
             start,
             block.name.as_deref(),
             auto_beaming,
+            muted_tags,
         );
         octave = octave_suivante;
         queue.push_back(PendingVoice {

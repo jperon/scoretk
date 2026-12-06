@@ -27,18 +27,19 @@
 //!
 //! La partition gravée fournit le modèle ; un `\score` portant `\midi` ne sert
 //! qu'à renseigner la lecture. On ne retient un écart que si, après avoir
-//! retiré les enveloppes `\transpose` et `\unfoldRepeats`, les voix des deux
-//! partitions sont **structurellement égales** (mêmes variables, mêmes notes,
-//! mêmes durées, mêmes paroles). Toute autre différence — une note changée,
-//! un nombre de portées différent — fait renoncer à l'enregistrement : la
-//! lecture joue alors simplement la partition gravée.
+//! retiré les enveloppes `\transpose`, `\unfoldRepeats` et `\removeWithTag`,
+//! les voix des deux partitions sont **structurellement égales** (mêmes
+//! variables, mêmes notes, mêmes durées). Les paroles et les groupes sans
+//! notes n'apparaissent souvent que dans la gravure. Toute autre différence —
+//! une note changée, un nombre de voix différent — fait renoncer à
+//! l'enregistrement : la lecture joue alors simplement la partition gravée.
 //!
 //! `\unfoldRepeats` ne change que la lecture (`scm/music-functions.scm:408-438`)
 //! : l'enveloppe est retirée où qu'elle soit au-dessus des voix avant la
 //! comparaison. Les deux écarts peuvent se cumuler : un score MIDI transpose
 //! **et** déplie la même musique.
 
-use crate::ast::{Context, GroupKind, Music, PitchSpec, ScoreAst};
+use crate::ast::{Context, Music, PitchSpec, ScoreAst, TagFilter};
 
 /// Écart chromatique en demi-tons d'un `\transpose de vers`.
 ///
@@ -52,21 +53,24 @@ fn delta(from: &PitchSpec, to: &PitchSpec) -> i32 {
     semitones(to) - semitones(from) + 12 * (i32::from(to.octave) - i32::from(from.octave))
 }
 
-/// Forme des portées : nombre et nature des groupes, nombre de voix par portée.
-fn shape(score: &ScoreAst) -> Vec<(GroupKind, Vec<usize>)> {
+/// Forme jouée : nombre de voix par portée, ignoree pour la lecture.
+///
+/// Les groupes sans notes (`\new Lyrics`, grilles d'harmonies) et le choix
+/// entre `\new Voice` direct et `\new Staff` d'une voix ne changent pas le MIDI
+/// (`partituer.ly` grave ses paroles dans quatre `\new Lyrics` que le score
+/// MIDI ne reprend pas).
+fn shape(score: &ScoreAst) -> Vec<Vec<usize>> {
     score
         .groups
         .iter()
         .map(|group| {
-            (
-                group.kind.clone(),
-                group
-                    .staves
-                    .iter()
-                    .map(|staff| staff.voices.len())
-                    .collect(),
-            )
+            group
+                .staves
+                .iter()
+                .map(|staff| staff.voices.len())
+                .collect::<Vec<_>>()
         })
+        .filter(|voices| voices.iter().any(|count| *count > 0))
         .collect()
 }
 
@@ -276,24 +280,96 @@ fn strip_unfold(music: &Music) -> (Music, bool) {
     }
 }
 
+/// Retire les `\removeWithTag` de la partition MIDI et collecte les tags écartés.
+///
+/// `remove-with-tag` (`scm/music-functions.scm`) applique son prédicat à chaque
+/// expression musicale ; comme `\unfoldRepeats`, il ne change que la lecture
+/// quand la musique est par ailleurs la même que celle de la gravure. Les notes
+/// portant ces tags restent au modèle (la gravure les contient) mais ne doivent
+/// plus être jouées : l'écrivain MIDI respecte `Note::playback.play`.
+fn strip_removed_tags(music: &Music, removed: &mut Vec<String>) -> Music {
+    match music {
+        Music::Filtered {
+            filter: TagFilter::Remove,
+            wanted,
+            music,
+            ..
+        } => {
+            for tag in wanted {
+                if !removed.contains(tag) {
+                    removed.push(tag.clone());
+                }
+            }
+            strip_removed_tags(music, removed)
+        }
+        Music::Filtered {
+            filter,
+            wanted,
+            groups,
+            music,
+        } => Music::Filtered {
+            filter: *filter,
+            wanted: wanted.clone(),
+            groups: groups.clone(),
+            music: Box::new(strip_removed_tags(music, removed)),
+        },
+        Music::Tag { tags, music } => Music::Tag {
+            tags: tags.clone(),
+            music: Box::new(strip_removed_tags(music, removed)),
+        },
+        Music::Seq(items) => Music::Seq(
+            items
+                .iter()
+                .map(|item| strip_removed_tags(item, removed))
+                .collect(),
+        ),
+        Music::Sim(items) => Music::Sim(
+            items
+                .iter()
+                .map(|item| strip_removed_tags(item, removed))
+                .collect(),
+        ),
+        Music::SimVoices(items) => Music::SimVoices(
+            items
+                .iter()
+                .map(|item| strip_removed_tags(item, removed))
+                .collect(),
+        ),
+        Music::New(group) => {
+            let mut group = (**group).clone();
+            for staff in &mut group.staves {
+                for voice in &mut staff.voices {
+                    voice.music = strip_removed_tags(&voice.music, removed);
+                }
+            }
+            Music::New(Box::new(group))
+        }
+        other => other.clone(),
+    }
+}
+
 /// Écarts de lecture d'un couple « partition gravée / partition MIDI ».
 pub(crate) struct Differences {
     /// `\transpose` de la partition MIDI moins celui de la partition gravée.
     pub transposition: Option<i32>,
     /// La partition MIDI déplie les reprises de la même musique.
     pub unfold_repeats: bool,
+    /// Tags retirés par `\removeWithTag` dans la partition MIDI.
+    pub removed_tags: Vec<String>,
 }
 
 /// Différences structurelles entre la gravure et le score qui écrit le MIDI.
 ///
-/// Renvoie `None` sauf si les deux partitions ont la même forme, les mêmes
-/// paroles et la même musique une fois les `\transpose` et `\unfoldRepeats`
-/// retirés. L'intervalle renvoyé est celui de la partition MIDI **moins** celui
-/// de la partition gravée : les deux peuvent porter un `\transpose` (l'identité
-/// `\transpose c c` est courante dans les fichiers de `musicxml2ly`).
+/// Renvoie `None` sauf si les deux partitions ont la même forme jouée et la
+/// même musique une fois les `\transpose`, `\unfoldRepeats` et
+/// `\removeWithTag` retirés. Les paroles du score MIDI peuvent manquer : elles
+/// ne changent pas la lecture. L'intervalle renvoyé est celui de la partition
+/// MIDI **moins** celui de la partition gravée : les deux peuvent porter un
+/// `\transpose` (l'identité `\transpose c c` est courante dans les fichiers de
+/// `musicxml2ly`).
 pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<Differences> {
     if engraved.groups.is_empty()
-        || engraved.lyrics != midi.lyrics
+        || (!midi.lyrics.is_empty() && engraved.lyrics != midi.lyrics)
         || shape(engraved) != shape(midi)
     {
         return None;
@@ -306,10 +382,12 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<Differences
     let mut intervalle: Option<i32> = None;
     let mut transpose_trouve = false;
     let mut unfold_trouve = false;
+    let mut removed_tags: Vec<String> = Vec::new();
     for (grave, joue) in graves.iter().zip(joues.iter()) {
         let (grave, _) = strip_unfold(grave);
         let (joue, unfold_joue) = strip_unfold(joue);
         unfold_trouve |= unfold_joue;
+        let joue = strip_removed_tags(&joue, &mut removed_tags);
         let (ecart_grave, nu_grave) = strip_transposes(&grave);
         let (ecart_joue, nu_joue) = strip_transposes(&joue);
         if ecart_grave != 0 || ecart_joue != 0 {
@@ -327,12 +405,13 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<Differences
             Some(_) => {}
         }
     }
-    if !transpose_trouve && !unfold_trouve {
+    if !transpose_trouve && !unfold_trouve && removed_tags.is_empty() {
         return None;
     }
     Some(Differences {
         transposition: transpose_trouve.then_some(intervalle.unwrap_or(0)),
         unfold_repeats: unfold_trouve,
+        removed_tags,
     })
 }
 
