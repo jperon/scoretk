@@ -37,6 +37,8 @@
 //! | `mei-export` | `scoretk-mei-export` | [`write_mei`] |
 //! | `gabc-import` | `scoretk-gabc-import` | [`read_gabc`] |
 //! | `gabc-export` | `scoretk-gabc-export` | [`write_gabc`] |
+//! | `capella-import` | `scoretk-capella-import` | [`read_capx`] |
+//! | `capella-export` | `scoretk-capella-export` | [`write_capx`] |
 //!
 //! Chaque fonction a deux définitions exclusives : la vraie sous
 //! `#[cfg(feature = "…")]`, et un repli sous `#[cfg(not(feature = "…"))]` qui
@@ -435,6 +437,34 @@ non_branche!(
     "gabc-export",
     write_gabc(score: &Score) -> Result<Vec<u8>>,
     Format::Gabc,
+    Ecriture
+);
+
+// --- CapXML (lecture) -------------------------------------------------------
+
+#[cfg(feature = "capella-import")]
+pub(crate) fn read_capx(bytes: &[u8]) -> Result<Score> {
+    scoretk_capella_import::read_capx(bytes).map_err(|error| Error::Capella(error.to_string()))
+}
+
+non_branche!(
+    "capella-import",
+    read_capx(bytes: &[u8]) -> Result<Score>,
+    Format::Capx,
+    Lecture
+);
+
+// --- CapXML (écriture) -----------------------------------------------------
+
+#[cfg(feature = "capella-export")]
+pub(crate) fn write_capx(score: &Score) -> Result<Vec<u8>> {
+    scoretk_capella_export::write_capx(score).map_err(|error| Error::Capella(error.to_string()))
+}
+
+non_branche!(
+    "capella-export",
+    write_capx(score: &Score) -> Result<Vec<u8>>,
+    Format::Capx,
     Ecriture
 );
 

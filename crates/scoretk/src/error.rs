@@ -53,7 +53,7 @@ pub enum Error {
     ///
     /// [`Format::from_str`]: std::str::FromStr::from_str
     #[error(
-        "format inconnu : « {0} » (attendu mscz, mscx, musicxml, mxl, mei, ly, abc, midi ou gabc)"
+        "format inconnu : « {0} » (attendu mscz, mscx, musicxml, mxl, mei, ly, abc, midi, gabc ou capx)"
     )]
     FormatInconnu(String),
 
@@ -107,6 +107,11 @@ pub enum Error {
     /// `gabc-export`).
     #[error("GABC : {0}")]
     Gabc(String),
+
+    /// Erreur renvoyée par les crates CapXML (features `capella-import` et
+    /// `capella-export`).
+    #[error("CapXML : {0}")]
+    Capella(String),
 }
 
 impl Error {

@@ -82,13 +82,15 @@ pub enum Format {
     Midi,
     /// Gregorian GABC, syntaxe de Gregorio (`.gabc`).
     Gabc,
+    /// CapXML de capella (`.capx`, ZIP contenant `score.xml`).
+    Capx,
     /// Gravure SVG d'une page (feature `engrave`, sortie seulement).
     Svg,
 }
 
 impl Format {
     /// Tous les formats, dans l'ordre d'affichage de `--list-formats`.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Mscz,
         Self::Mscx,
         Self::MusicXml,
@@ -98,6 +100,7 @@ impl Format {
         Self::Abc,
         Self::Midi,
         Self::Gabc,
+        Self::Capx,
         Self::Svg,
     ];
 
@@ -113,6 +116,7 @@ impl Format {
             Self::Abc => "abc",
             Self::Midi => "midi",
             Self::Gabc => "gabc",
+            Self::Capx => "capx",
             Self::Svg => "svg",
         }
     }
@@ -129,6 +133,7 @@ impl Format {
             Self::Abc => &["abc"],
             Self::Midi => &["mid", "midi"],
             Self::Gabc => &["gabc"],
+            Self::Capx => &["capx"],
             Self::Svg => &["svg"],
         }
     }
@@ -148,6 +153,7 @@ impl Format {
             Self::Abc => cfg!(feature = "abc-import"),
             Self::Midi => cfg!(feature = "midi-import"),
             Self::Gabc => cfg!(feature = "gabc-import"),
+            Self::Capx => cfg!(feature = "capella-import"),
             Self::Svg => false,
         }
     }
@@ -166,6 +172,7 @@ impl Format {
             Self::Ly => cfg!(feature = "lilypond-export"),
             Self::Abc => cfg!(feature = "abc-export"),
             Self::Gabc => cfg!(feature = "gabc-export"),
+            Self::Capx => cfg!(feature = "capella-export"),
             Self::Svg => cfg!(feature = "engrave"),
         }
     }
@@ -185,6 +192,7 @@ impl Format {
             "abc" => Some(Self::Abc),
             "mid" | "midi" => Some(Self::Midi),
             "gabc" => Some(Self::Gabc),
+            "capx" => Some(Self::Capx),
             "svg" => Some(Self::Svg),
             _ => None,
         }
@@ -239,6 +247,11 @@ impl Format {
         }
         if contains(text, b"music-encoding.org/ns/mei") || contains(text, b"<mei ") {
             return Some(Self::Mei);
+        }
+        // Le namespace CapXML distingue un `score.xml` d'un MusicXML générique
+        // (`CapXML-5.4.0.xsd`, `targetNamespace`).
+        if contains(text, b"capella.de/CapXML") {
+            return Some(Self::Capx);
         }
         if contains(text, b"<score-partwise") || contains(text, b"<score-timewise") {
             return Some(Self::MusicXml);
@@ -328,16 +341,22 @@ fn detect_zip(bytes: &[u8]) -> Option<Format> {
     let mut has_mscx = false;
     let mut has_container = false;
     let mut has_xml = false;
+    let mut has_capella = false;
 
     for index in 0..archive.len() {
         let name = archive.by_index(index).ok()?.name().to_ascii_lowercase();
         has_mscx |= name.ends_with(".mscx");
         has_container |= name == "meta-inf/container.xml";
         has_xml |= name.ends_with(".xml") || name.ends_with(".musicxml");
+        // Un `.capx` est un ZIP dont l'unique entrée est `score.xml`
+        // (MuseScore, `capxml.cpp:1414`) ; `.mxl` a un `container.xml`.
+        has_capella |= name == "score.xml";
     }
 
     if has_mscx {
         Some(Format::Mscz)
+    } else if has_capella {
+        Some(Format::Capx)
     } else if has_container || has_xml {
         Some(Format::Mxl)
     } else {
@@ -363,6 +382,29 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Format;
+
+    #[test]
+    fn capx_zip_and_namespace_are_detected() {
+        let mut bytes = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+            zip.start_file("score.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(
+                &mut zip,
+                b"<score xmlns=\"http://www.capella.de/CapXML/2.0\"/>",
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        assert_eq!(Format::detect(&bytes), Some(Format::Capx));
+        assert_eq!(
+            Format::detect(b"<score xmlns=\"http://www.capella.de/CapXML/5.4\"/>"),
+            Some(Format::Capx)
+        );
+        assert_eq!(Format::from_extension("capx"), Some(Format::Capx));
+        assert_eq!("capx".parse::<Format>().unwrap(), Format::Capx);
+    }
 
     #[test]
     fn mei_and_gabc_content_detection_is_unambiguous() {

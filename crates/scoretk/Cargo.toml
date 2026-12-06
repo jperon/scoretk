@@ -47,6 +47,10 @@ mei-import = ["dep:scoretk-mei-import"]
 mei-export = ["dep:scoretk-mei-export"]
 gabc-import = ["dep:scoretk-gabc-import", "dep:scoretk-gabc-common"]
 gabc-export = ["dep:scoretk-gabc-export"]
+# CapXML : features actives dans la CLI, pas dans le paquet wasm (contrat
+# stable `formats()`). Aucune direction n'est donc activée par défaut ici.
+capella-import = ["dep:scoretk-capella-import", "dep:scoretk-capella-common"]
+capella-export = ["dep:scoretk-capella-export"]
 # Gravure P1 (désactivée par défaut et dans le paquet wasm) : une seule portée,
 # sortie SVG. Aucune feature n'est activée par les autres formats.
 engrave = ["dep:scoretk-engrave", "dep:scoretk-render-svg"]
@@ -68,6 +72,9 @@ scoretk-mei-export = { path = "../scoretk-mei-export", optional = true }
 scoretk-gabc-import = { path = "../scoretk-gabc-import", optional = true }
 scoretk-gabc-common = { path = "../scoretk-gabc-common", optional = true }
 scoretk-gabc-export = { path = "../scoretk-gabc-export", optional = true }
+scoretk-capella-import = { path = "../scoretk-capella-import", optional = true }
+scoretk-capella-common = { path = "../scoretk-capella-common", optional = true }
+scoretk-capella-export = { path = "../scoretk-capella-export", optional = true }
 scoretk-engrave = { path = "../scoretk-engrave", optional = true }
 scoretk-render-svg = { path = "../scoretk-render-svg", optional = true }
 thiserror = { workspace = true }
@@ -96,6 +103,9 @@ scoretk-xml-common = { path = "../scoretk-xml-common" }
 scoretk-gabc-import = { path = "../scoretk-gabc-import" }
 scoretk-gabc-export = { path = "../scoretk-gabc-export" }
 scoretk-gabc-common = { path = "../scoretk-gabc-common" }
+scoretk-capella-import = { path = "../scoretk-capella-import" }
+scoretk-capella-export = { path = "../scoretk-capella-export" }
+scoretk-capella-common = { path = "../scoretk-capella-common" }
 quick-xml = { workspace = true }
 # Test d'identité entre les têtes de notes gravées et la carte des temps.
 scoretk-engrave = { path = "../scoretk-engrave" }
