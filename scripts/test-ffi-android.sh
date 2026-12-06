@@ -39,7 +39,9 @@ fi
 device="${SCORETK_FFI_DEVICE:-hibreak.y:5555}"
 adb_bin="${ADB:-adb}"
 remote=/data/local/tmp/scoretk-ffi-smoke
-expected=8f46202e03034d96
+# FNV-1a of page 0 of v3/voices.mscx at 600x800 (EXPECTED_PAGE0_FNV1A in
+# crates/scoretk-ffi/tests/abi.rs); changed with the accolade engraving fix.
+expected=868abb67f5bdb613
 library=target/android/arm64-v8a/libscoretk_ffi.so
 [[ -f "$library" ]] || {
   echo "missing $library: run scripts/build-ffi-android.sh first" >&2
