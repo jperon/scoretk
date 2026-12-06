@@ -82,13 +82,15 @@ pub enum Format {
     Midi,
     /// Gregorian GABC, syntaxe de Gregorio (`.gabc`).
     Gabc,
+    /// Finale `.musx` (Finale 25+, EnigmaXML dans un ZIP).
+    Musx,
     /// Gravure SVG d'une page (feature `engrave`, sortie seulement).
     Svg,
 }
 
 impl Format {
     /// Tous les formats, dans l'ordre d'affichage de `--list-formats`.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Mscz,
         Self::Mscx,
         Self::MusicXml,
@@ -98,6 +100,7 @@ impl Format {
         Self::Abc,
         Self::Midi,
         Self::Gabc,
+        Self::Musx,
         Self::Svg,
     ];
 
@@ -113,6 +116,7 @@ impl Format {
             Self::Abc => "abc",
             Self::Midi => "midi",
             Self::Gabc => "gabc",
+            Self::Musx => "musx",
             Self::Svg => "svg",
         }
     }
@@ -129,6 +133,7 @@ impl Format {
             Self::Abc => &["abc"],
             Self::Midi => &["mid", "midi"],
             Self::Gabc => &["gabc"],
+            Self::Musx => &["musx"],
             Self::Svg => &["svg"],
         }
     }
@@ -148,6 +153,7 @@ impl Format {
             Self::Abc => cfg!(feature = "abc-import"),
             Self::Midi => cfg!(feature = "midi-import"),
             Self::Gabc => cfg!(feature = "gabc-import"),
+            Self::Musx => cfg!(feature = "finale-import"),
             Self::Svg => false,
         }
     }
@@ -166,6 +172,9 @@ impl Format {
             Self::Ly => cfg!(feature = "lilypond-export"),
             Self::Abc => cfg!(feature = "abc-export"),
             Self::Gabc => cfg!(feature = "gabc-export"),
+            // Écrire un .musx exigerait de rechiffrer score.dat et de produire
+            // un EnigmaXML accepté par Finale, sans oracle disponible.
+            Self::Musx => false,
             Self::Svg => cfg!(feature = "engrave"),
         }
     }
@@ -185,6 +194,7 @@ impl Format {
             "abc" => Some(Self::Abc),
             "mid" | "midi" => Some(Self::Midi),
             "gabc" => Some(Self::Gabc),
+            "musx" => Some(Self::Musx),
             "svg" => Some(Self::Svg),
             _ => None,
         }
@@ -204,8 +214,9 @@ impl Format {
     ///
     /// Ordre des tests :
     ///
-    /// 1. signature ZIP (`PK\x03\x04`) : `.mscz` s'il contient un `.mscx`,
-    ///    sinon `.mxl` s'il contient `META-INF/container.xml` ou un
+    /// 1. signature ZIP : `.musx` s'il contient `score.dat`, sinon `.mscz`
+    ///    s'il contient un `.mscx`, sinon `.mxl` s'il contient
+    ///    `META-INF/container.xml` ou un
     ///    `.xml`/`.musicxml` ;
     /// 2. `MThd` : MIDI ;
     /// 3. `<museScore` : `.mscx` ;
@@ -317,26 +328,32 @@ fn is_zip(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"PK\x07\x08")
 }
 
-/// Distingue un `.mscz` d'un `.mxl` par le nom des entrées de l'archive.
+/// Distingue un `.musx` d'un `.mscz` et d'un `.mxl` par les entrées de l'archive.
 ///
-/// Un `.mscz` est reconnu au premier `.mscx` rencontré : il contient lui aussi
-/// un `META-INF/container.xml`, d'où l'ordre des tests. Un `.mxl` est reconnu
-/// à son `META-INF/container.xml`, ou à défaut à un `.xml`/`.musicxml` hors du
-/// conteneur.
+/// `score.dat` identifie Finale. Un `.mscz` est reconnu au premier `.mscx`
+/// rencontré : il contient lui aussi un `META-INF/container.xml`, d'où l'ordre
+/// des tests. Un `.mxl` est reconnu à son `META-INF/container.xml`, ou à défaut
+/// à un `.xml`/`.musicxml` hors du conteneur.
 fn detect_zip(bytes: &[u8]) -> Option<Format> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let mut has_mscx = false;
+    let mut has_musx = false;
     let mut has_container = false;
     let mut has_xml = false;
 
     for index in 0..archive.len() {
         let name = archive.by_index(index).ok()?.name().to_ascii_lowercase();
         has_mscx |= name.ends_with(".mscx");
+        has_musx |= name == "score.dat";
         has_container |= name == "meta-inf/container.xml";
         has_xml |= name.ends_with(".xml") || name.ends_with(".musicxml");
     }
 
-    if has_mscx {
+    if has_musx {
+        // Un .musx contient lui aussi META-INF/container.xml : score.dat
+        // l'emporte pour ne pas confondre Finale avec un .mxl.
+        Some(Format::Musx)
+    } else if has_mscx {
         Some(Format::Mscz)
     } else if has_container || has_xml {
         Some(Format::Mxl)
