@@ -33,7 +33,7 @@ use crate::options::ApiOptions;
 /// cette compilation (y compris `capx` et `musx`).
 const UNKNOWN_INPUT: &str = "format d'entrée non reconnu d'après le contenu ; \
      précisez `from` (mscz, mscx, musicxml, xml, mxl, mei, ly, lilypond, abc, \
-     mid, midi, gabc, capx, musx)";
+     mid, midi, gabc, capx, mus, musx)";
 
 /// Options de [`convert`], objet littéral JavaScript (voir [`TS_API`]).
 #[wasm_bindgen]
@@ -350,10 +350,16 @@ pub fn detect(input: &[u8]) -> JsValue {
 #[wasm_bindgen(skip_typescript)]
 pub fn formats() -> js_sys::Array {
     let array = js_sys::Array::new();
-    for info in scoretk::formats() {
+    for info in public_formats() {
         array.push(&formats::to_js(info));
     }
     array
+}
+
+/// Formats annoncés au public : la façade complète, y compris `mus`
+/// (lecture seule), conformément au contrat mis à jour de `AGENTS.md` § 5.
+fn public_formats() -> Vec<scoretk::FormatInfo> {
+    scoretk::formats()
 }
 
 /// Construit les options d'écriture de la façade à partir de `ConvertOptions`.
@@ -490,4 +496,32 @@ pub(crate) fn parse_format(text: &str) -> Result<scoretk::Format, JsError> {
 
 pub(crate) fn js_error(error: scoretk::Error) -> JsError {
     JsError::new(&error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_formats;
+
+    #[test]
+    fn formats_contract_includes_legacy_mus() {
+        let names: Vec<&str> = public_formats().iter().map(|info| info.name()).collect();
+        let expected = [
+            "mscz", "mscx", "musicxml", "mxl", "mei", "ly", "abc", "midi", "gabc", "capx", "mus",
+            "musx",
+        ];
+        assert!(names.starts_with(&expected), "{names:?}");
+        // Un test de tout l'espace de travail active `engrave` sur la façade
+        // (unification des features) : `svg` s'ajoute alors en fin de liste.
+        assert!(
+            names.len() == expected.len()
+                || (names.len() == expected.len() + 1 && names.last() == Some(&"svg")),
+            "{names:?}"
+        );
+        let mus = public_formats()
+            .into_iter()
+            .find(|info| info.name() == "mus")
+            .expect("mus must be advertised");
+        assert!(mus.read);
+        assert!(!mus.write);
+    }
 }

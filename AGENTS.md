@@ -36,7 +36,7 @@ crates/
   scoretk-gabc-common       GABC tables and helpers shared by both directions
   scoretk-gabc-import       .gabc → model (L6 syllable/neume stream)
   scoretk-gabc-export       model → .gabc (verbatim L6 payload)
-  scoretk-finale-import     .musx (EnigmaXML) → model (Finale 25+, read only)
+  scoretk-finale-import     .musx (EnigmaXML) and legacy binary .mus → model (read only)
   scoretk                   facade: Format, read/write/convert, hooks
   scoretk-cli               `scoretk` binary (disk I/O)
   scoretk-wasm              wasm-bindgen wrapper
@@ -128,15 +128,16 @@ crates/
    formats, baseUrl }` ;
    `convert(Uint8Array, { from?, to?, encodingDate?, software?, concertPitch?,
    expandRepeats? }) → Uint8Array` (`to` defaults to `"musicxml"`) ;
-   `detect(bytes) → string | null` ; `formats() → FormatInfo[]` (eleven
-   entries: `capx` read/write, `musx` read-only) ;
+   `detect(bytes) → string | null` ; `formats() → FormatInfo[]` (twelve
+   entries: `capx` read/write, `mus` and `musx` read-only) ;
    `version() → string` ; `convertWithTimeline(bytes, options?) →
    { musicxml, midi, timeline }` (additive: identified MusicXML and time map,
    see `docs/agents/timemap.md`; `timeline.measures[].ordinal` is
    the 0-based measure index and the only anchoring key, `timeline.notes`
    is sorted by increasing `tick` then by a stable key). `convert` returns
    `Uint8Array`s that the consumer decodes with `TextDecoder`
-   (see `docs/agents/wasm.md`).
+   (see `docs/agents/wasm.md`). The read-only legacy `mus` format is
+   advertised there too, as a twelfth entry.
 6. **No distributed upstream C++.** The port is a rewrite; the
    reference copy `ref-musescore/` is read-only and not versioned.
 
@@ -271,7 +272,7 @@ One line per document; read the one matching the subject before coding.
   the `scoretk-mei-*` crates.
 - `docs/agents/gabc.md` — GABC lot, licence record, Gregorio oracle, reader/writer rules, measured results and limits: read before touching the `scoretk-gabc-*` crates or `scripts/oracle/gabc/`.
 - `docs/agents/capella.md` — CapXML `.capx` scope, schema sources, mapping, measured import/round trip and known losses: read before touching the `scoretk-capella-*` crates or the `capx` facade feature.
-- `docs/agents/finale.md` — `.musx` EnigmaXML decoding (MIT references musxdom/denigma), Finale → pivot mapping, measured coverage and why writing `.musx` is out of scope: read before touching `scoretk-finale-import`.
+- `docs/agents/finale.md` — `.musx` EnigmaXML and legacy binary `.mus` decoding (MIT references musxdom/denigma/finale-mus-reader), Finale → pivot mapping, measured coverage and why writing is out of scope: read before touching `scoretk-finale-import`.
 - docs/agents/format-mapping/ — format ↔ model tables per format and model
   gaps (musescore, musicxml, midi, lilypond, abc, gabc, mei, capella,
   guitarpro, humdrum): read before extending a reader or a writer.
