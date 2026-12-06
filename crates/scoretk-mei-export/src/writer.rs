@@ -1242,14 +1242,21 @@ fn write_layer(
     for (_, kind) in &barlines[next_bar..] {
         write_bar_line(xml, *kind);
     }
-    if voice == 0
-        && track.staff().raw() == 0
-        && measure.end_bar_line == BarLineType::Dashed
-        && next_bar == barlines.len()
-    {
-        // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et `Dotted`
-        // s'y confondent. Le `mei_barLine` final porte la rendition exacte.
-        write_bar_line(xml, BarLineType::Dashed);
+    if voice == 0 && track.staff().raw() == 0 && next_bar == barlines.len() {
+        // `@right` porte la barre de fin, mais Verovio ne grave explicitement
+        // que `<barLine form="...">` pour certaines renditions : les barres
+        // doubles de CapXML/Finale disparaissaient sinon de la gravure et des
+        // données. MEI 5.1 `mei_barLine`, `data.BARRENDITION` (RNG :5910).
+        match measure.end_bar_line {
+            // `@right="dotted"` est ambigu en 4.7.4 : `Dashed`, `Tick` et
+            // `Dotted` s'y confondent. Le `mei_barLine` final porte la
+            // rendition exacte.
+            BarLineType::Dashed => write_bar_line(xml, BarLineType::Dashed),
+            BarLineType::Double | BarLineType::DoubleDotted => {
+                write_bar_line(xml, BarLineType::Double)
+            }
+            _ => {}
+        }
     }
     // `<mRpt @n>` (`att.numbered`, `mei_mRpt`) porte le symbole de reprise de
     // mesure. Écrit en fin de couche avec un `@tstamp` explicite : il ne décale
@@ -2312,6 +2319,31 @@ mod tests {
                 .transpose
                 .map(|transpose| transpose.chromatic),
             Some(-2)
+        );
+    }
+
+    #[test]
+    fn a_final_double_bar_line_is_written_as_an_explicit_bar_line() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+        measure.end_bar_line = BarLineType::Double;
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        let mut chord_rest = ChordRest::chord(Duration::quarter());
+        let note = score.add_note(Note::new(60, 14));
+        if let ChordRestKind::Chord(chord) = &mut chord_rest.kind {
+            chord.notes = vec![note];
+        }
+        segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+        measure.add_segment(segment);
+        score.add_measure(measure);
+
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a final double bar");
+        assert!(
+            output.contains("<barLine form=\"dbl\"/>") || output.contains("<barLine form=\"dbl\">"),
+            "MEI 5.1 `mei_barLine` carries the final double bar: {output}"
         );
     }
 
