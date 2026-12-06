@@ -231,6 +231,14 @@ pub struct StyleSettings {
     /// `measureSpacing^log2(ticks / quarter)` (`horizontalspacing.cpp:763,
     /// :805-812`). // `styledef.cpp:230`.
     pub measure_spacing: f64,
+    /// Vertical offset of the number of a multi-measure rest from its
+    /// middle-line origin (`Sid::mmRestNumberPos`, negative is above,
+    /// -0.5 sp in 4.7.4). `MMRest::numberPos` uses it as the ink centre of
+    /// the digit run (`src/engraving/dom/mmrest.cpp:82-98`).
+    pub mm_rest_number_pos_sp: f64,
+    /// Whether the horizontal bar is interrupted around the number
+    /// (`Sid::mmRestNumberMaskHBar`, true by default, `tdraw.cpp:2288-2296`).
+    pub mm_rest_number_mask_h_bar: bool,
     /// Horizontal padding values used by `HorizontalSpacing::computePadding`
     /// and the padding table (`paddingtable.cpp:55-64, 94-104, 215-216`).
     pub min_note_distance_sp: f64,
@@ -334,7 +342,10 @@ impl StyleSettings {
             lyrics_dash_force: true,
             lyrics_dash_line_thickness_sp: 0.1,
             lyrics_melisma_pad_sp: 0.2,
-            // 4.7.4 defaults (`styledef.cpp:224, 229-230, 243-244, 264, 266`).
+            // 4.7.4 defaults (`styledef.cpp:224, 229-230, 243-244, 264, 266,
+            // 527, 529`).
+            mm_rest_number_pos_sp: -0.5,
+            mm_rest_number_mask_h_bar: true,
             spacing_density: 1.0,
             measure_spacing: 1.5,
             min_note_distance_sp: 0.35,
@@ -469,6 +480,10 @@ impl StyleSettings {
                 Self::set_positive(&mut self.lyrics_dash_line_thickness_sp, value);
             }
             "lyricsMelismaPad" => Self::set_number(&mut self.lyrics_melisma_pad_sp, value),
+            // Signed: the default and most scores write a negative value
+            // (above the middle line), which `set_number` would reject.
+            "mmRestNumberPos" => Self::set_signed(&mut self.mm_rest_number_pos_sp, value),
+            "mmRestNumberMaskHBar" => self.mm_rest_number_mask_h_bar = flag(value),
             "spacingDensity" => Self::set_positive(&mut self.spacing_density, value),
             "measureSpacing" => Self::set_positive(&mut self.measure_spacing, value),
             "minNoteDistance" => Self::set_number(&mut self.min_note_distance_sp, value),
@@ -484,6 +499,14 @@ impl StyleSettings {
     fn set_number(field: &mut f64, value: &str) {
         if let Ok(number) = value.parse::<f64>() {
             if number >= 0.0 && number.is_finite() {
+                *field = number;
+            }
+        }
+    }
+
+    fn set_signed(field: &mut f64, value: &str) {
+        if let Ok(number) = value.parse::<f64>() {
+            if number.is_finite() {
                 *field = number;
             }
         }
@@ -641,6 +664,22 @@ mod tests {
         assert_eq!(style.page_even_top_margin_in, 0.0);
         style.set_value("Spatium", "0");
         assert!(style.spatium_mm > 0.0);
+    }
+
+    #[test]
+    fn mmrest_number_style_est_signe() {
+        // `styledef.cpp:527,529`: -0.5 sp and masking on by default. A score
+        // may write a positive value (number below the middle line) or turn
+        // the mask off; `set_number` rejects negatives, hence `set_signed`.
+        let mut style = StyleSettings::for_version(4);
+        assert!((style.mm_rest_number_pos_sp + 0.5).abs() < 1e-9);
+        assert!(style.mm_rest_number_mask_h_bar);
+        style.set_value("mmRestNumberPos", "-2");
+        assert!((style.mm_rest_number_pos_sp + 2.0).abs() < 1e-9);
+        style.set_value("mmRestNumberPos", "1.5");
+        assert!((style.mm_rest_number_pos_sp - 1.5).abs() < 1e-9);
+        style.set_value("mmRestNumberMaskHBar", "0");
+        assert!(!style.mm_rest_number_mask_h_bar);
     }
 
     #[test]

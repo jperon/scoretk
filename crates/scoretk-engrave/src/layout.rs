@@ -107,6 +107,13 @@ pub struct PageSpec {
     pub min_vertical_distance: i32,
     /// // Port of `styledef.cpp:750` (`skylineMinHorizontalClearance` 0.25 sp).
     pub skyline_clearance: i32,
+    /// // Port of `styledef.cpp:527` (`mmRestNumberPos` -0.5 sp): the ink
+    /// centre of the MMRest number relative to the rest's middle-line origin
+    /// (`dom/mmrest.cpp:82-98`).
+    pub mm_rest_number_pos: i32,
+    /// // Port of `styledef.cpp:529` (`mmRestNumberMaskHBar`): interrupt the
+    /// MMRest bar around its number (`tdraw.cpp:2288-2296`).
+    pub mm_rest_number_mask_h_bar: bool,
     /// // Port of `styledef.cpp:75` (`lyricsPosBelow` 3 sp).
     pub lyrics_pos_below: i32,
     /// // Port of `styledef.cpp:76` (`lyricsMinTopDistance` 1 sp).
@@ -188,6 +195,8 @@ impl Default for PageSpec {
             short_instrument_font_size: 10.0,
             min_vertical_distance: SP / 2,
             skyline_clearance: SP / 4,
+            mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
+            mm_rest_number_mask_h_bar: true, // styledef.cpp:529
             lyrics_pos_below: 3 * SP,
             lyrics_min_top_distance: SP,
             lyrics_min_bottom_distance: 3 * SP / 2,
@@ -337,6 +346,8 @@ impl PageSpec {
             short_instrument_font_size: style.short_instrument_font_size,
             min_vertical_distance: (style.min_vertical_distance_sp * SP as f64) as i32,
             skyline_clearance: (style.skyline_min_horizontal_clearance_sp * SP as f64) as i32,
+            mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
+            mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
             lyrics_pos_below: (style.lyrics_pos_below_sp * SP as f64) as i32,
             lyrics_min_top_distance: (style.lyrics_min_top_distance_sp * SP as f64) as i32,
             lyrics_min_bottom_distance: (style.lyrics_min_bottom_distance_sp * SP as f64) as i32,
@@ -1339,7 +1350,9 @@ fn measure_header_end(
             AtomKind::TimeSig {
                 numerator,
                 denominator,
-            } => time_sig_rect(numerator).0.max(time_sig_rect(denominator).0),
+            } => time_sig_rect(u32::from(numerator))
+                .0
+                .max(time_sig_rect(u32::from(denominator)).0),
             _ => 0,
         };
         end = end.max(x + width);
@@ -1575,13 +1588,13 @@ fn time_sig_digit(value: u8) -> &'static str {
     }
 }
 
-fn decimal_digits(mut value: u8) -> alloc::vec::Vec<u8> {
+fn decimal_digits(mut value: u32) -> alloc::vec::Vec<u8> {
     if value == 0 {
         return alloc::vec![0];
     }
     let mut digits = alloc::vec::Vec::new();
     while value > 0 {
-        digits.push(value % 10);
+        digits.push((value % 10) as u8);
         value /= 10;
     }
     digits.reverse();
@@ -1599,7 +1612,7 @@ fn glyph_advance(name: &str) -> i32 {
 /// `font->bbox(SymIdList, mag)` does (`tlayout.cpp:6154-6172`): the run's
 /// width is the advances of all but the last glyph plus that glyph's own ink
 /// width; its height is the tallest digit's ink height.
-fn time_sig_rect(value: u8) -> (i32, i32) {
+fn time_sig_rect(value: u32) -> (i32, i32) {
     let digits = decimal_digits(value);
     let mut width = 0;
     let mut height = 0;
@@ -1625,8 +1638,8 @@ fn time_sig_rect(value: u8) -> (i32, i32) {
 /// (`timeSigNormalNumDist`) is zero by default (`styledef.cpp:203`).
 /// The old code skipped values above 9, leaving a lone "8" for 12/8.
 fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32, y: i32) {
-    let (num_width, num_height) = time_sig_rect(numerator);
-    let (den_width, den_height) = time_sig_rect(denominator);
+    let (num_width, num_height) = time_sig_rect(u32::from(numerator));
+    let (den_width, den_height) = time_sig_rect(u32::from(denominator));
     let middle = 2 * SP; // five lines, line distance 1 (`tlayout.cpp:6097`)
     let (num_x, den_x) = if num_width >= den_width {
         (0, (num_width - den_width) / 2)
@@ -1637,12 +1650,62 @@ fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32,
     let den_y = middle + den_height / 2;
     for (value, offset, origin_y) in [(numerator, num_x, num_y), (denominator, den_x, den_y)] {
         let mut pen = x + offset;
-        for digit in decimal_digits(value) {
+        for digit in decimal_digits(u32::from(value)) {
             let name = time_sig_digit(digit);
             out.glyph(ItemKind::TimeSig, name, pen, y + origin_y);
             pen += glyph_advance(name);
         }
     }
+}
+
+/// Inked box of a run of MMRest number digits, and the pen origin that
+/// centres it on the bar.
+///
+/// // Port of `TLayout::layoutMMRest` (`tlayout.cpp:3981-3988`) and
+/// `MMRest::numberPos`/`numberRect`/`yNumberPos`
+/// (`src/engraving/dom/mmrest.cpp:82-98`):
+/// `x = (restWidth - numberWidth) / 2` and
+/// `y = -pos().y() + yNumberPos - numberHeight / 2`, where `pos().y()` is the
+/// rest's middle-line origin (2 sp on a five-line staff, `tlayout.cpp:4022-
+/// 4028`). The number uses the same SMuFL `timeSig0..9` digits as a time
+/// signature (`utils.cpp:954-970`) and is centred on the bar, not on the
+/// measure.
+fn mmrest_number_box(
+    width: u32,
+    bar_left: i32,
+    bar_width: i32,
+    middle: i32,
+    spec: &PageSpec,
+) -> (i32, i32, i32, i32) {
+    let (number_width, number_height) = time_sig_rect(width);
+    let x = bar_left + (bar_width - number_width) / 2;
+    let y = middle - 2 * SP + spec.mm_rest_number_pos - number_height / 2;
+    (x, y, number_width, number_height)
+}
+
+/// Emits the SMuFL digits of a multi-measure rest's number. Returns its
+/// display-space bounding box so the horizontal bar can be interrupted when
+/// the number is drawn over it (`tdraw.cpp:2288-2296`).
+fn place_mmrest_number(
+    out: &mut DisplayList,
+    count: u16,
+    bar_left: i32,
+    bar_width: i32,
+    middle: i32,
+    spec: &PageSpec,
+) -> Option<(i32, i32, i32, i32, i32)> {
+    if count == 0 {
+        return None;
+    }
+    let (x, y, width, height) =
+        mmrest_number_box(u32::from(count), bar_left, bar_width, middle, spec);
+    let mut pen = x;
+    for digit in decimal_digits(u32::from(count)) {
+        let name = time_sig_digit(digit);
+        out.glyph(ItemKind::TimeSig, name, pen, y);
+        pen += glyph_advance(name);
+    }
+    Some((x, y - height / 2, x + width, y + height / 2, width))
 }
 
 /// Font em in fixed staff spaces: point size converted with the score's
@@ -2614,7 +2677,7 @@ fn place_event(
     mm_rest_count: u16,
     beam: Option<(bool, i32)>,
     _lyrics_em: i32,
-    _spec: &PageSpec,
+    spec: &PageSpec,
     offset_voices: bool,
     rest_offset: i32,
     rest_merged: bool,
@@ -2688,13 +2751,42 @@ fn place_event(
                 let left = x1 + margin;
                 let width = (right - x1 - 2 * margin).max(SP / 2);
                 let mid = y + 2 * SP;
-                out.push(DisplayItem::rect(
-                    ItemKind::Rest,
-                    left,
-                    mid - 7 * SP / 20,
-                    width,
-                    7 * SP / 10,
-                ));
+                let bar_y = mid - 7 * SP / 20;
+                let bar_height = 7 * SP / 10;
+                // // Port of `TDraw::draw(const MMRest*)` (`tdraw.cpp:2247-
+                // 2310`): the number is drawn before the bar, only for voice
+                // 1 (`track() % VOICES`), and `mmRestNumberMaskHBar` splits
+                // the bar when its ink overlaps it (`numberBox.bottom() >=
+                // -halfThickness && numberBox.top() <= halfThickness`).
+                let number = if event.voice == 0 {
+                    place_mmrest_number(out, mm_rest_count, left, width, mid, spec)
+                } else {
+                    None
+                };
+                let mut segments: [(i32, i32); 2] = [(left, width), (0, 0)];
+                if let Some((_, ny0, _, ny1, number_width)) = number {
+                    if spec.mm_rest_number_mask_h_bar
+                        && ny1 >= mid - bar_height / 2
+                        && ny0 <= mid + bar_height / 2
+                    {
+                        let midpoint = left + width / 2;
+                        let gap = (number_width + SP) / 2;
+                        let split = (midpoint - gap - left).clamp(0, width);
+                        let resume = (midpoint + gap - left).clamp(0, width);
+                        segments = [(left, split), (left + resume, width - resume)];
+                    }
+                }
+                for (start, length) in segments {
+                    if length > 0 {
+                        out.push(DisplayItem::rect(
+                            ItemKind::Rest,
+                            start,
+                            bar_y,
+                            length,
+                            bar_height,
+                        ));
+                    }
+                }
                 for end in [left, left + width - SP / 5] {
                     out.push(DisplayItem::rect(
                         ItemKind::Rest,
@@ -4766,6 +4858,138 @@ mod tests {
         assert_eq!(
             x,
             spec.margin_left + 4 * SP - BAR_NOTE_DISTANCE + 5 * SP / 4
+        );
+    }
+
+    #[test]
+    fn mmrest_number_is_drawn_centred_above_the_bar() {
+        // `TLayout::layoutMMRest` (tlayout.cpp:3981-3988) builds the digit
+        // symbols from the measure's `mmRestCount`; `MMRest::numberPos`
+        // (`src/engraving/dom/mmrest.cpp:82-98`) centres them on the bar and
+        // puts their ink centre `mmRestNumberPos` (-0.5 sp) above the item's
+        // middle-line origin. Leland's `timeSig0..9` are in the embedded
+        // subset, so nothing is dropped by `DisplayList::glyph`.
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        let mut rest = atom(4);
+        rest.events = vec![Atom {
+            x: 4 * SP,
+            kind: AtomKind::Rest {
+                duration: 2,
+                dots: 0,
+                measure: true,
+            },
+            chord: None,
+            voice: 0,
+            measure: 0,
+            beams: 0,
+            beam_mode: BeamMode::Auto,
+            beam_start: false,
+            beam_dir: None,
+            grace: false,
+            ..Default::default()
+        }];
+        rest.width = 40 * SP;
+        rest.mm_rest_count = 30;
+        let list = page(&[rest], &spec, 0);
+        let digits: Vec<_> = list
+            .items
+            .iter()
+            .filter(|item| {
+                list.glyph_name(item)
+                    .is_some_and(|name| name.starts_with("timeSig"))
+            })
+            .collect();
+        assert_eq!(digits.len(), 2, "the MMRest number must be engraved");
+        assert_eq!(list.glyph_name(digits[0]), Some("timeSig3"));
+        assert_eq!(list.glyph_name(digits[1]), Some("timeSig0"));
+        let bar = list
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Rest)
+            .unwrap();
+        let Geometry::Rect { x, y, w, .. } = bar.geometry else {
+            panic!("MMRest bar must be a rectangle");
+        };
+        let digit_boxes: Vec<_> = digits
+            .iter()
+            .map(|item| item.bbox(&list).unwrap())
+            .collect();
+        let ink_left = digit_boxes[0].0;
+        let ink_right = digit_boxes[1].2;
+        let ink_top = digit_boxes.iter().map(|b| b.1).min().unwrap();
+        let ink_bottom = digit_boxes.iter().map(|b| b.3).max().unwrap();
+        assert!(
+            (((ink_left + ink_right) / 2) - (x + w / 2)).abs() <= SP / 10,
+            "the number must be centred on the MMRest bar"
+        );
+        let middle_line = y + 7 * SP / 20;
+        // `numberPos()` is the glyph run's *origin*: its ink centre is half a
+        // digit height below that origin (`mmrest.cpp:69-72`).
+        let expected = middle_line - 2 * SP - SP / 2 - time_sig_rect(30).1 / 2;
+        assert!(
+            (((ink_top + ink_bottom) / 2) - expected).abs() <= SP / 10,
+            "the number's ink centre must sit at mmRestNumberPos above the middle line (centre {}, expected {}, boxes {:?})",
+            (ink_top + ink_bottom) / 2,
+            expected,
+            digit_boxes
+        );
+    }
+
+    #[test]
+    fn mmrest_number_interrupts_the_bar_when_it_overlaps() {
+        // `mmRestNumberMaskHBar` (`tdraw.cpp:2288-2296`): a score may put the
+        // number on the bar (`mmRestNumberPos` >= 2 sp here); the bar is then
+        // two strokes with a gap around the digits. The default -0.5 sp
+        // leaves the bar whole.
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            mm_rest_number_pos: 2 * SP,
+            ..PageSpec::default()
+        };
+        let mut rest = atom(4);
+        rest.events = vec![Atom {
+            x: 4 * SP,
+            kind: AtomKind::Rest {
+                duration: 2,
+                dots: 0,
+                measure: true,
+            },
+            ..Atom::at_segment(
+                0,
+                AtomKind::Rest {
+                    duration: 2,
+                    dots: 0,
+                    measure: true,
+                },
+                0,
+            )
+        }];
+        rest.width = 40 * SP;
+        rest.mm_rest_count = 4;
+        let list = page(&[rest], &spec, 0);
+        let bars: Vec<_> = list
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Rest)
+            .collect();
+        assert_eq!(bars.len(), 4, "two bar strokes plus two end strokes");
+        let Geometry::Rect {
+            x: first_x,
+            w: first_w,
+            ..
+        } = bars[0].geometry
+        else {
+            panic!("MMRest bar must be a rectangle");
+        };
+        let Geometry::Rect { x: second_x, .. } = bars[1].geometry else {
+            panic!("MMRest bar must be a rectangle");
+        };
+        assert!(
+            first_x + first_w < second_x,
+            "the bar must clear the number"
         );
     }
 
