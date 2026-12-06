@@ -327,19 +327,10 @@ fn read_parts(
     let mut result = BTreeMap::new();
     let inst_used = document.index_by_pair("others", "instUsed", "part", "inci");
     let score_inst_used = document.index_by_pair("others", "instUsed", "cmper", "inci");
-    // Certains fichiers (modèles vides, exports de parties) ne stockent la
-    // musique que dans la portée virtuelle 32767. Elle n'est utilisée que
-    // lorsqu'aucune portée réelle ne porte d'entrée.
-    let has_real_entries = document.elements("details", "gfhold").iter().any(|element| {
-        element
-            .attribute("cmper1")
-            .and_then(|value| value.parse::<i64>().ok())
-            .is_some_and(|cmper| cmper < 32767)
-    });
     let first_staff = staff_specs
         .keys()
         .copied()
-        .find(|cmper| has_real_entries || *cmper < 32767)
+        .find(|cmper| *cmper < 32767)
         .unwrap_or(1);
     let all_part_defs: Vec<&Element> = document.elements("others", "partDef");
     let mut part_defs: Vec<&Element> = all_part_defs
@@ -404,7 +395,7 @@ fn read_parts(
                     .is_some_and(|value| value < 32767)
             })
             .filter_map(|element| element.child_int("inst"))
-            .filter(|staff| (!has_real_entries || *staff < 32767) && staff_specs.contains_key(staff))
+            .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
             .collect::<Vec<i64>>();
         let mut staves: Vec<i64> = if cmper == 0 && from_part.is_empty() {
             score_inst_used
@@ -412,7 +403,7 @@ fn read_parts(
                 .filter(|((cmper, _), _)| *cmper == 0)
                 .flat_map(|(_, instances)| instances.iter())
                 .filter_map(|element| element.child_int("inst"))
-                .filter(|staff| (!has_real_entries || *staff < 32767) && staff_specs.contains_key(staff))
+                .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
                 .collect()
         } else {
             from_part

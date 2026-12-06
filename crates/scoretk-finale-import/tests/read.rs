@@ -180,18 +180,31 @@ fn empty_staff_gets_a_full_measure_rest() {
 }
 
 #[test]
-fn reads_part_view_staff_when_score_has_no_real_entries() {
+fn part_view_staff_is_ignored_and_leaves_a_full_measure_rest() {
+    // musx2mxl n'exporte pas les entrées de la portée virtuelle 32767 : pour
+    // ce type de fichier il écrit un silence de mesure entier sur la portée 1.
     let xml = r#"<?xml version="1.0"?><finale><others>
       <partDef cmper="0"><partOrder>0</partOrder></partDef>
+      <partDef cmper="1"><partOrder>1</partOrder><defaultNameStaff>1</defaultNameStaff></partDef>
+      <staffSpec cmper="1"><staffLines>5</staffLines></staffSpec>
       <staffSpec cmper="32767"><customStaff/><staffLines>5</staffLines></staffSpec>
-      <instUsed cmper="0" inci="0"><inst>32767</inst></instUsed>
+      <instUsed cmper="65400" inci="0" part="1" shared="false"><inst>32767</inst></instUsed>
       <measSpec cmper="1"><beats>4</beats><divbeat>1024</divbeat></measSpec>
-      <frameSpec cmper="1" inci="0"><startEntry>1</startEntry><endEntry>1</endEntry></frameSpec>
+      <frameSpec cmper="1" inci="0"><startEntry>1</startEntry><endEntry>4</endEntry></frameSpec>
     </others><details>
       <gfhold cmper1="32767" cmper2="1"><clefID>0</clefID><frame1>1</frame1></gfhold>
     </details><entries>
-      <entry entnum="1" next="0"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>0</harmLev><harmAlt>0</harmAlt></note></entry>
+      <entry entnum="1" next="2"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>6</harmLev><harmAlt>0</harmAlt></note></entry>
+      <entry entnum="2" next="3"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>6</harmLev><harmAlt>0</harmAlt></note></entry>
+      <entry entnum="3" next="4"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>6</harmLev><harmAlt>0</harmAlt></note></entry>
+      <entry entnum="4" next="0"><dura>1024</dura><numNotes>1</numNotes><isNote/><note id="1"><harmLev>6</harmLev><harmAlt>0</harmAlt></note></entry>
     </entries></finale>"#;
     let score = read_musx(&musx_from_xml(xml)).unwrap();
-    assert_eq!(score.notes.len(), 1, "la portée virtuelle 32767 porte seule la musique");
+    assert_eq!(score.notes.len(), 0, "la vue de partie n'est pas exportée");
+    let staff = score.staves[0].id;
+    let rest = score.measures[0]
+        .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
+        .find_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff, 0)))
+        .unwrap();
+    assert!(rest.is_full_measure_rest());
 }
