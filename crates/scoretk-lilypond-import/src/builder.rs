@@ -4199,9 +4199,14 @@ fn place_repeats(score: &mut Score, staves: &[StaffBuild]) {
                     .collect::<Vec<_>>()
                     .join(", "),
             );
+            // Seule une volta suivie d'une autre alternative a un crochet à
+            // droite : la dernière reste ouverte, comme LilyPond et
+            // MuseScore la gravent (`Volta::voltaType() == OPEN` quand
+            // `endHookType == NONE`). L'export MusicXML écrit alors
+            // `discontinue` au lieu de `stop`.
             volta.volta = Some(scoretk_core::model::VoltaInfo {
                 endings,
-                closed: true,
+                closed: index + 1 < section.alternatives.len(),
             });
             score.add_spanner(volta);
         }

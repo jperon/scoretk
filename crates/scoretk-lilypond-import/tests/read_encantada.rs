@@ -205,6 +205,10 @@ fn assert_one_volta_repetition(score: &Score) {
         found[1].volta.as_ref().map(|info| info.endings.as_slice()),
         Some(&[2][..])
     );
+    // La première alternative se ferme sur la barre `:|`, la dernière reste
+    // ouverte à droite : c'est ce que le graveur utilise pour les crochets.
+    assert_eq!(found[0].volta.as_ref().map(|info| info.closed), Some(true));
+    assert_eq!(found[1].volta.as_ref().map(|info| info.closed), Some(false));
 }
 
 #[test]
@@ -223,6 +227,12 @@ fn engraved_repeats_and_voltas_survive_transpose_and_chordnames() {
     // repeats) leave the engraved voice's bars and voltas intact.
     assert_one_volta_repetition(&grid);
     assert_eq!(grid.staves.len(), 1);
+    let xml = scoretk_musicxml_export::export_musicxml(&grid).expect("MusicXML");
+    assert!(
+        xml.contains(r#"<ending number="1" type="stop"/>"#)
+            && xml.contains(r#"<ending number="2" type="discontinue"/>"#),
+        "the last alternative must not be closed on export"
+    );
     assert!(
         grid.measures
             .iter()
