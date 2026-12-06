@@ -752,6 +752,7 @@ dependencies = [
  "scoretk-musicxml-export",
  "scoretk-musicxml-import",
  "scoretk-render-svg",
+ "scoretk-smufl",
  "scoretk-xml-common",
  "similar 3.2.1",
  "thiserror",

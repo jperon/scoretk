@@ -187,7 +187,7 @@
         wasm = pkgs.runCommand "scoretk-wasm-${version}" {
           nativeBuildInputs = [pkgs.wasm-bindgen-cli pkgs.binaryen pkgs.gzip];
         } ''
-          mkdir -p $out/esm $out/classic
+          mkdir -p $out/esm $out/classic $out/fonts
 
           wasm-bindgen --target web \
             --out-dir $out/esm --out-name scoretk_wasm \
@@ -230,6 +230,13 @@
                         $out/esm/scoretk_engrave.js $out/classic/scoretk_engrave.js; do
             cat ${wasmLicenseBanner} "$module" > "$module.banner"
             mv "$module.banner" "$module"
+          done
+
+          # The engraving backend now emits real SVG <text> runs in Edwin.
+          # Ship the OFL-licensed Roman/Bold binaries so a consumer can serve
+          # them via @font-face; the LICENSE and font log travel with them.
+          for font in Edwin-Roman.otf Edwin-Bold.otf LICENSE.txt README.md FONTLOG.txt; do
+            install -m 0644 ${./crates/scoretk-smufl/fonts/edwin}/$font $out/fonts/$font
           done
 
           install -m 0644 ${wasmPackageJson} $out/package.json

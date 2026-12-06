@@ -93,6 +93,7 @@ zip = { workspace = true }
 # Le test de couverture mesure les douze déclarations de capacités : il a
 # besoin de toutes les crates de sens, sans affecter les dépendances de la
 # bibliothèque ni le contrat wasm.
+scoretk-smufl = { path = "../scoretk-smufl" }
 scoretk-musescore-import = { path = "../scoretk-musescore-import" }
 scoretk-musescore-export = { path = "../scoretk-musescore-export" }
 scoretk-musicxml-import = { path = "../scoretk-musicxml-import" }
