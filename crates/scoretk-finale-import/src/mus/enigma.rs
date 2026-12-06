@@ -428,6 +428,34 @@ fn write_articulation_assigns(out: &mut String, index: &Index) {
     }
 }
 
+/// Regroupe les incidences d'une famille en un seul flux de mots/octets
+/// (`legacy_mapping.cpp:735-740`). Les enregistrements de classe tiennent
+/// déjà tout leur flux dans une ligne ; les lignes fixes s'enchaînent.
+fn aggregate_others(index: &Index, tags: &[u16]) -> BTreeMap<u16, (Vec<u16>, Vec<u8>)> {
+    let mut result = BTreeMap::new();
+    for row in index.others.iter().filter(|row| tags.contains(&row.tag)) {
+        let entry = result
+            .entry(row.cmper1)
+            .or_insert_with(|| (Vec::new(), Vec::new()));
+        entry.0.extend_from_slice(&row.words);
+        entry.1.extend_from_slice(&row.payload);
+    }
+    result
+}
+
+/// Idem pour une famille de détails indexée par `(cmper1, cmper2)`.
+fn aggregate_details(index: &Index, tags: &[u16]) -> BTreeMap<(u16, u16), (Vec<u16>, Vec<u8>)> {
+    let mut result = BTreeMap::new();
+    for row in index.details.iter().filter(|row| tags.contains(&row.tag)) {
+        let entry = result
+            .entry((row.cmper1, row.cmper2))
+            .or_insert_with(|| (Vec::new(), Vec::new()));
+        entry.0.extend_from_slice(&row.words);
+        entry.1.extend_from_slice(&row.payload);
+    }
+    result
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
     const STAFF: u16 = 0x00e7; // `others/staff.cpp:172`
@@ -443,44 +471,42 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
     out.push_str(&clef_definitions());
     out.push_str("</clefOptions></options><others>");
 
-    for row in index.others(STAFF) {
-        if row.cmper1 == 0 || row.cmper1 >= 32767 {
+    for (cmper, (words, _)) in aggregate_others(index, &[STAFF, 0x4953]) {
+        if cmper == 0 || cmper >= 32767 {
             continue;
         }
-        let lines = row.words.get(8).copied().unwrap_or(5);
-        let full_name = row.words.get(15).copied().unwrap_or(0);
-        let short_name = row.words.get(16).copied().unwrap_or(0);
+        let lines = words.get(8).copied().unwrap_or(5);
+        let full_name = words.get(15).copied().unwrap_or(0);
+        let short_name = words.get(16).copied().unwrap_or(0);
         out.push_str(&format!(
-            "<staffSpec cmper=\"{}\"><staffLines>{}</staffLines><fullName>{full_name}</fullName><abbrvName>{short_name}</abbrvName></staffSpec>",
-            row.cmper1, lines.clamp(1, 32)
+            "<staffSpec cmper=\"{cmper}\"><staffLines>{}</staffLines><fullName>{full_name}</fullName><abbrvName>{short_name}</abbrvName></staffSpec>",
+            lines.clamp(1, 32)
         ));
     }
-    for row in index.others(MEASURE) {
-        if row.cmper1 == 0 {
+    for (cmper, (words, _)) in aggregate_others(index, &[MEASURE, 0x4d53]) {
+        if cmper == 0 {
             continue;
         }
-        let key = row.words.get(1).copied().unwrap_or(256);
-        let beats = row.words.get(2).copied().unwrap_or(4);
-        let divbeat = row.words.get(3).copied().unwrap_or(1024);
-        let right_bar = barline((row.words.get(5).copied().unwrap_or(1) >> 4) & 0x0f);
-        let left_bar = barline((row.words.get(8).copied().unwrap_or(0xf0) >> 4) & 0x0f);
+        let key = words.get(1).copied().unwrap_or(256);
+        let beats = words.get(2).copied().unwrap_or(4);
+        let divbeat = words.get(3).copied().unwrap_or(1024);
+        let right_bar = barline((words.get(5).copied().unwrap_or(1) >> 4) & 0x0f);
+        let left_bar = barline((words.get(8).copied().unwrap_or(0xf0) >> 4) & 0x0f);
         out.push_str(&format!(
-            "<measSpec cmper=\"{}\"><keySig><key>{key}</key></keySig><beats>{beats}</beats><divbeat>{divbeat}</divbeat><barline>{right_bar}</barline><leftBarline>{left_bar}</leftBarline></measSpec>",
-            row.cmper1
+            "<measSpec cmper=\"{cmper}\"><keySig><key>{key}</key></keySig><beats>{beats}</beats><divbeat>{divbeat}</divbeat><barline>{right_bar}</barline><leftBarline>{left_bar}</leftBarline></measSpec>"
         ));
     }
-    for row in index.others(FRAME) {
-        if row.cmper1 == 0 || row.payload.len() < 12 {
+    for (cmper, (_, payload)) in aggregate_others(index, &[FRAME, 0x4652]) {
+        if cmper == 0 {
             continue;
         }
-        for chunk in row.payload.as_chunks::<12>().0 {
+        for chunk in payload.as_chunks::<12>().0 {
             let start = read_u32(&chunk[0..4], order).unwrap_or(0);
             let end = read_u32(&chunk[4..8], order).unwrap_or(0);
             let marker = read_u16(&chunk[10..12], order).unwrap_or(0);
             if marker == 0 {
                 out.push_str(&format!(
-                    "<frameSpec cmper=\"{}\"><startEntry>{start}</startEntry><endEntry>{end}</endEntry></frameSpec>",
-                    row.cmper1
+                    "<frameSpec cmper=\"{cmper}\"><startEntry>{start}</startEntry><endEntry>{end}</endEntry></frameSpec>"
                 ));
             }
         }
@@ -496,20 +522,18 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
     write_smart_shapes(&mut out, index);
     write_articulation_defs(&mut out, index);
     out.push_str("</others><details>");
-    for row in index.details(GFRAME) {
-        if row.cmper1 == 0 || row.cmper2 == 0 || row.cmper1 >= 32767 {
+    for ((staff, measure), (words, _)) in aggregate_details(index, &[GFRAME, 0x4746]) {
+        if staff == 0 || measure == 0 || staff >= 32767 {
             continue;
         }
-        let clef_id = row.words.first().copied().unwrap_or(0);
+        let clef_id = words.first().copied().unwrap_or(0);
         out.push_str(&format!(
-            "<gfhold cmper1=\"{}\" cmper2=\"{}\"><clefID>{}</clefID><frame1>{}</frame1><frame2>{}</frame2><frame3>{}</frame3><frame4>{}</frame4></gfhold>",
-            row.cmper1,
-            row.cmper2,
+            "<gfhold cmper1=\"{staff}\" cmper2=\"{measure}\"><clefID>{}</clefID><frame1>{}</frame1><frame2>{}</frame2><frame3>{}</frame3><frame4>{}</frame4></gfhold>",
             u16::from(clef_id != 0),
-            row.words.get(3).copied().unwrap_or(0),
-            row.words.get(4).copied().unwrap_or(0),
-            row.words.get(5).copied().unwrap_or(0),
-            row.words.get(6).copied().unwrap_or(0)
+            words.get(3).copied().unwrap_or(0),
+            words.get(4).copied().unwrap_or(0),
+            words.get(5).copied().unwrap_or(0),
+            words.get(6).copied().unwrap_or(0)
         ));
     }
     for tag in [VERSE, LATER_VERSE] {

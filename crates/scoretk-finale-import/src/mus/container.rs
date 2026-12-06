@@ -70,7 +70,7 @@ const DEFAULT_BODY_OFFSET: usize = 0x200;
 /// Bit « big-endian » du drapeau (`mus_container.cpp:48`).
 const BIG_ENDIAN_FLAG: u8 = 0x01;
 /// Taille maximale d'un bloc décompressé (`mus_container.cpp:55`).
-const MAX_DECODED_BLOCK: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_DECODED_BLOCK: usize = 64 * 1024 * 1024;
 
 /// Ordre des octets déclaré par l'en-tête.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,11 +309,6 @@ pub fn parse_container(bytes: &[u8]) -> Result<Container> {
             "Finale 1.x-2.6 (bannière Coda)".to_owned(),
         ));
     }
-    if epoch == Epoch::Dcl {
-        return Err(Error::UnsupportedVersion(
-            "Finale 2001-2006 (compression DCL)".to_owned(),
-        ));
-    }
     let dcl = epoch == Epoch::Dcl;
     let mut offset = body_offset(bytes, order);
     let mut blocks = Vec::new();
@@ -334,6 +329,14 @@ pub fn parse_container(bytes: &[u8]) -> Result<Container> {
         if length < 6 || length > bytes.len() - offset {
             return Err(Error::Decode("longueur de bloc .mus invalide".to_owned()));
         }
+        if length == 6 {
+            blocks.push(Block {
+                kind,
+                data: Vec::new(),
+            });
+            offset += length;
+            continue;
+        }
         let payload = &bytes[offset + 6..offset + length];
         let data = if is_compressed(kind, dcl) {
             if payload.len() < 4 {
@@ -341,8 +344,13 @@ pub fn parse_container(bytes: &[u8]) -> Result<Container> {
             }
             let expected = read_u32(&payload[..4], order)
                 .ok_or_else(|| Error::Decode("CRC .mus illisible".to_owned()))?;
-            let decoded = inflate_zlib(&payload[4..])
-                .ok_or_else(|| Error::Decode("décompression zlib .mus impossible".to_owned()))?;
+            let decoded = if dcl {
+                super::dcl::blast(&payload[4..])
+                    .ok_or_else(|| Error::Decode("décompression DCL .mus impossible".to_owned()))?
+            } else {
+                inflate_zlib(&payload[4..])
+                    .ok_or_else(|| Error::Decode("décompression zlib .mus impossible".to_owned()))?
+            };
             if crc32(&decoded) != expected {
                 return Err(Error::Decode("CRC .mus invalide".to_owned()));
             }

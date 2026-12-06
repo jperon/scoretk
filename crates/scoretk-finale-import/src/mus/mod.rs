@@ -18,6 +18,7 @@
 //! Lecture des anciens fichiers Finale `.mus` binaires (jusqu'à Finale 2012).
 
 pub mod container;
+pub mod dcl;
 pub mod enigma;
 pub mod records;
 
