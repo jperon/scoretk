@@ -268,6 +268,7 @@ One line per document; read the one matching the subject before coding.
   measured coverage/conformity, limits and source upgrade: read before touching
   the `scoretk-mei-*` crates.
 - `docs/agents/gabc.md` — GABC lot, licence record, Gregorio oracle, reader/writer rules, measured results and limits: read before touching the `scoretk-gabc-*` crates or `scripts/oracle/gabc/`.
+- `docs/agents/capella.md` — CapXML `.capx` scope, schema sources, mapping, measured import/round trip and known losses: read before touching the `scoretk-capella-*` crates or the `capx` facade feature.
 - docs/agents/format-mapping/ — format ↔ model tables per format and model
   gaps (musescore, musicxml, midi, lilypond, abc, gabc, mei, capella,
   guitarpro, humdrum): read before extending a reader or a writer.

@@ -10,7 +10,10 @@ SMF into the model), its MIDI export and repeat unfolding
 module of MuseScore **4.7.4** (tag `v4.7.4`, commit
 `7688c005ad963ba09ee715aae53dbc7e8c9d5ef8`); the MEI 5.1 format reference is
 the RelaxNG schema `mei-all-5.1.rng` (ECL-2.0, GPL-3 compatible), part of the
-MEI 5.1 specification at <https://music-encoding.org>. This file summarises the origin of the
+MEI 5.1 specification at <https://music-encoding.org>. The
+`scoretk-capella-{common,import,export}` crates port the CapXML reader of the
+same MuseScore **4.7.4** tag and follow the CapXML 2.0.0 and 5.4.0 schemas
+published by capella-software AG. This file summarises the origin of the
 code and data, the corresponding licences and the trademarks.
 
 ## Project licence
@@ -58,6 +61,7 @@ Correspondence of the main sets:
 | `crates/scoretk-musescore-export/src/` | `engraving/rw/write/` (`writer.cpp`, `staffwrite.cpp`, `measurewrite.cpp`, `twrite.cpp`, `connectorinfowriter.cpp`), `engraving/rw/xmlwriter.cpp` and `engraving/infrastructure/mscwriter.cpp` |
 | `crates/scoretk-mei-{common,import,export}/src/` | `importexport/mei/internal/{meiimporter,meiexporter,meiconverter}.cpp` (MuseScore 4.7.4); MEI 5.1 `mei-basic.rng` for the format contract |
 | `crates/scoretk-xml-common/src/` | in-memory XML tree and `engraving/rw/xmlwriter.cpp`, shared by MusicXML and MEI |
+| `crates/scoretk-capella-{common,import,export}/src/` | `importexport/capella/internal/{capxml.cpp,capella.cpp,capella.h}` (MuseScore 4.7.4); CapXML 2.0.0 / 5.4.0 published schema for the format contract |
 | `crates/scoretk-abc-{common,import,export}/src/` | semantics of the `engraving/dom/` model; no MuseScore source for ABC (MuseScore has neither ABC import nor export); behaviour of `xml2abc.py`/`abc2xml.py` (see below) |
 
 ### Third-party code bundled by MuseScore: BeatRoot
@@ -183,6 +187,19 @@ and `src/dump/dump.c`, kept read-only outside the repository.
 - The nine files under `tests/corpus/gabc/` (`gregorio_*.gabc`) are copied
   from Gregorio's `doc/` and `examples/` at the same commit, under the same
   GPL-3.0-or-later licence; they are declared here as reused data.
+
+## CapXML format reference (external, not distributed)
+
+The CapXML 2.0.0 and 5.4.0 documentation and XML schemas are published at
+<https://www.capella-software.com/CapXML/>. Copyright (c) 2004-2025 Hartmut
+Ring, Bernd Jungmann and Christian Schauss; Copyright (c) 2025 capella-software
+AG. The published pages and schemas do not state a redistribution licence: they
+were read as a private reference, are not vendored or distributed here, and only
+the format facts (element names, attribute values, duration/pitch encoding)
+are re-expressed in the Rust code. The `.capx` test inputs used for measurement
+(MuseScore 4.7.4 upstream GPL-3.0 tests and the music21 BSD corpus example)
+likewise stay outside the repository; only original CC0-1.0 fixtures are
+versioned in `crates/scoretk-capella-import/tests/data/`.
 
 ## Reused data
 

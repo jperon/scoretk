@@ -730,6 +730,9 @@ dependencies = [
  "quick-xml",
  "scoretk-abc-export",
  "scoretk-abc-import",
+ "scoretk-capella-common",
+ "scoretk-capella-export",
+ "scoretk-capella-import",
  "scoretk-core",
  "scoretk-engrave",
  "scoretk-gabc-common",
@@ -777,6 +780,39 @@ dependencies = [
  "scoretk-abc-common",
  "scoretk-core",
  "scoretk-gabc-common",
+]
+
+[[package]]
+name = "scoretk-capella-common"
+version = "0.1.0"
+dependencies = [
+ "scoretk-core",
+ "thiserror",
+]
+
+[[package]]
+name = "scoretk-capella-export"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "scoretk-capella-common",
+ "scoretk-capella-import",
+ "scoretk-core",
+ "scoretk-xml-common",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "scoretk-capella-import"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "scoretk-capella-common",
+ "scoretk-core",
+ "scoretk-xml-common",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]
