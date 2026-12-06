@@ -4179,3 +4179,63 @@ above, old-style multi-measure rests drawn as stacked whole rests rather
 than a bar, and the "1" label of a single-measure MMRest are also left for
 later work (the atom's `mm_rest_count` is 1 for every ordinary measure, so
 that case needs the derived-run flag rather than the count).
+## 58. Written text as real SVG text in the embedded Edwin font (po, 2026-12-06)
+
+### 55.1 What was actually rendered
+
+Captured headless in Cantus with the same engraving package before and after
+(`paroles.xml`, `accords-taille.xml`, `morandi-courons.ly`):
+
+| Engine | Written text in the SVG | Font actually rasterised |
+| --- | --- | --- |
+| scoretk, before | one `<path class="Lyrics|Text|Tempo|Harmony|…" transform="translate(x,y)" d="…">` per Edwin glyph, **no `font-family` anywhere** in the SVG | Edwin 0.54 outlines converted to quadratics and then rasterised by the browser as an ordinary path, without font hinting. No browser font fallback was involved |
+| Verovio, before and after | `<tspan font-family="Times, serif" font-size="405px">Ky</tspan>` | the attribute is overridden by Cantus' `.scroll-page svg.definition-scale { font-family: "Cantus Serif", … }`, i.e. Liberation Serif 2.1.5 (OFL, metric-compatible with Times) |
+| MuseScore 4.7.4 oracle | `<path class="Text|Lyrics|InstrumentName" d="…">` with cubic outlines | Edwin, straight from the OTF, with the rasteriser's hinting |
+
+So scoretk was already drawing the *right glyphs* (the generated Edwin subset
+from `fonts/edwin/`, OFL-1.1), but it gave the browser a scaled outline instead
+of a font: at reading size the thin strokes and serifs were softer than either
+MuseScore's or Verovio's hinted text. The SVG had no `font-family`, so the
+question "which font does the browser fall back to" had no answer for scoretk.
+
+### 55.2 Decision
+
+The SVG backend now emits one `<text class="…" font-family="Edwin"
+font-size="…" font-weight="400|700" x="…" y="…">c</text>` per display-list
+text glyph. The raster backend, the Kobo display list and the geometric oracle
+still use the generated outlines; only the web SVG changed. One element per
+glyph keeps the exact pen positions of the display list, so no kerning or
+ligature changes the spacing the layout reserved.
+
+The em, the x positions and the width of a syllable continue to come from
+`scoretk_smufl::text_advance` on the *same* Edwin 0.54 OTF; `font-size` is the
+display-list em in SVG units. No layout metric was touched: on the three
+captures above the viewBox and every non-text SVG element are byte-identical
+before and after; the text paths are replaced by text runs and the SMuFL
+metronome note remains a path. At
+`lyricSize` 4.5 → 9 the text em and the bbox ink double; `s14` measures
+em 2304 → 3456 SVG units from 100 % to 150 %.
+
+Licence: MuseScore 4.7.4's `fonts/edwin/` is Edwin 0.54, Copyright (C) 2021
+MuseScore Limited, **SIL OFL 1.1 with reserved font name « Edwin »**, verified
+in the vendored `LICENSE.txt`/`README.md`/`FONTLOG.txt`. The wasm package now
+ships those unmodified OTFs plus the licence in `fonts/`; a consumer serves
+them with `@font-face` (Cantus inlines them as data URIs). No modified font is
+distributed, so the reserved name is kept. `NOTICE` and
+`docs/licences-tierces.md` already record the OFL data used to generate the
+advance table.
+
+### 55.3 Verification
+
+- Red first: `text_items_are_drawn_with_the_embedded_edwin_font` in
+  `crates/scoretk-render-svg` failed while text was a path, and Cantus
+  `s25-scoretk-font.js` failed with 30 `path.Lyrics` and 0 `<text>`.
+- `nix develop -c cargo test --workspace`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `cargo fmt --all -- --check` and `nix flake
+  check`: all pass. The SVG witness in `chordnames_sans_lignes.rs` was updated
+  for the new text representation; `engrave_harmony_size.rs` and
+  `engrave_text_size_all.rs` now measure Edwin text runs with the same bboxes
+  the generator exports instead of parsing path coordinates.
+- Headless before/after captures (Cantus `index.html`, 3× device scale):
+  `/tmp/nix-shell.OAQNvb/nix-shell-853072-714642353/opencode/po-shots/`
+  (`before-scoretk-*`, `after-scoretk-*`, plus `before-verovio-*` as reference).

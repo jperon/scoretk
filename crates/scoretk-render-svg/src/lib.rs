@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 
 use scoretk_engrave::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use scoretk_engrave::layout::PageSpec;
-use scoretk_smufl::{units_to_fixed, Edge, GLYPHS, TEXT_EDGES, UPEM};
+use scoretk_smufl::{units_to_fixed, Edge, GLYPHS};
 
 /// Appends the quadratic outline of a SMuFL glyph, in fixed 1/1024 sp units.
 ///
@@ -79,39 +79,18 @@ fn write_outline(out: &mut String, glyph_index: u16) {
     let _ = write!(out, "Z");
 }
 
-/// Outline of one Edwin text glyph, scaled to the font em in fixed sp.
-/// // Port of `tdraw.cpp`'s text drawing: the same y flip as music glyphs.
-fn write_text_outline(out: &mut String, codepoint: u16, bold: bool, size: i32) {
-    let Some(glyph) = scoretk_smufl::text_glyph(codepoint, bold) else {
-        return;
-    };
-    let scale = |value: i16| i32::from(value) * size / i32::from(UPEM);
-    let start = usize::from(glyph.edges.0);
-    let end = start + usize::from(glyph.edges.1);
-    let mut cx = 0i32;
-    let mut cy = 0i32;
-    for edge in &TEXT_EDGES[start..end] {
-        match *edge {
-            Edge::Move(x, y) => {
-                cx = scale(x);
-                cy = -scale(y);
-                let _ = write!(out, "M{cx},{cy}");
-            }
-            Edge::Line(dx, dy) => {
-                cx += scale(dx);
-                cy -= scale(dy);
-                let _ = write!(out, "L{cx},{cy}");
-            }
-            Edge::Quad(qx, qy, x, y) => {
-                let control_x = cx + scale(qx);
-                let control_y = cy - scale(qy);
-                cx += scale(x);
-                cy -= scale(y);
-                let _ = write!(out, "Q{control_x},{control_y} {cx},{cy}");
-            }
-        }
+/// Writes one character as XML text (the display list only holds BMP
+/// codepoints, but `&`, `<`, `>` and quotes still need escaping).
+fn write_xml_char(out: &mut String, character: char) {
+    match character {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\'' => out.push_str("&apos;"),
+        '\u{0}'..='\u{1f}' | '\u{7f}' => out.push('\u{fffd}'),
+        _ => out.push(character),
     }
-    let _ = write!(out, "Z");
 }
 
 /// Writes a 1/1024 fixed-point ratio as a decimal SVG number.
@@ -157,12 +136,22 @@ fn write_item(out: &mut String, item: &DisplayItem) {
             size,
             bold,
         } => {
-            let _ = write!(
-                out,
-                "<path class=\"{class}\" transform=\"translate({x},{y})\" d=\""
-            );
-            write_text_outline(out, codepoint, bold, size);
-            out.push_str("\"/>");
+            // Emit a real text run in the same Edwin font the layout measured
+            // with (`text_advance`). The browser then rasterises the font at
+            // its own hinted size instead of downscaling a quadratic outline,
+            // which made small lyrics and indications look washed out. One
+            // element per glyph keeps the pen positions and widths identical
+            // to the display list (no kerning or ligatures are applied).
+            if let Some(character) = char::from_u32(u32::from(codepoint)) {
+                let _ = write!(
+                    out,
+                    "<text class=\"{class}\" font-family=\"Edwin\" font-size=\"{size}\" \
+                     font-weight=\"{}\" x=\"{x}\" y=\"{y}\">",
+                    if bold { 700 } else { 400 }
+                );
+                write_xml_char(out, character);
+                out.push_str("</text>");
+            }
         }
         Geometry::Scaled {
             glyph,
@@ -391,6 +380,49 @@ mod tests {
         assert!(
             note.contains('Q'),
             "notehead should have quadratic segments"
+        );
+    }
+
+    #[test]
+    fn text_items_are_drawn_with_the_embedded_edwin_font() {
+        // Written text must be a real SVG <text> run: the browser then rasterises
+        // the same Edwin font that the layout measured with, with proper
+        // hinting, instead of a scale-transformed quadratic outline.
+        let mut list = DisplayList::new(0);
+        list.push(DisplayItem::text(
+            ItemKind::Lyrics,
+            u32::from('K') as u16,
+            100,
+            200,
+            2048,
+            false,
+        ));
+        list.push(DisplayItem::text(
+            ItemKind::Tempo,
+            u32::from('=') as u16,
+            300,
+            200,
+            2048,
+            true,
+        ));
+        let svg = render_page(&list, &PageSpec::default());
+        assert!(
+            svg.contains(
+                "<text class=\"Lyrics\" font-family=\"Edwin\" font-size=\"2048\" \
+                 font-weight=\"400\" x=\"100\" y=\"200\">K</text>"
+            ),
+            "lyrics are not drawn with Edwin: {svg}"
+        );
+        assert!(
+            svg.contains(
+                "<text class=\"Tempo\" font-family=\"Edwin\" font-size=\"2048\" \
+                 font-weight=\"700\" x=\"300\" y=\"200\">=</text>"
+            ),
+            "annotations are not drawn with Edwin: {svg}"
+        );
+        assert!(
+            !svg.contains("class=\"Lyrics\" transform"),
+            "text still outlined as a path"
         );
     }
 
