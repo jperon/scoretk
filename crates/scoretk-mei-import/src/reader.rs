@@ -281,9 +281,12 @@ impl<'a> Reader<'a> {
                         self.score.add_spanner(spanner);
                     }
                 }
+                // `MeiExporter::writeScore` (`meiexporter.cpp:281-309`) pose
+                // `<pb type="mscore-manual"/>` pour un saut de page ; comme
+                // MuseScore, il implique la fin du système.
                 "pb" if child.attribute("type") == Some("mscore-manual") => {
                     if let Some(measure) = self.score.measures.last_mut() {
-                        measure.section_break_before = true;
+                        measure.set_page_break();
                     }
                 }
                 "sb" if child.attribute("type") == Some("mscore-manual") => {

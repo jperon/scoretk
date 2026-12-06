@@ -100,8 +100,9 @@ pub(crate) fn write(
     if let Some(last) = score.measures.last() {
         if last.section_break_before {
             xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
-        }
-        if last.line_break {
+        } else if last.page_break {
+            xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
+        } else if last.line_break {
             xml.tag_empty("sb", &[("type", ids::BREAK_TYPE)]);
         }
     }
@@ -642,8 +643,9 @@ fn write_measure(
         let previous = &score.measures[index - 1];
         if options.layout && previous.section_break_before {
             xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
-        }
-        if options.layout && previous.line_break {
+        } else if options.layout && previous.page_break {
+            xml.tag_empty("pb", &[("type", ids::BREAK_TYPE)]);
+        } else if options.layout && previous.line_break {
             xml.tag_empty("sb", &[("type", ids::BREAK_TYPE)]);
         }
     }
