@@ -22,9 +22,11 @@ default = []
 engrave = ["scoretk/engrave"]
 
 [dependencies]
-# Toutes les features : le paquet navigateur est la façade complète, comme la
-# CLI scoretk (cf. crates/scoretk-cli/Cargo.toml), une par crate de sens.
-scoretk = { path = "../scoretk", features = [
+# Toutes les features de conversion, listées explicitement : le paquet
+# navigateur est la façade complète, comme la CLI scoretk
+# (cf. crates/scoretk-cli/Cargo.toml), une par crate de sens. Les défauts de
+# la façade sont désactivés pour que `formats()` soit fixé par ce manifeste.
+scoretk = { path = "../scoretk", default-features = false, features = [
     "musescore-import",
     "musescore-export",
     "musicxml-import",
@@ -35,8 +37,13 @@ scoretk = { path = "../scoretk", features = [
     "lilypond-export",
     "abc-import",
     "abc-export",
+    "mei-import",
+    "mei-export",
     "gabc-import",
     "gabc-export",
+    "capella-import",
+    "capella-export",
+    "finale-import",
 ] }
 # Doit être ÉGALE à la version de wasm-bindgen-cli du shell nix (sinon
 # « schema version mismatch » au moment de `wasm-bindgen`).

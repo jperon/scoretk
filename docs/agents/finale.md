@@ -3,7 +3,9 @@
 Reading of Finale 25+ `.musx` files into the pivot model. The old binary
 `.mus` format is out of scope. Writing `.musx` is deliberately not implemented
 (§ 6). The library crate is `crates/scoretk-finale-import`; it is wired into
-the facade and the CLI behind the read-only `finale-import` feature.
+the facade, the CLI and the wasm package behind the read-only `finale-import`
+feature. `formats()` therefore reports `musx` with `read: true` and
+`write: false` in all three builds.
 
 ## 1. Why a reference implementation is needed
 
