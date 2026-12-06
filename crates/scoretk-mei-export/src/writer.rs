@@ -199,6 +199,20 @@ fn effective_end_bar_lines(score: &Score, mmrests: &[bool]) -> Vec<BarLineType> 
         .collect()
 }
 
+/// A repeat-end barline is already carried by an explicit `<barLine>` in the
+/// layer (`write_layer` writes it for an `EndBarLine` segment). Keep only that
+/// carrier: `@right` would engrave a second double bar (`partituer.ly`).
+fn has_explicit_repeat_end_bar_line(measure: &scoretk_core::model::Measure, track: Track) -> bool {
+    measure.segments.iter().any(|segment| {
+        segment.tick == measure.end_tick()
+            && (segment.kind == SegmentType::BarLine || segment.kind == SegmentType::EndBarLine)
+            && matches!(
+                segment.element(track),
+                Some(SegmentItem::BarLine(bar)) if bar.kind.is_repeat_end()
+            )
+    })
+}
+
 /// `@tstamp` (`data.NUMBER`, `att.timestamp`) with nine decimals: three
 /// cannot represent thirds exactly (`757/12`), while the reader's
 /// continued-fraction conversion recovers the original tick
@@ -718,13 +732,23 @@ fn write_measure(
     }
     // `@right` porte la barre de la dernière mesure du groupe de multi-repos
     // (et la barre finale implicite), même quand cette mesure n'est pas écrite.
-    if end_bar_line != BarLineType::Normal {
+    // Exception : un `<barLine form="rptend"/>` explicite est déjà gravé pour
+    // ce segment, et Verovio ajouterait une troisième barre double avec
+    // `@right="rptend"` (`partituer.ly` : 3 contre 2 dans le MusicXML). Le
+    // lecteur MEI déduit `end_bar_line` *et* le segment de ce seul `<barLine>`.
+    let track = Track::new(scoretk_core::model::StaffId::from_index(0), 0);
+    let explicit_repeat_end =
+        end_bar_line.is_repeat_end() && has_explicit_repeat_end_bar_line(measure, track);
+    if end_bar_line != BarLineType::Normal && !explicit_repeat_end {
         let value = convert::barline_to_mei(end_bar_line).to_owned();
         if let Some((_, right)) = attrs.iter_mut().find(|(key, _)| key == "right") {
             *right = value;
         } else {
             attrs.push(("right".to_owned(), value));
         }
+    }
+    if explicit_repeat_end {
+        attrs.retain(|(key, _)| key != "right");
     }
     attrs.insert(0, ("xml:id".to_owned(), format!("m{index}")));
     let refs: Vec<(&str, &str)> = attrs
