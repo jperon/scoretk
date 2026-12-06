@@ -1401,3 +1401,41 @@ Each fix has a red test first: `pagination_layout.rs`, `accidental_carriers.rs`,
 - The `beams`, `barMarkers`, `tempo` and `visibleTexts` differences of §16 are
   unchanged: they are extension-class counting, implicit final bars, hidden
   tempo text and layout, not missing musical facts.
+
+## 18. Relecture: `@accid.ges` is not a substitute for a printed sign
+
+The pagination fix of §17 initially wrote `@accid.ges` for every alteration
+without an explicit MusicXML `<accidental>`. That is safe only when the
+alteration is already in force (key signature or earlier note in the measure);
+otherwise Verovio engraves the natural pitch, i.e. wrong music. `tmp/m3-
+accidentals.mjs` counts the actual `<g class="accid">` **glyphs** (`xlink:href`
+prefix) rather than the empty spacing groups Verovio also emits.
+
+| Source | Before, MusicXML → MEI glyphs | After, MusicXML → MEI glyphs |
+| --- | ---: | ---: |
+| `tmp/m3-acc-sharp.xml` (F# in C, then F natural, no `<accidental>`) | 0 → 0 | 0 → 5 (3 sharp, 2 natural) |
+| `tmp/m3-acc-key.xml` (F natural in G major, no `<accidental>`) | 0 → 0 | 0 → 5 (2 sharp, 3 natural) |
+| `tmp/m3-acc-courtesy.xml` (explicit cautionary sharp) | 2 → 2 | 2 → 2 |
+| `Magnificat_Bach.xml` | 353 → 353 | 353 → 353 |
+| `01- Magnificat.mscz` | 49 → 49 | 49 → 49 |
+| `morandi-courons.ly`, `petit-essai.abc` | 1 → 1, 0 → 0 | unchanged |
+
+On Bach the 1848 versus 1812 `class="accid"` elements are 36 **empty**
+spacing groups; the engraved glyphs are 275 sharps and 78 flats on both
+paths, exactly the 353 explicit `<accidental>` elements of the MusicXML. The
+1459 remaining `@accid.ges` are alterations already covered by the D-major
+key signature, so no sign is needed. The "page gained" by the first fix was
+therefore not gained by suppressing printed accidentals: it came from
+`@scale` and from not printing those 1459 redundant signs.
+
+The notation rule was already implemented in this repository as
+`scoretk-lilypond-import/src/builder.rs::apply_accidentals`: state per
+(staff, measure, step, octave), initialized from the key signature and
+updated by each printed alteration; ties carry the state but print no sign.
+It is now `scoretk-core/src/model/accidentals.rs` and is applied before MEI
+writing (and still by the LilyPond reader). Red tests are
+`crates/scoretk-mei-export/tests/accidental_state.rs` (measure state, key
+state, repeated alterations, tie) and the updated `accidental_carriers.rs`
+(printed sign versus `@accid.ges`). The full 27-score Verovio table is
+unchanged by this correction: Bach stays at 40 → 41 pages and
+`01- Magnificat.mscz` at 11 → 11.
