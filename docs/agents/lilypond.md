@@ -267,6 +267,7 @@ them), exactly like a standalone staff; the MIDI track label
 | `Measure.start_bar_line`/`end_bar_line` | `\repeat volta` for repeats, `\bar "|."`, `\bar "||"`, `\bar ";"`, `\bar "'"` (`Tick`) and `\bar ","` (`Short`), Notation Reference §1.2.5 "Bar lines" |
 | `section_break_before` | `\section` |
 | `line_break` | `\break`, including on the last measure: the model's break is then carried at its own tick (§52.5) |
+| `page_break` (implies `line_break`) | `\pageBreak`, including on the last measure; `\pageTurn` is read as a page break too |
 | `MeasureRepeatMark` | not rendered (the copied music is written) |
 | bar check | `|` at the end of a measure when the actual length matches the metre in force, inherited ones included; `Timing.measureLength` is set otherwise, never a spurious `\time` |
 

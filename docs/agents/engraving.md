@@ -2935,6 +2935,11 @@ part.)
 1. `EngraveOptions::from_verovio` kept the encoded line breaks imported from
    `<print new-system>`/`new-page`. Verovio's default `breaks: "auto"`
    **discards** them and fills each system to the printable width.
+   This remains true in `breaks: "auto"` mode (both `line_break` and
+   `page_break` are ignored there). In MuseScore's default mode, however,
+   `Measure::page_break` now forces a new page after the system that carries
+   it (`breaking.rs::assign_pages`/`repaginate`, port of
+   `pagelayout.cpp:246,266`): a line break alone never does.
 2. `PageSpec::for_px` derives the staff size from `screen_staff_px` (12 px at a
    500 px short side, 19 px at 800 px) and multiplies it by the zoom ratio.
    Verovio's page units give a staff space of 18 units at 100 %, i.e.

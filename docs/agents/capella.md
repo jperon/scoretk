@@ -142,7 +142,7 @@ cette divergence est explicite dans le tableau.
 | `<layout/distances/staffLines small normal>` (`xsd:1571-1589`, `Millimeter`) | `style.spatium_mm`, `style.small_staff_mag = small/normal` | Lus par `capxLayoutDistances` (`capxml.cpp:1230-1242`) et appliqués par `convertCapella` (`capella.cpp:1189-1190`). |
 | `<layout/distances/systems top between>` (`xsd:1592-1595`, `Gap` `xsd:2990`) | `style.frame_system_distance_sp` (`top`), `style.min_system_distance_sp` (`between`) | Le C++ utilise `topDist` comme hauteur de cadre (`capella.cpp:1346`) et force 8/12 sp (`capella.cpp:1191-1192`) : `between` est une amélioration, `top` une approximation du cadre par la distance cadre→système. |
 | `<staffLayout/distances top/bottom>` (`xsd:2117-2129`, `Gap`) | `style.akkolade_distance_sp`, `style.staff_distance_sp` (maximum par layout) | Le C++ saute ces distances (`capxml.cpp:1174`). Le pivot n'a que deux valeurs globales : approximation documentée, réécrite à l'identique. |
-| `<system>` successifs (`xsd:177-203`) | `Measure::line_break` sur la mesure qui termine chaque système | `convertCapella` pose un `LayoutBreak::LINE` après chaque système (`capella.cpp:1363-1383`) ; le lecteur MusicXML fait de même pour `new-page`/`new-system` (`pass1.rs:619-631`). Le pivot n'a **pas** de drapeau de page distinct : `@pageBreak` (`xsd:253`) est signalé comme tel et se lit comme un saut de système. |
+| `<system>` successifs (`xsd:177-203`) | `Measure::line_break` sur la mesure qui termine chaque système ; `@pageBreak` (`xsd:253`) pose en plus `Measure::page_break` sur la dernière mesure du système | `convertCapella` pose un `LayoutBreak::LINE` après chaque système (`capella.cpp:1363-1383`) ; le pivot distingue désormais `LayoutBreak::PAGE` (`layoutbreak.h:66`) et l'écrit en retour sur le `<system>` concerné. |
 | `@leftIndent` (`xsd:277`, `Gap`) du premier système | `style.first_system_indentation_sp` | Le C++ CapXML ne le lit pas (`capxml.cpp:1024-1027`, `explLeftIndent = 0`) et son application est commentée (`capella.cpp:1353-1357`). scoretk le conserve et le réécrit. |
 | `@justified` (`xsd:244`), `@beamGrouping` (`xsd:205`), `@instrNotation` (`xsd:262`), `@rightIndent`, `pageBreakSingle`, `justifiedSingle`, `isCoda`, `<staff><extraDistance>`, `<pages first>`, `instrument/@panorama` | — | Aucun champ du pivot ; non conservés. |
 
@@ -175,7 +175,7 @@ non lu, pas comme absence de modèle.
 
 `cargo run -p scoretk-capella-import --example counts -- <fixtures.capx>` sur
 les 18 fixtures 4.7.4 et `Nu_rue_mit_sorgen.capx` ; la colonne `breaks` compte
-les `Measure::line_break`, `credits` les textes de page, `wedges` les soufflets.
+les `Measure::line_break` (et `Measure::page_break` pour `@pageBreak`), `credits` les textes de page, `wedges` les soufflets.
 
 | | Avant | Après |
 | --- | --- | --- |

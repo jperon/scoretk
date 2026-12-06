@@ -166,7 +166,10 @@ restart from the beginning of the measure.
 The other children (`<startRepeat>`, `<endRepeat>`, `<Marker>`, `<BarLine>`,
 `<LayoutBreak>`, `<stretch>`, `<irregular>`, `<vspacer*>`,
 `<multiMeasureRest>`) do not change the tick. `measure->ticks()` advances the staff tick
-(`rw/read400/staffrw.cpp:72`).
+(`rw/read400/staffrw.cpp:72`). `<LayoutBreak><subtype>line|page</subtype>`
+ends the measure's system; `page` additionally sets `Measure::page_break`
+(`layoutbreak.h:66`, `pagelayout.cpp:246,266`) and is written back as `page`
+rather than `line`.
 
 `StaffRead::readStaff` (`rw/read400/staffrw.cpp:39`) creates measures only
 for staff 0 (`id="1"`); the following ones reuse them in order

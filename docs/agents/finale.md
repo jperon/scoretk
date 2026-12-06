@@ -284,8 +284,10 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
 - **Grace notes and cross-staff notes** (smart shapes, `crossStaff`) are not
   projected; ties *are* projected.
 - **Microtonal keys, percussion maps, tempo marks, rehearsal marks, jumps,
-  endings and layout** are ignored. Finale's measure repeat marks are not
-  distinguished from ordinary barlines.
+  endings and layout** are ignored. No page-break carrier was identified in
+  the read EnigmaXML entries, so `Measure::page_break` is never set by this
+  reader. Finale's measure repeat marks are not distinguished from ordinary
+  barlines.
 
 ## 6. Writing `.musx` is out of scope
 
