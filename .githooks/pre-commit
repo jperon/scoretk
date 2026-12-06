@@ -1,0 +1,126 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Copyright (C) 2026 jperon
+#
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 3 as published by
+# the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+# more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see the LICENSE file at the root of this repository or
+# <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+# Fast subset of .github/workflows/ci.yml: formatting, clippy and the wasm32
+# build of the portable crates. Clippy and wasm32 are restricted to the crates
+# with staged Rust/manifest files; a change to the root Cargo.toml/Cargo.lock
+# or to any file outside crates/ checks the whole workspace.
+# Details: docs/agents/developpement.md § 9.
+
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+# Crates built for wasm32 by CI (.github/workflows/ci.yml).
+portable="scoretk-core scoretk-midi-common scoretk-midi-import scoretk-midi-export scoretk-lilypond-common scoretk-lilypond-import scoretk-lilypond-export scoretk-abc-common scoretk-abc-import scoretk-abc-export scoretk-xml-common scoretk-mei-common scoretk-mei-import scoretk-mei-export scoretk-gabc-common scoretk-gabc-import scoretk-gabc-export scoretk-engrave scoretk-smufl scoretk-render-svg scoretk-render-raster scoretk-musescore-export scoretk-musicxml-import scoretk scoretk-wasm"
+
+packages=""
+has_rust=0
+whole=0
+
+while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    # A root Cargo.toml/Cargo.lock, or any file outside crates/, means the
+    # whole workspace has to be checked (but only if some Rust/Cargo change
+    # is staged at all, see below).
+    case "$path" in
+        crates/*) ;;
+        *) whole=1 ;;
+    esac
+    case "$path" in
+        *.rs | Cargo.toml | Cargo.lock | */Cargo.toml | */Cargo.lock) ;;
+        *) continue ;;
+    esac
+    has_rust=1
+    case "$path" in
+        Cargo.toml | Cargo.lock)
+            whole=1
+            ;;
+        crates/*)
+            rest=${path#crates/}
+            case "$rest" in
+                */*)
+                    crate=${rest%%/*}
+                    case " $packages " in
+                        *" $crate "*) ;;
+                        *) packages="$packages $crate" ;;
+                    esac
+                    ;;
+                *) whole=1 ;;
+            esac
+            ;;
+        *) whole=1 ;;
+    esac
+done <<EOF
+$staged
+EOF
+
+# Nothing Rust or Cargo is staged: leave the commit alone.
+[ "$has_rust" -eq 1 ] || exit 0
+
+printf 'pre-commit: checking formatting (cargo fmt --all -- --check)\n'
+if ! nix develop -c cargo fmt --all -- --check; then
+    printf '%s\n' \
+        'pre-commit: formatting failed.' \
+        "Run 'nix develop -c cargo fmt --all' and stage the result." >&2
+    exit 1
+fi
+
+if [ "$whole" -eq 1 ]; then
+    set -- --workspace
+else
+    # Crate names contain no whitespace; $packages is a space-separated list.
+    # shellcheck disable=SC2086
+    for crate in $packages; do
+        set -- "$@" -p "$crate"
+    done
+fi
+
+printf 'pre-commit: clippy %s --all-targets -- -D warnings\n' "$*"
+if ! nix develop -c cargo clippy "$@" --all-targets -- -D warnings; then
+    printf '%s\n' \
+        'pre-commit: clippy failed: warnings are errors in CI.' \
+        'Fix the reported warnings before committing.' >&2
+    exit 1
+fi
+
+wasm_packages=""
+if [ "$whole" -eq 1 ]; then
+    wasm_packages=$portable
+else
+    for crate in $packages; do
+        case " $portable " in
+            *" $crate "*) wasm_packages="$wasm_packages $crate" ;;
+        esac
+    done
+fi
+
+if [ -n "$wasm_packages" ]; then
+    printf 'pre-commit: wasm32 build of:%s\n' "$wasm_packages"
+    set --
+    # shellcheck disable=SC2086
+    for crate in $wasm_packages; do
+        set -- "$@" -p "$crate"
+    done
+    if ! nix develop -c cargo build --target wasm32-unknown-unknown "$@"; then
+        printf '%s\n' \
+            'pre-commit: wasm32 build failed (portable crates must compile for wasm32).' \
+            'Fix the error before committing.' >&2
+        exit 1
+    fi
+fi

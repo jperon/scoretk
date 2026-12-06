@@ -370,6 +370,34 @@ installed in the dev shell):
 nix-shell -p actionlint --run 'actionlint .github/workflows/*.yml'
 ```
 
+### Pre-commit hook
+
+The versioned `.githooks/pre-commit` (POSIX `sh`, executable) runs the fast
+part of `ci.yml` locally so a commit cannot introduce a formatting or clippy
+failure. The devShell's `shellHook` sets `git config core.hooksPath .githooks`
+whenever it starts inside a Git repository; the setting stays local to the
+clone and is never pushed. Entering `nix develop` in a worktree activates it
+there too.
+
+The hook looks at `git diff --cached --name-only --diff-filter=ACMR` and does
+nothing when no staged file is a `.rs`, `Cargo.toml` or `Cargo.lock`. Otherwise:
+
+1. `nix develop -c cargo fmt --all -- --check` (whole workspace, fast).
+2. `nix develop -c cargo clippy <crates> --all-targets -- -D warnings` — same
+   options as CI, with `--workspace` when a root `Cargo.toml`/`Cargo.lock` or
+   a file outside `crates/` is staged, otherwise one `-p <crate>` per crate
+   containing a staged Rust/manifest file.
+3. `nix develop -c cargo build --target wasm32-unknown-unknown <crates>` —
+   only for the portable crates built by CI (the list in § Commands, plus the
+   GABC, MEI, engraving and rendering crates); skipped for a purely native
+   change such as `scoretk-cli` or `scoretk-finale-import`.
+
+Clippy and the wasm32 build are limited to the affected crates to keep commits
+quick; the full workspace, the tests, the licence check and `nix build .#wasm`
+still run in CI. Each step prints its command and, on failure, a message
+explaining what to fix (format with `nix develop -c cargo fmt --all`, fix the
+clippy warnings or the wasm32 error). Nothing is auto-staged or rewritten.
+
 ### Branching workflow
 
 Agent branches are merged into `dev` after their targeted local tests pass and
