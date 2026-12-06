@@ -34,6 +34,7 @@ members = [
     "crates/scoretk-engrave",
     "crates/scoretk-render-svg",
     "crates/scoretk-engrave-serve",
+    "crates/scoretk-ffi",
 ]
 
 [workspace.package]
@@ -84,5 +85,12 @@ codegen-units = 1
 # and stripping; `panic = "unwind"` is explicit because the C ABI relies on
 # `catch_unwind` at every entry point (never let a panic cross into LuaJIT).
 [profile.kobo]
+inherits = "dist"
+panic = "unwind"
+
+# Delivered ARM cdylib for the Android plugin. Same size-oriented settings as
+# `kobo`; `panic = "unwind"` is required because every C entry point catches
+# panics before they can unwind into LuaJIT.
+[profile.android]
 inherits = "dist"
 panic = "unwind"
