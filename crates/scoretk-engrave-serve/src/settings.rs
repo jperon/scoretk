@@ -44,11 +44,11 @@ pub const OVERLAP_MAX: usize = 8;
 /// Settings in force for the next [`Settings::open`], whatever the path.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    scale: f64,
-    text_scale: f64,
-    part_sizes: Vec<(usize, i32)>,
-    overlap: usize,
-    hide_empty_staves: bool,
+    pub(crate) scale: f64,
+    pub(crate) text_scale: f64,
+    pub(crate) part_sizes: Vec<(usize, i32)>,
+    pub(crate) overlap: usize,
+    pub(crate) hide_empty_staves: bool,
 }
 
 impl Default for Settings {
@@ -133,16 +133,7 @@ impl Settings {
     /// settings currently in force. A new document replaces the old one; the
     /// caller drops it to free all engraving memory.
     pub fn open(&self, path: &str, width: u32, height: u32) -> Result<Document, String> {
-        Document::open_with(
-            path,
-            width,
-            height,
-            self.scale,
-            self.text_scale,
-            &self.part_sizes,
-            self.overlap,
-            self.hide_empty_staves,
-        )
+        Document::open_with(path, width, height, self)
     }
 }
 
