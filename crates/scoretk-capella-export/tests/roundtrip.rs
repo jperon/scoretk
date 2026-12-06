@@ -88,6 +88,38 @@ fn roundtrip_keeps_notes_lyrics_and_measures() {
 }
 
 #[test]
+fn roundtrip_keeps_explicit_accidentals() {
+    let xml = include_str!("../../scoretk-capella-import/tests/data/alterations.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+    let displays = |score: &Score| {
+        score
+            .notes
+            .iter()
+            .map(|note| {
+                note.accidental.as_ref().map(|accidental| {
+                    (
+                        accidental.kind,
+                        accidental.visible,
+                        accidental.user,
+                        accidental.parentheses,
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    use scoretk_core::model::AccidentalType;
+    let expected = vec![
+        Some((AccidentalType::Sharp, true, true, false)),
+        Some((AccidentalType::Flat, false, false, false)),
+        Some((AccidentalType::Natural, true, false, true)),
+        None,
+    ];
+    assert_eq!(displays(&original), expected);
+    assert_eq!(displays(&rewritten), expected);
+}
+
+#[test]
 fn roundtrip_keeps_prolong_flag() {
     use scoretk_capella_export::write_capx;
 

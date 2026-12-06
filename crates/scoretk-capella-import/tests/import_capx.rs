@@ -179,6 +179,39 @@ fn infers_grace_types_exactly() {
     );
 }
 
+/// `@display` de `<alter>` porte l'altération explicite : `force` (utilisateur),
+/// `suppress` (invisible) et `parenth` (entre parenthèses).
+#[test]
+fn reads_explicit_accidental_display() {
+    use scoretk_core::model::AccidentalType;
+
+    let score =
+        read_capx(&zip_xml(include_str!("data/alterations.score.xml"))).expect("CapXML valide");
+    let displays: Vec<Option<(AccidentalType, bool, bool, bool)>> = score
+        .notes
+        .iter()
+        .map(|note| {
+            note.accidental.as_ref().map(|accidental| {
+                (
+                    accidental.kind,
+                    accidental.visible,
+                    accidental.user,
+                    accidental.parentheses,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        displays,
+        vec![
+            Some((AccidentalType::Sharp, true, true, false)),
+            Some((AccidentalType::Flat, false, false, false)),
+            Some((AccidentalType::Natural, true, false, true)),
+            None,
+        ]
+    );
+}
+
 #[test]
 fn reads_notes_measures_and_lyrics() {
     let score = read_capx(&capx()).expect("CapXML valide");

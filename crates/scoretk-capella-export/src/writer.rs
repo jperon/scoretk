@@ -689,7 +689,21 @@ fn write_head(writer: &mut XmlWriter, score: &Score, id: NoteId) {
     }
     let pitch = format!("{step}{octave}");
     writer.start_element("head", &[("pitch", &pitch)]);
-    if alter != 0 {
+    if let Some(accidental) = &note.accidental {
+        let display = if !accidental.visible {
+            "suppress"
+        } else if accidental.parentheses {
+            "parenth"
+        } else if accidental.user {
+            "force"
+        } else {
+            "auto"
+        };
+        writer.tag_empty(
+            "alter",
+            &[("step", &alter.to_string()), ("display", display)],
+        );
+    } else if alter != 0 {
         writer.tag_empty("alter", &[("step", &alter.to_string())]);
     }
     if note.tie_forward.is_some() {

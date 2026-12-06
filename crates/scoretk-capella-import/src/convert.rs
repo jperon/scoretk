@@ -33,11 +33,11 @@ use scoretk_capella_common::{
     tuplet_normal_denominator, Layers,
 };
 use scoretk_core::model::{
-    Annotation, Articulation, BarLineType, BeamMode, ChordRest, Clef, ClefType, Dynamic, Fermata,
-    FermataType, Fraction, GraceChord, GraceType, HairpinType, Key, KeySig, Lyrics, LyricsSyllabic,
-    Measure, Note, NoteHeadGroup, NoteId, Part, PartId, Placement, Score, Segment, SegmentItem,
-    SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StaffBracket, StaffId, StemDirection,
-    TimeSig, TimeSigType, Track, Tuplet, TupletId, VoltaInfo,
+    Accidental, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, ChordRest, Clef,
+    ClefType, Dynamic, Fermata, FermataType, Fraction, GraceChord, GraceType, HairpinType, Key,
+    KeySig, Lyrics, LyricsSyllabic, Measure, Note, NoteHeadGroup, NoteId, Part, PartId, Placement,
+    Score, Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff,
+    StaffBracket, StaffId, StemDirection, TimeSig, TimeSigType, Track, Tuplet, TupletId, VoltaInfo,
 };
 
 use crate::model::{Bracket, Capella, DrawObject, DurEvent, Event, Head, TupletSpec};
@@ -657,6 +657,25 @@ fn build_note(head: &Head) -> Note {
         NoteHeadGroup::Normal
     };
     note.visible = !head.silent;
+    // CapXML `@display` de `<alter>` : force / suppress / parenth sont des
+    // altérations explicites ; le pivot les porte dans `Note::accidental`.
+    let mut accidental = Accidental::new(match head.alter {
+        -2 => AccidentalType::DoubleFlat,
+        -1 => AccidentalType::Flat,
+        0 => AccidentalType::Natural,
+        1 => AccidentalType::Sharp,
+        2 => AccidentalType::DoubleSharp,
+        other => AccidentalType::Other(i16::try_from(other).unwrap_or(0)),
+    });
+    match head.alter_display.as_str() {
+        "force" => accidental.user = true,
+        "suppress" => accidental.visible = false,
+        "parenth" => accidental.parentheses = true,
+        _ => note.accidental = None,
+    }
+    if !head.alter_display.is_empty() && head.alter_display != "auto" {
+        note.accidental = Some(accidental);
+    }
     note
 }
 
