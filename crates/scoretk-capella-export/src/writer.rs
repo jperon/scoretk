@@ -461,17 +461,46 @@ fn write_system(
             ],
         );
         writer.start_element("voices", &[]);
-        for voice in 0..VOICES {
-            let track = Track::new(StaffId::from_index(staff_index), voice as u8);
-            if has_events(measures, track) {
-                write_voice(writer, score, measures, track, &part.long_name);
+        let any_events = (0..VOICES)
+            .any(|voice| has_events(measures, Track::new(StaffId::from_index(staff_index), voice as u8)));
+        if any_events {
+            for voice in 0..VOICES {
+                let track = Track::new(StaffId::from_index(staff_index), voice as u8);
+                if has_events(measures, track) {
+                    write_voice(writer, score, measures, track, &part.long_name);
+                }
             }
+        } else {
+            // Une portée vide d'un système doit quand même contenir une voix
+            // (schéma `Staves`) : `convertCapella` la remplit de silences.
+            write_empty_voice(writer, measures.len());
         }
         writer.end_element(); // voices
         writer.end_element(); // staff
     }
     writer.end_element(); // staves
     writer.end_element(); // system
+}
+
+fn write_empty_voice(writer: &mut XmlWriter, measures: usize) {
+    writer.start_element("voice", &[("stemDir", "none")]);
+    writer.start_element("lyricsSettings", &[("firstLine", "6"), ("lineDist", "2.5")]);
+    writer.tag_empty("font", &[("face", "Times New Roman"), ("height", "11")]);
+    writer.end_element(); // lyricsSettings
+    writer.start_element("noteObjects", &[]);
+    writer.start_element("rest", &[]);
+    let base = measures.max(1).to_string();
+    writer.tag_empty(
+        "duration",
+        &[
+            ("base", &base),
+            ("dots", "0"),
+            ("noDuration", "false"),
+        ],
+    );
+    writer.end_element(); // rest
+    writer.end_element(); // noteObjects
+    writer.end_element(); // voice
 }
 
 fn has_events(measures: &[&scoretk_core::model::Measure], track: Track) -> bool {

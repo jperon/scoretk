@@ -11,13 +11,13 @@
       <staffLayout description="Upper">
         <notation defaultClef="treble"><barlines mode="full" from="1" to="2"/></notation>
         <distances lineDist="normal" top="5" bottom="9"/>
-        <instrument name="Piano" abbrev="Pno."><name>Piano</name><abbrev>Pno.</abbrev></instrument>
+        <instrument name="Piano" abbrev="Pno."><name>Piano</name><abbrev>Pno.</abbrev><pairName/><pairAbbrev/></instrument>
         <sound instr="0" volume="90"/>
       </staffLayout>
       <staffLayout description="Lower">
         <notation defaultClef="bass"><barlines mode="full" from="1" to="2"/></notation>
         <distances lineDist="normal" top="5" bottom="9"/>
-        <instrument name="Piano" abbrev="Pno."><name>Piano</name><abbrev>Pno.</abbrev></instrument>
+        <instrument name="Piano" abbrev="Pno."><name>Piano</name><abbrev>Pno.</abbrev><pairName/><pairAbbrev/></instrument>
         <sound instr="0" volume="90"/>
       </staffLayout>
     </staves>
@@ -33,13 +33,14 @@
     <drawObj>
       <text x="0" y="0" align="left"><font face="Times New Roman" height="10"/><content>Layout Poet</content></text>
     </drawObj>
-    <drawObj><richText file="note.rtf" fileHtml="note.html" x="0" y="0" width="10"/></drawObj>
+    <drawObj><richText file="note.rtf" x="0" y="0" width="10"/></drawObj>
   </pageObjects>
   <systems>
     <system tempo="80" justified="true" leftIndent="3">
       <staves>
         <staff layout="Upper" defaultTime="4/4">
           <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
             <noteObjects>
               <clefSign clef="treble"/><timeSign time="4/4"/>
               <chord>
@@ -69,6 +70,7 @@
         </staff>
         <staff layout="Lower" defaultTime="4/4">
           <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
             <noteObjects>
               <clefSign clef="bass"/><timeSign time="4/4"/>
               <chord><duration base="1/4"/><heads><head pitch="C3"/></heads></chord>
@@ -89,6 +91,7 @@
       <staves>
         <staff layout="Upper" defaultTime="4/4">
           <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
             <noteObjects>
               <chord><duration base="1/4"/><heads><head pitch="C5"/></heads></chord>
               <chord><duration base="1/4"/><heads><head pitch="D5"/></heads></chord>
@@ -100,6 +103,7 @@
         </staff>
         <staff layout="Lower" defaultTime="4/4">
           <voices><voice>
+            <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
             <noteObjects>
               <chord><duration base="1/4"/><heads><head pitch="C3"/></heads></chord>
               <chord><duration base="1/4"/><heads><head pitch="D3"/></heads></chord>

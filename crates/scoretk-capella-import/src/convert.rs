@@ -414,7 +414,7 @@ fn apply_system_breaks(score: &mut Score, cap: &Capella, boundaries: &[Fraction]
         .collect();
     for end in ends.iter().take(ends.len().saturating_sub(1)) {
         let index = measure_ending_at(boundaries, *end);
-        if index > 0 && index < score.measures.len() {
+        if *end > Fraction::ZERO && index < score.measures.len() {
             score.measures[index].line_break = true;
         }
     }

@@ -20,12 +20,13 @@
 //! `cargo run -p scoretk-capella-import --example counts -- <fichier.capx>...`
 //!
 //! Compte les notes, mesures, syllabes, silences, liaisons, n-olets, spanners,
-//! nuances et pertes structurées ; sert de mesure reproductible du jalon 1.
+//! nuances, sauts de système, textes, soufflets et crédits ; sert de mesure
+//! reproductible de la lecture, y compris de la mise en page (L5).
 
 use std::path::Path;
 
 use scoretk_capella_import::read_capx;
-use scoretk_core::model::{Annotation, StaffId, Track};
+use scoretk_core::model::{Annotation, SpannerType, StaffId, Track};
 
 fn main() {
     for argument in std::env::args().skip(1) {
@@ -58,7 +59,7 @@ fn main() {
                         })
                 };
                 println!(
-                    "{}\tnotes={}\tchords={}\tmeasures={}\tsyllables={}\trests={}\ttpclets={}\tspanners={}\tannotations={}\tdynamics={}\tparts={}\tstaves={}\tlosses={}",
+                    "{}\tnotes={}\tchords={}\tmeasures={}\tsyllables={}\trests={}\ttpclets={}\tspanners={}\tannotations={}\tdynamics={}\tparts={}\tstaves={}\tlosses={}\tbreaks={}\ttexts={}\tcredits={}\twedges={}\tspatium={}\tpage={}",
                     Path::new(&argument).file_name().unwrap_or_default().to_string_lossy(),
                     score.notes.len(),
                     elements().filter(|element| element.is_chord()).count(),
@@ -74,6 +75,22 @@ fn main() {
                     score.parts.len(),
                     score.staves.len(),
                     score.report.losses.len(),
+                    score.measures.iter().filter(|measure| measure.line_break).count(),
+                    annotations()
+                        .filter(|annotation| matches!(annotation, Annotation::StaffText(_)))
+                        .count(),
+                    score.engraving.credits.len(),
+                    score
+                        .spanners
+                        .iter()
+                        .filter(|spanner| matches!(spanner.kind, SpannerType::Hairpin(_)))
+                        .count(),
+                    score.engraving.style.spatium_mm,
+                    format!(
+                        "{:.2}x{:.2}",
+                        score.engraving.style.page_width_in * 25.4,
+                        score.engraving.style.page_height_in * 25.4
+                    ),
                 );
             }
             Err(error) => eprintln!("{argument} : {error}"),
