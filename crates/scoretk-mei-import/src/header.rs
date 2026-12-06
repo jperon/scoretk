@@ -575,8 +575,19 @@ impl<'a> Reader<'a> {
             }
             self.score.add_staff_with(part_id, staff);
         }
-        // Staff brackets read from the top-level staffGrp.
-        for group in score_def.children_named("staffGrp") {
+        // Staff brackets read from every `<staffGrp @symbol>`, including the
+        // nested groups written by `Convert::staffGrpToMEI` — MuseScore opens
+        // one per bracket level inside the part label's group.
+        let mut index_by_n = std::collections::BTreeMap::new();
+        for (index, staff_def) in staff_defs.iter().enumerate() {
+            if let Some(n) = staff_def
+                .attribute("n")
+                .and_then(|value| value.parse::<i32>().ok())
+            {
+                index_by_n.insert(n, index);
+            }
+        }
+        for group in descendants_named(score_def, "staffGrp") {
             let symbol = group
                 .attribute("symbol")
                 .or_else(|| {
@@ -594,9 +605,20 @@ impl<'a> Reader<'a> {
             if kind < 0 {
                 continue;
             }
-            let span = descendants_named(group, "staffDef").len();
+            let group_staves = descendants_named(group, "staffDef");
+            let span = group_staves.len();
             let thru = group.attribute("bar.thru") == Some("true");
-            for staff in &mut self.score.staves {
+            let targets: Vec<usize> = group_staves
+                .iter()
+                .filter_map(|staff_def| {
+                    staff_def
+                        .attribute("n")
+                        .and_then(|value| value.parse::<i32>().ok())
+                })
+                .filter_map(|n| index_by_n.get(&n).copied())
+                .collect();
+            for index in targets {
+                let staff = &mut self.score.staves[index];
                 staff.brackets.push(StaffBracket {
                     kind,
                     span,

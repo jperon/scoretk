@@ -259,31 +259,89 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
     xml.start_element("scoreDef", &page_refs);
     write_pg_head(xml, score);
     xml.start_element("staffGrp", &[]);
-    // Un groupe nommé englobe les parties qui portent le même `group_name` :
-    // MEI 5.1 distingue le `<label>` du `<staffGrp>` englobant des noms de
-    // portée portés par les `<staffGrp>`/`<staffDef>` intérieurs.
-    let mut open_group = false;
-    let mut current_group: Option<(String, String)> = None;
-    for part in &score.parts {
+
+    // `Convert::staffGrpToMEI` (meiconverter.cpp:3135) porte chaque accolade
+    // de portée sur un `<staffGrp @symbol @bar.thru>` ; `writeStaffGrpStart`
+    // (meiexporter.cpp:614) ouvre un groupe par niveau à la portée qui porte
+    // l'accolade et `writeStaffGrpEnd` (:648) le ferme après la dernière
+    // portée couverte. Outre la fidélité au modèle, ces groupes sont ce que
+    // Verovio 4.5.1 compte comme `grpSym` : avec `condense=auto`, il n'optimise
+    // les portées vides qu'à partir de deux symboles (`score.cpp:129-140`).
+    // Les groupes sont ouverts avant les groupes nommés de partie et fermés
+    // en fin de partie, pour que leur portée puisse chevaucher plusieurs
+    // parties sans croiser les balises.
+    let staff_count = score.staves.len();
+    let mut part_of_staff = vec![None; staff_count];
+    for (part_index, part) in score.parts.iter().enumerate() {
+        for staff_id in &part.staves {
+            if let Some(slot) = part_of_staff.get_mut(staff_id.index()) {
+                *slot = Some(part_index);
+            }
+        }
+    }
+    let mut openings: Vec<Vec<Vec<(String, String)>>> = vec![Vec::new(); score.parts.len()];
+    let mut opening_ends: Vec<Vec<usize>> = vec![Vec::new(); score.parts.len()];
+    for (part_index, part) in score.parts.iter().enumerate() {
+        for staff_id in &part.staves {
+            let index = staff_id.index();
+            let staff = &score.staves[index];
+            for bracket in &staff.brackets {
+                let end = index + bracket.span;
+                if bracket.kind < 0 || bracket.kind == 4 || end == 0 || end > staff_count {
+                    continue;
+                }
+                let symbol = match bracket.kind {
+                    0 => "bracket",
+                    1 => "brace",
+                    2 => "line",
+                    3 => "bracketsq",
+                    _ => "none",
+                };
+                let mut attrs = vec![("symbol".to_owned(), symbol.to_owned())];
+                if staff.bar_line_span {
+                    attrs.push(("bar.thru".to_owned(), "true".to_owned()));
+                }
+                if !openings[part_index].contains(&attrs) {
+                    openings[part_index].push(attrs);
+                    if let Some(Some(end_part)) = part_of_staff.get(end - 1) {
+                        opening_ends[part_index].push(*end_part);
+                    }
+                }
+            }
+        }
+    }
+
+    // Un groupe nommé englobe chaque partie qui porte un `group_name` : MEI
+    // 5.1 distingue le `<label>` du `<staffGrp>` englobant des noms de portée
+    // portés par les `<staffGrp>`/`<staffDef>` intérieurs. Le groupe nommé est
+    // toujours intérieur aux groupes d'accolade, et refermé à la fin de sa
+    // partie, pour que les bras des accolades ne croisent pas ses balises.
+    // Pile des parties où finit chaque accolade ouverte : on ne ferme un
+    // groupe que lorsque ceux ouverts après lui sont fermés.
+    let mut open_brackets: Vec<usize> = Vec::new();
+    for (part_index, part) in score.parts.iter().enumerate() {
+        while open_brackets.last().is_some_and(|end| *end < part_index) {
+            xml.end_element();
+            open_brackets.pop();
+        }
+        for attrs in &openings[part_index] {
+            let refs: Vec<(&str, &str)> = attrs
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            xml.start_element("staffGrp", &refs);
+        }
+        open_brackets.extend(opening_ends[part_index].iter().copied());
         let group = part
             .group_name
             .as_ref()
             .map(|name| (name.clone(), part.group_abbr.clone().unwrap_or_default()));
-        if group != current_group {
-            if open_group {
-                xml.end_element();
+        if let Some((name, abbr)) = &group {
+            xml.start_element("staffGrp", &[]);
+            xml.tag("label", name);
+            if !abbr.is_empty() {
+                xml.tag("labelAbbr", abbr);
             }
-            if let Some((name, abbr)) = &group {
-                xml.start_element("staffGrp", &[]);
-                xml.tag("label", name);
-                if !abbr.is_empty() {
-                    xml.tag("labelAbbr", abbr);
-                }
-                open_group = true;
-            } else {
-                open_group = false;
-            }
-            current_group = group;
         }
         let named = !part.long_name.is_empty() || !part.short_name.is_empty();
         if named {
@@ -455,9 +513,13 @@ pub(crate) fn write_score_def(xml: &mut XmlWriter, score: &Score, options: &MeiO
         if named {
             xml.end_element();
         }
+        if group.is_some() {
+            xml.end_element();
+        }
     }
-    if open_group {
+    while !open_brackets.is_empty() {
         xml.end_element();
+        open_brackets.pop();
     }
     xml.end_element();
     xml.end_element();
