@@ -428,7 +428,9 @@ fn morandi_signatures_are_one_fact_per_staff_after_normalization() {
     // l'identité de transposition de lecture : ce ne sont pas des faits
     // musicaux supplémentaires que MEI devrait porter.
     let compared = compare(&normalized(&before), &normalized(&after), Layers::ALL);
-    assert_eq!(compared.total.reference, 11);
+    // 12 depuis la barre finale implicite de LilyPond portée sur la dernière
+    // mesure : elle survit à l'aller-retour MEI comme fait `barline-end`.
+    assert_eq!(compared.total.reference, 12);
     assert_eq!(
         compared.total.matched, compared.total.reference,
         "{compared:?}"

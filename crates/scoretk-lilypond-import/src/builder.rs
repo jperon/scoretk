@@ -1220,6 +1220,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     scoretk_core::model::apply_accidentals(&mut score);
     place_spanners(&mut score, &staves);
     place_repeats(&mut score, &staves);
+    apply_final_bar_line(&mut score);
     sync_end_bar_segments(&mut score);
     place_lyrics(&mut score, &staves, document.melisma_busy_disabled);
     let midi_voices_as_staves = document.score.as_ref().is_some_and(|score_ast| {
@@ -2654,6 +2655,28 @@ fn sync_end_bar_segments(score: &mut Score) {
                 }
             }
         }
+    }
+}
+
+/// Barre finale implicite de la fin de partition.
+///
+/// LilyPond ferme toujours la musique par `|.` lorsqu'aucune barre explicite ne
+/// termine la dernière mesure (`lily/bar-engraver.cc` : `final-barline`). Le
+/// lecteur n'avait qu'une barre normale sur cette mesure quand la musique
+/// s'achève sur un `\alternative` : les exporters MusicXML et MEI n'ajoutent
+/// leur barre finale que si la mesure n'a ni `end_bar_line` ni segment de fin
+/// explicite (`end_bar_line_type`, `effective_end_bar_lines`), or
+/// `create_measures` pose un segment `EndBarLine` normal sur chaque mesure.
+/// On porte donc `End` sur la dernière mesure : `sync_end_bar_segments` le
+/// répercute sur son segment, comme MuseScore le fait dans le modèle.
+/// Une barre explicite (`\bar "|."`, `\bar "||"`) ou une fin de reprise
+/// (`EndRepeat`, dont le trait épais est déjà celui de `|.`) est conservée.
+fn apply_final_bar_line(score: &mut Score) {
+    let Some(last) = score.measures.last_mut() else {
+        return;
+    };
+    if last.end_bar_line == BarLineType::Normal {
+        last.end_bar_line = BarLineType::End;
     }
 }
 

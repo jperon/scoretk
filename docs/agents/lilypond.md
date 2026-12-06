@@ -11545,3 +11545,28 @@ synchronised final segment, and adds a `\bar "||"` case (the inner double bar
 stays at its tick, the repeat dots survive). The `partituer` reference is still
 byte-identical and plays four passes; `read_encantada`, `repeat_marks`, the
 `repeat_list` unit tests and `read_corpus` (27/56 core, 5/56 full) stay green.
+
+## 68. Implicit final barline after a last `\alternative` (2026-12-07)
+
+`Encantada.ly --ly-score 2` ends its melody on the second `\alternative` of a
+`\repeat volta 2`, with no written `\bar "|."`. LilyPond still engraves `|.` at
+the end of a score, but the reader left `End` unset on the closing measure:
+MEI wrote `<measure n="26">` without `right="end"` and MusicXML omitted
+`light-heavy`. The cause is not the tick of an explicit bar: `create_measures`
+puts a `Normal` `EndBarLine` segment at every measure end, and both exporters
+add their implicit final bar only when neither `Measure::end_bar_line` nor such
+a segment says otherwise (`end_bar_line_type`, `effective_end_bar_lines`). The
+engraver alone reconstructed the thick stroke, so the three outputs disagreed.
+
+`builder::apply_final_bar_line` now sets `End` on the last measure when its end
+bar is still `Normal`; `sync_end_bar_segments` carries it to the segment before
+export. An explicit `\bar "|."` (`End`), a `\bar "||"` (`Double`) or a repeat
+close (`EndRepeat`, whose glyph already includes the final heavy stroke) is left
+untouched, as is the `:|` on the first alternative: `place_repeat_bar` still
+runs on the first alternative's end tick. The new facade test
+`crates/scoretk/tests/ly_final_bar_after_alternative.rs` checks the model, MEI
+`right="end"`/`rptend` and MusicXML `light-heavy` with `<ending type="stop">`
+on the first alternative and `discontinue` on the last; it also covers an
+explicit `|.` and a trailing `||`. `read_corpus` keeps 27/56 core and 5/56 full
+parity, the FFI page-0 checksum is unchanged, and the one reader unit test that
+pinned the old `Normal` final segment now expects `End`.

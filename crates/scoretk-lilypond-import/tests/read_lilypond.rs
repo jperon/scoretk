@@ -76,7 +76,10 @@ fn paper_porte_la_geometrie_de_page() {
 }
 
 #[test]
-fn barre_normale_est_un_element_de_segment() {
+fn barre_finale_est_un_element_de_segment() {
+    // LilyPond grave `|.` à la fin de toute musique sans barre explicite : le
+    // lecteur la porte désormais sur la mesure et son segment final, pour que
+    // MusicXML (`light-heavy`) et MEI (`right="end"`) la restituent.
     let partition = lire("c'4 d'4 e'4 f'4");
     assert_eq!(partition.measures.len(), 1);
     let found = partition.measures[0]
@@ -89,7 +92,7 @@ fn barre_normale_est_un_element_de_segment() {
             _ => None,
         })
         .expect("barre finale");
-    assert_eq!(found, BarLine::new(BarLineType::Normal));
+    assert_eq!(found, BarLine::new(BarLineType::End));
 }
 
 /// Hauteurs des notes de l'arène, dans l'ordre.
