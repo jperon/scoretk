@@ -24,6 +24,7 @@ members = [
     "crates/scoretk-gabc-export",
     "crates/scoretk-capella-common",
     "crates/scoretk-capella-import",
+    "crates/scoretk-capella-export",
     "crates/scoretk",
     "crates/scoretk-cli",
     "crates/scoretk-wasm",

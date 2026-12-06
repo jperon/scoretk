@@ -29,16 +29,59 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 
 const SCORE: &str = include_str!("data/minimal.score.xml");
 
-fn capx() -> Vec<u8> {
+fn zip_xml(xml: &str) -> Vec<u8> {
     let mut output = Vec::new();
     {
         let mut zip = ZipWriter::new(Cursor::new(&mut output));
         zip.start_file("score.xml", SimpleFileOptions::default())
             .unwrap();
-        std::io::Write::write_all(&mut zip, SCORE.as_bytes()).unwrap();
+        std::io::Write::write_all(&mut zip, xml.as_bytes()).unwrap();
         zip.finish().unwrap();
     }
     output
+}
+
+fn capx() -> Vec<u8> {
+    zip_xml(SCORE)
+}
+
+/// `capella3` est une police de symboles : `p` et `f` sont des nuances, pas
+/// des textes (`format-ref/capella.md` §7). Les dessins à portée donnent des
+/// spanners dont l'étendue vient du `<basic noteRange>`.
+#[test]
+fn reads_dynamics_texts_and_spanners() {
+    use scoretk_core::model::Annotation;
+
+    let score =
+        read_capx(&zip_xml(include_str!("data/dynamics.score.xml"))).expect("CapXML valide");
+    assert_eq!(score.notes.len(), 5);
+    assert_eq!(score.measures.len(), 2);
+    assert_eq!(
+        score.measures[1].end_bar_line,
+        scoretk_core::model::BarLineType::EndRepeat
+    );
+    assert_eq!(score.spanners.len(), 4);
+    let annotations: Vec<&Annotation> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations_on(Track::new(StaffId::from_index(0), 0)))
+        .collect();
+    assert_eq!(
+        annotations
+            .iter()
+            .filter(|annotation| matches!(annotation, Annotation::Dynamic(_)))
+            .count(),
+        2
+    );
+    assert_eq!(
+        annotations
+            .iter()
+            .filter(|annotation| matches!(annotation, Annotation::StaffText(_)))
+            .count(),
+        1
+    );
+    assert!(score.notes.iter().any(|note| note.tie_forward.is_some()));
 }
 
 #[test]

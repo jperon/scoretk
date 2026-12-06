@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<score xmlns="http://www.capella.de/CapXML/2.0">
+  <info><encodingSoftware>scoretk test fixture (CC0-1.0)</encodingSoftware></info>
+  <layout>
+    <pages left="18" top="20" right="18" bottom="20" paperSize="A4"/>
+    <distances><staffLines small="1.2" normal="1.52"/><systems top="8" between="9"/></distances>
+    <staves><staffLayout description="Choir">
+      <notation defaultClef="treble"><barlines mode="full" from="1" to="1"/></notation>
+      <instrument name="Choir" abbrev="Ch."><name>Choir</name><abbrev>Ch.</abbrev><pairName/><pairAbbrev/></instrument>
+      <sound instr="52" volume="80"/>
+    </staffLayout></staves>
+  </layout>
+  <systems><system>
+    <staves><staff layout="Choir" defaultTime="4/4"><voices><voice>
+      <lyricsSettings firstLine="6" lineDist="2.5"><font face="Times New Roman" height="11"/></lyricsSettings>
+      <noteObjects>
+        <clefSign clef="treble"/><timeSign time="4/4"/>
+        <chord>
+          <duration base="1/4"/>
+          <drawObjects>
+            <drawObj>
+              <text x="0" y="-6" align="left"><font face="capella3" height="11"/><content>p</content></text>
+            </drawObj>
+            <drawObj>
+              <slur x1="0" y1="0" x2="1" y2="0" x3="1" y3="0" x4="2" y4="0"/>
+              <basic noteRange="2"/>
+            </drawObj>
+            <drawObj>
+              <wedge x1="0" y1="-6" x2="1" y2="-6"/>
+              <basic noteRange="1"/>
+            </drawObj>
+          </drawObjects>
+          <heads><head pitch="C5"/></heads>
+        </chord>
+        <chord>
+          <duration base="1/4"/>
+          <drawObjects>
+            <drawObj>
+              <text x="0" y="-6" align="left"><font face="capella3" height="11"/><content>f</content></text>
+            </drawObj>
+          </drawObjects>
+          <heads><head pitch="D5"/></heads>
+        </chord>
+        <chord>
+          <duration base="1/4"/>
+          <drawObjects>
+            <drawObj>
+              <text x="0" y="-6" align="left"><font face="Times New Roman" height="11"/><content>solo</content></text>
+            </drawObj>
+            <drawObj>
+              <volta x1="0" x2="1" y="-6" firstNumber="1" lastNumber="2"/>
+              <basic noteRange="1"/>
+            </drawObj>
+          </drawObjects>
+          <heads><head pitch="E5"/></heads>
+        </chord>
+        <chord>
+          <duration base="1/4"/>
+          <drawObjects>
+            <drawObj>
+              <trill x1="0" x2="1" y="0" tr="true"/>
+              <basic noteRange="0"/>
+            </drawObj>
+          </drawObjects>
+          <heads><head pitch="F5"><tie begin="true"/></head></heads>
+        </chord>
+        <chord><duration base="1/4"/><heads><head pitch="F5"/></heads></chord>
+        <barline type="repEnd"/>
+      </noteObjects>
+    </voice></voices></staff></staves>
+  </system></systems>
+</score>

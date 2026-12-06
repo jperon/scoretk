@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Ce fichier est original : écriture CapXML 2.0 à partir du modèle pivot,
+// d'après `CapXML-2.0.0.xsd` (Copyright © 2004-2025 Hartmut Ring, Bernd
+// Jungmann, Christian Schauss) et `docs/agents/format-ref/capella.md`.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! `Score` → `score.xml` → archive `.capx`.
+//!
+//! Les éléments sont écrits dans l'ordre du schéma : `info`, `layout`,
+//! `systems`. Une barre est un objet du flux de voix (jamais un attribut de
+//! mesure), et les objets de dessin suivent la durée à laquelle ils sont
+//! attachés (`CapXML-2.0.0.xsd`, `Chord` / `Rest` / `DrawObjects`).
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+
+use scoretk_capella_common::{
+    clef_type_to_name, duration_to_base, dynamic_glyph, format_time, step_index, Error, NS_2_0,
+    SCORE_ENTRY,
+};
+use scoretk_core::model::{
+    Annotation, BarLineType, ChordRest, Fraction, LyricsSyllabic, Note, NoteId, Score, SegmentItem,
+    SpannerType, StaffId, Track, TupletId, VOICES,
+};
+use scoretk_xml_common::XmlWriter;
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+use crate::CapellaOptions;
+
+/// Objet de dessin CapXML attaché à la durée qui commence à un tick.
+#[derive(Clone, Debug, Default)]
+struct Draw {
+    /// Texte `(police, contenu)`, pour les nuances et les textes de portée.
+    text: Option<(String, String)>,
+    /// `<slur>`.
+    slur: bool,
+    /// `<wedge decrescendo="…">`.
+    wedge: Option<bool>,
+    /// `<volta firstNumber lastNumber>`.
+    volta: Option<(u32, u32)>,
+    /// `<trill tr="…">`.
+    trill: Option<bool>,
+    /// Nombre de durées suivantes couvertes (`<basic noteRange>`).
+    note_range: usize,
+}
+
+/// Produit le document `score.xml`.
+pub fn score_xml(score: &Score, options: &CapellaOptions) -> Result<String, Error> {
+    let mut writer = XmlWriter::new();
+    writer.start_document();
+    writer.start_element("score", &[("xmlns", NS_2_0)]);
+
+    writer.start_element("info", &[]);
+    writer.tag("encodingSoftware", &options.software);
+    writer.end_element();
+
+    write_layout(&mut writer, score);
+
+    writer.start_element("systems", &[]);
+    let per_system = options.measures_per_system.max(1);
+    for chunk in score.measures.chunks(per_system) {
+        write_system(&mut writer, score, chunk);
+    }
+    writer.end_element(); // systems
+    writer.end_element(); // score
+    Ok(writer.finish())
+}
+
+/// `<layout>` : une `staffLayout` par portée, avec noms, clef et instrument ;
+/// les portées d'une même partie forment un `<bracket>`.
+fn write_layout(writer: &mut XmlWriter, score: &Score) {
+    writer.start_element("layout", &[]);
+    writer.tag_empty(
+        "pages",
+        &[
+            ("landscape", "false"),
+            ("left", "18"),
+            ("top", "20"),
+            ("right", "18"),
+            ("bottom", "20"),
+            ("paperSize", "A4"),
+        ],
+    );
+    writer.start_element("distances", &[]);
+    writer.tag_empty("staffLines", &[("small", "1.2"), ("normal", "1.75")]);
+    writer.tag_empty("systems", &[("top", "8"), ("between", "9")]);
+    writer.end_element();
+
+    writer.start_element("staves", &[]);
+    for (index, staff) in score.staves.iter().enumerate() {
+        let part = score.part(staff.part);
+        let description = format!("Staff{}", index + 1);
+        let name = if part.long_name.is_empty() {
+            description.clone()
+        } else {
+            part.long_name.clone()
+        };
+        let abbrev = if part.short_name.is_empty() {
+            name.clone()
+        } else {
+            part.short_name.clone()
+        };
+        writer.start_element("staffLayout", &[("description", &description)]);
+        writer.start_element(
+            "notation",
+            &[("defaultClef", clef_type_to_name(staff.default_clef.concert))],
+        );
+        writer.tag_empty(
+            "barlines",
+            &[
+                ("mode", "full"),
+                ("from", "1"),
+                ("to", &score.staves.len().to_string()),
+            ],
+        );
+        writer.end_element(); // notation
+        writer.tag_empty("distances", &[("top", "4"), ("bottom", "6")]);
+        writer.start_element("instrument", &[("name", &name), ("abbrev", &abbrev)]);
+        writer.tag("name", &name);
+        writer.tag("abbrev", &abbrev);
+        writer.tag("pairName", "");
+        writer.tag("pairAbbrev", "");
+        writer.end_element();
+        writer.tag_empty(
+            "sound",
+            &[
+                (
+                    "instr",
+                    &part.instrument.midi_program.unwrap_or(0).to_string(),
+                ),
+                ("volume", &part.instrument.volume.unwrap_or(80).to_string()),
+            ],
+        );
+        writer.end_element();
+    }
+    writer.end_element(); // staves
+
+    let brackets: Vec<&scoretk_core::model::Part> = score
+        .parts
+        .iter()
+        .filter(|part| part.staves.len() > 1)
+        .collect();
+    if !brackets.is_empty() {
+        writer.start_element("brackets", &[]);
+        for part in brackets {
+            let from = part.staves[0].index();
+            let to = part.staves[part.staves.len() - 1].index();
+            writer.tag_empty(
+                "bracket",
+                &[("from", &from.to_string()), ("to", &to.to_string())],
+            );
+        }
+        writer.end_element(); // brackets
+    }
+    writer.end_element(); // layout
+}
+
+/// Un système CapXML contient toutes les portées pour une tranche de mesures.
+fn write_system(writer: &mut XmlWriter, score: &Score, measures: &[scoretk_core::model::Measure]) {
+    writer.start_element("system", &[("beamGrouping", "2"), ("justified", "true")]);
+    writer.start_element("staves", &[]);
+    for (staff_index, staff) in score.staves.iter().enumerate() {
+        let part = score.part(staff.part);
+        let description = format!("Staff{}", staff_index + 1);
+        let nominal = measures
+            .first()
+            .map_or(Fraction::ONE, |measure| measure.nominal_len);
+        let numerator = measures
+            .first()
+            .map_or(nominal.numerator(), |measure| measure.time_sig_numerator)
+            .max(1);
+        // `Measure::time_sig_numerator` garde le numérateur non réduit :
+        // 4/4 est stocké comme 1/1 avec numérateur 4, 6/8 comme 3/4 avec
+        // numérateur 6. Le dénominateur se reconstruit par ce rapport.
+        let denominator = if nominal.numerator() > 0 {
+            nominal.denominator() * (numerator / nominal.numerator())
+        } else {
+            4
+        }
+        .clamp(1, 128) as i32;
+        writer.start_element(
+            "staff",
+            &[
+                ("layout", &description),
+                ("defaultTime", &format!("{numerator}/{denominator}")),
+            ],
+        );
+        writer.start_element("voices", &[]);
+        for voice in 0..VOICES {
+            let track = Track::new(StaffId::from_index(staff_index), voice as u8);
+            if has_events(measures, track) {
+                write_voice(writer, score, measures, track, &part.long_name);
+            }
+        }
+        writer.end_element(); // voices
+        writer.end_element(); // staff
+    }
+    writer.end_element(); // staves
+    writer.end_element(); // system
+}
+
+fn has_events(measures: &[scoretk_core::model::Measure], track: Track) -> bool {
+    measures.iter().any(|measure| {
+        measure
+            .segments
+            .iter()
+            .any(|segment| segment.element(track).is_some())
+    })
+}
+
+/// Suite d'objets d'une voix, dans l'ordre du temps.
+fn write_voice(
+    writer: &mut XmlWriter,
+    score: &Score,
+    measures: &[scoretk_core::model::Measure],
+    track: Track,
+    _part_name: &str,
+) {
+    writer.start_element("voice", &[("stemDir", "none")]);
+    writer.start_element("lyricsSettings", &[("firstLine", "6"), ("lineDist", "2.5")]);
+    writer.tag_empty("font", &[("face", "Times New Roman"), ("height", "11")]);
+    writer.end_element();
+
+    let mut draws = collect_draws(score, measures, track);
+    let bracket_ticks = tuplet_brackets(score, measures, track);
+
+    writer.start_element("noteObjects", &[]);
+    for measure in measures {
+        if track.voice() == 0 && measure.start_bar_line.is_repeat_start() {
+            let kind = if measure.start_bar_line == BarLineType::StartRepeat {
+                "repBegin"
+            } else {
+                "repEndBegin"
+            };
+            writer.tag_empty("barline", &[("type", kind)]);
+        }
+        for segment in &measure.segments {
+            if let Some(item) = segment.element(track) {
+                match item {
+                    SegmentItem::Clef(clef) => {
+                        writer.tag_empty("clefSign", &[("clef", clef_type_to_name(clef.concert))])
+                    }
+                    SegmentItem::KeySig(key) => writer.tag_empty(
+                        "keySign",
+                        &[("fifths", &key.concert_key.fifths().to_string())],
+                    ),
+                    SegmentItem::TimeSig(sig) => writer.tag_empty(
+                        "timeSign",
+                        &[("time", &format_time(sig.numerator, sig.denominator, false))],
+                    ),
+                    SegmentItem::ChordRest(chord_rest) => {
+                        let extra = draws.remove(&segment.tick).unwrap_or_default();
+                        write_duration(
+                            writer,
+                            score,
+                            chord_rest,
+                            &extra,
+                            bracket_ticks.get(&segment.tick).copied(),
+                            measure.len,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if track.voice() == 0 {
+            let kind = match measure.end_bar_line {
+                BarLineType::Normal | BarLineType::StartRepeat => None,
+                BarLineType::Double | BarLineType::DoubleDotted => Some("double"),
+                BarLineType::End => Some("end"),
+                BarLineType::EndRepeat => Some("repEnd"),
+                BarLineType::EndStartRepeat => Some("repEndBegin"),
+                BarLineType::Dashed => Some("dashed"),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                writer.tag_empty("barline", &[("type", kind)]);
+            }
+        }
+    }
+    writer.end_element(); // noteObjects
+    writer.end_element(); // voice
+}
+
+/// Nuances, textes, slurs, soufflets, voltas et trilles, rangés par tick de début.
+fn collect_draws(
+    score: &Score,
+    measures: &[scoretk_core::model::Measure],
+    track: Track,
+) -> BTreeMap<Fraction, Vec<Draw>> {
+    let mut result: BTreeMap<Fraction, Vec<Draw>> = BTreeMap::new();
+    for measure in measures {
+        for segment in &measure.segments {
+            for annotation in segment.annotations_on(track) {
+                if let Some((font, text)) = annotation_text(annotation) {
+                    result.entry(segment.tick).or_default().push(Draw {
+                        text: Some((font, text)),
+                        note_range: 0,
+                        ..Draw::default()
+                    });
+                }
+            }
+        }
+    }
+    let ticks: Vec<Fraction> = measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .filter(|segment| segment.element(track).is_some())
+        .map(|segment| segment.tick)
+        .collect();
+    for spanner in &score.spanners {
+        if spanner.start.track != track {
+            continue;
+        }
+        let range = ticks
+            .iter()
+            .skip_while(|tick| **tick < spanner.start.tick)
+            .take_while(|tick| **tick <= spanner.end.tick)
+            .count()
+            .saturating_sub(1);
+        let mut draw = Draw {
+            note_range: range,
+            ..Draw::default()
+        };
+        match &spanner.kind {
+            SpannerType::Slur => draw.slur = true,
+            SpannerType::Hairpin(kind) => {
+                use scoretk_core::model::HairpinType;
+                draw.wedge = Some(*kind == HairpinType::Diminuendo);
+            }
+            SpannerType::Volta => {
+                let endings = spanner
+                    .volta
+                    .as_ref()
+                    .map(|info| info.endings.clone())
+                    .unwrap_or_default();
+                let first = endings.first().copied().unwrap_or(1);
+                let last = endings.last().copied().unwrap_or(first);
+                draw.volta = Some((u32::from(first), u32::from(last)));
+            }
+            SpannerType::Trill => draw.trill = Some(true),
+            _ => continue,
+        }
+        result.entry(spanner.start.tick).or_default().push(draw);
+    }
+    result
+}
+
+fn annotation_text(annotation: &Annotation) -> Option<(String, String)> {
+    match annotation {
+        Annotation::Dynamic(dynamic) => Some((
+            "capella3".to_owned(),
+            dynamic_glyph(&dynamic.text).map_or(dynamic.text.clone(), |glyph| glyph.to_string()),
+        )),
+        Annotation::StaffText(text) => {
+            Some(("Times New Roman".to_owned(), text.text.plain().to_owned()))
+        }
+        Annotation::SystemText(text) => {
+            Some(("Times New Roman".to_owned(), text.text.plain().to_owned()))
+        }
+        Annotation::Fermata(_) => Some(("capella3".to_owned(), "u".to_owned())),
+        Annotation::Tempo(tempo) => {
+            Some(("Times New Roman".to_owned(), tempo.text.plain().to_owned()))
+        }
+        Annotation::RehearsalMark(mark) => {
+            Some(("Times New Roman".to_owned(), mark.text.plain().to_owned()))
+        }
+        _ => None,
+    }
+}
+
+/// Premier membre de chaque n-olet porte le `<bracket noteRange>` indiquant
+/// combien de durées suivantes appartiennent au même n-olet.
+fn tuplet_brackets(
+    score: &Score,
+    measures: &[scoretk_core::model::Measure],
+    track: Track,
+) -> BTreeMap<Fraction, (usize, u32)> {
+    let mut groups: BTreeMap<TupletId, Vec<Fraction>> = BTreeMap::new();
+    for measure in measures {
+        for segment in &measure.segments {
+            if let Some(SegmentItem::ChordRest(chord_rest)) = segment.element(track) {
+                if let Some(id) = chord_rest.tuplet {
+                    groups.entry(id).or_default().push(segment.tick);
+                }
+            }
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (id, ticks) in groups {
+        if ticks.len() > 1 {
+            let count = score.tuplet(id).actual_notes.clamp(2, 15) as u32;
+            result.insert(ticks[0], (ticks.len() - 1, count));
+        }
+    }
+    result
+}
+
+/// `<chord>` ou `<rest>` : durée, paroles, dessins, puis têtes (ordre XSD).
+fn write_duration(
+    writer: &mut XmlWriter,
+    score: &Score,
+    chord_rest: &ChordRest,
+    draws: &[Draw],
+    bracket: Option<(usize, u32)>,
+    measure_len: Fraction,
+) {
+    if let Some(chord) = chord_rest.chord_ref() {
+        for grace in &chord.grace_chords {
+            write_grace(writer, score, grace);
+        }
+    }
+    writer.start_element(
+        if chord_rest.is_chord() {
+            "chord"
+        } else {
+            "rest"
+        },
+        &[],
+    );
+    write_duration_element(writer, score, chord_rest, bracket, measure_len);
+    write_lyrics(writer, chord_rest);
+    if !draws.is_empty() || bracket.is_some() {
+        writer.start_element("drawObjects", &[]);
+        for draw in draws {
+            write_draw(writer, draw);
+        }
+        if let Some((range, count)) = bracket {
+            writer.start_element("drawObj", &[]);
+            writer.tag_empty(
+                "bracket",
+                &[
+                    ("x1", "1"),
+                    ("y1", "-2"),
+                    ("x2", "1"),
+                    ("y2", "-2"),
+                    ("orientation", "up"),
+                    ("number", &count.to_string()),
+                ],
+            );
+            writer.tag_empty("basic", &[("noteRange", &range.to_string())]);
+            writer.end_element();
+        }
+        writer.end_element();
+    }
+    if let Some(chord) = chord_rest.chord_ref() {
+        if !chord.notes.is_empty() {
+            writer.start_element("heads", &[]);
+            for note_id in &chord.notes {
+                write_head(writer, score, *note_id);
+            }
+            writer.end_element();
+        }
+    }
+    writer.end_element();
+}
+
+fn write_draw(writer: &mut XmlWriter, draw: &Draw) {
+    writer.start_element("drawObj", &[]);
+    if let Some((font, text)) = &draw.text {
+        writer.start_element("text", &[("x", "0"), ("y", "-6"), ("align", "left")]);
+        writer.tag_empty("font", &[("face", font), ("height", "11")]);
+        writer.tag("content", text);
+        writer.end_element();
+    }
+    if draw.slur {
+        // Le schéma exige quatre points de Bézier ; le modèle n'en porte pas,
+        // nous écrivons une courbe neutre qui ne change pas la lecture.
+        writer.tag_empty(
+            "slur",
+            &[
+                ("x1", "0"),
+                ("y1", "0"),
+                ("x2", "1"),
+                ("y2", "0"),
+                ("x3", "1"),
+                ("y3", "0"),
+                ("x4", "2"),
+                ("y4", "0"),
+            ],
+        );
+    }
+    if let Some(decrescendo) = draw.wedge {
+        writer.tag_empty(
+            "wedge",
+            &[
+                ("x1", "0"),
+                ("y1", "-6"),
+                ("x2", "1"),
+                ("y2", "-6"),
+                ("decrescendo", if decrescendo { "true" } else { "false" }),
+            ],
+        );
+    }
+    if let Some((first, last)) = draw.volta {
+        writer.tag_empty(
+            "volta",
+            &[
+                ("x1", "0"),
+                ("x2", "1"),
+                ("y", "-6"),
+                ("firstNumber", &first.to_string()),
+                ("lastNumber", &last.to_string()),
+            ],
+        );
+    }
+    if let Some(trill) = draw.trill {
+        writer.tag_empty(
+            "trill",
+            &[
+                ("x1", "0"),
+                ("x2", "1"),
+                ("y", "0"),
+                ("tr", if trill { "true" } else { "false" }),
+            ],
+        );
+    }
+    if draw.note_range > 0 {
+        writer.tag_empty("basic", &[("noteRange", &draw.note_range.to_string())]);
+    }
+    writer.end_element();
+}
+
+fn write_duration_element(
+    writer: &mut XmlWriter,
+    score: &Score,
+    chord_rest: &ChordRest,
+    bracket: Option<(usize, u32)>,
+    measure_len: Fraction,
+) {
+    let (base, dots, no_duration) = if chord_rest.is_full_measure_rest() {
+        let count = (chord_rest.ticks_in_measure(measure_len) / measure_len)
+            .numerator()
+            .max(1);
+        (count.to_string(), 0, false)
+    } else {
+        let base = duration_to_base(chord_rest.duration.kind).unwrap_or("1/4");
+        (
+            base.to_owned(),
+            u32::from(chord_rest.duration.dots).min(3),
+            chord_rest.duration.ticks() <= Fraction::ZERO,
+        )
+    };
+    writer.start_element(
+        "duration",
+        &[
+            ("base", &base),
+            ("dots", &dots.to_string()),
+            ("noDuration", if no_duration { "true" } else { "false" }),
+        ],
+    );
+    if let Some(id) = chord_rest.tuplet {
+        let tuplet = score.tuplet(id);
+        let (actual, normal) = tuplet.displayed_numbers();
+        let count = actual.clamp(2, 15) as u32;
+        let tripartite = normal % 3 == 0 && normal != 3;
+        writer.tag_empty(
+            "tuplet",
+            &[
+                ("count", &count.to_string()),
+                ("tripartite", if tripartite { "true" } else { "false" }),
+                ("prolong", "false"),
+            ],
+        );
+    }
+    writer.end_element();
+    let _ = bracket;
+}
+
+/// Un accord d'agrément CapXML est un `<chord noDuration="true">` placé
+/// avant l'accord principal (`noDuration` + visible = grace, `capella.cpp:659`).
+fn write_grace(writer: &mut XmlWriter, score: &Score, grace: &scoretk_core::model::GraceChord) {
+    writer.start_element("chord", &[]);
+    let base = duration_to_base(grace.duration.kind).unwrap_or("1/8");
+    writer.start_element(
+        "duration",
+        &[
+            ("base", base),
+            ("dots", &grace.duration.dots.to_string()),
+            ("noDuration", "true"),
+        ],
+    );
+    writer.end_element();
+    if !grace.chord.notes.is_empty() {
+        writer.start_element("heads", &[]);
+        for id in &grace.chord.notes {
+            write_head(writer, score, *id);
+        }
+        writer.end_element();
+    }
+    writer.end_element();
+}
+
+fn write_head(writer: &mut XmlWriter, score: &Score, id: NoteId) {
+    let note: &Note = score.note(id);
+    let tpc_name = scoretk_core::model::tpc::name(note.tpc);
+    let step = tpc_name.as_bytes().first().copied().unwrap_or(b'C') as char;
+    let alter = tpc_name
+        .chars()
+        .filter(|character| *character == '#')
+        .count() as i32
+        - tpc_name
+            .chars()
+            .filter(|character| *character == 'b')
+            .count() as i32;
+    let mut octave = note.pitch / 12;
+    if step == 'B' && note.pitch.is_multiple_of(12) {
+        octave -= 1;
+    } else if step == 'C' && note.pitch % 12 == 11 {
+        octave += 1;
+    }
+    let pitch = format!("{step}{octave}");
+    writer.start_element("head", &[("pitch", &pitch)]);
+    if alter != 0 {
+        writer.tag_empty("alter", &[("step", &alter.to_string())]);
+    }
+    if note.tie_forward.is_some() {
+        writer.tag_empty("tie", &[("begin", "true")]);
+    }
+    writer.end_element();
+    let _ = step_index(step);
+}
+
+fn write_lyrics(writer: &mut XmlWriter, chord_rest: &ChordRest) {
+    if chord_rest.lyrics.is_empty() {
+        return;
+    }
+    writer.start_element("lyric", &[]);
+    for lyric in &chord_rest.lyrics {
+        let hyphen = lyric.syllabic == LyricsSyllabic::Begin;
+        let mut attributes = vec![
+            ("i".to_owned(), lyric.verse.to_string()),
+            (
+                "hyphen".to_owned(),
+                if hyphen { "true" } else { "false" }.to_owned(),
+            ),
+        ];
+        if let Some(stanza) = &lyric.stanza {
+            attributes.push(("verseNumber".to_owned(), stanza.clone()));
+        }
+        let borrowed: Vec<(&str, &str)> = attributes
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        writer.tag_with("verse", &borrowed, &lyric.text);
+    }
+    writer.end_element();
+}
+
+/// Écrit l'archive ZIP : une seule entrée `score.xml`.
+pub fn zip_capx(xml: &str) -> Result<Vec<u8>, Error> {
+    let mut output = Vec::new();
+    {
+        let mut zip = ZipWriter::new(Cursor::new(&mut output));
+        zip.start_file(SCORE_ENTRY, SimpleFileOptions::default())
+            .map_err(|error| Error::Zip(error.to_string()))?;
+        std::io::Write::write_all(&mut zip, xml.as_bytes())
+            .map_err(|error| Error::Zip(error.to_string()))?;
+        zip.finish()
+            .map_err(|error| Error::Zip(error.to_string()))?;
+    }
+    Ok(output)
+}

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Ce fichier est original : tests d'aller-retour sur des partitions CapXML
+// de test écrites pour scoretk (CC0-1.0).
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Aller-retour CapXML → modèle → CapXML → modèle.
+
+use std::io::Cursor;
+
+use scoretk_capella_export::write_capx;
+use scoretk_capella_import::read_capx;
+use scoretk_core::model::{Annotation, Score, StaffId, Track};
+use zip::{write::SimpleFileOptions, ZipWriter};
+
+fn zip_xml(xml: &str) -> Vec<u8> {
+    let mut output = Vec::new();
+    {
+        let mut zip = ZipWriter::new(Cursor::new(&mut output));
+        zip.start_file("score.xml", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+    output
+}
+
+fn statistics(score: &Score) -> (Vec<u8>, Vec<String>, usize, usize, usize) {
+    let track = Track::new(StaffId::from_index(0), 0);
+    let mut pitches = Vec::new();
+    let mut words = Vec::new();
+    let mut dynamics = 0;
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for annotation in segment.annotations_on(track) {
+                if matches!(annotation, Annotation::Dynamic(_)) {
+                    dynamics += 1;
+                }
+            }
+            if let Some(chord_rest) = segment.chord_rest(track) {
+                words.extend(chord_rest.lyrics.iter().map(|lyric| lyric.text.clone()));
+                if let Some(chord) = chord_rest.chord_ref() {
+                    pitches.extend(chord.notes.iter().map(|id| score.note(*id).pitch));
+                }
+            }
+        }
+    }
+    (
+        pitches,
+        words,
+        dynamics,
+        score.measures.len(),
+        score.spanners.len(),
+    )
+}
+
+fn roundtrip(xml: &str) -> Score {
+    let original = read_capx(&zip_xml(xml)).expect("import initial");
+    let bytes = write_capx(&original).expect("écriture CapXML");
+    read_capx(&bytes).expect("relecture CapXML")
+}
+
+#[test]
+fn roundtrip_keeps_notes_lyrics_and_measures() {
+    let original = read_capx(&zip_xml(include_str!(
+        "../../scoretk-capella-import/tests/data/minimal.score.xml"
+    )))
+    .unwrap();
+    let rewritten = roundtrip(include_str!(
+        "../../scoretk-capella-import/tests/data/minimal.score.xml"
+    ));
+    assert_eq!(statistics(&original), statistics(&rewritten));
+    assert_eq!(original.notes.len(), rewritten.notes.len());
+}
+
+#[test]
+fn roundtrip_keeps_grace_notes() {
+    let xml = include_str!("../../scoretk-capella-import/tests/data/grace.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+    assert_eq!(original.notes.len(), rewritten.notes.len());
+    let grace_count = |score: &Score| {
+        score
+            .measures
+            .iter()
+            .flat_map(|measure| measure.segments.iter())
+            .flat_map(|segment| segment.iter_elements())
+            .filter_map(|(_, item)| item.as_chord_rest())
+            .filter_map(|chord_rest| chord_rest.chord_ref())
+            .map(|chord| chord.grace_chords.len())
+            .sum::<usize>()
+    };
+    assert_eq!(grace_count(&original), 1);
+    assert_eq!(grace_count(&rewritten), 1);
+    assert_eq!(statistics(&original).0, statistics(&rewritten).0);
+}
+
+#[test]
+fn roundtrip_keeps_dynamics_ties_and_spanners() {
+    let xml = include_str!("../../scoretk-capella-import/tests/data/dynamics.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+    assert_eq!(statistics(&original), statistics(&rewritten));
+    assert!(rewritten
+        .notes
+        .iter()
+        .any(|note| note.tie_forward.is_some()));
+    assert!(rewritten.notes.iter().any(|note| note.tie_back.is_some()));
+}

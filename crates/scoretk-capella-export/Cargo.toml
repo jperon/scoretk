@@ -1,0 +1,20 @@
+[package]
+name = "scoretk-capella-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Écriture de CapXML (.capx) depuis le modèle pivot"
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+scoretk-core = { path = "../scoretk-core" }
+scoretk-xml-common = { path = "../scoretk-xml-common" }
+scoretk-capella-common = { path = "../scoretk-capella-common" }
+thiserror = { workspace = true }
+zip = { workspace = true }
+flate2 = { workspace = true }
+
+[dev-dependencies]
+scoretk-capella-import = { path = "../scoretk-capella-import" }
