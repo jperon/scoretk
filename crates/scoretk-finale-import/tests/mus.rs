@@ -161,7 +161,7 @@ pub fn synthetic_mus() -> Vec<u8> {
                   ^verse(1)Hel-lo^end^expression(1)mf^end";
 
     let mut bytes = vec![0u8; 0x200];
-    bytes[..18].copy_from_slice(b"ENIGMA BINARY FILE\0");
+    bytes[..19].copy_from_slice(b"ENIGMA BINARY FILE\0");
     bytes[0x60..0x62].copy_from_slice(&u16le(0x200));
     bytes[0x62] = 0; // little-endian
     bytes.extend(zlib_block(0x001a, &others));
@@ -173,7 +173,9 @@ pub fn synthetic_mus() -> Vec<u8> {
 
 fn words_from_bytes(bytes: &[u8]) -> Vec<u16> {
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect()
 }
@@ -244,4 +246,32 @@ fn reads_real_corpus_when_available() {
     );
     assert!(!score.parts.is_empty());
     assert!(!score.measures.is_empty());
+}
+
+#[test]
+fn legacy_and_finale_converted_scores_have_the_same_musical_counts() {
+    let (Ok(path), Ok(reference)) = (
+        std::env::var("SCORETK_MUS_CORPUS"),
+        std::env::var("SCORETK_MUS_REFERENCE"),
+    ) else {
+        return;
+    };
+    let legacy = read_mus(&std::fs::read(path).unwrap()).unwrap();
+    let converted = scoretk_finale_import::read_musx(&std::fs::read(reference).unwrap()).unwrap();
+    println!(
+        "legacy: parts={} staves={} measures={} notes={}",
+        legacy.parts.len(),
+        legacy.staves.len(),
+        legacy.measures.len(),
+        legacy.notes.len()
+    );
+    println!(
+        "Finale: parts={} staves={} measures={} notes={}",
+        converted.parts.len(),
+        converted.staves.len(),
+        converted.measures.len(),
+        converted.notes.len()
+    );
+    assert_eq!(legacy.measures.len(), converted.measures.len());
+    assert_eq!(legacy.notes.len(), converted.notes.len());
 }

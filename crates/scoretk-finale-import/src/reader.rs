@@ -53,7 +53,7 @@ pub fn read_musx(bytes: &[u8]) -> Result<Score> {
 }
 
 /// Construit la partition à partir du document indexé.
-fn build_score(document: &Document) -> Result<Score> {
+pub(crate) fn build_score(document: &Document) -> Result<Score> {
     let mut score = Score::new();
     read_metadata(document, &mut score);
 

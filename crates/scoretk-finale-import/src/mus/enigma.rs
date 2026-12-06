@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Ce fichier est original. Les correspondances avec les nœuds EnigmaXML
+// suivent `musxdom` (MIT, Copyright (C) Robert Patterson,
+// <https://rpatters1.github.io/musxdom>) et les tables de
+// `finale-mus-reader` (MIT, Copyright (C) 2026 Robert G. Patterson,
+// <https://github.com/openmusx/finale-mus-reader>), réécrites en Rust en 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Projection des enregistrements `.mus` vers un EnigmaXML minimal.
+//!
+//! Le document produit a la même racine et les mêmes nœuds que ceux que
+//! `Document::parse` et `reader::build_score` consomment pour un `.musx` :
+//! le reste de la chaîne (modèle pivot, MusicXML, MIDI…) est réutilisé tel quel.
+//! Les champs non nécessaires au modèle pivot ne sont pas émis.
+
+use std::collections::BTreeMap;
+
+use super::container::recognize_mus;
+use super::container::{parse_container, read_u16, read_u32, ByteOrder, MusRecognition};
+use super::records::{build_index, pack_tag, Index};
+use crate::document::Document;
+use crate::reader::build_score;
+use crate::{Error, Result};
+
+/// Lot de clefs synthétiques, aligné sur un document Finale 27 usuel.
+fn clef_definitions() -> String {
+    "<clefDef index=\"0\"><clefYDisp>-6</clefYDisp><adjust>-10</adjust><clefChar>38</clefChar></clefDef>\
+     <clefDef index=\"1\"><clefYDisp>-2</clefYDisp><adjust>2</adjust><clefChar>63</clefChar></clefDef>"
+        .to_owned()
+}
+
+/// Échappe le texte destiné à un nœud XML.
+fn escape(text: &[u8]) -> String {
+    let source = String::from_utf8_lossy(text);
+    let mut result = String::with_capacity(source.len());
+    for character in source.chars() {
+        match character {
+            '&' => result.push_str("&amp;"),
+            '<' => result.push_str("&lt;"),
+            '>' => result.push_str("&gt;"),
+            _ => result.push(character),
+        }
+    }
+    result
+}
+
+/// Un bloc de texte `^motif(n)…^end` du flux du `.mus`.
+#[derive(Clone, Debug)]
+struct TextChunk {
+    keyword: String,
+    number: u16,
+    body: Vec<u8>,
+}
+
+/// Mots-clés qui terminent un bloc quand `^end` est absent
+/// (`text_pool.cpp:81-109`).
+const TEXT_KEYWORDS: &[&str] = &[
+    "block",
+    "verse",
+    "chorus",
+    "section",
+    "smartshape",
+    "bookmark",
+    "expression",
+    "fileInfo",
+];
+
+/// Découpe le flux de texte (`text_pool.cpp:185-260`).
+fn parse_text_chunks(stream: &[u8]) -> Vec<TextChunk> {
+    let mut result = Vec::new();
+    let mut at = 0usize;
+    while let Some(relative) = stream[at..].iter().position(|byte| *byte == b'^') {
+        let start = at + relative;
+        let mut cursor = start + 1;
+        while cursor < stream.len() && stream[cursor].is_ascii_alphabetic() {
+            cursor += 1;
+        }
+        if cursor == start + 1 || stream.get(cursor) != Some(&b'(') {
+            at = start + 1;
+            continue;
+        }
+        let keyword = String::from_utf8_lossy(&stream[start + 1..cursor]).into_owned();
+        if !TEXT_KEYWORDS.contains(&keyword.as_str()) {
+            at = start + 1;
+            continue;
+        }
+        cursor += 1;
+        let digits_start = cursor;
+        let mut number = 0u32;
+        while cursor < stream.len() && stream[cursor].is_ascii_digit() && cursor - digits_start < 5
+        {
+            number = number * 10 + u32::from(stream[cursor] - b'0');
+            cursor += 1;
+        }
+        if cursor == digits_start
+            || stream.get(cursor) != Some(&b')')
+            || number > u32::from(u16::MAX)
+        {
+            at = start + 1;
+            continue;
+        }
+        let body_start = cursor + 1;
+        let remainder = &stream[body_start..];
+        let end = remainder
+            .windows(4)
+            .position(|window| window == b"^end")
+            .or_else(|| {
+                // Certains flux anciens n'ont pas de terminateur : le bloc
+                // suivant commence alors directement.
+                let mut found = None;
+                for index in 1..remainder.len() {
+                    if remainder[index] != b'^' {
+                        continue;
+                    }
+                    let mut word = index + 1;
+                    while word < remainder.len() && remainder[word].is_ascii_alphabetic() {
+                        word += 1;
+                    }
+                    let candidate = String::from_utf8_lossy(&remainder[index + 1..word]);
+                    if remainder.get(word) == Some(&b'(') && TEXT_KEYWORDS.contains(&&*candidate) {
+                        found = Some(index);
+                        break;
+                    }
+                }
+                found
+            })
+            .unwrap_or(remainder.len());
+        result.push(TextChunk {
+            keyword,
+            number: number as u16,
+            body: remainder[..end].to_vec(),
+        });
+        at = body_start + end + 4;
+    }
+    result
+}
+
+/// Nom de l'attribut `type` d'un `texts/fileInfo` (`Texts.h:89-98`).
+fn file_info_type(number: u16) -> Option<&'static str> {
+    match number {
+        1 => Some("title"),
+        2 => Some("composer"),
+        3 => Some("copyright"),
+        4 => Some("description"),
+        5 => Some("lyricist"),
+        6 => Some("arranger"),
+        7 => Some("subtitle"),
+        _ => None,
+    }
+}
+
+/// Table des barres (`shared/barline_type.h:13-27`).
+fn barline(code: u16) -> &'static str {
+    match code {
+        1 => "normal",
+        2 => "double",
+        3 => "dashed",
+        4 => "solid",
+        5 => "final",
+        6 => "tick",
+        _ => "normal",
+    }
+}
+
+/// Hauteur diatonique et altération d'une note
+/// (`import/entries/entry.cpp:197-202`).
+fn pitch_fields(tcd: u16) -> (i64, i64) {
+    let harm_lev = i64::from(tcd >> 4) - if tcd & 0x8000 != 0 { 4096 } else { 0 };
+    let magnitude = i64::from(tcd & 0x0007);
+    let harm_alt = if tcd & 0x0008 != 0 {
+        -magnitude
+    } else {
+        magnitude
+    };
+    (harm_lev, harm_alt)
+}
+
+/// Une entrée et ses lignes de continuation, indexées par numéro.
+fn group_entries(index: &Index, order: ByteOrder) -> BTreeMap<u32, Vec<&[u8; 38]>> {
+    let mut result: BTreeMap<u32, Vec<&[u8; 38]>> = BTreeMap::new();
+    for entry in &index.entries {
+        let number = read_u32(&entry.bytes[0..4], order).unwrap_or(0);
+        if number != 0 {
+            result.entry(number).or_default().push(&entry.bytes);
+        }
+    }
+    result
+}
+
+/// Écrit l'élément `<entries>`.
+fn write_entries(out: &mut String, index: &Index, order: ByteOrder) {
+    let groups = group_entries(index, order);
+    out.push_str("<entries>");
+    for (number, rows) in groups {
+        let bytes = rows[0];
+        let duration = read_u16(&bytes[14..16], order).unwrap_or(0);
+        let flags = read_u32(&bytes[18..22], order).unwrap_or(0);
+        let note_count = read_u16(&bytes[24..26], order).unwrap_or(0);
+        if duration == 0 || flags & 0x8000_0000 == 0 || note_count > 12 {
+            continue;
+        }
+        let previous = read_u32(&bytes[6..10], order).unwrap_or(0);
+        let next = read_u32(&bytes[10..14], order).unwrap_or(0);
+        out.push_str(&format!(
+            "<entry entnum=\"{number}\" prev=\"{previous}\" next=\"{next}\"><dura>{duration}</dura>"
+        ));
+        if flags & 0x4000_0000 != 0 {
+            out.push_str("<isNote/>");
+        }
+        if flags & 0x1000_0000 != 0 || flags & 0x2000_0000 != 0 {
+            out.push_str("<v2/>");
+        }
+        if flags & 0x0080_0000 != 0 {
+            out.push_str("<graceNote/>");
+        }
+        // Notes : deux par ligne primaire, cinq par ligne de continuation
+        // (`entries/entry.cpp:406-429`).
+        let mut slots: Vec<(u16, u32)> = Vec::new();
+        for slot in 0..usize::from(note_count).min(2) {
+            let offset = 26 + slot * 6;
+            if let (Some(tcd), Some(note_flags)) = (
+                read_u16(&bytes[offset..offset + 2], order),
+                read_u32(&bytes[offset + 2..offset + 6], order),
+            ) {
+                slots.push((tcd, note_flags));
+            }
+        }
+        let mut collected = slots.len();
+        for continuation in rows.iter().skip(1) {
+            if collected >= usize::from(note_count) {
+                break;
+            }
+            let incidence = read_u16(&continuation[4..6], order).unwrap_or(0);
+            if incidence == 0 {
+                break;
+            }
+            for slot in 0..(usize::from(note_count) - collected).min(5) {
+                let offset = 6 + slot * 6;
+                if let (Some(tcd), Some(note_flags)) = (
+                    read_u16(&continuation[offset..offset + 2], order),
+                    read_u32(&continuation[offset + 2..offset + 6], order),
+                ) {
+                    slots.push((tcd, note_flags));
+                }
+            }
+            collected = slots.len();
+        }
+        for (index, (tcd, note_flags)) in slots.into_iter().enumerate() {
+            let (harm_lev, harm_alt) = pitch_fields(tcd);
+            out.push_str(&format!(
+                "<note id=\"{}\"><harmLev>{harm_lev}</harmLev><harmAlt>{harm_alt}</harmAlt>",
+                index + 1
+            ));
+            if note_flags & 0x8000_0000 != 0 {
+                out.push_str("<isValid/>");
+            }
+            for (mask, tag) in [
+                (0x4000_0000u32, "tieStart"),
+                (0x2000_0000, "tieEnd"),
+                (0x0100_0000, "showAcci"),
+                (0x0080_0000, "parenAcci"),
+                (0x0040_0000, "noPlayback"),
+            ] {
+                if note_flags & mask != 0 {
+                    out.push('<');
+                    out.push_str(tag);
+                    out.push_str("/>");
+                }
+            }
+            out.push_str("</note>");
+        }
+        out.push_str("</entry>");
+    }
+    out.push_str("</entries>");
+}
+
+/// Construit l'EnigmaXML minimal à partir de l'index.
+pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
+    const STAFF: u16 = 0x00e7; // `others/staff.cpp:172`
+    const MEASURE: u16 = 0x00b0; // `shared/measure_records.h:10`
+    const FRAME: u16 = 0x0092; // `others/frame.cpp:17`
+    const GFRAME: u16 = 0x0414; // `details/gframe_hold.cpp:33`
+    const VERSE: u16 = 0x041a; // `details/lyric_details.cpp:24`
+    const LATER_VERSE: u16 = 0x0454; // `details/lyric_details.cpp:27`
+
+    let mut out =
+        String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><finale version=\"27.0\">");
+    out.push_str("<options><clefOptions>");
+    out.push_str(&clef_definitions());
+    out.push_str("</clefOptions></options><others>");
+
+    for row in index.others(STAFF) {
+        if row.cmper1 == 0 || row.cmper1 >= 32767 {
+            continue;
+        }
+        let lines = row.words.get(8).copied().unwrap_or(5);
+        let full_name = row.words.get(15).copied().unwrap_or(0);
+        let short_name = row.words.get(16).copied().unwrap_or(0);
+        out.push_str(&format!(
+            "<staffSpec cmper=\"{}\"><staffLines>{}</staffLines><fullName>{full_name}</fullName><abbrvName>{short_name}</abbrvName></staffSpec>",
+            row.cmper1, lines.clamp(1, 32)
+        ));
+    }
+    for row in index.others(MEASURE) {
+        if row.cmper1 == 0 {
+            continue;
+        }
+        let key = row.words.get(1).copied().unwrap_or(256);
+        let beats = row.words.get(2).copied().unwrap_or(4);
+        let divbeat = row.words.get(3).copied().unwrap_or(1024);
+        let right_bar = barline((row.words.get(5).copied().unwrap_or(1) >> 4) & 0x0f);
+        let left_bar = barline((row.words.get(8).copied().unwrap_or(0xf0) >> 4) & 0x0f);
+        out.push_str(&format!(
+            "<measSpec cmper=\"{}\"><keySig><key>{key}</key></keySig><beats>{beats}</beats><divbeat>{divbeat}</divbeat><barline>{right_bar}</barline><leftBarline>{left_bar}</leftBarline></measSpec>",
+            row.cmper1
+        ));
+    }
+    for row in index.others(FRAME) {
+        if row.cmper1 == 0 || row.payload.len() < 12 {
+            continue;
+        }
+        for chunk in row.payload.as_chunks::<12>().0 {
+            let start = read_u32(&chunk[0..4], order).unwrap_or(0);
+            let end = read_u32(&chunk[4..8], order).unwrap_or(0);
+            let marker = read_u16(&chunk[10..12], order).unwrap_or(0);
+            if marker == 0 {
+                out.push_str(&format!(
+                    "<frameSpec cmper=\"{}\"><startEntry>{start}</startEntry><endEntry>{end}</endEntry></frameSpec>",
+                    row.cmper1
+                ));
+            }
+        }
+    }
+    for chunk in parse_text_chunks(&index.texts) {
+        if chunk.keyword == "block" {
+            out.push_str(&format!(
+                "<textBlock cmper=\"{}\"><textID>{}</textID></textBlock>",
+                chunk.number, chunk.number
+            ));
+        }
+    }
+    out.push_str("</others><details>");
+    for row in index.details(GFRAME) {
+        if row.cmper1 == 0 || row.cmper2 == 0 || row.cmper1 >= 32767 {
+            continue;
+        }
+        let clef_id = row.words.first().copied().unwrap_or(0);
+        out.push_str(&format!(
+            "<gfhold cmper1=\"{}\" cmper2=\"{}\"><clefID>{}</clefID><frame1>{}</frame1><frame2>{}</frame2><frame3>{}</frame3><frame4>{}</frame4></gfhold>",
+            row.cmper1,
+            row.cmper2,
+            u16::from(clef_id != 0),
+            row.words.get(3).copied().unwrap_or(0),
+            row.words.get(4).copied().unwrap_or(0),
+            row.words.get(5).copied().unwrap_or(0),
+            row.words.get(6).copied().unwrap_or(0)
+        ));
+    }
+    for tag in [VERSE, LATER_VERSE] {
+        for row in index.details(tag) {
+            let entnum = (u32::from(row.cmper1) << 16) | u32::from(row.cmper2);
+            let number = row.words.first().copied().unwrap_or(1);
+            let syllable = row.words.get(1).copied().unwrap_or(1);
+            out.push_str(&format!(
+                "<lyrDataVerse entnum=\"{entnum}\"><lyricNumber>{number}</lyricNumber><syll>{syllable}</syll></lyrDataVerse>"
+            ));
+        }
+    }
+    out.push_str("</details>");
+    write_entries(&mut out, index, order);
+    out.push_str("<texts>");
+    for chunk in parse_text_chunks(&index.texts) {
+        let body = escape(&chunk.body);
+        match chunk.keyword.as_str() {
+            "fileInfo" => {
+                if let Some(kind) = file_info_type(chunk.number) {
+                    out.push_str(&format!("<fileInfo type=\"{kind}\">{body}</fileInfo>"));
+                }
+            }
+            "block" => out.push_str(&format!(
+                "<blockText number=\"{}\">{body}</blockText>",
+                chunk.number
+            )),
+            "verse" => out.push_str(&format!(
+                "<verse number=\"{}\">{body}</verse>",
+                chunk.number
+            )),
+            "expression" => out.push_str(&format!(
+                "<expression number=\"{}\">{body}</expression>",
+                chunk.number
+            )),
+            _ => {}
+        }
+    }
+    out.push_str("</texts></finale>");
+    out
+}
+
+/// Lit un `.mus` binaire en mémoire et construit une partition.
+///
+/// Le `.mus` est décodé en un EnigmaXML minimal, puis exactement le même
+/// lecteur que pour un `.musx` construit le modèle pivot.
+pub fn read_mus(bytes: &[u8]) -> Result<scoretk_core::model::Score> {
+    if recognize_mus(bytes) == MusRecognition::NotFinale {
+        return Err(Error::InvalidDocument(
+            "pas une partition Finale .mus".to_owned(),
+        ));
+    }
+    let container = parse_container(bytes)?;
+    let index = build_index(&container);
+    if index.others(pack_tag(b"IS")).next().is_none() && index.others(0x00e7).next().is_none() {
+        return Err(Error::InvalidDocument(
+            "aucune portée Finale dans le .mus".to_owned(),
+        ));
+    }
+    let xml = enigma_xml(&index, container.byte_order);
+    let document = Document::parse(xml.as_bytes())?;
+    build_score(&document)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pitch_fields_decode_tcd() {
+        assert_eq!(pitch_fields(0x0000), (0, 0));
+        assert_eq!(pitch_fields(0x0019), (1, -1));
+        assert_eq!(pitch_fields(0x8001), (-2048, 1));
+    }
+
+    #[test]
+    fn text_chunks_keep_buffered_numbers() {
+        let chunks = parse_text_chunks(b"^fileInfo(1)Title^end^verse(1)Hel-lo^end");
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].keyword, "fileInfo");
+        assert_eq!(chunks[0].body, b"Title");
+        assert_eq!(chunks[1].number, 1);
+    }
+}
