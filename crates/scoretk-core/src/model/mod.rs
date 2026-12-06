@@ -71,6 +71,7 @@
 //! `src/engraving/types/` et
 //! `src/importexport/musicxml/internal/export/exportmusicxml.cpp`.
 
+pub mod accidentals;
 pub mod annotation;
 pub mod chord;
 pub mod duration;
@@ -100,6 +101,7 @@ pub mod text;
 pub mod tremolo_bar;
 pub mod tuplet;
 
+pub use accidentals::{apply_accidentals, key_alter};
 pub use annotation::{
     text_style_defaults, Annotation, Dynamic, Harmony, HarmonyDegree, HarmonyDegreeKind,
     InstrumentChange, Placement, RehearsalFrame, RehearsalMark, StaffText, SwingParameters,
