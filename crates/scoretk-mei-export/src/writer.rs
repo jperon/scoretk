@@ -806,11 +806,19 @@ fn write_measure(
                 // not the internal label (`fine`, `coda`). Keep the label in
                 // `@label` so both the engraving and the jump matching
                 // survive the MEI round trip.
-                let text = if marker.text.is_empty() {
+                let mut text = if marker.text.is_empty() {
                     marker.label.clone()
                 } else {
                     marker.text.clone()
                 };
+                // `directionMarker` (exportmusicxml.cpp:6354-6365) engraves a
+                // `<segno/>`/`<coda/>` glyph for a *start* marker, whatever its
+                // model text. Verovio does the same for `<repeatMark>` with no
+                // text: `RepeatMark::GetMarkGlyph` returns SMuFL E047/E048.
+                // A printed word (`Fine`, `To Coda`, `D.S. al Fine`) stays text.
+                if marker.kind.is_start_marker() {
+                    text.clear();
+                }
                 (
                     format!(
                         "{}{}",

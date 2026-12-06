@@ -3840,6 +3840,28 @@ fn first_time_signature(music: &Music) -> Option<(i32, i32)> {
     }
 }
 
+/// Deux marqueurs/sauts représentent le même fait musical quand ils ont le
+/// même texte, la même cible et le même tick, quelle que soit la voix qui les
+/// a émis. `\repeat segno` est écrit dans chaque voix d'un chœur : sans cette
+/// normalisation le modèle porte quatre exemplaires du même « segno », que
+/// l'export MusicXML réduit à un (partie du haut) mais que l'export MEI
+/// gravait quatre fois.
+fn same_repeat_mark(left: &RepeatMark, right: &RepeatMark) -> bool {
+    match (left, right) {
+        (RepeatMark::Marker(a), RepeatMark::Marker(b)) => {
+            a.kind == b.kind && a.label == b.label && a.text == b.text && a.tick == b.tick
+        }
+        (RepeatMark::Jump(a), RepeatMark::Jump(b)) => {
+            a.text == b.text
+                && a.jump_to == b.jump_to
+                && a.play_until == b.play_until
+                && a.continue_at == b.continue_at
+                && a.tick == b.tick
+        }
+        _ => false,
+    }
+}
+
 /// Place une annotation sur le segment du tick.
 fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation: &AnnotationEvent) {
     // Un marqueur de fin (`Fine`, `To Coda`…) ou un saut est gravé à la fin de
@@ -3876,21 +3898,27 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
             } else {
                 label.clone()
             };
-            score.measures[measure_index]
+            let mark = RepeatMark::Marker(Marker {
+                kind: *kind,
+                label: label.clone(),
+                text,
+                placement: Placement::Above,
+                track,
+                // `lily/repeat-styler.cc:131-137` : le segno est envoyé au
+                // début du corps, qui peut être une levée au milieu de la
+                // mesure. Conserver son tick pour que la gravure l'ancre
+                // sur cette note et non sur la barre de début.
+                tick: Some(tick),
+                visible: true,
+            });
+            if score.measures[measure_index]
                 .repeat_marks
-                .push(RepeatMark::Marker(Marker {
-                    kind: *kind,
-                    label: label.clone(),
-                    text,
-                    placement: Placement::Above,
-                    track,
-                    // `lily/repeat-styler.cc:131-137` : le segno est envoyé au
-                    // début du corps, qui peut être une levée au milieu de la
-                    // mesure. Conserver son tick pour que la gravure l'ancre
-                    // sur cette note et non sur la barre de début.
-                    tick: Some(tick),
-                    visible: true,
-                }));
+                .iter()
+                .any(|other| same_repeat_mark(other, &mark))
+            {
+                return;
+            }
+            score.measures[measure_index].repeat_marks.push(mark);
             return;
         }
         AnnotationEvent::Jump {
@@ -3911,9 +3939,15 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
             // avant la fin nominale de sa mesure avec une levée : la lecture
             // ne doit pas ajouter le temps restant avant le saut.
             jump.tick = Some(tick);
-            score.measures[measure_index]
+            let mark = RepeatMark::Jump(jump);
+            if score.measures[measure_index]
                 .repeat_marks
-                .push(RepeatMark::Jump(jump));
+                .iter()
+                .any(|other| same_repeat_mark(other, &mark))
+            {
+                return;
+            }
+            score.measures[measure_index].repeat_marks.push(mark);
             return;
         }
         _ => {}
