@@ -25,6 +25,14 @@
 set -eu
 
 printf 'pre-push: corpus compliance tests and FFI ABI checksum\n'
+# The ABI test compares the FFI loop with the standalone server already in
+# target/debug; rebuild it first so a stale binary cannot fail the test.
+if ! nice -n 19 nix develop -c cargo build -p scoretk-engrave-serve --bin scoretk-engrave-serve; then
+    printf '%s\n' \
+        'pre-push: failed to build scoretk-engrave-serve; push blocked.' \
+        'Fix the build error before pushing.' >&2
+    exit 1
+fi
 if ! nice -n 19 nix develop -c cargo test -p scoretk --test e2e_corpus --test instruments_corpus -p scoretk-ffi --test abi; then
     printf '%s\n' \
         'pre-push: a compliance test failed; push blocked.' \
