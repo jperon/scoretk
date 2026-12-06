@@ -815,7 +815,11 @@ fn write_graces(
         xml.start_element("graceGrp", &refs);
         for id in &grace.chord.notes {
             let note = &score.notes[id.index()];
-            let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, transpose);
+            let (pname, oct, accid, ges) = convert::pitch_to_mei_written(
+                note.pitch,
+                note.accidental.as_ref().map(|accidental| accidental.kind),
+                transpose,
+            );
             // Les notes d'agrément portent l'`xml:id` de leur index de
             // modèle : un `<tie @startid/@endid>` peut ainsi viser une note
             // de grâce. Le lecteur enregistre cet identifiant dans `id_notes`
@@ -833,6 +837,9 @@ fn write_graces(
             }
             if let Some(accid) = accid {
                 note_attrs.push(("accid".to_owned(), accid.to_owned()));
+            }
+            if let Some(ges) = ges {
+                note_attrs.push(("accid.ges".to_owned(), ges.to_owned()));
             }
             let note_refs: Vec<(&str, &str)> = note_attrs
                 .iter()
@@ -1335,7 +1342,11 @@ fn write_note(
     pitch: NotePitchContext,
 ) {
     let note = &score.notes[id.index()];
-    let (pname, oct, accid) = convert::pitch_to_mei_written(note.pitch, pitch.transpose);
+    let (pname, oct, accid, ges) = convert::pitch_to_mei_written(
+        note.pitch,
+        note.accidental.as_ref().map(|accidental| accidental.kind),
+        pitch.transpose,
+    );
     let mut attrs = extra.to_vec();
     let uid = format!("n{}", id.index());
     attrs.push(("xml:id", &uid));
@@ -1345,6 +1356,9 @@ fn write_note(
     attrs.push(("oct", &oct_owned));
     if let Some(accid) = accid {
         attrs.push(("accid", accid));
+    }
+    if let Some(ges) = ges {
+        attrs.push(("accid.ges", ges));
     }
     // MEI 5.1 `att.noteHeads` : `@head.shape` (`data.HEADSHAPE`) quand le
     // terme est non ambigu, sinon `@glyph.name` avec `@glyph.auth="smufl"`.
