@@ -67,7 +67,7 @@ fixture. `decode.rs` also runs against the real corpus when
 | `details/smartShapeEntryMark` → `others/smartShape` (`shapeType` `slurAuto`/`slurUp`/…) | `Spanner` of type `Slur` between the two entry endpoints |
 | `details/articAssign` → `others/articDef` (`charMain`) | `Articulation` on the chord |
 | `details/floats` (`hasKey`, `keySig/key`) + `staffSpec/transposition/keysig/adjust` | per-staff `KeySig` (effective fifths in `−7..=7`) |
-| `details/staffGroup` with `bracket/id=3` (piano brace) | one `Part` covering all staves of the brace |
+| `details/staffGroup` with `bracket/id=3` (piano brace) and same instrument/hidden name | one `Part` covering the staves that may join |
 | `details/lyrDataVerse`/`lyrDataChorus`/`lyrDataSection` + `texts/verse` | `Lyrics` (one `verse` per lyric block, syllabic from hyphens) |
 | `others/measExprAssign` → `others/textExprDef` → `texts/expression` | `Dynamic` for recognised text, otherwise `StaffText` |
 | `texts/fileInfo` | `ScoreMetadata` |
@@ -101,50 +101,52 @@ denigma, plus the Corelli file from the music21 corpus (CC-BY per its
 
 The 19 files were converted with the CLI under `timeout 20 prlimit
 --as=2000000000` and compared to musx2mxl 0.2.9 `.mxl` output. Counts below
-are per file, ours/oracle.
+are per file, ours/oracle. The last column is the **Finale export**
+`corelli/opus3no1/1grave.xml`, which wins over musx2mxl when they disagree.
 
-| File | Parts | Measures | Notes | Rests | Voices | Slurs | Articulations |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `1grave` | 2/2 | 38/38 | 254/254 | 5/5 | 2/2 | 39/18 | 0/0 |
-| `clarinet38` | 1/1 | 1/1 | 3/3 | 0/0 | 1/1 | 0/0 | 0/0 |
-| `crazy_jumps` | 1/1 | 8/8 | 10/10 | 13/13 | 2/1 | 0/0 | 0/0 |
-| `cross_staffs` | 2/2 | 12/12 | 12/12 | 12/10 | 1/1 | 0/0 | 0/0 |
-| `drumset` | 1/1 | 2/2 | 6/6 | 0/0 | 1/1 | 0/0 | 0/0 |
-| `endingtext` | 1/1 | 31/31 | 0/0 | 31/31 | 1/1 | 0/0 | 0/0 |
-| `exprlayers` | 1/1 | 1/1 | 4/4 | 3/3 | 2/2 | 0/0 | 0/0 |
-| `finale_maestro_default` | 1/1 | 31/31 | 0/0 | 31/31 | 1/1 | 0/0 | 0/0 |
-| `grace_tuplet` | 1/1 | 1/1 | 8/8 | 1/1 | 1/1 | 0/0 | 0/0 |
-| `key77` | 4/4 | 20/20 | 24/24 | 20/20 | 1/1 | 0/0 | 0/0 |
-| `nested_tuplets` | 1/1 | 1/1 | 8/8 | 1/1 | 1/1 | 0/0 | 0/0 |
-| `ottavas` | 1/1 | 2/2 | 7/7 | 0/0 | 1/1 | 0/0 | 0/0 |
-| `quintuplet` | 1/1 | 1/1 | 5/5 | 1/1 | 1/1 | 0/0 | 0/0 |
-| `slur_ties` | 1/1 | 5/5 | 14/14 | 8/8 | 1/1 | 7/4 | 0/0 |
-| `syllables` | 1/1 | 5/5 | 16/16 | 4/4 | 1/1 | 0/0 | 0/0 |
-| `tie_across_gap` | 1/1 | 2/2 | 16/16 | 6/6 | 2/2 | 0/0 | 0/0 |
-| `tupletSimple` | 1/1 | 1/1 | 3/3 | 1/1 | 1/1 | 0/0 | 0/0 |
-| `wordext` | 1/1 | 4/4 | 12/12 | 3/3 | 1/1 | 0/0 | 0/0 |
-| `wordexts` | 1/1 | 2/2 | 8/8 | 0/0 | 1/1 | 0/0 | 0/0 |
-| **Totals** | **24/24** | **168/168** | **410/410** | **140/138** | **23/22** | **46/22** | **0/0** |
+| File | Parts | Measures | Notes | Rests | Voices | Slurs | Articulations | Export Finale (`1grave`) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1grave` | 3/2 | 57/38 | 254/254 | 5/5 | 1/2 | 20/18 | 0/0 | 3 parts, 57 measures, 254 notes + 5 rests, 20 slurs |
+| `clarinet38` | 1/1 | 1/1 | 3/3 | 0/0 | 1/1 | 0/0 | 0/0 | — |
+| `crazy_jumps` | 1/1 | 8/8 | 10/10 | 13/13 | 2/1 | 0/0 | 0/0 | — |
+| `cross_staffs` | 2/2 | 12/12 | 12/12 | 12/10 | 1/1 | 0/0 | 0/0 | — |
+| `drumset` | 1/1 | 2/2 | 6/6 | 0/0 | 1/1 | 0/0 | 0/0 | — |
+| `endingtext` | 1/1 | 31/31 | 0/0 | 31/31 | 1/1 | 0/0 | 0/0 | — |
+| `exprlayers` | 1/1 | 1/1 | 4/4 | 3/3 | 2/2 | 0/0 | 0/0 | — |
+| `finale_maestro_default` | 1/1 | 31/31 | 0/0 | 31/31 | 1/1 | 0/0 | 0/0 | — |
+| `grace_tuplet` | 1/1 | 1/1 | 8/8 | 1/1 | 1/1 | 0/0 | 0/0 | — |
+| `key77` | 4/4 | 20/20 | 24/24 | 20/20 | 1/1 | 0/0 | 0/0 | — |
+| `nested_tuplets` | 1/1 | 1/1 | 8/8 | 1/1 | 1/1 | 0/0 | 0/0 | — |
+| `ottavas` | 1/1 | 2/2 | 7/7 | 0/0 | 1/1 | 0/0 | 0/0 | — |
+| `quintuplet` | 1/1 | 1/1 | 5/5 | 1/1 | 1/1 | 0/0 | 0/0 | — |
+| `slur_ties` | 1/1 | 5/5 | 14/14 | 8/8 | 1/1 | 2/4 | 0/0 | — |
+| `syllables` | 1/1 | 5/5 | 16/16 | 4/4 | 1/1 | 0/0 | 0/0 | — |
+| `tie_across_gap` | 1/1 | 2/2 | 16/16 | 6/6 | 2/2 | 0/0 | 0/0 | — |
+| `tupletSimple` | 1/1 | 1/1 | 3/3 | 1/1 | 1/1 | 0/0 | 0/0 | — |
+| `wordext` | 1/1 | 4/4 | 12/12 | 3/3 | 1/1 | 0/0 | 0/0 | — |
+| `wordexts` | 1/1 | 2/2 | 8/8 | 0/0 | 1/1 | 0/0 | 0/0 | — |
+| **Totals** | **25/24** | **187/168** | **410/410** | **140/138** | **22/22** | **22/22** | **0/0** | — |
 
 Before this campaign the totals were parts 21/24, measures 166/168,
-voices 26/22 and slurs 0/22; notes already matched 410/410. Part grouping
-and per-staff clefs/keys do not change these counts, only the structure and
-the attributes. `cross_staffs` remains 12/10 rests: musx2mxl emits one
+voices 26/22 and slurs 0/22; notes already matched 410/410. The only
+remaining total mismatch is `1grave`, where musx2mxl emits two parts and 38
+measures while **Finale's own export has three parts and 57 measures**: we
+follow Finale there. `cross_staffs` remains 12/10 rests: musx2mxl emits one
 synthesized rest per *measure* (its lookup is staff-agnostic), while scoretk
 emits one full-measure rest per empty *staff*, which is musically more
 precise. `crazy_jumps` is 2/1 voices: musx2mxl ignores `<v2>` entirely and
 numbers all entries by layer, while scoretk keeps the V2 stream separate as
-denigma does. Slurs are complete spanners (start + stop) in the pivot and the
-MusicXML writer can emit several tags per chord, unlike musx2mxl's one tag
-per marked entry, hence 46/22.
+denigma does. Slurs now total 22/22; a wrongly computed measure length (one
+quarter instead of one whole tick for 4/4) had made entries overflow and the
+same chord be written in several measures, duplicating its `<slur>` tags.
 
-The Reference Finale export `1grave.xml` is also checked measure by measure:
-its three parts (80/77/102 notes) are grouped into two by the piano brace,
-giving 157/102 notes per part in both our score and musx2mxl (regression test
-`reference_corelli_counts_are_reproduced_measure_by_measure`). An extra
-articulation oracle, denigma's `artic_accis.musx`, gives 2/2
-`<other-articulation>` elements; none of the 19 corpus files has articulated
-notes.
+The Reference Finale export `1grave.xml` is checked measure by measure: its
+three parts (80/77/102 notes) are kept separate because both violins have
+their own visible name (regression test
+`reference_corelli_counts_are_reproduced_measure_by_measure`). It contains
+20 `<slur>` tags, exactly our count. An extra articulation oracle, denigma's
+`artic_accis.musx`, gives 2/2 `<other-articulation>` elements; none of the 19
+corpus files has articulated notes.
 
 Reproduction:
 
@@ -155,12 +157,13 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
 
 ## 5. Known losses
 
-- **Part grouping** now follows musx2mxl: staves joined by a piano brace
-  (`staffGroup/bracket/id=3`) form one part, every other staff its own part.
-  Denigma groups instead by `instUuid`/`multiStaffInstId` (musxdom
-  `dom/Document.cpp:403-433`), so `cross_staffs` (two staves sharing one
-  `instUuid`) yields two parts here but one in Denigma. The oracle's choice is
-  kept for parity.
+- **Part grouping** follows musxdom and Finale's own export, not musx2mxl when
+  they disagree. A piano brace (`staffGroup/bracket/id=3`,
+  `Details.h:732-743`) only merges staves that share an `instUuid` **and**
+  have a hidden or empty name (`Document.cpp:411-425`). Corelli's two violins
+  are named, so `1grave` has three parts (Finale export), while musx2mxl's
+  two-part grouping is rejected. `cross_staffs` and `key77` have no
+  `staffGroup` at all in their EnigmaXML and keep 2 and 4 parts.
   Voice 2 (`entry/v2`, `v2Launch`) now owns its own pivot voice slot; a file
   combining V2 and layers 3–4 needs eight slots while the pivot has only four,
   so those streams are clamped to slot 3 and cannot all be kept distinct.
@@ -170,13 +173,14 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
   the empty real staff, which scoretk now emits too. Reading the virtual staff
   was tried and rejected: it produced 124 notes instead of 31 `<note>`
   elements (the four layers of that staff duplicate the same whole note).
-- **Slurs** are now projected as complete spanners from smart shapes. Their
-  MusicXML count exceeds the oracle's (46/22): musx2mxl writes one `<slur>`
-  tag per marked entry and uses the same endpoint twice, while the pivot
-  always writes a start and a stop and the writer may repeat them on chords
-  sharing a tick. Slurs with identical start/end entries are skipped as
-  `InvalidSpan` (musxdom `tests/entries/slurs.cpp:160-168`). Beat-attached
-  slurs with no entry endpoints are still ignored.
+- **Slurs** are projected as exactly one spanner per Finale smart shape, not
+  one per marked endpoint. A shape without explicit `entryNum` uses its
+  `smartShapeEntryMark` entries as endpoints. Measure lengths are now correct
+  (4/4 = one whole-note tick), so entries no longer overflow into the next
+  measure and duplicate their chords/slurs: 1grave has 20 `<slur>` tags, as in
+  Finale's export, and the corpus totals 22/22. Slurs with identical
+  start/end entries are skipped as `InvalidSpan` (musxdom
+  `tests/entries/slurs.cpp:160-168`), which explains `slur_ties` 2/4.
 - **Articulations** use the main glyph (`charMain`) of `articDef`, as the
   oracle does; the alternate glyph (`charAlt`) and per-placement symbol
   selection (musxdom `Others.h:256-265,321-325`) are not resolved. Glyphs
@@ -218,7 +222,11 @@ implemented. `Format::Musx.supports_write()` is always `false`, and
 - `tests/voices.rs`, `tests/slurs.rs`, `tests/articulations.rs`,
   `tests/staff_attributes.rs`, `tests/parts.rs`: reduced red/green tests for
   V2/layer voices, entry-based slurs, articulation glyphs, per-staff clefs and
-  keys, and piano-brace part grouping.
+  keys, and piano-brace part grouping. `slurs.rs` and `parts.rs` also check
+  the real `1grave.musx` (one spanner per slur, non-overlapping measures,
+  three named parts) when `SCORETK_FINALE_CORPUS` is set, and
+  `crates/scoretk/tests/finale.rs` checks its 20 `<slur>` tags against the
+  Finale export.
 - `tests/corpus_measure.rs`: non-blocking counts over an external directory.
 - `crates/scoretk/tests/finale.rs`: facade detection, `read`, `formats()` and
   refusal to write.

@@ -132,7 +132,7 @@ fn reference_corelli_counts_are_reproduced_measure_by_measure() {
     }
     let reference_text = std::fs::read(reference).unwrap();
     let root = scoretk_xml_common::parse(&reference_text).unwrap();
-    let mut parts: Vec<Vec<usize>> = root
+    let parts: Vec<Vec<usize>> = root
         .children_named("part")
         .map(|part| part.children_named("measure").map(note_count).collect())
         .collect();
