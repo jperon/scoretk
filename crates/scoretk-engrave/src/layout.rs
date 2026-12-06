@@ -641,13 +641,32 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32) -> Vec<Vec<usize>> {
     groups
 }
 
+/// Scales a length expressed in the staff's spatium. `mag` is 1/1024, as in
+/// [`crate::display::DisplayItem::scale_staff`].
+fn staff_len(value: i32, mag: i32) -> i32 {
+    value * mag / 1024
+}
+
+/// Scales an x offset from its segment's shared horizontal grid to the
+/// staff's spatium. MuseScore's `Staff::staffMag` (`staff.cpp:977-1004`)
+/// scales the whole staff, but our systems share one segment grid: only the
+/// offsets *inside* a staff (stem side, flag, dot, accidental, ledger or
+/// beam end) follow the magnitude, never the segment x itself. `mag == 1024`
+/// is exact, so the default output stays byte-identical.
+fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
+    if mag == 1024 {
+        return value;
+    }
+    anchor + staff_len(value - anchor, mag)
+}
+
 /// // Port of `BeamTremoloLayout::calculateAnchors`
 /// (`beamtremololayout.cpp:591-770`) and `computeDesiredSlant` (`:1094-1156`):
 /// the beam's two ends sit on the default stem tips of the first and last
 /// chords, quantised to quarter spaces; the slant is limited both by the
 /// note interval and by the beam's width in staff spaces. The inner stems
 /// are then extended to the beam line (`beamlayout.cpp:1262-1307`).
-fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> BeamPlan {
+fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32, mag: i32) -> BeamPlan {
     let mut plan = BeamPlan {
         items: Vec::new(),
         stems: vec![None; events.len()],
@@ -996,9 +1015,9 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                         };
                         plan.items.push(DisplayItem::beam(
                             ItemKind::Beam,
-                            x1,
+                            staff_x(events[index].0, x1, mag),
                             system_y + beam_y(x1) + offset - BEAM_WIDTH / 2,
-                            x2,
+                            staff_x(events[index].0, x2, mag),
                             system_y + beam_y(x2) + offset - BEAM_WIDTH / 2,
                             BEAM_WIDTH,
                         ));
@@ -1013,9 +1032,9 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32) -> Beam
                     // computed above.
                     plan.items.push(DisplayItem::beam(
                         ItemKind::Beam,
-                        sx,
+                        staff_x(events[run[0].1].0, sx, mag),
                         system_y + beam_y(sx) + offset - BEAM_WIDTH / 2,
-                        ex,
+                        staff_x(events[run.last().unwrap().1].0, ex, mag),
                         system_y + beam_y(ex) + offset - BEAM_WIDTH / 2,
                         BEAM_WIDTH,
                     ));
@@ -1371,6 +1390,7 @@ fn place_measure(
     offset_voices: &[bool],
     rest_offsets: &[i32],
     skip_rests: &[bool],
+    mag: i32,
 ) -> i32 {
     for (index, event) in atom.events.iter().enumerate() {
         // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) keeps
@@ -1414,6 +1434,7 @@ fn place_measure(
                 .get(event_offset + index)
                 .copied()
                 .unwrap_or(false),
+            mag,
         );
     }
     // // Port of `MeasureLayout::barLinesSetSpan` and `TDraw::draw(BarLine*)`
@@ -2256,6 +2277,7 @@ fn place_chord(
     x: i32,
     y: i32,
     beam: Option<(bool, i32)>,
+    mag: i32,
 ) {
     // // Port of `ChordLayout::layoutChords2` (`chordlayout.cpp:2309-2410`):
     // notes on the same or an adjacent line conflict, so the head on the
@@ -2280,7 +2302,7 @@ fn place_chord(
         // glyph's full bbox width, not the distance from its origin to the
         // right edge: using the latter left adjacent heads overlapping by
         // the glyph's negative left bearing (three pairs in `moonlight`).
-        let mirror_width = units_to_fixed(head.bbox[2] - head.bbox[0]);
+        let mirror_width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), mag);
         let head_x = if mirrored[note_index] {
             if up {
                 x - mirror_width
@@ -2298,13 +2320,16 @@ fn place_chord(
         // head. The previous 3.5 sp offset placed it after the preceding
         // notehead of the system (`copypaste_parts`, measure 1).
         if let Some(name) = note.accidental {
-            let width = glyph(name)
-                .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-                .unwrap_or(SP);
+            let width = staff_len(
+                glyph(name)
+                    .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
+                    .unwrap_or(SP),
+                mag,
+            );
             out.glyph(
                 ItemKind::Accidental,
                 name,
-                head_x - width - ACCIDENTAL_DISTANCE,
+                head_x - width - staff_len(ACCIDENTAL_DISTANCE, mag),
                 ny,
             );
         }
@@ -2327,7 +2352,11 @@ fn place_chord(
                 0
             };
             for index in 0..usize::from(chord.dots) {
-                let dx = head_x + head_w + DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE;
+                let dx = head_x
+                    + staff_len(
+                        head_w + DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE,
+                        mag,
+                    );
                 let dy = y + (note.line + dot_offset) * HALF_SP;
                 out.glyph(ItemKind::Dot, "augmentationDot", dx, dy);
             }
@@ -2350,9 +2379,9 @@ fn place_chord(
     let anchor_line = if up { bottom } else { top };
     let ny = y + anchor_line * HALF_SP;
     let stem_x = if up {
-        x + head_w - STEM_WIDTH / 2
+        x + staff_len(head_w - STEM_WIDTH / 2, mag)
     } else {
-        x - STEM_WIDTH / 2
+        x + staff_len(-STEM_WIDTH / 2, mag)
     };
     // // Port of `tlayout.cpp:5180-5187` (`TLayout::layoutStem`): the drawn
     // stem starts at the notehead's SMuFL stem anchor, not at the note's
@@ -2618,6 +2647,7 @@ fn place_event(
     offset_voices: bool,
     rest_offset: i32,
     rest_merged: bool,
+    mag: i32,
 ) {
     match event.kind {
         AtomKind::Clef { name, clef } => {
@@ -2642,7 +2672,7 @@ fn place_event(
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = &event.chord {
-                place_chord(out, chord, x, y, beam);
+                place_chord(out, chord, x, y, beam, mag);
             }
         }
         AtomKind::Rest {
@@ -2725,7 +2755,11 @@ fn place_event(
                 out.glyph(
                     ItemKind::Dot,
                     "augmentationDot",
-                    rest_x + 2 * SP + index as i32 * DOT_DOT_DISTANCE,
+                    staff_x(
+                        rest_x,
+                        rest_x + 2 * SP + index as i32 * DOT_DOT_DISTANCE,
+                        mag,
+                    ),
                     rest_y,
                 );
             }
@@ -3507,7 +3541,8 @@ pub fn build_page_with_skylines(
                 }
             }
             let multi_voice = voices.len() > 1;
-            let plan = plan_beams(&events, multi_voice, y);
+            let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
+            let plan = plan_beams(&events, multi_voice, y, staff_mag);
             let mut offset_voices = alloc::vec![multi_voice; events.len()];
             let skip_rests = if staffs
                 .get(staff_index)
@@ -3545,6 +3580,7 @@ pub fn build_page_with_skylines(
                     &offset_voices,
                     &rest_offsets,
                     &skip_rests,
+                    staff_mag,
                 );
                 x += grids[measure].end();
                 event_offset += atom.events.len();
@@ -4664,6 +4700,7 @@ mod tests {
             true,
             0,
             false,
+            1024,
         );
         place_event(
             &mut out,
@@ -4680,6 +4717,7 @@ mod tests {
             true,
             0,
             false,
+            1024,
         );
         let first = out.items[0].origin().1;
         let second = out.items[1].origin().1;
@@ -4701,6 +4739,7 @@ mod tests {
             false,
             0,
             false,
+            1024,
         );
         assert_eq!(mono.items[0].origin().1, y + SP / 2);
     }

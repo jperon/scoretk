@@ -4056,3 +4056,34 @@ F8vb and G8va are covered. On the real score, the F#3 notehead moves from
 `y=45939` to `y=43865` (staff top 38715 → 40225 after reflow), i.e. from 14 to
 7 half-steps below the top line. `cargo test -p scoretk-engrave`, clippy
 `-D warnings` and `cargo fmt --all -- --check` pass.
+
+## 55. Stems detached from noteheads on reduced staves (staff-mag-stems, 2026-12-06)
+
+Cantus can give each part its own `part_mag_percent` while the systems keep a
+single horizontal segment grid (§ 41). `DisplayItem::scale_staff` scaled a
+staff's outline and y around the staff top line but left every x alone: the
+notehead outline shrank around its segment x while its stem, flag, dot,
+accidental and ledger line stayed at the full-size offset. On Bach's
+*Magnificat* (`01- Magnificat.mscz`, S1/S2/A at 60 %, T at 100 %) the measured
+SVG gap between an up stem and its head went from **−51** fixed units (half a
+stem width of overlap) at 100 %, to **+215** at 80 % and **+482** at 60 % —
+about half a staff space of visible air between head and stem.
+
+`Staff::staffMag` (`staff.cpp:977-1004`) changes the staff's spatium, so
+`Chord::layoutStem` (`chordlayout.cpp`) works in that smaller spatium: *all* of
+a chord's local offsets must follow the magnitude, not only its outline. The
+port keeps the shared segment x untouched and scales only the offsets inside
+one staff, with `staff_x(anchor, value, mag) = anchor + (value - anchor) × mag`
+in `layout.rs`: the mirrored-second head displacement, the accidental-to-head
+distance, dot spacing, the stem side, the ledger attachment, rest dots and
+beam ends (including beamlets). Beam and rest geometry is still computed in
+unscaled staff spaces, so slant and collision decisions do not change. As in
+`scale_staff`, `mag == 1024` is exact and the default output is byte-identical.
+
+The red test `crates/scoretk-engrave/tests/stem_staff_mag.rs` compares each
+note's local head offsets at 100/80/60 %, plus beam ends and rest widths; the
+headline assertion failed before the fix (`stem: got 1280, expected 767` at
+60 %) and passes now. Cantus covers the actual user flow in
+`tests/s25-taille-hampes.js`. Headless captures:
+`/tmp/cantus-staff-mag/before/staff-mag-{100,80,60}.png` and
+`/tmp/cantus-staff-mag/after/staff-mag-{100,80,60}.png`.
