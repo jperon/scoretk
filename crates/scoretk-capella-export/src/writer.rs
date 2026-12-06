@@ -110,6 +110,7 @@ pub fn score_xml(score: &Score, options: &CapellaOptions) -> Result<String, Erro
             score,
             &measures,
             index == 0,
+            measures.last().is_some_and(|measure| measure.page_break),
             if index == 0 { tempo.as_deref() } else { None },
         );
     }
@@ -412,6 +413,7 @@ fn write_system(
     score: &Score,
     measures: &[&scoretk_core::model::Measure],
     first_system: bool,
+    page_break: bool,
     tempo: Option<&str>,
 ) {
     let style = &score.engraving.style;
@@ -425,6 +427,11 @@ fn write_system(
         ("justified", "true".to_owned()),
         ("leftIndent", indent),
     ];
+    if page_break {
+        // `@pageBreak` du schéma CapXML (`xsd:253`) : la page se termine
+        // après ce système.
+        attributes.push(("pageBreak", "true".to_owned()));
+    }
     if let Some(tempo) = tempo {
         attributes.push(("tempo", tempo.to_owned()));
     }

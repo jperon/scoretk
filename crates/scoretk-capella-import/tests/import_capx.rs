@@ -296,10 +296,12 @@ fn reads_system_and_page_breaks() {
     assert_eq!(score.measures.len(), 3);
     assert!(score.measures[1].line_break, "deux systèmes dans la source");
     assert!(!score.measures[0].line_break);
-    assert!(!score.measures[2].line_break);
     assert!(!score.measures[1].page_break);
     assert!(score.measures[2].page_break, "@pageBreak du second système");
-    assert!(score.measures[2].line_break);
+    assert!(
+        score.measures[2].line_break,
+        "une page se termine aussi par un système"
+    );
     assert_eq!(
         score.engraving.style.first_system_indentation_sp, 3.0,
         "system/@leftIndent du premier système"

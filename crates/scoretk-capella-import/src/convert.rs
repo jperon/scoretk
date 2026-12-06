@@ -393,8 +393,9 @@ fn set_margin(style: &mut scoretk_core::model::StyleSettings, even: bool, index:
 }
 
 /// `convertCapella` (`capella.cpp:1363-1383`) pose un `LayoutBreak::LINE` à la
-/// fin de chaque système. Comme le lecteur MusicXML (`pass1.rs:619-631`), le
-/// pivot ne distingue pas saut de ligne et saut de page.
+/// fin de chaque système. `@pageBreak` (`xsd:253`) porte en plus un saut de
+/// page, modèle par `Measure::page_break` (`LayoutBreak::isPageBreak`,
+/// `engraving/dom/layoutbreak.h:66`).
 fn apply_system_breaks(score: &mut Score, cap: &Capella, boundaries: &[Fraction]) {
     let mut offset = Fraction::ZERO;
     let ends: Vec<Fraction> = cap
@@ -412,20 +413,19 @@ fn apply_system_breaks(score: &mut Score, cap: &Capella, boundaries: &[Fraction]
             offset
         })
         .collect();
-    for end in ends.iter().take(ends.len().saturating_sub(1)) {
-        let index = measure_ending_at(boundaries, *end);
-        if *end > Fraction::ZERO && index < score.measures.len() {
-            score.measures[index].line_break = true;
+    let last_system = ends.len().saturating_sub(1);
+    for (index, (system, end)) in cap.systems.iter().zip(ends.iter()).enumerate() {
+        if *end == Fraction::ZERO {
+            continue;
         }
-    }
-    for system in &cap.systems {
+        let measure_index = measure_ending_at(boundaries, *end);
+        if measure_index >= score.measures.len() {
+            continue;
+        }
         if system.page_break {
-            score.report.record(
-                Layers::ENGRAVING,
-                "rupture de page CapXML conservée comme saut de système (pas de drapeau de page dans le pivot)",
-                None,
-                None,
-            );
+            score.measures[measure_index].set_page_break();
+        } else if index < last_system {
+            score.measures[measure_index].line_break = true;
         }
     }
 }

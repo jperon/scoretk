@@ -353,7 +353,9 @@ fn roundtrip_keeps_page_layout_system_breaks_texts_and_hairpins() {
             .filter_map(|(index, measure)| measure.line_break.then_some(index))
             .collect::<Vec<_>>()
     };
-    assert_eq!(breaks(&original), vec![1]);
+    // Le second système porte `@pageBreak` : sa dernière mesure finit aussi
+    // un système, comme le veut `Measure::set_page_break`.
+    assert_eq!(breaks(&original), vec![1, 2]);
     assert_eq!(breaks(&rewritten), breaks(&original));
 
     let page_breaks = |score: &Score| {
