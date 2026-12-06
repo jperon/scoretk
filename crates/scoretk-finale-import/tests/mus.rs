@@ -377,3 +377,26 @@ fn legacy_header_metadata_and_platform_specific_text_are_recovered() {
         "le texte MacRoman doit être décodé exactement"
     );
 }
+
+#[test]
+fn legacy_measure_expressions_are_projected() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    let bytes = std::fs::read(root.join("F2012-noteartexp.mus")).unwrap();
+    let container = scoretk_finale_import::mus::container::parse_container(&bytes).unwrap();
+    let index = scoretk_finale_import::mus::records::build_index(&container);
+    let xml = scoretk_finale_import::mus::enigma::enigma_xml(
+        &index,
+        container.byte_order,
+        container.epoch,
+        &bytes,
+        scoretk_finale_import::mus::encoding::platform_of(&bytes, container.epoch),
+    );
+    assert!(
+        xml.contains("<textExprDef"),
+        "definition d'expression manquante"
+    );
+    assert!(
+        xml.contains("<measExprAssign"),
+        "affectation d'expression manquante"
+    );
+}

@@ -565,6 +565,36 @@ fn write_tuplets(out: &mut String, index: &Index) {
     }
 }
 
+/// Définitions et affectations d'expressions de mesure
+/// (`shared/expression_common.h:21-22`,
+/// `others/measure_expr_assign.cpp:21-22,104`).
+fn write_expressions(out: &mut String, index: &Index) {
+    const DEF_CLASS: u16 = 0x00f1; // "DT"
+    const DEF_TAG: u16 = 0x4454;
+    const ASSIGN_CLASS: u16 = 0x00b1; // "DY"
+    const ASSIGN_TAG: u16 = 0x4459;
+    for (cmper, (words, _)) in aggregate_others(index, &[DEF_CLASS, DEF_TAG]) {
+        if cmper == 0 || words.len() < 3 {
+            continue;
+        }
+        out.push_str(&format!(
+            "<textExprDef cmper=\"{cmper}\"><textIDKey>{}</textIDKey><value>{}</value></textExprDef>",
+            words[0], words[2]
+        ));
+    }
+    for (cmper, (words, _)) in aggregate_others(index, &[ASSIGN_CLASS, ASSIGN_TAG]) {
+        if cmper == 0 || words.len() < 8 {
+            continue;
+        }
+        for tuple in words.as_chunks::<12>().0 {
+            out.push_str(&format!(
+                "<measExprAssign cmper=\"{cmper}\"><textExprID>{}</textExprID><staffList>{}</staffList></measExprAssign>",
+                tuple[0], tuple[7]
+            ));
+        }
+    }
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(
     index: &Index,
@@ -636,6 +666,7 @@ pub fn enigma_xml(
     }
     write_smart_shapes(&mut out, index);
     write_articulation_defs(&mut out, index);
+    write_expressions(&mut out, index);
     out.push_str("</others><details>");
     // `details/gframe_hold.cpp:47-59` : la position du clef et des frames
     // dépend de l'ère, pas de la version marketing.
