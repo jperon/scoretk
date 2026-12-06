@@ -659,6 +659,40 @@ fn write_staff_groups(out: &mut String, index: &Index) {
     }
 }
 
+/// Parties liées : définitions et affectations de portées
+/// (`others/part_definitions.cpp:21-35`, `others/staff_used.cpp:31-35`).
+fn write_linked_parts(out: &mut String, index: &Index) {
+    const PART_DEF_CLASS: u16 = 0x011a;
+    const PART_DEF_TAG: u16 = 0x5044; // "PD"
+    const STAFF_USED_CLASS: u16 = 0x009f;
+    const STAFF_USED_TAG: u16 = 0x4955; // "IU"
+    for row in index
+        .others(PART_DEF_CLASS)
+        .chain(index.others(PART_DEF_TAG))
+    {
+        if row.words.len() < 2 {
+            continue;
+        }
+        let default_staff = row.words.get(5).copied().unwrap_or(0);
+        out.push_str(&format!(
+            "<partDef cmper=\"{}\"><partOrder>{}</partOrder><defaultNameStaff>{default_staff}</defaultNameStaff></partDef>",
+            row.cmper1, row.words[1]
+        ));
+    }
+    for row in index
+        .others(STAFF_USED_CLASS)
+        .chain(index.others(STAFF_USED_TAG))
+    {
+        if row.words.is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "<instUsed cmper=\"{}\"><inst>{}</inst></instUsed>",
+            row.cmper1, row.words[0]
+        ));
+    }
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(
     index: &Index,
@@ -731,6 +765,7 @@ pub fn enigma_xml(
     write_smart_shapes(&mut out, index);
     write_articulation_defs(&mut out, index);
     write_expressions(&mut out, index);
+    write_linked_parts(&mut out, index);
     out.push_str("</others><details>");
     // `details/gframe_hold.cpp:47-59` : la position du clef et des frames
     // dépend de l'ère, pas de la version marketing.

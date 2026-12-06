@@ -418,3 +418,23 @@ fn legacy_clefs_match_finale_conversion() {
     };
     assert_eq!(clefs(&legacy), clefs(&converted));
 }
+
+#[test]
+fn legacy_linked_part_records_are_projected() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    let bytes = std::fs::read(root.join("F2008-parts-voiced.mus")).unwrap();
+    let container = scoretk_finale_import::mus::container::parse_container(&bytes).unwrap();
+    let index = scoretk_finale_import::mus::records::build_index(&container);
+    let xml = scoretk_finale_import::mus::enigma::enigma_xml(
+        &index,
+        container.byte_order,
+        container.epoch,
+        &bytes,
+        scoretk_finale_import::mus::encoding::platform_of(&bytes, container.epoch),
+    );
+    assert!(
+        xml.contains("<partDef"),
+        "définition de partie liée manquante"
+    );
+    assert!(xml.contains("<instUsed"), "affectation de portée manquante");
+}
