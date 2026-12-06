@@ -42,6 +42,8 @@ pub(crate) struct ApiOptions {
     pub(crate) midi_text: Option<bool>,
     /// Porteurs SMF standard (aucun préfixe privé), lecture et écriture.
     pub(crate) midi_full_support: Option<bool>,
+    /// LilyPond : index du `\score` à lire, ou `None` pour la recommandation.
+    pub(crate) ly_score: Option<usize>,
     /// Fichiers d'un dossier, indexés par leur chemin relatif à sa racine.
     /// Utilisés uniquement pour résoudre les `\include` LilyPond.
     pub(crate) includes: Option<BTreeMap<String, Vec<u8>>>,
@@ -74,6 +76,7 @@ impl ApiOptions {
             midi_exact_ticks: boolean(value, "midiExactTicks"),
             midi_text: boolean(value, "midiText"),
             midi_full_support: boolean(value, "midiFullSupport"),
+            ly_score: usize_value(value, "lyScore"),
             includes: includes(value),
         }
     }
@@ -113,6 +116,15 @@ pub(crate) fn string(value: &JsValue, name: &str) -> Option<String> {
 
 pub(crate) fn boolean(value: &JsValue, name: &str) -> Option<bool> {
     property(value, name)?.as_bool()
+}
+
+/// Lit un entier non négatif (`lyScore`). Les nombres nuls, négatifs,
+/// non entiers ou trop grands sont ignorés, comme les autres options
+/// invalides : la lecture suit alors la recommandation.
+pub(crate) fn usize_value(value: &JsValue, name: &str) -> Option<usize> {
+    let number = property(value, name)?.as_f64()?;
+    (number.is_finite() && number >= 0.0 && number.fract() == 0.0 && number <= usize::MAX as f64)
+        .then_some(number as usize)
 }
 
 /// Lit un tableau d'indices entiers non négatifs (`excludeParts`). Les entrées

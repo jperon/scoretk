@@ -166,6 +166,11 @@
       requireReady();
       return exports.formats();
     },
+    /** Liste des \score LilyPond ({ recommended, scores }), avec la recommandation. */
+    lyScores: function (bytes, options) {
+      requireReady();
+      return exports.lyScores(bytes, options);
+    },
   };
 
   global.scoretk = api;
