@@ -22,6 +22,7 @@ members = [
     "crates/scoretk-gabc-common",
     "crates/scoretk-gabc-import",
     "crates/scoretk-gabc-export",
+    "crates/scoretk-finale-import",
     "crates/scoretk",
     "crates/scoretk-cli",
     "crates/scoretk-wasm",

@@ -1,0 +1,969 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Ce fichier est original. La correspondance EnigmaXML → modèle suit les
+// tables publiées par musxdom (MIT, Copyright (C) Robert Patterson,
+// <https://rpatters1.github.io/musxdom>) et la conversion de denigma (MIT,
+// Copyright (C) 2024 Robert Patterson), réécrites en Rust en 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Lecture EnigmaXML vers le modèle pivot.
+//!
+//! Les nœuds `others/partDef`, `others/measSpec`, `details/gfhold`,
+//! `others/frameSpec` et `entries/entry` portent la structure musicale. Les
+//! clefs sont indexées par `clefID` dans `options/clefOptions`, les paroles
+//! par `details/lyrDataVerse` et `texts/verse`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use scoretk_core::model::{
+    Accidental, AccidentalType, Annotation, BarLineType, ChordRest, ChordRestKind, Clef, ClefType,
+    Duration, Dynamic, Fraction, Instrument, KeySig, Lyrics, LyricsSyllabic, Measure, Note, NoteId,
+    Part, Score, Segment, SegmentItem, SegmentType, Staff, StaffId, StaffText, TimeSig, Track,
+    Tuplet, TupletId,
+};
+use scoretk_xml_common::Element;
+
+use crate::container::read_enigma_xml;
+use crate::document::Document;
+use crate::tables::{
+    accidental_from_finale, barline_from_finale, clef_from_def, duration_from_edu, fifths_from_key,
+    fraction_from_edu, key_from_finale, pitch_from_finale, plain_text, time_signature,
+    EDU_PER_QUARTER,
+};
+use crate::{Error, Result};
+
+/// Lit un `.musx` en mémoire et construit une partition.
+pub fn read_musx(bytes: &[u8]) -> Result<Score> {
+    let xml = read_enigma_xml(bytes)?;
+    let document = Document::parse(&xml)?;
+    build_score(&document)
+}
+
+/// Construit la partition à partir du document indexé.
+fn build_score(document: &Document) -> Result<Score> {
+    let mut score = Score::new();
+    read_metadata(document, &mut score);
+
+    let staff_specs = document.index_by("others", "staffSpec", "cmper");
+    let clef_defs = clef_definitions(document);
+    let parts = read_parts(document, &staff_specs, &mut score);
+    if parts.is_empty() || score.staves.is_empty() {
+        return Err(Error::InvalidDocument("aucune partie ou portée".to_owned()));
+    }
+    let staff_ids: Vec<StaffId> = score.staves.iter().map(|staff| staff.id).collect();
+
+    let measure_specs = document.index_by("others", "measSpec", "cmper");
+    let mut measure_numbers: Vec<i64> = measure_specs.keys().copied().collect();
+    measure_numbers.extend(
+        document
+            .elements("details", "gfhold")
+            .iter()
+            .filter_map(|element| {
+                // 32767 est la portée virtuelle des vues de partie, pas une mesure.
+                let staff = element
+                    .attribute("cmper1")
+                    .and_then(|value| value.parse::<i64>().ok())?;
+                if staff >= 32767 {
+                    return None;
+                }
+                element
+                    .attribute("cmper2")
+                    .and_then(|value| value.parse::<i64>().ok())
+            }),
+    );
+    let measure_count = measure_numbers.into_iter().max().unwrap_or(0);
+    if measure_count < 1 {
+        return Err(Error::InvalidDocument("aucune mesure".to_owned()));
+    }
+
+    let measure_ticks = measure_layout(&measure_specs, measure_count);
+    for number in 1..=measure_count {
+        let spec = measure_specs.get(&number).copied();
+        let start = measure_ticks[number as usize - 1];
+        let len = measure_ticks[number as usize] - start;
+        let mut measure = Measure::new(number as usize - 1, start, len);
+        if let Some(spec) = spec {
+            measure.time_sig_numerator = spec
+                .child("timeSig")
+                .and_then(|time| time.child_int("beats"))
+                .or_else(|| spec.child_int("beats"))
+                .unwrap_or(measure.time_sig_numerator);
+            measure.end_bar_line =
+                barline_from_finale(spec.child_text("barline").unwrap_or("normal"), false);
+            measure.start_bar_line =
+                barline_from_finale(spec.child_text("leftBarline").unwrap_or("default"), true);
+            if let Some(count) = spec.child_int("endRepeat") {
+                measure.repeat_count = count.clamp(0, 255) as u8;
+            }
+            if spec.has_child("finalBarline") || spec.child_text("barline") == Some("final") {
+                measure.end_bar_line = BarLineType::End;
+            }
+        }
+        score.add_measure(measure);
+    }
+
+    project_signatures(
+        &measure_specs,
+        measure_count,
+        &measure_ticks,
+        &staff_ids,
+        &mut score,
+    );
+    project_clefs(
+        document,
+        &parts,
+        &clef_defs,
+        measure_count,
+        &measure_ticks,
+        &mut score,
+    );
+
+    let entries = read_entries(document, &parts, measure_count);
+    let tuplets = collect_tuplets(document, &entries, &parts, &measure_ticks, &mut score);
+    let lyrics = read_lyrics(document);
+    let mut ties: Vec<(Track, u8, NoteId, bool, bool)> = Vec::new();
+
+    for located in &entries {
+        let Some(finale_staff) = parts.get(&located.staff) else {
+            continue;
+        };
+        let measure_index = located.measure as usize - 1;
+        let tick = measure_ticks[measure_index] + located.position;
+        let track = Track::new(*finale_staff, located.voice());
+        let duration = duration_from_edu(located.duration).unwrap_or(Duration::whole());
+        let mut chord_rest = if located.is_note() {
+            ChordRest::chord(duration)
+        } else {
+            ChordRest::rest(duration)
+        };
+        chord_rest.ticks = Some(fraction_from_edu(located.duration));
+        if let Some(tuplet) = tuplets.get(&(located.staff, located.layer, located.entnum)) {
+            chord_rest.tuplet = Some(*tuplet);
+        }
+
+        if let Some(assignments) = lyrics.get(&located.entnum) {
+            let fifths = measure_key(&measure_specs, located.measure);
+            for assignment in assignments {
+                let Some(syllables) = read_syllables(document, assignment.lyric_number) else {
+                    continue;
+                };
+                if assignment.syllable < 1 || assignment.syllable as usize > syllables.len() {
+                    continue;
+                }
+                let (text, hyphen_before, hyphen_after) =
+                    &syllables[assignment.syllable as usize - 1];
+                let syllabic = match (*hyphen_before, *hyphen_after) {
+                    (true, true) => LyricsSyllabic::Middle,
+                    (true, false) => LyricsSyllabic::End,
+                    (false, true) => LyricsSyllabic::Begin,
+                    (false, false) => LyricsSyllabic::Single,
+                };
+                let verse = (assignment.lyric_number - 1).max(0) as usize;
+                chord_rest
+                    .lyrics
+                    .push(Lyrics::new(verse, syllabic, text.clone()));
+            }
+            if let ChordRestKind::Chord(ref mut chord) = chord_rest.kind {
+                for source in &located.notes {
+                    let Some((pitch, tpc, _, alteration)) =
+                        pitch_from_finale(source.harm_lev, source.harm_alt, fifths)
+                    else {
+                        continue;
+                    };
+                    let mut note = Note::new(pitch, tpc);
+                    if let Some(kind) =
+                        accidental_from_finale(source.harm_alt, source.show_accidental)
+                    {
+                        let mut accidental = Accidental::new(kind);
+                        accidental.parentheses = source.parentheses;
+                        note.accidental = Some(accidental);
+                    } else if source.show_accidental && alteration == 0 {
+                        note.accidental = Some(Accidental::new(AccidentalType::Natural));
+                    }
+                    note.playback.play = !source.no_playback;
+                    note.small = source.small;
+                    let id = score.add_note(note);
+                    chord.notes.push(id);
+                    ties.push((track, pitch, id, source.tie_start, source.tie_end));
+                }
+            }
+        } else if let ChordRestKind::Chord(ref mut chord) = chord_rest.kind {
+            let fifths = measure_key(&measure_specs, located.measure);
+            for source in &located.notes {
+                let Some((pitch, tpc, _, alteration)) =
+                    pitch_from_finale(source.harm_lev, source.harm_alt, fifths)
+                else {
+                    continue;
+                };
+                let mut note = Note::new(pitch, tpc);
+                if let Some(kind) = accidental_from_finale(source.harm_alt, source.show_accidental)
+                {
+                    let mut accidental = Accidental::new(kind);
+                    accidental.parentheses = source.parentheses;
+                    note.accidental = Some(accidental);
+                } else if source.show_accidental && alteration == 0 {
+                    note.accidental = Some(Accidental::new(AccidentalType::Natural));
+                }
+                note.playback.play = !source.no_playback;
+                note.small = source.small;
+                let id = score.add_note(note);
+                chord.notes.push(id);
+                ties.push((track, pitch, id, source.tie_start, source.tie_end));
+            }
+        }
+
+        add_to_measure(
+            &mut score,
+            measure_index,
+            SegmentType::ChordRest,
+            tick,
+            |segment| {
+                segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+            },
+        );
+    }
+
+    link_ties(&mut score, &ties);
+    read_expressions(document, &parts, &measure_ticks, &mut score);
+    Ok(score)
+}
+
+/// Métadonnées `texts/fileInfo`.
+fn read_metadata(document: &Document, score: &mut Score) {
+    score.metadata.work_title = document.file_info("title").unwrap_or_default().to_owned();
+    score.metadata.movement_title = document
+        .file_info("subtitle")
+        .unwrap_or_default()
+        .to_owned();
+    score.metadata.composer = document
+        .file_info("composer")
+        .unwrap_or_default()
+        .to_owned();
+    score.metadata.lyricist = document
+        .file_info("lyricist")
+        .unwrap_or_default()
+        .to_owned();
+    score.metadata.arranger = document
+        .file_info("arranger")
+        .unwrap_or_default()
+        .to_owned();
+    score.metadata.copyright = document
+        .file_info("copyright")
+        .unwrap_or_default()
+        .to_owned();
+}
+
+/// Définitions de clefs (`options/clefOptions`), indexées par `index`.
+fn clef_definitions(document: &Document) -> BTreeMap<i64, ClefType> {
+    let mut result = BTreeMap::new();
+    let Some(options) = document.section("options") else {
+        return result;
+    };
+    let Some(clef_options) = options.child("clefOptions") else {
+        return result;
+    };
+    for def in clef_options.children_named("clefDef") {
+        let Some(index) = def.attribute("index").and_then(|value| value.parse().ok()) else {
+            continue;
+        };
+        let y = def.child_int("clefYDisp").unwrap_or(0);
+        let middle = def.child_int("adjust").unwrap_or(0);
+        if let Some(clef) = clef_from_def(y, middle) {
+            result.insert(index, clef);
+        }
+    }
+    result
+}
+
+/// Parties Finale : `others/partDef` et leurs portées (`instUsed`).
+fn read_parts(
+    document: &Document,
+    staff_specs: &BTreeMap<i64, &Element>,
+    score: &mut Score,
+) -> BTreeMap<i64, StaffId> {
+    let mut result = BTreeMap::new();
+    let inst_used = document.index_by_pair("others", "instUsed", "part", "inci");
+    let score_inst_used = document.index_by_pair("others", "instUsed", "cmper", "inci");
+    let first_staff = staff_specs
+        .keys()
+        .copied()
+        .find(|cmper| *cmper < 32767)
+        .unwrap_or(1);
+    let all_part_defs: Vec<&Element> = document.elements("others", "partDef");
+    let mut part_defs: Vec<&Element> = all_part_defs
+        .iter()
+        .copied()
+        .filter(|element| {
+            element
+                .attribute("cmper")
+                .and_then(|value| value.parse::<i64>().ok())
+                != Some(0)
+        })
+        .collect();
+    // Un fichier à une seule portée ne définit souvent que la partie
+    // « score » (cmper 0). On la traite alors comme une partie normale.
+    if part_defs.is_empty() {
+        part_defs = all_part_defs;
+    }
+    part_defs.sort_by_key(|element| {
+        element.child_int("partOrder").unwrap_or_else(|| {
+            element
+                .attribute("cmper")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0)
+        })
+    });
+    for part_def in part_defs {
+        let cmper = part_def
+            .attribute("cmper")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0);
+        let top_staff = part_def
+            .child_int("defaultNameStaff")
+            .unwrap_or(if cmper == 0 { first_staff } else { cmper });
+        let staff_spec = staff_specs.get(&top_staff).copied();
+        let full_name = staff_spec
+            .and_then(|spec| spec.child_int("fullName"))
+            .and_then(|id| document.block_text(id))
+            .unwrap_or_default();
+        let short_name = staff_spec
+            .and_then(|spec| spec.child_int("abbrvName"))
+            .and_then(|id| document.block_text(id))
+            .unwrap_or_default();
+        let mut part = Part::new(full_name, short_name);
+        part.name = format!("P{cmper}");
+        part.instrument = Instrument::new(
+            format!("P{cmper}"),
+            part.long_name.clone(),
+            part.short_name.clone(),
+        );
+        let part_id = score.add_part(part);
+
+        // `cmper=65400` décrit les vues de partie (staff 32767), qui dupliquent
+        // les portées réelles et ne doivent pas être ajoutées.
+        let from_part = inst_used
+            .iter()
+            .filter(|((part_number, _), _)| *part_number == cmper)
+            .flat_map(|(_, instances)| instances.iter())
+            .filter(|element| {
+                element
+                    .attribute("cmper")
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|value| value < 32767)
+            })
+            .filter_map(|element| element.child_int("inst"))
+            .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
+            .collect::<Vec<i64>>();
+        let mut staves: Vec<i64> = if cmper == 0 && from_part.is_empty() {
+            score_inst_used
+                .iter()
+                .filter(|((cmper, _), _)| *cmper == 0)
+                .flat_map(|(_, instances)| instances.iter())
+                .filter_map(|element| element.child_int("inst"))
+                .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
+                .collect()
+        } else {
+            from_part
+        };
+        staves.sort_unstable();
+        staves.dedup();
+        if staves.is_empty() {
+            staves.push(top_staff);
+        }
+        for finale_staff in staves {
+            let mut staff = Staff::new(part_id);
+            if let Some(spec) = staff_specs.get(&finale_staff) {
+                staff.lines = spec.child_int("staffLines").unwrap_or(5).clamp(1, 32) as u8;
+            }
+            let staff_id = score.add_staff_with(part_id, staff);
+            result.insert(finale_staff, staff_id);
+        }
+    }
+    result
+}
+
+/// Longueurs cumulées des mesures, en ticks de ronde.
+fn measure_layout(specs: &BTreeMap<i64, &Element>, count: i64) -> Vec<Fraction> {
+    let mut ticks = vec![Fraction::ZERO; count as usize + 1];
+    let mut time = (4i64, 4i64);
+    for number in 1..=count {
+        if let Some(spec) = specs.get(&number) {
+            let beats = spec
+                .child("timeSig")
+                .and_then(|sig| sig.child_int("beats"))
+                .or_else(|| spec.child_int("beats"));
+            let divbeat = spec
+                .child("timeSig")
+                .and_then(|sig| sig.child_int("divbeat"))
+                .or_else(|| spec.child_int("divbeat"));
+            if let (Some(beats), Some(divbeat)) = (beats, divbeat) {
+                if let Some((numerator, denominator)) = time_signature(beats, divbeat) {
+                    time = (i64::from(numerator), i64::from(denominator));
+                }
+            }
+        }
+        let edu = time.0 * EDU_PER_QUARTER / time.1;
+        ticks[number as usize] = ticks[number as usize - 1] + fraction_from_edu(edu);
+    }
+    ticks
+}
+
+/// Projette armures et indications de mesure sur toutes les portées.
+fn project_signatures(
+    specs: &BTreeMap<i64, &Element>,
+    count: i64,
+    ticks: &[Fraction],
+    staff_ids: &[StaffId],
+    score: &mut Score,
+) {
+    for number in 1..=count {
+        let Some(spec) = specs.get(&number) else {
+            continue;
+        };
+        let key = spec
+            .child("keySig")
+            .and_then(|sig| sig.child_int("key"))
+            .map(fifths_from_key);
+        let time = spec
+            .child("timeSig")
+            .and_then(|sig| Some((sig.child_int("beats")?, sig.child_int("divbeat")?)))
+            .or_else(|| Some((spec.child_int("beats")?, spec.child_int("divbeat")?)))
+            .and_then(|(beats, divbeat)| time_signature(beats, divbeat));
+        if let Some(key) = key {
+            let mut signature = KeySig::new(key_from_finale(i64::from(key)));
+            signature.transposed_key = signature.concert_key;
+            for &staff_id in staff_ids {
+                let track = Track::new(staff_id, 0);
+                let signature = signature.clone();
+                add_to_measure(
+                    score,
+                    number as usize - 1,
+                    SegmentType::KeySig,
+                    ticks[number as usize - 1],
+                    |segment| {
+                        segment.set_element(track, SegmentItem::KeySig(signature));
+                    },
+                );
+            }
+        }
+        if let Some((numerator, denominator)) = time {
+            for &staff_id in staff_ids {
+                let track = Track::new(staff_id, 0);
+                let signature = TimeSig::new(numerator, denominator);
+                add_to_measure(
+                    score,
+                    number as usize - 1,
+                    SegmentType::TimeSig,
+                    ticks[number as usize - 1],
+                    |segment| {
+                        segment.set_element(track, SegmentItem::TimeSig(signature));
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Projette les clefs de `details/gfhold` sur les portées.
+fn project_clefs(
+    document: &Document,
+    parts: &BTreeMap<i64, StaffId>,
+    definitions: &BTreeMap<i64, ClefType>,
+    count: i64,
+    ticks: &[Fraction],
+    score: &mut Score,
+) {
+    let mut previous: BTreeMap<i64, ClefType> = BTreeMap::new();
+    for holder in document.elements("details", "gfhold") {
+        let Some(finale_staff) = holder
+            .attribute("cmper1")
+            .and_then(|v| v.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let Some(measure) = holder
+            .attribute("cmper2")
+            .and_then(|v| v.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let Some(staff_id) = parts.get(&finale_staff) else {
+            continue;
+        };
+        if measure < 1 || measure > count {
+            continue;
+        }
+        let clef_id = holder.child_int("clefID").unwrap_or(0);
+        let clef_type = definitions.get(&clef_id).copied().unwrap_or(ClefType::G);
+        if previous.get(&finale_staff) == Some(&clef_type) {
+            continue;
+        }
+        previous.insert(finale_staff, clef_type);
+        let clef = Clef::new(clef_type);
+        score.staff_mut(*staff_id).default_clef = clef;
+        let track = Track::new(*staff_id, 0);
+        add_to_measure(
+            score,
+            measure as usize - 1,
+            SegmentType::HeaderClef,
+            ticks[measure as usize - 1],
+            |segment| {
+                segment.set_element(track, SegmentItem::Clef(clef));
+            },
+        );
+    }
+}
+
+/// Un événement Finale localisé dans une mesure, une layer et une voix.
+#[derive(Clone, Debug)]
+struct LocatedEntry<'a> {
+    element: &'a Element,
+    entnum: i64,
+    staff: i64,
+    measure: i64,
+    layer: usize,
+    position: Fraction,
+    duration: i64,
+    notes: Vec<SourceNote>,
+}
+
+impl LocatedEntry<'_> {
+    fn is_note(&self) -> bool {
+        self.element.has_child("isNote")
+    }
+
+    fn voice(&self) -> u8 {
+        let base = self.layer.min(3) as u8;
+        if self.element.has_child("v2") {
+            (base + 2).min(3)
+        } else {
+            base
+        }
+    }
+}
+
+/// Paramètres d'une note Finale (nœud `entries/entry/note`).
+#[derive(Clone, Copy, Debug, Default)]
+struct SourceNote {
+    harm_lev: i64,
+    harm_alt: i64,
+    show_accidental: bool,
+    parentheses: bool,
+    tie_start: bool,
+    tie_end: bool,
+    no_playback: bool,
+    small: bool,
+}
+
+/// Parcourt les `gfhold` et les `frameSpec` pour localiser chaque entrée.
+fn read_entries<'a>(
+    document: &'a Document,
+    parts: &BTreeMap<i64, StaffId>,
+    measure_count: i64,
+) -> Vec<LocatedEntry<'a>> {
+    let entries = document.index_by("entries", "entry", "entnum");
+    let mut frames: BTreeMap<i64, &Element> = BTreeMap::new();
+    for frame in document.elements("others", "frameSpec") {
+        if let Some(cmper) = frame
+            .attribute("cmper")
+            .and_then(|value| value.parse().ok())
+        {
+            frames.entry(cmper).or_insert(frame);
+        }
+    }
+    let mut result = Vec::new();
+    for holder in document.elements("details", "gfhold") {
+        let Some(finale_staff) = holder
+            .attribute("cmper1")
+            .and_then(|v| v.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let Some(measure) = holder
+            .attribute("cmper2")
+            .and_then(|v| v.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        if !parts.contains_key(&finale_staff) || measure < 1 || measure > measure_count {
+            continue;
+        }
+        for (layer, frame_id) in (1..=4)
+            .filter_map(|index| holder.child_int(&format!("frame{index}")))
+            .enumerate()
+        {
+            let Some(frame) = frames.get(&frame_id) else {
+                continue;
+            };
+            let start = frame.child_int("startEntry").unwrap_or(0);
+            let end = frame.child_int("endEntry").unwrap_or(0);
+            let mut current = start;
+            let mut position = Fraction::ZERO;
+            let mut seen = BTreeSet::new();
+            while current > 0 && !seen.contains(&current) {
+                seen.insert(current);
+                let Some(entry) = entries.get(&current).copied() else {
+                    break;
+                };
+                let duration = entry.child_int("dura").unwrap_or(0);
+                let next = entry
+                    .attribute("next")
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                if duration > 0 {
+                    let notes = entry
+                        .children_named("note")
+                        .map(|note| SourceNote {
+                            harm_lev: note.child_int("harmLev").unwrap_or(0),
+                            harm_alt: note.child_int("harmAlt").unwrap_or(0),
+                            show_accidental: note.has_child("showAcci"),
+                            parentheses: note.has_child("parenAcci"),
+                            tie_start: note.has_child("tieStart"),
+                            tie_end: note.has_child("tieEnd"),
+                            no_playback: note.has_child("noPlayback"),
+                            small: note.has_child("small"),
+                        })
+                        .collect();
+                    result.push(LocatedEntry {
+                        element: entry,
+                        entnum: current,
+                        staff: finale_staff,
+                        measure,
+                        layer,
+                        position,
+                        duration,
+                        notes,
+                    });
+                    position += fraction_from_edu(duration);
+                }
+                if current == end {
+                    break;
+                }
+                current = next;
+            }
+        }
+    }
+    result.sort_by_key(|entry| (entry.staff, entry.measure, entry.layer, entry.position));
+    result
+}
+
+/// N-olets : `details/tupletDef` attachés aux entrées `tupletStart`.
+///
+/// Renvoie la table `(portée, layer, entrée) → identifiant` en allouant les
+/// n-olets dans l'arène de la partition.
+fn collect_tuplets(
+    document: &Document,
+    entries: &[LocatedEntry<'_>],
+    parts: &BTreeMap<i64, StaffId>,
+    ticks: &[Fraction],
+    score: &mut Score,
+) -> BTreeMap<(i64, usize, i64), TupletId> {
+    let mut result = BTreeMap::new();
+    let defs = document.index_by_pair("details", "tupletDef", "entnum", "inci");
+    for ((entnum, inci), instances) in defs {
+        if inci != 0 {
+            continue;
+        }
+        let Some(definition) = instances.first() else {
+            continue;
+        };
+        let (Some(symbolic_num), Some(symbolic_dur)) = (
+            definition.child_int("symbolicNum"),
+            definition.child_int("symbolicDur"),
+        ) else {
+            continue;
+        };
+        if symbolic_num <= 0 || symbolic_dur <= 0 {
+            continue;
+        }
+        let ref_num = definition.child_int("refNum").unwrap_or(symbolic_num);
+        let ref_dur = definition.child_int("refDur").unwrap_or(symbolic_dur);
+        let Some(start) = entries.iter().find(|entry| entry.entnum == entnum) else {
+            continue;
+        };
+        let ratio = Fraction::new(symbolic_num * ref_dur, ref_num * symbolic_dur);
+        let base_len = fraction_from_edu(symbolic_dur);
+        let total = fraction_from_edu(symbolic_num * symbolic_dur);
+        let tick = ticks[start.measure as usize - 1] + start.position;
+        let tuplet = Tuplet::new(ratio, base_len, tick, total);
+        let id = score.add_tuplet(tuplet);
+        let mut consumed = 0i64;
+        for entry in entries.iter().filter(|entry| {
+            entry.staff == start.staff && entry.layer == start.layer && entry.entnum >= entnum
+        }) {
+            consumed += entry.duration;
+            result.insert((entry.staff, entry.layer, entry.entnum), id);
+            if consumed >= symbolic_num * symbolic_dur {
+                break;
+            }
+        }
+    }
+    let _ = parts;
+    result
+}
+
+/// Armure effective d'une mesure (la dernière déclarée avant elle).
+fn measure_key(specs: &BTreeMap<i64, &Element>, measure: i64) -> i8 {
+    let mut key = 0i8;
+    for number in 1..=measure {
+        if let Some(spec) = specs.get(&number) {
+            if let Some(value) = spec.child("keySig").and_then(|sig| sig.child_int("key")) {
+                key = fifths_from_key(value);
+            }
+        }
+    }
+    key
+}
+
+/// Paroles : `details/lyrDataVerse` indexées par numéro d'entrée.
+#[derive(Clone, Copy, Debug)]
+struct LyricAssignment {
+    lyric_number: i64,
+    syllable: i64,
+}
+
+fn read_lyrics(document: &Document) -> BTreeMap<i64, Vec<LyricAssignment>> {
+    let mut result: BTreeMap<i64, Vec<LyricAssignment>> = BTreeMap::new();
+    for tag in ["lyrDataVerse", "lyrDataChorus", "lyrDataSection"] {
+        for element in document.elements("details", tag) {
+            if element.attribute("shared") == Some("true") {
+                continue;
+            }
+            let Some(entnum) = element.attribute("entnum").and_then(|v| v.parse().ok()) else {
+                continue;
+            };
+            let lyric_number = element.child_int("lyricNumber").unwrap_or(1);
+            let syllable = element.child_int("syll").unwrap_or(0);
+            result.entry(entnum).or_default().push(LyricAssignment {
+                lyric_number,
+                syllable,
+            });
+        }
+    }
+    for assignments in result.values_mut() {
+        assignments.sort_by_key(|assignment| assignment.lyric_number);
+        assignments.dedup_by_key(|assignment| assignment.lyric_number);
+    }
+    result
+}
+
+/// Découpe un texte de paroles en syllabes `(texte, tiret avant, tiret après)`.
+fn read_syllables(document: &Document, lyric_number: i64) -> Option<Vec<(String, bool, bool)>> {
+    let raw = document
+        .elements("texts", "verse")
+        .into_iter()
+        .find(|element| element.attribute("number") == Some(lyric_number.to_string().as_str()))?;
+    let text = plain_text(&raw.text);
+    let mut result = Vec::new();
+    let mut current = String::new();
+    let mut separator_hyphen = false;
+    let mut hyphen_before = false;
+    for character in text.chars() {
+        let separator = character == '-'
+            || character == '_'
+            || character == '\u{a0}'
+            || character.is_whitespace()
+            || character == '\u{1}'
+            || character == '\u{6}';
+        if separator {
+            if character == '-' && !current.is_empty() {
+                separator_hyphen = true;
+            }
+            if !current.is_empty() {
+                result.push((
+                    std::mem::take(&mut current),
+                    hyphen_before,
+                    separator_hyphen,
+                ));
+                hyphen_before = separator_hyphen;
+                separator_hyphen = false;
+            }
+        } else {
+            current.push(character);
+        }
+    }
+    if !current.is_empty() {
+        result.push((current, hyphen_before, false));
+    }
+    Some(result)
+}
+
+/// Relie les liaisons de prolongation dans l'ordre de lecture.
+fn link_ties(score: &mut Score, records: &[(Track, u8, NoteId, bool, bool)]) {
+    for index in 0..records.len() {
+        if !records[index].3 {
+            continue;
+        }
+        let (track, pitch, id, _, _) = records[index];
+        for candidate in records.iter().skip(index + 1) {
+            if candidate.0 == track && candidate.1 == pitch && candidate.4 {
+                score.note_mut(id).tie_forward = Some(candidate.2);
+                score.note_mut(candidate.2).tie_back = Some(id);
+                break;
+            }
+        }
+    }
+}
+
+/// Nuances et textes : `others/measExprAssign` → `textExprDef` → `texts/expression`.
+fn read_expressions(
+    document: &Document,
+    parts: &BTreeMap<i64, StaffId>,
+    ticks: &[Fraction],
+    score: &mut Score,
+) {
+    let definitions = document.index_by("others", "textExprDef", "cmper");
+    let expressions = document.index_by("texts", "expression", "number");
+    for element in document.elements("others", "measExprAssign") {
+        let Some(measure) = element
+            .attribute("cmper")
+            .and_then(|v| v.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        if measure < 1 || measure as usize >= ticks.len() {
+            continue;
+        }
+        let Some(definition_id) = element.child_int("textExprID") else {
+            continue;
+        };
+        let Some(definition) = definitions.get(&definition_id) else {
+            continue;
+        };
+        let Some(text_id) = definition.child_int("textIDKey") else {
+            continue;
+        };
+        let Some(expression) = expressions.get(&text_id) else {
+            continue;
+        };
+        let text = plain_text(&expression.text);
+        if text.is_empty() {
+            continue;
+        }
+        let velocity = definition
+            .child_int("value")
+            .and_then(|value| u8::try_from(value).ok());
+        let annotation = if let Some(dynamic_text) = dynamic_text(&text) {
+            let mut dynamic = Dynamic::new(dynamic_text.clone());
+            dynamic.velocity = velocity.or_else(|| Dynamic::default_velocity(&dynamic_text));
+            Annotation::Dynamic(dynamic)
+        } else {
+            Annotation::StaffText(StaffText::new(text.clone()))
+        };
+        let mut staff_ids: Vec<i64> = element
+            .child_text("staffList")
+            .unwrap_or_default()
+            .split([',', ' '])
+            .filter_map(|value| value.trim().parse().ok())
+            .collect();
+        if staff_ids.is_empty() {
+            staff_ids = parts.keys().copied().collect();
+        }
+        for finale_staff in staff_ids {
+            let Some(staff_id) = parts.get(&finale_staff) else {
+                continue;
+            };
+            let track = Track::new(*staff_id, 0);
+            let annotation = annotation.clone();
+            add_to_measure(
+                score,
+                measure as usize - 1,
+                SegmentType::TimeTick,
+                ticks[measure as usize - 1],
+                |segment| {
+                    segment.add_annotation(track, annotation);
+                },
+            );
+        }
+    }
+}
+
+/// Texte de nuance reconnu (lettres et termes), sinon `None`.
+fn dynamic_text(text: &str) -> Option<String> {
+    let lower = text.trim().to_lowercase();
+    const SIMPLE: &[&str] = &[
+        "pppppp", "ppppp", "pppp", "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "ffff", "sfz",
+        "sf", "rfz", "rf", "fp", "n",
+    ];
+    if SIMPLE.contains(&lower.as_str()) {
+        return Some(lower);
+    }
+    match lower.as_str() {
+        "piano" => Some("p".to_owned()),
+        "forte" => Some("f".to_owned()),
+        "mezzo piano" | "mezzopiano" => Some("mp".to_owned()),
+        "mezzo forte" | "mezzoforte" => Some("mf".to_owned()),
+        "fortissimo" => Some("ff".to_owned()),
+        "sforzando" => Some("sfz".to_owned()),
+        _ => None,
+    }
+}
+
+/// Obtient ou crée un segment du type voulu à un tick donné.
+fn add_to_measure<F>(score: &mut Score, index: usize, kind: SegmentType, tick: Fraction, fill: F)
+where
+    F: FnOnce(&mut Segment),
+{
+    let staff_count = score.staves.len();
+    let Some(measure) = score.measures.get_mut(index) else {
+        return;
+    };
+    let found = measure
+        .segments
+        .iter()
+        .position(|segment| segment.kind == kind && segment.tick == tick);
+    let position = match found {
+        Some(position) => position,
+        None => {
+            // `add_segment` trie par `(tick, type)` : le nouveau segment
+            // n'est donc pas nécessairement en fin de vecteur.
+            measure.add_segment(Segment::new(kind, tick, staff_count));
+            measure
+                .segments
+                .iter()
+                .position(|segment| segment.kind == kind && segment.tick == tick)
+                .unwrap_or(measure.segments.len() - 1)
+        }
+    };
+    fill(&mut measure.segments[position]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syllables_and_hyphens() {
+        let xml = br#"<?xml version="1.0"?><finale><texts>
+            <verse number="1">^size(12)Kyrie elei-son Gloria</verse>
+            </texts></finale>"#;
+        let document = Document::parse(xml).unwrap();
+        let syllables = read_syllables(&document, 1).unwrap();
+        assert_eq!(syllables[0].0, "Kyrie");
+        assert_eq!(syllables[1].0, "elei");
+        assert!(syllables[1].2);
+        assert!(syllables[2].1);
+        assert_eq!(syllables[3].0, "Gloria");
+    }
+
+    #[test]
+    fn dynamics_recognition() {
+        assert_eq!(dynamic_text("mf"), Some("mf".to_owned()));
+        assert_eq!(dynamic_text("forte"), Some("f".to_owned()));
+        assert_eq!(dynamic_text("Allegro"), None);
+    }
+}

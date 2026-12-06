@@ -818,6 +818,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "scoretk-finale-import"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "scoretk-core",
+ "scoretk-xml-common",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "scoretk-gabc-common"
 version = "0.1.0"
 dependencies = [

@@ -35,6 +35,18 @@ new third-party Cargo dependency was introduced by the GABC direction: the
 three new crates are workspace members using only `scoretk-core` and the
 already listed `thiserror`.
 
+### musxdom and denigma (Finale `.musx` format reference, not linked)
+
+The `scoretk-finale-import` crate implements the Finale `.musx` format.
+EnigmaXML has no official specification (Library of Congress fdd000358), so
+the field mapping follows **musxdom** (<https://github.com/rpatters1/musxdom>,
+documented model at <https://rpatters1.github.io/musxdom>) and **denigma**
+(<https://github.com/rpatters1/denigma>). Both are **MIT** licensed,
+Copyright (C) Robert Patterson, and are read-only references: no C++ file is
+distributed and no additional Cargo dependency is introduced (`zip`,
+`flate2` and `thiserror` are already listed above). The MIT attribution is
+recorded in `NOTICE` and in the headers of the derived Rust files.
+
 ### MEI Sample Encodings (measurement data, not linked)
 
 `tests/corpus/mei-samples/` version only two manifests: the official encodings
