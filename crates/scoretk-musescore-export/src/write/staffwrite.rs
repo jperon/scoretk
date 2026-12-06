@@ -253,7 +253,25 @@ pub(crate) fn write_staff_music(xml: &mut XmlWriter, ctx: &WriteContext<'_>, sta
         }
     }
     if staff_index == 0 {
-        write_page_count(xml, ctx, ctx.score.engraving.style.page_count.max(1));
+        // Les sauts explicites portés par une mesure sont réécrits dans cette
+        // mesure (`<LayoutBreak><subtype>page`>) : les décompter ici évite un
+        // `<VBox>` de page en double, tout en conservant le numéro de page
+        // des crédits lu par le lecteur.
+        let in_measures = ctx
+            .score
+            .measures
+            .iter()
+            .filter(|measure| measure.page_break)
+            .count()
+            .min(u32::MAX as usize) as u32;
+        let page_count = ctx
+            .score
+            .engraving
+            .style
+            .page_count
+            .saturating_sub(in_measures)
+            .max(1);
+        write_page_count(xml, ctx, page_count);
     }
     xml.end_element();
 }

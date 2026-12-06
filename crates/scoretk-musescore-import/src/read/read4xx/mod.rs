@@ -812,10 +812,11 @@ impl Reader {
             // Un saut de page s'applique *après* l'élément qui le porte :
             // le cadre ou la mesure reste sur la page courante, le suivant
             // commence la page d'après (mise en page de MuseScore).
-            // Un saut porté par une mesure est réécrit dans cette mesure par
-            // l'écrivain (`Measure::page_break`) : ne le compte pas comme un
-            // page de cadre, qui serait réécrit un second fois en `<VBox>`.
-            if staff_index == 0 && child.name.as_str() != "Measure" && page_break(child) {
+            // Un saut de page s'applique après l'élément qui le porte : le
+            // cadre ou la mesure reste sur la page courante, le suivant
+            // commence la page d'après (mise en page de MuseScore). Le
+            // numéro de page des crédits en dépend.
+            if staff_index == 0 && page_break(child) {
                 page += 1;
                 self.score.engraving.style.page_count =
                     self.score.engraving.style.page_count.max(page);

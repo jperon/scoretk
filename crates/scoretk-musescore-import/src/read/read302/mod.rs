@@ -346,12 +346,11 @@ impl Reader {
                 "HBox" | "FBox" => {}
                 _ => {}
             }
-            // Un saut de page s'applique après l'élément qui le porte. Les
-            // sauts portés par une mesure sont désormais modélisés par
-            // `Measure::page_break` et réécrits dans la mesure : ne les
-            // compte pas ici, sinon l'écrivain ajouterait un cadre de page
-            // en double (`write_page_count`).
-            if staff == 0 && child.name() != "Measure" && credits::page_break(child) {
+            // Un saut de page s'applique après l'élément qui le porte : le
+            // cadre ou la mesure reste sur la page courante, le suivant
+            // commence la page d'après (mise en page de MuseScore). Le
+            // numéro de page des crédits en dépend.
+            if staff == 0 && credits::page_break(child) {
                 page += 1;
                 self.score.engraving.style.page_count =
                     self.score.engraving.style.page_count.max(page);
