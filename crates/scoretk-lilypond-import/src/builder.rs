@@ -803,6 +803,44 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             Some(score.add_part(part))
         };
 
+        // Clé de partie : un groupe imbriqué non choral partage une partie
+        // entre ses portées (le PianoStaff d'un StaffGroup ou d'un
+        // ChoirStaff), un ChoirStaff garde une partie par portée. Sans groupe
+        // structural imbriqué, on suit la nature du groupe de tête
+        // (`usize::MAX` = la partie partagée créée ci-dessus).
+        let part_keys: Vec<Option<usize>> = group
+            .staves
+            .iter()
+            .map(|staff_block| {
+                staff_block
+                    .groups
+                    .iter()
+                    .rev()
+                    .find(|reference| {
+                        matches!(
+                            reference.kind,
+                            GroupKind::PianoStaff | GroupKind::ChoirStaff | GroupKind::StaffGroup
+                        )
+                    })
+                    .map_or(
+                        if is_choir { None } else { Some(usize::MAX) },
+                        |reference| match reference.kind {
+                            // Un ChoirStaff imbriqué garde une portée par
+                            // partie, même dans un groupe de tête partagé.
+                            GroupKind::ChoirStaff => None,
+                            // Dans un ChoirStaff, le groupe imbriqué
+                            // (PianoStaff/StaffGroup) regroupe ses portées
+                            // dans une partie distincte ; dans un groupe de
+                            // tête non choral, toutes les portées restent
+                            // dans la partie commune du groupe de tête.
+                            _ if is_choir => Some(reference.id),
+                            _ => Some(usize::MAX),
+                        },
+                    )
+            })
+            .collect();
+        let mut shared_parts: BTreeMap<usize, PartId> = BTreeMap::new();
+
         let first_staff_index = staves.len();
         // Identifiants des parties créées pour les portées de ce groupe, utiles
         // quand chaque portée a sa propre partie (ChoirStaff) pour y porter la
@@ -845,7 +883,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                 );
                 part.instrument.transpose = Some(interval);
                 score.add_part(part)
-            } else if is_choir {
+            } else if part_keys[position].is_none() {
                 // Portée propre à un `ChoirStaff` : sa propre partie, avec son
                 // propre `midiInstrument`. Le nom de partie vient de
                 // `instrumentName`/`shortInstrumentName`, comme pour une portée
@@ -874,14 +912,64 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                 );
                 score.add_part(part)
             } else {
-                part_id.expect("partie partagée d'un groupe autre que ChoirStaff")
+                let key = part_keys[position].expect("clé de partie partagée");
+                if key == usize::MAX {
+                    part_id.expect("partie partagée du groupe de tête")
+                } else if let Some(shared) = shared_parts.get(&key) {
+                    *shared
+                } else {
+                    // Partie partagée par les portées d'un groupe imbriqué :
+                    // le nom vient de la première portée du groupe, comme
+                    // pour le groupe de tête.
+                    let long_staff = staff_block
+                        .instrument_name
+                        .clone()
+                        .unwrap_or_else(|| long_name.clone());
+                    let court = staff_block
+                        .short_instrument_name
+                        .clone()
+                        .unwrap_or_else(|| short_name.clone());
+                    let midi_staff = staff_block
+                        .midi_instrument
+                        .as_deref()
+                        .map(str::to_owned)
+                        .or_else(|| midi_instrument.clone());
+                    let mut part = Part::new(long_staff.clone(), court.clone());
+                    part.name = long_staff.clone();
+                    part.instrument = instrument_for(&long_staff, &court, midi_staff.as_deref());
+                    apply_midi_levels(
+                        &mut part.instrument,
+                        staff_block.midi_expression,
+                        staff_block.midi_pan,
+                    );
+                    let shared = score.add_part(part);
+                    shared_parts.insert(key, shared);
+                    shared
+                }
             };
             group_staff_part_ids.push(staff_part_id);
             let mut staff = Staff::new(staff_part_id);
             staff.muted = staff_block.muted;
             staff.visible = staff_block.visible;
-            if let Some(bracket) = group_bracket(group.kind.clone(), position, group.staves.len()) {
+            // Symboles du groupe de tête, puis des groupes imbriqués, dans
+            // l'ordre des colonnes attendu par la gravure
+            // (`SystemLayout::setBracketsXPosition`) et par l'export MusicXML.
+            let mut specs = Vec::new();
+            if let Some(spec) = group_bracket(group.kind.clone(), position, group.staves.len()) {
+                specs.push(spec);
+            }
+            for reference in &staff_block.groups {
+                if reference.position == 0 {
+                    if let Some(spec) = group_bracket(reference.kind.clone(), 0, reference.count) {
+                        specs.push(spec);
+                    }
+                }
+            }
+            for (bracket, spans_barlines) in specs {
                 staff.brackets.push(bracket);
+                if spans_barlines {
+                    staff.bar_line_span = true;
+                }
             }
             let staff_id = score.add_staff_with(staff_part_id, staff);
             derniere_portee = Some((
@@ -1695,21 +1783,31 @@ fn fusionner_unissons(voix: &mut [PendingVoice]) {
     }
 }
 
-/// Accolade d'un groupe de portées.
-fn group_bracket(kind: GroupKind, position: usize, count: usize) -> Option<StaffBracket> {
+/// Accolade ou crochet d'un groupe de portées, avec l'indication que ses
+/// barres de mesure traversent le groupe.
+///
+/// `ly/engraver-init.ly` : `PianoStaff`/`GrandStaff` gravent une accolade
+/// (`brace`) et des barres traversantes, `StaffGroup` un crochet (`bracket`)
+/// avec barres traversantes, `ChoirStaff` un crochet sans barres
+/// traversantes.
+fn group_bracket(kind: GroupKind, position: usize, count: usize) -> Option<(StaffBracket, bool)> {
     if position != 0 || count < 2 {
         return None;
     }
-    let kind = match kind {
-        GroupKind::PianoStaff => 1,
-        GroupKind::ChoirStaff => 0,
+    let (kind, spans_barlines) = match kind {
+        GroupKind::PianoStaff => (1, true),
+        GroupKind::ChoirStaff => (0, false),
+        GroupKind::StaffGroup => (0, true),
         _ => return None,
     };
-    Some(StaffBracket {
-        kind,
-        span: count,
-        visible: true,
-    })
+    Some((
+        StaffBracket {
+            kind,
+            span: count,
+            visible: true,
+        },
+        spans_barlines,
+    ))
 }
 
 /// Instrument approché d'après son nom.
