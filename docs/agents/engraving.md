@@ -4056,3 +4056,63 @@ F8vb and G8va are covered. On the real score, the F#3 notehead moves from
 `y=45939` to `y=43865` (staff top 38715 → 40225 after reflow), i.e. from 14 to
 7 half-steps below the top line. `cargo test -p scoretk-engrave`, clippy
 `-D warnings` and `cargo fmt --all -- --check` pass.
+
+## 55. Number of the multi-measure rest (multirest-chiffre, 2026-12-06)
+
+Cantus reported that the multi-measure rest of `01- Magnificat.mscz`
+(cantus test data, 30 silent measures on the five choral staves) was drawn as
+a bar with **no number**. All three causes were checked on the generated SVG
+of page 0: five wide `<rect class="Rest">` bars were present but no digit
+glyph was emitted; `timeSig0..9` are in the embedded Leland subset
+(`crates/scoretk-smufl/src/glyphs.rs:374-383`) and were already drawn for the
+score's 3/4 signature, so neither a missing font nor a missing glyph is
+involved; the bar and its intended number are well inside the page viewBox
+and inside the raster height reported by the server, so nothing is clipped.
+The cause was the debt recorded in §9.21: the number was never emitted.
+
+Port: `TLayout::layoutMMRest` (`rendering/score/tlayout.cpp:3950-4031`,
+number at `:3981-3988`, item origin at `:4022-4028`) fills one SMuFL digit
+per decimal character via `timeSigSymIdsFromString`
+(`dom/utils.cpp:954-970`). `MMRest::numberPos` / `numberRect` / `yNumberPos`
+(`src/engraving/dom/mmrest.cpp:82-98`, tag v4.7.4) put the number run at
+`x = (restWidth - numberWidth) / 2` and
+`y = -pos().y() + yNumberPos - numberHeight / 2`, i.e. its ink centre is
+`mmRestNumberPos` (-0.5 sp by default, `styledef.cpp:527`) above the rest's
+middle-line origin; `TDraw::draw(MMRest*)` (`tdraw.cpp:2247-2310`) draws it
+before the bar and interrupts the bar when `mmRestNumberMaskHBar` is set
+(`styledef.cpp:529`). The engraver now reads the two signed/bool style keys,
+emits the digits with the same `timeSig0..9` advance table as a time
+signature, and splits the bar only when the number's ink overlaps it.
+`StyleSettings::set_number` rejected negative values, so the style reader
+gained a signed parser.
+
+Red test first: `layout::tests::mmrest_number_is_drawn_centred_above_the_bar`
+failed with 0 digit glyphs, then passed after the port; it pins the digit
+names, the centring on the bar and the ink centre's y. A second test pins the
+bar split when `mmRestNumberPos` is moved onto the bar; a core test pins the
+style defaults and the negative override. On the private score the drawn
+geometry matches the 4.7.4 reference: the reference bar spans SVG x
+1731.18–2620.36 with digit origins y=2012.33 at spatium 67.09, i.e. 3.52 sp
+above the middle line; our number sits 3.52 sp above it and 0.06 sp right of
+the bar centre. Changing only `score_style.mss` to `<mmRestNumberPos>-2</…>`
+in a throwaway copy moved the digits up by exactly 1.5 sp (y 29155 →
+27619 at the same staff top 30653), which checks the style plumbing end to
+end. Before/after SVG renders (1000 px, viewed) are
+`/tmp/mr-out/before-p0.png` and `after-p0.png`; the MuseScore 4.7.4 reference
+is `mscore-p1.png`. With `--part-mag 0=60` the number scales with its staff,
+stays inside the page and remains legible, though the pre-existing tempo text
+above it is closer (autoplace is not ported). The same check through
+`scoretk-engrave-serve` at 600 × 800 gave a visibly numbered page in the
+Kobo preview (`before.png` → `after.png`, both viewed); the server reports
+height 1017 px for that page, so the number is not cut by the screen buffer.
+
+Remaining debt: `MMRest::shouldShowNumberByDefault`
+(`dom/mmrest.cpp:57-73`) suppresses the number on the top staff of a
+multi-staff part when `mmRestBetweenStaves` is active (MuseScore draws a
+number between the staves instead); the engraver still draws one per staff,
+which is correct for this five-part score and for the single-staff corpus.
+The `systemlayout.cpp:3286-3291` autoplace of `yNumberPos` against elements
+above, old-style multi-measure rests drawn as stacked whole rests rather
+than a bar, and the "1" label of a single-measure MMRest are also left for
+later work (the atom's `mm_rest_count` is 1 for every ordinary measure, so
+that case needs the derived-run flag rather than the count).
