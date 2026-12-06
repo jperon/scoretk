@@ -124,11 +124,82 @@ au lieu de `xsd:boolean`, valeur par défaut vide incompatible avec un motif) ;
 une copie *corrigée uniquement pour ces erreurs* a été utilisée, dans
 `tmp/ref-capxml/`, sans modifier le téléchargement d'origine ni le dépôt.
 
+## Mise en page et graphismes
+
+Cette limite est **partiellement levée** : tout ce que le pivot porte déjà est
+lu, et l'écrivain le restitue. Les preuves sont le schéma publié
+(`CapXML-5.4.0.xsd`, lignes ci-dessous ; copie locale non versionnée dans
+`tmp/cl-mesure/`) et le lecteur de référence 4.7.4 (`capxml.cpp`, `capella.cpp`).
+Quand le C++ ignorait une donnée que le pivot sait stocker, scoretk la conserve :
+cette divergence est explicite dans le tableau.
+
+### Mise en page
+
+| CapXML (schéma) | Pivot | Preuve et décision |
+| --- | --- | --- |
+| `<pages left/top/right/bottom>` (`xsd:1907-1913`, `Millimeter` `xsd:2981`), `paperSize`/`paperSizeX/Y` (`xsd:1914-1930`, `PaperNorm` `xsd:3173`), `landscape` (`xsd:1908`) | `StyleSettings.page_*_margin_in`, `page_width_in`, `page_height_in` | Le C++ ignore `<pages>` (`capxml.cpp:1275-1277`). scoretk convertit mm → pouces et écrit les deux `<pages>` quand le second porte `even="true"`. |
+| `<layout/distances/staffLines small normal>` (`xsd:1571-1589`, `Millimeter`) | `style.spatium_mm`, `style.small_staff_mag = small/normal` | Lus par `capxLayoutDistances` (`capxml.cpp:1230-1242`) et appliqués par `convertCapella` (`capella.cpp:1189-1190`). |
+| `<layout/distances/systems top between>` (`xsd:1592-1595`, `Gap` `xsd:2990`) | `style.frame_system_distance_sp` (`top`), `style.min_system_distance_sp` (`between`) | Le C++ utilise `topDist` comme hauteur de cadre (`capella.cpp:1346`) et force 8/12 sp (`capella.cpp:1191-1192`) : `between` est une amélioration, `top` une approximation du cadre par la distance cadre→système. |
+| `<staffLayout/distances top/bottom>` (`xsd:2117-2129`, `Gap`) | `style.akkolade_distance_sp`, `style.staff_distance_sp` (maximum par layout) | Le C++ saute ces distances (`capxml.cpp:1174`). Le pivot n'a que deux valeurs globales : approximation documentée, réécrite à l'identique. |
+| `<system>` successifs (`xsd:177-203`) | `Measure::line_break` sur la mesure qui termine chaque système | `convertCapella` pose un `LayoutBreak::LINE` après chaque système (`capella.cpp:1363-1383`) ; le lecteur MusicXML fait de même pour `new-page`/`new-system` (`pass1.rs:619-631`). Le pivot n'a **pas** de drapeau de page distinct : `@pageBreak` (`xsd:253`) est signalé comme tel et se lit comme un saut de système. |
+| `@leftIndent` (`xsd:277`, `Gap`) du premier système | `style.first_system_indentation_sp` | Le C++ CapXML ne le lit pas (`capxml.cpp:1024-1027`, `explLeftIndent = 0`) et son application est commentée (`capella.cpp:1353-1357`). scoretk le conserve et le réécrit. |
+| `@justified` (`xsd:244`), `@beamGrouping` (`xsd:205`), `@instrNotation` (`xsd:262`), `@rightIndent`, `pageBreakSingle`, `justifiedSingle`, `isCoda`, `<staff><extraDistance>`, `<pages first>`, `instrument/@panorama` | — | Aucun champ du pivot ; non conservés. |
+
+### Graphismes (`<drawObj>`, schéma `xsd:1432-1454`)
+
+| CapXML | Pivot | Preuve |
+| --- | --- | --- |
+| `<text>` sur une durée (`xsd:2944-2979`) | `StaffText` ; police, taille, italique et gras dans `RichText` | `SimpleTextObj::readCapx` (`capxml.cpp:595-624`), `processBasicDrawObj` (`capella.cpp:280-330`). `@x/@y/@align` et `@frame` n'ont pas de champ : perte L5 signalée. |
+| `<text>` dans `<pageObjects>` (schéma `DrawObjects` `xsd:1466-1472`) | `Credit` : `align=center` → titre, `right` → compositeur, `left` → parolier | `readCapx` lit `pageObjects` (`capxml.cpp:1370-1372`) ; les alignements 0/1/2 → LYRICIST/TITLE/COMPOSER (`capella.cpp:1293-1335`). |
+| `<richText>` (`xsd:2761-2780`) | — | Le texte est dans un fichier RTF/HTML **externe** (`file`, `fileHtml`) absent du ZIP à une entrée : non récupérable. Le C++ l'ignore aussi (`capxml.cpp:764-765`). scoretk enregistre une perte L3 explicite au lieu d'un objet graphique générique. |
+| `<wedge decrescendo>` (`xsd:2856-2871`) | `SpannerType::Hairpin(Crescendo/Diminuendo)` | `capxml.cpp:783-787`, `capella.cpp:1101-1130`. `span` géométrique réduit à `noteRange`. |
+| `<volta firstNumber lastNumber>` (`xsd:2882-2899`) | `SpannerType::Volta` + `VoltaInfo` | `capxml.cpp:791-795`, `capella.cpp:1052-1076`. Les crochets `leftBent/rightBent/upBent`, `dotted` et `allNumbers` n'ont pas d'équivalent. |
+| `<slur>` (`xsd:2730`) | `SpannerType::Slur` | Étendue par `noteRange` ; les huit points de Bézier x1…y4 sont jetés, comme dans `capella.cpp:1004-1050` (`SlurObj::readCapx` est vide, `capxml.cpp:650-656`). |
+| `<trill tr>` | `SpannerType::Trill` | `capxml.cpp:687-703`, `capella.cpp:1077-1100`. |
+| `<octaveClef octave="±1\|±2">` (`xsd:2902-2924`) | `SpannerType::Ottava(8va/8vb/15ma/15mb)` | Ligne d'octave : équivalent direct dans le pivot. Le C++ CapXML ne la reconnaît pas (`readCapxDrawObjectArray`, `capxml.cpp:729-818`) : amélioration délibérée. |
+| `<bracket noteRange>` | `Tuplet` | Consommé par la reconstruction des n-olets (`capxml.cpp:718-727`, `:530-547`), jamais réécrit comme objet graphique. |
+
+**Sans équivalent dans le pivot** (liste précise, signalés en `Score::report`
+quand ils sont rencontrés) : `<line>`, `<rectangle>`, `<ellipse>`, `<polygon>`,
+`<metafile>`, `<pixmap>`, `<svg>`, `<wavyLine>`, `<notelines>`, `<group>`
+(graphiques purs), `<guitar>` (le pivot n'a pas de diagramme d'accord), les
+coordonnées et points de Bézier des objets, `BasicDrawObj/@placement`,
+`@placementHint`, `@continued`, `@drawNormal`, `@behindNotes`, `@visibilityFlags`,
+`@horizAlign/@vertAlign/@minDistY`, les couleurs par objet et les attributs de
+forme des voltas/slurs. `<transposable>` a bien un équivalent (`Harmony`,
+`capella.cpp:336-358`) mais n'est pas encore porté : il est signalé comme objet
+non lu, pas comme absence de modèle.
+
+### Jalon 3 — mesure avant/après
+
+`cargo run -p scoretk-capella-import --example counts -- <fixtures.capx>` sur
+les 18 fixtures 4.7.4 et `Nu_rue_mit_sorgen.capx` ; la colonne `breaks` compte
+les `Measure::line_break`, `credits` les textes de page, `wedges` les soufflets.
+
+| | Avant | Après |
+| --- | --- | --- |
+| Sauts de système | 0 sur 19 | `test1/2/3/5/6` : 1 ; `testEmptyStaff1` : 2 ; `testEmptyStaff2` : 1 ; `testTuplet2` : 12 (14 systèmes, une mesure non alignée) ; `Nu_rue_mit_sorgen` : 3 (4 systèmes) |
+| Taille de portée | 1,75 mm sur 19 | `testBarline` 1,88 ; `testTuplet2/3` 1,80 ; `Nu_rue` 1,52 mm |
+| Format de page | 210,06 × 296,93 (défaut) sur 19 | `testBarline`, `testTuplet2/3` : 210 × 297 ; `Nu_rue` : 297 × 210 (paysage) |
+| Textes de page / crédits | 0 | 3 dans la fixture `layout.score.xml` |
+| Soufflets | 0 | 1 (`decrescendo`) dans `layout.score.xml` |
+| Textes de portée | 3 (`testText1`), 3 (`testVolta1`), 17 (`Nu_rue`) | identique ; +1 dans `layout.score.xml` |
+| Pertes L5 | `testText1` 3, `testVolta1` 3, `Nu_rue` 29 | 6, 6, 30 (alignements « center » désormais signalés) |
+
+L'aller-retour est mesuré par `cargo run -p scoretk-capella-export --example
+roundtrip` et couvert par les tests `roundtrip_keeps_page_layout_system_breaks_texts_and_hairpins`.
+Les 19 `score.xml` réécrits valident contre `CapXML-2.0.0.xsd` (trois erreurs
+du schéma publié corrigées dans la copie locale, comme au jalon 2), y compris
+celui de la fixture `layout.score.xml` qui porte `<pageObjects>`, `<line>` et
+`<richText>`.
+
 ## Pertes connues et décisions
 
-- **Mise en page** : coordonnées des textes et des objets, points de Bézier des
-  slurs, géométrie des systèmes, largeurs de portées. Rapportées en L5 à la
-  lecture ; l'export écrit des positions neutres conformes au schéma.
+- **Mise en page résiduelle** : coordonnées des textes et des objets, points de
+  Bézier des slurs, géométrie exacte des systèmes, largeurs de portées, formes
+  de voltas et les attributs listés ci-dessus. Format de page, marges, spatium,
+  distances, tailles relatives et sauts sont désormais conservés dans le pivot
+  et réécrits à l'export.
 - **Plus de perte musicale connue** pour les articulations, le tempo, les
   n-olets (`prolong` inclus), les agréments, `explAlteration` et `<info>` :
   chacun a un test d'import et un test d'aller-retour exact, et les 27 fichiers
