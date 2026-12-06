@@ -27,10 +27,14 @@
 
 use scoretk_core::model::Score;
 
+pub mod articulations;
 pub mod container;
 pub mod document;
 pub mod reader;
+pub mod slurs;
+pub mod staff_attributes;
 pub mod tables;
+pub mod voices;
 
 pub use container::{decode_score_dat, read_enigma_xml, recode_buffer};
 pub use reader::read_musx;

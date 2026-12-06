@@ -136,15 +136,25 @@ fn reference_corelli_counts_are_reproduced_measure_by_measure() {
         .children_named("part")
         .map(|part| part.children_named("measure").map(note_count).collect())
         .collect();
+    // L'export Finale de référence et le lecteur ont trois parties : les deux
+    // violons portent chacun leur nom, donc musxdom ne les regroupe pas malgré
+    // l'accolade partagée (`dom/Document.cpp:411-425`).
     assert_eq!(parts.len(), score.parts.len());
     for (part_index, measures) in parts.iter().enumerate() {
         assert_eq!(measures.len(), score.measures.len());
-        let staff = score.parts[part_index].staves[0];
         for (measure_index, expected) in measures.iter().enumerate() {
-            let found = score.measures[measure_index]
-                .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
-                .filter_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff, 0)))
-                .count();
+            let found: usize = score.parts[part_index]
+                .staves
+                .iter()
+                .map(|&staff| {
+                    score.measures[measure_index]
+                        .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
+                        .filter_map(|segment| {
+                            segment.chord_rest(scoretk_core::model::Track::new(staff, 0))
+                        })
+                        .count()
+                })
+                .sum();
             assert_eq!(
                 found,
                 *expected,

@@ -31,18 +31,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, BarLineType, ChordRest, ChordRestKind, Clef, ClefType,
-    Duration, Dynamic, Fraction, Instrument, KeySig, Lyrics, LyricsSyllabic, Measure, Note, NoteId,
-    Part, Score, Segment, SegmentItem, SegmentType, Staff, StaffId, StaffText, TimeSig, Track,
-    Tuplet, TupletId,
+    Duration, Dynamic, Fraction, Instrument, Key, KeySig, Lyrics, LyricsSyllabic, Measure, Note,
+    NoteId, Part, PartId, Score, Segment, SegmentItem, SegmentType, SpannerAnchor, Staff, StaffId,
+    StaffText, TimeSig, Track, Tuplet, TupletId,
 };
 use scoretk_xml_common::Element;
 
 use crate::container::read_enigma_xml;
 use crate::document::Document;
 use crate::tables::{
-    accidental_from_finale, barline_from_finale, clef_from_def, duration_from_edu, fifths_from_key,
-    fraction_from_edu, key_from_finale, pitch_from_finale, plain_text, time_signature,
-    EDU_PER_QUARTER,
+    accidental_from_finale, barline_from_finale, duration_from_edu, fraction_from_edu,
+    pitch_from_finale, plain_text, time_signature, EDU_PER_QUARTER,
 };
 use crate::{Error, Result};
 
@@ -60,12 +59,11 @@ fn build_score(document: &Document) -> Result<Score> {
 
     let staff_specs = document.index_by("others", "staffSpec", "cmper");
     let clef_defs = clef_definitions(document);
+    let articulation_defs = document.index_by("others", "articDef", "cmper");
     let parts = read_parts(document, &staff_specs, &mut score);
     if parts.is_empty() || score.staves.is_empty() {
         return Err(Error::InvalidDocument("aucune partie ou portée".to_owned()));
     }
-    let staff_ids: Vec<StaffId> = score.staves.iter().map(|staff| staff.id).collect();
-
     let measure_specs = document.index_by("others", "measSpec", "cmper");
     let mut measure_numbers: Vec<i64> = measure_specs.keys().copied().collect();
     measure_numbers.extend(
@@ -116,11 +114,19 @@ fn build_score(document: &Document) -> Result<Score> {
         score.add_measure(measure);
     }
 
+    let staff_keys = crate::staff_attributes::staff_keys(
+        document,
+        &measure_specs,
+        &staff_specs,
+        &parts,
+        measure_count,
+    );
     project_signatures(
         &measure_specs,
         measure_count,
         &measure_ticks,
-        &staff_ids,
+        &parts,
+        &staff_keys,
         &mut score,
     );
     project_clefs(
@@ -133,6 +139,7 @@ fn build_score(document: &Document) -> Result<Score> {
     );
 
     let entries = read_entries(document, &parts, measure_count);
+    let has_v2 = entries.iter().any(|entry| entry.element.has_child("v2"));
     let tuplets = collect_tuplets(document, &entries, &parts, &measure_ticks, &mut score);
     let lyrics = read_lyrics(document);
     let mut ties: Vec<(Track, u8, NoteId, bool, bool)> = Vec::new();
@@ -143,7 +150,7 @@ fn build_score(document: &Document) -> Result<Score> {
         };
         let measure_index = located.measure as usize - 1;
         let tick = measure_ticks[measure_index] + located.position;
-        let track = Track::new(*finale_staff, located.voice());
+        let track = Track::new(*finale_staff, located.voice(has_v2));
         let duration = duration_from_edu(located.duration).unwrap_or(Duration::whole());
         let mut chord_rest = if located.is_note() {
             ChordRest::chord(duration)
@@ -151,12 +158,22 @@ fn build_score(document: &Document) -> Result<Score> {
             ChordRest::rest(duration)
         };
         chord_rest.ticks = Some(fraction_from_edu(located.duration));
+        if let ChordRestKind::Chord(ref mut chord) = chord_rest.kind {
+            chord.articulations = crate::articulations::read_articulations(
+                document,
+                located.entnum,
+                &articulation_defs,
+            );
+        }
         if let Some(tuplet) = tuplets.get(&(located.staff, located.layer, located.entnum)) {
             chord_rest.tuplet = Some(*tuplet);
         }
 
         if let Some(assignments) = lyrics.get(&located.entnum) {
-            let fifths = measure_key(&measure_specs, located.measure);
+            let fifths = staff_keys
+                .get(&(located.staff, located.measure))
+                .copied()
+                .unwrap_or(0);
             for assignment in assignments {
                 let Some(syllables) = read_syllables(document, assignment.lyric_number) else {
                     continue;
@@ -202,7 +219,10 @@ fn build_score(document: &Document) -> Result<Score> {
                 }
             }
         } else if let ChordRestKind::Chord(ref mut chord) = chord_rest.kind {
-            let fifths = measure_key(&measure_specs, located.measure);
+            let fifths = staff_keys
+                .get(&(located.staff, located.measure))
+                .copied()
+                .unwrap_or(0);
             for source in &located.notes {
                 let Some((pitch, tpc, _, alteration)) =
                     pitch_from_finale(source.harm_lev, source.harm_alt, fifths)
@@ -266,6 +286,20 @@ fn build_score(document: &Document) -> Result<Score> {
         }
     }
 
+    let mut anchors = BTreeMap::new();
+    for located in &entries {
+        let Some(finale_staff) = parts.get(&located.staff) else {
+            continue;
+        };
+        let measure_index = located.measure as usize - 1;
+        let anchor = SpannerAnchor::new(
+            measure_ticks[measure_index] + located.position,
+            Track::new(*finale_staff, located.voice(has_v2)),
+        );
+        anchors.entry(located.entnum).or_insert(anchor);
+    }
+    crate::slurs::read_slurs(document, &anchors, &mut score);
+
     link_ties(&mut score, &ties);
     read_expressions(document, &parts, &measure_ticks, &mut score);
     Ok(score)
@@ -309,118 +343,128 @@ fn clef_definitions(document: &Document) -> BTreeMap<i64, ClefType> {
         let Some(index) = def.attribute("index").and_then(|value| value.parse().ok()) else {
             continue;
         };
-        let y = def.child_int("clefYDisp").unwrap_or(0);
-        let middle = def.child_int("adjust").unwrap_or(0);
-        if let Some(clef) = clef_from_def(y, middle) {
+        if let Some(clef) = crate::staff_attributes::clef_from_definition(def) {
             result.insert(index, clef);
         }
     }
     result
 }
 
-/// Parties Finale : `others/partDef` et leurs portées (`instUsed`).
+/// Vrai si une portée subordonnée doit partager la partie de la portée du
+/// haut d'une accolade. musxdom `dom/Document.cpp:411-425` exige le même
+/// instrument (`Staff.h:192`, `Instrument.h:87`) **et** un nom masqué ou
+/// vide (`Staff.h:206,298`) : deux violons nommés restent deux parties,
+/// même sous la même accolade.
+fn subordinate_can_join(document: &Document, leader: &Element, other: &Element) -> bool {
+    let same_instrument = match (leader.child_text("instUuid"), other.child_text("instUuid")) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    let unnamed = other
+        .child_int("fullName")
+        .and_then(|id| staff_name(document, id))
+        .is_none_or(|name| name.trim().is_empty());
+    same_instrument && (unnamed || other.children_named("hideStfNameInScore").next().is_some())
+}
+
+/// Nom d'une portée : `fullName`/`abbrvName` est un ID de `others/textBlock`,
+/// dont `textID` indexe `texts/blockText` (musxdom `Staff.cpp:284-292`).
+fn staff_name(document: &Document, id: i64) -> Option<String> {
+    document
+        .elements("others", "textBlock")
+        .into_iter()
+        .find(|block| block.attribute("cmper") == Some(id.to_string().as_str()))
+        .and_then(|block| block.child_int("textID"))
+        .and_then(|number| document.block_text(number))
+        .map(plain_text)
+        // Les fixtures synthétiques indexent directement `blockText`.
+        .or_else(|| document.block_text(id).map(str::to_owned))
+}
+
+/// Regroupement des portées par accolade de piano (`details/staffGroup` dont
+/// le `bracket/id` vaut `BracketStyle::PianoBrace`), sous les conditions de
+/// musxdom (`dom/Details.h:732-743`, `dom/Document.cpp:403-433`).
+fn piano_brace_leaders(
+    document: &Document,
+    staff_specs: &BTreeMap<i64, &Element>,
+) -> BTreeMap<i64, i64> {
+    let mut leaders = BTreeMap::new();
+    for group in document.elements("details", "staffGroup") {
+        let (Some(start), Some(end)) = (group.child_int("startInst"), group.child_int("endInst"))
+        else {
+            continue;
+        };
+        if start >= end {
+            continue;
+        }
+        let is_piano_brace = group
+            .child("bracket")
+            .and_then(|bracket| bracket.child_int("id"))
+            == Some(3);
+        if !is_piano_brace {
+            continue;
+        }
+        let Some(leader) = staff_specs.get(&start) else {
+            continue;
+        };
+        for staff in start + 1..=end {
+            let Some(other) = staff_specs.get(&staff) else {
+                continue;
+            };
+            if subordinate_can_join(document, leader, other) {
+                leaders.entry(staff).or_insert(start);
+            }
+        }
+    }
+    leaders
+}
+
+/// Parties Finale : une partie par instrument, les portées d'une accolade de
+/// piano partageant la leur (`others/staffSpec`, `details/staffGroup`).
 fn read_parts(
     document: &Document,
     staff_specs: &BTreeMap<i64, &Element>,
     score: &mut Score,
 ) -> BTreeMap<i64, StaffId> {
     let mut result = BTreeMap::new();
-    let inst_used = document.index_by_pair("others", "instUsed", "part", "inci");
-    let score_inst_used = document.index_by_pair("others", "instUsed", "cmper", "inci");
-    let first_staff = staff_specs
-        .keys()
-        .copied()
-        .find(|cmper| *cmper < 32767)
-        .unwrap_or(1);
-    let all_part_defs: Vec<&Element> = document.elements("others", "partDef");
-    let mut part_defs: Vec<&Element> = all_part_defs
-        .iter()
-        .copied()
-        .filter(|element| {
-            element
-                .attribute("cmper")
-                .and_then(|value| value.parse::<i64>().ok())
-                != Some(0)
-        })
-        .collect();
-    // Un fichier à une seule portée ne définit souvent que la partie
-    // « score » (cmper 0). On la traite alors comme une partie normale.
-    if part_defs.is_empty() {
-        part_defs = all_part_defs;
-    }
-    part_defs.sort_by_key(|element| {
-        element.child_int("partOrder").unwrap_or_else(|| {
-            element
-                .attribute("cmper")
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(0)
-        })
-    });
-    for part_def in part_defs {
-        let cmper = part_def
-            .attribute("cmper")
-            .and_then(|value| value.parse::<i64>().ok())
-            .unwrap_or(0);
-        let top_staff = part_def
-            .child_int("defaultNameStaff")
-            .unwrap_or(if cmper == 0 { first_staff } else { cmper });
-        let staff_spec = staff_specs.get(&top_staff).copied();
-        let full_name = staff_spec
-            .and_then(|spec| spec.child_int("fullName"))
-            .and_then(|id| document.block_text(id))
-            .unwrap_or_default();
-        let short_name = staff_spec
-            .and_then(|spec| spec.child_int("abbrvName"))
-            .and_then(|id| document.block_text(id))
-            .unwrap_or_default();
-        let mut part = Part::new(full_name, short_name);
-        part.name = format!("P{cmper}");
-        part.instrument = Instrument::new(
-            format!("P{cmper}"),
-            part.long_name.clone(),
-            part.short_name.clone(),
-        );
-        let part_id = score.add_part(part);
-
-        // `cmper=65400` décrit les vues de partie (staff 32767), qui dupliquent
-        // les portées réelles et ne doivent pas être ajoutées.
-        let from_part = inst_used
-            .iter()
-            .filter(|((part_number, _), _)| *part_number == cmper)
-            .flat_map(|(_, instances)| instances.iter())
-            .filter(|element| {
-                element
-                    .attribute("cmper")
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .is_some_and(|value| value < 32767)
-            })
-            .filter_map(|element| element.child_int("inst"))
-            .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
-            .collect::<Vec<i64>>();
-        let mut staves: Vec<i64> = if cmper == 0 && from_part.is_empty() {
-            score_inst_used
-                .iter()
-                .filter(|((cmper, _), _)| *cmper == 0)
-                .flat_map(|(_, instances)| instances.iter())
-                .filter_map(|element| element.child_int("inst"))
-                .filter(|staff| *staff < 32767 && staff_specs.contains_key(staff))
-                .collect()
+    let leaders = piano_brace_leaders(document, staff_specs);
+    let mut parts: BTreeMap<i64, PartId> = BTreeMap::new();
+    for &finale_staff in staff_specs.keys() {
+        // `cmper=32767` décrit les vues de partie, qui dupliquent les portées.
+        if finale_staff >= 32767 {
+            continue;
+        }
+        let key = leaders.get(&finale_staff).copied().unwrap_or(finale_staff);
+        let part_id = if let Some(&part_id) = parts.get(&key) {
+            part_id
         } else {
-            from_part
+            let spec = staff_specs
+                .get(&key)
+                .or_else(|| staff_specs.get(&finale_staff));
+            let full_name = spec
+                .and_then(|spec| spec.child_int("fullName"))
+                .and_then(|id| staff_name(document, id))
+                .unwrap_or_default();
+            let short_name = spec
+                .and_then(|spec| spec.child_int("abbrvName"))
+                .and_then(|id| staff_name(document, id))
+                .unwrap_or_default();
+            let mut part = Part::new(full_name, short_name);
+            part.name = format!("P{key}");
+            part.instrument = Instrument::new(
+                format!("P{key}"),
+                part.long_name.clone(),
+                part.short_name.clone(),
+            );
+            score.add_part(part)
         };
-        staves.sort_unstable();
-        staves.dedup();
-        if staves.is_empty() {
-            staves.push(top_staff);
+        parts.insert(key, part_id);
+        let mut staff = Staff::new(part_id);
+        if let Some(spec) = staff_specs.get(&finale_staff) {
+            staff.lines = spec.child_int("staffLines").unwrap_or(5).clamp(1, 32) as u8;
         }
-        for finale_staff in staves {
-            let mut staff = Staff::new(part_id);
-            if let Some(spec) = staff_specs.get(&finale_staff) {
-                staff.lines = spec.child_int("staffLines").unwrap_or(5).clamp(1, 32) as u8;
-            }
-            let staff_id = score.add_staff_with(part_id, staff);
-            result.insert(finale_staff, staff_id);
-        }
+        let staff_id = score.add_staff_with(part_id, staff);
+        result.insert(finale_staff, staff_id);
     }
     result
 }
@@ -428,7 +472,12 @@ fn read_parts(
 /// Longueurs cumulées des mesures, en ticks de ronde.
 fn measure_layout(specs: &BTreeMap<i64, &Element>, count: i64) -> Vec<Fraction> {
     let mut ticks = vec![Fraction::ZERO; count as usize + 1];
-    let mut time = (4i64, 4i64);
+    // `divbeat` est le nombre d'EDU par pulsation : une mesure 4/4 dure
+    // 4 × 1024 EDU, soit un tick de ronde. La formule précédente divisait
+    // par le dénominateur de la signature (4) et donnait une mesure d'un
+    // quart de temps : les entrées débordaient et le même accord était
+    // réécrit dans plusieurs mesures, dupliquant ses liaisons.
+    let mut edu_per_measure = 4 * EDU_PER_QUARTER;
     for number in 1..=count {
         if let Some(spec) = specs.get(&number) {
             let beats = spec
@@ -440,13 +489,12 @@ fn measure_layout(specs: &BTreeMap<i64, &Element>, count: i64) -> Vec<Fraction> 
                 .and_then(|sig| sig.child_int("divbeat"))
                 .or_else(|| spec.child_int("divbeat"));
             if let (Some(beats), Some(divbeat)) = (beats, divbeat) {
-                if let Some((numerator, denominator)) = time_signature(beats, divbeat) {
-                    time = (i64::from(numerator), i64::from(denominator));
+                if beats > 0 && divbeat > 0 && time_signature(beats, divbeat).is_some() {
+                    edu_per_measure = beats * divbeat;
                 }
             }
         }
-        let edu = time.0 * EDU_PER_QUARTER / time.1;
-        ticks[number as usize] = ticks[number as usize - 1] + fraction_from_edu(edu);
+        ticks[number as usize] = ticks[number as usize - 1] + fraction_from_edu(edu_per_measure);
     }
     ticks
 }
@@ -456,28 +504,23 @@ fn project_signatures(
     specs: &BTreeMap<i64, &Element>,
     count: i64,
     ticks: &[Fraction],
-    staff_ids: &[StaffId],
+    parts: &BTreeMap<i64, StaffId>,
+    keys: &BTreeMap<(i64, i64), i8>,
     score: &mut Score,
 ) {
     for number in 1..=count {
         let Some(spec) = specs.get(&number) else {
             continue;
         };
-        let key = spec
-            .child("keySig")
-            .and_then(|sig| sig.child_int("key"))
-            .map(fifths_from_key);
         let time = spec
             .child("timeSig")
             .and_then(|sig| Some((sig.child_int("beats")?, sig.child_int("divbeat")?)))
             .or_else(|| Some((spec.child_int("beats")?, spec.child_int("divbeat")?)))
             .and_then(|(beats, divbeat)| time_signature(beats, divbeat));
-        if let Some(key) = key {
-            let mut signature = KeySig::new(key_from_finale(i64::from(key)));
-            signature.transposed_key = signature.concert_key;
-            for &staff_id in staff_ids {
-                let track = Track::new(staff_id, 0);
-                let signature = signature.clone();
+        for (&finale_staff, &staff_id) in parts {
+            let track = Track::new(staff_id, 0);
+            if let Some(&key) = keys.get(&(finale_staff, number)) {
+                let signature = KeySig::new(Key::new(key));
                 add_to_measure(
                     score,
                     number as usize - 1,
@@ -488,10 +531,7 @@ fn project_signatures(
                     },
                 );
             }
-        }
-        if let Some((numerator, denominator)) = time {
-            for &staff_id in staff_ids {
-                let track = Track::new(staff_id, 0);
+            if let Some((numerator, denominator)) = time {
                 let signature = TimeSig::new(numerator, denominator);
                 add_to_measure(
                     score,
@@ -575,13 +615,8 @@ impl LocatedEntry<'_> {
         self.element.has_child("isNote")
     }
 
-    fn voice(&self) -> u8 {
-        let base = self.layer.min(3) as u8;
-        if self.element.has_child("v2") {
-            (base + 2).min(3)
-        } else {
-            base
-        }
+    fn voice(&self, has_v2: bool) -> u8 {
+        crate::voices::finale_voice(self.layer, self.element.has_child("v2"), has_v2)
     }
 }
 
@@ -743,19 +778,6 @@ fn collect_tuplets(
     }
     let _ = parts;
     result
-}
-
-/// Armure effective d'une mesure (la dernière déclarée avant elle).
-fn measure_key(specs: &BTreeMap<i64, &Element>, measure: i64) -> i8 {
-    let mut key = 0i8;
-    for number in 1..=measure {
-        if let Some(spec) = specs.get(&number) {
-            if let Some(value) = spec.child("keySig").and_then(|sig| sig.child_int("key")) {
-                key = fifths_from_key(value);
-            }
-        }
-    }
-    key
 }
 
 /// Paroles : `details/lyrDataVerse` indexées par numéro d'entrée.
