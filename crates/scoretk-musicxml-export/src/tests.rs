@@ -381,6 +381,38 @@ fn partie_a_deux_portees() {
 }
 
 #[test]
+fn accolade_implicite_d_une_seule_partie() {
+    let mut score = Score::new();
+    let (_, staff) = piano(&mut score);
+    // Portée vide du piano non modélisée : l'accolade dépasse `staves.len()`
+    // mais ne couvre qu'une partie, comme `v4/changevisibility`.
+    score.staff_mut(staff).brackets.push(StaffBracket {
+        kind: 1,
+        span: 2,
+        visible: true,
+    });
+
+    let xml = export_musicxml(&score).expect("export");
+    assert!(!xml.contains("<part-group"), "{xml}");
+}
+
+#[test]
+fn accolade_couvrant_deux_parties_est_ecrite() {
+    let mut score = Score::new();
+    let (_, first) = piano(&mut score);
+    let _ = piano(&mut score);
+    score.staff_mut(first).brackets.push(StaffBracket {
+        kind: 1,
+        span: 2,
+        visible: true,
+    });
+
+    let xml = export_musicxml(&score).expect("export");
+    assert!(xml.contains("<group-symbol>brace</group-symbol>"), "{xml}");
+    assert!(xml.contains("<part-group type=\"stop\" number=\"1\"/>"));
+}
+
+#[test]
 fn liaisons_de_prolongation() {
     let mut score = Score::new();
     let (_, staff) = piano(&mut score);

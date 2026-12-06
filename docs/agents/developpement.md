@@ -398,6 +398,12 @@ still run in CI. Each step prints its command and, on failure, a message
 explaining what to fix (format with `nix develop -c cargo fmt --all`, fix the
 clippy warnings or the wasm32 error). Nothing is auto-staged or rewritten.
 
+The versioned `.githooks/pre-push` runs, under `nice -n 19`, the corpus
+compliance tests (`e2e_corpus`, `instruments_corpus`) and the FFI ABI checksum
+(`crates/scoretk-ffi/tests/abi.rs`), blocking a push when one fails; activate
+it with `git config core.hooksPath .githooks` (the devShell's `shellHook` already
+does so, and the setting stays local to the clone).
+
 ### Branching workflow
 
 Agent branches are merged into `dev` after their targeted local tests pass and

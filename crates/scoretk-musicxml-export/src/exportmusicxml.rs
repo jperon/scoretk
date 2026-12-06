@@ -744,7 +744,7 @@ impl<'a> Context<'a> {
             let number = index + 1;
             let part_id = format!("P{number}");
 
-            self.part_groups(out, part, &mut part_group_end, staff_count);
+            self.part_groups(out, index, part, &mut part_group_end, staff_count);
 
             out.xml.start_element("score-part", &[("id", &part_id)]);
 
@@ -868,6 +868,7 @@ impl<'a> Context<'a> {
     fn part_groups(
         &self,
         out: &mut Out,
+        index: usize,
         part: &Part,
         part_group_end: &mut [Option<usize>],
         staff_count: usize,
@@ -882,11 +883,17 @@ impl<'a> Context<'a> {
                 continue;
             }
             bracket_found = true;
-            // Une accolade qui couvre exactement la partie est implicite : ne
-            // pas l'exporter (MuseScore filtre les accolades « brace »).
-            // Sauf quand elle est imbriquée dans un groupe plus large : le
-            // `<part-group>` doit alors rester pour porter l'imbrication.
-            if bracket.span == part.staves.len() && bracket.kind == 1 && staff.brackets.len() == 1 {
+            // L'accolade d'une partie à plusieurs portées est implicite dans
+            // MusicXML : MuseScore ne la filtre que lorsqu'elle ne couvre
+            // qu'une seule partie. Une portée vide non modélisée peut la faire
+            // dépasser `part.staves.len()` (piano d'une seule portée dans le
+            // modèle) ; elle reste implicite s'il n'y a pas de partie suivante.
+            // Elle est en revanche nécessaire si elle porte l'imbrication d'un
+            // groupe plus large (tests `ly_groups`), ou si elle couvre
+            // effectivement plusieurs parties.
+            let spans_other_part =
+                bracket.span > part.staves.len() && index + 1 < self.score.parts.len();
+            if bracket.kind == 1 && !spans_other_part && staff.brackets.len() == 1 {
                 continue;
             }
             // Un groupe peut tenir entièrement dans une seule partie à
