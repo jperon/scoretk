@@ -500,13 +500,7 @@ fn write_articulation_assigns(out: &mut String, index: &Index) {
         }
         let entnum = (u32::from(row.cmper1) << 16) | u32::from(row.cmper2);
         let stride = if row.tag == ASSIGN_CLASS { 10 } else { 5 };
-        for chunk in row
-            .words
-            .as_chunks::<10>()
-            .0
-            .iter()
-            .take(row.words.len() / stride)
-        {
+        for chunk in row.words.chunks_exact(stride) {
             let def = chunk[0];
             if def == 0 {
                 continue;
@@ -544,6 +538,30 @@ fn aggregate_details(index: &Index, tags: &[u16]) -> BTreeMap<(u16, u16), (Vec<u
         entry.1.extend_from_slice(&row.payload);
     }
     result
+}
+
+/// N-olets (`details/tuplet_def.cpp:19-22,66-84`). Les enregistrements
+/// courts ont cinq mots ; les longs quinze, avec les mêmes quatre premiers.
+fn write_tuplets(out: &mut String, index: &Index) {
+    const TUPLET_TAG: u16 = 0x5450; // "TP"
+    const TUPLET_CLASS: u16 = 0x0430;
+    for row in index.details(TUPLET_TAG).chain(index.details(TUPLET_CLASS)) {
+        if row.words.len() < 4 {
+            continue;
+        }
+        let entnum = (u32::from(row.cmper1) << 16) | u32::from(row.cmper2);
+        let stride = if row.words.len() >= 15 { 15 } else { 5 };
+        for (inci, chunk) in row.words.chunks_exact(stride).enumerate() {
+            let symbolic_num = u32::from(chunk[0]);
+            let symbolic_dur = u32::from(chunk[1]);
+            let ref_num = u32::from(chunk[2]);
+            let ref_dur = u32::from(chunk[3]);
+            out.push_str(&format!(
+                "<tupletDef entnum=\"{entnum}\" inci=\"{inci}\"><symbolicNum>{symbolic_num}</symbolicNum>\
+                 <symbolicDur>{symbolic_dur}</symbolicDur><refNum>{ref_num}</refNum><refDur>{ref_dur}</refDur></tupletDef>"
+            ));
+        }
+    }
 }
 
 /// Construit l'EnigmaXML minimal à partir de l'index.
@@ -647,6 +665,7 @@ pub fn enigma_xml(index: &Index, order: ByteOrder, epoch: Epoch) -> String {
     }
     write_smart_shape_marks(&mut out, index);
     write_articulation_assigns(&mut out, index);
+    write_tuplets(&mut out, index);
     out.push_str("</details>");
     write_entries(&mut out, index, order, epoch);
     out.push_str("<texts>");
