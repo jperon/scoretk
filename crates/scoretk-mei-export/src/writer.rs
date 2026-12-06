@@ -60,9 +60,19 @@ pub(crate) fn write(
     // LilyPond, MuseScore, CapXML et Finale n'ont que `BeamMode::Auto` dans le
     // modèle. Les groupes sont reconstitués ici, comme pour l'export MusicXML.
     let beams = Beams::new(score);
+    let mmrests = mmrest_covered(score);
     let mut measure_n = 0;
     let mut signatures = measure_signatures(score.measures.first());
     for (index, measure) in score.measures.iter().enumerate() {
+        if mmrests[index] {
+            // `@n` avance quand même : le saut est le porteur standard des
+            // mesures couvertes pour le lecteur MEI (et pour MuseScore).
+            convert::measure_to_mei(measure, &mut measure_n);
+            // Une volta peut se terminer sur une mesure couverte : son
+            // `</ending>` doit être écrit même sans `<measure>`.
+            write_ending_end(&mut xml, score, index, &mmrests);
+            continue;
+        }
         let current = measure_signatures(Some(measure));
         write_score_def_change(&mut xml, &signatures, &current);
         signatures = current;
@@ -78,7 +88,7 @@ pub(crate) fn write(
             &beams,
             options,
         );
-        write_ending_end(&mut xml, score, index);
+        write_ending_end(&mut xml, score, index, &mmrests);
     }
     // Une rupture sur la dernière mesure n'a pas de mesure suivante
     // devant elle : l'écrire après la mesure, où `readSectionElements`
@@ -109,6 +119,27 @@ pub(crate) fn write(
 /// `docs/agents/format-ref/mei.md` §6).
 fn round_trip_tstamp_denominator(measure: &scoretk_core::model::Measure) -> i64 {
     measure.nominal_len.denominator().max(1)
+}
+
+/// Mesures couvertes par un `<multiRest>` et donc absentes du MEI écrit.
+///
+/// *Guidelines* 5.1, ch. 5 : « The `<multiRest>` element is used to encode
+/// multiple measures of rest. » Un seul élément porte les `n` mesures : écrire
+/// aussi les `n-1` mesures couvertes fait graver `n` mesures par Verovio,
+/// alors que le MusicXML n'en grave qu'une pour le même groupe. Le lecteur MEI
+/// reconstruit les mesures couvertes depuis le saut de `@n`.
+fn mmrest_covered(score: &Score) -> Vec<bool> {
+    let mut covered = vec![false; score.measures.len()];
+    for (index, measure) in score.measures.iter().enumerate() {
+        let Some(count) = measure.multi_measure_rest else {
+            continue;
+        };
+        let end = (index + usize::from(count)).min(covered.len());
+        for hidden in covered[index + 1..end].iter_mut() {
+            *hidden = true;
+        }
+    }
+    covered
 }
 
 /// `@tstamp` (`data.NUMBER`, `att.timestamp`) with nine decimals: three
@@ -573,9 +604,18 @@ fn write_ending_start(xml: &mut XmlWriter, score: &Score, index: usize) {
 }
 
 /// `MeiExporter::writeEndingEnd` (`meiexporter.cpp:814`).
-fn write_ending_end(xml: &mut XmlWriter, score: &Score, index: usize) {
+fn write_ending_end(xml: &mut XmlWriter, score: &Score, index: usize, mmrests: &[bool]) {
     for spanner in &score.spanners {
         if spanner.kind == SpannerType::Volta && measure_at_end(score, spanner.end.tick) == index {
+            // Une mesure couverte par un `<multiRest>` n'est pas écrite : son
+            // `<ending>` n'a donc pas été ouvert et ne doit pas être fermé.
+            if mmrests
+                .get(measure_at(score, spanner.start.tick))
+                .copied()
+                .unwrap_or(false)
+            {
+                continue;
+            }
             xml.end_element();
         }
     }
@@ -2273,6 +2313,39 @@ mod tests {
                 .map(|transpose| transpose.chromatic),
             Some(-2)
         );
+    }
+
+    #[test]
+    fn a_multi_measure_rest_is_one_written_measure() {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno"));
+        let staff = score.add_staff(part);
+        let track = Track::new(staff, 0);
+        for index in 0..3 {
+            let mut measure = Measure::new(
+                index,
+                Fraction::from_integer(index as i64 * 4),
+                Fraction::new(4, 4),
+            );
+            let mut segment = Segment::new(SegmentType::ChordRest, measure.start_tick, 1);
+            let rest = ChordRest::rest(Duration::new(DurationType::Measure));
+            segment.set_element(track, SegmentItem::ChordRest(rest));
+            measure.add_segment(segment);
+            if index == 0 {
+                measure.multi_measure_rest = Some(3);
+            }
+            score.add_measure(measure);
+        }
+
+        let output = write(&score, &MeiOptions::default()).expect("MEI with a multi-measure rest");
+        assert_eq!(
+            output.matches("<measure ").count(),
+            1,
+            "MEI 5.1 `<multiRest>` covers the three measures: {output}"
+        );
+        assert!(output.contains("<multiRest "), "{output}");
+        let back = scoretk_mei_import::read_mei(output.as_bytes()).expect("read MEI");
+        assert_eq!(back.measures.len(), 3, "{output}");
     }
 
     /// MEI 5.1 `<beam>` est le seul porteur que Verovio grave comme ligature :
