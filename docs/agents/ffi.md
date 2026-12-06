@@ -1,7 +1,8 @@
 # C ABI (`scoretk-ffi`) for the KOReader Android plugin
 
 Why this crate exists, how it mirrors the engraving server, how to build and
-verify the two Android libraries, and what the plugin must do around them.
+verify the four Android libraries and the four static Linux servers, and what
+the plugin must do around them.
 The Kobo side keeps its static musl `scoretk-engrave-serve` process: its glibc
 2.11.1 cannot load a modern Rust `cdylib`. Android 10+ forbids `execve` of a
 file in an app's data directory but allows `dlopen`, so the plugin loads
@@ -83,22 +84,73 @@ is taller than the screen, exactly as in the line protocol.
 ## Building the Android libraries
 
 ```sh
-scripts/build-ffi-android.sh
+nice -n 19 ionice -c3 scripts/build-ffi-android.sh
 # -> target/android/arm64-v8a/libscoretk_ffi.so
 # -> target/android/armeabi-v7a/libscoretk_ffi.so
+# -> target/android/x86/libscoretk_ffi.so
+# -> target/android/x86_64/libscoretk_ffi.so
 ```
 
-The script re-execs itself in `nix develop .#android`. Rust (including
-`aarch64-linux-android` and `armv7-linux-androideabi` std) and the NDK come
-from nixpkgs through `rust-toolchain.toml` and `androidenv`; rustup is never
-asked to install anything. The API 21 clang wrappers link both libraries, the
-size-oriented `android` Cargo profile inherits `dist` (LTO, `opt-level = "s"`,
-stripping) and keeps `panic = "unwind"` for `catch_unwind`. Each output is
-stripped again with `llvm-strip`, checked with `file` and `llvm-readelf -h/-d`:
-`DT_NEEDED` must stay within `libc.so`, `libdl.so`, `libm.so`, `liblog.so`, and
-in practice only `libc`, `libdl` and `libm` are present — no `libc++_shared.so`
-to ship. Measured on 2026-12-06 after adding `serve`: 5 386 584 bytes
-(arm64-v8a) and 3 570 944 bytes (armeabi-v7a).
+The script re-execs itself in `nix develop .#android`. Rust (including the
+`aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android` and
+`x86_64-linux-android` std) and the NDK come from nixpkgs through
+`rust-toolchain.toml` and `androidenv`; rustup is never asked to install
+anything. The API 21 clang wrappers link all four libraries, the size-oriented
+`android` Cargo profile inherits `dist` (LTO, `opt-level = "s"`, stripping) and
+keeps `panic = "unwind"` for `catch_unwind`. Builds run one ABI at a time. Each
+output is stripped again with `llvm-strip`, checked with `file` and
+`llvm-readelf -h/-d`: `DT_NEEDED` must stay within `libc.so`, `libdl.so`,
+`libm.so`, `liblog.so`, and in practice only `libc`, `libdl` and `libm` are
+present — no `libc++_shared.so` to ship. Measured on 2026-12-06 after adding
+`serve` and the two x86 ABIs:
+
+| ABI | Rust target | Bytes | `file` |
+| --- | --- | ---: | --- |
+| `arm64-v8a` | `aarch64-linux-android` | 5 388 328 | 64-bit ARM aarch64 |
+| `armeabi-v7a` | `armv7-linux-androideabi` | 3 571 936 | 32-bit ARM EABI5 |
+| `x86` | `i686-linux-android` | 5 868 696 | 32-bit Intel i386 |
+| `x86_64` | `x86_64-linux-android` | 5 925 688 | 64-bit x86-64 |
+
+## Building the static Linux servers
+
+KOReader also runs on Linux readers: `scoretk-engrave-serve` is shipped as a
+static musl process for the four architectures, from Kobo Mini (glibc 2.11.1)
+to desktop x86_64.
+
+```sh
+nice -n 19 ionice -c3 scripts/build-engrave-serve-linux.sh all
+# or: ... <armv7|aarch64|i686|x86_64> for one architecture
+```
+
+Each binary lands in `target/<triple>/release/scoretk-engrave-serve`:
+
+| arch | Rust target | Bytes | `file` |
+| --- | --- | ---: | --- |
+| `armv7` | `armv7-unknown-linux-musleabihf` | 4 163 416 | 32-bit ARM EABI5, statically linked |
+| `aarch64` | `aarch64-unknown-linux-musl` | 3 600 656 | ARM aarch64, statically linked |
+| `i686` | `i686-unknown-linux-musl` | 4 496 752 | Intel i386, statically linked |
+| `x86_64` | `x86_64-unknown-linux-musl` | 4 233 496 | x86-64, static-pie linked |
+
+The script re-execs itself in `nix develop -c`: the musl std comes from
+`rust-toolchain.toml` and rustc's own `rust-lld` is the linker, so no cross gcc
+or zig is needed and rustup never installs anything. It uses `rust-lld` with
+`-C link-self-contained=yes -C target-feature=+crt-static`; the `release` output
+directory is kept while the size settings of `dist` (LTO, `opt-level = "s"`,
+one codegen unit, strip) are passed as `CARGO_PROFILE_RELEASE_*` environment
+overrides. Builds run one architecture at a time. Every output is checked with
+`file` for both the expected architecture and static linking (`statically
+linked` or `static-pie linked`). The host can execute the x86_64 binary, so the
+script also sends the simplest line-protocol command:
+
+```sh
+printf 'version\n' | target/x86_64-unknown-linux-musl/release/scoretk-engrave-serve
+# ok 0.1.0
+```
+
+`scripts/build-engrave-serve-kobo.sh` remains as a compatibility wrapper that
+calls the `armv7` case; there is no duplicate build logic. All four Rust musl
+targets are declared in `rust-toolchain.toml`, so the default and Android
+devShells share the same toolchain source of truth.
 
 ## Real-device smoke test
 

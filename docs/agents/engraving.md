@@ -2499,7 +2499,9 @@ mkdir -p tmp/serve-memory && cd tmp/serve-memory
 timeout 10 prlimit --as=2000000000 \
   ../../target/debug/examples/heap_cycle ../../tests/corpus/v3/moonlight.mscx
 
-# Kobo executable, static musl, already-installed target (no rustup mutation).
+# Static musl executables for the four Linux architectures (one at a time).
+nice -n 19 ionice -c3 scripts/build-engrave-serve-linux.sh all
+# The Kobo case alone (compatibility wrapper of the script above):
 nice -n 19 ionice -c3 scripts/build-engrave-serve-kobo.sh
 ```
 
@@ -2521,9 +2523,11 @@ KOReader, and that no SVG passes through the disk. On the private 1.7 MB
 score the device measurement is 5.2 MB for the conversion CLI; the helper's
 own device figure remains to be measured by the orchestrator.
 
-`scripts/build-engrave-serve-kobo.sh` produces a **statically linked,
-stripped 32-bit ARM EABI5 executable of 3,838,888 B** (3.66 MiB), with no
-glibc symbol dependency. This is above the 1.5 MB library budget of §1, which
+`scripts/build-engrave-serve-linux.sh` now produces a **statically linked,
+stripped 32-bit ARM EABI5 executable of 4,163,416 B** (3.97 MiB) for the Kobo,
+plus aarch64, i686 and x86_64 static musl executables; see `docs/agents/ffi.md`
+for the four targets, sizes and verifications. The `kobo` script is only a
+compatibility wrapper. This is above the 1.5 MB library budget of §1, which
 was written for a `cdylib`; the static process carries its own libc and Rust
 runtime. No Kobo run was performed here: the device test belongs to the
 orchestrator.
