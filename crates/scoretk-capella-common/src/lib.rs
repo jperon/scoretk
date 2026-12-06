@@ -30,7 +30,7 @@
 
 pub use scoretk_core::model::Layers;
 
-use scoretk_core::model::{tpc, ClefType, DurationType};
+use scoretk_core::model::{tpc, ArticulationType, ClefType, DurationType};
 
 /// Erreur commune aux deux directions CapXML.
 #[derive(Debug, thiserror::Error)]
@@ -199,6 +199,38 @@ pub fn articulation_code(text: &str) -> u8 {
         "weakBeat" => 7,
         "strongBeat" => 8,
         _ => 0,
+    }
+}
+
+/// `readCapxArticulation` → type d'articulation du modèle. Les huit codes sont
+/// représentés : la nuance métrique `weakBeat` devient `SoftAccent` et
+/// `strongBeat` devient `Stress`, comme dans les tables `ArticulationType`.
+pub const fn articulation_code_to_type(code: u8) -> Option<ArticulationType> {
+    match code {
+        1 => Some(ArticulationType::Staccato),
+        2 => Some(ArticulationType::Tenuto),
+        3 => Some(ArticulationType::Portato),
+        4 => Some(ArticulationType::Staccatissimo),
+        5 => Some(ArticulationType::Accent),
+        6 => Some(ArticulationType::Marcato),
+        7 => Some(ArticulationType::SoftAccent),
+        8 => Some(ArticulationType::Stress),
+        _ => None,
+    }
+}
+
+/// Type du modèle → code CapXML, pour l'écriture inverse.
+pub fn articulation_type_to_code(kind: &ArticulationType) -> Option<u8> {
+    match kind {
+        ArticulationType::Staccato => Some(1),
+        ArticulationType::Tenuto => Some(2),
+        ArticulationType::Portato => Some(3),
+        ArticulationType::Staccatissimo => Some(4),
+        ArticulationType::Accent => Some(5),
+        ArticulationType::Marcato => Some(6),
+        ArticulationType::SoftAccent => Some(7),
+        ArticulationType::Stress => Some(8),
+        _ => None,
     }
 }
 

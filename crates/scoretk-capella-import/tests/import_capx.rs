@@ -84,6 +84,39 @@ fn reads_dynamics_texts_and_spanners() {
     assert!(score.notes.iter().any(|note| note.tie_forward.is_some()));
 }
 
+/// Les huit codes `readCapxArticulation` (`capxml.cpp:360-383`) sont
+/// convertis en articulations du modèle, sans perte.
+#[test]
+fn reads_all_eight_articulation_codes() {
+    use scoretk_core::model::ArticulationType;
+
+    let score =
+        read_capx(&zip_xml(include_str!("data/articulations.score.xml"))).expect("CapXML valide");
+    let kinds: Vec<ArticulationType> = score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .filter_map(|segment| segment.chord_rest(Track::new(StaffId::from_index(0), 0)))
+        .filter_map(|chord_rest| chord_rest.chord_ref())
+        .flat_map(|chord| chord.articulations.iter())
+        .map(|articulation| articulation.kind.clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ArticulationType::Staccato,
+            ArticulationType::Tenuto,
+            ArticulationType::Portato,
+            ArticulationType::Staccatissimo,
+            ArticulationType::Accent,
+            ArticulationType::Marcato,
+            ArticulationType::SoftAccent,
+            ArticulationType::Stress,
+        ]
+    );
+    assert_eq!(score.report.lost(scoretk_core::model::Layers::EVENTS), 0);
+}
+
 #[test]
 fn reads_notes_measures_and_lyrics() {
     let score = read_capx(&capx()).expect("CapXML valide");

@@ -29,14 +29,15 @@ use std::collections::BTreeSet;
 use std::ops::Bound;
 
 use scoretk_capella_common::{
-    glyph_dynamic, pitch_str_to_midi, step_alter_to_tpc, step_index, Layers,
+    articulation_code_to_type, glyph_dynamic, pitch_str_to_midi, step_alter_to_tpc, step_index,
+    Layers,
 };
 use scoretk_core::model::{
-    Annotation, BarLineType, BeamMode, ChordRest, Clef, ClefType, Dynamic, Fermata, FermataType,
-    Fraction, GraceChord, GraceType, HairpinType, Key, KeySig, Lyrics, LyricsSyllabic, Measure,
-    Note, NoteHeadGroup, NoteId, Part, PartId, Placement, Score, Segment, SegmentItem, SegmentType,
-    Spanner, SpannerAnchor, SpannerType, Staff, StaffBracket, StaffId, StemDirection, TimeSig,
-    TimeSigType, Track, Tuplet, TupletId, VoltaInfo,
+    Annotation, Articulation, BarLineType, BeamMode, ChordRest, Clef, ClefType, Dynamic, Fermata,
+    FermataType, Fraction, GraceChord, GraceType, HairpinType, Key, KeySig, Lyrics, LyricsSyllabic,
+    Measure, Note, NoteHeadGroup, NoteId, Part, PartId, Placement, Score, Segment, SegmentItem,
+    SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StaffBracket, StaffId, StemDirection,
+    TimeSig, TimeSigType, Track, Tuplet, TupletId, VoltaInfo,
 };
 
 use crate::model::{Bracket, Capella, DrawObject, DurEvent, Event, Head, TupletSpec};
@@ -200,16 +201,6 @@ pub fn convert(cap: &Capella) -> Result<Score, crate::Error> {
                     );
                     for (id, pitch, begins) in notes {
                         ties.push((id, *dur_tick, track, pitch, begins));
-                    }
-                    if dur.articulation != 0 {
-                        // `capella.cpp:823-830` : les huit codes d'articulation
-                        // sont lus mais aucun n'est converti par 4.7.4.
-                        score.report.record(
-                            Layers::EVENTS,
-                            format!("articulation CapXML #{} non convertie", dur.articulation),
-                            Some(*dur_tick),
-                            Some(track),
-                        );
                     }
                     for draw in &dur.draw {
                         match draw {
@@ -603,6 +594,9 @@ fn build_duration(
             Some("down") => StemDirection::Down,
             _ => StemDirection::Auto,
         };
+        if let Some(kind) = articulation_code_to_type(dur.articulation) {
+            chord.articulations.push(Articulation::new(kind));
+        }
         for head in &dur.heads {
             let note = build_note(head);
             let pitch = note.pitch;

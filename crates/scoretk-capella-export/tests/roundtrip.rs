@@ -88,6 +88,30 @@ fn roundtrip_keeps_notes_lyrics_and_measures() {
 }
 
 #[test]
+fn roundtrip_keeps_all_articulation_codes() {
+    let xml = include_str!("../../scoretk-capella-import/tests/data/articulations.score.xml");
+    let original = read_capx(&zip_xml(xml)).unwrap();
+    let rewritten = roundtrip(xml);
+    let articulations = |score: &Score| {
+        score
+            .measures
+            .iter()
+            .flat_map(|measure| measure.segments.iter())
+            .filter_map(|segment| segment.chord_rest(Track::new(StaffId::from_index(0), 0)))
+            .filter_map(|chord_rest| chord_rest.chord_ref())
+            .flat_map(|chord| {
+                chord
+                    .articulations
+                    .iter()
+                    .map(|articulation| articulation.kind.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(articulations(&original), articulations(&rewritten));
+    assert_eq!(articulations(&rewritten).len(), 8);
+}
+
+#[test]
 fn roundtrip_keeps_grace_notes() {
     let xml = include_str!("../../scoretk-capella-import/tests/data/grace.score.xml");
     let original = read_capx(&zip_xml(xml)).unwrap();

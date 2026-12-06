@@ -30,8 +30,8 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use scoretk_capella_common::{
-    clef_type_to_name, duration_to_base, dynamic_glyph, format_time, step_index, Error, NS_2_0,
-    SCORE_ENTRY,
+    articulation_name, articulation_type_to_code, clef_type_to_name, duration_to_base,
+    dynamic_glyph, format_time, step_index, Error, NS_2_0, SCORE_ENTRY,
 };
 use scoretk_core::model::{
     Annotation, BarLineType, ChordRest, Fraction, LyricsSyllabic, Note, NoteId, Score, SegmentItem,
@@ -435,6 +435,20 @@ fn write_duration(
         &[],
     );
     write_duration_element(writer, score, chord_rest, bracket, measure_len);
+    if let Some(chord) = chord_rest.chord_ref() {
+        // `articulation/@type` est une liste XSD : les types CapXML sont
+        // réécrits sous leur nom exact, y compris `staccato tenuto`.
+        let names: Vec<&str> = chord
+            .articulations
+            .iter()
+            .filter_map(|articulation| {
+                articulation_type_to_code(&articulation.kind).and_then(articulation_name)
+            })
+            .collect();
+        if !names.is_empty() {
+            writer.tag_empty("articulation", &[("type", &names.join(" "))]);
+        }
+    }
     write_lyrics(writer, chord_rest);
     if !draws.is_empty() || bracket.is_some() {
         writer.start_element("drawObjects", &[]);
