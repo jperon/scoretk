@@ -289,6 +289,88 @@ fn write_entries(out: &mut String, index: &Index, order: ByteOrder) {
     out.push_str("</entries>");
 }
 
+/// Type de smart shape (`musxdom/SmartShape.h:290-307`). Seuls les
+/// trois types de liaison sont utiles au lecteur EnigmaXML.
+fn shape_type(value: u16) -> &'static str {
+    match value {
+        0 => "slurDown",
+        1 => "slurUp",
+        15 => "slurAuto",
+        _ => "other",
+    }
+}
+
+/// Valeur 32 bits dont le mot bas précède le mot haut (`smart_shape.cpp:243`).
+fn low_first_long(words: &[u16], word: usize) -> u32 {
+    let low = u32::from(words.get(word).copied().unwrap_or(0));
+    let high = u32::from(words.get(word + 1).copied().unwrap_or(0));
+    low | (high << 16)
+}
+
+/// Écrit les formes et leurs marques d'entrée (`others/smart_shape.cpp`,
+/// `details/smart_shape_entry_assign.cpp`). Les deux cadrages (classe 0x00d9
+/// et lignes fixes "Sx") ont la même numérotation de mots
+/// (`fixedSmartShapeFields`, `smart_shape.cpp:333-343`).
+fn write_smart_shapes(out: &mut String, index: &Index) {
+    const SHAPE_CLASS: u16 = 0x00d9; // `smart_shape.cpp:31`
+    const SHAPE_TAG: u16 = 0x5378; // "Sx"
+    let mut shapes: Vec<(u16, Vec<u16>)> = Vec::new();
+    for row in index.others(SHAPE_CLASS) {
+        if row.cmper1 != 0 && row.words.len() >= 22 {
+            shapes.push((row.cmper1, row.words.clone()));
+        }
+    }
+    let mut fixed: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
+    for row in index.others(SHAPE_TAG) {
+        fixed
+            .entry(row.cmper1)
+            .or_default()
+            .extend_from_slice(&row.words);
+    }
+    shapes.extend(fixed.into_iter().filter(|(_, words)| words.len() >= 22));
+    shapes.sort_by_key(|(cmper, _)| *cmper);
+
+    for (number, words) in shapes {
+        let name = shape_type(words[0]);
+        let staff = u32::from(words.get(3).copied().unwrap_or(0));
+        let measure = u32::from(words.get(4).copied().unwrap_or(0));
+        let entry = low_first_long(&words, 5);
+        let end_staff = u32::from(words.get(18).copied().unwrap_or(staff as u16));
+        let end_measure = u32::from(words.get(19).copied().unwrap_or(measure as u16));
+        let end_entry = low_first_long(&words, 20);
+        let entry_based = (words.get(1).copied().unwrap_or(0) & 0x4000) != 0
+            || (low_first_long(&words, 1) & (1 << 30)) != 0;
+        let endpoint = |staff: u32, measure: u32, entry: u32| {
+            let tag = if entry_based { "entryNum" } else { "edu" };
+            format!("<inst>{staff}</inst><meas>{measure}</meas><{tag}>{entry}</{tag}>")
+        };
+        out.push_str(&format!(
+            "<smartShape cmper=\"{number}\"><shapeType>{name}</shapeType>{}<startTermSeg><endPt>{}</endPt></startTermSeg>\
+             <endTermSeg><endPt>{}</endPt></endTermSeg></smartShape>",
+            if entry_based { "<entryBased/>" } else { "" },
+            endpoint(staff, measure, entry),
+            endpoint(end_staff, end_measure, end_entry)
+        ));
+    }
+}
+
+/// Marques d'entrée des formes (`smartShapeEntryMark` dans `details`).
+fn write_smart_shape_marks(out: &mut String, index: &Index) {
+    const MARK_CLASS: u16 = 0x0428;
+    const LYRIC_MARK_CLASS: u16 = 0x0429;
+    const MARK_TAG: u16 = 0x4578; // "Ex"
+    for tag in [MARK_CLASS, LYRIC_MARK_CLASS, MARK_TAG] {
+        for row in index.details(tag).chain(index.others(tag)) {
+            let entnum = (u32::from(row.cmper1) << 16) | u32::from(row.cmper2);
+            for shape in row.words.as_chunks::<5>().0.iter().map(|chunk| chunk[0]) {
+                out.push_str(&format!(
+                    "<smartShapeEntryMark entnum=\"{entnum}\" inci=\"0\"><shapeNum>{shape}</shapeNum></smartShapeEntryMark>"
+                ));
+            }
+        }
+    }
+}
+
 /// Construit l'EnigmaXML minimal à partir de l'index.
 pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
     const STAFF: u16 = 0x00e7; // `others/staff.cpp:172`
@@ -354,6 +436,7 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
             ));
         }
     }
+    write_smart_shapes(&mut out, index);
     out.push_str("</others><details>");
     for row in index.details(GFRAME) {
         if row.cmper1 == 0 || row.cmper2 == 0 || row.cmper1 >= 32767 {
@@ -381,6 +464,7 @@ pub fn enigma_xml(index: &Index, order: ByteOrder) -> String {
             ));
         }
     }
+    write_smart_shape_marks(&mut out, index);
     out.push_str("</details>");
     write_entries(&mut out, index, order);
     out.push_str("<texts>");
