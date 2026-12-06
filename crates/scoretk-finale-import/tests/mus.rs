@@ -289,3 +289,36 @@ fn legacy_and_finale_converted_scores_have_the_same_musical_counts() {
     assert_eq!(legacy.notes.len(), converted.notes.len());
     assert_eq!(lyric_count(&legacy), lyric_count(&converted));
 }
+
+/// Noms des paires versionnées `.mus` / `.musx` utilisées comme oracle.
+pub const VERSIONED_FIXTURES: &[&str] = &[
+    "F100-note",
+    "F100-tuplet",
+    "F300-slur",
+    "F2002-16ths",
+    "F2005-clef-baseline",
+    "F2008-16ths",
+    "F2008-F2006-lyric-vcs",
+    "F2008-BE-text-inserts",
+    "F2008-parts-voiced",
+    "F2012-slur-part",
+    "F2012-chord",
+    "F2012-noteartexp",
+    "F2012-piano",
+    "F2012-jwtempo",
+];
+
+#[test]
+fn versioned_fixture_pairs_are_present() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    for name in VERSIONED_FIXTURES {
+        let legacy = root.join(format!("{name}.mus"));
+        let converted = root.join("-finale27").join(format!("{name}.musx"));
+        assert!(legacy.is_file(), "fixture manquante : {}", legacy.display());
+        assert!(
+            converted.is_file(),
+            "oracle manquant : {}",
+            converted.display()
+        );
+    }
+}
