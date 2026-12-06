@@ -11489,14 +11489,38 @@ engraved glyph instead.
 The fix is in `scoretk-midi-export`'s `repeat_list.rs`: `measure_ends_repeat()`
 treats a positive `repeat_count` as a repeat end as well as `EndRepeat`, for
 both the `RepeatEnd` element and the volta-closing condition around jumps. The
-model, the engraved bar lines and the volta hooks are untouched: the
-`read_encantada` and `repeat_marks` tests stay green.
+volta hooks are untouched: the `read_encantada` and `repeat_marks` tests stay
+green. §67 restores the repeat dots on that same bar.
 
 New focused test `crates/scoretk-lilypond-import/tests/unfold_repeats.rs`:
 `partituer.ly` (with its `noaten.ily` include) exports exactly the 332 reference
 pitches, `write_midi_with_timemap` returns byte-identical MIDI and 100 played
-measures (25 × passes 1–4), while the final bar remains `End`. `Encantada`
-`--ly-score 0` plays the written measures `[0, 1, 2, 1, 3, 4]` with passes
-`[1, 1, 1, 2, 2, 2]`: six played measures from the upbeat, the repeated body,
-the two `\alternative`s and the closing measure. `node-smoke.mjs` covers both
-MIDI paths (cases 23 and 24) against the same LilyPond reference.
+measures (25 × passes 1–4); §67 changes that closing bar to `EndRepeat`.
+`Encantada` `--ly-score 0` plays the written measures `[0, 1, 2, 1, 3, 4]` with
+passes `[1, 1, 1, 2, 2, 2]`: six played measures from the upbeat, the repeated
+body, the two `\alternative`s and the closing measure. `node-smoke.mjs` covers
+both MIDI paths (cases 23 and 24) against the same LilyPond reference.
+
+## 67. Final repeat dots with an explicit `|.`
+
+The §66 fix treated the `End` bar left by `\bar "|."` as a repeat end only in
+the MIDI `RepeatList`: the engraved barline still lacked the two dots. A
+minimal fixture rendered both ways (`scoretk … -o .svg` then `rsvg-convert`,
+and `lilypond --png`) showed `|:` at the start and only a thin + heavy stroke at
+the end, while a `\repeat volta` without `\bar "|."` drew `:|.` in both
+engravers. LilyPond 2.26 actually lets an explicit `\bar "|."` overwrite the
+closing repeat sign; the project keeps the repeat sign, whose `EndRepeat` glyph
+`BarCode(5)` already carries the heavy final stroke of `:|.`.
+
+`builder::place_repeat_bar` now writes `EndRepeat` at a repeat boundary even
+when a `\bar "|."` (or a coincident `\bar "||"`) set the measure's end bar. A
+`\bar "||"` inside the measure or on an earlier boundary is untouched, and a
+start bar is still left alone. `sync_end_bar_segments` carries the type onto the
+measure's final segment, which is the one the engraver draws. `repeat_count`
+remains on the same measure, so the §66 playback fix still applies.
+
+`unfold_repeats.rs` now checks the visual type (`EndRepeat`) and the
+synchronised final segment, and adds a `\bar "||"` case (the inner double bar
+stays at its tick, the repeat dots survive). The `partituer` reference is still
+byte-identical and plays four passes; `read_encantada`, `repeat_marks`, the
+`repeat_list` unit tests and `read_corpus` (27/56 core, 5/56 full) stay green.

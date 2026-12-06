@@ -4094,8 +4094,10 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
 /// d'`Encantada.ly`) ou finir avant la fin de la mesure : la barre est alors
 /// un segment `BarLine` à ce tick, comme pour un `\bar` explicite. Sur une
 /// frontière, le champ de mesure sert, et la reprise l'emporte sur un
-/// `\bar "||"` voisin (LilyPond grave les deux marques), sauf sur `|.` qui
-/// reste la barre finale.
+/// `\bar "||"` voisin. Un `\bar "|."` placé juste après la reprise ne doit pas
+/// effacer ses points : `EndRepeat` porte déjà le trait épais final de la
+/// barre finale (`:|.`, `layout.rs`/`place_barline`), et il reste détectable
+/// comme fin de reprise par le déroulement MIDI.
 fn place_repeat_bar(score: &mut Score, tick: Fraction, start: bool, kind: BarLineType) {
     let boundary = |measure: &scoretk_core::model::Measure| {
         if start {
@@ -4128,12 +4130,15 @@ fn place_repeat_bar(score: &mut Score, tick: Fraction, start: bool, kind: BarLin
     } else {
         measure.end_bar_line
     };
-    if current == BarLineType::End {
-        return;
-    }
     if start {
+        if current == BarLineType::End {
+            return;
+        }
         measure.start_bar_line = kind;
     } else {
+        // `\bar "|."` après un `\repeat volta` pose `End` sur cette même
+        // frontière : la fin de reprise prend le pas, sans perdre le trait
+        // épais de la barre finale (`BarCode(5)` le dessine comme `:|.`).
         measure.end_bar_line = kind;
     }
 }
