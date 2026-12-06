@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Copyright (C) 2026 jperon
+#
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 3 as published by
+# the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+# more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see the LICENSE file at the root of this repository or
+# <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+# Fast subset of .github/workflows/ci.yml: the corpus compliance tests and the
+# FFI ABI checksum. These caught the part-group regression locally in seconds;
+# `nice -n 19` keeps a push from starving interactive work.
+# Activation: git config core.hooksPath .githooks (devShell's shellHook does it).
+# Details: docs/agents/developpement.md, § Pre-commit hook.
+
+set -eu
+
+printf 'pre-push: corpus compliance tests and FFI ABI checksum\n'
+if ! nice -n 19 nix develop -c cargo test -p scoretk --test e2e_corpus --test instruments_corpus -p scoretk-ffi --test abi; then
+    printf '%s\n' \
+        'pre-push: a compliance test failed; push blocked.' \
+        'Fix the regression before pushing, or run the same command locally.' >&2
+    exit 1
+fi
