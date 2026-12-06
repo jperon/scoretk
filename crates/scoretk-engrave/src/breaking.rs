@@ -142,7 +142,7 @@ fn collect_systems(
         // The last fixed segment of the final system is the generated end
         // barline (`endBarWidth` + `endBarDistance`), not a spring
         // (`horizontalspacing.cpp:1135-1152`).
-        let end_bar = if atoms[first + count - 1].end_bar.0 == 3 {
+        let end_bar = if matches!(atoms[first + count - 1].end_bar.0, 3 | 5) {
             THICK_BARLINE_WIDTH + BARLINE_SEPARATION
         } else {
             0

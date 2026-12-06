@@ -26,7 +26,8 @@
 use scoretk_core::model::{
     BarLine, BarLineType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction,
     Jump, KeySig, Marker, MarkerType, Measure, Note, Part, Placement, RepeatMark, Score, Segment,
-    SegmentItem, SegmentType, Staff, StemDirection, TimeSig, Track,
+    SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, StemDirection, TimeSig,
+    Track, VoltaInfo,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -593,5 +594,120 @@ fn a_double_bar_line_is_not_drawn_like_a_final_one() {
     assert!(
         thin >= 3,
         "the double bar line and the final thin stroke must stay distinct, got {thin} thin strokes"
+    );
+}
+
+#[test]
+fn start_repeat_at_an_inner_measure_boundary_is_drawn() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let first = rest_measure(0);
+    score.add_measure(first);
+    let mut second = rest_measure(1);
+    second.start_bar_line = BarLineType::StartRepeat;
+    score.add_measure(second);
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let dots: Vec<i32> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { w, h, .. }
+                if item.kind == ItemKind::BarLine
+                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2
+                    && h == w =>
+            {
+                Some(w)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dots.len(), 2, "start-repeat dots at the inner boundary");
+}
+
+#[test]
+fn repeat_bar_lines_carry_a_heavy_stroke_and_dots() {
+    let mut score = repeat_score();
+    score.measures[0].start_bar_line = BarLineType::StartRepeat;
+    score.measures[1].end_bar_line = BarLineType::EndRepeat;
+    score.measures[1].repeat_count = 2;
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let mut thin = 0;
+    let mut thick = 0;
+    let mut dots = 0;
+    for item in &list.items {
+        if item.kind != ItemKind::BarLine {
+            continue;
+        }
+        if let Geometry::Rect { w, h, .. } = item.geometry {
+            if w == scoretk_engrave::style::THIN_BARLINE_WIDTH && h > scoretk_engrave::SP {
+                thin += 1;
+            } else if w == scoretk_engrave::style::THICK_BARLINE_WIDTH {
+                thick += 1;
+            } else if w == scoretk_engrave::style::THIN_BARLINE_WIDTH * 2 && h == w {
+                dots += 1;
+            }
+        }
+    }
+    assert!(thick >= 2, "|: and :| need a heavy stroke each: {thick}");
+    assert!(thin >= 2, "|: and :| need a thin stroke each: {thin}");
+    assert_eq!(dots, 4, "two dots on each repeat bar line");
+}
+
+#[test]
+fn a_volta_draws_its_bracket_over_the_spanned_measures() {
+    let mut score = repeat_score();
+    let mut volta = Spanner::new(
+        SpannerType::Volta,
+        SpannerAnchor::new(Fraction::ZERO, Track::from_raw(0)),
+        SpannerAnchor::new(Fraction::new(2, 1), Track::from_raw(0)),
+    );
+    volta.text = Some("1.".to_owned());
+    volta.volta = Some(VoltaInfo {
+        endings: vec![1],
+        closed: true,
+    });
+    score.add_spanner(volta);
+
+    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let list = engraver.page(0);
+    let brackets: Vec<i32> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { w, h, .. }
+                if item.kind == ItemKind::Volta
+                    && w > scoretk_engrave::SP
+                    && h < scoretk_engrave::SP / 4 =>
+            {
+                Some(w)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        brackets.len(),
+        1,
+        "one bracket for the one volta: {brackets:?}"
+    );
+    assert!(
+        brackets[0] > scoretk_engrave::SP * 4,
+        "the bracket spans both measures: {}",
+        brackets[0]
+    );
+    let label_kinds: Vec<_> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Volta)
+        .map(|item| item.geometry)
+        .collect();
+    assert!(
+        label_kinds
+            .iter()
+            .any(|geometry| matches!(geometry, Geometry::Text { .. })),
+        "the label is drawn with the bracket: {label_kinds:?}"
     );
 }

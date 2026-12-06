@@ -1323,8 +1323,8 @@ pub fn shared_segment_x(x: i32, segment: u16, grid: &SharedMeasure, left: i32) -
 /// `barlineSeparation` (`styledef.cpp:147,149`).
 fn system_right_edge(atom: &MeasureAtom, x: i32) -> i32 {
     match atom.end_bar.0 {
-        3 => x + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
-        2 | 1 => x + THIN_BARLINE_WIDTH / 2,
+        3 | 5 => x + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
+        2 | 1 | 4 | 6 => x + THIN_BARLINE_WIDTH / 2,
         _ => x,
     }
 }
@@ -1404,6 +1404,7 @@ fn place_measure(
     rest_offsets: &[i32],
     skip_rests: &[bool],
     mag: i32,
+    next_start_bar: crate::atoms::BarCode,
 ) -> i32 {
     for (index, event) in atom.events.iter().enumerate() {
         // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) keeps
@@ -1468,7 +1469,15 @@ fn place_measure(
     // last segment's right edge, shared by all staves of the system.
     let bar_x = left + grid.end();
     if draw_end_bar && lines > 0 {
-        place_barline(out, atom.end_bar, bar_x, system_y, bar_height);
+        // A start-repeat on the next measure is the same bar line as this
+        // measure's end: draw its dots and heavy stroke here instead of a
+        // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
+        let end_bar = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
+            next_start_bar
+        } else {
+            atom.end_bar
+        };
+        place_barline(out, end_bar, bar_x, system_y, bar_height);
     }
     grid.end()
 }
@@ -1520,7 +1529,83 @@ fn place_barline(out: &mut DisplayList, code: crate::atoms::BarCode, x: i32, y: 
                 height,
             ));
         }
+        // `|:` is a heavy stroke followed by a thin one and two dots inside
+        // the repeated passage, `:|` the mirror image. The dots are small
+        // filled rectangles at the first and third quarter of the staff span;
+        // `BarCode` keeps them distinct from a plain double bar line.
+        4..=6 => {
+            let start = code.0 == 4;
+            let both = code.0 == 6;
+            if start {
+                out.push(DisplayItem::rect(
+                    ItemKind::BarLine,
+                    x - THICK_BARLINE_WIDTH / 2,
+                    y,
+                    THICK_BARLINE_WIDTH,
+                    height,
+                ));
+                out.push(DisplayItem::rect(
+                    ItemKind::BarLine,
+                    x + BARLINE_SEPARATION - w / 2,
+                    y,
+                    w,
+                    height,
+                ));
+            } else {
+                out.push(DisplayItem::rect(
+                    ItemKind::BarLine,
+                    x - w / 2,
+                    y,
+                    w,
+                    height,
+                ));
+                out.push(DisplayItem::rect(
+                    ItemKind::BarLine,
+                    x + BARLINE_SEPARATION,
+                    y,
+                    THICK_BARLINE_WIDTH,
+                    height,
+                ));
+                if both {
+                    out.push(DisplayItem::rect(
+                        ItemKind::BarLine,
+                        x + BARLINE_SEPARATION * 2 - w / 2,
+                        y,
+                        w,
+                        height,
+                    ));
+                }
+            }
+            let dot = w * 2;
+            let left_dots = !start;
+            let right_dots = start || both;
+            if left_dots {
+                place_repeat_dots(out, x - dot - dot / 2, y, height, dot);
+            }
+            if right_dots {
+                let edge = if start {
+                    x + BARLINE_SEPARATION + dot / 2
+                } else {
+                    x + BARLINE_SEPARATION * 2 + dot / 2
+                };
+                place_repeat_dots(out, edge, y, height, dot);
+            }
+        }
         _ => {}
+    }
+}
+
+/// The two dots of a repeat bar line, centred in the first and third quarter
+/// of its span.
+fn place_repeat_dots(out: &mut DisplayList, x: i32, y: i32, height: i32, dot: i32) {
+    for fraction in [1, 3] {
+        out.push(DisplayItem::rect(
+            ItemKind::BarLine,
+            x - dot / 2,
+            y + height * fraction / 4 - dot / 2,
+            dot,
+            dot,
+        ));
     }
 }
 
@@ -3450,7 +3535,7 @@ fn place_directions(
                         staff_mag,
                     );
                 }
-                DirectionKind::Volta { text } => {
+                DirectionKind::Volta { text, end_measure } => {
                     // `voltaPosition` is left aligned and `voltaPosAbove`
                     // puts the label 3 sp above the staff
                     // (`styledef.cpp:633,613`, `tlayout.cpp:6498`).
@@ -3459,6 +3544,34 @@ fn place_directions(
                     } else {
                         y + VOLTA_POS_ABOVE
                     };
+                    // `TLayout::layoutVoltaSegment` (`tlayout.cpp:6498`) also
+                    // draws the bracket over the spanner's measures. A volta
+                    // crossing a system is clipped at that system's right
+                    // edge, like MuseScore's system-split volta segments.
+                    let end_local = end_measure
+                        .saturating_sub(system.first)
+                        .min(system.count.saturating_sub(1))
+                        .max(measure);
+                    let bracket_end = measure_x
+                        + grids[measure..=end_local]
+                            .iter()
+                            .map(|grid| grid.end())
+                            .sum::<i32>();
+                    let bracket_width = (bracket_end - measure_x).max(0);
+                    let bracket_y = if below {
+                        baseline + volta_em
+                    } else {
+                        baseline - volta_em
+                    };
+                    if bracket_width > 0 {
+                        out.push(DisplayItem::rect(
+                            ItemKind::Volta,
+                            measure_x,
+                            bracket_y,
+                            bracket_width,
+                            THIN_BARLINE_WIDTH / 2,
+                        ));
+                    }
                     place_text_baseline(
                         out,
                         ItemKind::Volta,
@@ -3758,6 +3871,10 @@ pub fn build_page_with_skylines(
                     &rest_offsets,
                     &skip_rests,
                     staff_mag,
+                    staff_atoms
+                        .get(system.first + measure + 1)
+                        .filter(|_| measure + 1 < system.count)
+                        .map_or(crate::atoms::BarCode(0), |next| next.start_bar),
                 );
                 x += grids[measure].end();
                 event_offset += atom.events.len();

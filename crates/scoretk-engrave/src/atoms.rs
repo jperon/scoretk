@@ -274,10 +274,11 @@ pub enum DirectionKind {
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
     RehearsalMark { text: String },
-    /// Label of a volta spanner (`engraving/dom/volta.h`), 11 pt
+    /// Label and span of a volta spanner (`engraving/dom/volta.h`), 11 pt
     /// (`styledef.cpp:620`). Kept once per measure on the top staff, like a
-    /// repeat mark, since a volta is a system decoration.
-    Volta { text: String },
+    /// repeat mark, since a volta is a system decoration. `end_measure` is
+    /// the model index of its last measure, used to draw the bracket.
+    Volta { text: String, end_measure: usize },
 }
 
 /// One direction of a measure atom.
@@ -456,7 +457,8 @@ impl Atom {
     }
 }
 
-/// Bar-line code: 0 none, 1 single, 2 double, 3 final.
+/// Bar-line code: 0 none, 1 single, 2 double, 3 final, 4 start repeat,
+/// 5 end repeat, 6 end-start repeat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BarCode(pub u8);
 
@@ -1435,15 +1437,18 @@ fn bar_code(kind: BarLineType) -> BarCode {
     match kind {
         BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
         BarLineType::Double
-        | BarLineType::StartRepeat
-        | BarLineType::EndRepeat
-        | BarLineType::EndStartRepeat
         | BarLineType::DoubleShort
         | BarLineType::Dotted
         | BarLineType::DoubleDotted
         | BarLineType::Broken
         | BarLineType::Dashed => BarCode(2),
         BarLineType::End => BarCode(3),
+        // A repeat is a heavy/light (or light/heavy) double bar with the dots
+        // on the inside of the repeated passage. Folding it into a plain
+        // double bar loses the repeat sign.
+        BarLineType::StartRepeat => BarCode(4),
+        BarLineType::EndRepeat => BarCode(5),
+        BarLineType::EndStartRepeat => BarCode(6),
     }
 }
 
@@ -3405,7 +3410,7 @@ pub fn compute_with_metrics(
             let Some(measure) = score.measures.get(atom.ordinal) else {
                 continue;
             };
-            let mut labels: Vec<String> = Vec::new();
+            let mut labels: Vec<(String, usize)> = Vec::new();
             for spanner in &score.spanners {
                 if spanner.kind != SpannerType::Volta || !spanner.visible {
                     continue;
@@ -3418,13 +3423,23 @@ pub fn compute_with_metrics(
                 {
                     continue;
                 }
-                if labels.iter().any(|label| label == text) {
+                let end_measure = score
+                    .measures
+                    .iter()
+                    .position(|end| end.end_tick() >= spanner.end.tick)
+                    .unwrap_or(atom.ordinal)
+                    .max(atom.ordinal);
+                if labels
+                    .iter()
+                    .any(|(label, end)| label == text && *end == end_measure)
+                {
                     continue;
                 }
-                labels.push(String::from(text));
+                labels.push((String::from(text), end_measure));
                 atom.directions.push(DirectionAtom {
                     kind: DirectionKind::Volta {
                         text: String::from(text),
+                        end_measure,
                     },
                     x: 0,
                     segment: 0,
