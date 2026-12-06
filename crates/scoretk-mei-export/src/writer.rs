@@ -65,6 +65,11 @@ pub(crate) fn write(
     // modèle. Les groupes sont reconstitués ici, comme pour l'export MusicXML.
     let beams = Beams::new(score);
     let mmrests = mmrest_covered(score);
+    let end_bar_lines = effective_end_bar_lines(score, &mmrests);
+    let context = WriteContext {
+        beams: &beams,
+        end_bar_lines: &end_bar_lines,
+    };
     let mut measure_n = 0;
     let mut signatures = measure_signatures(score.measures.first());
     for (index, measure) in score.measures.iter().enumerate() {
@@ -89,7 +94,7 @@ pub(crate) fn write(
             measure,
             index,
             &mut measure_n,
-            &beams,
+            &context,
             options,
         );
         write_ending_end(&mut xml, score, index, &mmrests);
@@ -144,6 +149,54 @@ fn mmrest_covered(score: &Score) -> Vec<bool> {
         }
     }
     covered
+}
+
+/// Precomputed facts shared by `write_measure` and `write_layer`.
+struct WriteContext<'a> {
+    beams: &'a Beams,
+    end_bar_lines: &'a [BarLineType],
+}
+
+/// Effective right barline of every *written* `<measure>`, including the
+/// measures covered by a `<multiRest>` (`01- Magnificat.mscz`: the visible
+/// `<measure n="76">` covers 15 measures and the final bar belongs to the last
+/// one). `writeScore` omits the covered measures, so their barline would be
+/// lost without this pass. An implicit final bar is added exactly where the
+/// MusicXML writer adds one (`end_bar_line_type`, `repeats.rs`): on the last
+/// measure when neither `Measure::end_bar_line` nor an `EndBarLine` segment
+/// says otherwise. *Guidelines* 5.1 `att.measure/@right`, `data.BARRENDITION`.
+fn effective_end_bar_lines(score: &Score, mmrests: &[bool]) -> Vec<BarLineType> {
+    let track = Track::new(scoretk_core::model::StaffId::from_index(0), 0);
+    score
+        .measures
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let mut last = index;
+            while mmrests.get(last + 1).copied().unwrap_or(false) {
+                last += 1;
+            }
+            let source = &score.measures[last];
+            let explicit = source
+                .segments
+                .iter()
+                .filter(|segment| {
+                    segment.kind == SegmentType::EndBarLine && segment.tick == source.end_tick()
+                })
+                .filter_map(|segment| segment.element(track))
+                .find_map(|item| match item {
+                    SegmentItem::BarLine(bar) => Some(bar.kind),
+                    _ => None,
+                });
+            let kind = explicit.unwrap_or(source.end_bar_line);
+            if explicit.is_none() && kind == BarLineType::Normal && last + 1 == score.measures.len()
+            {
+                BarLineType::End
+            } else {
+                kind
+            }
+        })
+        .collect()
 }
 
 /// `@tstamp` (`data.NUMBER`, `att.timestamp`) with nine decimals: three
@@ -632,9 +685,10 @@ fn write_measure(
     measure: &scoretk_core::model::Measure,
     index: usize,
     measure_n: &mut i32,
-    beams: &Beams,
+    context: &WriteContext<'_>,
     options: &MeiOptions,
 ) {
+    let end_bar_line = context.end_bar_lines[index];
     // `MeiExporter::writeScore` (`meiexporter.cpp:296-307`) writes the break
     // *before* the measure that follows it; the reader attaches it to the
     // previous measure (`meiimporter.cpp:1502-1543`).
@@ -661,6 +715,16 @@ fn write_measure(
     ) && !attrs.iter().any(|(key, _)| key == "n")
     {
         attrs.push(("n".to_owned(), (index + 1).to_string()));
+    }
+    // `@right` porte la barre de la dernière mesure du groupe de multi-repos
+    // (et la barre finale implicite), même quand cette mesure n'est pas écrite.
+    if end_bar_line != BarLineType::Normal {
+        let value = convert::barline_to_mei(end_bar_line).to_owned();
+        if let Some((_, right)) = attrs.iter_mut().find(|(key, _)| key == "right") {
+            *right = value;
+        } else {
+            attrs.push(("right".to_owned(), value));
+        }
     }
     attrs.insert(0, ("xml:id".to_owned(), format!("m{index}")));
     let refs: Vec<(&str, &str)> = attrs
@@ -692,7 +756,7 @@ fn write_measure(
         );
         for voice in 0..VOICES as u8 {
             let track = Track::new(staff_id, voice);
-            write_layer(xml, score, measure, track, voice, index, beams);
+            write_layer(xml, score, measure, track, voice, index, context.beams);
         }
         xml.end_element();
     }
