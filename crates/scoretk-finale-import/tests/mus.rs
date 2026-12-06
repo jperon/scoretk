@@ -324,3 +324,13 @@ fn versioned_fixture_pairs_are_present() {
         );
     }
 }
+
+#[test]
+fn dcl_era_fixtures_are_read() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/legacy-mus");
+    for name in ["F2002-16ths", "F2005-clef-baseline"] {
+        let bytes = std::fs::read(root.join(format!("{name}.mus"))).unwrap();
+        let score = read_mus(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(!score.measures.is_empty(), "{name}");
+    }
+}
