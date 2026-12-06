@@ -62,6 +62,7 @@ fixture. `decode.rs` also runs against the real corpus when
 | `entry/dura` | `Duration`: highest bit gives the note value, lower bits the dots; `1024` = quarter |
 | `entry/note` (`harmLev`, `harmAlt`, `showAcci`, `tieStart`, `tieEnd`) | `Note` (pitch, TPC, accidental, tie links); pitch uses the tonal-centre tables of musxdom |
 | `entry/isNote` absent | `Rest` |
+| Staff/measure with no `gfhold` entries | `ChordRest::full_measure_rest()` (as musx2mxl's `add_rest_to_empty_measure`) |
 | `details/tupletDef` (`symbolicNum`, `symbolicDur`, `refNum`, `refDur`) on a `tupletStart` entry | `Tuplet` (ratio, base length, span) |
 | `details/lyrDataVerse`/`lyrDataChorus`/`lyrDataSection` + `texts/verse` | `Lyrics` (one `verse` per lyric block, syllabic from hyphens) |
 | `others/measExprAssign` → `others/textExprDef` → `texts/expression` | `Dynamic` for recognised text, otherwise `StaffText` |
@@ -89,14 +90,14 @@ denigma, plus the Corelli file from the music21 corpus (CC-BY per its
 | --- | --- | --- | --- | --- |
 | `1grave` | 3 / 2 | 19 / 19 | 259 / 259 | 59 / 59 |
 | `clarinet38` | 1 / 1 | 1 / 1 | 3 / 3 | 0 / 0 |
-| `crazy_jumps` | 1 / 1 | 8 / 8 | 20 / 23 | 0 / 0 |
-| `cross_staffs` | 1 / 2 | 6 / 6 | 15 / 22 | 0 / 0 |
+| `crazy_jumps` | 1 / 1 | 8 / 8 | 23 / 23 | 0 / 0 |
+| `cross_staffs` | 1 / 2 | 6 / 6 | 24 / 22 | 0 / 0 |
 | `drumset` | 1 / 1 | 2 / 2 | 6 / 6 | 0 / 0 |
-| `endingtext` | 1 / 1 | 31 / 31 | 0 / 31 | 0 / 0 |
+| `endingtext` | 1 / 1 | 31 / 31 | 31 / 31 | 0 / 0 |
 | `exprlayers` | 1 / 1 | 1 / 1 | 7 / 7 | 0 / 0 |
-| `finale_maestro_default` | 1 / 1 | 31 / 31 | 0 / 31 | 0 / 0 |
+| `finale_maestro_default` | 1 / 1 | 31 / 31 | 31 / 31 | 0 / 0 |
 | `grace_tuplet` | 1 / 1 | 1 / 1 | 9 / 9 | 0 / 0 |
-| `key77` | 1 / 4 | 5 / 5 | 32 / 44 | 0 / 0 |
+| `key77` | 1 / 4 | 5 / 5 | 44 / 44 | 0 / 0 |
 | `nested_tuplets` | 1 / 1 | 1 / 1 | 9 / 9 | 0 / 0 |
 | `ottavas` | 1 / 1 | 2 / 2 | 7 / 7 | 0 / 0 |
 | `quintuplet` | 1 / 1 | 1 / 1 | 6 / 6 | 0 / 0 |
@@ -104,11 +105,16 @@ denigma, plus the Corelli file from the music21 corpus (CC-BY per its
 | `syllables` | 1 / 1 | 5 / 5 | 20 / 20 | 16 / 16 |
 | `tie_across_gap` | 1 / 2 | 2 / 2 | 22 / 22 | 0 / 0 |
 | `tupletSimple` | 1 / 1 | 1 / 1 | 4 / 4 | 0 / 0 |
-| `wordext` | 1 / 1 | 4 / 4 | 13 / 15 | 6 / 6 |
+| `wordext` | 1 / 1 | 4 / 4 | 15 / 15 | 6 / 6 |
 | `wordexts` | 1 / 1 | 2 / 2 | 8 / 8 | 4 / 4 |
 
-Measure counts and syllable counts match on all 19 files; note/rest counts
-match exactly on 13 of 19. The remaining gaps are explained in § 5.
+Measure counts and syllable counts match on all 19 files; note/rest totals
+now match on 18 of 19. `cross_staffs` is 24/22: musx2mxl emits one synthesized
+rest per *measure* (its lookup is staff-agnostic), while scoretk emits one
+full-measure rest per empty *staff*, which is musically more precise. The
+reference Finale export `1grave.xml` is also checked measure by measure:
+57 `<measure>` elements and 80/77/102 `<note>` elements per part, identical
+to our output (regression test `reference_corelli_counts_are_reproduced_measure_by_measure`).
 
 Reproduction:
 
@@ -123,9 +129,12 @@ SCORETK_FINALE_CORPUS_DIR=/path/to/corpus \
   one staff (`1grave`, `key77`, `cross_staffs`, `tie_across_gap`): we create
   one part per `partDef`, while the oracle groups staves by instrument.
   Musical content is preserved; the number of `<score-part>` differs.
-- **Part-view staff 32767** (`cmper=65400` in `instUsed`) is skipped. In
-  `endingtext` and `finale_maestro_default` all the notes are stored only in
-  that pseudo staff, so our score is empty for those two template files.
+- **Part-view staff 32767** (`cmper=65400` in `instUsed`) is skipped: musx2mxl
+  never exports its entries. In `endingtext` and `finale_maestro_default` the
+  only `<note>` elements of the oracle are synthesized whole-measure rests on
+  the empty real staff, which scoretk now emits too. Reading the virtual staff
+  was tried and rejected: it produced 124 notes instead of 31 `<note>`
+  elements (the four layers of that staff duplicate the same whole note).
 - **Voice 2** (`entry/v2`, `v2Launch`) is mapped into one of the four pivot
   voices rather than kept as an independent Finale voice; this explains part
   of the `crazy_jumps`, `cross_staffs`, `key77` and `wordext` differences.

@@ -128,8 +128,7 @@ fn reference_corelli_counts_are_reproduced_measure_by_measure() {
     // Comparaison des comptages du modèle pivot avec l'export Finale de
     // référence, mesure par mesure et par partie.
     fn note_count(element: &scoretk_xml_common::Element) -> usize {
-        usize::from(element.name == "note")
-            + element.children.iter().map(note_count).sum::<usize>()
+        usize::from(element.name == "note") + element.children.iter().map(note_count).sum::<usize>()
     }
     let reference_text = std::fs::read(reference).unwrap();
     let root = scoretk_xml_common::parse(&reference_text).unwrap();
@@ -146,7 +145,13 @@ fn reference_corelli_counts_are_reproduced_measure_by_measure() {
                 .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
                 .filter_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff, 0)))
                 .count();
-            assert_eq!(found, *expected, "P{} mesure {}", part_index + 1, measure_index + 1);
+            assert_eq!(
+                found,
+                *expected,
+                "P{} mesure {}",
+                part_index + 1,
+                measure_index + 1
+            );
         }
     }
 }
@@ -175,7 +180,11 @@ fn empty_staff_gets_a_full_measure_rest() {
         .segments_of_type(scoretk_core::model::SegmentType::ChordRest)
         .filter_map(|segment| segment.chord_rest(scoretk_core::model::Track::new(staff2, 0)))
         .collect();
-    assert_eq!(rests.len(), 1, "portée vide : un silence de mesure entier attendu");
+    assert_eq!(
+        rests.len(),
+        1,
+        "portée vide : un silence de mesure entier attendu"
+    );
     assert!(rests[0].is_full_measure_rest());
 }
 
