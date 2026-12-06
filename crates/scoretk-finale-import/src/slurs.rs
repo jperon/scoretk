@@ -91,10 +91,11 @@ fn endpoint(
     marks: Option<&Vec<i64>>,
     first: bool,
 ) -> Option<Endpoint> {
-    let point = shape_endpoint(shape, segment)?;
-    if let Some(entnum) = point.child_int("entryNum") {
+    let point = shape_endpoint(shape, segment);
+    if let Some(entnum) = point.and_then(|point| point.child_int("entryNum")) {
         return Some(Endpoint::Entry(entnum));
     }
+    // Une forme peut n'avoir que ses marques, sans segment d'extrémité.
     if let Some(entries) = marks {
         let entnum = if first {
             entries.first()
@@ -103,6 +104,7 @@ fn endpoint(
         }?;
         return Some(Endpoint::Entry(*entnum));
     }
+    let point = point?;
     Some(Endpoint::Beat {
         staff: point.child_int("inst").unwrap_or(0),
         measure: point.child_int("meas")?,

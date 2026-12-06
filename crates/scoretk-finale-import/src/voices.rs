@@ -38,9 +38,10 @@
 //! alors que denigma en numérote huit par portée. Quand le fichier n'utilise
 //! pas la V2, les layers 1 à 4 occupent les voix 0 à 3. Quand il utilise la
 //! V2, chaque flux `(layer, V1/V2)` reçoit une voix distincte selon
-//! `layer * 2 + v1v2`, tronquée à la quatrième voix du pivot : au-delà, le
-//! modèle ne peut pas représenter le huitième flux et le document est signalé
-//! dans `docs/agents/finale.md`.
+//! `layer * 2 + v1v2`. Si cette voix est déjà occupée à un tick par un autre
+//! flux, [`allocate_voice`] choisit une voix libre ; quand les quatre voix
+//! sont prises, le flux surnuméraire est fusionné dans l'accord de la voix
+//! préférée (aucune note perdue).
 
 /// Voix du pivot pour une entrée Finale.
 ///
@@ -53,6 +54,23 @@ pub fn finale_voice(layer: usize, v2: bool, has_v2: bool) -> u8 {
         .saturating_mul(2)
         .saturating_add(usize::from(v2))
         .min(3) as u8
+}
+
+/// Voix à utiliser quand la voix de prédilection est déjà occupée à un tick.
+///
+/// Renvoie la voix libre la plus proche, ou la voix de prédilection si les
+/// quatre voix sont prises : dans ce cas l'appelant fusionne les notes dans
+/// l'accord existant plutôt que de les écraser.
+pub fn allocate_voice(preferred: u8, occupied: &std::collections::BTreeSet<u8>) -> u8 {
+    if !occupied.contains(&preferred) {
+        return preferred;
+    }
+    let mut candidates: Vec<u8> = (0..scoretk_core::model::VOICES as u8).collect();
+    candidates.sort_by_key(|voice| ((i16::from(*voice) - i16::from(preferred)).abs(), *voice));
+    candidates
+        .into_iter()
+        .find(|voice| !occupied.contains(voice))
+        .unwrap_or(preferred)
 }
 
 #[cfg(test)]
@@ -73,5 +91,14 @@ mod tests {
         assert_eq!(finale_voice(0, true, true), 1);
         assert_eq!(finale_voice(1, false, true), 2);
         assert_eq!(finale_voice(1, true, true), 3);
+    }
+
+    #[test]
+    fn occupied_preferred_voice_falls_back_to_the_nearest_free_one() {
+        let occupied = std::collections::BTreeSet::from([0, 3]);
+        assert_eq!(allocate_voice(0, &occupied), 1);
+        assert_eq!(allocate_voice(3, &occupied), 2);
+        let full = std::collections::BTreeSet::from([0, 1, 2, 3]);
+        assert_eq!(allocate_voice(3, &full), 3);
     }
 }

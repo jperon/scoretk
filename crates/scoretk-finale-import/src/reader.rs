@@ -138,8 +138,9 @@ fn build_score(document: &Document) -> Result<Score> {
         &mut score,
     );
 
-    let entries = read_entries(document, &parts, measure_count);
+    let mut entries = read_entries(document, &parts, measure_count);
     let has_v2 = entries.iter().any(|entry| entry.element.has_child("v2"));
+    assign_voices(&mut entries, has_v2);
     let tuplets = collect_tuplets(document, &entries, &parts, &measure_ticks, &mut score);
     let lyrics = read_lyrics(document);
     let mut ties: Vec<(Track, u8, NoteId, bool, bool)> = Vec::new();
@@ -150,7 +151,7 @@ fn build_score(document: &Document) -> Result<Score> {
         };
         let measure_index = located.measure as usize - 1;
         let tick = measure_ticks[measure_index] + located.position;
-        let track = Track::new(*finale_staff, located.voice(has_v2));
+        let track = Track::new(*finale_staff, located.voice);
         let duration = duration_from_edu(located.duration).unwrap_or(Duration::whole());
         let mut chord_rest = if located.is_note() {
             ChordRest::chord(duration)
@@ -246,15 +247,7 @@ fn build_score(document: &Document) -> Result<Score> {
             }
         }
 
-        add_to_measure(
-            &mut score,
-            measure_index,
-            SegmentType::ChordRest,
-            tick,
-            |segment| {
-                segment.set_element(track, SegmentItem::ChordRest(chord_rest));
-            },
-        );
+        add_chord_rest(&mut score, measure_index, tick, track, chord_rest);
     }
 
     // Une mesure sans entrée Finale sur une portée est une mesure vide : comme
@@ -294,7 +287,7 @@ fn build_score(document: &Document) -> Result<Score> {
         let measure_index = located.measure as usize - 1;
         let anchor = SpannerAnchor::new(
             measure_ticks[measure_index] + located.position,
-            Track::new(*finale_staff, located.voice(has_v2)),
+            Track::new(*finale_staff, located.voice),
         );
         anchors.entry(located.entnum).or_insert(anchor);
     }
@@ -629,15 +622,13 @@ struct LocatedEntry<'a> {
     position: Fraction,
     duration: i64,
     notes: Vec<SourceNote>,
+    /// Voix du pivot, attribuée par [`assign_voices`].
+    voice: u8,
 }
 
 impl LocatedEntry<'_> {
     fn is_note(&self) -> bool {
         self.element.has_child("isNote")
-    }
-
-    fn voice(&self, has_v2: bool) -> u8 {
-        crate::voices::finale_voice(self.layer, self.element.has_child("v2"), has_v2)
     }
 }
 
@@ -687,10 +678,14 @@ fn read_entries<'a>(
         if !parts.contains_key(&finale_staff) || measure < 1 || measure > measure_count {
             continue;
         }
-        for (layer, frame_id) in (1..=4)
-            .filter_map(|index| holder.child_int(&format!("frame{index}")))
-            .enumerate()
-        {
+        // `layer` est le numéro réel de la couche Finale (0-based), pas le
+        // rang parmi les frames présentes : une portée n'ayant que les
+        // couches 1, 3 et 4 doit garder les voix 0/1, 4/5 et 6/7 de denigma.
+        for (layer, frame_id) in (1..=4).filter_map(|index| {
+            holder
+                .child_int(&format!("frame{index}"))
+                .map(|id| (index - 1, id))
+        }) {
             let Some(frame) = frames.get(&frame_id) else {
                 continue;
             };
@@ -732,6 +727,7 @@ fn read_entries<'a>(
                         position,
                         duration,
                         notes,
+                        voice: 0,
                     });
                     position += fraction_from_edu(duration);
                 }
@@ -744,6 +740,80 @@ fn read_entries<'a>(
     }
     result.sort_by_key(|entry| (entry.staff, entry.measure, entry.layer, entry.position));
     result
+}
+
+/// Attribution des voix, tick par tick.
+///
+/// denigma numérote huit flux par portée (`musicXmlVoiceNumber`,
+/// `src/formats/musicxml/musicxml.h:84-90`) ; le pivot n'en a que quatre.
+/// Quand la voix d'un flux est libre, elle lui est réservée ; sinon une autre
+/// voix libre est choisie ; quand les quatre voix sont prises, deux flux
+/// partagent la même voix et [`add_chord_rest`] fusionne leurs notes dans un
+/// accord (aucune note perdue).
+fn assign_voices(entries: &mut [LocatedEntry<'_>], has_v2: bool) {
+    // (voix du pivot, couche Finale, flux V2) par `(portée, mesure, tick)`.
+    type OccupiedStream = (u8, usize, bool);
+    let mut occupied: BTreeMap<(i64, i64, Fraction), Vec<OccupiedStream>> = BTreeMap::new();
+    for entry in entries.iter_mut() {
+        let stream = (entry.layer, entry.element.has_child("v2"));
+        let preferred = crate::voices::finale_voice(entry.layer, stream.1, has_v2);
+        let slot = occupied
+            .entry((entry.staff, entry.measure, entry.position))
+            .or_default();
+        if let Some((voice, _, _)) = slot
+            .iter()
+            .find(|(_, layer, v2)| *layer == stream.0 && *v2 == stream.1)
+        {
+            entry.voice = *voice;
+            continue;
+        }
+        let taken = slot.iter().map(|(voice, _, _)| *voice).collect();
+        let voice = crate::voices::allocate_voice(preferred, &taken);
+        slot.push((voice, stream.0, stream.1));
+        entry.voice = voice;
+    }
+}
+
+/// Ajoute un accord ou un silence, en fusionnant les notes d'un flux
+/// surnuméraire dans l'accord déjà présent sur la même piste.
+fn add_chord_rest(
+    score: &mut Score,
+    measure_index: usize,
+    tick: Fraction,
+    track: Track,
+    chord_rest: ChordRest,
+) {
+    add_to_measure(
+        score,
+        measure_index,
+        SegmentType::ChordRest,
+        tick,
+        |segment| match segment.element_mut(track) {
+            Some(SegmentItem::ChordRest(existing)) => {
+                if let (ChordRestKind::Chord(existing), ChordRestKind::Chord(incoming)) =
+                    (&mut existing.kind, &chord_rest.kind)
+                {
+                    existing.notes.extend(incoming.notes.iter().copied());
+                    existing
+                        .articulations
+                        .extend(incoming.articulations.iter().cloned());
+                } else if matches!(existing.kind, ChordRestKind::Rest(_))
+                    && matches!(chord_rest.kind, ChordRestKind::Chord(_))
+                {
+                    existing.kind = chord_rest.kind.clone();
+                }
+                existing.lyrics.extend(chord_rest.lyrics.iter().cloned());
+                if let (Some(current), Some(incoming)) = (existing.ticks, chord_rest.ticks) {
+                    if incoming > current {
+                        existing.ticks = Some(incoming);
+                    }
+                }
+            }
+            _ => {
+                segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+            }
+        },
+    );
 }
 
 /// N-olets : `details/tupletDef` attachés aux entrées `tupletStart`.
