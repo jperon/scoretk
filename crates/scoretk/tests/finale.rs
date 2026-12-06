@@ -70,7 +70,9 @@ fn facade_reads_musx_and_refuses_to_write_it() {
     let score = scoretk::read(&bytes, Format::Musx).unwrap();
     assert_eq!(score.measures.len(), 1);
     assert_eq!(score.notes.len(), 1);
-    assert!(scoretk::formats().iter().any(|info| info.format == Format::Musx && info.read));
+    assert!(scoretk::formats()
+        .iter()
+        .any(|info| info.format == Format::Musx && info.read));
 
     assert!(matches!(
         write(&score, Format::Musx, &Options::default()),
