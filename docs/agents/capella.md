@@ -15,7 +15,8 @@ suit `importCapXml` / `convertCapella` de MuseScore Studio **4.7.4**
 - `CapXML-2.0.0.xsd`, même source, pour l'espace de noms écrit en sortie.
 
 Ces documents de référence sont des copies locales, non versionnées, dans
-`tmp/ref-capxml/` ; aucun fichier tiers n'est distribué. L'énoncé du format est
+`tmp/ref-capxml/` (campagnes précédentes) et `tmp/cl-mesure/` (XSD 2.0 et 5.4
+de cette campagne) ; aucun fichier tiers n'est distribué. L'énoncé du format est
 le schéma ; les noms d'éléments/attributes cités dans le code sont ceux du
 schéma et du C++ (`format-ref/capella.md`, `format-mapping/capella.md`).
 
