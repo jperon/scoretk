@@ -16,7 +16,12 @@
 // - musxdom `src/musx/dom/SmartShape.cpp:341-342` : une forme est associée à
 //   une entrée quand son numéro d'entrée est celui d'une extrémité ;
 // - musxdom `tests/entries/slurs.cpp:160-168` : `SameEntryAndBackwardSpan`
-//   classe une forme aux extrémités confondues comme `InvalidSpan` ;
+//   classe seulement l'étendue *à rebours* comme `InvalidSpan` ; l'égalité
+//   des deux entrées reste une liaison valide (`Contour::Down`) ;
+// - denigma `src/classify/smartshapes.cpp:541-546` et
+//   `src/formats/musicxml/musicxml_smartshapes.cpp:344-391` : une forme dont
+//   les deux extrémités sont la même entrée garde son `curveStart`/`curveStop`
+//   (sur les deux notes de l'accord), elle n'est pas ignorée ;
 // - denigma `src/formats/musicxml/musicxml_smartshapes.cpp:344-391` :
 //   `processSlur` attache un `CurveStart`/`CurveStop` aux notes d'extrémité ;
 // - musx2mxl 0.2.9 `musx2mxl/converter.py:770-787` : les marques
@@ -101,12 +106,15 @@ pub fn read_slurs(document: &Document, anchors: &EntryAnchors, score: &mut Score
         let (Some(start), Some(end)) = (start, end) else {
             continue;
         };
-        if start == end {
-            continue;
-        }
         let (Some(&start), Some(&end)) = (anchors.get(&start), anchors.get(&end)) else {
             continue;
         };
+        // `InvalidSpan` de musxdom : seule une étendue à rebours est rejetée.
+        // Une liaison de longueur nulle (même entrée aux deux bouts) est
+        // conservée, comme dans denigma.
+        if end.tick < start.tick {
+            continue;
+        }
         let mut slur = Slur::new();
         slur.placement = placement(shape_type);
         let mut spanner = Spanner::new(SpannerType::Slur, start, end);

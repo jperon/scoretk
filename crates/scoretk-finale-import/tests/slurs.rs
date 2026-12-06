@@ -79,12 +79,37 @@ fn non_slur_smart_shape_is_ignored() {
 }
 
 #[test]
-fn degenerate_same_entry_slur_is_ignored() {
-    // musxdom `tests/entries/slurs.cpp:160-168` : un slur dont les deux
-    // extrémités sont la même entrée n'a pas d'étendue valide.
+fn same_entry_slur_is_kept_as_a_zero_length_spanner() {
+    // musxdom `tests/entries/slurs.cpp:160-168` ne classe comme `InvalidSpan`
+    // qu'une étendue *à rebours* : quand les deux extrémités sont la même
+    // entrée, la ligne reste valable (`Contour::Down`). denigma
+    // (`src/classify/smartshapes.cpp:541-546`, `musicxml_smartshapes.cpp:344-391`)
+    // attache alors `curveStart` et `curveStop` aux deux notes de cette entrée.
     let xml = slur_xml("slurAuto").replace("<entryNum>2</entryNum>", "<entryNum>1</entryNum>");
     let score = read_musx(&musx_from_xml(&xml)).unwrap();
-    assert!(score.spanners.is_empty());
+    assert_eq!(score.spanners.len(), 1);
+    let slur = &score.spanners[0];
+    assert_eq!(slur.kind, SpannerType::Slur);
+    assert_eq!(slur.start.tick, slur.end.tick);
+    assert_eq!(slur.start.track, slur.end.track);
+    assert_eq!(slur.start.tick, scoretk_core::model::Fraction::ZERO);
+}
+
+fn corpus_slur_ties() -> Option<scoretk_core::model::Score> {
+    let directory = std::env::var("SCORETK_FINALE_CORPUS_DIR").ok()?;
+    let bytes = std::fs::read(std::path::Path::new(&directory).join("slur_ties.musx")).unwrap();
+    Some(read_musx(&bytes).unwrap())
+}
+
+#[test]
+fn slur_ties_keeps_the_same_entry_shapes() {
+    // Les six formes `slur*` de `slur_ties.musx` : les deux formes
+    // `slurAuto` aux extrémités confondues (entrées 23 et 38) ne sont pas
+    // rejetées ; les formes attachées au temps sont ajoutées à l'étape suivante.
+    let Some(score) = corpus_slur_ties() else {
+        return;
+    };
+    assert_eq!(score.spanners.len(), 3);
 }
 
 fn corpus_score() -> Option<scoretk_core::model::Score> {
