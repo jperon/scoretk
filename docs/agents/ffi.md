@@ -91,19 +91,28 @@ is taller than the screen, exactly as in the line protocol.
 ## Building the Android libraries
 
 ```sh
-nice -n 19 ionice -c3 scripts/build-ffi-android.sh
+nice -n 19 ionice -c3 scripts/build-ffi-android.sh          # four ABIs
+nice -n 19 ionice -c3 scripts/build-ffi-android.sh arm64    # one ABI
+# (also: armv7, x86, x86_64)
 # -> target/android/arm64-v8a/libscoretk_ffi.so
 # -> target/android/armeabi-v7a/libscoretk_ffi.so
 # -> target/android/x86/libscoretk_ffi.so
 # -> target/android/x86_64/libscoretk_ffi.so
 ```
 
-The script re-execs itself in `nix develop .#android`. Rust (including the
-`aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android` and
-`x86_64-linux-android` std) and the NDK come from nixpkgs through
-`rust-toolchain.toml` and `androidenv`; rustup is never asked to install
-anything. The API 21 clang wrappers link all four libraries, the size-oriented
-`android` Cargo profile inherits `dist` (LTO, `opt-level = "s"`, stripping) and
+The script re-execs itself in `nix develop .#android`, unless its marker
+(`SCORETK_FFI_IN_NIX_ANDROID`) is already set: a pre-existing
+`ANDROID_NDK_HOME` (as exported by GitHub runners) must **not** skip that
+re-exec, otherwise `cargo` comes from the host's rustup and fails with E0463
+because the Android std is missing. Inside the shell, `cargo` and `rustc` must
+resolve under `/nix/store`. The `android` devShell carries its own rust-overlay
+toolchain, built from `rust-toolchain.toml` in the same nixpkgs instance as the
+SDK/NDK, with the `aarch64-linux-android`, `armv7-linux-androideabi`,
+`i686-linux-android` and `x86_64-linux-android` std; `RUSTC`/`CARGO` point at
+it explicitly and the shell hook puts its `bin` first on `PATH`. rustup is
+never asked to install anything. The API 21 clang wrappers link all four
+libraries, the size-oriented `android` Cargo profile inherits `dist` (LTO,
+`opt-level = "s"`, stripping) and
 keeps `panic = "unwind"` for `catch_unwind`. Builds run one ABI at a time. Each
 output is stripped again with `llvm-strip`, checked with `file` and
 `llvm-readelf -h/-d`: `DT_NEEDED` must stay within `libc.so`, `libdl.so`,

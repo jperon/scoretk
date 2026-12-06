@@ -43,6 +43,11 @@
         # La toolchain vient de rust-toolchain.toml : une seule source de
         # vérité pour le channel, les composants et les cibles.
         rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        # Le shell Android a sa propre toolchain, construite dans l'instance
+        # nixpkgs qui fournit aussi le SDK/NDK. rust-toolchain.toml déclare
+        # les quatre cibles Android : leur std est ainsi fournie par Nix,
+        # sans rustup ni ~/.cargo, y compris sur un runner CI.
+        androidRustToolchain = pkgsAndroid.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
         # cleanCargoSource ne garde que ce qui influence la compilation Cargo
@@ -254,8 +259,10 @@
           touch $out
         '';
 
-        sharedDevTools = with pkgs; [
-          rustToolchain
+        # La toolchain est passée en argument : le shell Android utilise
+        # celle qui contient la std des quatre cibles Android.
+        sharedDevTools = toolchain: with pkgs; [
+          toolchain
           cargo-ndk
           wasm-pack
           wasm-bindgen-cli
@@ -275,7 +282,7 @@
         androidSdk = androidPackages.androidsdk;
       in {
         devShells.default = pkgs.mkShell {
-          packages = sharedDevTools;
+          packages = sharedDevTools rustToolchain;
           # Pour rust-analyzer : les sources de la bibliothèque standard.
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
           # Active le hook versionné dès l'entrée dans le shell, sans écrire
@@ -287,17 +294,27 @@
           '';
         };
 
-        # Shell Android : même outillage, plus le SDK/NDK et les variables
-        # d'environnement que cargo-ndk attend.
+        # Shell Android : même outillage, avec la toolchain Nix qui contient
+        # les quatre cibles Android, le SDK/NDK et les variables que
+        # cargo-ndk attend.
         devShells.android = pkgsAndroid.mkShell {
-          packages = sharedDevTools ++ [androidSdk];
-          RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+          packages = sharedDevTools androidRustToolchain ++ [androidSdk];
+          RUST_SRC_PATH = "${androidRustToolchain}/lib/rustlib/src/rust/library";
           ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
           ANDROID_SDK_ROOT = "${androidSdk}/libexec/android-sdk";
           # cargo-ndk attend la racine du NDK (contenant toolchains/llvm/...).
           ANDROID_NDK_HOME = "${androidSdk}/libexec/android-sdk/ndk-bundle";
           ANDROID_NDK_ROOT = "${androidSdk}/libexec/android-sdk/ndk-bundle";
           NDK_HOME = "${androidSdk}/libexec/android-sdk/ndk-bundle";
+          # RUSTC/CARGO explicites : un environnement CI peut définir ces
+          # variables pour un rustup sans cibles Android. Forcer les chemins
+          # Nix garantit que ni cargo ni rustc ne sortent du shell.
+          RUSTC = "${androidRustToolchain}/bin/rustc";
+          CARGO = "${androidRustToolchain}/bin/cargo";
+          shellHook = ''
+            export PATH="${androidRustToolchain}/bin:$PATH"
+            unset RUSTUP_TOOLCHAIN RUSTUP_HOME
+          '';
         };
 
         # `nix run .` et `nix build .` utilisent exactement la même dérivation
