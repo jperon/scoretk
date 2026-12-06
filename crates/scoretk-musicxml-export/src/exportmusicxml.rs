@@ -709,10 +709,8 @@ impl<'a> Context<'a> {
         out.xml.end_element();
     }
 
-    /// Écrit `<part-list>` (`partList`).
-    ///
-    /// TODO(parité): `<part-group>` (accolades, crochets, portées liées), qui
-    /// demande les informations de bracket absentes du modèle.
+    /// Écrit `<part-list>` (`partList`), avec les `<part-group>` portés par
+    /// `Staff::brackets` (accolades, crochets) et `Staff::bar_line_span`.
     fn part_list(&self, out: &mut Out) {
         let hidden_name = self.score.parts.len() == 1;
         // `rebuildMidiMapping` attribue les canaux libres dans l'ordre des
@@ -746,7 +744,7 @@ impl<'a> Context<'a> {
             let number = index + 1;
             let part_id = format!("P{number}");
 
-            self.part_groups(out, index, part, &mut part_group_end, staff_count);
+            self.part_groups(out, part, &mut part_group_end, staff_count);
 
             out.xml.start_element("score-part", &[("id", &part_id)]);
 
@@ -870,7 +868,6 @@ impl<'a> Context<'a> {
     fn part_groups(
         &self,
         out: &mut Out,
-        index: usize,
         part: &Part,
         part_group_end: &mut [Option<usize>],
         staff_count: usize,
@@ -887,12 +884,16 @@ impl<'a> Context<'a> {
             bracket_found = true;
             // Une accolade qui couvre exactement la partie est implicite : ne
             // pas l'exporter (MuseScore filtre les accolades « brace »).
-            if bracket.span == part.staves.len() && bracket.kind == 1 {
+            // Sauf quand elle est imbriquée dans un groupe plus large : le
+            // `<part-group>` doit alors rester pour porter l'imbrication.
+            if bracket.span == part.staves.len() && bracket.kind == 1 && staff.brackets.len() == 1 {
                 continue;
             }
-            if index + 1 >= self.score.parts.len() {
-                continue;
-            }
+            // Un groupe peut tenir entièrement dans une seule partie à
+            // plusieurs portées (`\new StaffGroup << \new PianoStaff << … >>
+            // \new Staff … >>` lu depuis du LilyPond) : l'ouvrir quand même,
+            // sinon le crochet et l'accolade imbriquée disparaissent au profit
+            // du seul `<group-symbol>none</group-symbol>` de la partie.
             if let Some(group) = part_group_end.iter().position(Option::is_none) {
                 self.part_group_start(
                     out,

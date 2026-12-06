@@ -37,8 +37,8 @@ use scoretk_core::model::{
 
 use crate::ast::VoicesId;
 use crate::ast::{
-    Chord, ChordKind, Context, Document, GroupBlock, GroupKind, HeaderAst, LyricsBlock, Music,
-    NoteSpec, PitchSpec, PostEvent, RepeatKind, ScoreAst, StaffBlock, Syllable, TagFilter,
+    Chord, ChordKind, Context, Document, GroupBlock, GroupKind, GroupRef, HeaderAst, LyricsBlock,
+    Music, NoteSpec, PitchSpec, PostEvent, RepeatKind, ScoreAst, StaffBlock, Syllable, TagFilter,
     VoiceBlock,
 };
 use crate::lexer::{self, Kind, Token};
@@ -179,6 +179,9 @@ pub(crate) struct Parser<'a> {
     resolving_quotes: BTreeSet<String>,
     /// Identifiants Scheme liés à un entier (`num = #3`).
     numbers: BTreeMap<String, i64>,
+    /// Identifiant du prochain groupe de portées rencontré, pour distinguer
+    /// deux groupes frères dans [`GroupRef`].
+    next_group_id: usize,
 }
 
 /// Profondeur d'expansion maximale (garde-fou contre la récursion).
@@ -483,6 +486,7 @@ pub(crate) fn parse_with_score(
         numbers: BTreeMap::new(),
         quotes: BTreeMap::new(),
         resolving_quotes: BTreeSet::new(),
+        next_group_id: 0,
     };
     parser.document(score)
 }
@@ -2332,6 +2336,26 @@ impl<'a> Parser<'a> {
                     }
                     lyrics.append(&mut group.lyrics);
                 } else {
+                    // Un groupe imbriqué reste identifiable sur ses portées :
+                    // le constructeur en déduit les accolades/crochets empilés
+                    // et les parties partagées. Les références des groupes déjà
+                    // rencontrés à l'intérieur ont été posées lors de la
+                    // lecture de leur contenu ; la référence courante s'insère
+                    // en tête, du groupe externe vers le groupe interne.
+                    let id = self.next_group_id;
+                    self.next_group_id += 1;
+                    let count = group.staves.len();
+                    for (position, staff) in group.staves.iter_mut().enumerate() {
+                        staff.groups.insert(
+                            0,
+                            GroupRef {
+                                kind: group.kind.clone(),
+                                position,
+                                count,
+                                id,
+                            },
+                        );
+                    }
                     staves.extend(group.staves);
                 }
             }
@@ -10077,6 +10101,7 @@ mod tests {
             numbers: BTreeMap::new(),
             quotes: BTreeMap::new(),
             resolving_quotes: BTreeSet::new(),
+            next_group_id: 0,
         };
         parser.parse_music()
     }
@@ -10145,6 +10170,7 @@ mod tests {
                 numbers: BTreeMap::new(),
                 quotes: BTreeMap::new(),
                 resolving_quotes: BTreeSet::new(),
+                next_group_id: 0,
             };
             let progresse = parser.guard_progress(0);
             let bloque = parser.guard_progress(1);
