@@ -159,6 +159,36 @@ accords = \chordmode { a4:m a:m d:m d:m e:m a:m }
     );
 }
 
+/// `\transpose a g` enveloppe la grille comme la portée : les noms
+/// d'accords sont transposés, racine et basse comprises (candidat 2
+/// d'`Encantada.ly`, où l'on lit `Am` au lieu de `Gm`).
+#[test]
+fn transpose_sapplique_aux_noms_daccords() {
+    let source = r#"\version "2.24.0"
+\language "english"
+accords = \chordmode { a4:m a:m c4 c a4:m/g a:m/g }
+\score {
+  \transpose a g <<
+    \new ChordNames { \set chordChanges = ##t \accords }
+    \new Staff { \fixed c' { c'4 d' e' f' g' a' } }
+  >>
+}
+"#;
+    let score = read_lilypond(source).expect("lecture transposée");
+    assert_eq!(
+        harmonies(&score)
+            .iter()
+            .map(|(_, h)| h.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Gm", "Bb", "Gm/F"],
+        "la racine et la basse suivent le \\transpose"
+    );
+    let xml = export_musicxml(&score).expect("MusicXML");
+    assert!(xml.contains("<root-step>G</root-step>"), "{xml}");
+    assert!(xml.contains("<root-step>B</root-step>"), "{xml}");
+    assert!(xml.contains("<bass-step>F</bass-step>"), "{xml}");
+}
+
 #[test]
 fn new_chordnames_et_chords_sont_aussi_des_harmonies() {
     let new = read_lilypond(

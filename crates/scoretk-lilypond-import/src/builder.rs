@@ -50,8 +50,8 @@ use crate::ast::{
 };
 use crate::events::{
     arpeggio_object, articulation_objects, breath_object, ornament_objects, ottava_type,
-    AnnotationEvent, ChordContent, ChordEvent, EventKind, GraceEvent, InterpretedVoice, MetaEvent,
-    RepeatSection, StaffTarget, VoiceEvent,
+    transpose_delta, AnnotationEvent, ChordContent, ChordEvent, EventKind, GraceEvent,
+    InterpretedVoice, MetaEvent, RepeatSection, StaffTarget, VoiceEvent,
 };
 use crate::pitch::{Language, OctaveState};
 use crate::warnings::Warnings;
@@ -390,6 +390,7 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             let GroupKind::ChordNames { chord_changes } = grid.kind else {
                 continue;
             };
+            let (diatonic, chromatic) = chord_grid_transposition(grid);
             let mut found: Vec<(Fraction, Harmony)> = Vec::new();
             for staff in &grid.staves {
                 for voice in &staff.voices {
@@ -432,7 +433,9 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
                         let Some(name) = &chord.chord_name else {
                             continue;
                         };
-                        if let Some(harmony) = crate::chordnames::harmony(language, name) {
+                        if let Some(harmony) = crate::chordnames::harmony_transposed(
+                            language, name, diatonic, chromatic,
+                        ) {
                             found.push((event.tick, harmony));
                         }
                     }
@@ -3794,6 +3797,84 @@ fn collect_chord_grids_in_music<'a>(music: &'a Music, out: &mut Vec<&'a GroupBlo
             _ => {}
         },
         _ => {}
+    }
+}
+
+/// Transposition enveloppant une grille `ChordNames`, composée comme celle
+/// que l'interprète applique à ses notes (`events.rs`). LilyPond transpose
+/// aussi les noms d'accords : `\transpose a g` grave `Gm` pour un `a:m` écrit.
+fn chord_grid_transposition(grid: &GroupBlock) -> (i32, i32) {
+    grid.staves
+        .iter()
+        .flat_map(|staff| staff.voices.iter())
+        .find_map(|voice| {
+            let interval = transposition_in_music(&voice.music, (0, 0));
+            (interval != (0, 0)).then_some(interval)
+        })
+        .unwrap_or((0, 0))
+}
+
+fn transposition_in_music(music: &Music, current: (i32, i32)) -> (i32, i32) {
+    match music {
+        Music::Context(Context::Transpose {
+            from, to, music, ..
+        }) => {
+            let (diatonic, chromatic) = transpose_delta(from, to);
+            transposition_in_music(music, (current.0 + diatonic, current.1 + chromatic))
+        }
+        Music::Seq(items) | Music::Sim(items) | Music::SimVoices(items) => items
+            .iter()
+            .find_map(|item| {
+                let next = transposition_in_music(item, current);
+                (next != current).then_some(next)
+            })
+            .unwrap_or(current),
+        Music::New(group) => group
+            .staves
+            .iter()
+            .flat_map(|staff| staff.voices.iter())
+            .find_map(|voice| {
+                let next = transposition_in_music(&voice.music, current);
+                (next != current).then_some(next)
+            })
+            .unwrap_or(current),
+        Music::Tag { music, .. } | Music::Filtered { music, .. } => {
+            transposition_in_music(music, current)
+        }
+        Music::Context(context) => match context {
+            Context::Tuplet { music, .. }
+            | Context::Grace { music, .. }
+            | Context::Harmonic { music, .. }
+            | Context::UnfoldRepeats { music }
+            | Context::Fixed { music, .. }
+            | Context::Relative { music, .. }
+            | Context::NonRelative { music }
+            | Context::Cue { music, .. }
+            | Context::Invisible { music }
+            | Context::Silent { music }
+            | Context::Skipped { music }
+            | Context::Volta { music, .. }
+            | Context::Voices { music, .. }
+            | Context::After { music, .. }
+            | Context::Retrograde { music } => transposition_in_music(music, current),
+            Context::PartCombine { first, second } => {
+                let after_first = transposition_in_music(first, current);
+                transposition_in_music(second, after_first)
+            }
+            Context::Repeat {
+                body, alternatives, ..
+            } => {
+                let after_body = transposition_in_music(body, current);
+                alternatives
+                    .iter()
+                    .fold(after_body, |acc, item| transposition_in_music(item, acc))
+            }
+            Context::Alternative(items) => items
+                .iter()
+                .fold(current, |acc, item| transposition_in_music(item, acc)),
+            _ => current,
+        },
+        _ => current,
     }
 }
 
