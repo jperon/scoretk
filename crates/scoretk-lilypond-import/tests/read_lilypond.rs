@@ -11476,3 +11476,18 @@ fn set_stanza_etiquette_la_syllabe_ou_il_apparait() {
         "the label belongs to the first syllable of the inserted couplet: {labeled:?}"
     );
 }
+
+/// `\pageBreak` (`lily/parser.yy`, commandes `break`/`pageBreak`/`pageTurn`)
+/// pose un saut de page ; `\break` reste un saut de système.
+#[test]
+fn saut_de_page_lilypond_est_lu() {
+    let score = lire(r"c1 \pageBreak c1");
+    assert_eq!(score.measures.len(), 2);
+    assert!(score.measures[0].page_break);
+    assert!(score.measures[0].line_break);
+    assert!(!score.measures[1].page_break);
+
+    let line = lire(r"c1 \break c1");
+    assert!(line.measures[0].line_break);
+    assert!(!line.measures[0].page_break);
+}

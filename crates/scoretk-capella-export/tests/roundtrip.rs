@@ -74,6 +74,17 @@ fn roundtrip(xml: &str) -> Score {
     read_capx(&bytes).expect("relecture CapXML")
 }
 
+/// XML CapXML produit par l'écrivain, pour vérifier les attributs écrits.
+fn written_xml(xml: &str) -> String {
+    let original = read_capx(&zip_xml(xml)).expect("import initial");
+    let bytes = write_capx(&original).expect("écriture CapXML");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("archive écrite");
+    let mut file = archive.by_index(0).expect("premier fichier de l'archive");
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text).expect("lecture du score.xml");
+    text
+}
+
 #[test]
 fn roundtrip_keeps_notes_lyrics_and_measures() {
     let original = read_capx(&zip_xml(include_str!(
@@ -344,6 +355,21 @@ fn roundtrip_keeps_page_layout_system_breaks_texts_and_hairpins() {
     };
     assert_eq!(breaks(&original), vec![1]);
     assert_eq!(breaks(&rewritten), breaks(&original));
+
+    let page_breaks = |score: &Score| {
+        score
+            .measures
+            .iter()
+            .enumerate()
+            .filter_map(|(index, measure)| measure.page_break.then_some(index))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(page_breaks(&original), vec![2], "@pageBreak du second système");
+    assert_eq!(page_breaks(&rewritten), page_breaks(&original));
+    assert!(
+        written_xml(xml).contains(r#"pageBreak="true""#),
+        "l'écrivain doit conserver l'attribut @pageBreak"
+    );
 
     let credits = |score: &Score| {
         score
