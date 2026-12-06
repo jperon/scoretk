@@ -227,6 +227,8 @@ scoretk input.musicxml -o output.mid       # MusicXML → MIDI
 scoretk input.mscx -o output.mid           # MuseScore → MIDI
 scoretk input.mid -o output.musicxml       # MIDI → MusicXML (import)
 scoretk input.ly -o output.musicxml        # LilyPond (subset) → MusicXML
+scoretk input.ly --ly-list-scores          # liste des \score + recommandation
+scoretk input.ly --ly-score 2 -o out.xml   # lit le candidat d'index 2
 scoretk input.mscx -o output.abc           # MuseScore → ABC
 scoretk input.abc -o output.musicxml       # ABC → MusicXML
 scoretk input.musx -o output.musicxml      # Finale .musx → MusicXML (lecture)
@@ -244,6 +246,11 @@ scoretk --version                           # version + licence (GPL-3.0-only)
   UTC, like `scoretk-core`).
 - `--no-expand-repeats` does not unfold repeats in the MIDI output
   (`Options::midi.expand_repeats = false`); the output is then "flat".
+- `--ly-list-scores` prints one line per LilyPond `\score` candidate (index,
+  `*`, `\book`, staves, elements, group types, flags and metadata) then the
+  recommended index, without converting. `--ly-score N` reads that candidate
+  instead of the recommendation; an unknown index is a conversion error. Both
+  work with the disk resolver for `\include` and with stdin for the list.
 
 Exit codes (also in `scoretk --help`):
 

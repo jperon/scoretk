@@ -111,6 +111,16 @@ struct Cli {
     #[arg(long)]
     ly_gregorian: bool,
 
+    /// LilyPond : affiche les `\score` candidats avec la recommandation, sans
+    /// convertir (une ligne par candidat, `*` sur la recommandation)
+    #[arg(long)]
+    ly_list_scores: bool,
+
+    /// LilyPond : lit le `\score` d'index `N` (voir `--ly-list-scores`), au
+    /// lieu de la recommandation
+    #[arg(long, value_name = "N")]
+    ly_score: Option<usize>,
+
     /// ABC : porteurs 2.1 du chant grégorien (`!symbole!` définis par `U:`,
     /// annotations `"^…"`, champs `N:`/`I:`, §3.1/§4.14/§4.16/§4.19).
     /// Additif en lecture et en écriture : le `.abc` par défaut ne change pas.
@@ -307,6 +317,10 @@ fn main() -> ExitCode {
         Ok(format) => format,
         Err(message) => return fail(&message),
     };
+    if cli.ly_list_scores {
+        return list_ly_scores(&bytes, from, &input);
+    }
+
     let to = if cli.layout_json {
         // `--layout-json` chooses its own output; `-o` may end in `.json`.
         None
@@ -391,7 +405,14 @@ fn main() -> ExitCode {
             Err(error) => return fail(&format!("{input} : {error}")),
         }
     } else {
-        match read_score(&bytes, from, &input, cli.ly_gregorian, cli.abc_gregorian) {
+        match read_score(
+            &bytes,
+            from,
+            &input,
+            cli.ly_gregorian,
+            cli.abc_gregorian,
+            cli.ly_score,
+        ) {
             Ok(score) => score,
             Err(error) if error.is_unsupported() => {
                 return fail_unsupported(&format!("{input} : {error}"));
@@ -510,6 +531,31 @@ fn read_input(input: &str) -> Result<Vec<u8>, String> {
     std::fs::read(input).map_err(|error| format!("lecture de {input} impossible : {error}"))
 }
 
+/// Affiche les `\score` candidats d'un `.ly` et la recommandation.
+fn list_ly_scores(bytes: &[u8], from: Format, input: &str) -> ExitCode {
+    if from != Format::Ly {
+        return fail("--ly-list-scores ne s'applique qu'à un fichier LilyPond");
+    }
+    let list = if input != "-" {
+        let mut resolve = lilypond_resolver(Path::new(input));
+        scoretk::lilypond_scores_with_includes(bytes, &mut resolve)
+    } else {
+        scoretk::lilypond_scores(bytes)
+    };
+    let list = match list {
+        Ok(list) => list,
+        Err(error) => return fail(&format!("{input} : {error}")),
+    };
+    for line in list.to_lines() {
+        println!("{line}");
+    }
+    match list.recommended {
+        Some(index) => println!("recommandation : {index}"),
+        None => println!("aucune partition lisible"),
+    }
+    ExitCode::SUCCESS
+}
+
 /// Lit la partition : un fichier `.ly` passe par le résolveur d'inclusions du
 /// disque, les autres formats par la façade.
 fn read_score(
@@ -518,13 +564,18 @@ fn read_score(
     input: &str,
     ly_gregorian: bool,
     abc_gregorian: bool,
+    ly_score: Option<usize>,
 ) -> scoretk::Result<Score> {
-    if from == Format::Ly && input != "-" {
-        let mut resolve = lilypond_resolver(Path::new(input));
-        return scoretk::read_lilypond_with_includes_and_dialect(bytes, &mut resolve, ly_gregorian);
-    }
-    if from == Format::Ly && ly_gregorian {
-        return scoretk::read_lilypond_with_dialect(bytes, true);
+    if from == Format::Ly {
+        let options = scoretk::LyReadOptions {
+            score: ly_score,
+            gregorian: ly_gregorian,
+        };
+        if input != "-" {
+            let mut resolve = lilypond_resolver(Path::new(input));
+            return scoretk::read_lilypond_with_includes_and_options(bytes, &mut resolve, &options);
+        }
+        return scoretk::read_lilypond_with_options(bytes, &options);
     }
     if from == Format::Abc && abc_gregorian {
         return scoretk::read_abc_with_dialect(bytes, true);
