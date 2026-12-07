@@ -510,7 +510,9 @@ fn find_valid_beam_offset(
     let mut is_beam_valid = false;
     let mut offset = 0i32;
     let inner_beam = outer + (beam_count - 1) * if is_up { beam_spacing } else { -beam_spacing };
-    while !is_beam_valid {
+    let mut guard = 0;
+    while !is_beam_valid && guard < 64 {
+        guard += 1;
         while !is_valid_beam_position(
             is_up,
             inner_beam + offset,
