@@ -947,7 +947,12 @@ fn is_beamlet_before(
 /// `Middle`/`End`) keep the grouping. Source: LilyPond
 /// `lily/auto-beam-engraver.cc` `set_beaming` breaks at a lyric event
 /// (`lyrics_.size() == 1`).
-fn beam_groups(events: &[(i32, &Atom)], voice: u32, syllabic_beams: bool) -> Vec<Vec<usize>> {
+fn beam_groups(
+    events: &[(i32, &Atom)],
+    voice: u32,
+    syllabic_beams: bool,
+    staff_syll_start_ticks: Option<&[i32]>,
+) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     for (index, (_, event)) in events.iter().enumerate() {
@@ -967,13 +972,14 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32, syllabic_beams: bool) -> Vec
         // Melisma continuations (Middle/End, or no lyric at all) do not break.
         let syllabic_break = syllabic_beams
             && matches!(event.kind, AtomKind::Chord)
-            && event.lyrics.iter().any(|lyric| {
+            && (event.lyrics.iter().any(|lyric| {
                 matches!(
                     lyric.syllabic,
                     scoretk_core::model::LyricsSyllabic::Begin
                         | scoretk_core::model::LyricsSyllabic::Single
                 )
-            });
+            }) || staff_syll_start_ticks
+                .is_some_and(|ticks| ticks.binary_search(&event.tick).is_ok()));
         if syllabic_break {
             close(&mut current, &mut groups);
             if event.beams > 0 && !matches!(event.kind, AtomKind::Rest { .. }) {
@@ -1055,6 +1061,7 @@ fn plan_beams(
     system_y: i32,
     mag: i32,
     syllabic_beams: bool,
+    staff_syll_start_ticks: Option<&[i32]>,
 ) -> BeamPlan {
     let mut plan = BeamPlan {
         items: Vec::new(),
@@ -1067,7 +1074,7 @@ fn plan_beams(
         }
     }
     for voice in voices {
-        for group in beam_groups(events, voice, syllabic_beams) {
+        for group in beam_groups(events, voice, syllabic_beams, staff_syll_start_ticks) {
             if group.iter().all(|&index| events[index].1.beams == 0) {
                 continue;
             }
@@ -4842,7 +4849,40 @@ pub fn build_page_with_skylines(
             }
             let multi_voice = voices.len() > 1;
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
-            let plan = plan_beams(&events, multi_voice, y, staff_mag, spec.syllabic_beams);
+            let staff_syll_start_ticks: alloc::vec::Vec<i32> = if spec.syllabic_beams {
+                let mut ticks = alloc::vec::Vec::new();
+                for (_, ev) in &events {
+                    if matches!(ev.kind, AtomKind::Chord)
+                        && ev.lyrics.iter().any(|lyric| {
+                            matches!(
+                                lyric.syllabic,
+                                scoretk_core::model::LyricsSyllabic::Begin
+                                    | scoretk_core::model::LyricsSyllabic::Single
+                            )
+                        })
+                        && !ticks.contains(&ev.tick)
+                    {
+                        ticks.push(ev.tick);
+                    }
+                }
+                ticks.sort_unstable();
+                ticks
+            } else {
+                alloc::vec::Vec::new()
+            };
+            let staff_syll_start_ticks_opt = if staff_syll_start_ticks.is_empty() {
+                None
+            } else {
+                Some(staff_syll_start_ticks.as_slice())
+            };
+            let plan = plan_beams(
+                &events,
+                multi_voice,
+                y,
+                staff_mag,
+                spec.syllabic_beams,
+                staff_syll_start_ticks_opt,
+            );
             let mut offset_voices = alloc::vec![multi_voice; events.len()];
             let merge_matching = staffs
                 .get(staff_index)
@@ -5213,6 +5253,7 @@ mod tests {
             &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
             0,
             true,
+            None,
         );
         assert!(
             groups.is_empty(),
@@ -5231,6 +5272,7 @@ mod tests {
             &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
             0,
             true,
+            None,
         );
         assert_eq!(groups, vec![vec![0, 1]], "melisma notes must stay beamed");
 
@@ -5243,6 +5285,7 @@ mod tests {
             &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
             0,
             true,
+            None,
         );
         assert_eq!(groups, vec![vec![0, 1]], "no-lyric staff keeps beaming");
 
@@ -5261,11 +5304,39 @@ mod tests {
             &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
             0,
             false,
+            None,
         );
         assert_eq!(
             groups,
             vec![vec![0, 1]],
             "disabled option keeps old grouping"
+        );
+    }
+
+    #[test]
+    fn cross_voice_syllabic_breaks_from_lyrics_on_one_voice() {
+        // Voice 0 has beamed eighths 0..240 with no lyrics. Staff syllable start at tick 240
+        // (from another voice) should break the beam for voice 0 at tick 240.
+        let mut a0 = chord_eighth(0, BeamMode::Begin, vec![]);
+        a0.voice = 0;
+        a0.tick = 0;
+        a0.beams = 1;
+        let mut a1 = chord_eighth(SP, BeamMode::End, vec![]);
+        a1.voice = 0;
+        a1.tick = 240;
+        a1.beams = 1;
+        let events = [(0, a0), (SP, a1)];
+        let ticks: Vec<i32> = vec![240];
+        let groups = beam_groups(
+            &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
+            0,
+            true,
+            Some(&ticks),
+        );
+        // After break at tick 240, the two chords are not beamed together into a group of >=2
+        assert!(
+            !groups.iter().any(|g| g.len() >= 2),
+            "voice 0 should not keep a beam across cross-voice syllable start: {groups:?}"
         );
     }
 

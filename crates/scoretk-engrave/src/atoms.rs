@@ -2843,6 +2843,47 @@ fn compute_staff(
                 }
             }
         }
+        // Cross-voice syllabic breaks: if any voice has a syllable start (Begin/Single)
+        // at a tick on this staff, all voices break beams at that tick.
+        if syllabic_beams {
+            let mut staff_syll_start_ticks: alloc::vec::Vec<i32> = alloc::vec::Vec::new();
+            for segment in &measure.segments {
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                for (track, item) in segment.iter_elements() {
+                    if track.staff().index() != staff_index {
+                        continue;
+                    }
+                    if let SegmentItem::ChordRest(cr) = item {
+                        if matches!(cr.kind, ChordRestKind::Chord(_))
+                            && cr.lyrics.iter().any(|l| {
+                                matches!(
+                                    l.syllabic,
+                                    scoretk_core::model::LyricsSyllabic::Begin
+                                        | scoretk_core::model::LyricsSyllabic::Single
+                                )
+                            })
+                            && !staff_syll_start_ticks.contains(&tick)
+                        {
+                            staff_syll_start_ticks.push(tick);
+                        }
+                    }
+                }
+            }
+            staff_syll_start_ticks.sort_unstable();
+            if !staff_syll_start_ticks.is_empty() {
+                for voice in 0..4usize {
+                    for (i, entry) in per_track_events[voice].iter_mut().enumerate() {
+                        let seg_num = per_track_segments[voice][i];
+                        if let Some(seg) = measure.segments.get(seg_num) {
+                            let tick = (seg.tick - measure.start_tick).ticks(1920) as i32;
+                            if !entry.4 && staff_syll_start_ticks.binary_search(&tick).is_ok() {
+                                entry.5 = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut beamed_for_segment: alloc::vec::Vec<alloc::vec::Vec<bool>> = (0..4)
             .map(|_| alloc::vec![false; measure.segments.len()])
             .collect();
@@ -3465,13 +3506,46 @@ fn compute_staff(
                                 );
                                 // A new lyric syllable starts a fresh beam group on
                                 // sung staves (LilyPond auto-beam-engraver.cc).
+                                let staff_syll_start = syllabic_beams && {
+                                    let mut found = false;
+                                    for seg2 in &measure.segments {
+                                        let t2 =
+                                            (seg2.tick - measure.start_tick).ticks(1920) as i32;
+                                        if t2 != tick {
+                                            continue;
+                                        }
+                                        for (t2track, t2item) in seg2.iter_elements() {
+                                            if t2track.staff().index() != staff_index {
+                                                continue;
+                                            }
+                                            if let SegmentItem::ChordRest(t2cr) = t2item {
+                                                if matches!(t2cr.kind, ChordRestKind::Chord(_))
+                                                    && t2cr.lyrics.iter().any(|l| {
+                                                        matches!(
+                                                            l.syllabic,
+                                                            LyricsSyllabic::Begin
+                                                                | LyricsSyllabic::Single
+                                                        )
+                                                    })
+                                                {
+                                                    found = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if found {
+                                            break;
+                                        }
+                                    }
+                                    found
+                                };
                                 if syllabic_beams
-                                    && chord_event.lyrics.iter().any(|lyric| {
+                                    && (chord_event.lyrics.iter().any(|lyric| {
                                         matches!(
                                             lyric.syllabic,
                                             LyricsSyllabic::Begin | LyricsSyllabic::Single
                                         )
-                                    })
+                                    }) || staff_syll_start)
                                     && matches!(
                                         chord_event.beam_mode,
                                         BeamMode::Mid
