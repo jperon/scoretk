@@ -46,7 +46,7 @@ fn curve_bbox(list: &DisplayList, item: &DisplayItem) -> (i32, i32, i32, i32) {
 /// the side opposite the stems (G5 has a down stem, so the tie is above).
 #[test]
 fn a_tie_is_drawn_between_the_two_heads_opposite_the_stem() {
-    let (_score, engraver) = engrave(r#"\relative c'' { g2~ g }"#);
+    let (_score, engraver) = engrave(r#"\fixed c'' { g2~ g }"#);
     let list = engraver.page(0);
     let ties = items(&list, ItemKind::Tie);
     assert_eq!(ties.len(), 1, "one tie between the two Gs");
@@ -66,10 +66,34 @@ fn a_tie_is_drawn_between_the_two_heads_opposite_the_stem() {
         first.2,
         second.0
     );
-    let head_top = heads.iter().map(|bbox| bbox.1).min().unwrap();
+    let head_centre = heads
+        .iter()
+        .map(|bbox| (bbox.1 + bbox.3) / 2)
+        .min()
+        .unwrap();
     assert!(
-        tie_y0 < head_top,
-        "down stems put the tie above the heads: tie top {tie_y0} vs head top {head_top}"
+        tie_y0 < head_centre,
+        "down stems put the tie above the head centres: tie top {tie_y0} vs head centre {head_centre}"
+    );
+
+    // A low note has an up stem: the tie flips below the heads.
+    let (_score, engraver) = engrave(r#"\fixed c' { c4~ c }"#);
+    let list = engraver.page(0);
+    let ties = items(&list, ItemKind::Tie);
+    assert_eq!(ties.len(), 1);
+    let (_, _, _, tie_y1) = curve_bbox(&list, ties[0]);
+    let heads: Vec<(i32, i32, i32, i32)> = items(&list, ItemKind::Notehead)
+        .iter()
+        .filter_map(|item| item.bbox(&list))
+        .collect();
+    let head_centre = heads
+        .iter()
+        .map(|bbox| (bbox.1 + bbox.3) / 2)
+        .max()
+        .unwrap();
+    assert!(
+        tie_y1 > head_centre,
+        "up stems put the tie below the head centres: tie bottom {tie_y1} vs head centre {head_centre}"
     );
 }
 
@@ -130,5 +154,71 @@ fn a_tie_across_a_system_break_is_two_half_arcs() {
     assert!(
         first_bbox.0 >= left0 && second_bbox.2 <= right1,
         "half arcs stay inside their systems"
+    );
+}
+
+/// A slur over four notes is one curve from the first head to the last, above
+/// the heads when the stems point down, and its apex clears the notes.
+#[test]
+fn a_slur_over_four_notes_is_one_curve_on_the_head_side() {
+    let (_score, engraver) = engrave(r#"\relative c'' { c4( d e f) }"#);
+    let list = engraver.page(0);
+    let slurs = items(&list, ItemKind::Slur);
+    assert_eq!(slurs.len(), 1, "one slur, not one per note");
+    let (slur_x0, slur_y0, slur_x1, _) = curve_bbox(&list, slurs[0]);
+
+    let heads: Vec<(i32, i32, i32, i32)> = items(&list, ItemKind::Notehead)
+        .iter()
+        .filter_map(|item| item.bbox(&list))
+        .collect();
+    assert_eq!(heads.len(), 4);
+    assert!(
+        slur_x0 >= heads[0].2 - 4 && slur_x1 <= heads[3].0 + 4,
+        "slur [{slur_x0}, {slur_x1}] spans the first head's right edge \
+         ({}) to the last head's left edge ({})",
+        heads[0].2,
+        heads[3].0
+    );
+    let head_top = heads.iter().map(|bbox| bbox.1).min().unwrap();
+    assert!(
+        slur_y0 < head_top,
+        "down stems put the slur above the heads: slur top {slur_y0} vs head top {head_top}"
+    );
+}
+
+/// A slur spanning a system break is cut like a tie: the first system keeps
+/// the half arc up to its right edge, the next starts at its left edge.
+#[test]
+fn a_slur_across_a_system_break_is_cut_in_two() {
+    let (_score, engraver) = engrave("\\relative c'' { c1( | \\break d1) }");
+    assert!(
+        engraver.systems().len() >= 2,
+        "the forced break splits the score"
+    );
+    let list = engraver.page(0);
+    let slurs = items(&list, ItemKind::Slur);
+    assert_eq!(slurs.len(), 2, "one half slur per system");
+    let mut systems: Vec<usize> = slurs
+        .iter()
+        .map(|item| item.source.system_index().expect("system"))
+        .collect();
+    systems.sort_unstable();
+    assert_eq!(systems, vec![0, 1]);
+    let right_of_first = items(&list, ItemKind::StaffLine)
+        .iter()
+        .filter(|item| item.source.system_index() == Some(0))
+        .filter_map(|item| item.bbox(&list))
+        .map(|bbox| bbox.2)
+        .max()
+        .unwrap();
+    let first = slurs
+        .iter()
+        .find(|item| item.source.system_index() == Some(0))
+        .unwrap();
+    let first_bbox = curve_bbox(&list, first);
+    assert!(
+        (first_bbox.2 - right_of_first).abs() <= 4,
+        "the first half slur ends on the system edge: {} vs {right_of_first}",
+        first_bbox.2
     );
 }

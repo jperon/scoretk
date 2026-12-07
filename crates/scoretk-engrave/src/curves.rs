@@ -31,7 +31,7 @@
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::{NoteId, Score};
+use scoretk_core::model::{NoteId, Placement, Score, SpannerNotation, SpannerType, Tick};
 
 use crate::atoms::{Atom, MeasureAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
@@ -125,8 +125,119 @@ pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[
             up: note.tie_up.unwrap_or(!place.stem_up),
         });
     }
-    let _ = staff;
+    // A slur is a spanner between two ticks of one track
+    // (`engraving/dom/slur.h`). Its ends become segment anchors, and its
+    // direction follows an explicit placement or the stems under it
+    // (`SlurTieLayout::computeUp`, `slurtielayout.cpp:2570-2637`).
+    for spanner in &score.spanners {
+        if spanner.kind != SpannerType::Slur || !spanner.visible {
+            continue;
+        }
+        if spanner.start.track.staff().index() != staff {
+            continue;
+        }
+        let slur = match &spanner.notation {
+            Some(SpannerNotation::Slur(slur)) => Some(slur),
+            _ => None,
+        };
+        if slur.is_some_and(|slur| !slur.visible) {
+            continue;
+        }
+        let voice = spanner.start.track.voice();
+        let Some(start) = find_end(atoms, score, spanner.start.tick, voice) else {
+            continue;
+        };
+        let Some(end) = find_end(atoms, score, spanner.end.tick, voice) else {
+            continue;
+        };
+        let up = match slur.and_then(|slur| slur.placement) {
+            Some(Placement::Above) => true,
+            Some(Placement::Below) => false,
+            _ => slur_direction(atoms, start, end),
+        };
+        curves.push(Curve {
+            id: curves.len() as u32,
+            kind: CurveKind::Slur,
+            start,
+            end,
+            up,
+        });
+    }
     distribute(atoms, &curves);
+}
+
+/// Segment anchor of the chord at `tick` in `voice`.
+fn find_end(atoms: &[MeasureAtom], score: &Score, tick: Tick, voice: u8) -> Option<CurveEnd> {
+    let atom = atoms
+        .iter()
+        .find(|atom| {
+            score
+                .measures
+                .get(atom.ordinal)
+                .is_some_and(|measure| measure.start_tick <= tick && tick < measure.end_tick())
+        })
+        .or_else(|| {
+            atoms.iter().rev().find(|atom| {
+                score
+                    .measures
+                    .get(atom.ordinal)
+                    .is_some_and(|measure| tick == measure.end_tick())
+            })
+        })?;
+    let measure = score.measures.get(atom.ordinal)?;
+    let relative = (tick - measure.start_tick).ticks(1920) as i32;
+    let event = atom
+        .events
+        .iter()
+        .filter(|event| event.voice == u32::from(voice) && event.chord.is_some())
+        .min_by_key(|event| (event.tick - relative).abs())?;
+    Some(CurveEnd {
+        measure: atom.ordinal,
+        segment: event.segment,
+        voice,
+        note: None,
+    })
+}
+
+/// Default slur direction: on the notehead side, i.e. opposite the majority of
+/// the stems it covers; an even split falls back to the first chord.
+fn slur_direction(atoms: &[MeasureAtom], start: CurveEnd, end: CurveEnd) -> bool {
+    let first = start.measure.min(end.measure);
+    let last = start.measure.max(end.measure);
+    let mut up = 0;
+    let mut down = 0;
+    let mut first_stem_up = None;
+    for atom in atoms {
+        if atom.ordinal < first || atom.ordinal > last {
+            continue;
+        }
+        for event in &atom.events {
+            let Some(chord) = &event.chord else {
+                continue;
+            };
+            if chord.grace {
+                continue;
+            }
+            if first_stem_up.is_none()
+                && atom.ordinal == start.measure
+                && event.segment == start.segment
+            {
+                first_stem_up = Some(chord.stem_up);
+            }
+            if chord.stem_up {
+                up += 1;
+            } else {
+                down += 1;
+            }
+        }
+    }
+    if down > up {
+        true
+    } else if up > down {
+        false
+    } else {
+        !first_stem_up.unwrap_or(true)
+    }
 }
 
 /// Copies each curve into every measure between its two ends.
@@ -347,7 +458,7 @@ fn place_curve(
             );
         }
     }
-    out.set_measure(curve.start.measure, part);
+    out.set_measure(curve.start.measure.clamp(first_measure, last_measure), part);
     out.set_note(None);
     out.push(DisplayItem::curve(
         match curve.kind {
@@ -503,7 +614,7 @@ fn shape(kind: CurveKind, start: (i32, i32), end: (i32, i32), up: bool, extra: i
         CurveKind::Slur => slur_shoulder(length),
     };
     shoulder += extra;
-    if !up {
+    if up {
         shoulder = -shoulder;
     }
     let width = shoulder_width(kind, length);
