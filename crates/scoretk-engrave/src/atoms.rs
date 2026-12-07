@@ -2647,10 +2647,18 @@ fn compute_staff(
         > = (0..4).map(|_| alloc::vec::Vec::new()).collect();
         let mut per_track_segments: alloc::vec::Vec<alloc::vec::Vec<usize>> =
             (0..4).map(|_| alloc::vec::Vec::new()).collect();
+        // `beamed_flags` must see the same modes as the page's `plan_beams`:
+        // the *effective* mode (`beam_mode_for`, `Groups::actualBeamMode`),
+        // not the model's raw `<Beam>`. An `Auto` eighth in the middle of a
+        // group is `Mid` and only the first one is `Begin`; with the raw
+        // `Auto`, a flag drawn by the page after a `Begin` chord was counted
+        // as beamed and its width was not reserved.
+        let mut prev_beam_pre: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             if segment.kind != SegmentType::ChordRest {
                 continue;
             }
+            let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
             for (track, item) in segment.iter_elements() {
                 if track.staff().index() != staff_index {
                     continue;
@@ -2663,9 +2671,32 @@ fn compute_staff(
                     let duration = duration_code(cr.duration.kind);
                     let beams = duration.saturating_sub(4);
                     let is_rest = matches!(cr.kind, ChordRestKind::Rest(_));
+                    let prev = prev_beam_pre
+                        .iter()
+                        .rev()
+                        .find(|(track_voice, _)| *track_voice == track.voice() as u32)
+                        .map_or(0, |&(_, ticks)| ticks);
+                    let beats = beat_subdivisions
+                        .iter()
+                        .find(|(track_voice, _)| *track_voice == track.voice() as u32)
+                        .map_or(&[][..], |(_, beats)| beats.as_slice());
+                    let minimum = subdivision_min(time_denominator, tick, beats);
+                    let mode = beam_mode_for(
+                        cr.engraving.beam_mode,
+                        is_rest,
+                        (duration, cr.duration.dots),
+                        tick,
+                        prev,
+                        &groups,
+                        minimum,
+                    );
+                    prev_beam_pre.push((
+                        track.voice() as u32,
+                        duration_ticks(duration, cr.duration.dots),
+                    ));
                     per_track_events[voice].push((
                         beams,
-                        cr.engraving.beam_mode,
+                        mode,
                         cr.engraving.beam_start,
                         measure.number,
                         is_rest,

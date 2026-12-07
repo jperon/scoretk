@@ -1225,6 +1225,94 @@ mod tests {
         assert!(gap >= SP / 4, "flag to rest gap {gap} < {}", SP / 4);
     }
 
+    /// One 4/4 measure: in voice 0, two up-stem eighths starting mid-beat,
+    /// then an up-stem eighth at a `Begin` position, then eighth rests. With
+    /// `unison`, a down-stem quarter of voice 1 shares the last eighth's head.
+    /// The first two eighths are `Mid` and share a beam; the `Begin` one,
+    /// followed by a rest, stays a lone chord that draws its flag. The raw
+    /// `Auto` modes used to merge all three into one beamed run, hiding that
+    /// flag from the reserve.
+    fn eighth_run_then_rest_score(unison: bool) -> Score {
+        use scoretk_core::model::StemDirection;
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+        measure.add_segment(seg);
+        // Voice 0: three eighths from 2/8, the last in unison with voice 1's
+        // quarter; the first two are `Mid`, the last opens a half-measure
+        // group (`Begin`).
+        for i in 2..5usize {
+            let note = score.add_note(Note::new(60, 14));
+            let mut cr = ChordRest::chord(Duration::eighth());
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            chord.engraving.stem = StemDirection::Up;
+            cr.kind = ChordRestKind::Chord(chord);
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+            seg.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+            if unison && i == 4 {
+                // Voice 1: a quarter on the same pitch, in the same segment.
+                let note = score.add_note(Note::new(60, 14));
+                let mut cr = ChordRest::chord(Duration::quarter());
+                let mut chord = Chord::default();
+                chord.notes.push(note);
+                chord.engraving.stem = StemDirection::Down;
+                cr.kind = ChordRestKind::Chord(chord);
+                seg.set_element(Track::new(staff, 1), SegmentItem::ChordRest(cr));
+            }
+            measure.add_segment(seg);
+        }
+        // Voice 0: rests fill the bar after the unison.
+        for i in 5..8usize {
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+            seg.set_element(
+                Track::new(staff, 0),
+                SegmentItem::ChordRest(ChordRest::rest(Duration::eighth())),
+            );
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        score
+    }
+
+    /// An eighth carrying a flag after other eighths still reserves that flag
+    /// before the following rest. `beamed_flags` used to see the model's raw
+    /// `Auto` modes and called the whole run beamed, while the page resolves
+    /// the modes (`Begin`/`Mid`) and drew a flag on the shared unison head:
+    /// the rest then overlapped it.
+    #[test]
+    fn unison_eighth_flag_clears_the_rest_after_an_unbeamed_run() {
+        let score = eighth_run_then_rest_score(true);
+        let engraver = Engraver::from_score(&score).unwrap();
+        let page = engraver.page(0);
+        // Shared unison: the down-stem quarter draws no head of its own.
+        assert_eq!(page.count(ItemKind::Notehead), 3);
+        // Only the lone `Begin` eighth carries a flag.
+        assert_eq!(page.count(ItemKind::Flag), 1);
+        let gap = flag_to_rest_gap(&score);
+        assert!(gap >= SP / 4, "flag to rest gap {gap} < {}", SP / 4);
+    }
+
+    /// Same reserve without the shared head: the grouping, not the unison,
+    /// decides whether a flag is drawn before the rest.
+    #[test]
+    fn eighth_flag_clears_the_rest_after_an_unbeamed_run() {
+        let score = eighth_run_then_rest_score(false);
+        let engraver = Engraver::from_score(&score).unwrap();
+        assert_eq!(engraver.page(0).count(ItemKind::Flag), 1);
+        let gap = flag_to_rest_gap(&score);
+        assert!(gap >= SP / 4, "flag to rest gap {gap} < {}", SP / 4);
+    }
+
     #[test]
     fn engraves_a_one_staff_score() {
         let score = one_staff_score();
