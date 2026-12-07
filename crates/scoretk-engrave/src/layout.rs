@@ -4303,6 +4303,7 @@ pub fn build_page_with_skylines(
                 &mut out,
                 &staff_atoms[system.first..system.first + system.count],
                 &events,
+                &plan.stems,
                 y,
                 left,
                 left + right,
