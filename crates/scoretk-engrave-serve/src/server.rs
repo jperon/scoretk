@@ -160,6 +160,17 @@ impl<W: Write> Server<W> {
                 }
                 _ => Err("invalid set value".to_owned()),
             },
+            "syllabic-beams" => match value {
+                "on" => {
+                    self.settings.set_syllabic_beams(true);
+                    Ok(())
+                }
+                "off" => {
+                    self.settings.set_syllabic_beams(false);
+                    Ok(())
+                }
+                _ => Err("invalid set value".to_owned()),
+            },
             "ly-score" => match value {
                 "auto" => {
                     self.settings.set_ly_score_auto();
