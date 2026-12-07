@@ -2781,6 +2781,38 @@ fn compute_staff(
         // `Auto`, a flag drawn by the page after a `Begin` chord was counted
         // as beamed and its width was not reserved.
         let mut prev_beam_pre: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
+        // Collect staff-wide syllable-start ticks once: a Begin/Single on any
+        // voice breaks beams for all voices on the staff (LilyPond
+        // auto-beam-engraver.cc).
+        let staff_syll_start_ticks: alloc::vec::Vec<i32> = if syllabic_beams {
+            let mut ticks = alloc::vec::Vec::new();
+            for segment in &measure.segments {
+                if segment.kind != SegmentType::ChordRest {
+                    continue;
+                }
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                for (track, item) in segment.iter_elements() {
+                    if track.staff().index() != staff_index {
+                        continue;
+                    }
+                    if let SegmentItem::ChordRest(cr) = item {
+                        if matches!(cr.kind, ChordRestKind::Chord(_))
+                            && cr
+                                .lyrics
+                                .iter()
+                                .any(|l| crate::layout::syllable_breaks_beam(l.syllabic))
+                        {
+                            ticks.push(tick);
+                        }
+                    }
+                }
+            }
+            ticks.sort_unstable();
+            ticks.dedup();
+            ticks
+        } else {
+            alloc::vec::Vec::new()
+        };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             if segment.kind != SegmentType::ChordRest {
                 continue;
@@ -2821,16 +2853,13 @@ fn compute_staff(
                         track.voice() as u32,
                         duration_ticks(duration, cr.duration.dots),
                     ));
-                    // A new lyric syllable (Begin/Single) breaks beams on sung
-                    // staves by default (LilyPond auto-beam-engraver.cc).
+                    // Any lyric syllable (Begin/Middle/End/Single) breaks beams
+                    // on sung staves by default, including an explicit beam
+                    // (LilyPond auto-beam-engraver.cc, `lyrics_.size() == 1`).
+                    // Only a note with no lyric (melisma) keeps the grouping.
                     let syllabic_break = syllabic_beams
                         && !is_rest
-                        && cr.lyrics.iter().any(|lyric| {
-                            matches!(
-                                lyric.syllabic,
-                                LyricsSyllabic::Begin | LyricsSyllabic::Single
-                            )
-                        });
+                        && staff_syll_start_ticks.binary_search(&tick).is_ok();
                     per_track_events[voice].push((
                         beams,
                         mode,
@@ -3465,13 +3494,9 @@ fn compute_staff(
                                 );
                                 // A new lyric syllable starts a fresh beam group on
                                 // sung staves (LilyPond auto-beam-engraver.cc).
+                                // The tick set is precomputed once per staff/measure.
                                 if syllabic_beams
-                                    && chord_event.lyrics.iter().any(|lyric| {
-                                        matches!(
-                                            lyric.syllabic,
-                                            LyricsSyllabic::Begin | LyricsSyllabic::Single
-                                        )
-                                    })
+                                    && staff_syll_start_ticks.binary_search(&tick).is_ok()
                                     && matches!(
                                         chord_event.beam_mode,
                                         BeamMode::Mid
@@ -3654,7 +3679,17 @@ fn compute_staff(
                     // starts at the segment x, not centred on the notehead.
                     final_width = final_width.max(harmony_width + metrics.harmony_distance);
                     if false && measure.number >= 3 && measure.number <= 4 {
-                        panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
+                        panic!(
+                            "DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}",
+                            staff_index,
+                            measure.number,
+                            segment_number,
+                            max_min_width,
+                            max_segment_width,
+                            shape_offset,
+                            final_width,
+                            note_bar_distance
+                        );
                     }
                 }
                 // // Port of `spaceAgainstPreviousSegments` (`horizontalspacing.cpp:
