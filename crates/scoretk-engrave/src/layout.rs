@@ -1861,6 +1861,7 @@ fn place_measure(
             left + grid.end(),
             system_y,
             atom.mm_rest_count,
+            atom.numbering,
             plan.stems.get(event_offset + index).copied().flatten(),
             lyrics_em,
             spec,
@@ -3410,6 +3411,7 @@ fn place_event(
     measure_end: i32,
     y: i32,
     mm_rest_count: u16,
+    measure_numbering: usize,
     beam: Option<(bool, i32)>,
     _lyrics_em: i32,
     spec: &PageSpec,
@@ -3531,6 +3533,40 @@ fn place_event(
                         SP / 5,
                         2 * SP,
                     ));
+                }
+                // // Port of `MeasureLayout::layoutMMRestRange`
+                // (`measurelayout.cpp:1352-1395`): with
+                // `mmRestShowMeasureNumberRange`, the covered measures are
+                // written `first–last` (an en dash; one number for a single
+                // measure), centred on the bar in the range style (8 pt,
+                // not spatium dependent) and placed below the staff
+                // (`mmRestRangeVPlacement` BELOW, `styledef.cpp:1261`, one
+                // spatium under it, `:1259`). Upstream defaults to brackets
+                // (`:1251`); the witness style sets `mmRestRangeBracketType`
+                // to none, which the engraver cannot read yet.
+                if event.voice == 0 {
+                    let first = measure_numbering + 1;
+                    let last = measure_numbering + usize::from(mm_rest_count);
+                    let text = if mm_rest_count > 1 {
+                        alloc::format!("{first}–{last}")
+                    } else {
+                        alloc::format!("{first}")
+                    };
+                    let em = text_font_em(spec, MM_REST_RANGE_FONT_SIZE, false);
+                    // `place_text_kind` anchors the run's top and derives the
+                    // baseline from the cap height, so the top goes one
+                    // spatium under the staff.
+                    place_text_kind(
+                        out,
+                        ItemKind::Text,
+                        &text,
+                        left + width / 2,
+                        y + STAFF_HEIGHT + MM_REST_RANGE_POS_BELOW,
+                        em,
+                        false,
+                        1,
+                        mag,
+                    );
                 }
                 out.set_note(None);
                 return;
@@ -6320,6 +6356,7 @@ mod tests {
             2 * SP,
             y,
             1,
+            0,
             None,
             0,
             &PageSpec::default(),
@@ -6337,6 +6374,7 @@ mod tests {
             4 * SP,
             y,
             1,
+            0,
             None,
             0,
             &PageSpec::default(),
@@ -6359,6 +6397,7 @@ mod tests {
             SP,
             y,
             1,
+            0,
             None,
             0,
             &PageSpec::default(),
@@ -6563,6 +6602,79 @@ mod tests {
         assert!(
             first_x + first_w < second_x,
             "the bar must clear the number"
+        );
+    }
+
+    #[test]
+    fn mmrest_range_is_written_below_the_staff() {
+        // `MeasureLayout::layoutMMRestRange` (`measurelayout.cpp:1352-1395`):
+        // the covered measures are written `first–last` (en dash) in the 8 pt
+        // range style, centred on the bar and placed below the staff
+        // (`mmRestRangeVPlacement` BELOW, `styledef.cpp:1261`).
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        let mut rest = atom(4);
+        // An anacrusis before the rest is excluded from numbering.
+        rest.numbering = 0;
+        rest.events = vec![Atom {
+            x: 4 * SP,
+            kind: AtomKind::Rest {
+                duration: 2,
+                dots: 0,
+                measure: true,
+            },
+            ..Atom::at_segment(
+                0,
+                AtomKind::Rest {
+                    duration: 2,
+                    dots: 0,
+                    measure: true,
+                },
+                0,
+            )
+        }];
+        rest.width = 40 * SP;
+        rest.mm_rest_count = 3;
+        let list = page(&[rest], &spec, 0);
+        let mut range: Vec<(i32, i32, char)> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text {
+                    codepoint, x, y, ..
+                } if y > STAFF_HEIGHT => {
+                    Some((x, y, char::from_u32(u32::from(codepoint)).unwrap_or('?')))
+                }
+                _ => None,
+            })
+            .collect();
+        range.sort();
+        let text: String = range.iter().map(|(_, _, character)| *character).collect();
+        assert_eq!(text, "1–3", "the range is first–last measure numbers");
+        let baseline = range[0].1;
+        assert!(
+            baseline > STAFF_HEIGHT + MM_REST_RANGE_POS_BELOW,
+            "the range baseline sits below the staff and its position"
+        );
+        let bar = list
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Rest)
+            .and_then(|item| item.bbox(&list))
+            .unwrap();
+        let ink_left = range[0].0;
+        let ink_right = range[range.len() - 1].0;
+        assert!(
+            ink_left >= bar.0 && ink_right <= bar.2,
+            "the range stays inside the MMRest bar: {bar:?} vs {ink_left}..{ink_right}"
+        );
+        let centre = (ink_left + ink_right) / 2;
+        assert!(
+            (centre - (bar.0 + bar.2) / 2).abs() <= SP / 2,
+            "the range is centred on the bar: {centre} vs {}",
+            (bar.0 + bar.2) / 2
         );
     }
 

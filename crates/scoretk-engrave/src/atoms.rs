@@ -472,6 +472,7 @@ impl Default for MeasureAtom {
     fn default() -> Self {
         Self {
             number: 0,
+            numbering: 0,
             ordinal: 0,
             width: 0,
             spring: 0,
@@ -530,6 +531,11 @@ pub struct BarCode(pub u8);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeasureAtom {
     pub number: usize,
+    /// Measure number as MuseScore counts it (0-based): a measure excluded
+    /// from numbering, such as an anacrusis, does not consume a number
+    /// (`Measure::no()`; the MMRest range writes `no()+1 – no()+count`,
+    /// `measurelayout.cpp:1361-1370`).
+    pub numbering: usize,
     /// Index in `Score::measures` (0-based), the time map's `ordinal`. Unlike
     /// `number` it is unaffected by displayed-number offsets and section
     /// numbering resets.
@@ -2464,6 +2470,23 @@ fn compute_staff(
         }
         _ => (0..score.measures.len()).collect(),
     };
+    // MuseScore's `Measure::no()` does not count measures excluded from
+    // numbering (an anacrusis): the MMRest range is
+    // `no()+1 – no()+count` (`measurelayout.cpp:1361-1370`).
+    let numbering: Vec<usize> = {
+        let mut next = 0;
+        score
+            .measures
+            .iter()
+            .map(|measure| {
+                let number = next;
+                if !measure.exclude_from_numbering {
+                    next += 1;
+                }
+                number
+            })
+            .collect()
+    };
     let mut position = 0;
     while let Some(&measure_index) = indices.get(position) {
         let measure = &score.measures[measure_index];
@@ -3836,6 +3859,7 @@ fn compute_staff(
 
         let mut atom = MeasureAtom {
             number: measure.number,
+            numbering: numbering[measure_index],
             ordinal,
             width: x + text_extra,
             spring,
