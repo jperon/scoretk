@@ -80,6 +80,9 @@ pub struct ChordAtom {
     /// Stem length in 1/1024 staff space, already computed from the C++ rule.
     pub stem_len: i32,
     pub notes: Vec<NoteAtom>,
+    /// Head is shared with the opposite-stem voice: do not draw the notehead
+    /// or its dots (they are drawn by the other voice).
+    pub shared_head: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1369,7 +1372,10 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
             downs.iter().all(|&down| {
                 let a = chords[up];
                 let b = chords[down];
-                a.duration == b.duration && a.dots == b.dots && a.notes == 1 && b.notes == 1
+                (a.duration < 4) == (b.duration < 4)
+                    && a.dots == b.dots
+                    && a.notes == 1
+                    && b.notes == 1
             })
         });
         if !shareable {
@@ -1407,6 +1413,47 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
         }
     }
     offsets
+}
+
+/// Whether this collision group is an exact unison whose noteheads are shared
+/// (`chordlayout.cpp:1946-2004`, `shareHeads`): same pitch height, same
+/// black/white head type, same dots, single notes, opposite stem directions.
+fn shared_unison(chords: &[CollisionChord]) -> bool {
+    let ups: alloc::vec::Vec<usize> = chords
+        .iter()
+        .enumerate()
+        .filter(|(_, chord)| chord.up)
+        .map(|(index, _)| index)
+        .collect();
+    let downs: alloc::vec::Vec<usize> = chords
+        .iter()
+        .enumerate()
+        .filter(|(_, chord)| !chord.up)
+        .map(|(index, _)| index)
+        .collect();
+    if ups.is_empty() || downs.is_empty() {
+        return false;
+    }
+    let bottom_up = ups
+        .iter()
+        .map(|&index| chords[index].low)
+        .max()
+        .unwrap_or(0);
+    let top_down = downs
+        .iter()
+        .map(|&index| chords[index].high)
+        .min()
+        .unwrap_or(0);
+    if top_down - bottom_up != 0 {
+        return false;
+    }
+    ups.iter().all(|&up| {
+        downs.iter().all(|&down| {
+            let a = chords[up];
+            let b = chords[down];
+            (a.duration < 4) == (b.duration < 4) && a.dots == b.dots && a.notes == 1 && b.notes == 1
+        })
+    })
 }
 
 /// // Port of `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`):
@@ -3002,6 +3049,7 @@ fn compute_staff(
                                             stem_up: g_up,
                                             stem_len,
                                             notes,
+                                            shared_head: false,
                                         }),
                                         voice: track,
                                         measure: measure.number,
@@ -3065,6 +3113,7 @@ fn compute_staff(
                                 stem_up: up,
                                 stem_len: stem_length(&lines, &heads, up, duration, beams, beamed),
                                 notes,
+                                shared_head: false,
                             };
                             let mut chord_event = Atom {
                                 x: chord_x,
@@ -3223,17 +3272,29 @@ fn compute_staff(
                     }
                 }
                 let info: alloc::vec::Vec<_> = colliding.iter().map(|&(_, chord)| chord).collect();
+                let offsets = voice_collision_offsets(&info);
+                let unison_shared = shared_unison(&info);
                 let mut shape_offset = 0;
-                for ((index, _), offset) in colliding.iter().zip(voice_collision_offsets(&info)) {
-                    if offset != 0 {
-                        events[*index].x += offset;
+                for ((index, _), offset) in colliding.iter().zip(offsets.iter()) {
+                    if *offset != 0 {
+                        events[*index].x += *offset;
                         // `ChordLayout::fillShape` (`chordlayout.cpp:3283-3298,
                         // 3352-3469`) stores the *offset* head in the segment
                         // shape. Widening the segment by the same offset keeps
                         // the shifted head (and its dot) inside the measure;
                         // otherwise the last chord of measures 3, 7 and 11 of
                         // the private score was drawn through the bar line.
-                        shape_offset = shape_offset.max(offset);
+                        shape_offset = shape_offset.max(*offset);
+                    }
+                    // Shared unison: the down-stem voice's head (and dot) are
+                    // already drawn by the up-stem voice, so suppress them here.
+                    // `chordlayout.cpp:1946-2004` (`shareHeads`).
+                    if unison_shared {
+                        if let Some(chord) = events[*index].chord.as_mut() {
+                            if !chord.stem_up {
+                                chord.shared_head = true;
+                            }
+                        }
                     }
                 }
                 // One spring per segment, as `justifySystem` collects one
@@ -4501,6 +4562,27 @@ mod tests {
             voice_collision_offsets(&overlap_up_sep),
             alloc::vec![head + SP / 10, 0]
         );
+    }
+
+    #[test]
+    fn shared_heads_unison_rules() {
+        let chord = |_voice, up, line, dots, duration| CollisionChord {
+            up,
+            low: line,
+            high: line,
+            dots,
+            duration,
+            notes: 1,
+        };
+        // Black (quarter) + black (eighth): shared head -> both x unchanged.
+        let noire_croche = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 5)];
+        assert_eq!(voice_collision_offsets(&noire_croche), alloc::vec![0, 0]);
+        // White (half) + black (quarter): not shared -> offset preserved.
+        let blanche_noire = [chord(0, true, 4, 0, 3), chord(1, false, 4, 0, 4)];
+        assert_ne!(voice_collision_offsets(&blanche_noire), alloc::vec![0, 0]);
+        // Differing dots: not shared -> offset preserved.
+        let diff_dots = [chord(0, true, 4, 0, 4), chord(1, false, 4, 1, 4)];
+        assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
     }
 
     #[test]
