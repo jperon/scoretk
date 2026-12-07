@@ -142,9 +142,14 @@ pub struct PageSpec {
     pub lyrics_dash_force: bool,
     pub lyrics_dash_width: i32,
     pub lyrics_melisma_pad: i32,
-    /// Point size of the lyricist text style (`styledef.cpp:878`, default
-    /// 10 pt). // Port of `LyricsLayout::layout`.
+    /// Point size of the lyric style (`lyricsOddFontSize`, 10 pt by
+    /// default) and whether it follows the staff space
+    /// (`lyricsOddFontSpatiumDependent`, true). A spatium-dependent point size
+    /// is measured against MuseScore's 1.75 mm default spatium
+    /// (`TextFragment::calculatedFontSize`, `dom/textbase.cpp:935-947`), not
+    /// against the score's own spatium. // Port of `LyricsLayout::layout`.
     pub lyric_font_size: f64,
+    pub lyric_font_spatium_dependent: bool,
     /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
     /// present (read from a MuseScore style) the glyph mag is this value
     /// instead of the point-size em formula.
@@ -233,6 +238,7 @@ impl Default for PageSpec {
             lyrics_dash_width: LYRIC_LINE_WIDTH,
             lyrics_melisma_pad: LYRIC_MELISMA_PAD,
             lyric_font_size: 10.0,
+            lyric_font_spatium_dependent: true,
             dynamics_size: None,
             dynamics_above_vocal_staves: true,
             vocal_parts_mask: 0,
@@ -395,7 +401,8 @@ impl PageSpec {
             lyrics_dash_force: style.lyrics_dash_force,
             lyrics_dash_width: (style.lyrics_dash_line_thickness_sp * SP as f64) as i32,
             lyrics_melisma_pad: (style.lyrics_melisma_pad_sp * SP as f64) as i32,
-            lyric_font_size: style.lyricist_font_size,
+            lyric_font_size: style.lyrics_font_size,
+            lyric_font_spatium_dependent: style.lyrics_font_spatium_dependent,
             dynamics_size: style.dynamics_size,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
             vocal_parts_mask: score
@@ -2177,8 +2184,21 @@ pub(crate) fn text_em(spec: &PageSpec, font_size: f64) -> i32 {
 /// style converted from points. // Port of `Doc::GetDrawingLyricFont`
 /// (`doc.cpp:1952-1955`), which takes the same em for every staff size.
 pub fn lyric_em(spec: &PageSpec) -> i32 {
-    spec.lyric_em_override
-        .unwrap_or_else(|| text_em(spec, spec.lyric_font_size))
+    spec.lyric_em_override.unwrap_or_else(|| {
+        // A spatium-dependent text keeps its ratio to the staff: MuseScore
+        // multiplies its point size by `spatium / defaultSpatium`
+        // (`TextFragment::calculatedFontSize`, `dom/textbase.cpp:935-947`), so
+        // the em is the point size against the 1.75 mm default, whatever the
+        // score's own spatium. A spatium-independent style keeps its physical
+        // point size and is divided by the real spatium.
+        let spatium = if spec.lyric_font_spatium_dependent {
+            DEFAULT_SPATIUM_MM
+        } else {
+            spec.spatium_mm.max(0.1)
+        };
+        let em = (spec.lyric_font_size * 25.4 / 72.0 / spatium * SP as f64) as i32;
+        (em as f64 * spec.user_text_scale.max(0.1)) as i32
+    })
 }
 
 /// Font em of **every** engraved text indication, in fixed staff spaces.
@@ -2264,10 +2284,8 @@ pub(crate) fn text_cap_height(text: &str, em: i32, bold: bool) -> i32 {
 /// Vertical distance between two lyric verses. MuseScore's
 /// `TextBase::lineSpacing()` is the font metric's line spacing in staff
 /// spaces, not one spatium: `LyricsLayout::setDefaultPositions` multiplies it
-/// by `lyricsLineHeight` (`lyricslayout.cpp:602-613`). The 4.7.4 SVG of the
-/// private score puts two 10 pt verses 2.46 sp apart at spatium 1.3 mm;
-/// `em` there is 2.714 sp, and Edwin's cap height (M, 722 units) plus its
-/// descender (comma, 184) gives 906/1000 em.
+/// by `lyricsLineHeight` (`lyricslayout.cpp:602-613`). Edwin's cap height
+/// (M, 722 units) plus its descender (comma, 184) gives 906/1000 em.
 pub(crate) fn text_line_height(em: i32) -> i32 {
     em * 906 / 1000
 }
@@ -5187,13 +5205,13 @@ mod tests {
         // `LyricsLayout::setDefaultPositions` (lyricslayout.cpp:602-613):
         // verse n is `n * lineSpacing() * lyricsLineHeight` below the staff,
         // where the font's line spacing is about 0.906 em, not one spatium.
-        // At spatium 1.3 mm and 10 pt, 2.46 sp separates the two lines; one
-        // spatium would superpose the glyphs.
+        // The verse em follows the lyric style (`lyric_em`), so the two lines
+        // stay distinct whatever the score's spatium.
         let spec = PageSpec {
             spatium_mm: 1.3,
             ..PageSpec::default()
         };
-        let em = text_em(&spec, spec.lyric_font_size);
+        let em = lyric_em(&spec);
         let lyric = |verse, text| LyricAtom {
             verse,
             text: String::from(text),

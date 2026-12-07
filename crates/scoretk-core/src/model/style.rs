@@ -209,6 +209,14 @@ pub struct StyleSettings {
     pub rehearsal_mark_frame_padding_sp: f64,
     pub rehearsal_mark_frame_width_sp: f64,
     pub rehearsal_mark_min_distance_sp: f64,
+    /// Point size of the lyric style (`lyricsOddFontSize`, 10 pt) and
+    /// whether it follows the staff space (`lyricsOddFontSpatiumDependent`,
+    /// true). MuseScore has a second style for even verses
+    /// (`lyricsEvenFontSize`); the engraver draws every verse with this one
+    /// em, so only the odd style is modelled.
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:104,106`.
+    pub lyrics_font_size: f64,
+    pub lyrics_font_spatium_dependent: bool,
     /// Offset of the first lyric line below the bottom staff line
     /// (`Sid::lyricsPosBelow`, 3 sp). // `styledef.cpp:75`.
     pub lyrics_pos_below_sp: f64,
@@ -353,6 +361,9 @@ impl StyleSettings {
             rehearsal_mark_frame_padding_sp: 0.5,
             rehearsal_mark_frame_width_sp: 0.16,
             rehearsal_mark_min_distance_sp: 0.5,
+            // `styledef.cpp:104,106`: 10 pt, spatium-dependent.
+            lyrics_font_size: 10.0,
+            lyrics_font_spatium_dependent: true,
             lyrics_pos_below_sp: 3.0,
             lyrics_min_top_distance_sp: 1.0,
             lyrics_min_bottom_distance_sp: 1.5,
@@ -494,6 +505,10 @@ impl StyleSettings {
             }
             "rehearsalMarkMinDistance" => {
                 Self::set_number(&mut self.rehearsal_mark_min_distance_sp, value);
+            }
+            "lyricsOddFontSize" => Self::set_positive(&mut self.lyrics_font_size, value),
+            "lyricsOddFontSpatiumDependent" => {
+                self.lyrics_font_spatium_dependent = flag(value);
             }
             // `lyricsPosBelow` is a PointF in MuseScore; only its y matters
             // for the vertical pass (`lyricslayout.cpp:849`).
