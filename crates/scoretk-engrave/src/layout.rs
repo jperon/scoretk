@@ -184,6 +184,14 @@ pub struct PageSpec {
     /// credits and applies to the other text on its own. 1.0 is a no-op and
     /// it never changes the staff size.
     pub user_text_scale: f64,
+    /// Extra multiplier of spatium-dependent text only (lyrics, tempo,
+    /// rehearsal marks, dynamics, instrument names), so a screen viewer can
+    /// keep notation text readable when it zooms the staff out: such text is
+    /// measured against MuseScore's default spatium, and the serve geometry
+    /// sets this to `reference staff px / effective staff px`, which makes
+    /// its pixel size independent of the zoom. Frame text and
+    /// spatium-independent text ignore it. 1.0 on the print path.
+    pub notation_text_scale: f64,
     /// Verovio `condense: "auto"` / MuseScore `hideEmptyStaves`: hide staves
     /// with no note in a system, except the first system.
     pub hide_empty_staves: bool,
@@ -256,6 +264,7 @@ impl Default for PageSpec {
             lyric_size_mei: None,
             text_scale: 1.0,
             user_text_scale: 1.0,
+            notation_text_scale: 1.0,
             hide_empty_staves: false,
             dont_hide_staves_in_first_system: true,
             syllabic_beams: true,
@@ -447,6 +456,7 @@ impl PageSpec {
                 }),
             text_scale: 1.0,
             user_text_scale: 1.0,
+            notation_text_scale: 1.0,
             // Port of MuseScore `StyleDef::hideEmptyStaves` /
             // `dontHideStavesInFirstSystem` (`styledef.cpp`): the style drives
             // the default; options may force hiding on (Verovio condense).
@@ -2268,13 +2278,27 @@ pub(crate) fn text_em(
 /// for every staff size.
 pub fn lyric_em(spec: &PageSpec) -> i32 {
     spec.lyric_em_override.unwrap_or_else(|| {
-        text_em(
+        let em = text_em(
             spec.lyric_font_size,
             spec.spatium_mm,
             spec.lyric_font_spatium_dependent,
             spec.user_text_scale,
-        )
+        );
+        // A spatium-independent lyric style keeps its physical size already:
+        // only a style that follows the staff needs the viewer's zoom
+        // compensation.
+        if spec.lyric_font_spatium_dependent {
+            notation_text_em(spec, em)
+        } else {
+            em
+        }
     })
+}
+
+/// Applies the screen viewer's staff-zoom compensation to notation text
+/// (`PageSpec::notation_text_scale`). A no-op at 1.0, i.e. on the print path.
+fn notation_text_em(spec: &PageSpec, em: i32) -> i32 {
+    (em as f64 * spec.notation_text_scale) as i32
 }
 
 /// Font em of **every** engraved text indication, in fixed staff spaces.
@@ -2308,12 +2332,17 @@ pub fn text_font_em(spec: &PageSpec, style_size: f64, spatium_dependent: bool) -
     if spec.lyric_em_override.is_some() || spec.lyric_size_mei.is_some() {
         (f64::from(lyric_em(spec)) * style_size / LYRIC_FONT_SIZE).round() as i32
     } else {
-        text_em(
+        let em = text_em(
             style_size,
             spec.spatium_mm,
             spatium_dependent,
             spec.user_text_scale,
-        )
+        );
+        if spatium_dependent {
+            notation_text_em(spec, em)
+        } else {
+            em
+        }
     }
 }
 

@@ -245,3 +245,68 @@ pub fn cycle(path: &str, width: u32, height: u32, pages: usize) -> Result<usize,
     }
     Ok(drawn)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scoretk_engrave::{Geometry, ItemKind};
+
+    /// A corpus score with one staff and one lyric syllable.
+    fn lyric_score() -> String {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/corpus/ly/v3_lyricsline01.ly")
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Pixel em of the tallest lyric glyph on page 0: the display em is in
+    /// fixed staff spaces, so it only becomes a size on screen once the
+    /// pixels per staff space are applied.
+    fn lyric_px(scale: f64, text: f64) -> i32 {
+        const WIDTH: u32 = 600;
+        const HEIGHT: u32 = 800;
+        let mut settings = Settings::default();
+        settings.set_scale(scale).unwrap();
+        settings.set_text(text).unwrap();
+        let document = settings.open(&lyric_score(), WIDTH, HEIGHT).unwrap();
+        let staff_px = screen_staff_px_at(WIDTH, HEIGHT, scale);
+        let list = document.engraver.page(0);
+        let em = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { size, .. } if item.kind == ItemKind::Lyrics => Some(size),
+                _ => None,
+            })
+            .max()
+            .expect("the witness draws at least one lyric glyph");
+        em * staff_px / SP
+    }
+
+    #[test]
+    fn text_pixels_do_not_follow_the_staff_zoom() {
+        // The Kobo exposes the note size and the text size as two independent
+        // settings (docs/agents/engraving.md §36): shrinking the notes to fit
+        // more music on the screen must not shrink the lyrics with them.
+        // 0.6 is the reported note setting; 0.42 is what the Kobo plugin
+        // actually sends for it (60 % of its 0.7 base note scale).
+        for scale in [1.0, 0.6, 0.42] {
+            let plain = lyric_px(scale, 1.0);
+            let small = lyric_px(scale, 0.7);
+            assert!(
+                (small as f64 - 0.7 * plain as f64).abs() <= 1.0,
+                "text 0.7 must draw 0.7 of text 1 at scale {scale} ({small} vs {plain})"
+            );
+        }
+        for scale in [0.6, 0.42] {
+            for text in [1.0, 0.7] {
+                assert_eq!(
+                    lyric_px(1.0, text),
+                    lyric_px(scale, text),
+                    "text {text} must draw the same pixels at scale {scale}"
+                );
+            }
+        }
+    }
+}

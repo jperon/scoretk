@@ -154,6 +154,11 @@ impl PageSpec {
     /// [`Self::for_px`]); `text_scale` reaches `PageSpec::user_text_scale`,
     /// on top of the automatic credit fit computed here. Neither changes the
     /// other: text can grow while the staff size and the note glyphs stay.
+    ///
+    /// The note and text sizes of a viewer are independent settings
+    /// (`docs/agents/engraving.md` §36): notation text keeps the pixel size
+    /// of the unzoomed screen through `PageSpec::notation_text_scale`, while
+    /// frame text keeps its own fit. Only `scale` changes the staff size.
     pub fn for_screen_with_score_at(
         width_px: u32,
         height_px: u32,
@@ -167,6 +172,12 @@ impl PageSpec {
         spec.text_scale =
             (spec.printable_width as f64 / print.printable_width.max(SP) as f64).clamp(0.0, 1.0);
         spec.user_text_scale = text_scale;
+        // Spatium-dependent text is measured in staff spaces, so it would
+        // otherwise shrink with the notes. Use the effective integer staff
+        // size, not `scale`, so the rounding of `screen_staff_px_at` cannot
+        // reintroduce a drift.
+        spec.notation_text_scale = screen_staff_px(width_px, height_px) as f64
+            / screen_staff_px_at(width_px, height_px, scale) as f64;
         spec
     }
 }
@@ -240,6 +251,30 @@ mod tests {
             crate::layout::text_em(size, spec.spatium_mm, false, spec.user_text_scale)
         };
         assert_eq!(em(&text, 10.0), 2 * em(&plain, 10.0));
+    }
+
+    #[test]
+    fn notation_text_keeps_its_pixels_when_the_staff_zooms() {
+        let score = Score::new();
+        let plain = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
+        let small = PageSpec::for_screen_with_score_at(600, 800, &score, 0.42, 1.0);
+        // The caller's multiplier reaches every style unchanged; the zoom
+        // compensation is a separate, notation-text-only factor.
+        assert_eq!(plain.user_text_scale, 1.0);
+        assert_eq!(small.user_text_scale, 1.0);
+        assert_eq!(plain.notation_text_scale, 1.0);
+        assert_eq!(small.notation_text_scale, 14.0 / 6.0);
+        assert!(small.spatium_mm < plain.spatium_mm, "the staff still zooms");
+        // A 10 pt lyric keeps the same pixel em at both staff zooms.
+        let px = |spec: &PageSpec, staff_px: i32| {
+            crate::layout::lyric_em(spec) as f64 * f64::from(staff_px) / SP as f64
+        };
+        assert_eq!(px(&plain, 14), px(&small, 6));
+        // The text setting stays a plain multiplier at either zoom.
+        let text =
+            |spec_scale: f64| PageSpec::for_screen_with_score_at(600, 800, &score, spec_scale, 0.7);
+        assert!((px(&text(1.0), 14) - 0.7 * px(&plain, 14)).abs() < 0.05);
+        assert!((px(&text(0.42), 6) - 0.7 * px(&small, 6)).abs() < 0.05);
     }
 
     #[test]
