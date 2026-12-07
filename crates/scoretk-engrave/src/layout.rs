@@ -938,13 +938,12 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32) -> Vec<Vec<usize>> {
             continue;
         }
         // `beamModeMid` keeps a beam open over a segment or measure
-        // boundary (`beamlayout.cpp:660, 748`); an `Auto` event only
-        // continues while it carries strokes or is a rest beamed over, and
-        // never crosses a measure without an explicit continuation.
+        // boundary (`beamlayout.cpp:660, 748`); only an explicit continuation
+        // mode crosses a barline, never an auto-computed one.
         let crosses_measure = current
             .last()
             .is_some_and(|&previous| events[previous].1.measure != event.measure);
-        if crosses_measure && !beam_mode_mid(mode) {
+        if crosses_measure && !(beam_mode_mid(mode) && event.beam_explicit) {
             close(&mut current, &mut groups);
         }
         if event.beams == 0 && !matches!(event.kind, AtomKind::Rest { .. }) && !beam_mode_mid(mode)

@@ -405,6 +405,10 @@ pub struct Atom {
     /// `BeamMode` of the event, used to group beamed chords
     /// (`beamlayout.cpp:622-809`, `beamNoContinue`/`beamModeMid`).
     pub beam_mode: BeamMode,
+    /// The source beam mode was explicit (not `Auto`): only an explicit
+    /// continuation mode may keep a beam across a barline
+    /// (`BeamLayout::createBeams`, `beamlayout.cpp:660-748`).
+    pub beam_explicit: bool,
     /// A `<Beam>` element attached to this event starts a new group.
     pub beam_start: bool,
     /// Explicit beam direction from `<Beam><StemDirection>`, if any.
@@ -481,6 +485,7 @@ impl Atom {
             tick: 0,
             ticks: 0,
             beam_mode: BeamMode::Auto,
+            beam_explicit: false,
             beam_start: false,
             beam_dir: None,
             grace: false,
@@ -3325,6 +3330,7 @@ fn compute_staff(
                                 // per duration step below a quarter.
                                 beams: duration.saturating_sub(4),
                                 beam_mode: cr.engraving.beam_mode,
+                                beam_explicit: cr.engraving.beam_mode != BeamMode::Auto,
                                 beam_start: cr.engraving.beam_start,
                                 beam_dir: cr.engraving.beam_direction,
                                 grace: chord.grace.is_some(),
@@ -3425,6 +3431,7 @@ fn compute_staff(
                                 .find(|(track_voice, _)| *track_voice == track)
                                 .map_or(&[][..], |(_, beats)| beats.as_slice());
                             let minimum = subdivision_min(time_denominator, tick, beats);
+                            rest.beam_explicit = cr.engraving.beam_mode != BeamMode::Auto;
                             rest.beam_mode = beam_mode_for(
                                 cr.engraving.beam_mode,
                                 true,
