@@ -608,6 +608,7 @@ mod tests {
                             accidental: None,
                             id: NoteIdentity::default(),
                         }],
+                        shared_head: false,
                     }),
                     voice: 0,
                     measure: 0,

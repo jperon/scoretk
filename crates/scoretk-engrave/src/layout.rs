@@ -2769,6 +2769,11 @@ fn place_chord(
         // Notehead, accidental, ledger lines and dots all carry this note's
         // stable identity; the string id is only built by the backends.
         out.set_note(Some(note.id));
+        // Shared unison (`shareHeads`): the head and its dot are drawn by the
+        // other voice, so skip them here (`chordlayout.cpp:1946-2004`).
+        if chord.shared_head {
+            continue;
+        }
         let head = glyph(note.head).unwrap();
         let head_width = units_to_fixed(head.bbox[2]);
         // `layoutChords2` (`chordlayout.cpp:2316-2415`) moves a conflicting
@@ -4671,6 +4676,7 @@ mod tests {
                         accidental: None,
                         id: NoteIdentity::default(),
                     }],
+                    shared_head: false,
                 }),
                 voice: 0,
                 measure: 0,
@@ -5395,6 +5401,7 @@ mod tests {
             stem_up: true,
             stem_len: 0,
             notes: alloc::vec![note(2), note(4)],
+            shared_head: false,
         };
         let rest = Atom {
             voice: 0,
@@ -5893,6 +5900,7 @@ mod tests {
                             accidental: None,
                             id: NoteIdentity::default(),
                         }],
+                        shared_head: false,
                     }),
                     voice: 0,
                     measure: 0,
@@ -5963,6 +5971,7 @@ mod tests {
                         accidental: Some("accidentalSharp"),
                         id: NoteIdentity::default(),
                     }],
+                    shared_head: false,
                 }),
                 voice: 0,
                 measure: 0,
