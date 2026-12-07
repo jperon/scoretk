@@ -214,6 +214,9 @@ fn engrave_options(
         // system; `condenseFirstPage` is not meaningful in our layout.
         options.hide_empty_staves = hide;
     }
+    if let Some(value) = boolean(value, "syllabicBeams") {
+        options.syllabic_beams = value;
+    }
     if let Some(max) = u32_opt(value, "systemMaxPerPage") {
         // 0 is Verovio's "unlimited"; 1 is cantus' horizontal mode.
         options.one_system_per_page = max == 1;

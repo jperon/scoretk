@@ -190,6 +190,11 @@ pub struct PageSpec {
     /// Ne pas masquer les portées vides du premier système
     /// (`dontHideStavesInFirstSystem`, défaut vrai comme MuseScore).
     pub dont_hide_staves_in_first_system: bool,
+    /// Break beams between notes of different syllables on sung staves.
+    /// Source: LilyPond `lily/auto-beam-engraver.cc` `set_beaming` breaks at a
+    /// lyric event (`lyrics_.size() == 1`); notes of the same melisma (no new
+    /// lyric) keep their beam. Default true.
+    pub syllabic_beams: bool,
 }
 
 impl Default for PageSpec {
@@ -253,6 +258,7 @@ impl Default for PageSpec {
             user_text_scale: 1.0,
             hide_empty_staves: false,
             dont_hide_staves_in_first_system: true,
+            syllabic_beams: true,
         }
     }
 }
@@ -281,6 +287,7 @@ impl PageSpec {
             && options.lyric_size_mei.is_none()
             && options.text_scale == 1.0
             && !options.hide_empty_staves
+            && options.syllabic_beams
             && options.transpose_semitones == 0
         {
             return Self::from_score_plain(score);
@@ -339,6 +346,7 @@ impl PageSpec {
             // Verovio `condense: "auto"` keeps the first system (`condenseFirstPage: false`).
             spec.dont_hide_staves_in_first_system = true;
         }
+        spec.syllabic_beams = options.syllabic_beams;
         spec.title_frame_height = print.title_frame_height;
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
@@ -444,6 +452,7 @@ impl PageSpec {
             // the default; options may force hiding on (Verovio condense).
             hide_empty_staves: style.hide_empty_staves,
             dont_hide_staves_in_first_system: style.dont_hide_staves_in_first_system,
+            syllabic_beams: true,
         }
     }
 
@@ -747,13 +756,18 @@ fn set_valid_beam_positions(
 /// "beamed, no flag". Shared by `plan_beams` and the atom pass so the two
 /// never disagree about whether a chord carries a flag.
 ///
-/// Each event is `(beams, beam_mode, beam_start, measure, is_rest)`.
-pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool)]) -> Vec<bool> {
+/// Each event is `(beams, beam_mode, beam_start, measure, is_rest, syllabic_break)`.
+/// `syllabic_break` is true when a new lyric syllable (Begin/Single) starts on
+/// this chord, which forbids beaming it with the previous syllable (LilyPond
+/// `auto-beam-engraver.cc` `set_beaming`, `lyrics_.size() == 1`).
+pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -> Vec<bool> {
     let mut result = vec![false; events.len()];
     // Group indices (into `events`) that belong to the same beam group.
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
-    for (index, &(beams, mode, beam_start, measure, is_rest)) in events.iter().enumerate() {
+    for (index, &(beams, mode, beam_start, measure, is_rest, syllabic_break)) in
+        events.iter().enumerate()
+    {
         let close = |current: &mut Vec<usize>, groups: &mut Vec<Vec<usize>>| {
             if current.len() > 1 {
                 groups.push(core::mem::take(current));
@@ -761,6 +775,15 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool)]) -> Vec<
                 current.clear();
             }
         };
+        // A new syllable (Begin/Single) breaks the beam from the previous
+        // syllable, then may start a beam for following melisma notes.
+        if syllabic_break {
+            close(&mut current, &mut groups);
+            if beams > 0 && !is_rest {
+                current.push(index);
+            }
+            continue;
+        }
         if beam_no_continue(mode) {
             if mode == BeamMode::End && beams > 0 {
                 current.push(index);
@@ -907,7 +930,14 @@ fn is_beamlet_before(
 /// them at beam boundaries. `beamNoContinue` ends a group, `beamModeMid`
 /// continues it, `Begin` starts a new one, `Auto` continues over rests and
 /// short notes only while the strokes continue.
-fn beam_groups(events: &[(i32, &Atom)], voice: u32) -> Vec<Vec<usize>> {
+///
+/// When `syllabic_beams` is on, a chord that starts a new lyric syllable
+/// (`Begin`/`Single`) breaks the beam: notes of different syllables are never
+/// beamed together, while notes of the same melisma (no new lyric, or
+/// `Middle`/`End`) keep the grouping. Source: LilyPond
+/// `lily/auto-beam-engraver.cc` `set_beaming` breaks at a lyric event
+/// (`lyrics_.size() == 1`).
+fn beam_groups(events: &[(i32, &Atom)], voice: u32, syllabic_beams: bool) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     for (index, (_, event)) in events.iter().enumerate() {
@@ -922,6 +952,25 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32) -> Vec<Vec<usize>> {
                 current.clear();
             }
         };
+        // A new syllable (Begin/Single) starts a fresh beam group: notes of
+        // different syllables must not be beamed together on sung staves.
+        // Melisma continuations (Middle/End, or no lyric at all) do not break.
+        let syllabic_break = syllabic_beams
+            && matches!(event.kind, AtomKind::Chord)
+            && event.lyrics.iter().any(|lyric| {
+                matches!(
+                    lyric.syllabic,
+                    scoretk_core::model::LyricsSyllabic::Begin
+                        | scoretk_core::model::LyricsSyllabic::Single
+                )
+            });
+        if syllabic_break {
+            close(&mut current, &mut groups);
+            if event.beams > 0 && !matches!(event.kind, AtomKind::Rest { .. }) {
+                current.push(index);
+            }
+            continue;
+        }
         if beam_no_continue(mode) {
             // // Port of `BeamLayout::createBeams` (`beamlayout.cpp:753-770`):
             // an `End` chord still joins the open beam before it is laid
@@ -990,7 +1039,13 @@ fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
 /// chords, quantised to quarter spaces; the slant is limited both by the
 /// note interval and by the beam's width in staff spaces. The inner stems
 /// are then extended to the beam line (`beamlayout.cpp:1262-1307`).
-fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32, mag: i32) -> BeamPlan {
+fn plan_beams(
+    events: &[(i32, &Atom)],
+    multi_voice: bool,
+    system_y: i32,
+    mag: i32,
+    syllabic_beams: bool,
+) -> BeamPlan {
     let mut plan = BeamPlan {
         items: Vec::new(),
         stems: vec![None; events.len()],
@@ -1002,7 +1057,7 @@ fn plan_beams(events: &[(i32, &Atom)], multi_voice: bool, system_y: i32, mag: i3
         }
     }
     for voice in voices {
-        for group in beam_groups(events, voice) {
+        for group in beam_groups(events, voice, syllabic_beams) {
             if group.iter().all(|&index| events[index].1.beams == 0) {
                 continue;
             }
@@ -4663,7 +4718,7 @@ pub fn build_page_with_skylines(
             }
             let multi_voice = voices.len() > 1;
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
-            let plan = plan_beams(&events, multi_voice, y, staff_mag);
+            let plan = plan_beams(&events, multi_voice, y, staff_mag, spec.syllabic_beams);
             let mut offset_voices = alloc::vec![multi_voice; events.len()];
             let merge_matching = staffs
                 .get(staff_index)
@@ -4989,7 +5044,106 @@ mod tests {
 
     use crate::atoms::NoteAtom;
     use crate::identity::NoteIdentity;
-    use scoretk_core::model::{CreditJustify, CreditStyle};
+    use scoretk_core::model::{CreditJustify, CreditStyle, LyricsSyllabic};
+
+    fn lyric_atom(syllabic: LyricsSyllabic) -> crate::atoms::LyricAtom {
+        crate::atoms::LyricAtom {
+            verse: 0,
+            text: "la".into(),
+            stanza: None,
+            syllabic,
+            placement: scoretk_core::model::Placement::Below,
+            melisma: false,
+            melisma_end: None,
+        }
+    }
+
+    fn chord_eighth(
+        tick: i32,
+        mode: BeamMode,
+        lyrics: alloc::vec::Vec<crate::atoms::LyricAtom>,
+    ) -> Atom {
+        let mut atom = Atom::simple(0, AtomKind::Chord);
+        atom.beams = 1;
+        atom.beam_mode = mode;
+        atom.tick = tick;
+        atom.ticks = 240;
+        atom.lyrics = lyrics;
+        atom
+    }
+
+    #[test]
+    fn syllabic_beams_break_between_syllables_keep_melisma() {
+        // Two eighths on two different syllables (Begin, Single): must NOT beam.
+        let events = [
+            (
+                0,
+                chord_eighth(0, BeamMode::Begin, vec![lyric_atom(LyricsSyllabic::Begin)]),
+            ),
+            (
+                SP,
+                chord_eighth(240, BeamMode::End, vec![lyric_atom(LyricsSyllabic::Single)]),
+            ),
+        ];
+        let groups = beam_groups(
+            &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
+            0,
+            true,
+        );
+        assert!(
+            groups.is_empty(),
+            "different syllables must not be beamed: {groups:?}"
+        );
+
+        // Melisma: Begin then a note with no lyric (extension) -> beamed together.
+        let events = [
+            (
+                0,
+                chord_eighth(0, BeamMode::Begin, vec![lyric_atom(LyricsSyllabic::Begin)]),
+            ),
+            (SP, chord_eighth(240, BeamMode::End, vec![])),
+        ];
+        let groups = beam_groups(
+            &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
+            0,
+            true,
+        );
+        assert_eq!(groups, vec![vec![0, 1]], "melisma notes must stay beamed");
+
+        // No lyrics on staff: grouping unchanged (beamed as before).
+        let events = [
+            (0, chord_eighth(0, BeamMode::Begin, vec![])),
+            (SP, chord_eighth(240, BeamMode::End, vec![])),
+        ];
+        let groups = beam_groups(
+            &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
+            0,
+            true,
+        );
+        assert_eq!(groups, vec![vec![0, 1]], "no-lyric staff keeps beaming");
+
+        // Option disabled: syllables beamed like before.
+        let events = [
+            (
+                0,
+                chord_eighth(0, BeamMode::Begin, vec![lyric_atom(LyricsSyllabic::Begin)]),
+            ),
+            (
+                SP,
+                chord_eighth(240, BeamMode::End, vec![lyric_atom(LyricsSyllabic::Single)]),
+            ),
+        ];
+        let groups = beam_groups(
+            &events.iter().map(|(x, a)| (*x, a)).collect::<Vec<_>>(),
+            0,
+            false,
+        );
+        assert_eq!(
+            groups,
+            vec![vec![0, 1]],
+            "disabled option keeps old grouping"
+        );
+    }
 
     #[test]
     fn every_text_style_keeps_its_ratio_to_the_effective_lyric_em() {

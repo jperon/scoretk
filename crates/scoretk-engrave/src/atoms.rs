@@ -2365,6 +2365,7 @@ fn compute_staff(
     metrics: TextMetrics,
     range: Option<crate::options::MeasureRange>,
     ignore_encoded_breaks: bool,
+    syllabic_beams: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
     let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
@@ -2731,7 +2732,7 @@ fn compute_staff(
         // width) is drawn, so the atom pass and the page pass agree.
         #[allow(clippy::type_complexity)]
         let mut per_track_events: alloc::vec::Vec<
-            alloc::vec::Vec<(u8, BeamMode, bool, usize, bool)>,
+            alloc::vec::Vec<(u8, BeamMode, bool, usize, bool, bool)>,
         > = (0..4).map(|_| alloc::vec::Vec::new()).collect();
         let mut per_track_segments: alloc::vec::Vec<alloc::vec::Vec<usize>> =
             (0..4).map(|_| alloc::vec::Vec::new()).collect();
@@ -2782,12 +2783,23 @@ fn compute_staff(
                         track.voice() as u32,
                         duration_ticks(duration, cr.duration.dots),
                     ));
+                    // A new lyric syllable (Begin/Single) breaks beams on sung
+                    // staves by default (LilyPond auto-beam-engraver.cc).
+                    let syllabic_break = syllabic_beams
+                        && !is_rest
+                        && cr.lyrics.iter().any(|lyric| {
+                            matches!(
+                                lyric.syllabic,
+                                LyricsSyllabic::Begin | LyricsSyllabic::Single
+                            )
+                        });
                     per_track_events[voice].push((
                         beams,
                         mode,
                         cr.engraving.beam_start,
                         measure.number,
                         is_rest,
+                        syllabic_break,
                     ));
                     per_track_segments[voice].push(segment_number);
                 }
@@ -3408,6 +3420,25 @@ fn compute_staff(
                                     &groups,
                                     minimum,
                                 );
+                                // A new lyric syllable starts a fresh beam group on
+                                // sung staves (LilyPond auto-beam-engraver.cc).
+                                if syllabic_beams
+                                    && chord_event.lyrics.iter().any(|lyric| {
+                                        matches!(
+                                            lyric.syllabic,
+                                            LyricsSyllabic::Begin | LyricsSyllabic::Single
+                                        )
+                                    })
+                                    && matches!(
+                                        chord_event.beam_mode,
+                                        BeamMode::Mid
+                                            | BeamMode::End
+                                            | BeamMode::Begin16
+                                            | BeamMode::Begin32
+                                    )
+                                {
+                                    chord_event.beam_mode = BeamMode::Begin;
+                                }
                                 prev_beam.push((voice, duration_ticks(duration, cr.duration.dots)));
                             }
                             events.push(chord_event);
@@ -4024,6 +4055,7 @@ pub fn compute_with_metrics(
                 metrics.with_lyric_mag(staff.mag),
                 options.measure_range,
                 options.ignore_encoded_breaks,
+                options.syllabic_beams,
             )
         })
         .collect();
@@ -4547,8 +4579,8 @@ mod tests {
             score
         };
         let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
-        let plain = compute_staff(&score_with(false), 0, None, metrics, None, false);
-        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None, false);
+        let plain = compute_staff(&score_with(false), 0, None, metrics, None, false, true);
+        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None, false, true);
         let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
@@ -4716,7 +4748,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         assert!(
             atoms[0]
                 .events
@@ -4752,7 +4784,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         let atom = &atoms[0];
         let right = atom
             .events
@@ -5205,7 +5237,7 @@ mod tests {
         }
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         atoms[0].segment_bases[2] - atoms[0].segment_bases[1]
     }
 

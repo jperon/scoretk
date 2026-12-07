@@ -225,6 +225,11 @@ struct Cli {
     #[arg(long)]
     hide_empty_staves: bool,
 
+    /// Gravure : ne pas couper les ligatures entre syllabes différentes
+    /// (par défaut les portées chantées coupent aux changements de syllabe)
+    #[arg(long)]
+    no_syllabic_beams: bool,
+
     /// Gravure : transposition en demi-tons signés
     #[arg(long, value_name = "N", default_value_t = 0)]
     transpose_semitones: i32,
@@ -449,6 +454,7 @@ fn main() -> ExitCode {
         one_system_per_page: cli.one_system_per_page,
         lyric_size: cli.lyric_size,
         hide_empty_staves: cli.hide_empty_staves,
+        syllabic_beams: !cli.no_syllabic_beams,
         transpose_semitones: cli.transpose_semitones,
         ..scoretk::EngraveOptions::default()
     };

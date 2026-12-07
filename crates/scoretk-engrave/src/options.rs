@@ -158,6 +158,14 @@ pub struct EngraveOptions {
     /// Hide staves with no note in a system, except the first system
     /// (`condense: "auto"`, `condenseFirstPage: false`).
     pub hide_empty_staves: bool,
+    /// On staves that carry lyrics, break beams between notes that belong to
+    /// different syllables: only notes of the same melisma (a syllable
+    /// stretched over several notes, or notes following it with no new lyric)
+    /// stay beamed together. Staves with no lyrics are unaffected. True by
+    /// default, like LilyPond's vocal beaming (\autoBeamOff on sung staves).
+    /// Source: LilyPond `lily/auto-beam-engraver.cc` `set_beaming` breaks at a
+    /// lyric event (`lyrics_.size() == 1`).
+    pub syllabic_beams: bool,
     /// Chromatic transposition in signed semitones (0 = none). Applied to
     /// written note pitches with the model's `transpose_tpc` helper.
     pub transpose_semitones: i32,
@@ -191,6 +199,7 @@ impl Default for EngraveOptions {
             lyric_size_mei: None,
             text_scale: 1.0,
             hide_empty_staves: false,
+            syllabic_beams: true,
             transpose_semitones: 0,
             part_mag_percent: Vec::new(),
             exclude_parts: Vec::new(),
