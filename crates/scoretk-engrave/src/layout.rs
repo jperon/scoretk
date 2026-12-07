@@ -4290,6 +4290,19 @@ pub fn build_page_with_skylines(
                 x += grids[measure].end();
                 event_offset += atom.events.len();
             }
+            // Ties and slurs are chord-level items: they are placed after
+            // every measure of the staff, on the same absolute grid as the
+            // noteheads they join, and before the skylines so directions and
+            // lyrics clear them.
+            crate::curves::place_system(
+                &mut out,
+                &staff_atoms[system.first..system.first + system.count],
+                &events,
+                y,
+                left,
+                left + right,
+                part,
+            );
             // // Port of `Segment::annotations()` / `DynamicsLayout`: a
             // direction is laid out against the notation's skyline, before
             // lyrics are placed: a dynamic below the staff then leaves the

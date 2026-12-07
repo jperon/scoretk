@@ -82,6 +82,10 @@ pub enum ItemKind {
     RehearsalMark,
     /// Volta label (`TLayout::layoutVoltaSegment`, `tlayout.cpp:6498`).
     Volta,
+    /// Tie between two noteheads (`TDraw::draw(Tie*)`).
+    Tie,
+    /// Phrasing slur (`TDraw::draw(Slur*)`).
+    Slur,
 }
 
 impl ItemKind {
@@ -113,7 +117,47 @@ impl ItemKind {
             Self::Stanza => "Stanza",
             Self::RehearsalMark => "RehearsalMark",
             Self::Volta => "Volta",
+            Self::Tie => "Tie",
+            Self::Slur => "Slur",
         }
+    }
+}
+
+/// A filled tie/slur outline, in fixed-point staff spaces.
+///
+/// The outline is one cubic Bézier from `start` to `end` (controls `c1`,
+/// `c2`) closed by its return edge (controls `back2`, `back1`), i.e.
+/// `M start C c1 c2 end C back2 back1 start Z`. The two edges meet at the
+/// endpoints, so the shape tapers to a point there like a real tie.
+// Port of the `PainterPath` of `SlurTieLayout::computeBezier`
+// (`slurtielayout.cpp:2638-2720` for ties, `:2723-2862` for slurs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CurvePath {
+    pub start: (i32, i32),
+    pub end: (i32, i32),
+    pub c1: (i32, i32),
+    pub c2: (i32, i32),
+    pub back1: (i32, i32),
+    pub back2: (i32, i32),
+}
+
+impl CurvePath {
+    /// Axis-aligned box: the control hull contains the curve.
+    pub fn bbox(self) -> (i32, i32, i32, i32) {
+        let points = [
+            self.start, self.end, self.c1, self.c2, self.back1, self.back2,
+        ];
+        let mut left = i32::MAX;
+        let mut top = i32::MAX;
+        let mut right = i32::MIN;
+        let mut bottom = i32::MIN;
+        for (x, y) in points {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x);
+            bottom = bottom.max(y);
+        }
+        (left, top, right, bottom)
     }
 }
 
@@ -176,6 +220,8 @@ pub enum Geometry {
         sx: i32,
         sy: i32,
     },
+    /// A filled tie or slur outline.
+    Curve(CurvePath),
 }
 
 /// One drawable element of a page.
@@ -294,6 +340,15 @@ impl DisplayItem {
         }
     }
 
+    /// A filled tie/slur outline.
+    pub const fn curve(kind: ItemKind, path: CurvePath) -> Self {
+        Self {
+            kind,
+            geometry: Geometry::Curve(path),
+            source: SourceRef::none(),
+        }
+    }
+
     /// Moves one drawn item down by `dy`, used by lyric autoplace.
     pub fn translate_y(&mut self, dy: i32) {
         match &mut self.geometry {
@@ -305,6 +360,18 @@ impl DisplayItem {
             Geometry::Beam { y1, y2, .. } => {
                 *y1 += dy;
                 *y2 += dy;
+            }
+            Geometry::Curve(path) => {
+                for point in [
+                    &mut path.start,
+                    &mut path.end,
+                    &mut path.c1,
+                    &mut path.c2,
+                    &mut path.back1,
+                    &mut path.back2,
+                ] {
+                    point.1 += dy;
+                }
             }
         }
     }
@@ -349,6 +416,18 @@ impl DisplayItem {
                 *y2 = at(*y2);
                 *width = scaled(*width);
             }
+            Geometry::Curve(path) => {
+                for point in [
+                    &mut path.start,
+                    &mut path.end,
+                    &mut path.c1,
+                    &mut path.c2,
+                    &mut path.back1,
+                    &mut path.back2,
+                ] {
+                    point.1 = at(point.1);
+                }
+            }
             // Braces are stretched to the bracket height by `decor`, in
             // absolute staff spaces, and are not part of a staff's ink.
             Geometry::Scaled { .. } => {}
@@ -363,6 +442,7 @@ impl DisplayItem {
             | Geometry::Text { x, y, .. }
             | Geometry::Scaled { x, y, .. } => (x, y),
             Geometry::Rect { x, y, .. } | Geometry::Beam { x1: x, y1: y, .. } => (x, y),
+            Geometry::Curve(path) => path.start,
         }
     }
 
@@ -374,6 +454,7 @@ impl DisplayItem {
     pub fn bbox(&self, list: &DisplayList) -> Option<(i32, i32, i32, i32)> {
         match self.geometry {
             Geometry::Rect { x, y, w, h } => Some((x, y, x + w, y + h)),
+            Geometry::Curve(path) => Some(path.bbox()),
             Geometry::Beam {
                 x1,
                 y1,
@@ -538,7 +619,8 @@ impl DisplayList {
             Geometry::Rect { .. }
             | Geometry::Beam { .. }
             | Geometry::Text { .. }
-            | Geometry::Scaled { .. } => None,
+            | Geometry::Scaled { .. }
+            | Geometry::Curve(_) => None,
         }
     }
 }

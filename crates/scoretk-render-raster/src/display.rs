@@ -48,6 +48,28 @@ fn to_whole_pixels(units: i32) -> i32 {
     (units + ONE / 2) / ONE
 }
 
+/// One coordinate of a cubic Bézier at `t` (1/1024), in fixed staff spaces.
+fn cubic_point(
+    p0: (i32, i32),
+    p1: (i32, i32),
+    p2: (i32, i32),
+    p3: (i32, i32),
+    t: i32,
+) -> (i32, i32) {
+    let t = i64::from(t);
+    let mt = 1024 - t;
+    let a = mt * mt * mt;
+    let b = 3 * mt * mt * t;
+    let c = 3 * mt * t * t;
+    let d = t * t * t;
+    let denominator = 1024i64 * 1024 * 1024;
+    let axis = |p0: i32, p1: i32, p2: i32, p3: i32| {
+        ((a * i64::from(p0) + b * i64::from(p1) + c * i64::from(p2) + d * i64::from(p3))
+            / denominator) as i32
+    };
+    (axis(p0.0, p1.0, p2.0, p3.0), axis(p0.1, p1.1, p2.1, p3.1))
+}
+
 /// Draws one display item into `buf`, translated by `(origin_x, origin_y)`
 /// pixels. `ink` is the grey value (0 = black, 255 = white).
 fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i32, ink: u8) {
@@ -90,6 +112,28 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             path.move_to(points[0]);
             for point in &points[1..] {
                 path.line_to(*point);
+            }
+            path.close();
+            buf.fill_path(&path, ink);
+        }
+        Geometry::Curve(curve) => {
+            // The rasteriser only has quadratic edges: flatten each cubic
+            // into short line segments, fine enough at staff sizes.
+            let to_px = |point: (i32, i32)| {
+                Point::new(
+                    origin.x + to_pixels(point.0, staff_px),
+                    origin.y + to_pixels(point.1, staff_px),
+                )
+            };
+            let mut path = Path::new();
+            path.move_to(to_px(curve.start));
+            for (a, b, c, d) in [
+                (curve.start, curve.c1, curve.c2, curve.end),
+                (curve.end, curve.back2, curve.back1, curve.start),
+            ] {
+                for step in 1..=16 {
+                    path.line_to(to_px(cubic_point(a, b, c, d, step * 1024 / 16)));
+                }
             }
             path.close();
             buf.fill_path(&path, ink);
