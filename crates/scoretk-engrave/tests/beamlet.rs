@@ -214,11 +214,9 @@ fn a_lone_16th_between_eighths_hooks_forward_per_upstream() {
 
 #[test]
 fn the_third_bar_of_beam_side_breaks_at_the_beat_and_hooks_the_16th_back() {
-    // `groups.cpp:173, 233-255`: in 4/4 the eighth on beat 2 is re-evaluated
-    // with the shortest duration of the surrounding beats. Beat 1 contains a
-    // 16th, so `Groups::beamMode(480, 16th)` = BEGIN on the `{ 8, 0x110 }`
-    // node (`groups.cpp:71`): `e8. e16` and `e8 e8` are two separate groups,
-    // and only the first carries the backward level-1 hook.
+    // `groups.cpp:71`: in 4/4 the eighth on beat 2 is a group node for 16ths
+    // but not when the current beat carries no shorter subdivision; the 16th
+    // keeps a backward level-1 hook inside the single group (beam_side, bar 3).
     for &up in &[true, false] {
         let list = render(BAR_THREE, up, false);
         let beams = beams(&list);
@@ -227,7 +225,7 @@ fn the_third_bar_of_beam_side_breaks_at_the_beat_and_hooks_the_16th_back() {
             .filter(|(x1, _, x2, _)| (x2 - x1).abs() > BEAMLET_LEN + 1)
             .map(|&(_, y1, _, y2)| (y1 + y2) / 2 + BEAM_WIDTH / 2)
             .collect();
-        assert_eq!(primary.len(), 2, "one beam per group: {beams:?}");
+        assert_eq!(primary.len(), 1, "one beam group: {beams:?}");
         let hooks: Vec<_> = beams
             .iter()
             .filter(|(x1, _, x2, _)| ((x2 - x1).abs() - BEAMLET_LEN).abs() <= 1)

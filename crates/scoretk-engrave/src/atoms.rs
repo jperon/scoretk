@@ -405,6 +405,10 @@ pub struct Atom {
     /// `BeamMode` of the event, used to group beamed chords
     /// (`beamlayout.cpp:622-809`, `beamNoContinue`/`beamModeMid`).
     pub beam_mode: BeamMode,
+    /// The source beam mode was explicit (not `Auto`): only an explicit
+    /// continuation mode may keep a beam across a barline
+    /// (`BeamLayout::createBeams`, `beamlayout.cpp:660-748`).
+    pub beam_explicit: bool,
     /// A `<Beam>` element attached to this event starts a new group.
     pub beam_start: bool,
     /// Explicit beam direction from `<Beam><StemDirection>`, if any.
@@ -481,6 +485,7 @@ impl Atom {
             tick: 0,
             ticks: 0,
             beam_mode: BeamMode::Auto,
+            beam_explicit: false,
             beam_start: false,
             beam_dir: None,
             grace: false,
@@ -1062,24 +1067,16 @@ fn shorter_duration(a: (u8, u8), b: (u8, u8)) -> (u8, u8) {
 
 /// Port of `Groups::actualBeamMode` (`groups.cpp:233-255`): for a denominator
 /// of 4 and a chord on a quarter boundary, recompute the mode with the
-/// shortest duration found in the current and the previous beat. `DIVISION`
-/// is 480 ticks per quarter (`types/constants.h:105`).
+/// shortest duration found in the note's own beat. Using the previous beat's
+/// subdivision would wrongly break a 16-16-8 group whose 8th starts a beat
+/// with no shorter note (`beamlayout.cpp:1123-1141` uses the same beat-local
+/// subdivision). `DIVISION` is 480 ticks per quarter (`types/constants.h:105`).
 fn subdivision_min(denominator: u8, tick: i32, beats: &[Option<(u8, u8)>]) -> Option<(u8, u8)> {
     if denominator != 4 || tick <= 0 || tick % 480 != 0 {
         return None;
     }
     let beat = (tick / 480) as usize;
-    let current = beats.get(beat).copied().flatten();
-    let previous = beat
-        .checked_sub(1)
-        .and_then(|index| beats.get(index))
-        .copied()
-        .flatten();
-    match (current, previous) {
-        (Some(current), Some(previous)) => Some(shorter_duration(current, previous)),
-        (Some(current), None) | (None, Some(current)) => Some(current),
-        (None, None) => None,
-    }
+    beats.get(beat).copied().flatten()
 }
 
 /// Port of `Groups::baseBeamMode` (`groups.cpp:107-162`) and
@@ -3325,6 +3322,7 @@ fn compute_staff(
                                 // per duration step below a quarter.
                                 beams: duration.saturating_sub(4),
                                 beam_mode: cr.engraving.beam_mode,
+                                beam_explicit: cr.engraving.beam_mode != BeamMode::Auto,
                                 beam_start: cr.engraving.beam_start,
                                 beam_dir: cr.engraving.beam_direction,
                                 grace: chord.grace.is_some(),
@@ -3425,6 +3423,7 @@ fn compute_staff(
                                 .find(|(track_voice, _)| *track_voice == track)
                                 .map_or(&[][..], |(_, beats)| beats.as_slice());
                             let minimum = subdivision_min(time_denominator, tick, beats);
+                            rest.beam_explicit = cr.engraving.beam_mode != BeamMode::Auto;
                             rest.beam_mode = beam_mode_for(
                                 cr.engraving.beam_mode,
                                 true,
