@@ -234,6 +234,14 @@ impl Beams {
                             groups.push(group);
                             open = Some(groups.len() - 1);
                             a1 = None;
+                            // Un groupe de deux éléments peut se terminer ici
+                            // (`c8[ d]`) : sans fermeture, les éléments
+                            // suivants en `Mid` étaient ajoutés à cette
+                            // ligature déjà finie et `c8[ d] e8 f8` gravait
+                            // une seule ligature de quatre notes.
+                            if bm == BeamMode::End {
+                                open = None;
+                            }
                         }
                     }
                 }
