@@ -298,11 +298,19 @@ fn vocal_musescore_dynamic_uses_dynamics_size_and_goes_above_staff() {
 }
 
 #[test]
-fn lilypond_like_dynamic_without_style_size_keeps_point_size_and_below() {
-    // No dynamicsSize in style (LilyPond import path): keep the point-size em
-    // formula and the model placement so existing rendering is unchanged.
+fn default_dynamic_uses_natural_smufl_size_and_stays_below() {
+    // MuseScore 4.7.4: `dynamicsSize` defaults to 1.0 ("percentage of the
+    // standard size", styledef.cpp Sid::dynamicsSize). A score that does not
+    // override it (no `<dynamicsSize>` in the .mscx style, or a LilyPond
+    // import) uses the natural SMuFL glyph mag, not the 10pt text-em formula.
+    // The point-size formula gave ~516 (half size) at any spatium because it
+    // mistook the dynamic for text.
     let score = score_with_dynamic("p");
-    assert!(score.engraving.style.dynamics_size.is_none());
+    assert_eq!(
+        score.engraving.style.dynamics_size,
+        Some(1.0),
+        "default dynamicsSize must be 1.0 (MuseScore styledef.cpp)"
+    );
     let spec = PageSpec::from_score(&score);
     let page = Engraver::new(&score, spec).expect("engrave").page(0);
     let dynamics = items_of_kind(&page, "Dynamic");
@@ -311,14 +319,27 @@ fn lilypond_like_dynamic_without_style_size_keeps_point_size_and_below() {
         Geometry::Glyph { mag, y, .. } | Geometry::Path { mag, y, .. } => (mag, y),
         other => panic!("dynamic should be a glyph, got {other:?}"),
     };
-    // 10pt lyricist default at 1.75mm spatium => em ~2064, mag = em/4 = 516.
-    assert!(
-        (500..=540).contains(&mag),
-        "point-size fallback mag expected ~516, got {mag}"
-    );
+    assert_eq!(mag, 1024, "default dynamicsSize=1.0 => natural SMuFL mag");
     let top = staff_top(&page);
     assert!(
         y > top + STAFF_HEIGHT,
         "non-vocal/default dynamic stays below: y={y} top={top}"
     );
+}
+
+#[test]
+fn default_dynamic_size_is_independent_of_spatium() {
+    // dynamicsSize is a SMuFL glyph scale ratio (styledef.cpp), not a point
+    // size: a smaller spatium (e.g. 1.3mm, Minuit chrétien) must not shrink
+    // the glyph. The old point-size fallback was spatium-independent too but
+    // wrong (half size); the correct result is natural mag at any spatium.
+    let mut score = score_with_dynamic("p");
+    score.engraving.style.spatium_mm = 1.3;
+    let spec = PageSpec::from_score(&score);
+    let page = Engraver::new(&score, spec).expect("engrave").page(0);
+    let (mag, _) = match items_of_kind(&page, "Dynamic")[0].geometry {
+        Geometry::Glyph { mag, y, .. } | Geometry::Path { mag, y, .. } => (mag, y),
+        other => panic!("dynamic should be a glyph, got {other:?}"),
+    };
+    assert_eq!(mag, 1024, "natural SMuFL mag regardless of 1.3mm spatium");
 }

@@ -4016,7 +4016,6 @@ fn place_directions(
     // for tempo, 14/10 for rehearsal marks, 8/10 for measure numbers); without
     // it the point style is kept.
     // `styledef.cpp:1114,1131,1293,1311,1149,1363,620,1210,878`.
-    let dynamic_em = text_font_em(spec, DYNAMICS_FONT_SIZE, true);
     // `TextLayout::layoutBaseTextBase` centres a notehead-relative item on
     // `layoutWidth = symWidth(noteheadBlack) * staffMag`
     // (`textlayout.cpp:200-204`), i.e. the head's own width, not a fixed
@@ -4157,16 +4156,16 @@ fn place_directions(
                     let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
                         continue;
                     };
-                    let mag = if let Some(size) = spec.dynamics_size {
-                        // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
-                        // (styledef.cpp Sid::dynamicsSize, default 1.0), scaled by
-                        // staff magnitude (dom/dynamic.cpp layout uses magS()).
-                        ((size * 1024.0) as i32 * staff_mag / 1024).max(1)
-                    } else {
-                        // No explicit dynamicsSize (e.g. LilyPond import): keep the
-                        // point-size em formula so existing rendering stays stable.
-                        (dynamic_em / 4).max(1)
-                    };
+                    // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
+                    // (`styledef.cpp` Sid::dynamicsSize, default 1.0, "percentage
+                    // of the standard size"), scaled by staff magnitude
+                    // (`dom/dynamic.cpp` uses `magS()`). A missing value means the
+                    // default (1.0), never the 10pt text-em formula: that formula
+                    // gave ~516 (half the natural SMuFL size) because a dynamic is
+                    // a music glyph, not text sized by `dynamicsFontSize` (which is
+                    // obsolete since 4.1, `styledef.cpp:1113-1115`).
+                    let size = spec.dynamics_size.unwrap_or(1.0);
+                    let mag = ((size * 1024.0) as i32 * staff_mag / 1024).max(1);
                     // Use the SMuFL optical centre when the font declares one
                     // (`dynamicslayout.cpp:87-96`).
                     let optical = anchor(outline, "opticalCenter")
