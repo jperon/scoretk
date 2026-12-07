@@ -928,13 +928,18 @@ fn a_system_taller_than_the_screen_is_delivered_whole() {
         "nothing is drawn below row {HEIGHT} of a {height}-row page"
     );
     // All three staves of the system are present and complete: five staff
-    // lines each, including the ones below the old 800-row cut.
+    // lines each, including the ones below the old 800-row cut. At the 2.0
+    // zoom the staff space is 28 px and the system's left indent
+    // (instrument names, first-system indent) is measured in staff spaces:
+    // it takes ~12 of the ~17 staff spaces the page holds, so the staff
+    // lines are ~5 staff spaces (145 px) wide. A fifth of the screen still
+    // tells a staff line (the page's longest dark run) from a beam.
     let staff_rows: Vec<usize> = bytes
         .as_chunks::<WIDTH>()
         .0
         .iter()
         .enumerate()
-        .filter(|(_, row)| longest_dark_run(row.as_slice()) >= WIDTH / 4)
+        .filter(|(_, row)| longest_dark_run(row.as_slice()) >= WIDTH / 5)
         .map(|(row, _)| row)
         .collect();
     assert!(
