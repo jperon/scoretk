@@ -41,6 +41,9 @@ pub const SP: i32 = 1024;
 pub const HALF_SP: i32 = SP / 2;
 /// Staff height, top line at y=0, bottom line at y=4 sp.
 pub const STAFF_HEIGHT: i32 = 4 * SP;
+/// Clearance between a vertical frame and the top ink of the system below it
+/// (`styledef.cpp:142`, `paddingToNotationBelow` 2 sp).
+pub const PADDING_TO_NOTATION_BELOW: i32 = 2 * SP;
 
 pub const STAFF_LINE_WIDTH: i32 = 113; // styledef.cpp:237  (0.11 sp)
 pub const STEM_WIDTH: i32 = 102; // styledef.cpp:217       (0.10 sp)

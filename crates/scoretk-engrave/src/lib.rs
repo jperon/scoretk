@@ -229,8 +229,14 @@ impl Engraver {
         // Visibility and the resulting system heights are decided once in
         // `breaking::compute_with_atoms`, before pages are assigned; the
         // skylines below can only widen them.
-        let (mut systems, atoms) =
+        let (mut systems, mut atoms) =
             breaking::compute_with_atoms(&atoms, &spec, &staffs, options.ignore_encoded_breaks);
+        // After breaking, a rebuilt system-start atom must keep the
+        // system-object directions of a hidden source staff
+        // (`styledef.cpp:1155`, systemFlag): inject them per system so a
+        // system hiding the score's global top staff (empty-staff hiding)
+        // still gets its marks on that system's top visible staff.
+        crate::atoms::inject_system_directions(&mut atoms, score, &staffs, &systems);
         // A preliminary layout gives the shapes of every drawn item; their
         // skylines then set the minimum staff and system distances before
         // the final page is laid out (`systemlayout.cpp:2485-2581, 2900-2989`).

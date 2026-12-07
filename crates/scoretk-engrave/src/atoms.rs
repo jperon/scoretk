@@ -3858,6 +3858,95 @@ pub fn staff_has_notes(atoms: &[MeasureAtom], first: usize, count: usize) -> boo
         })
 }
 
+/// One system-level direction of an annotation, with its placement: tempo
+/// and rehearsal marks carry `systemFlag` (`styledef.cpp:1155`).
+fn system_direction(annotation: &Annotation) -> Option<(DirectionKind, Placement)> {
+    match annotation {
+        Annotation::Tempo(tempo) => {
+            let text = tempo.text.plain();
+            (!text.is_empty()).then(|| {
+                (
+                    DirectionKind::Tempo {
+                        text: String::from(text),
+                    },
+                    tempo.placement,
+                )
+            })
+        }
+        Annotation::RehearsalMark(mark) => {
+            let text = mark.text.plain();
+            (!text.is_empty()).then(|| {
+                (
+                    DirectionKind::RehearsalMark {
+                        text: String::from(text),
+                        frame: mark.frame,
+                    },
+                    mark.placement,
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Port of `System::layoutSystem`: system objects (`systemFlag`,
+/// `styledef.cpp:1155`) are engraved once on the system's top visible staff.
+/// A hidden source staff is never laid out, so copy its marks there, at that
+/// staff's aligned segment x.
+pub(crate) fn inject_system_directions(
+    all: &mut [Vec<MeasureAtom>],
+    score: &Score,
+    staffs: &[crate::staffs::StaffInfo],
+    systems: &[crate::breaking::SystemPlan],
+) {
+    for system in systems {
+        let Some(&top) = system.visible_staves.first() else {
+            continue;
+        };
+        let Some(top_index) = staffs.get(top).map(|staff| staff.index) else {
+            continue;
+        };
+        let Some(atoms) = all.get_mut(top) else {
+            continue;
+        };
+        let end = (system.first + system.count).min(atoms.len());
+        for atom in &mut atoms[system.first..end] {
+            let Some(measure) = score.measures.get(atom.ordinal) else {
+                continue;
+            };
+            for (number, segment) in measure.segments.iter().enumerate() {
+                let seg = number as u16;
+                let x = atom.segment_bases.get(number).copied().unwrap_or(0);
+                for annotation in &segment.annotations {
+                    let staff = annotation.track().staff();
+                    if !annotation.annotation.visible()
+                        || staff.index() == top_index
+                        || score.staff_shown(staff)
+                    {
+                        continue;
+                    }
+                    let Some((kind, placement)) = system_direction(&annotation.annotation) else {
+                        continue;
+                    };
+                    if !atom
+                        .directions
+                        .iter()
+                        .any(|direction| direction.segment == seg && direction.kind == kind)
+                    {
+                        atom.directions.push(DirectionAtom {
+                            kind,
+                            x,
+                            segment: seg,
+                            placement,
+                            measure: atom.ordinal,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn compute(score: &Score) -> Vec<Vec<MeasureAtom>> {
     compute_with_options(score, &EngraveOptions::default())
 }

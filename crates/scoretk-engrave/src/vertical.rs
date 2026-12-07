@@ -317,6 +317,24 @@ pub fn apply_skylines(
     spec: &PageSpec,
 ) {
     for (page, page_skylines) in skylines.iter().enumerate() {
+        // `SystemLayout::minDistance(top VBox, bottom system)`
+        // (`systemlayout.cpp:2906-2913`): a title frame keeps
+        // `frameSystemDistance` from the system's top ink (`System::minTop`,
+        // the top staff's north skyline, tempo and rehearsal marks included),
+        // not from its top staff line; `paddingToNotationBelow`
+        // (`styledef.cpp:142`) clears the frame's text. Shift the whole page,
+        // like MuseScore's `systemShift` (`pagelayout.cpp:775-800`), so the
+        // gaps between systems do not change.
+        if page == 0 && spec.title_frame_height > 0 {
+            if let Some(top) = page_skylines.first().and_then(|staves| staves.first()) {
+                let extra = (-top.north().max() + crate::style::PADDING_TO_NOTATION_BELOW
+                    - spec.frame_system_distance)
+                    .max(0);
+                for system in systems.iter_mut().filter(|system| system.page == page) {
+                    system.y += extra;
+                }
+            }
+        }
         let mut previous: Option<(i32, i32, Skyline, i32)> = None;
         let on_page = systems.iter_mut().filter(|system| system.page == page);
         for (system, staff_skylines) in on_page.zip(page_skylines.iter()) {
@@ -733,6 +751,34 @@ mod tests {
         apply_skylines(&mut systems, &[skylines], &[], &spec);
         // 14 - 4 (staff height) + 0.5 (clearance) = 10.5 sp.
         assert_eq!(systems[1].y, 14 * SP + SP / 2);
+    }
+
+    #[test]
+    fn a_title_frame_clears_the_top_skyline_of_the_first_system() {
+        // `SystemLayout::minDistance(top VBox, bottom system)`
+        // (`systemlayout.cpp:2906-2913`): the frame-to-system distance is
+        // `max(bottomGap, System::minTop() + paddingToNotationBelow)`, and
+        // `minTop()` is the top staff's north skyline, tempo and rehearsal
+        // marks included. `frameSystemDistance` alone ignores that ink.
+        let spec = PageSpec {
+            margin_top: 8 * SP,
+            title_frame_height: 16 * SP,
+            frame_system_distance: 7 * SP,
+            ..PageSpec::default()
+        };
+        let mut systems = vec![plan(spec.margin_top + spec.title_frame_height, vec![0])];
+        let mut top = staff_skyline();
+        // The topmost ink (a rehearsal mark) sits 11 sp above the staff top.
+        top.add(0, -11 * SP, 10 * SP, -8 * SP, STAFF_HEIGHT, 0);
+        apply_skylines(&mut systems, &[vec![vec![top]]], &[], &spec);
+        assert_eq!(
+            systems[0].y,
+            spec.margin_top
+                + spec.title_frame_height
+                + 11 * SP
+                + crate::style::PADDING_TO_NOTATION_BELOW
+                - spec.frame_system_distance
+        );
     }
 
     #[test]
