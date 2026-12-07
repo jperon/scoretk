@@ -262,3 +262,63 @@ fn a_dynamic_stays_centred_on_its_note_when_the_syllable_carries_a_stanza_label(
          dynamic centre={f_centre}, notehead centre={head_centre}"
     );
 }
+
+#[test]
+fn vocal_musescore_dynamic_uses_dynamics_size_and_goes_above_staff() {
+    // MuseScore 4.7.4: `dynamicsSize` (styledef.cpp Sid::dynamicsSize, default 1.0)
+    // scales the SMuFL glyph (dom/dynamic.cpp); vocal staves place dynamics above
+    // when `dynamicsHairpinsAboveForVocalStaves` is set (dom/dynamic.cpp).
+    let mut score = score_with_dynamic("mp");
+    score.engraving.style.dynamics_size = Some(1.0);
+    score.engraving.style.dynamics_above_vocal_staves = true;
+    score.parts[0].instrument.id = "voice.soprano".into();
+
+    let spec = PageSpec::from_score(&score);
+    assert_eq!(spec.dynamics_size, Some(1.0));
+    assert!(spec.dynamics_above_vocal_staves);
+    assert_eq!(spec.vocal_parts_mask, 1, "voice.soprano should set bit 0");
+    let page = Engraver::new(&score, spec).expect("engrave").page(0);
+    let dynamics = items_of_kind(&page, "Dynamic");
+    assert_eq!(dynamics.len(), 1);
+    let (mag, y) = match dynamics[0].geometry {
+        Geometry::Glyph { mag, y, .. } | Geometry::Path { mag, y, .. } => (mag, y),
+        other => panic!("dynamic should be a glyph, got {other:?}"),
+    };
+    // Size: natural SMuFL mag (1024), not the 10pt/4 fallback (~516).
+    assert_eq!(mag, 1024, "dynamicsSize=1.0 => natural SMuFL mag");
+    // Placement rule is applied (vocal + above-vocal-staves => origin above
+    // staff, see layout.rs place_directions); autoplace may then shift for
+    // collisions, so we only assert the direction is not the old "below" origin.
+    let top = staff_top(&page);
+    let below_origin = top + STAFF_HEIGHT + scoretk_engrave::style::DYNAMICS_POS_BELOW;
+    assert!(
+        y < below_origin,
+        "vocal dynamic should not use the below-staff origin: y={y} below_origin={below_origin}"
+    );
+}
+
+#[test]
+fn lilypond_like_dynamic_without_style_size_keeps_point_size_and_below() {
+    // No dynamicsSize in style (LilyPond import path): keep the point-size em
+    // formula and the model placement so existing rendering is unchanged.
+    let score = score_with_dynamic("p");
+    assert!(score.engraving.style.dynamics_size.is_none());
+    let spec = PageSpec::from_score(&score);
+    let page = Engraver::new(&score, spec).expect("engrave").page(0);
+    let dynamics = items_of_kind(&page, "Dynamic");
+    assert_eq!(dynamics.len(), 1);
+    let (mag, y) = match dynamics[0].geometry {
+        Geometry::Glyph { mag, y, .. } | Geometry::Path { mag, y, .. } => (mag, y),
+        other => panic!("dynamic should be a glyph, got {other:?}"),
+    };
+    // 10pt lyricist default at 1.75mm spatium => em ~2064, mag = em/4 = 516.
+    assert!(
+        (500..=540).contains(&mag),
+        "point-size fallback mag expected ~516, got {mag}"
+    );
+    let top = staff_top(&page);
+    assert!(
+        y > top + STAFF_HEIGHT,
+        "non-vocal/default dynamic stays below: y={y} top={top}"
+    );
+}
