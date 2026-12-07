@@ -28,8 +28,6 @@
 use alloc::vec::Vec;
 
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-#[cfg(test)]
-use crate::layout::text_em;
 use crate::layout::{place_text_kind, text_cap_height, text_run_width};
 use crate::staffs::StaffInfo;
 use crate::style::{
@@ -170,9 +168,11 @@ pub fn part_mag(staffs: &[StaffInfo], part: usize) -> i32 {
 /// (MuseScore/CLI default) the `longInstrumentFontSize` /
 /// `shortInstrumentFontSize` style size is kept, byte for byte.
 fn instrument_name_em(spec: &PageSpec, style_size: f64, part_mag: i32) -> i32 {
-    // The 10 pt instrument styles and the 10 pt lyricist style give a 1:1
-    // ratio; `text_font_em` is the one scaling point for every text family.
-    crate::layout::text_font_em(spec, style_size) * part_mag / 1024
+    // The instrument-name styles are spatium-dependent
+    // (`longInstrumentFontSpatiumDependent`, `styledef.cpp:1067`), so they
+    // are measured at the default spatium like every other notation text;
+    // the part's staff magnitude then scales the drawn name.
+    crate::layout::text_font_em(spec, style_size, true) * part_mag / 1024
 }
 
 /// Total width of the visible brackets/braces of a system, including the gap
@@ -654,7 +654,7 @@ mod tests {
         let mut staffs = vec![staff(0, 0, 1, false), staff(1, 0, 1, false)];
         staffs[0].long_name = "S \nA".into();
         let spec = PageSpec::default();
-        let em = text_em(&spec, spec.long_instrument_font_size);
+        let em = crate::layout::text_font_em(&spec, spec.long_instrument_font_size, true);
         let system = system(2);
         let left = spec.margin_left + 20 * SP;
         let mut out = DisplayList::new(0);
@@ -743,7 +743,7 @@ mod tests {
         ];
         let spec = PageSpec::default();
         let indent = system_left_indent(&spec, &staffs, true);
-        let em = text_em(&spec, spec.long_instrument_font_size);
+        let em = crate::layout::text_font_em(&spec, spec.long_instrument_font_size, true);
         let name_width = text_run_width("Choir", em, false);
         assert!(indent >= name_width + spec.instrument_name_offset + AKKOLADE_WIDTH);
         let mut out = DisplayList::new(0);
@@ -973,8 +973,8 @@ mod tests {
         };
         let spec = PageSpec::default();
         assert_eq!(spec.lyric_em_override, None);
-        let long = text_em(&spec, spec.long_instrument_font_size);
-        let short = text_em(&spec, spec.short_instrument_font_size);
+        let long = crate::layout::text_font_em(&spec, spec.long_instrument_font_size, true);
+        let short = crate::layout::text_font_em(&spec, spec.short_instrument_font_size, true);
         assert!(drawn_sizes(&spec, true).iter().all(|size| *size == long));
         assert!(drawn_sizes(&spec, false).iter().all(|size| *size == short));
         // Even when the style itself asks for a different lyric size, the

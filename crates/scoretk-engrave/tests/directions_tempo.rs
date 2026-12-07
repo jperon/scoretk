@@ -83,8 +83,10 @@ fn score_with_tempo_on_two_staves() -> scoretk_core::model::Score {
 }
 
 /// Two voices of one staff carry the same global tempo (as in Morandi's
-/// soprano/alto staff). The annotation must be drawn once, and the
-/// metronome note must use the 12 pt text em, not the 20 pt symbol size.
+/// soprano/alto staff). The annotation must be drawn once; the metronome
+/// note is a `<sym>` fragment of the tempo text, so MuseScore gives it the
+/// tempo style's `MUSIC_SYMBOL_SIZE` (`tempoMusicalSymbolSize`, 20 pt),
+/// not the 12 pt text size (`dom/textbase.cpp:899-905`).
 fn score_with_tempo_on_two_voices() -> scoretk_core::model::Score {
     let mut score = score_with_tempo("\u{ECA5} = 150");
     let track = Track::from_raw(1);
@@ -100,7 +102,7 @@ fn score_with_tempo_on_two_voices() -> scoretk_core::model::Score {
 }
 
 #[test]
-fn one_tempo_annotation_is_drawn_once_at_the_text_em() {
+fn one_tempo_annotation_is_drawn_once_with_the_symbol_size() {
     let score = score_with_tempo_on_two_voices();
     let page = Engraver::new(&score, PageSpec::default())
         .expect("engrave")
@@ -142,11 +144,13 @@ fn one_tempo_annotation_is_drawn_once_at_the_text_em() {
         Geometry::Text { size, .. } => Some(size),
         _ => None,
     });
-    assert!(
-        symbol_mag.is_some()
-            && text_em.is_some()
-            && (symbol_mag.unwrap() * 4 - text_em.unwrap()).abs() <= 4,
-        "the metronome note must have the tempo text em: mag={symbol_mag:?}, em={text_em:?}"
+    // At the default 1.75 mm spatium: the 12 pt text is 2477 fixed
+    // (2.42 sp) and the 20 pt symbol mag is 1032 (4.03 sp), the same
+    // 20/12 ratio as the witness PDF's 14.28 pt ♩ against 8.57 pt text.
+    assert_eq!(
+        (symbol_mag, text_em),
+        (Some(1032), Some(2477)),
+        "the metronome note uses tempoMusicalSymbolSize (20 pt), the text 12 pt"
     );
 }
 

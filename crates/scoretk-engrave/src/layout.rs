@@ -150,6 +150,10 @@ pub struct PageSpec {
     /// against the score's own spatium. // Port of `LyricsLayout::layout`.
     pub lyric_font_size: f64,
     pub lyric_font_spatium_dependent: bool,
+    /// Whether measure numbers follow the staff space
+    /// (`measureNumberFontSpatiumDependent`): 4.7.4 defaults to false,
+    /// 4.7.3 and earlier style files say true.
+    pub measure_number_font_spatium_dependent: bool,
     /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
     /// present (read from a MuseScore style) the glyph mag is this value
     /// instead of the point-size em formula.
@@ -239,6 +243,7 @@ impl Default for PageSpec {
             lyrics_melisma_pad: LYRIC_MELISMA_PAD,
             lyric_font_size: 10.0,
             lyric_font_spatium_dependent: true,
+            measure_number_font_spatium_dependent: false,
             dynamics_size: None,
             dynamics_above_vocal_staves: true,
             vocal_parts_mask: 0,
@@ -403,6 +408,7 @@ impl PageSpec {
             lyrics_melisma_pad: (style.lyrics_melisma_pad_sp * SP as f64) as i32,
             lyric_font_size: style.lyrics_font_size,
             lyric_font_spatium_dependent: style.lyrics_font_spatium_dependent,
+            measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
             dynamics_size: style.dynamics_size,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
             vocal_parts_mask: score
@@ -2133,7 +2139,8 @@ fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32,
 /// rest's middle-line origin (2 sp on a five-line staff, `tlayout.cpp:4022-
 /// 4028`). The number uses the same SMuFL `timeSig0..9` digits as a time
 /// signature (`utils.cpp:954-970`) and is centred on the bar, not on the
-/// measure.
+/// measure. Those digits are SMuFL glyphs at the staff-space scale (`mag` 1),
+/// so no point-size em or `…FontSpatiumDependent` flag applies to them.
 fn mmrest_number_box(
     width: u32,
     bar_left: i32,
@@ -2172,31 +2179,45 @@ fn place_mmrest_number(
     Some((x, y - height / 2, x + width, y + height / 2, width))
 }
 
-/// Font em in fixed staff spaces: point size converted with the score's
-/// spatium (`styledef.cpp:1209-1223`, `TextStyle::fontSize`).
-pub(crate) fn text_em(spec: &PageSpec, font_size: f64) -> i32 {
-    let em = ((font_size * 25.4 / 72.0) / spec.spatium_mm * SP as f64) as i32;
-    (em as f64 * spec.user_text_scale.max(0.1)) as i32
+/// Font em in fixed staff spaces of a point-sized text style.
+///
+/// `spatium_dependent` is the style's `…FontSpatiumDependent`: MuseScore
+/// scales such a point size by `spatium / defaultSpatium`
+/// (`TextFragment::calculatedFontSize`, `dom/textbase.cpp:935-947`), so the
+/// em keeps its ratio to the staff; an independent style keeps its physical
+/// point size and is divided by the page's own spatium. Notation text is
+/// dependent (`styledef.cpp`: rehearsal mark, tempo, expression, dynamics,
+/// staff and system text, lyrics, harmony, volta, repeats, instrument names),
+/// frame text is not, and measure numbers follow
+/// `measureNumberFontSpatiumDependent` (`:1212`). `text_scale` is the caller
+/// multiplier of the "Taille du texte" setting.
+pub(crate) fn text_em(
+    font_size: f64,
+    spatium_mm: f64,
+    spatium_dependent: bool,
+    text_scale: f64,
+) -> i32 {
+    let spatium = if spatium_dependent {
+        DEFAULT_SPATIUM_MM
+    } else {
+        spatium_mm.max(0.1)
+    };
+    let em = ((font_size * 25.4 / 72.0) / spatium * SP as f64) as i32;
+    (em as f64 * text_scale.max(0.1)) as i32
 }
 
 /// Lyric font em: the Verovio MEI override when present, else the MuseScore
-/// style converted from points. // Port of `Doc::GetDrawingLyricFont`
-/// (`doc.cpp:1952-1955`), which takes the same em for every staff size.
+/// lyric style converted from points by [`text_em`]. // Port of
+/// `Doc::GetDrawingLyricFont` (`doc.cpp:1952-1955`), which takes the same em
+/// for every staff size.
 pub fn lyric_em(spec: &PageSpec) -> i32 {
     spec.lyric_em_override.unwrap_or_else(|| {
-        // A spatium-dependent text keeps its ratio to the staff: MuseScore
-        // multiplies its point size by `spatium / defaultSpatium`
-        // (`TextFragment::calculatedFontSize`, `dom/textbase.cpp:935-947`), so
-        // the em is the point size against the 1.75 mm default, whatever the
-        // score's own spatium. A spatium-independent style keeps its physical
-        // point size and is divided by the real spatium.
-        let spatium = if spec.lyric_font_spatium_dependent {
-            DEFAULT_SPATIUM_MM
-        } else {
-            spec.spatium_mm.max(0.1)
-        };
-        let em = (spec.lyric_font_size * 25.4 / 72.0 / spatium * SP as f64) as i32;
-        (em as f64 * spec.user_text_scale.max(0.1)) as i32
+        text_em(
+            spec.lyric_font_size,
+            spec.spatium_mm,
+            spec.lyric_font_spatium_dependent,
+            spec.user_text_scale,
+        )
     })
 }
 
@@ -2216,24 +2237,34 @@ pub fn lyric_em(spec: &PageSpec) -> i32 {
 /// `lyricSize / 4.5` instead scaled the point style at the page's spatium,
 /// which on a Verovio page made the text more than twice as tall as the
 /// syllables at the default. Without the option (print / MuseScore) the
-/// point style is kept byte for byte.
+/// style's point size is converted by [`text_em`]: against MuseScore's
+/// default spatium for a dependent style, against the page's for a frame text.
 ///
 /// The override flag is used rather than the MEI value alone because a
 /// page-local caller can set the em directly (`PageSpec::lyric_em_override`,
 /// as the engraver's own tests do); both fields are set together by
 /// `PageSpec::from_score_with_options`.
-pub fn text_font_em(spec: &PageSpec, style_size: f64) -> i32 {
+///
+/// `spatium_dependent` is the style's own `…FontSpatiumDependent`, forwarded
+/// to [`text_em`] on the print path; the ratio path ignores it because every
+/// written indication follows the effective lyric em.
+pub fn text_font_em(spec: &PageSpec, style_size: f64, spatium_dependent: bool) -> i32 {
     if spec.lyric_em_override.is_some() || spec.lyric_size_mei.is_some() {
         (f64::from(lyric_em(spec)) * style_size / LYRIC_FONT_SIZE).round() as i32
     } else {
-        text_em(spec, style_size)
+        text_em(
+            style_size,
+            spec.spatium_mm,
+            spatium_dependent,
+            spec.user_text_scale,
+        )
     }
 }
 
 /// Chord-symbol font em (`Annotation::Harmony`, drawn above the staff):
 /// the 12/10 ratio to the lyricist style, see [`text_font_em`].
 pub fn harmony_em(spec: &PageSpec) -> i32 {
-    text_font_em(spec, HARMONY_FONT_SIZE)
+    text_font_em(spec, HARMONY_FONT_SIZE, true)
 }
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
@@ -3644,8 +3675,8 @@ fn place_repeat_marks(
     // The 4.7.4 repeat text style is 10 pt, the same value as the lyricist
     // style; passing the page's lyric style keeps the print path byte for
     // byte when a score sets a custom `lyricistFontSize`.
-    let repeat_text_em = text_font_em(spec, spec.lyric_font_size);
-    let repeat_symbol_em = text_font_em(spec, REPEAT_SYMBOL_FONT_SIZE);
+    let repeat_text_em = text_font_em(spec, spec.lyric_font_size, true);
+    let repeat_symbol_em = text_font_em(spec, REPEAT_SYMBOL_FONT_SIZE, true);
     for mark in &atom.repeat_marks {
         let kind = match mark.class {
             RepeatClass::Marker => ItemKind::Marker,
@@ -3842,9 +3873,10 @@ fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
 }
 
 /// Pen advance of a tempo run, used to decide whether it fits beside a
-/// rehearsal mark on the same line.
-fn tempo_run_width(text: &str, em: i32, staff_mag: i32) -> i32 {
-    let symbol_mag = (em / 4).max(1);
+/// rehearsal mark on the same line. `text_em` and `symbol_em` are the two
+/// sizes the run is drawn with (see `place_directions`).
+fn tempo_run_width(text: &str, text_em: i32, symbol_em: i32, staff_mag: i32) -> i32 {
+    let symbol_mag = (symbol_em / 4).max(1);
     tempo_parts(text)
         .iter()
         .map(|(symbol, text)| match symbol {
@@ -3854,7 +3886,7 @@ fn tempo_run_width(text: &str, em: i32, staff_mag: i32) -> i32 {
                     staff_mag,
                 )
             }),
-            None => staff_len(text_run_width(text, em, true), staff_mag),
+            None => staff_len(text_run_width(text, text_em, true), staff_mag),
         })
         .sum()
 }
@@ -3889,10 +3921,11 @@ fn place_directions(
 ) {
     // Every text family goes through `text_font_em`: with cantus' `lyricSize`
     // it keeps its 4.7.4 style ratio to the effective lyric em (10/10 for
-    // dynamics and staff text, 12/10 for tempo, 14/10 for rehearsal marks,
-    // 11/10 for voltas, 8/10 for measure numbers); without it the point style
-    // is kept. `styledef.cpp:1114,1149,1311,1363,620,1210,878`.
-    let dynamic_em = text_font_em(spec, spec.lyric_font_size);
+    // dynamics and staff/system text, 11/10 for expression and voltas, 12/10
+    // for tempo, 14/10 for rehearsal marks, 8/10 for measure numbers); without
+    // it the point style is kept.
+    // `styledef.cpp:1114,1131,1293,1311,1149,1363,620,1210,878`.
+    let dynamic_em = text_font_em(spec, DYNAMICS_FONT_SIZE, true);
     // `TextLayout::layoutBaseTextBase` centres a notehead-relative item on
     // `layoutWidth = symWidth(noteheadBlack) * staffMag`
     // (`textlayout.cpp:200-204`), i.e. the head's own width, not a fixed
@@ -3901,15 +3934,15 @@ fn place_directions(
     let head_centre = glyph("noteheadBlack")
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
         .unwrap_or(SP / 2);
-    let staff_text_em = text_font_em(spec, STAFF_TEXT_FONT_SIZE);
     let harmony_em = harmony_em(spec);
-    let tempo_em = text_font_em(spec, TEMPO_FONT_SIZE);
-    let rehearsal_em = text_font_em(spec, REHEARSAL_MARK_FONT_SIZE);
-    let volta_em = text_font_em(spec, VOLTA_FONT_SIZE);
-    // A `<sym>` inside the tempo text uses that text's em: the 20 pt
-    // `tempoMusicalSymbolSize` style applies to standalone symbols, not to
-    // the metronome figure drawn in a 12 pt tempo run.
-    let tempo_symbol_em = tempo_em;
+    let tempo_em = text_font_em(spec, TEMPO_FONT_SIZE, true);
+    // A `<sym>` in the tempo run is a TextFragment of the tempo text: it
+    // takes `MUSIC_SYMBOL_SIZE` (`tempoMusicalSymbolSize`, 20 pt) and, since
+    // `tempoFontSpatiumDependent` is true, is scaled with the spatium
+    // (`dom/textbase.cpp:899-905`; `styledef.cpp:1151,2074`).
+    let tempo_symbol_em = text_font_em(spec, TEMPO_SYMBOL_SIZE, true);
+    let rehearsal_em = text_font_em(spec, REHEARSAL_MARK_FONT_SIZE, true);
+    let volta_em = text_font_em(spec, VOLTA_FONT_SIZE, true);
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
@@ -4057,9 +4090,10 @@ fn place_directions(
                         1024,
                     ));
                 }
-                DirectionKind::StaffText { text } => {
+                DirectionKind::StaffText { text, style } => {
                     // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
                     // is normal (`styledef.cpp:1316-1319`).
+                    let staff_text_em = text_font_em(spec, style.font_size(), true);
                     let baseline = if below {
                         y + STAFF_HEIGHT + STAFF_TEXT_POS_BELOW
                     } else {
@@ -4342,7 +4376,8 @@ fn place_directions(
                         if let Some((measure, segment, right, mark_baseline)) = last_mark {
                             if measure == direction.measure && segment == direction.segment {
                                 let start = right + spec.skyline_clearance;
-                                if start + tempo_run_width(text, tempo_em, staff_mag)
+                                if start
+                                    + tempo_run_width(text, tempo_em, tempo_symbol_em, staff_mag)
                                     <= spec.margin_left + spec.printable_width
                                 {
                                     pen = start;
@@ -4509,7 +4544,11 @@ pub fn build_page_with_skylines(
                 &label,
                 left,
                 sy - 3 * SP,
-                text_font_em(spec, MEASURE_NUMBER_FONT_SIZE),
+                text_font_em(
+                    spec,
+                    MEASURE_NUMBER_FONT_SIZE,
+                    spec.measure_number_font_spatium_dependent,
+                ),
                 false,
                 1,
                 1024,
@@ -4981,21 +5020,68 @@ mod tests {
             ("harmony", HARMONY_FONT_SIZE),
         ] {
             let expected = (f64::from(lyric_em(&verovio)) * size / LYRIC_FONT_SIZE).round() as i32;
-            assert_eq!(text_font_em(&verovio, size), expected, "{name} at 4.5");
             assert_eq!(
-                text_font_em(&twice, size),
+                text_font_em(&verovio, size, true),
+                expected,
+                "{name} at 4.5"
+            );
+            assert_eq!(
+                text_font_em(&twice, size, true),
                 (f64::from(lyric_em(&twice)) * size / LYRIC_FONT_SIZE).round() as i32,
                 "{name} at 9"
             );
             assert_eq!(
-                text_font_em(&print, size),
-                text_em(&print, size),
+                text_font_em(&print, size, true),
+                text_em(size, print.spatium_mm, true, print.user_text_scale),
                 "{name} on print path"
             );
         }
         assert_eq!(
             harmony_em(&verovio),
-            text_font_em(&verovio, HARMONY_FONT_SIZE)
+            text_font_em(&verovio, HARMONY_FONT_SIZE, true)
+        );
+    }
+
+    #[test]
+    fn notation_text_em_is_measured_at_the_default_spatium() {
+        // The witness (Adeste) has a 1.25 mm spatium. MuseScore scales a
+        // spatium-dependent point size by spatium / 1.75 mm
+        // (`TextFragment::calculatedFontSize`, `dom/textbase.cpp:935-947`),
+        // so its em is a ratio to the staff: 14 pt at 1.25 mm is 2889 fixed,
+        // not the 4045 of the score's own spatium.
+        let print = PageSpec::default();
+        let small = PageSpec {
+            spatium_mm: 1.25,
+            ..PageSpec::default()
+        };
+        for (name, size) in [
+            ("dynamics", DYNAMICS_FONT_SIZE),
+            ("staff text", STAFF_TEXT_FONT_SIZE),
+            ("expression", EXPRESSION_FONT_SIZE),
+            ("system text", SYSTEM_TEXT_FONT_SIZE),
+            ("tempo", TEMPO_FONT_SIZE),
+            ("tempo symbol", TEMPO_SYMBOL_SIZE),
+            ("rehearsal mark", REHEARSAL_MARK_FONT_SIZE),
+            ("volta", VOLTA_FONT_SIZE),
+            ("repeat symbol", REPEAT_SYMBOL_FONT_SIZE),
+            ("harmony", HARMONY_FONT_SIZE),
+        ] {
+            assert_eq!(
+                text_font_em(&small, size, true),
+                text_font_em(&print, size, true),
+                "{name} must keep its em at any spatium"
+            );
+        }
+        assert_eq!(text_font_em(&small, REHEARSAL_MARK_FONT_SIZE, true), 2889);
+        // The metronome figure is a 20 pt `<sym>` of the tempo text, also
+        // spatium-dependent: 4128 fixed, the 14.28 pt of the witness PDF.
+        assert_eq!(text_font_em(&small, TEMPO_SYMBOL_SIZE, true), 4128);
+        assert_eq!(lyric_em(&small), lyric_em(&print));
+        // A frame credit is spatium-independent (`titleFontSpatiumDependent`
+        // false): its physical point size is divided by the real spatium.
+        assert_eq!(
+            text_em(REHEARSAL_MARK_FONT_SIZE, small.spatium_mm, false, 1.0),
+            4045
         );
     }
 

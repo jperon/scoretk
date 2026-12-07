@@ -683,6 +683,29 @@ mod tests {
     }
 
     #[test]
+    fn measure_number_em_follows_the_style_spatium_flag() {
+        // 4.7.4 defaults to independent (`styledef.cpp:1212`); the 4.7.3
+        // witness style file says dependent. The score's value must win.
+        let mut score = one_staff_score();
+        score.engraving.style.spatium_mm = 1.25;
+        let em = |score: &Score| {
+            let engraver = Engraver::from_score(score).unwrap();
+            let spec = engraver.spec();
+            crate::layout::text_font_em(
+                spec,
+                crate::style::MEASURE_NUMBER_FONT_SIZE,
+                spec.measure_number_font_spatium_dependent,
+            )
+        };
+        assert_eq!(em(&score), 2311); // independent: 8 pt at 1.25 mm
+        score
+            .engraving
+            .style
+            .set_value("measureNumberFontSpatiumDependent", "1");
+        assert_eq!(em(&score), 1651); // dependent: 8 pt / 1.75 mm
+    }
+
+    #[test]
     fn cantus_text_size_still_overrides_the_lyrics_style() {
         let mut score = one_staff_score();
         score.engraving.style.spatium_mm = 1.25;

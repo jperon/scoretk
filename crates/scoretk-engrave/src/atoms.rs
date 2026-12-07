@@ -263,6 +263,29 @@ fn marker_text(kind: MarkerType, text: &str) -> String {
     String::from(fallback)
 }
 
+/// MuseScore text style of a free `<words>` direction: the three styles
+/// differ only by their point size (all spatium-dependent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreeTextStyle {
+    /// `staffTextFontSize` 10 pt (`styledef.cpp:1313`).
+    Staff,
+    /// `expressionFontSize` 11 pt (`styledef.cpp:1131`).
+    Expression,
+    /// `systemTextFontSize` 10 pt (`styledef.cpp:1293`).
+    System,
+}
+
+impl FreeTextStyle {
+    /// Point size of the MuseScore text style, spatium-dependent in every case.
+    pub(crate) fn font_size(self) -> f64 {
+        match self {
+            Self::Staff => crate::style::STAFF_TEXT_FONT_SIZE,
+            Self::Expression => crate::style::EXPRESSION_FONT_SIZE,
+            Self::System => crate::style::SYSTEM_TEXT_FONT_SIZE,
+        }
+    }
+}
+
 /// A direction attached to a segment, reduced to what the page pass draws.
 ///
 /// // Port of `TLayout::layoutDynamic` (`tlayout.cpp:3505-3513`) and
@@ -281,8 +304,10 @@ pub enum DirectionKind {
     /// SMuFL glyph name of a `<breath-mark>` / caesura direction.
     Breath { glyph: &'static str },
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
-    /// annotation (`direction.rs:496-517` of the MusicXML reader).
-    StaffText { text: String },
+    /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
+    /// MuseScore style that sets its point size (10, 11 or 10 pt,
+    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent.
+    StaffText { text: String, style: FreeTextStyle },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
     /// LilyPond `ChordNames` line: those labels share one baseline instead
@@ -1822,15 +1847,6 @@ pub struct TextMetrics {
     pub text_size_scale: f64,
 }
 
-/// Font em in fixed staff spaces for a point size (`styledef.cpp:1209-1223`).
-/// `text_scale` is the caller multiplier (see `EngraveOptions::text_scale`):
-/// lyric and annotation shapes must reserve the space they will actually draw.
-fn text_em(spatium_mm: f64, font_size: f64, text_scale: f64) -> i32 {
-    let spatium = spatium_mm.max(0.1);
-    let em = ((font_size * 25.4 / 72.0) / spatium * SP as f64) as i32;
-    (em as f64 * text_scale.max(0.1)) as i32
-}
-
 /// `harmonyHarmonyDistance` scaled with the text size. It is a written
 /// indication like the chord symbol itself: at `lyricSize = 9` the 0.5 sp
 /// style gap becomes 1 sp. Without an explicit MEI value the style is kept.
@@ -1846,21 +1862,24 @@ impl TextMetrics {
     /// own spatium and lyric font size.
     pub fn from_style(style: &StyleSettings, text_scale: f64) -> Self {
         Self {
-            lyric_em: text_em(
-                if style.lyrics_font_spatium_dependent {
-                    crate::style::DEFAULT_SPATIUM_MM
-                } else {
-                    style.spatium_mm
-                },
+            lyric_em: crate::layout::text_em(
                 style.lyrics_font_size,
-                text_scale,
-            ),
-            harmony_em: text_em(
                 style.spatium_mm,
-                crate::style::HARMONY_FONT_SIZE,
+                style.lyrics_font_spatium_dependent,
                 text_scale,
             ),
-            tempo_em: text_em(style.spatium_mm, crate::style::TEMPO_FONT_SIZE, text_scale),
+            harmony_em: crate::layout::text_em(
+                crate::style::HARMONY_FONT_SIZE,
+                style.spatium_mm,
+                true,
+                text_scale,
+            ),
+            tempo_em: crate::layout::text_em(
+                crate::style::TEMPO_FONT_SIZE,
+                style.spatium_mm,
+                true,
+                text_scale,
+            ),
             harmony_spacing: true,
             harmony_distance: crate::style::HARMONY_HARMONY_DISTANCE,
             text_size_scale: 1.0,
@@ -1876,7 +1895,7 @@ impl TextMetrics {
             harmony_em: crate::layout::harmony_em(spec),
             // The atom must reserve the em the page pass will draw: use the
             // same single scaling point as every other text family.
-            tempo_em: crate::layout::text_font_em(spec, crate::style::TEMPO_FONT_SIZE),
+            tempo_em: crate::layout::text_font_em(spec, crate::style::TEMPO_FONT_SIZE, true),
             harmony_spacing: true,
             harmony_distance: scaled_harmony_distance(
                 spec.lyric_size_mei
@@ -2891,9 +2910,15 @@ fn compute_staff(
                     | Annotation::SystemText(_) => {
                         let text = annotation.annotation.text();
                         if !text.is_empty() {
+                            let style = match &annotation.annotation {
+                                Annotation::Expression(_) => FreeTextStyle::Expression,
+                                Annotation::SystemText(_) => FreeTextStyle::System,
+                                _ => FreeTextStyle::Staff,
+                            };
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: String::from(text),
+                                    style,
                                 },
                                 x,
                                 segment: seg,
@@ -4362,6 +4387,33 @@ mod tests {
             big_gap > plain_gap,
             "bigger lyrics must widen the gap ({big_gap} <= {plain_gap})"
         );
+    }
+
+    #[test]
+    fn text_metrics_agree_on_the_em_of_every_text_family() {
+        // The spacing pass and the page pass must reserve the same ems: at
+        // the witness 1.25 mm spatium, 11 pt lyrics are 2270 and 12 pt
+        // harmony/tempo 2477 (measured against the 1.75 mm default), not
+        // the 3178/3467 of the score's own spatium.
+        use scoretk_core::model::StyleSettings;
+
+        let style = StyleSettings {
+            spatium_mm: 1.25,
+            lyrics_font_size: 11.0,
+            ..StyleSettings::for_version(4)
+        };
+        let spec = PageSpec {
+            spatium_mm: style.spatium_mm,
+            lyric_font_size: style.lyrics_font_size,
+            lyric_font_spatium_dependent: style.lyrics_font_spatium_dependent,
+            ..PageSpec::default()
+        };
+        let from_style = TextMetrics::from_style(&style, 1.0);
+        let from_page = TextMetrics::from_page(&spec);
+        assert_eq!(from_style.lyric_em, 2270);
+        assert_eq!(from_style.harmony_em, 2477);
+        assert_eq!(from_style.tempo_em, 2477);
+        assert_eq!(from_style, from_page);
     }
 
     #[test]
