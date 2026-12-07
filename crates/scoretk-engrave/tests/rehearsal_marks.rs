@@ -194,6 +194,64 @@ fn tempo_of_the_same_segment_sits_right_of_the_mark() {
     );
 }
 
+/// Two measures like the Adeste witness: a one-beat anacrusis carrying the
+/// tempo, then the first full measure carrying the framed "Intro" mark.
+fn pickup_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    let mut pickup = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    pickup.add_segment(clef);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(
+        track,
+        SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+    );
+    segment.add_annotation(
+        track,
+        Annotation::Tempo(Tempo::new("<sym>metNoteQuarterUp</sym> = 110")),
+    );
+    pickup.add_segment(segment);
+    score.add_measure(pickup);
+    let mut measure = Measure::new(1, Fraction::new(1, 4), Fraction::new(4, 4));
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(
+        track,
+        SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+    );
+    segment.add_annotation(
+        track,
+        Annotation::RehearsalMark(RehearsalMark::new("Intro")),
+    );
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn tempo_of_the_pickup_stays_beside_the_mark_of_the_next_measure() {
+    // The tempo of the anacrusis and the mark of the first full measure are
+    // two segments: without the system-wide lookup the mark was autoplaced a
+    // whole line above the tempo instead of sharing its line.
+    let score = pickup_score();
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let tempo = bbox_of(bounds(&page, ItemKind::Tempo).into_iter());
+    assert!(
+        tempo.0 >= mark.2,
+        "tempo must start to the right of the mark: {mark:?} vs {tempo:?}"
+    );
+    assert!(
+        mark.1 < tempo.3 && tempo.1 < mark.3,
+        "tempo and mark must share one line: {mark:?} vs {tempo:?}"
+    );
+}
+
 #[test]
 fn no_frame_when_the_mark_declines_it() {
     let mut mark = RehearsalMark::new("A");
