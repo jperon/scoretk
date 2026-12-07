@@ -41,7 +41,7 @@ use scoretk_core::model::{
 use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
-use crate::curves::{Curve, NotePlace};
+use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
@@ -1571,6 +1571,34 @@ fn has_seconds(notes: &[NoteAtom]) -> bool {
         .any(|(previous, note)| (note.line - previous.line).abs() <= 1)
 }
 
+/// Records the stable identity of every drawn note of a chord, so the curve
+/// pass can resolve ties and slurs against the placed events.
+fn record_note_places(
+    note_places: &mut Vec<NotePlace>,
+    chord: &scoretk_core::model::Chord,
+    notes: &[NoteAtom],
+    segment: u16,
+    measure: usize,
+    voice: u8,
+    stem_up: bool,
+) {
+    for (index, note_id) in chord.notes.iter().enumerate() {
+        let Some(note) = notes.iter().find(|note| note.id.note == index as u32) else {
+            continue;
+        };
+        note_places.push(NotePlace {
+            note: *note_id,
+            end: CurveEnd {
+                measure,
+                segment,
+                voice,
+                note: Some(note.id),
+            },
+            stem_up,
+        });
+    }
+}
+
 fn note_atoms(
     chord: &scoretk_core::model::Chord,
     score: &Score,
@@ -2860,22 +2888,15 @@ fn compute_staff(
                                         notes.iter().map(|note| note.head).collect();
                                     let g_duration = duration_code(grace.duration.kind);
                                     let g_up = stem_up(&lines, StemDirection::Auto, false, track);
-                                    for (index, note_id) in chord.notes.iter().enumerate() {
-                                        if let Some(note) =
-                                            notes.iter().find(|note| note.id.note == index as u32)
-                                        {
-                                            note_places.push(NotePlace {
-                                                note: *note_id,
-                                                end: crate::curves::CurveEnd {
-                                                    measure: ordinal,
-                                                    segment: seg,
-                                                    voice: track as u8,
-                                                    note: Some(note.id),
-                                                },
-                                                stem_up: g_up,
-                                            });
-                                        }
-                                    }
+                                    record_note_places(
+                                        &mut note_places,
+                                        &grace.chord,
+                                        &notes,
+                                        seg,
+                                        ordinal,
+                                        track as u8,
+                                        g_up,
+                                    );
                                     // Measured against the 4.7.4 SVG: grace
                                     // stems are ~0.82 of a full stem after the
                                     // anchor and minimum-length corrections
@@ -2938,22 +2959,15 @@ fn compute_staff(
                                 voice != track && start < tick + chord_len && tick < end
                             });
                             let up = stem_up(&lines, chord.engraving.stem, multi_voice, track);
-                            for (index, note_id) in chord.notes.iter().enumerate() {
-                                if let Some(note) =
-                                    notes.iter().find(|note| note.id.note == index as u32)
-                                {
-                                    note_places.push(NotePlace {
-                                        note: *note_id,
-                                        end: crate::curves::CurveEnd {
-                                            measure: ordinal,
-                                            segment: seg,
-                                            voice: track as u8,
-                                            note: Some(note.id),
-                                        },
-                                        stem_up: up,
-                                    });
-                                }
-                            }
+                            record_note_places(
+                                &mut note_places,
+                                chord,
+                                &notes,
+                                seg,
+                                ordinal,
+                                track as u8,
+                                up,
+                            );
                             let beams = duration.saturating_sub(4);
                             // A chord is beamed when its own `BeamMode` says
                             // so; otherwise a duration below a quarter carries

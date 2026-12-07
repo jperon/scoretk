@@ -376,7 +376,7 @@ fn place_curve(
     let inside = |measure: usize| measure >= first_measure && measure <= last_measure;
     let start_inside = inside(curve.start.measure);
     let end_inside = inside(curve.end.measure);
-    if !start_inside && !end_inside {
+    if !start_inside && !end_inside && curve.kind == CurveKind::Tie {
         return;
     }
     let edge = |measure: usize| {

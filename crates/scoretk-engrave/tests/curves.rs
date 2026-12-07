@@ -222,3 +222,25 @@ fn a_slur_across_a_system_break_is_cut_in_two() {
         first_bbox.2
     );
 }
+
+/// A slur spanning three systems keeps a segment on every system: the middle
+/// one has both endpoints outside it but must still draw a full arc
+/// (`SlurSegment` per system, `slurtielayout.cpp`).
+#[test]
+fn a_slur_spanning_three_systems_has_a_middle_segment() {
+    let (_score, engraver) = engrave("\\fixed c' { c1( | \\break d1 | \\break e1) }");
+    assert_eq!(
+        engraver.systems().len(),
+        3,
+        "two forced breaks, three systems"
+    );
+    let list = engraver.page(0);
+    let slurs = items(&list, ItemKind::Slur);
+    assert_eq!(slurs.len(), 3, "one segment per system");
+    let mut systems: Vec<usize> = slurs
+        .iter()
+        .map(|item| item.source.system_index().expect("system"))
+        .collect();
+    systems.sort_unstable();
+    assert_eq!(systems, vec![0, 1, 2]);
+}
