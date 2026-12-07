@@ -83,6 +83,10 @@ impl Document {
     /// `Settings::hide_empty_staves` is
     /// [`EngraveOptions::hide_empty_staves`]: staves with no note are hidden
     /// from the second system on (the first one keeps all its staves).
+    /// `Settings::syllabic_beams` is [`EngraveOptions::syllabic_beams`]:
+    /// break beams between notes of different syllables on sung staves
+    /// (default true, like LilyPond `autoBeaming`; source:
+    /// `lily/auto-beam-engraver.cc` `set_beaming`).
     /// `Settings::ly_score` selects one LilyPond `\score` by index, with
     /// `None` keeping the reader's recommendation.
     pub fn open_with(
@@ -117,10 +121,12 @@ impl Document {
             // this flag from the spec, not from `EngraveOptions`, so forward
             // it here like `EngraveOptions::from_verovio` does for wasm.
             spec.hide_empty_staves = settings.hide_empty_staves;
+            spec.syllabic_beams = settings.syllabic_beams;
             let options = EngraveOptions {
                 part_mag_percent: settings.part_sizes.clone(),
                 overlap: settings.overlap,
                 hide_empty_staves: settings.hide_empty_staves,
+                syllabic_beams: settings.syllabic_beams,
                 ..EngraveOptions::default()
             };
             let engraver = Engraver::new_with_options(&score, spec, &options)

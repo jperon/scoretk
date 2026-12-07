@@ -51,6 +51,11 @@ pub struct Settings {
     pub(crate) part_sizes: Vec<(usize, i32)>,
     pub(crate) overlap: usize,
     pub(crate) hide_empty_staves: bool,
+    /// Break beams between notes of different syllables on sung staves
+    /// (`set syllabic-beams on|off`), like LilyPond `autoBeaming`.
+    /// Source: LilyPond `lily/auto-beam-engraver.cc` `set_beaming` breaks at a
+    /// lyric event (`lyrics_.size() == 1`). Default true.
+    pub(crate) syllabic_beams: bool,
     /// LilyPond `\score` index for the next `open`; `None` is `auto`.
     pub(crate) ly_score: Option<usize>,
 }
@@ -63,6 +68,7 @@ impl Default for Settings {
             part_sizes: Vec::new(),
             overlap: 0,
             hide_empty_staves: false,
+            syllabic_beams: true,
             ly_score: None,
         }
     }
@@ -134,6 +140,14 @@ impl Settings {
         self.hide_empty_staves = value;
     }
 
+    /// Breaks beams between notes of different syllables on sung staves
+    /// (`set syllabic-beams on|off`), like LilyPond `autoBeaming`.
+    /// Source: LilyPond `lily/auto-beam-engraver.cc` `set_beaming` breaks at a
+    /// lyric event (`lyrics_.size() == 1`). Default true.
+    pub fn set_syllabic_beams(&mut self, value: bool) {
+        self.syllabic_beams = value;
+    }
+
     /// Selects a LilyPond `\score` by index (`set ly-score <n>`) for the next
     /// `open`, like wasm's `lyScore` and the CLI's `--ly-score`.
     pub fn set_ly_score(&mut self, value: usize) {
@@ -165,6 +179,16 @@ mod tests {
         assert_eq!(settings.ly_score, Some(3));
         settings.set_ly_score_auto();
         assert_eq!(settings.ly_score, None);
+    }
+
+    #[test]
+    fn syllabic_beams_defaults_to_on_and_toggles() {
+        let mut settings = Settings::default();
+        assert!(settings.syllabic_beams, "syllabic-beams defaults to on");
+        settings.set_syllabic_beams(false);
+        assert!(!settings.syllabic_beams);
+        settings.set_syllabic_beams(true);
+        assert!(settings.syllabic_beams);
     }
 
     #[test]
