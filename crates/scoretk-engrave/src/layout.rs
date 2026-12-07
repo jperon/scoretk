@@ -718,7 +718,7 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool)]) -> Vec<
         if crosses_measure && !beam_mode_mid(mode) {
             close(&mut current, &mut groups);
         }
-        if beams == 0 && !is_rest && !beam_mode_mid(mode) {
+        if !beam_mode_mid(mode) && (beams == 0 || is_rest) {
             close(&mut current, &mut groups);
             continue;
         }
@@ -728,8 +728,13 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool)]) -> Vec<
         groups.push(current);
     }
     for group in groups {
-        // A group with at least two chords is beamed (no flags).
-        let chord_count = group.iter().filter(|&&index| events[index].0 > 0).count();
+        // A group with at least two chords is beamed (no flags). Rests ride
+        // along in a group but never make a lone chord "beamed": counting
+        // them hid the flag width of an isolated eighth followed by rests.
+        let chord_count = group
+            .iter()
+            .filter(|&&index| events[index].0 > 0 && !events[index].4)
+            .count();
         if chord_count >= 2 {
             for &index in &group {
                 result[index] = true;
