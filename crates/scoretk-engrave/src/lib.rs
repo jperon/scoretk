@@ -753,6 +753,157 @@ mod tests {
         );
     }
 
+    fn two_staff_score_with_empty_second_staff() -> Score {
+        // Both systems: staff 0 has notes, staff 1 only rests.
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let first = score.add_staff_with(part, Staff::new(part));
+        let second = score.add_staff(part);
+        for measure_index in 0..2 {
+            let mut measure = Measure::new(
+                measure_index,
+                Fraction::new(measure_index as i64, 1),
+                Fraction::new(1, 1),
+            );
+            for staff in [first, second] {
+                let track = Track::new(staff, 0);
+                let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+                clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+                measure.add_segment(clef);
+                let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+                time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+                measure.add_segment(time);
+            }
+            for voice in 0..2 {
+                let track = Track::new(if voice == 0 { first } else { second }, 0);
+                let kind = if voice == 0 {
+                    let note = score.add_note(Note::new(67, 14));
+                    let mut chord = Chord::default();
+                    chord.notes.push(note);
+                    scoretk_core::model::ChordRestKind::Chord(chord)
+                } else {
+                    scoretk_core::model::ChordRestKind::Rest(scoretk_core::model::Rest::default())
+                };
+                let mut rest = ChordRest::chord(Duration::whole());
+                rest.kind = kind;
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(track, SegmentItem::ChordRest(rest));
+                measure.add_segment(segment);
+            }
+            if measure_index == 0 {
+                measure.line_break = true;
+            }
+            score.add_measure(measure);
+        }
+        score
+    }
+
+    #[test]
+    fn style_hide_empty_staves_hides_on_first_system_when_allowed() {
+        // Port of MuseScore `dontHideStavesInFirstSystem=false`
+        // (`systemlayout.cpp`): hide empty staves even on the first system.
+        let mut score = two_staff_score_with_empty_second_staff();
+        score.engraving.style.hide_empty_staves = true;
+        score.engraving.style.dont_hide_staves_in_first_system = false;
+        let engraver = Engraver::from_score(&score).unwrap();
+        let staff_lines = (0..engraver.page_count())
+            .flat_map(|page| engraver.page(page).items)
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .count();
+        assert_eq!(
+            staff_lines,
+            2 * 5,
+            "both systems keep only the sounding staff"
+        );
+    }
+
+    #[test]
+    fn style_hide_empty_staves_keeps_first_system_by_default() {
+        // Default `dontHideStavesInFirstSystem=true`: first system keeps all
+        // staves, later systems hide empty ones (style-driven, no options).
+        let mut score = two_staff_score_with_an_empty_second_system();
+        score.engraving.style.hide_empty_staves = true;
+        let engraver = Engraver::from_score(&score).unwrap();
+        let staff_lines = (0..engraver.page_count())
+            .flat_map(|page| engraver.page(page).items)
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .count();
+        assert_eq!(staff_lines, 3 * 5);
+    }
+
+    #[test]
+    fn no_hide_empty_staves_style_keeps_all_staves() {
+        let score = two_staff_score_with_an_empty_second_system();
+        let engraver = Engraver::from_score(&score).unwrap();
+        let staff_lines = (0..engraver.page_count())
+            .flat_map(|page| engraver.page(page).items)
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .count();
+        assert_eq!(staff_lines, 4 * 5, "style off must not hide staves");
+    }
+
+    fn two_staff_score_with_all_empty_second_system() -> Score {
+        // System 1: both staves sound. System 2: both staves are only rests.
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let first = score.add_staff_with(part, Staff::new(part));
+        let second = score.add_staff(part);
+        for measure_index in 0..2 {
+            let mut measure = Measure::new(
+                measure_index,
+                Fraction::new(measure_index as i64, 1),
+                Fraction::new(1, 1),
+            );
+            for staff in [first, second] {
+                let track = Track::new(staff, 0);
+                let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+                clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+                measure.add_segment(clef);
+                let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+                time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+                measure.add_segment(time);
+            }
+            for staff in [first, second] {
+                let track = Track::new(staff, 0);
+                let kind = if measure_index == 0 {
+                    let note = score.add_note(Note::new(67, 14));
+                    let mut chord = Chord::default();
+                    chord.notes.push(note);
+                    scoretk_core::model::ChordRestKind::Chord(chord)
+                } else {
+                    scoretk_core::model::ChordRestKind::Rest(scoretk_core::model::Rest::default())
+                };
+                let mut rest = ChordRest::chord(Duration::whole());
+                rest.kind = kind;
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(track, SegmentItem::ChordRest(rest));
+                measure.add_segment(segment);
+            }
+            if measure_index == 0 {
+                measure.line_break = true;
+            }
+            score.add_measure(measure);
+        }
+        score
+    }
+
+    #[test]
+    fn style_hide_empty_staves_keeps_only_first_staff_when_system_is_all_empty() {
+        // Port of MuseScore `SystemLayout::hideEmptyStaves`
+        // (`systemlayout.cpp:737-744`): when the whole system is empty and no
+        // staff has `showIfEntireSystemEmpty`, unhide only the first staff.
+        let mut score = two_staff_score_with_all_empty_second_system();
+        score.engraving.style.hide_empty_staves = true;
+        let engraver = Engraver::from_score(&score).unwrap();
+        let staff_lines = (0..engraver.page_count())
+            .flat_map(|page| engraver.page(page).items)
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .count();
+        // System 1: both staves have notes (kept). System 2: all empty -> keep
+        // only the first staff, not both.
+        assert_eq!(staff_lines, 3 * 5);
+    }
+
     /// Three-staff synthetic score: staves 0 and 2 sound throughout, staff 1
     /// has only a rest on the second system, and staff 0 carries three lyric
     /// verses there. The encoded break puts that system after the first one.

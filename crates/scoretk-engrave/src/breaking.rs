@@ -183,21 +183,29 @@ fn collect_systems(
     systems
 }
 
-/// Decides once which staves of a system are shown. The rule is the former
-/// page-pass rule (Verovio's `condense: "auto"` with
-/// `condenseFirstPage: false`): never hide a staff on the first system, never
-/// hide all of them. It is the counterpart of MuseScore's `visibleStaves`
-/// (`systemlayout.cpp:2472-2483`), where `SysStaff::show()` already encodes
-/// `showIfEntireSystemEmpty`.
+/// Decides once which staves of a system are shown.
+/// Port of MuseScore `SystemLayout::hideEmptyStaves`
+/// (`systemlayout.cpp:695-744`): staves empty for the system are hidden,
+/// except the first system when `dontHideStavesInFirstSystem` is true
+/// (`globalHideIfEmpty`, :710-711). When the whole system ends up empty,
+/// MuseScore first unhides staves with `showIfEntireSystemEmpty` (:724-736),
+/// then, if still empty, unhides only the first visible staff
+/// (`:737-744`: "If there are no such staves, unhide the first one").
+/// `showIfEntireSystemEmpty` is not modelled, so the fallback keeps the first
+/// staff.
 fn visible_staves(system: &SystemPlan, all: &[Vec<MeasureAtom>], spec: &PageSpec) -> Vec<usize> {
-    if !spec.hide_empty_staves || system.first == 0 {
+    if !spec.hide_empty_staves {
+        return (0..all.len()).collect();
+    }
+    if spec.dont_hide_staves_in_first_system && system.first == 0 {
         return (0..all.len()).collect();
     }
     let kept: Vec<usize> = (0..all.len())
         .filter(|&index| crate::atoms::staff_has_notes(&all[index], system.first, system.count))
         .collect();
     if kept.is_empty() {
-        (0..all.len()).collect()
+        // `systemlayout.cpp:737-744`: keep only the first staff, not all.
+        alloc::vec![0]
     } else {
         kept
     }
