@@ -2800,7 +2800,7 @@ fn compute_staff(
                             && cr
                                 .lyrics
                                 .iter()
-                                .any(|l| crate::layout::starts_syllable(l.syllabic))
+                                .any(|l| crate::layout::syllable_breaks_beam(l.syllabic))
                         {
                             ticks.push(tick);
                         }
@@ -2853,8 +2853,10 @@ fn compute_staff(
                         track.voice() as u32,
                         duration_ticks(duration, cr.duration.dots),
                     ));
-                    // A new lyric syllable (Begin/Single) breaks beams on sung
-                    // staves by default (LilyPond auto-beam-engraver.cc).
+                    // Any lyric syllable (Begin/Middle/End/Single) breaks beams
+                    // on sung staves by default, including an explicit beam
+                    // (LilyPond auto-beam-engraver.cc, `lyrics_.size() == 1`).
+                    // Only a note with no lyric (melisma) keeps the grouping.
                     let syllabic_break = syllabic_beams
                         && !is_rest
                         && staff_syll_start_ticks.binary_search(&tick).is_ok();
@@ -3677,7 +3679,17 @@ fn compute_staff(
                     // starts at the segment x, not centred on the notehead.
                     final_width = final_width.max(harmony_width + metrics.harmony_distance);
                     if false && measure.number >= 3 && measure.number <= 4 {
-                        panic!("DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}", staff_index, measure.number, segment_number, max_min_width, max_segment_width, shape_offset, final_width, note_bar_distance);
+                        panic!(
+                            "DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}",
+                            staff_index,
+                            measure.number,
+                            segment_number,
+                            max_min_width,
+                            max_segment_width,
+                            shape_offset,
+                            final_width,
+                            note_bar_distance
+                        );
                     }
                 }
                 // // Port of `spaceAgainstPreviousSegments` (`horizontalspacing.cpp:

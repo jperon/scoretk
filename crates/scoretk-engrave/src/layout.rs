@@ -767,9 +767,9 @@ fn set_valid_beam_positions(
 /// never disagree about whether a chord carries a flag.
 ///
 /// Each event is `(beams, beam_mode, beam_start, measure, is_rest, syllabic_break)`.
-/// `syllabic_break` is true when a new lyric syllable (Begin/Single) starts on
-/// this chord, which forbids beaming it with the previous syllable (LilyPond
-/// `auto-beam-engraver.cc` `set_beaming`, `lyrics_.size() == 1`).
+/// `syllabic_break` is true when any lyric syllable (Begin/Middle/End/Single)
+/// starts on this chord, which forbids beaming it with the previous syllable
+/// (LilyPond `auto-beam-engraver.cc` `set_beaming`, `lyrics_.size() == 1`).
 pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -> Vec<bool> {
     let mut result = vec![false; events.len()];
     // Group indices (into `events`) that belong to the same beam group.
@@ -785,8 +785,8 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -
                 current.clear();
             }
         };
-        // A new syllable (Begin/Single) breaks the beam from the previous
-        // syllable, then may start a beam for following melisma notes.
+        // Any lyric syllable breaks the beam from the previous syllable,
+        // then may start a beam for following melisma notes.
         if syllabic_break {
             close(&mut current, &mut groups);
             if beams > 0 && !is_rest {
@@ -941,16 +941,19 @@ fn is_beamlet_before(
 /// continues it, `Begin` starts a new one, `Auto` continues over rests and
 /// short notes only while the strokes continue.
 ///
-/// When `syllabic_beams` is on, a chord that starts a new lyric syllable
-/// (`Begin`/`Single`) breaks the beam: notes of different syllables are never
-/// beamed together, while notes of the same melisma (no new lyric, or
-/// `Middle`/`End`) keep the grouping. Source: LilyPond
+/// When `syllabic_beams` is on, any lyric syllable on a chord breaks the
+/// beam: notes of different syllables are never beamed together, including
+/// across an explicit beam from the author. Only a note with no lyric at all
+/// (a melisma continuation) keeps the grouping. Source: LilyPond
 /// `lily/auto-beam-engraver.cc` `set_beaming` breaks at a lyric event
 /// (`lyrics_.size() == 1`).
-pub(crate) fn starts_syllable(syllabic: scoretk_core::model::LyricsSyllabic) -> bool {
+pub(crate) fn syllable_breaks_beam(syllabic: scoretk_core::model::LyricsSyllabic) -> bool {
     matches!(
         syllabic,
-        scoretk_core::model::LyricsSyllabic::Begin | scoretk_core::model::LyricsSyllabic::Single
+        scoretk_core::model::LyricsSyllabic::Begin
+            | scoretk_core::model::LyricsSyllabic::Single
+            | scoretk_core::model::LyricsSyllabic::Middle
+            | scoretk_core::model::LyricsSyllabic::End
     )
 }
 
@@ -969,15 +972,18 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32, syllabic_beams: bool) -> Vec
                 current.clear();
             }
         };
-        // A new syllable (Begin/Single) starts a fresh beam group: notes of
-        // different syllables must not be beamed together on sung staves.
-        // Melisma continuations (Middle/End, or no lyric at all) do not break.
+        // Any lyric syllable (Begin/Middle/End/Single) starts a fresh beam
+        // group: notes of different syllables must not be beamed together on
+        // sung staves, even when the author wrote an explicit beam. Only a
+        // melisma continuation (no lyric at all) keeps the grouping.
+        // Source: LilyPond lily/auto-beam-engraver.cc set_beaming breaks at a
+        // lyric event (`lyrics_.size() == 1`).
         let syllabic_break = syllabic_beams
             && matches!(event.kind, AtomKind::Chord)
             && event
                 .lyrics
                 .iter()
-                .any(|lyric| starts_syllable(lyric.syllabic));
+                .any(|lyric| syllable_breaks_beam(lyric.syllabic));
         if syllabic_break {
             close(&mut current, &mut groups);
             if event.beams > 0 && !matches!(event.kind, AtomKind::Rest { .. }) {
@@ -7339,6 +7345,32 @@ mod tests {
             .unwrap();
         let (_, y) = head.origin();
         assert_eq!(y, spec.margin_top + 8 * HALF_SP);
+    }
+
+    #[test]
+    fn all_lyric_syllabics_break_beams() {
+        // A syllable boundary (any lyric, not a melisma extension) breaks the
+        // beam: Begin/Single and also Middle/End (a new syllable of the same
+        // word). Only a note with no lyric at all continues a melisma.
+        // Source: LilyPond lily/auto-beam-engraver.cc set_beaming breaks at a
+        // lyric event.
+        use scoretk_core::model::LyricsSyllabic::*;
+        assert!(syllable_breaks_beam(Begin));
+        assert!(syllable_breaks_beam(Single));
+        assert!(syllable_breaks_beam(Middle));
+        assert!(syllable_breaks_beam(End));
+    }
+
+    #[test]
+    fn syllabic_break_on_middle_syllable_splits_beam() {
+        // "ré"(Begin) + "son"(Middle) at beat 4: two eighths carrying two
+        // syllables of the same word must not be beamed together.
+        let events = [
+            (0u8, BeamMode::Auto, false, 1usize, false, false), // quarter
+            (1, BeamMode::Auto, false, 1, false, true),         // ré (Begin) - breaks
+            (1, BeamMode::Auto, false, 1, false, true),         // son (Middle) - breaks
+        ];
+        assert_eq!(beamed_flags(&events), vec![false, false, false]);
     }
 
     #[test]
