@@ -41,10 +41,10 @@ use scoretk_core::model::{
 use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
+use crate::curves::{Curve, NotePlace};
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
-
 use crate::style::{
     CLEF_KEY_RIGHT_MARGIN, CLEF_LEFT_MARGIN, KEYSIG_ACCIDENTAL_DISTANCE, KEY_TIME_DISTANCE,
     LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SEGMENT_WIDTH, SP, STEM_WIDTH,
@@ -438,6 +438,7 @@ impl Default for MeasureAtom {
             repeat_marks: Vec::new(),
             directions: Vec::new(),
             mid_bars: Vec::new(),
+            curves: Vec::new(),
         }
     }
 }
@@ -529,6 +530,9 @@ pub struct MeasureAtom {
     /// x, with the same span as the measure-end bar line
     /// (`MeasureLayout::barLinesSetSpan`, `measurelayout.cpp:1552-1583`).
     pub mid_bars: Vec<(u16, BarCode)>,
+    /// Ties and slurs spanning this measure, copied to every measure they
+    /// cross so a page can draw them without the score.
+    pub curves: Vec<Curve>,
 }
 
 impl MeasureAtom {
@@ -2192,6 +2196,9 @@ fn compute_staff(
     // remembering the value in force suppresses those redundant atoms without
     // hiding a real change.
     let mut time_in_force: Option<(u8, u8)> = None;
+    // Stable identity of every drawn note of this staff, for the tie and slur
+    // pass at the end (`curves::attach`).
+    let mut note_places: Vec<NotePlace> = Vec::new();
 
     // Indices in the full `Score::measures`; the vector is compacted only for
     // the engraving pass, never for the stable ids or the displayed numbering.
@@ -2853,6 +2860,22 @@ fn compute_staff(
                                         notes.iter().map(|note| note.head).collect();
                                     let g_duration = duration_code(grace.duration.kind);
                                     let g_up = stem_up(&lines, StemDirection::Auto, false, track);
+                                    for (index, note_id) in chord.notes.iter().enumerate() {
+                                        if let Some(note) =
+                                            notes.iter().find(|note| note.id.note == index as u32)
+                                        {
+                                            note_places.push(NotePlace {
+                                                note: *note_id,
+                                                end: crate::curves::CurveEnd {
+                                                    measure: ordinal,
+                                                    segment: seg,
+                                                    voice: track as u8,
+                                                    note: Some(note.id),
+                                                },
+                                                stem_up: g_up,
+                                            });
+                                        }
+                                    }
                                     // Measured against the 4.7.4 SVG: grace
                                     // stems are ~0.82 of a full stem after the
                                     // anchor and minimum-length corrections
@@ -2915,6 +2938,22 @@ fn compute_staff(
                                 voice != track && start < tick + chord_len && tick < end
                             });
                             let up = stem_up(&lines, chord.engraving.stem, multi_voice, track);
+                            for (index, note_id) in chord.notes.iter().enumerate() {
+                                if let Some(note) =
+                                    notes.iter().find(|note| note.id.note == index as u32)
+                                {
+                                    note_places.push(NotePlace {
+                                        note: *note_id,
+                                        end: crate::curves::CurveEnd {
+                                            measure: ordinal,
+                                            segment: seg,
+                                            voice: track as u8,
+                                            note: Some(note.id),
+                                        },
+                                        stem_up: up,
+                                    });
+                                }
+                            }
                             let beams = duration.saturating_sub(4);
                             // A chord is beamed when its own `BeamMode` says
                             // so; otherwise a duration below a quarter carries
@@ -3381,6 +3420,7 @@ fn compute_staff(
             repeat_marks: Vec::new(),
             directions,
             mid_bars,
+            curves: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final
@@ -3417,6 +3457,7 @@ fn compute_staff(
             last_text = [(0, 0); 3];
         }
     }
+    crate::curves::attach(score, staff_index, &mut atoms, &note_places);
     atoms
 }
 

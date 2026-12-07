@@ -58,6 +58,7 @@ pub mod atoms;
 pub mod breaking;
 mod clef;
 mod credits;
+pub mod curves;
 pub mod decor;
 pub mod display;
 pub mod identity;

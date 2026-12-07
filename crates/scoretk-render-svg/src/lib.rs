@@ -173,6 +173,26 @@ fn write_item(out: &mut String, item: &DisplayItem) {
             write_outline(out, glyph);
             out.push_str("\"/>");
         }
+        Geometry::Curve(path) => {
+            let _ = write!(
+                out,
+                "<path class=\"{class}\" d=\"M{},{} C{},{} {},{} {},{} C{},{} {},{} {},{} Z\"/>",
+                path.start.0,
+                path.start.1,
+                path.c1.0,
+                path.c1.1,
+                path.c2.0,
+                path.c2.1,
+                path.end.0,
+                path.end.1,
+                path.back2.0,
+                path.back2.1,
+                path.back1.0,
+                path.back1.1,
+                path.start.0,
+                path.start.1,
+            );
+        }
         Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
             if mag == 1024 {
                 let _ = write!(
