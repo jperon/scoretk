@@ -92,8 +92,8 @@ fn collect_systems(
         // The same left indent the page pass uses: instrument names and
         // brackets shorten the printable width of every system
         // (`systemlayout.cpp:2082-2127`).
-        let printable =
-            spec.printable_width - crate::decor::system_left_indent(spec, staffs, first == 0);
+        let indent = crate::decor::system_left_indent(spec, staffs, first == 0);
+        let printable = spec.printable_width - indent;
         let mut count = 0;
         let mut width = 0;
         let mut fixed_extra = 0;
@@ -137,7 +137,7 @@ fn collect_systems(
         // a regression from eng2b; `testNoteheads2`'s final system fills
         // more than 0.3 and is still justified.
         let is_last = first + count >= atoms.len();
-        let fill = width * 1024 / spec.printable_width.max(1);
+        let fill = width * 1024 / printable.max(1);
         let justify = !(is_last && fill < spec.last_system_fill_limit);
         // The last fixed segment of the final system is the generated end
         // barline (`endBarWidth` + `endBarDistance`), not a spring
