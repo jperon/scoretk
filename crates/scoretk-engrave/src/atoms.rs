@@ -51,6 +51,15 @@ use crate::style::{
     SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
 
+/// Optical correction between two successive notes according to stem
+/// directions. LilyPond `lily/note-spacing.cc` `stem_dir_correction`,
+/// controlled by `stem-spacing-correction` (default 0.5): an up stem
+/// followed by a down stem reduces the gap, the reverse enlarges it, by a
+/// quantity proportional to the vertical overlap, capped at about
+/// 0.5 sp * 0.5 = 0.25 sp (hence `SP / 4` here). No correction when both
+/// stems share a beam.
+const STEM_SPACING_CORRECTION: i32 = SP / 4;
+
 /// Width of a SMuFL outline in fixed staff spaces (em = 4 sp).
 fn glyph_width(name: &str) -> i32 {
     glyph(name)
@@ -2204,6 +2213,48 @@ fn has_header_at_start(
 /// Computes the measure atoms of the given staff. `range` selects a half-open
 /// slice of `Score::measures`; the atoms keep their source ordinals, numbers
 /// and note identities so they still join the playback time map.
+/// Stem direction of the first chord of a `ChordRest` segment, using the
+/// same rule as the atom pass below (so the spacing correction does not
+/// recompute it a second time).
+fn first_chord_stem_up(
+    segment: &scoretk_core::model::Segment,
+    score: &Score,
+    staff_index: usize,
+    bottom: i32,
+    tick: i32,
+    voice_spans: &[(u32, i32, i32)],
+) -> Option<bool> {
+    for (track, item) in segment.iter_elements() {
+        if track.staff().index() != staff_index {
+            continue;
+        }
+        if let SegmentItem::ChordRest(cr) = item {
+            if let ChordRestKind::Chord(chord) = &cr.kind {
+                let lines: alloc::vec::Vec<i32> = chord
+                    .notes
+                    .iter()
+                    .map(|nid| {
+                        let note = &score.notes[nid.index()];
+                        note_line(note.tpc, note.pitch, bottom)
+                    })
+                    .collect();
+                let chord_len =
+                    duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
+                let multi_voice = voice_spans.iter().any(|&(voice, start, end)| {
+                    voice != track.voice() as u32 && start < tick + chord_len && tick < end
+                });
+                return Some(stem_up(
+                    &lines,
+                    chord.engraving.stem,
+                    multi_voice,
+                    track.voice() as u32,
+                ));
+            }
+        }
+    }
+    None
+}
+
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -2621,7 +2672,11 @@ fn compute_staff(
         }
 
         let mut seen_chordrest = false;
+        let mut last_stem_up: Option<bool> = None;
+        let mut last_beamed = false;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
+            let prev_stem_up = last_stem_up;
+            let prev_beamed = last_beamed;
             if !seen_chordrest
                 && segment.kind == SegmentType::ChordRest
                 && measure.start_bar_line.is_repeat_start()
@@ -2637,6 +2692,29 @@ fn compute_staff(
             }
             if segment.kind == SegmentType::ChordRest {
                 seen_chordrest = true;
+            }
+            let is_cr = segment.kind == SegmentType::ChordRest;
+            let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+            let curr_stem_up = if is_cr {
+                first_chord_stem_up(segment, score, staff_index, bottom, tick, &voice_spans)
+            } else {
+                None
+            };
+            let curr_beamed =
+                is_cr && (0..4usize).any(|voice| beamed_for_segment[voice][segment_number]);
+            last_stem_up = curr_stem_up;
+            last_beamed = curr_beamed;
+            if is_cr {
+                if let (Some(prev_up), Some(curr_up)) = (prev_stem_up, curr_stem_up) {
+                    let beamed_pair = prev_beamed && curr_beamed;
+                    if !beamed_pair && prev_up != curr_up {
+                        if prev_up && !curr_up {
+                            x -= STEM_SPACING_CORRECTION;
+                        } else {
+                            x += STEM_SPACING_CORRECTION;
+                        }
+                    }
+                }
             }
             segment_bases.push(x);
             let seg = segment_number as u16;
@@ -4752,6 +4830,81 @@ mod tests {
                 BeamMode::Mid,
                 BeamMode::Mid
             ]
+        );
+    }
+
+    fn stem_gap(first: (u8, i8), second: (u8, i8), dur: DurationType, beam: bool) -> i32 {
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, Fraction, Measure, Note, Part, Score, Segment, SegmentItem,
+            SegmentType, Staff, TimeSig, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("P", "P."));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut ts = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        ts.set_element(
+            Track::new(staff, 0),
+            SegmentItem::TimeSig(TimeSig::new(4, 4)),
+        );
+        measure.add_segment(ts);
+        for (index, (pitch, tpcv)) in [first, second].into_iter().enumerate() {
+            let note = score.add_note(Note::new(pitch, tpcv));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::new(dur));
+            if !beam {
+                cr.engraving.beam_mode = scoretk_core::model::BeamMode::None;
+            }
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            let tick = if index == 0 {
+                Fraction::ZERO
+            } else if dur == DurationType::Eighth {
+                Fraction::new(1, 8)
+            } else {
+                Fraction::new(1, 4)
+            };
+            let mut seg = Segment::new(SegmentType::ChordRest, tick, 1);
+            seg.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false);
+        atoms[0].segment_bases[2] - atoms[0].segment_bases[1]
+    }
+
+    #[test]
+    fn stem_correction_up_to_down_reduces() {
+        use scoretk_core::model::{tpc, DurationType};
+        let up_down = stem_gap((60, tpc::C), (77, tpc::F), DurationType::Quarter, true);
+        let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
+        assert!(
+            up_down < up_up,
+            "up->down should reduce: {up_down} vs {up_up}"
+        );
+    }
+
+    #[test]
+    fn stem_correction_down_to_up_enlarges() {
+        use scoretk_core::model::{tpc, DurationType};
+        let down_up = stem_gap((77, tpc::F), (60, tpc::C), DurationType::Quarter, true);
+        let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
+        assert!(
+            down_up > up_up,
+            "down->up should enlarge: {down_up} vs {up_up}"
+        );
+    }
+
+    #[test]
+    fn stem_correction_same_direction_unchanged() {
+        use scoretk_core::model::{tpc, DurationType};
+        let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
+        let up_down = stem_gap((60, tpc::C), (77, tpc::F), DurationType::Quarter, true);
+        let expected = up_down + STEM_SPACING_CORRECTION;
+        assert_eq!(
+            up_up, expected,
+            "same direction must not carry the correction"
         );
     }
 }
