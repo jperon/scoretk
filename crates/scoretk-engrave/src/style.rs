@@ -37,6 +37,10 @@
 
 /// One staff space in fixed-point units.
 pub const SP: i32 = 1024;
+/// Default staff space in millimetres (`styleDef(spatium, 1.75 * DPMM)`,
+/// `styledef.cpp:752`): the base every spatium-dependent point size is
+/// measured against (`MStyle::defaultSpatium`, `style.cpp:86`).
+pub const DEFAULT_SPATIUM_MM: f64 = 1.75;
 /// Half a staff space: one note step / line interval.
 pub const HALF_SP: i32 = SP / 2;
 /// Staff height, top line at y=0, bottom line at y=4 sp.

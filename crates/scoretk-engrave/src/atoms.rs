@@ -1850,8 +1850,12 @@ impl TextMetrics {
     pub fn from_style(style: &StyleSettings, text_scale: f64) -> Self {
         Self {
             lyric_em: text_em(
-                style.spatium_mm,
-                style.lyricist_font_size.max(10.0),
+                if style.lyrics_font_spatium_dependent {
+                    crate::style::DEFAULT_SPATIUM_MM
+                } else {
+                    style.spatium_mm
+                },
+                style.lyrics_font_size,
                 text_scale,
             ),
             harmony_em: text_em(
@@ -4340,7 +4344,7 @@ mod tests {
         // The drawn glyphs are 7/4.5 times larger: the reserved demand must grow
         // with them, not with the style's fixed 10 pt em as before.
         let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
-        let em = crate::layout::text_em(&spec, spec.lyric_font_size);
+        let em = crate::layout::lyric_em(&spec);
         let (l1, r1) = crate::layout::text_ink_bounds("est", em, false);
         let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false);
         let needed = lyric_pair_distance(

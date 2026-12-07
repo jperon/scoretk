@@ -70,6 +70,15 @@ pub(crate) fn write_style(xml: &mut XmlWriter, style: &StyleSettings) {
     xml.tag("subtitleFontSize", &number(style.subtitle_font_size));
     xml.tag("composerFontSize", &number(style.composer_font_size));
     xml.tag("lyricistFontSize", &number(style.lyricist_font_size));
+    xml.tag("lyricsOddFontSize", &number(style.lyrics_font_size));
+    xml.tag(
+        "lyricsOddFontSpatiumDependent",
+        if style.lyrics_font_spatium_dependent {
+            "1"
+        } else {
+            "0"
+        },
+    );
     xml.tag("frameFontSize", &number(style.frame_font_size));
     xml.tag(
         "instrumentExcerptFontSize",

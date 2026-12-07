@@ -646,12 +646,53 @@ mod tests {
         let bigger = Engraver::from_score_with_options(&score, &options).unwrap();
         assert_eq!(normal.spec().lyric_font_size, 10.0);
         assert_eq!(bigger.spec().lyric_font_size, 20.0);
-        let em = |engraver: &Engraver| {
-            crate::layout::text_em(engraver.spec(), engraver.spec().lyric_font_size)
-        };
+        let em = |engraver: &Engraver| crate::layout::lyric_em(engraver.spec());
         assert_eq!(em(&bigger), 2 * em(&normal));
         // Note glyphs use their SMuFL size, not the text style.
         assert_eq!(bigger.staffs()[0].mag, normal.staffs()[0].mag);
+    }
+
+    /// The `lyrsz` witness: a 1.25 mm spatium and an 11 pt lyric style.
+    /// MuseScore's lyric text is spatium-dependent, so its em is the point
+    /// size against the *default* 1.75 mm spatium, not the score's 1.25 mm
+    /// one (`TextFragment::calculatedFontSize`, `dom/textbase.cpp:935-947`).
+    #[test]
+    fn lyric_em_reads_the_lyrics_style_at_the_default_spatium() {
+        let mut score = one_staff_score();
+        score.engraving.style.spatium_mm = 1.25;
+        score.engraving.style.lyricist_font_size = 12.0;
+        score.engraving.style.set_value("lyricsOddFontSize", "11");
+        let engraver = Engraver::from_score(&score).unwrap();
+        assert_eq!(engraver.spec().lyric_font_size, 11.0);
+        // 11 pt / 1.75 mm = 2.2175 sp; the lyricist 12 pt / 1.25 gave 3.3867.
+        assert_eq!(crate::layout::lyric_em(engraver.spec()), 2270);
+    }
+
+    #[test]
+    fn lyric_em_honours_a_spatium_independent_lyrics_style() {
+        let mut score = one_staff_score();
+        score.engraving.style.spatium_mm = 1.25;
+        score.engraving.style.set_value("lyricsOddFontSize", "11");
+        score
+            .engraving
+            .style
+            .set_value("lyricsOddFontSpatiumDependent", "0");
+        let engraver = Engraver::from_score(&score).unwrap();
+        // Without spatium dependence the 11 pt is physical: 11 pt / 1.25 mm.
+        assert_eq!(crate::layout::lyric_em(engraver.spec()), 3178);
+    }
+
+    #[test]
+    fn cantus_text_size_still_overrides_the_lyrics_style() {
+        let mut score = one_staff_score();
+        score.engraving.style.spatium_mm = 1.25;
+        score.engraving.style.set_value("lyricsOddFontSize", "11");
+        let options = EngraveOptions {
+            lyric_size_mei: Some(4.5),
+            ..EngraveOptions::default()
+        };
+        let engraver = Engraver::from_score_with_options(&score, &options).unwrap();
+        assert_eq!(crate::layout::lyric_em(engraver.spec()), 2304);
     }
 
     #[test]
