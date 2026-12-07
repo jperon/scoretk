@@ -48,9 +48,14 @@ impl Write for Shared {
 }
 
 fn fixture() -> &'static str {
-    let path = "/tmp/scoretk-serve-ly-choix.ly";
-    std::fs::write(path, SOURCE).expect("fixture");
-    path
+    // Written once: tests run in parallel, and rewriting the file while
+    // another test reads it truncated it (flaky `scores` test).
+    static PATH: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = "/tmp/scoretk-serve-ly-choix.ly";
+        std::fs::write(path, SOURCE).expect("fixture");
+        path
+    })
 }
 
 fn dialogue(commands: &[&str]) -> String {
