@@ -271,7 +271,10 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
-    let mut y = spec.margin_top + spec.title_frame_height;
+    // Keep the first system where the skyline pass put it: the distance below
+    // the title frame already includes the top staff's north skyline
+    // (`systemlayout.cpp:2906-2913`).
+    let mut y = systems[0].y;
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
