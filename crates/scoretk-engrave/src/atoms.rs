@@ -48,7 +48,7 @@ use crate::options::EngraveOptions;
 use crate::style::{
     CLEF_KEY_RIGHT_MARGIN, CLEF_LEFT_MARGIN, KEYSIG_ACCIDENTAL_DISTANCE, KEY_TIME_DISTANCE,
     LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SEGMENT_WIDTH, SP, STEM_WIDTH,
-    SYSTEM_HEADER_MIN_START,
+    SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
 
 /// Width of a SMuFL outline in fixed staff spaces (em = 4 sp).
@@ -1463,6 +1463,32 @@ fn bar_code(kind: BarLineType) -> BarCode {
     }
 }
 
+/// Horizontal extent (in 1/1024 sp) by which a repeat bar's ink reaches to the
+/// right of its anchor, per `place_repeat_barline` (`layout.rs`) and
+/// `barLineWidth` in `ref-musescore/.../tlayout.cpp:1048-1063`. Used by the
+/// spacing pass so the first symbol after a repeat bar clears the dots.
+fn repeat_bar_right_extent(code: u8) -> i32 {
+    let thin = crate::style::THIN_BARLINE_WIDTH;
+    let thick = crate::style::THICK_BARLINE_WIDTH;
+    let sep = crate::style::BARLINE_SEPARATION;
+    let dot_sep = crate::style::REPEAT_DOT_SEPARATION;
+    // `repeatDot` bbox width = 104 font units (SMuFL) = 426 in 1/1024 sp.
+    let dot_width = glyph_width("repeatDot");
+    match code {
+        4 => thick / 2 + sep + thin + dot_sep + dot_width, // thick — thin — dots
+        5 => thin / 2 + sep + thick,                       // dots — thin — thick
+        6 => thin / 2 + sep + thick + sep + thin + dot_sep + dot_width, // dots—thin—thick—thin—dots
+        _ => thin / 2,
+    }
+}
+
+/// x coordinate just after a repeat bar whose ink reaches `repeat_bar_right_extent`
+/// to the right of its anchor, leaving the normal `bar_note_distance` gap
+/// (adjusted for the thin-bar half width already contained in that distance).
+fn after_repeat_x(anchor: i32, code: u8, bar_note_distance: i32) -> i32 {
+    anchor + repeat_bar_right_extent(code) + (bar_note_distance - THIN_BARLINE_WIDTH / 2)
+}
+
 /// Note atoms of one chord, with the written pitch (transposed back to the
 /// written spelling) and the SMuFL head for its duration.
 /// Whether a chord has notes on the same or adjacent lines: `layoutChords2`
@@ -2170,11 +2196,34 @@ fn compute_staff(
                     NoteIdentity::default(),
                 ))
             });
+        // A repeat bar sitting at this measure's left edge (a start repeat
+        // drawn as the previous measure's end bar, or an end repeat carried
+        // over from the previous measure) is wider than a thin bar: the first
+        // symbol must clear its full ink extent, not just `bar_note_distance`.
+        let prev_end_bar = atoms
+            .last()
+            .map(|atom: &MeasureAtom| atom.end_bar)
+            .unwrap_or(BarCode(0));
+        let origin_repeat_code = if measure.start_bar_line.is_repeat_start() {
+            Some(bar_code(measure.start_bar_line).0)
+        } else if prev_end_bar.0 == 5 || prev_end_bar.0 == 6 {
+            Some(prev_end_bar.0)
+        } else {
+            None
+        };
         let mut x = if first {
             bar_note_distance.max(SYSTEM_HEADER_MIN_START)
         } else {
             bar_note_distance
         };
+        if let Some(code) = origin_repeat_code {
+            if !first {
+                let repeat_inc = after_repeat_x(0, code, bar_note_distance);
+                if repeat_inc > x {
+                    x = repeat_inc;
+                }
+            }
+        }
         if first_seconds {
             x += glyph_width("noteheadBlack");
         }
@@ -2209,6 +2258,7 @@ fn compute_staff(
                 ))
             });
         let mut events = Vec::new();
+        let mut repeat_anchor = 0i32;
         let mut spring = 0;
         let mut has_clef = false;
         let mut has_key = false;
@@ -2222,6 +2272,7 @@ fn compute_staff(
             let clef_x = CLEF_LEFT_MARGIN;
             events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, 0));
             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+            repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
             has_clef = true;
             // An extracted range starts with the key and time signature in
             // force before it when the first measure does not write them
@@ -2246,6 +2297,8 @@ fn compute_staff(
                             0,
                         ));
                         let count = fifths.unsigned_abs().min(7) as i32;
+                        repeat_anchor = repeat_anchor
+                            .max(x + count * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE));
                         x += count * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
                             + KEY_TIME_DISTANCE;
                     }
@@ -2263,6 +2316,7 @@ fn compute_staff(
                             0,
                         ));
                         time_in_force = Some((numerator, denominator));
+                        repeat_anchor = repeat_anchor.max(x + glyph_width("timeSig4"));
                         x += glyph_width("timeSig4") + time_sig_distance;
                     }
                 }
@@ -2361,7 +2415,24 @@ fn compute_staff(
             }
         }
 
+        let mut seen_chordrest = false;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
+            if !seen_chordrest
+                && segment.kind == SegmentType::ChordRest
+                && measure.start_bar_line.is_repeat_start()
+            {
+                let inc = after_repeat_x(
+                    repeat_anchor,
+                    bar_code(measure.start_bar_line).0,
+                    bar_note_distance,
+                );
+                if inc > x {
+                    x = inc;
+                }
+            }
+            if segment.kind == SegmentType::ChordRest {
+                seen_chordrest = true;
+            }
             segment_bases.push(x);
             let seg = segment_number as u16;
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
@@ -2497,8 +2568,16 @@ fn compute_staff(
                     if trailing {
                         closing_bar = Some(bar_code(bar.kind));
                     } else {
-                        mid_bars.push((seg, bar_code(bar.kind)));
-                        x += bar_note_distance;
+                        let bc = bar_code(bar.kind);
+                        mid_bars.push((seg, bc));
+                        // A repeat bar is wider than a thin bar: clear its
+                        // full right extent, not just `bar_note_distance`.
+                        let increment = if bc.0 == 4 || bc.0 == 5 || bc.0 == 6 {
+                            after_repeat_x(0, bc.0, bar_note_distance)
+                        } else {
+                            bar_note_distance
+                        };
+                        x += increment;
                     }
                 }
                 continue;
@@ -3113,6 +3192,7 @@ fn compute_staff(
                                 seg,
                             ));
                             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                            repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
                         }
                         clef = new_clef.concert;
                         bottom = bottom_line_note(clef);
@@ -3143,6 +3223,10 @@ fn compute_staff(
                             };
                             let count = fifths.unsigned_abs().min(7) as i32;
                             let cancelled = cancellation_count(previous, fifths);
+                            repeat_anchor = repeat_anchor.max(
+                                x + (count + cancelled as i32)
+                                    * (glyph_width(accidental) + KEYSIG_ACCIDENTAL_DISTANCE),
+                            );
                             x += (count + cancelled as i32)
                                 * (glyph_width(accidental) + KEYSIG_ACCIDENTAL_DISTANCE)
                                 + KEY_TIME_DISTANCE;
@@ -3168,6 +3252,7 @@ fn compute_staff(
                             // a system header time signature the gap is
                             // `systemHeaderTimeSigDistance` (2 sp), not the
                             // ordinary `barNoteDistance`.
+                            repeat_anchor = repeat_anchor.max(x + glyph_width("timeSig4"));
                             x += glyph_width("timeSig4") + time_sig_distance;
                         }
                         time_in_force = Some((numerator, denominator));
