@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use scoretk_core::duration_list::to_duration_list;
 use scoretk_core::model::{
-    Accidental, AccidentalType, Annotation, ArticulationType, BarLine, BarLineType, Chord,
-    ChordEngraving, ChordRest, ChordRestEngraving, ChordRestKind, Clef, Credit, CreditStyle,
+    Accidental, AccidentalType, Annotation, ArticulationType, BarLine, BarLineType, BeamMode,
+    Chord, ChordEngraving, ChordRest, ChordRestEngraving, ChordRestKind, Clef, Credit, CreditStyle,
     Duration, Dynamic, Fermata, Fingering, Fraction, Glissando, GlissandoType, GraceChord, Hairpin,
     HairpinType, Harmony, Instrument, Jump, LineStyle, Lyrics, LyricsSyllabic, Marker, MarkerType,
     Measure, Note, NoteId, Part, PartId, PedalInfo, Placement, RehearsalMark, RepeatMark, Rest,
@@ -2980,6 +2980,20 @@ fn staff_move_of<'a>(
     found
 }
 
+/// Mode de ligature d'un morceau d'accord coupé à une barre.
+///
+/// Le modèle n'a qu'un `ChordRest` par mesure : un accord qui franchit une
+/// barre est découpé et lié. La ligature, elle, continue : le premier morceau
+/// ouvre (`Begin`), les suivants continuent (`Mid`), le dernier ferme (`End`)
+/// lorsque l'accord portait la fin.
+fn split_beam_mode(mode: BeamMode, piece: usize, pieces: usize) -> BeamMode {
+    match mode {
+        BeamMode::Begin | BeamMode::Begin16 | BeamMode::Begin32 if piece > 0 => BeamMode::Mid,
+        BeamMode::End if piece + 1 < pieces => BeamMode::Mid,
+        other => other,
+    }
+}
+
 /// Place un accord ou un silence.
 // Le contexte de placement (partition, mesure, portée, voix, tick, événement,
 // déplacement de portée et avertissements) est passé explicitement : un struct
@@ -3096,7 +3110,9 @@ fn place_chord(
                 if piece_end <= cursor {
                     break;
                 }
-                for figure in to_duration_list(piece_end - cursor, true, 4, false) {
+                let figures = to_duration_list(piece_end - cursor, true, 4, false);
+                let pieces = figures.len();
+                for (piece, figure) in figures.into_iter().enumerate() {
                     let len = figure.ticks();
                     if !len.is_positive() {
                         continue;
@@ -3108,7 +3124,10 @@ fn place_chord(
                         ticks: None,
                         tuplet: event.tuplet.and_then(|n| tuplets.get(n).copied()),
                         lyrics: Vec::new(),
-                        engraving: ChordRestEngraving::default(),
+                        engraving: ChordRestEngraving {
+                            beam_mode: split_beam_mode(event.beam, piece, pieces),
+                            ..ChordRestEngraving::default()
+                        },
                         kind: ChordRestKind::Rest(Rest {
                             full_measure: false,
                             gap: false,
@@ -3246,7 +3265,10 @@ fn place_chord(
                 ticks: event.explicit_ticks,
                 tuplet: event.tuplet.and_then(|index| tuplets.get(index).copied()),
                 lyrics: Vec::new(),
-                engraving: ChordRestEngraving::default(),
+                engraving: ChordRestEngraving {
+                    beam_mode: event.beam,
+                    ..ChordRestEngraving::default()
+                },
                 kind: ChordRestKind::Chord(chord),
             }
         }
@@ -3261,7 +3283,10 @@ fn place_chord(
                 ticks: event.explicit_ticks,
                 tuplet: event.tuplet.and_then(|index| tuplets.get(index).copied()),
                 lyrics: Vec::new(),
-                engraving: ChordRestEngraving::default(),
+                engraving: ChordRestEngraving {
+                    beam_mode: event.beam,
+                    ..ChordRestEngraving::default()
+                },
                 kind: ChordRestKind::Rest(Rest {
                     full_measure: false,
                     gap: false,
