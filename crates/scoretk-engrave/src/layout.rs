@@ -2726,6 +2726,13 @@ fn plan_lyric_lines(
             if gap > staff_len(spec.lyrics_dash_min, mag) || spec.lyrics_dash_force {
                 count = count.max(1);
             }
+            // `lyricslayout.cpp:315-359`: a zero `dashCount` draws nothing
+            // (the C++ loop runs zero times), so there is no step to divide
+            // by; the shortfall widening below is guarded by `dashCount > 0`
+            // as well.
+            if count == 0 {
+                continue;
+            }
             // `:326-339`: a forced dash on a short gap is widened to
             // `lyricsDashMinLength`, extended symmetrically around the gap
             // centre. The horizontal spacing reserves that room, so the
