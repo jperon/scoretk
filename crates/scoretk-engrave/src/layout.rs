@@ -31,7 +31,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, Score, StemDirection,
+    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RehearsalFrame, Score, StemDirection,
 };
 use scoretk_smufl::{anchor, glyph, glyph_index, text_advance, text_glyph, units_to_fixed, UPEM};
 
@@ -107,6 +107,12 @@ pub struct PageSpec {
     pub min_vertical_distance: i32,
     /// // Port of `styledef.cpp:750` (`skylineMinHorizontalClearance` 0.25 sp).
     pub skyline_clearance: i32,
+    /// Rehearsal-mark frame and autoplace clearance, in fixed staff spaces
+    /// (`styledef.cpp:1370-1371,1379`): padding 0.5 sp, pen 0.16 sp,
+    /// `rehearsalMarkMinDistance` 0.5 sp.
+    pub rehearsal_mark_frame_padding: i32,
+    pub rehearsal_mark_frame_width: i32,
+    pub rehearsal_mark_min_distance: i32,
     /// // Port of `styledef.cpp:527` (`mmRestNumberPos` -0.5 sp): the ink
     /// centre of the MMRest number relative to the rest's middle-line origin
     /// (`dom/mmrest.cpp:82-98`).
@@ -198,6 +204,9 @@ impl Default for PageSpec {
             short_instrument_font_size: 10.0,
             min_vertical_distance: SP / 2,
             skyline_clearance: SP / 4,
+            rehearsal_mark_frame_padding: SP / 2,
+            rehearsal_mark_frame_width: (16 * SP) / 100,
+            rehearsal_mark_min_distance: SP / 2,
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
             lyrics_pos_below: 3 * SP,
@@ -354,6 +363,10 @@ impl PageSpec {
             short_instrument_font_size: style.short_instrument_font_size,
             min_vertical_distance: (style.min_vertical_distance_sp * SP as f64) as i32,
             skyline_clearance: (style.skyline_min_horizontal_clearance_sp * SP as f64) as i32,
+            rehearsal_mark_frame_padding: (style.rehearsal_mark_frame_padding_sp * SP as f64)
+                as i32,
+            rehearsal_mark_frame_width: (style.rehearsal_mark_frame_width_sp * SP as f64) as i32,
+            rehearsal_mark_min_distance: (style.rehearsal_mark_min_distance_sp * SP as f64) as i32,
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
             lyrics_pos_below: (style.lyrics_pos_below_sp * SP as f64) as i32,
@@ -3623,7 +3636,20 @@ fn autoplace_direction_run(
     below: bool,
     base: &Skyline,
     spec: &PageSpec,
-) {
+) -> i32 {
+    // `Autoplace::autoplaceSegmentElement` reads `item->minDistance()`
+    // (`autoplace.cpp:75`); for a rehearsal mark that is
+    // `rehearsalMarkMinDistance`, not the generic `minVerticalDistance`
+    // (`styledef.cpp:1379`). The frame is part of the mark's shape
+    // (`textbase.cpp:1867-1869`), so it is the framed box that must clear.
+    let min_distance = if out.items[start..]
+        .iter()
+        .any(|item| item.kind == ItemKind::RehearsalMark)
+    {
+        spec.rehearsal_mark_min_distance
+    } else {
+        spec.min_vertical_distance
+    };
     let mut bounds: Option<(i32, i32, i32, i32)> = None;
     for item in &out.items[start..] {
         if let Some((x0, y0, x1, y1)) = item.bbox(out) {
@@ -3641,7 +3667,7 @@ fn autoplace_direction_run(
             // The item's **top** edge must clear the skyline's lowest ink:
             // using its bottom put a dynamic on top of the lyrics below
             // the staff (visible on the Morandi page).
-            (south + staff_y + spec.min_vertical_distance - y0).max(0)
+            (south + staff_y + min_distance - y0).max(0)
         } else {
             let Some(north) = base.north().min_at(x0, x1) else {
                 return 0;
@@ -3653,12 +3679,27 @@ fn autoplace_direction_run(
             // the north skyline: using its top only subtracted one
             // `minVerticalDistance` and drew a tempo over the staff text at
             // the same segment (moonlight measure 1).
-            (north + staff_y - spec.min_vertical_distance - y1).min(0)
+            (north + staff_y - min_distance - y1).min(0)
         }
     });
     for item in &mut out.items[start..] {
         item.translate_y(dy);
     }
+    dy
+}
+
+/// Union of the ink boxes of a freshly emitted display-list run.
+fn bbox_of_items(items: &[DisplayItem], list: &DisplayList) -> Option<(i32, i32, i32, i32)> {
+    let mut bounds: Option<(i32, i32, i32, i32)> = None;
+    for item in items {
+        if let Some((x0, y0, x1, y1)) = item.bbox(list) {
+            bounds = Some(match bounds {
+                None => (x0, y0, x1, y1),
+                Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
+            });
+        }
+    }
+    bounds
 }
 
 /// A tempo markup run: a SMuFL metronome note or a piece of Edwin text.
@@ -3689,6 +3730,24 @@ fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
         parts.push((None, String::from(rest)));
     }
     parts
+}
+
+/// Pen advance of a tempo run, used to decide whether it fits beside a
+/// rehearsal mark on the same line.
+fn tempo_run_width(text: &str, em: i32, staff_mag: i32) -> i32 {
+    let symbol_mag = (em / 4).max(1);
+    tempo_parts(text)
+        .iter()
+        .map(|(symbol, text)| match symbol {
+            Some(name) => glyph(name).map_or(0, |outline| {
+                staff_len(
+                    units_to_fixed(outline.bbox[2] - outline.bbox[0]) * symbol_mag / 1024,
+                    staff_mag,
+                )
+            }),
+            None => staff_len(text_run_width(text, em, true), staff_mag),
+        })
+        .sum()
 }
 
 /// Emits the segment annotations of one staff: dynamics below the staff,
@@ -3737,6 +3796,11 @@ fn place_directions(
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
+    // The last framed mark, for a tempo on the same segment: MuseScore's
+    // reference places that tempo to the right of the mark, on its line
+    // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
+    // Only a mark that was actually framed is remembered.
+    let mut last_mark: Option<(usize, u16, i32, i32)> = None;
     // LilyPond's `Chord_name_engraver` prints the current chord again at a
     // line break (`chordChanges = ##t`): an unchanged symbol is suppressed
     // *within* a system, but the first chord event of the next system is
@@ -3897,10 +3961,10 @@ fn place_directions(
                         );
                     }
                 }
-                DirectionKind::RehearsalMark { text } => {
+                DirectionKind::RehearsalMark { text, frame } => {
                     // `rehearsalMarkAlign` is HCENTER/BASELINE and
                     // `rehearsalMarkFontStyle` is BOLD
-                    // (`styledef.cpp:1366,1368`, `tlayout.cpp:3462`).
+                    // (`styledef.cpp:1366,1368`, `tlayout.cpp:4436`).
                     let baseline = if below {
                         y + STAFF_HEIGHT + REHEARSAL_MARK_POS_BELOW
                     } else {
@@ -3917,6 +3981,62 @@ fn place_directions(
                         1,
                         staff_mag,
                     );
+                    // `TextBase::layoutFrame` (`textbase.cpp:1837-1869`):
+                    // frame = ink bbox grown by padding + half the pen width;
+                    // a square frame is widened to height if needed. `tdraw.cpp:
+                    // 1702-1725` strokes that rectangle with `frameWidth` and
+                    // no brush. Four thin rects keep the existing SVG/raster
+                    // backends (which only fill rects) faithful to the pen.
+                    if *frame == RehearsalFrame::Rectangle && spec.rehearsal_mark_frame_width > 0 {
+                        let ink = bbox_of_items(&out.items[start..], out);
+                        let pad = spec.rehearsal_mark_frame_padding;
+                        let stroke = spec.rehearsal_mark_frame_width;
+                        let (mut x0, y0, mut x1, y1) = match ink {
+                            Some((x0, y0, x1, y1)) => (
+                                x0 - pad - stroke,
+                                y0 - pad - stroke,
+                                x1 + pad + stroke,
+                                y1 + pad + stroke,
+                            ),
+                            None => continue,
+                        };
+                        if y1 - y0 > x1 - x0 {
+                            let extra = (y1 - y0 - (x1 - x0)) / 2;
+                            x0 -= extra;
+                            x1 += extra;
+                        }
+                        out.push(DisplayItem::rect(
+                            ItemKind::RehearsalMark,
+                            x0,
+                            y0,
+                            x1 - x0,
+                            stroke,
+                        ));
+                        out.push(DisplayItem::rect(
+                            ItemKind::RehearsalMark,
+                            x0,
+                            y1 - stroke,
+                            x1 - x0,
+                            stroke,
+                        ));
+                        out.push(DisplayItem::rect(
+                            ItemKind::RehearsalMark,
+                            x0,
+                            y0,
+                            stroke,
+                            y1 - y0,
+                        ));
+                        out.push(DisplayItem::rect(
+                            ItemKind::RehearsalMark,
+                            x1 - stroke,
+                            y0,
+                            stroke,
+                            y1 - y0,
+                        ));
+                        last_mark = Some((direction.measure, direction.segment, x1, baseline));
+                    } else {
+                        last_mark = None;
+                    }
                 }
                 DirectionKind::Volta {
                     text,
@@ -4057,12 +4177,29 @@ fn place_directions(
                 DirectionKind::Tempo { text } => {
                     // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
                     // BOLD (`styledef.cpp:1146,1152`).
-                    let baseline = if below {
+                    let mut baseline = if below {
                         y + STAFF_HEIGHT + TEMPO_POS_BELOW
                     } else {
                         y + TEMPO_POS_ABOVE
                     };
                     let mut pen = x;
+                    // Beside a rehearsal mark of the same segment: the
+                    // reference puts the tempo to the mark's right on the
+                    // same line, provided the run still fits. Otherwise it
+                    // keeps its own line and autoplace separates the two.
+                    if !below {
+                        if let Some((measure, segment, right, mark_baseline)) = last_mark {
+                            if measure == direction.measure && segment == direction.segment {
+                                let start = right + spec.skyline_clearance;
+                                if start + tempo_run_width(text, tempo_em, staff_mag)
+                                    <= spec.margin_left + spec.printable_width
+                                {
+                                    pen = start;
+                                    baseline = mark_baseline;
+                                }
+                            }
+                        }
+                    }
                     for (symbol, text) in tempo_parts(text) {
                         if let Some(name) = symbol {
                             if let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) {
@@ -4098,11 +4235,17 @@ fn place_directions(
                     }
                 }
             }
+            let mut moved = 0;
             if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
                 // A LilyPond `ChordNames` line keeps one baseline for every
                 // symbol: autoplacing each label against the previous one
                 // stacked "Am" above "Am" above "Am" in Encantada.
-                autoplace_direction_run(out, start, y, below, &base, spec);
+                moved = autoplace_direction_run(out, start, y, below, &base, spec);
+            }
+            if matches!(&direction.kind, DirectionKind::RehearsalMark { .. }) {
+                if let Some((_, _, _, ref mut baseline)) = last_mark {
+                    *baseline += moved;
+                }
             }
             if matches!(&direction.kind, DirectionKind::Volta { .. }) {
                 // Title-frame texts are drawn before the systems and are
@@ -4395,7 +4538,20 @@ pub fn build_page_with_skylines(
             // lyrics move down through their own autoplace if they need it.
             // Even a system with no direction of its own may need the
             // `chordChanges` label carried over from the previous system.
-            let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
+            let mut base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
+            // The measure number is a system-level item drawn before the
+            // staves. It must join the first staff's north skyline: the
+            // framed rehearsal mark of that staff is autoplaced against it
+            // (`autoplace.cpp:75-119`), as in MuseScore 4.7.4.
+            if position == 0 {
+                base.merge(skyline_from_items(
+                    &out.items[system_start..staff_start],
+                    &out,
+                    y,
+                    spec,
+                    false,
+                ));
+            }
             place_directions(
                 &mut out,
                 staff_atoms,
