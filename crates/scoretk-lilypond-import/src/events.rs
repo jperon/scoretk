@@ -35,10 +35,10 @@
 //!   objets du modèle.
 
 use scoretk_core::model::{
-    Arpeggio, ArpeggioType, Articulation, ArticulationType, BarLineType, Breath, BreathType,
-    ChordLineType, Duration, DurationType, FermataType, Fraction, GraceType, HairpinType, Key,
-    KeySig, MarkerType, NoteHeadGroup, Ornament, OrnamentType, OttavaType, Placement,
-    StemDirection, Tremolo, TremoloKind,
+    Arpeggio, ArpeggioType, Articulation, ArticulationType, BarLineType, BeamMode, Breath,
+    BreathType, ChordLineType, Duration, DurationType, FermataType, Fraction, GraceType,
+    HairpinType, Key, KeySig, MarkerType, NoteHeadGroup, Ornament, OrnamentType, OttavaType,
+    Placement, StemDirection, Tremolo, TremoloKind,
 };
 
 use crate::ast::{
@@ -316,6 +316,10 @@ pub(crate) struct ChordEvent {
     /// `None` pour une note ordinaire : les grilles `ChordNames` sont gravées
     /// comme harmonies, alors qu'un `\chordmode` dans une `Staff` reste joué.
     pub chord_name: Option<String>,
+    /// Mode de ligature de l'accord (`BeamMode` du modèle) : `Begin`/`Mid`/
+    /// `End` pour une ligature manuelle `[ … ]`, `None` quand `autoBeaming`
+    /// est faux (`\autoBeamOff`, `\set …autoBeaming = ##f`), `Auto` sinon.
+    pub beam: BeamMode,
 }
 
 /// N-olet construit par la voix.
@@ -539,6 +543,13 @@ pub(crate) struct Interpreter<'a> {
     /// ligature manuelle n'occupe les notes pour `\lyricsto` que s'il est
     /// faux (`ly/engraver-init.ly`, `lily/beam-engraver.cc:111-116`).
     auto_beaming: bool,
+    /// Profondeur des ligatures manuelles ouvertes (`[` sans `]`).
+    beam_depth: usize,
+    /// `[` lus pour l'accord qui suit : `apply_post` les traite avant que
+    /// l'accord de même tick ne soit émis.
+    pending_beam_starts: usize,
+    /// `]` lus pour l'accord qui suit.
+    pending_beam_stops: usize,
     /// Pile des tags des expressions tag traversees.
     tag_stack: Vec<Vec<String>>,
     /// Pile des filtres keepWithTag/removeWithTag actifs.
@@ -614,6 +625,9 @@ impl<'a> Interpreter<'a> {
             repeat_tremolo: None,
             segno_fine: None,
             auto_beaming,
+            beam_depth: 0,
+            pending_beam_starts: 0,
+            pending_beam_stops: 0,
             tag_stack: Vec::new(),
             filter_stack: Vec::new(),
             muted_tags,
@@ -698,6 +712,7 @@ impl<'a> Interpreter<'a> {
                         sim_chord: false,
                         voice_context: interpreter.voice_context,
                         chord_name: None,
+                        beam: BeamMode::Auto,
                     })),
                 });
                 interpreter.order += 1;
@@ -1046,6 +1061,9 @@ impl<'a> Interpreter<'a> {
             last_chord_name: self.last_chord_name.clone(),
             repeat_tremolo: None,
             auto_beaming: self.auto_beaming,
+            beam_depth: 0,
+            pending_beam_starts: 0,
+            pending_beam_stops: 0,
             tag_stack: self.tag_stack.clone(),
             filter_stack: self.filter_stack.clone(),
             muted_tags: self.muted_tags,
@@ -2246,6 +2264,7 @@ impl<'a> Interpreter<'a> {
             actual = Fraction::ZERO;
         }
 
+        let beam = self.beam_mode(written);
         let event = ChordEvent {
             content,
             written,
@@ -2267,6 +2286,7 @@ impl<'a> Interpreter<'a> {
             sim_chord: self.sim_chord,
             voice_context: self.voice_context,
             chord_name,
+            beam,
         };
         if !self.tags_pass_filters() {
             // Le filtre retire ces notes AVANT l'interprétation chez LilyPond :
@@ -2294,6 +2314,50 @@ impl<'a> Interpreter<'a> {
         self.default_multiplier = default_multiplier;
     }
 
+    /// Mode de ligature de l'accord qui commence.
+    ///
+    /// `[` et `]` sont des post-événements lus **avant** l'accord de même tick
+    /// (`apply_post`), donc les compteurs en attente décrivent cet accord :
+    /// le premier accord d'une ligature l'ouvre, le dernier la ferme, les
+    /// autres sont au milieu. Une ligature manuelle prime sur l'automatique
+    /// (`lily/beam-engraver.cc` : `Beam_engraver` traite `[` quel que soit
+    /// `autoBeaming`) ; quand `autoBeaming` est faux, un accord à crochets ou
+    /// plus court hors ligature n'en reçoit aucune. `ly/engraver-init.ly`
+    /// donne `autoBeaming = ##t` par défaut.
+    fn beam_mode(&mut self, written: Duration) -> BeamMode {
+        let starts = std::mem::take(&mut self.pending_beam_starts);
+        let stops = std::mem::take(&mut self.pending_beam_stops);
+        let depth = self.beam_depth;
+        let mut mode = if depth > 0 {
+            BeamMode::Mid
+        } else {
+            BeamMode::Auto
+        };
+        if starts > 0 {
+            // Niveaux secondaires (`c8[ d16[ e] f]`) : MuseScore les note
+            // `Begin16`/`Begin32`, qui coupent les ligatures de niveau 2/3.
+            mode = match depth {
+                0 => BeamMode::Begin,
+                1 => BeamMode::Begin16,
+                _ => BeamMode::Begin32,
+            };
+        }
+        if stops > 0 && depth > 0 {
+            let remaining = depth.saturating_add(starts).saturating_sub(stops);
+            // Fin d'une ligature intérieure : la principale continue.
+            mode = if remaining == 0 {
+                BeamMode::End
+            } else {
+                BeamMode::Mid
+            };
+        }
+        if mode == BeamMode::Auto && !self.auto_beaming && written.kind.hooks() > 0 {
+            mode = BeamMode::None;
+        }
+        self.beam_depth = depth.saturating_add(starts).saturating_sub(stops);
+        mode
+    }
+
     /// Applique un post-événement.
     #[allow(clippy::too_many_arguments)]
     fn apply_post(
@@ -2318,9 +2382,19 @@ impl<'a> Interpreter<'a> {
             // `beamMelismaBusy` n'est posé par `Beam_engraver::set_melisma`
             // que si `autoBeaming` est faux (`lily/beam-engraver.cc:111-116`).
             PostEvent::BeamStart => {
+                // `[` est un post-événement : il est lu avant que l'accord de
+                // même tick ne soit émis (`chord`), d'où l'attente. Dans un
+                // ornement, la ligature porte sur des grâces, pas sur l'accord
+                // principal qui suit.
+                if self.grace.is_none() {
+                    self.pending_beam_starts += 1;
+                }
                 self.event(EventKind::BeamStart(!self.auto_beaming));
             }
             PostEvent::BeamStop => {
+                if self.grace.is_none() {
+                    self.pending_beam_stops += 1;
+                }
                 self.event(EventKind::BeamStop(!self.auto_beaming));
             }
             PostEvent::Articulation(kind) => match kind {
@@ -2744,6 +2818,9 @@ impl<'a> Interpreter<'a> {
             last_chord_name: self.last_chord_name.clone(),
             repeat_tremolo: None,
             auto_beaming: self.auto_beaming,
+            beam_depth: 0,
+            pending_beam_starts: 0,
+            pending_beam_stops: 0,
             tag_stack: self.tag_stack.clone(),
             filter_stack: self.filter_stack.clone(),
             muted_tags: self.muted_tags,
