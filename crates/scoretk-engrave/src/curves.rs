@@ -199,11 +199,21 @@ fn find_end(atoms: &[MeasureAtom], score: &Score, tick: Tick, voice: u8) -> Opti
     })
 }
 
-/// Default slur direction: on the notehead side, i.e. opposite the majority of
-/// the stems it covers; an even split falls back to the first chord.
+/// Default slur direction: with several voices sounding together the slur
+/// follows its voice's direction (voices 1 and 3 above, 2 and 4 below, like
+/// `\voiceOne`..`\voiceFour` in LilyPond). MuseScore's
+/// `SlurTieLayout::computeUp` (`slurtielayout.cpp:2606-2623`) selects the
+/// polyphony case the same way but forces every voice after the first one
+/// below; the parity kept here leaves voice 3 above, like its stem
+/// (`ChordLayout::computeUp`, `chordlayout.cpp:1584-1588`). Without
+/// polyphony, the slur sits on the notehead side, i.e. opposite the majority
+/// of the stems it covers; an even split falls back to the first chord.
 fn slur_direction(atoms: &[MeasureAtom], start: CurveEnd, end: CurveEnd) -> bool {
     let first = start.measure.min(end.measure);
     let last = start.measure.max(end.measure);
+    if polyphonic(atoms, first, last) {
+        return u32::from(start.voice).is_multiple_of(2);
+    }
     let mut up = 0;
     let mut down = 0;
     let mut first_stem_up = None;
@@ -238,6 +248,29 @@ fn slur_direction(atoms: &[MeasureAtom], start: CurveEnd, end: CurveEnd) -> bool
     } else {
         !first_stem_up.unwrap_or(true)
     }
+}
+
+/// `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`), the
+/// test `SlurTieLayout::computeUp` consults: true when two voices of the
+/// staff sound at the same time. Atom events carry their voice, tick and
+/// duration, so this is the same overlap test as the stem direction.
+fn polyphonic(atoms: &[MeasureAtom], first: usize, last: usize) -> bool {
+    atoms
+        .iter()
+        .filter(|atom| atom.ordinal >= first && atom.ordinal <= last)
+        .any(|atom| {
+            let spans: Vec<(u32, i32, i32)> = atom
+                .events
+                .iter()
+                .filter(|event| event.ticks > 0)
+                .map(|event| (event.voice, event.tick, event.tick + event.ticks))
+                .collect();
+            spans.iter().enumerate().any(|(index, a)| {
+                spans[index + 1..]
+                    .iter()
+                    .any(|b| a.0 != b.0 && a.1 < b.2 && b.1 < a.2)
+            })
+        })
 }
 
 /// Copies each curve into every measure between its two ends.
@@ -719,6 +752,85 @@ fn isqrt(value: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atoms::{AtomKind, ChordAtom};
+    use alloc::vec;
+
+    fn chord(voice: u32, tick: i32, ticks: i32, stem_up: bool) -> Atom {
+        Atom {
+            voice,
+            tick,
+            ticks,
+            chord: Some(ChordAtom {
+                duration: 5,
+                dots: 0,
+                grace: false,
+                stem_up,
+                stem_len: 0,
+                notes: Vec::new(),
+            }),
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        }
+    }
+
+    fn measure(ordinal: usize, events: Vec<Atom>) -> MeasureAtom {
+        MeasureAtom {
+            ordinal,
+            events,
+            ..MeasureAtom::default()
+        }
+    }
+
+    fn end(measure: usize, voice: u8) -> CurveEnd {
+        CurveEnd {
+            measure,
+            segment: 0,
+            voice,
+            note: None,
+        }
+    }
+
+    #[test]
+    fn polyphonic_slur_follows_the_voice_direction() {
+        // Voice 1 (track 0) and voice 3 (track 2) go above, voices 2 and 4
+        // below, like LilyPond's `\voiceOne`..`\voiceFour`; the polyphony
+        // gate itself is `SlurTieLayout::computeUp`
+        // (`slurtielayout.cpp:2606-2623`).
+        let atoms = vec![measure(
+            0,
+            vec![
+                chord(0, 0, 480, true),
+                chord(1, 0, 480, false),
+                chord(2, 480, 480, true),
+                chord(3, 480, 480, false),
+            ],
+        )];
+        // The stems alone split evenly, so each assertion exercises the
+        // polyphony rule rather than the majority fallback.
+        assert!(slur_direction(&atoms, end(0, 0), end(0, 0)), "voice 1");
+        assert!(!slur_direction(&atoms, end(0, 1), end(0, 1)), "voice 2");
+        assert!(slur_direction(&atoms, end(0, 2), end(0, 2)), "voice 3");
+        assert!(!slur_direction(&atoms, end(0, 3), end(0, 3)), "voice 4");
+    }
+
+    #[test]
+    fn monophonic_slur_stays_on_the_notehead_side() {
+        // Without polyphony, the slur sits opposite the stems it covers.
+        let up = vec![measure(0, vec![chord(0, 0, 480, true)])];
+        assert!(!slur_direction(&up, end(0, 0), end(0, 0)));
+        let down = vec![measure(0, vec![chord(0, 0, 480, false)])];
+        assert!(slur_direction(&down, end(0, 0), end(0, 0)));
+    }
+
+    #[test]
+    fn alternating_voices_are_not_polyphony() {
+        // `Measure::hasVoices` needs two voices sounding together; two voices
+        // that merely alternate in the measure keep the stem-majority rule.
+        let atoms = vec![measure(
+            0,
+            vec![chord(0, 0, 240, true), chord(1, 240, 240, false)],
+        )];
+        assert!(!slur_direction(&atoms, end(0, 0), end(0, 0)));
+    }
 
     #[test]
     fn integer_square_root_is_exact_on_squares() {
