@@ -94,8 +94,9 @@ pub struct StyleSettings {
     /// `spread` (dixièmes) sur les `<wedge>`.
     pub hairpin_height_sp: f64,
     /// Échelle des nuances SMuFL (`dynamicsSize`, 1.0 = taille naturelle).
-    /// `None` when the source format does not provide it (keeps the point-size
-    /// fallback in the engraver).
+    /// Defaults to `Some(1.0)` (MuseScore `styledef.cpp` Sid::dynamicsSize):
+    /// a source that does not write the value keeps this default, so the SMuFL
+    /// glyph is rendered at natural size, not as a text point size.
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
     // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
     pub dynamics_size: Option<f64>,
@@ -319,7 +320,10 @@ impl StyleSettings {
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
             hairpin_height_sp: hairpin_height,
-            dynamics_size: None,
+            // MuseScore 4.7.4 styledef.cpp Sid::dynamicsSize default is 1.0
+            // ("percentage of the standard size"). Keep it as the default so a
+            // score that does not write the value still renders at natural size.
+            dynamics_size: Some(1.0),
             dynamics_above_vocal_staves: true,
             hide_empty_staves: false,
             dont_hide_staves_in_first_system: true,
