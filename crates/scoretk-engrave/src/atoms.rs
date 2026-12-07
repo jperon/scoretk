@@ -1070,6 +1070,29 @@ fn beam_mode_for(
     mode
 }
 
+/// Beam modes of one voice's chord/rests in a measure, in event order.
+/// Each event is `(is_rest, duration, dots, tick, explicit beam mode)` with
+/// `tick` relative to the measure in MuseScore ticks (`DIVISION` 480 per
+/// quarter). Kept next to `beam_mode_for` so the atom pass and its tests
+/// exercise the same `Groups::actualBeamMode` entry point.
+#[cfg(test)]
+fn beam_modes_for_voice(
+    events: &[(bool, u8, u8, i32, BeamMode)],
+    denominator: u8,
+    groups: &BeamGroups,
+) -> alloc::vec::Vec<BeamMode> {
+    let _ = denominator;
+    let mut result = alloc::vec::Vec::with_capacity(events.len());
+    let mut previous = 0;
+    for &(is_rest, duration, dots, tick, explicit) in events {
+        result.push(beam_mode_for(
+            explicit, is_rest, duration, dots, tick, previous, groups,
+        ));
+        previous = duration_ticks(duration, dots);
+    }
+    result
+}
+
 pub fn rest_name(duration: u8) -> &'static str {
     match duration {
         0 => "restMaxima",
@@ -4269,6 +4292,133 @@ mod tests {
         assert_eq!(
             beam_mode_for(BeamMode::Mid, true, 5, 0, 240, 240, &compound),
             BeamMode::Mid
+        );
+    }
+
+    #[test]
+    fn sixteenths_crossing_a_quarter_break_the_beam_in_four_four() {
+        // `encantada.ly:58`: `r8 e16 f16 g8 f16 e16 d16 c16 b4.`. The eighth
+        // on beat 2 has 16ths on both sides: `Groups::actualBeamMode`
+        // (`groups.cpp:168-197, 233-255`) recomputes its mode with the shortest
+        // duration of the surrounding beats, i.e. `Groups::beamMode(480, 16th)`
+        // = BEGIN on the `4/4` node `{ 8, 0x110 }` (`groups.cpp:71`).
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(4, 4));
+        let e = |duration, dots, tick| (false, duration, dots, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[
+                e(6, 0, 240),
+                e(6, 0, 360),
+                e(5, 0, 480),
+                e(6, 0, 720),
+                e(6, 0, 840),
+            ],
+            4,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid
+            ]
+        );
+    }
+
+    #[test]
+    fn eighths_stay_beamed_by_half_measure_in_four_four() {
+        // `groups.cpp:71`: only the node `{ 16, 0x111 }` breaks eighths, so a
+        // plain run of eighths crosses beats 2 and 4 and breaks at the middle
+        // of the measure — no quarter break may be added to that case.
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(4, 4));
+        let e = |tick| (false, 5, 0, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[0, 240, 480, 720, 960, 1200, 1440, 1680].map(e),
+            4,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid
+            ]
+        );
+    }
+
+    #[test]
+    fn compound_metre_breaks_at_the_dotted_beat_not_at_the_quarter() {
+        // `groups.cpp:87-89`: 6/8 nodes are `{ 8, 0x200 }` and `{ 12, 0x111 }`;
+        // `groups.cpp:173, 230` restricts the beat-subdivision check to
+        // `denominator() == 4`, so tick 480 is not a break here.
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(6, 8));
+        let e = |rest, duration, dots, tick| (rest, duration, dots, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[
+                e(true, 5, 0, 0),
+                e(false, 6, 0, 240),
+                e(false, 6, 0, 360),
+                e(false, 5, 0, 480),
+                e(false, 6, 0, 720),
+                e(false, 6, 0, 840),
+                e(false, 6, 0, 960),
+                e(false, 6, 0, 1080),
+                e(false, 4, 0, 1200),
+            ],
+            8,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::None,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::None
+            ]
+        );
+    }
+
+    #[test]
+    fn three_four_sixteenths_break_at_each_beat() {
+        // `groups.cpp:67-69`: the 3/4 nodes `{ 8, 0x111 }`, `{ 16, 0x111 }`
+        // start a new beam at every quarter, for 16ths as well as eighths.
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(3, 4));
+        let e = |tick| (false, 6, 0, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[0, 120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200, 1320].map(e),
+            4,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid
+            ]
         );
     }
 }
