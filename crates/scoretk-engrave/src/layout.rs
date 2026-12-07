@@ -2742,11 +2742,72 @@ fn melisma_end_right(event: &Atom, x: i32, mag: i32) -> i32 {
 /// `lyricsLineStartX`/`lyricsLineEndX` (`:745-830`): a line runs from the
 /// start syllable's right edge plus one pad to the next syllable's left edge
 /// minus one pad.
+/// Centred lyric dashes from `start` to `end`, clamped to `[lower_bound,
+/// upper_bound]`. // Port of `lyricslayout.cpp:315-359` (count/force
+/// `:315-320`; shortfall clamped to syllable ink `:326-339`; centred dashes
+/// with half end gaps `:341-359`; `styledef.cpp:82` `lyricsDashMaxDistance`).
+#[allow(clippy::too_many_arguments)] // page-local: bounds, style and source context
+fn draw_lyric_dashes(
+    out: &mut DisplayList,
+    start: i32,
+    end: i32,
+    lower_bound: i32,
+    upper_bound: i32,
+    y: i32,
+    mag: i32,
+    spec: &PageSpec,
+    part: usize,
+    event: &Atom,
+) {
+    const DASH_MAX_DISTANCE: i32 = 16 * SP; // `styledef.cpp:82` (16 sp)
+    let gap = end - start;
+    if gap <= 0 {
+        return;
+    }
+    let max_distance = staff_len(DASH_MAX_DISTANCE, mag).max(1);
+    let mut count = if gap > max_distance {
+        (gap + max_distance - 1) / max_distance
+    } else {
+        gap / max_distance
+    };
+    if gap > staff_len(spec.lyrics_dash_min, mag) || spec.lyrics_dash_force {
+        count = count.max(1);
+    }
+    if count == 0 {
+        return;
+    }
+    let shortfall = (staff_len(spec.lyrics_dash_min, mag) - gap).max(0);
+    let left = (start - shortfall / 2).max(lower_bound);
+    let right_bound = (end + shortfall / 2).min(upper_bound);
+    let length = right_bound - left;
+    if length <= 0 {
+        return;
+    }
+    let dash_width = length.min(spec.lyrics_dash_max).max(1);
+    let step = length / count;
+    out.set_measure(event.id.measure as usize, part);
+    out.set_note(Some(event.id));
+    let mut x_dash = 0;
+    for dash in 0..count {
+        x_dash += if dash == 0 { step / 2 } else { step };
+        out.push(DisplayItem::rect(
+            ItemKind::Lyrics,
+            left + x_dash - dash_width / 2,
+            y,
+            dash_width,
+            spec.lyrics_dash_width,
+        ));
+    }
+    out.set_note(None);
+}
+
+/// Hyphen and melisma lines: // Port of `lyricslayout.cpp:282-363, 243-251`.
 #[allow(clippy::too_many_arguments)] // page-local helper: list, line geometry, style and placement
 fn plan_lyric_lines(
     out: &mut DisplayList,
     events: &[(i32, &Atom)],
     staff_y: i32,
+    left_edge: i32,
     right: i32,
     em: i32,
     spec: &PageSpec,
@@ -2756,10 +2817,6 @@ fn plan_lyric_lines(
     part: usize,
     mag: i32,
 ) {
-    // `styledef.cpp:82` (`lyricsDashMaxDistance` 16 sp, not overridden by the
-    // private score): one dash per 16 sp of gap at most, rounded down, or up
-    // when the first and last gaps are half (`lyricslayout.cpp:315-316`).
-    const DASH_MAX_DISTANCE: i32 = 16 * SP;
     let first_line = staff_y + STAFF_HEIGHT + spec.lyrics_pos_below;
     let advance_em = staff_len(em, mag);
     for (index, (x, event)) in events.iter().enumerate() {
@@ -2767,10 +2824,11 @@ fn plan_lyric_lines(
             if lyric.text.is_empty() {
                 continue;
             }
-            let (_, ink_right) = text_ink_bounds(&lyric.text, advance_em, false);
+            let (ink_left, ink_right) = text_ink_bounds(&lyric.text, advance_em, false);
             // `place_text_kind` centres the run with its advance width, so
             // the glyph ink sits at `origin - advance / 2 + ink`.
             let advance = text_run_width(&lyric.text, advance_em, false);
+            let text_left = *x + staff_len(SP / 2, mag) - advance / 2 + ink_left;
             let line = if lyric.placement == Placement::Above {
                 lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
             } else {
@@ -2792,6 +2850,41 @@ fn plan_lyric_lines(
                 - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
                 - spec.lyrics_dash_width / 2;
             let text_right = *x + staff_len(SP / 2, mag) - advance / 2 + ink_right;
+
+            // `lyricsline.cpp` / `lyricslayout.cpp`: a `LyricsLine` that
+            // crosses a system break is drawn as two segments — one to the
+            // system end, one from the system start. A Middle/End syllable
+            // with no previous syllable of the same verse/voice in this
+            // system is the continuation that opens at the system start.
+            if !lyric.melisma
+                && matches!(lyric.syllabic, LyricsSyllabic::Middle | LyricsSyllabic::End)
+                && !lyric.text.starts_with('-')
+                && !events[..index].iter().any(|(_, prev)| {
+                    prev.voice == event.voice
+                        && prev
+                            .lyrics
+                            .iter()
+                            .any(|l| l.verse == lyric.verse && !l.text.is_empty())
+                })
+            {
+                let dash_pad = staff_len(spec.lyrics_dash_pad, mag);
+                let sys_left = events
+                    .first()
+                    .map(|(first_x, _)| *first_x)
+                    .unwrap_or(left_edge);
+                draw_lyric_dashes(
+                    out,
+                    sys_left + dash_pad,
+                    text_left - dash_pad,
+                    sys_left,
+                    text_left,
+                    y,
+                    mag,
+                    spec,
+                    part,
+                    event,
+                );
+            }
 
             if lyric.melisma {
                 // `LyricsLine::doComputeEndElement` (`dom/lyricsline.cpp:
@@ -2857,86 +2950,38 @@ fn plan_lyric_lines(
             // (`findNextLyrics`, `:365-379`). A following syllable whose text
             // already starts with a hyphen carries its own literal dash: the
             // 4.7.4 page prints one separator, not two.
-            let Some((next_x, next_text)) =
-                events[index + 1..].iter().find_map(|(next_x, later)| {
-                    if later.voice != event.voice || *next_x <= *x {
-                        return None;
-                    }
-                    later
-                        .lyrics
-                        .iter()
-                        .find(|later| later.verse == lyric.verse && !later.text.is_empty())
-                        .map(|later| (*next_x, &later.text))
-                })
-            else {
-                continue;
-            };
-            if next_text.starts_with('-') {
-                continue;
+            let next = events[index + 1..].iter().find_map(|(next_x, later)| {
+                if later.voice != event.voice || *next_x <= *x {
+                    return None;
+                }
+                later
+                    .lyrics
+                    .iter()
+                    .find(|later| later.verse == lyric.verse && !later.text.is_empty())
+                    .map(|later| (*next_x, &later.text))
+            });
+            if let Some((_, next_text)) = next {
+                if next_text.starts_with('-') {
+                    continue;
+                }
             }
-            let next_ink = text_ink_bounds(next_text, advance_em, false);
-            let next_left = next_x + staff_len(SP / 2, mag)
-                - text_run_width(next_text, advance_em, false) / 2
-                + next_ink.0;
             let dash_pad = staff_len(spec.lyrics_dash_pad, mag);
             let start = text_right + dash_pad;
-            let end = next_left - dash_pad;
-            let gap = end - start;
-            if gap <= 0 {
-                continue;
-            }
-            // `lyricslayout.cpp:315-320`: count by `lyricsDashMaxDistance`,
-            // then force at least one dash when `lyricsDashForce` is set or
-            // the gap exceeds `lyricsDashMinLength`.
-            let max_distance = staff_len(DASH_MAX_DISTANCE, mag).max(1);
-            let mut count = if gap > max_distance {
-                (gap + max_distance - 1) / max_distance
+            let (end, end_bound) = if let Some((next_x, next_text)) = next {
+                let next_ink = text_ink_bounds(next_text, advance_em, false);
+                let next_left = next_x + staff_len(SP / 2, mag)
+                    - text_run_width(next_text, advance_em, false) / 2
+                    + next_ink.0;
+                (next_left - dash_pad, next_left)
             } else {
-                gap / max_distance
+                // Word continues on the next system (`lyricsline.cpp`:
+                // `!isSingleEndType()` / `dashesEndOfSystem`): dash runs to
+                // the system end.
+                (right - dash_pad, right)
             };
-            if gap > staff_len(spec.lyrics_dash_min, mag) || spec.lyrics_dash_force {
-                count = count.max(1);
-            }
-            // `lyricslayout.cpp:315-359`: a zero `dashCount` draws nothing
-            // (the C++ loop runs zero times), so there is no step to divide
-            // by; the shortfall widening below is guarded by `dashCount > 0`
-            // as well.
-            if count == 0 {
-                continue;
-            }
-            // `:326-339`: a forced dash on a short gap is widened to
-            // `lyricsDashMinLength`, extended symmetrically around the gap
-            // centre. The horizontal spacing reserves that room, so the
-            // extension stays inside the two syllables' ink; it never draws
-            // on top of them (`startX -= 0.5 * diff`, `endX += 0.5 * diff`).
-            let shortfall = (staff_len(spec.lyrics_dash_min, mag) - gap).max(0);
-            let left = (start - shortfall / 2).max(text_right);
-            let right = (end + shortfall / 2).min(next_left);
-            let length = right - left;
-            if length <= 0 {
-                continue;
-            }
-            let dash_width = length.min(spec.lyrics_dash_max).max(1);
-            // `:341-359`: `firstAndLastGapAreHalf` (true by default) leaves
-            // half a step at each end and centres every dash in its step.
-            let step = length / count;
-            // Each centred dash belongs to the syllable that starts the
-            // word: it carries the same measure, staff and note identity as
-            // the syllable's text glyphs (`SourceRef` is stamped by `push`).
-            out.set_measure(event.id.measure as usize, part);
-            out.set_note(Some(event.id));
-            let mut x_dash = 0;
-            for dash in 0..count {
-                x_dash += if dash == 0 { step / 2 } else { step };
-                out.push(DisplayItem::rect(
-                    ItemKind::Lyrics,
-                    left + x_dash - dash_width / 2,
-                    y,
-                    dash_width,
-                    spec.lyrics_dash_width,
-                ));
-            }
-            out.set_note(None);
+            draw_lyric_dashes(
+                out, start, end, text_right, end_bound, y, mag, spec, part, event,
+            );
         }
     }
 }
@@ -5008,6 +5053,7 @@ pub fn build_page_with_skylines(
                 &mut out,
                 &events,
                 y,
+                left,
                 left + right,
                 lyrics_em,
                 spec,
@@ -5430,6 +5476,7 @@ mod tests {
             &mut out,
             events,
             staff_y,
+            0,
             right,
             em,
             spec,
@@ -5997,7 +6044,7 @@ mod tests {
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let second = Atom {
-            lyrics: vec![lyric("dem", LyricsSyllabic::Middle)],
+            lyrics: vec![lyric("dem", LyricsSyllabic::End)],
             ..Atom::at_segment(0, AtomKind::Chord, 1)
         };
         let events = vec![(10 * SP, &first), (18 * SP, &second)];
