@@ -145,6 +145,18 @@ pub struct PageSpec {
     /// Point size of the lyricist text style (`styledef.cpp:878`, default
     /// 10 pt). // Port of `LyricsLayout::layout`.
     pub lyric_font_size: f64,
+    /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
+    /// present (read from a MuseScore style) the glyph mag is this value
+    /// instead of the point-size em formula.
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
+    // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
+    pub dynamics_size: Option<f64>,
+    /// Place dynamics above vocal staves.
+    // Source: MuseScore 4.7.4 `styledef.cpp` Sid::dynamicsHairpinsAboveForVocalStaves.
+    pub dynamics_above_vocal_staves: bool,
+    /// Per-part vocal flag bitmask (instrument id starts with "voice").
+    // Source: MuseScore 4.7.4 `dom/dynamic.cpp` placement() uses staff vocal group.
+    pub vocal_parts_mask: u64,
     /// Verovio `lyricSize` converted to a fixed em (1/1024 staff space).
     /// Overrides `lyric_font_size` in the lyric em only; `None` keeps the
     /// MuseScore 10 pt style byte for byte.
@@ -221,6 +233,9 @@ impl Default for PageSpec {
             lyrics_dash_width: LYRIC_LINE_WIDTH,
             lyrics_melisma_pad: LYRIC_MELISMA_PAD,
             lyric_font_size: 10.0,
+            dynamics_size: None,
+            dynamics_above_vocal_staves: true,
+            vocal_parts_mask: 0,
             lyric_em_override: None,
             lyric_size_mei: None,
             text_scale: 1.0,
@@ -381,6 +396,19 @@ impl PageSpec {
             lyrics_dash_width: (style.lyrics_dash_line_thickness_sp * SP as f64) as i32,
             lyrics_melisma_pad: (style.lyrics_melisma_pad_sp * SP as f64) as i32,
             lyric_font_size: style.lyricist_font_size,
+            dynamics_size: style.dynamics_size,
+            dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
+            vocal_parts_mask: score
+                .parts
+                .iter()
+                .enumerate()
+                .fold(0u64, |mask, (i, part)| {
+                    if i < 64 && is_vocal_instrument_id(&part.instrument.id) {
+                        mask | (1u64 << i)
+                    } else {
+                        mask
+                    }
+                }),
             lyric_em_override: None,
             lyric_size_mei: None,
             // // Port of `boxlayout.cpp` and `systemlayout.cpp`: a VBox on
@@ -3814,6 +3842,14 @@ fn tempo_run_width(text: &str, em: i32, staff_mag: i32) -> i32 {
         .sum()
 }
 
+/// True for a vocal instrument (MuseScore group/id "voice").
+// Source: MuseScore 4.7.4 `dom/staff.cpp` isVocalStaff() / instrument group "voice"
+// (`engraving/dom/dynamic.cpp` placement() uses this for vocal staves).
+fn is_vocal_instrument_id(id: &str) -> bool {
+    let id = id.trim();
+    id == "voice" || id.starts_with("voice.") || id.starts_with("voice-")
+}
+
 /// Emits the segment annotations of one staff: dynamics below the staff,
 /// centred on the notehead (`dynamicsPlacement` and `centerOnNotehead`,
 /// `styledef.cpp:763,768`), tempo above it (`tempoPlacement`, `:1156`).
@@ -3912,7 +3948,17 @@ fn place_directions(
         .enumerate()
     {
         for direction in &atom.directions {
-            let below = direction.placement == Placement::Below;
+            let mut below = direction.placement == Placement::Below;
+            // MuseScore 4.7.4 `dom/dynamic.cpp` placement(): vocal staves
+            // force dynamics above when `dynamicsHairpinsAboveForVocalStaves`
+            // is set (instrument id/group "voice").
+            if matches!(direction.kind, DirectionKind::Dynamic { .. })
+                && spec.dynamics_above_vocal_staves
+                && part < 64
+                && (spec.vocal_parts_mask & (1u64 << part)) != 0
+            {
+                below = false;
+            }
             let start = out.items.len();
             out.set_measure(atom.ordinal, part);
             out.set_note(None);
@@ -3922,7 +3968,16 @@ fn place_directions(
                     let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
                         continue;
                     };
-                    let mag = (dynamic_em / 4).max(1);
+                    let mag = if let Some(size) = spec.dynamics_size {
+                        // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
+                        // (styledef.cpp Sid::dynamicsSize, default 1.0), scaled by
+                        // staff magnitude (dom/dynamic.cpp layout uses magS()).
+                        ((size * 1024.0) as i32 * staff_mag / 1024).max(1)
+                    } else {
+                        // No explicit dynamicsSize (e.g. LilyPond import): keep the
+                        // point-size em formula so existing rendering stays stable.
+                        (dynamic_em / 4).max(1)
+                    };
                     // Use the SMuFL optical centre when the font declares one
                     // (`dynamicslayout.cpp:87-96`).
                     let optical = anchor(outline, "opticalCenter")

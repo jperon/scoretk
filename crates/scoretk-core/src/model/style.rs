@@ -93,6 +93,16 @@ pub struct StyleSettings {
     /// Hauteur d'un soufflet en espaces (`hairpinHeight`), exportée en
     /// `spread` (dixièmes) sur les `<wedge>`.
     pub hairpin_height_sp: f64,
+    /// Échelle des nuances SMuFL (`dynamicsSize`, 1.0 = taille naturelle).
+    /// `None` when the source format does not provide it (keeps the point-size
+    /// fallback in the engraver).
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
+    // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
+    pub dynamics_size: Option<f64>,
+    /// Place hairpins/dynamics above vocal staves
+    /// (`dynamicsHairpinsAboveForVocalStaves`, default true).
+    // Source: MuseScore 4.7.4 `styledef.cpp` Sid::dynamicsHairpinsAboveForVocalStaves.
+    pub dynamics_above_vocal_staves: bool,
     /// Masquer les portées vides (`hideEmptyStaves`).
     pub hide_empty_staves: bool,
     /// Ne pas masquer les portées vides du premier système
@@ -295,6 +305,8 @@ impl StyleSettings {
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
             hairpin_height_sp: hairpin_height,
+            dynamics_size: None,
+            dynamics_above_vocal_staves: true,
             hide_empty_staves: false,
             dont_hide_staves_in_first_system: true,
             concert_pitch: false,
@@ -410,6 +422,16 @@ impl StyleSettings {
             }
             "footerFontSize" => Self::set_number(&mut self.footer_font_size, value),
             "hairpinHeight" => Self::set_positive(&mut self.hairpin_height_sp, value),
+            "dynamicsSize" => {
+                if let Ok(v) = value.trim().parse::<f64>() {
+                    if v > 0.0 {
+                        self.dynamics_size = Some(v);
+                    }
+                }
+            }
+            "dynamicsHairpinsAboveForVocalStaves" => {
+                self.dynamics_above_vocal_staves = flag(value);
+            }
             "concertPitch" | "displayInConcertPitch" => self.concert_pitch = flag(value),
             "createMultiMeasureRests" => self.create_multi_measure_rests = flag(value),
             "minEmptyMeasures" => {
