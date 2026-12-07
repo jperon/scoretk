@@ -2965,6 +2965,7 @@ fn plan_rest_offsets(
     staff_y: i32,
     offset_voices: &[bool],
     stems: &[Option<(bool, i32)>],
+    skipped: &[bool],
 ) -> alloc::vec::Vec<i32> {
     let voice_offset = |voice: u32, index: usize| {
         if offset_voices.get(index).copied().unwrap_or(false) {
@@ -2978,10 +2979,16 @@ fn plan_rest_offsets(
         }
     };
     let mut offsets = alloc::vec![0; events.len()];
+    // A merged duplicate is not drawn, so it must not push the surviving
+    // rest either (`RestLayout::resolveVerticalRestConflicts` only lays out
+    // the rests that are kept).
     let rests: alloc::vec::Vec<usize> = events
         .iter()
         .enumerate()
-        .filter(|(_, (_, event))| matches!(event.kind, AtomKind::Rest { .. }))
+        .filter(|&(index, (_, event))| {
+            matches!(event.kind, AtomKind::Rest { .. })
+                && !skipped.get(index).copied().unwrap_or(false)
+        })
         .map(|(index, _)| index)
         .collect();
     for &index in &rests {
@@ -3070,14 +3077,21 @@ fn plan_rest_offsets(
     offsets
 }
 
-/// Matching rests in every voice of a segment are merged into one rest when
-/// the staff's `<mergeMatchingRests>` property is on. // Port of
-/// `RestLayout::computeVoiceOffset` (`restlayout.cpp:724-753`): a matching
-/// rest in another voice cancels the voice offset and stops the duplicate
-/// from being drawn. Returns the events to skip; also clears `offset_voices`
-/// for the merged pair.
-fn plan_rest_merges(events: &[(i32, &Atom)], offset_voices: &mut [bool]) -> alloc::vec::Vec<bool> {
-    let rest_signature = |event: &&Atom| match event.kind {
+/// Matching rests in every voice of a segment are merged into one rest.
+///
+/// // Port of `Rest_collision::process` (`lily/rest-collision.cc`): when every
+/// voice of the column holds a rest, the rests are superposed on the neutral
+/// line and only one glyph is drawn. MuseScore reaches the same result through
+/// `RestLayout::computeVoiceOffset` (`restlayout.cpp:724-753`), which also
+/// merges matching rests when the staff's `<mergeMatchingRests>` property is
+/// on. Returns the events to skip; also clears `offset_voices` for the merged
+/// rests.
+fn plan_rest_merges(
+    events: &[(i32, &Atom)],
+    offset_voices: &mut [bool],
+    merge_matching: bool,
+) -> alloc::vec::Vec<bool> {
+    let rest_signature = |event: &Atom| match event.kind {
         AtomKind::Rest {
             duration,
             dots,
@@ -3086,11 +3100,62 @@ fn plan_rest_merges(events: &[(i32, &Atom)], offset_voices: &mut [bool]) -> allo
         _ => None,
     };
     let mut skip = alloc::vec![false; events.len()];
+    // Every voice of one segment holds the same rest: superpose them.
+    let mut start = 0;
+    while start < events.len() {
+        let first = events[start].1;
+        let mut end = start + 1;
+        while end < events.len()
+            && events[end].1.measure == first.measure
+            && events[end].1.segment == first.segment
+        {
+            end += 1;
+        }
+        let chord_rests: alloc::vec::Vec<usize> = (start..end)
+            .filter(|&index| {
+                matches!(
+                    events[index].1.kind,
+                    AtomKind::Chord | AtomKind::Rest { .. }
+                )
+            })
+            .collect();
+        let same_x = chord_rests
+            .iter()
+            .all(|&index| (events[index].0 - events[chord_rests[0]].0).abs() <= SP / 4);
+        let mut voices: alloc::vec::Vec<u32> = chord_rests
+            .iter()
+            .map(|&index| events[index].1.voice)
+            .collect();
+        voices.sort_unstable();
+        voices.dedup();
+        if chord_rests.len() >= 2 && same_x && voices.len() >= 2 {
+            let signature = rest_signature(events[chord_rests[0]].1);
+            if signature.is_some()
+                && chord_rests
+                    .iter()
+                    .all(|&index| rest_signature(events[index].1) == signature)
+            {
+                let keep = chord_rests
+                    .iter()
+                    .copied()
+                    .min_by_key(|&index| events[index].1.voice)
+                    .unwrap();
+                for &index in &chord_rests {
+                    offset_voices[index] = false;
+                    skip[index] = index != keep;
+                }
+            }
+        }
+        start = end;
+    }
+    if !merge_matching {
+        return skip;
+    }
     for index in 0..events.len() {
         if skip[index] {
             continue;
         }
-        let Some(rest_sig) = rest_signature(&events[index].1) else {
+        let Some(rest_sig) = rest_signature(events[index].1) else {
             continue;
         };
         let Some(other) = (0..events.len()).find(|&other| {
@@ -3098,7 +3163,7 @@ fn plan_rest_merges(events: &[(i32, &Atom)], offset_voices: &mut [bool]) -> allo
                 && !skip[other]
                 && (events[other].0 - events[index].0).abs() <= SP / 4
                 && events[other].1.voice != events[index].1.voice
-                && rest_signature(&events[other].1) == Some(rest_sig)
+                && rest_signature(events[other].1) == Some(rest_sig)
         }) else {
             continue;
         };
@@ -4255,15 +4320,12 @@ pub fn build_page_with_skylines(
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
             let plan = plan_beams(&events, multi_voice, y, staff_mag);
             let mut offset_voices = alloc::vec![multi_voice; events.len()];
-            let skip_rests = if staffs
+            let merge_matching = staffs
                 .get(staff_index)
-                .is_some_and(|staff| staff.merge_matching_rests)
-            {
-                plan_rest_merges(&events, &mut offset_voices)
-            } else {
-                alloc::vec![false; events.len()]
-            };
-            let rest_offsets = plan_rest_offsets(&events, y, &offset_voices, &plan.stems);
+                .is_some_and(|staff| staff.merge_matching_rests);
+            let skip_rests = plan_rest_merges(&events, &mut offset_voices, merge_matching);
+            let rest_offsets =
+                plan_rest_offsets(&events, y, &offset_voices, &plan.stems, &skip_rests);
             for item in &plan.items {
                 out.push(*item);
             }
@@ -5379,13 +5441,90 @@ mod tests {
             (4 * SP, &other),
         ];
         let mut offsets = vec![true; events.len()];
-        let skip = plan_rest_merges(&events, &mut offsets);
+        let skip = plan_rest_merges(&events, &mut offsets, true);
         assert_eq!(skip, vec![false, true, false]);
         assert!(
             !offsets[0] && !offsets[1],
             "the pair loses its voice offset"
         );
         assert!(offsets[2], "a different rest keeps its own offset");
+    }
+
+    #[test]
+    fn identical_rests_merge_without_the_staff_property() {
+        // Two voices hold the same dotted half rest. `Rest_collision`
+        // (`lily/rest-collision.cc`) does not shift rests when every voice of
+        // the column is a rest, and `RestLayout::computeVoiceOffset`
+        // (`restlayout.cpp:724-753`) draws one rest instead of the duplicate.
+        // No `<mergeMatchingRests>` property is involved: the LilyPond staff
+        // merely consists a `Merge_rests_engraver`.
+        let measure = |voices: &[u32]| {
+            let mut measure = atom(4);
+            measure.events = voices
+                .iter()
+                .map(|&voice| Atom {
+                    voice,
+                    tick: 0,
+                    ticks: 480,
+                    ..Atom::at_segment(
+                        4 * SP,
+                        AtomKind::Rest {
+                            duration: 2,
+                            dots: 1,
+                            measure: false,
+                        },
+                        0,
+                    )
+                })
+                .collect();
+            measure
+        };
+        let spec = PageSpec::default();
+        let merged = page(&[measure(&[0, 1])], &spec, 0);
+        assert_eq!(merged.count(ItemKind::Rest), 1, "one glyph for two voices");
+        assert_eq!(
+            merged.count(ItemKind::Dot),
+            1,
+            "its dots are not duplicated"
+        );
+        let single = page(&[measure(&[0])], &spec, 0);
+        let rest_y = |list: &DisplayList| {
+            list.items
+                .iter()
+                .find(|item| item.kind == ItemKind::Rest)
+                .unwrap()
+                .origin()
+                .1
+        };
+        assert_eq!(
+            rest_y(&merged),
+            rest_y(&single),
+            "the merged rest keeps the single-voice (neutral) line"
+        );
+    }
+
+    #[test]
+    fn different_rest_durations_stay_in_their_voices() {
+        // Only matching rests merge: a half and a quarter rest keep their
+        // two glyphs and their opposite voice offsets.
+        let rest = |voice, duration| Atom {
+            voice,
+            tick: 0,
+            ticks: 480,
+            ..Atom::at_segment(
+                4 * SP,
+                AtomKind::Rest {
+                    duration,
+                    dots: 0,
+                    measure: false,
+                },
+                0,
+            )
+        };
+        let mut measure = atom(4);
+        measure.events = vec![rest(0, 2), rest(1, 3)];
+        let list = page(&[measure], &PageSpec::default(), 0);
+        assert_eq!(list.count(ItemKind::Rest), 2);
     }
 
     #[test]
@@ -5427,7 +5566,7 @@ mod tests {
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let events = vec![(4 * SP, &rest), (4 * SP, &chord)];
-        let offsets = plan_rest_offsets(&events, 5 * SP, &[true, true], &[None, None]);
+        let offsets = plan_rest_offsets(&events, 5 * SP, &[true, true], &[None, None], &[]);
         let (_, rest_shape) = rest_shape(&rest, 5 * SP + SP / 2 - SP + offsets[0]).unwrap();
         let (chord_top, _) = chord_shape(&chord, 5 * SP, None).unwrap();
         assert!(
@@ -5440,7 +5579,7 @@ mod tests {
             "rest and chord must clear each other by 0.35 sp"
         );
         // With one voice only, no collision correction is applied.
-        let offsets = plan_rest_offsets(&events[..1], 5 * SP, &[false], &[None]);
+        let offsets = plan_rest_offsets(&events[..1], 5 * SP, &[false], &[None], &[]);
         assert_eq!(offsets, vec![0]);
     }
 
