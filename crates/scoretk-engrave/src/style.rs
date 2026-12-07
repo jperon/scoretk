@@ -90,6 +90,12 @@ pub const LYRIC_DASH_MIN: i32 = 410; // 0.4 sp
 pub const LYRIC_DASH_MAX: i32 = 614; // 0.6 sp
 pub const LYRIC_LINE_WIDTH: i32 = 102; // 0.1 sp
 pub const LYRIC_MELISMA_PAD: i32 = 205; // 0.2 sp
+/// `lyricsMelismaMinLength` (`styledef.cpp:96`, 1 sp): a shorter extender is
+/// dropped by `layoutMelismaLine` unless a TEMP one-chord melisma forces it
+/// (`lyricslayout.cpp:243-251`).
+pub const LYRIC_MELISMA_MIN: i32 = SP;
+/// Tolerance of that length test, 0.05 sp (`lyricslayout.cpp:243`).
+pub const LYRIC_MELISMA_TOLERANCE: i32 = SP / 20;
 pub const LYRIC_DASH_PAD: i32 = 51; // 0.05 sp
 /// Minimum ink gap between the last syllable of one word and the first
 /// syllable of the next, calibrated against the 4.7.4 SVG of the private

@@ -141,11 +141,21 @@ pub struct LyricAtom {
     pub melisma: bool,
     /// Placement des paroles par rapport à la portée (`Lyrics::placement`).
     pub placement: Placement,
-    /// Measure number and segment index where a melisma line ends, from
-    /// `Lyrics::endTick()` (`lyricslayout.cpp:135-160`). Without it a line
-    /// with no later syllable of the same verse would run to the system's
-    /// right edge, under unrelated words.
-    pub melisma_end: Option<(usize, u16)>,
+    /// Last chord/rest a melisma spans, from `Lyrics::endTick()`
+    /// (`lyricslayout.cpp:135-160`); `None` for a melisma with no resolved
+    /// end, which then reaches the system's right edge.
+    pub melisma_end: Option<MelismaEnd>,
+}
+
+/// Where a melisma extender line ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MelismaEnd {
+    /// Last spanned chord/rest, as `(measure ordinal, segment index)`.
+    Segment(usize, u16),
+    /// `Lyrics::TEMP_MELISMA_TICKS` (`dom/lyrics.h:49`): a one-chord
+    /// melisma, whose line is forced to `lyricsMelismaMinLength` when
+    /// shorter (`lyricslayout.cpp:243-251`).
+    Temp(usize, u16),
 }
 
 /// Which display-list class a repeat mark belongs to.
@@ -2270,6 +2280,64 @@ fn chord_stem_up(
     stem_up(&lines, chord.engraving.stem, multi_voice, voice)
 }
 
+/// Last chord/rest segment a melisma spans, as `(measure ordinal, segment
+/// index)`.
+///
+/// // Port of `LyricsLayout::createOrRemoveLyricsLine` (`lyricslayout.cpp:
+/// 383-504`) and `LyricsLine::doComputeEndElement` (`dom/lyricsline.cpp:
+/// 147-156`): `Lyrics::_ticks` points to the beginning of the last spanned
+/// segment (`dom/lyrics.h`), and the line includes that segment's duration,
+/// so the end element is the last chord/rest of the track at or before
+/// `tick + ticks`. A one-tick `TEMP_MELISMA_TICKS` is read as 0 ticks, its
+/// own chord (`lyricslayout.cpp:402-403`).
+fn melisma_end(
+    score: &Score,
+    track: Track,
+    measure_index: usize,
+    segment_number: usize,
+    ticks: Fraction,
+) -> Option<MelismaEnd> {
+    if ticks.is_zero() {
+        return None;
+    }
+    let start = score
+        .measures
+        .get(measure_index)?
+        .segments
+        .get(segment_number)?;
+    // `TEMP_MELISMA_TICKS` is `Fraction::eps()`, one tick (`dom/lyrics.h:49`).
+    let temp = ticks == Fraction::new(1, 1920);
+    let end_tick = if temp { start.tick } else { start.tick + ticks };
+    let mut last = None;
+    'measures: for (position, measure) in score.measures.iter().enumerate().skip(measure_index) {
+        let first = if position == measure_index {
+            segment_number
+        } else {
+            0
+        };
+        for (index, segment) in measure.segments.iter().enumerate().skip(first) {
+            if segment.kind != SegmentType::ChordRest {
+                continue;
+            }
+            if segment.tick > end_tick {
+                break 'measures;
+            }
+            if segment.iter_elements().any(|(element, _)| element == track) {
+                last = u16::try_from(index)
+                    .ok()
+                    .map(|index| (measure.number, index));
+            }
+        }
+    }
+    last.map(|(measure, segment)| {
+        if temp {
+            MelismaEnd::Temp(measure, segment)
+        } else {
+            MelismaEnd::Segment(measure, segment)
+        }
+    })
+}
+
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -2912,21 +2980,6 @@ fn compute_staff(
                 }
                 continue;
             }
-            // `Lyrics::endTick()`: a melisma's `<ticks>`/`<ticks_f>` spans
-            // from this segment to the first chord/rest at that tick
-            // (`lyricslayout.cpp:395-480`). Keep the target as a segment
-            // index so the page pass can find its x in the same system.
-            let melisma_end = |ticks: Option<Fraction>| -> Option<(usize, u16)> {
-                ticks.and_then(|ticks| {
-                    let end = segment.tick + ticks;
-                    measure
-                        .segments
-                        .iter()
-                        .position(|later| later.kind == SegmentType::ChordRest && later.tick >= end)
-                        .and_then(|index| u16::try_from(index).ok())
-                        .map(|index| (measure.number, index))
-                })
-            };
             let segment_staff = |track: Track| track.staff().index() == staff_index;
             if segment.kind == SegmentType::ChordRest {
                 // P1: fixed proportional spacing, one x per chord/rest segment
@@ -3288,7 +3341,18 @@ fn compute_staff(
                                         melisma: lyric
                                             .melisma
                                             .is_some_and(|ticks| !ticks.is_zero()),
-                                        melisma_end: melisma_end(lyric.melisma),
+                                        melisma_end: lyric.melisma.and_then(|ticks| {
+                                            melisma_end(
+                                                score,
+                                                Track::new(
+                                                    score.staves[staff_index].id,
+                                                    track as u8,
+                                                ),
+                                                measure_index,
+                                                segment_number,
+                                                ticks,
+                                            )
+                                        }),
                                     })
                                     .collect(),
                                 id: event_identity,
@@ -3379,7 +3443,15 @@ fn compute_staff(
                                     syllabic: lyric.syllabic,
                                     placement: lyric.placement,
                                     melisma: lyric.melisma.is_some_and(|ticks| !ticks.is_zero()),
-                                    melisma_end: melisma_end(lyric.melisma),
+                                    melisma_end: lyric.melisma.and_then(|ticks| {
+                                        melisma_end(
+                                            score,
+                                            Track::new(score.staves[staff_index].id, track as u8),
+                                            measure_index,
+                                            segment_number,
+                                            ticks,
+                                        )
+                                    }),
                                 })
                                 .collect();
                             events.push(rest);
@@ -4197,6 +4269,61 @@ mod tests {
         assert!(
             big_gap > plain_gap,
             "bigger lyrics must widen the gap ({big_gap} <= {plain_gap})"
+        );
+    }
+
+    #[test]
+    fn melisma_end_is_the_last_spanned_segment_on_the_track() {
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, Measure, Note, Part, Segment, SegmentItem, SegmentType,
+            Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Voice", "V."));
+        score.add_staff_with(part, Staff::new(part));
+        let track = Track::from_raw(0);
+        let measures: [(usize, Fraction, &[Fraction]); 2] = [
+            (
+                0,
+                Fraction::ZERO,
+                &[Fraction::ZERO, Fraction::new(1, 4), Fraction::new(1, 2)],
+            ),
+            (1, Fraction::new(1, 1), &[Fraction::new(1, 1)]),
+        ];
+        for (number, start, ticks) in measures {
+            let mut measure = Measure::new(number, start, Fraction::new(1, 1));
+            for tick in ticks {
+                let note = score.add_note(Note::new(67, 14));
+                let mut cr = ChordRest::chord(Duration::quarter());
+                cr.kind = scoretk_core::model::ChordRestKind::Chord(Chord {
+                    notes: alloc::vec![note],
+                    ..Default::default()
+                });
+                let mut seg = Segment::new(SegmentType::ChordRest, *tick, 1);
+                seg.set_element(track, SegmentItem::ChordRest(cr));
+                measure.add_segment(seg);
+            }
+            score.add_measure(measure);
+        }
+        // `_ticks` points at the beginning of the last spanned segment, and
+        // that segment is included (`lyricslayout.cpp:471-478`).
+        assert_eq!(
+            melisma_end(&score, track, 0, 0, Fraction::new(1, 2)),
+            Some(MelismaEnd::Segment(0, 2))
+        );
+        assert_eq!(
+            melisma_end(&score, track, 0, 0, Fraction::new(1, 4)),
+            Some(MelismaEnd::Segment(0, 1))
+        );
+        // Across the bar line: tick 1 is the first chord of measure 1.
+        assert_eq!(
+            melisma_end(&score, track, 0, 0, Fraction::new(1, 1)),
+            Some(MelismaEnd::Segment(1, 0))
+        );
+        // `TEMP_MELISMA_TICKS` (1/1920) spans its own chord only.
+        assert_eq!(
+            melisma_end(&score, track, 0, 0, Fraction::new(1, 1920)),
+            Some(MelismaEnd::Temp(0, 0))
         );
     }
 
