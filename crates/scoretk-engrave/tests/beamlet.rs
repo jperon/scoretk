@@ -213,9 +213,51 @@ fn a_lone_16th_between_eighths_hooks_forward_per_upstream() {
 }
 
 #[test]
-fn the_third_bar_of_beam_side_hooks_both_16ths_back() {
-    check_hook(BAR_THREE, true, false, Side::Before);
-    check_hook(BAR_THREE, false, false, Side::Before);
+fn the_third_bar_of_beam_side_breaks_at_the_beat_and_hooks_the_16th_back() {
+    // `groups.cpp:173, 233-255`: in 4/4 the eighth on beat 2 is re-evaluated
+    // with the shortest duration of the surrounding beats. Beat 1 contains a
+    // 16th, so `Groups::beamMode(480, 16th)` = BEGIN on the `{ 8, 0x110 }`
+    // node (`groups.cpp:71`): `e8. e16` and `e8 e8` are two separate groups,
+    // and only the first carries the backward level-1 hook.
+    for &up in &[true, false] {
+        let list = render(BAR_THREE, up, false);
+        let beams = beams(&list);
+        let primary: Vec<_> = beams
+            .iter()
+            .filter(|(x1, _, x2, _)| (x2 - x1).abs() > BEAMLET_LEN + 1)
+            .map(|&(_, y1, _, y2)| (y1 + y2) / 2 + BEAM_WIDTH / 2)
+            .collect();
+        assert_eq!(primary.len(), 2, "one beam per group: {beams:?}");
+        let hooks: Vec<_> = beams
+            .iter()
+            .filter(|(x1, _, x2, _)| ((x2 - x1).abs() - BEAMLET_LEN).abs() <= 1)
+            .collect();
+        assert_eq!(hooks.len(), 1, "exactly one beamlet: {beams:?}");
+        let &(_, y1, x2, y2) = hooks[0];
+        let centre = (y1 + y2) / 2 + BEAM_WIDTH / 2;
+        if up {
+            assert!(
+                centre > primary[0],
+                "up hook {centre} inside {p}",
+                p = primary[0]
+            );
+        } else {
+            assert!(
+                centre < primary[0],
+                "down hook {centre} inside {p}",
+                p = primary[0]
+            );
+        }
+        let head = stem_xs(&list)
+            .iter()
+            .find(|&&head| (head - x2).abs() <= 64)
+            .copied()
+            .expect("the backward hook ends on a stem");
+        assert!(
+            (x2 - head).abs() <= 64,
+            "backward hook ends on {head}, not {x2}"
+        );
+    }
 }
 
 #[test]

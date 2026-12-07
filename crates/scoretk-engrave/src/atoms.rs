@@ -799,6 +799,10 @@ struct BeamGroups {
     nodes: alloc::vec::Vec<(i32, u16)>,
 }
 
+/// Shortest `(duration type, dots)` per beat, keyed by voice
+/// (`groups.cpp:175-192`).
+type BeatSubdivisions = alloc::vec::Vec<(u32, alloc::vec::Vec<Option<(u8, u8)>>)>;
+
 impl BeamGroups {
     fn from_time_sig(time: &scoretk_core::model::TimeSig) -> Self {
         if let Some(explicit) = &time.groups {
@@ -1017,31 +1021,75 @@ fn duration_ticks(duration: u8, dots: u8) -> i32 {
     base * factor / (1 << dots.min(2))
 }
 
+/// `TDuration::operator<` (`durationtype.cpp:289-300`): a shorter note value
+/// (larger `DurationType` code) sorts before a longer one, and a plain value
+/// before a dotted one of the same type. `std::min` in
+/// `Groups::actualBeamMode` (`groups.cpp:244`) therefore selects the shortest
+/// duration in a beat.
+fn shorter_duration(a: (u8, u8), b: (u8, u8)) -> (u8, u8) {
+    if a.0 < b.0 || (a.0 == b.0 && b.1 < a.1) {
+        b
+    } else {
+        a
+    }
+}
+
+/// Port of `Groups::actualBeamMode` (`groups.cpp:233-255`): for a denominator
+/// of 4 and a chord on a quarter boundary, recompute the mode with the
+/// shortest duration found in the current and the previous beat. `DIVISION`
+/// is 480 ticks per quarter (`types/constants.h:105`).
+fn subdivision_min(denominator: u8, tick: i32, beats: &[Option<(u8, u8)>]) -> Option<(u8, u8)> {
+    if denominator != 4 || tick <= 0 || tick % 480 != 0 {
+        return None;
+    }
+    let beat = (tick / 480) as usize;
+    let current = beats.get(beat).copied().flatten();
+    let previous = beat
+        .checked_sub(1)
+        .and_then(|index| beats.get(index))
+        .copied()
+        .flatten();
+    match (current, previous) {
+        (Some(current), Some(previous)) => Some(shorter_duration(current, previous)),
+        (Some(current), None) | (None, Some(current)) => Some(current),
+        (None, None) => None,
+    }
+}
+
 /// Port of `Groups::baseBeamMode` (`groups.cpp:107-162`) and
 /// `Groups::actualBeamMode` (`:199-263`): an explicit mode always wins;
 /// automatic chords follow the time-signature groups, with a beam starting
 /// at tick zero and continuing as `Mid` elsewhere. Rests with an automatic
-/// mode are not beamed (`actualBeamMode`, `:215-218`).
+/// mode are not beamed (`actualBeamMode`, `:215-218`). `min_duration` is the
+/// beat subdivision override of `actualBeamMode:233-255`, applied by
+/// temporarily replacing `cr->durationType()` (`:249-253`).
 fn beam_mode_for(
     explicit: BeamMode,
     is_rest: bool,
-    duration: u8,
-    dots: u8,
+    duration: (u8, u8), // duration type and dot count
     tick: i32,
     prev_ticks: i32,
     groups: &BeamGroups,
+    min_duration: Option<(u8, u8)>,
 ) -> BeamMode {
     if !matches!(explicit, BeamMode::Auto) {
         return explicit;
     }
-    if is_rest || duration <= 4 {
+    if is_rest || duration.0 <= 4 {
         return BeamMode::None;
     }
+    // `setDurationType(minDuration)` (`groups.cpp:249`) changes both the type
+    // used by the group lookup and `cr->ticks()` in the while loop above it.
+    let lookup_duration = min_duration.map_or(duration.0, |(duration, _)| duration);
+    let own_ticks = min_duration.map_or_else(
+        || duration_ticks(duration.0, duration.1),
+        |(duration, dots)| duration_ticks(duration, dots),
+    );
     let mut beat = 240; // start with an eighth (`groups.cpp:112`)
-    while beat > 0 && (beat > duration_ticks(duration, dots).max(prev_ticks) || tick % beat != 0) {
+    while beat > 0 && (beat > own_ticks.max(prev_ticks) || tick % beat != 0) {
         beat /= 2;
         if beat < 60 {
-            beat = duration_ticks(duration, dots).max(1);
+            beat = own_ticks.max(1);
             break;
         }
     }
@@ -1053,7 +1101,7 @@ fn beam_mode_for(
         120 => 6,
         _ => 7,
     };
-    let by_type = groups.beam_mode(tick, duration);
+    let by_type = groups.beam_mode(tick, lookup_duration);
     let by_pos = groups.beam_mode(tick, beat_duration);
     let mut mode = if matches!(by_type, BeamMode::Auto) {
         by_pos
@@ -1068,6 +1116,50 @@ fn beam_mode_for(
         };
     }
     mode
+}
+
+/// Beam modes of one voice's chord/rests in a measure, in event order.
+/// Each event is `(is_rest, duration, dots, tick, explicit beam mode)` with
+/// `tick` relative to the measure in MuseScore ticks (`DIVISION` 480 per
+/// quarter). Kept next to `beam_mode_for` so the atom pass and its tests
+/// exercise the same `Groups::actualBeamMode` entry point.
+#[cfg(test)]
+fn beam_modes_for_voice(
+    events: &[(bool, u8, u8, i32, BeamMode)],
+    denominator: u8,
+    groups: &BeamGroups,
+) -> alloc::vec::Vec<BeamMode> {
+    let mut beats: alloc::vec::Vec<Option<(u8, u8)>> = alloc::vec::Vec::new();
+    if denominator == 4 {
+        for &(is_rest, duration, dots, tick, _) in events {
+            let _ = is_rest; // `groups.cpp:181-192` scans rests too
+            let beat = (tick / 480).max(0) as usize;
+            if beats.len() <= beat {
+                beats.resize(beat + 1, None);
+            }
+            let value = (duration, dots);
+            beats[beat] = Some(match beats[beat] {
+                Some(minimum) => shorter_duration(minimum, value),
+                None => value,
+            });
+        }
+    }
+    let mut result = alloc::vec::Vec::with_capacity(events.len());
+    let mut previous = 0;
+    for &(is_rest, duration, dots, tick, explicit) in events {
+        let minimum = subdivision_min(denominator, tick, &beats);
+        result.push(beam_mode_for(
+            explicit,
+            is_rest,
+            (duration, dots),
+            tick,
+            previous,
+            groups,
+            minimum,
+        ));
+        previous = duration_ticks(duration, dots);
+    }
+    result
 }
 
 pub fn rest_name(duration: u8) -> &'static str {
@@ -2062,7 +2154,7 @@ fn compute_staff(
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
     // page-local atom keeps the effective beam mode of each event instead.
-    let mut groups = inherited
+    let initial_time = inherited
         .as_ref()
         .and_then(|state| state.time.as_ref())
         .or_else(|| {
@@ -2074,9 +2166,14 @@ fn compute_staff(
                     })
                 })
             })
-        })
+        });
+    let mut groups = initial_time
         .map(BeamGroups::from_time_sig)
         .unwrap_or_default();
+    // `Groups::actualBeamMode` only applies its beat subdivision when the
+    // time signature has a denominator of 4 (`groups.cpp:173, 230`).
+    let mut time_denominator =
+        initial_time.map_or(4, |time| u8::try_from(time.denominator).unwrap_or(4));
     let mut atoms = Vec::with_capacity(score.measures.len());
     // Last lyric shape of each verse in the current system, in absolute
     // system coordinates. `HorizontalSpacing` spaces a system's segments
@@ -2276,6 +2373,11 @@ fn compute_staff(
         // keep their automatic (pitch-based) direction, which is what the
         // choral staves of a four-part score require.
         let mut voice_spans: alloc::vec::Vec<(u32, i32, i32)> = alloc::vec::Vec::new();
+        // `Groups::actualBeamMode` scans the whole measure on the chord's
+        // track for its beat subdivision (`groups.cpp:181-192`): the shortest
+        // `TDuration` of each beat. Keep one such table per voice of this
+        // staff, indexed by beat (480 ticks per quarter).
+        let mut beat_subdivisions: BeatSubdivisions = alloc::vec::Vec::new();
         for segment in &measure.segments {
             let start = (segment.tick - measure.start_tick).ticks(1920) as i32;
             for (track, item) in segment.iter_elements() {
@@ -2287,6 +2389,27 @@ fn compute_staff(
                     let len =
                         duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
                     voice_spans.push((voice, start, start + len));
+                    if time_denominator == 4 && segment.kind == SegmentType::ChordRest {
+                        let beat = (start / 480).max(0) as usize;
+                        let beats = match beat_subdivisions
+                            .iter_mut()
+                            .find(|(track_voice, _)| *track_voice == voice)
+                        {
+                            Some((_, beats)) => beats,
+                            None => {
+                                beat_subdivisions.push((voice, alloc::vec::Vec::new()));
+                                &mut beat_subdivisions.last_mut().unwrap().1
+                            }
+                        };
+                        if beats.len() <= beat {
+                            beats.resize(beat + 1, None);
+                        }
+                        let value = (duration_code(cr.duration.kind), cr.duration.dots);
+                        beats[beat] = Some(match beats[beat] {
+                            Some(minimum) => shorter_duration(minimum, value),
+                            None => value,
+                        });
+                    }
                 }
             }
         }
@@ -2857,14 +2980,19 @@ fn compute_staff(
                             chord_event.tick = tick;
                             chord_event.ticks = duration_ticks(duration, cr.duration.dots);
                             if !chord_event.grace {
+                                let beats = beat_subdivisions
+                                    .iter()
+                                    .find(|(track_voice, _)| *track_voice == voice)
+                                    .map_or(&[][..], |(_, beats)| beats.as_slice());
+                                let minimum = subdivision_min(time_denominator, tick, beats);
                                 chord_event.beam_mode = beam_mode_for(
                                     chord_event.beam_mode,
                                     false,
-                                    duration,
-                                    cr.duration.dots,
+                                    (duration, cr.duration.dots),
                                     tick,
                                     prev,
                                     &groups,
+                                    minimum,
                                 );
                                 prev_beam.push((voice, duration_ticks(duration, cr.duration.dots)));
                             }
@@ -2901,14 +3029,19 @@ fn compute_staff(
                                 .rev()
                                 .find(|(voice, _)| *voice == track)
                                 .map_or(0, |&(_, ticks)| ticks);
+                            let beats = beat_subdivisions
+                                .iter()
+                                .find(|(track_voice, _)| *track_voice == track)
+                                .map_or(&[][..], |(_, beats)| beats.as_slice());
+                            let minimum = subdivision_min(time_denominator, tick, beats);
                             rest.beam_mode = beam_mode_for(
                                 cr.engraving.beam_mode,
                                 true,
-                                duration,
-                                cr.duration.dots,
+                                (duration, cr.duration.dots),
                                 tick,
                                 prev,
                                 &groups,
+                                minimum,
                             );
                             prev_beam.push((track, duration_ticks(duration, cr.duration.dots)));
                             rest.beam_start = cr.engraving.beam_start;
@@ -3155,6 +3288,7 @@ fn compute_staff(
                         groups = BeamGroups::from_time_sig(time);
                         let numerator = u8::try_from(time.numerator).unwrap_or(4);
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
+                        time_denominator = denominator;
                         if time_in_force != Some((numerator, denominator)) {
                             events.push(Atom::at_segment(
                                 x,
@@ -4237,15 +4371,15 @@ mod tests {
         assert!(compound.nodes.contains(&(12, 0x111)));
         assert!(compound.nodes.contains(&(24, 0x111)));
         assert_eq!(
-            beam_mode_for(BeamMode::Auto, false, 5, 0, 0, 0, &compound),
+            beam_mode_for(BeamMode::Auto, false, (5, 0), 0, 0, &compound, None),
             BeamMode::Begin
         );
         assert_eq!(
-            beam_mode_for(BeamMode::Auto, false, 5, 0, 240, 240, &compound),
+            beam_mode_for(BeamMode::Auto, false, (5, 0), 240, 240, &compound, None),
             BeamMode::Mid
         );
         assert_eq!(
-            beam_mode_for(BeamMode::Auto, false, 5, 0, 720, 240, &compound),
+            beam_mode_for(BeamMode::Auto, false, (5, 0), 720, 240, &compound, None),
             BeamMode::Begin
         );
         for (numerator, denominator, stop) in [(6, 8, 12), (9, 8, 24), (3, 2, 8)] {
@@ -4263,12 +4397,139 @@ mod tests {
         assert_eq!(groups.nodes, alloc::vec![(4, 0x111)]);
         // Rests with automatic mode are not beamed; an explicit mode still is.
         assert_eq!(
-            beam_mode_for(BeamMode::Auto, true, 5, 0, 240, 240, &compound),
+            beam_mode_for(BeamMode::Auto, true, (5, 0), 240, 240, &compound, None),
             BeamMode::None
         );
         assert_eq!(
-            beam_mode_for(BeamMode::Mid, true, 5, 0, 240, 240, &compound),
+            beam_mode_for(BeamMode::Mid, true, (5, 0), 240, 240, &compound, None),
             BeamMode::Mid
+        );
+    }
+
+    #[test]
+    fn sixteenths_crossing_a_quarter_break_the_beam_in_four_four() {
+        // `encantada.ly:58`: `r8 e16 f16 g8 f16 e16 d16 c16 b4.`. The eighth
+        // on beat 2 has 16ths on both sides: `Groups::actualBeamMode`
+        // (`groups.cpp:168-197, 233-255`) recomputes its mode with the shortest
+        // duration of the surrounding beats, i.e. `Groups::beamMode(480, 16th)`
+        // = BEGIN on the `4/4` node `{ 8, 0x110 }` (`groups.cpp:71`).
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(4, 4));
+        let e = |duration, dots, tick| (false, duration, dots, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[
+                e(6, 0, 240),
+                e(6, 0, 360),
+                e(5, 0, 480),
+                e(6, 0, 720),
+                e(6, 0, 840),
+            ],
+            4,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid
+            ]
+        );
+    }
+
+    #[test]
+    fn eighths_stay_beamed_by_half_measure_in_four_four() {
+        // `groups.cpp:71`: only the node `{ 16, 0x111 }` breaks eighths, so a
+        // plain run of eighths crosses beats 2 and 4 and breaks at the middle
+        // of the measure — no quarter break may be added to that case.
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(4, 4));
+        let e = |tick| (false, 5, 0, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[0, 240, 480, 720, 960, 1200, 1440, 1680].map(e),
+            4,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid
+            ]
+        );
+    }
+
+    #[test]
+    fn compound_metre_breaks_at_the_dotted_beat_not_at_the_quarter() {
+        // `groups.cpp:87-89`: 6/8 nodes are `{ 8, 0x200 }` and `{ 12, 0x111 }`;
+        // `groups.cpp:173, 230` restricts the beat-subdivision check to
+        // `denominator() == 4`, so tick 480 is not a break here.
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(6, 8));
+        let e = |rest, duration, dots, tick| (rest, duration, dots, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[
+                e(true, 5, 0, 0),
+                e(false, 6, 0, 240),
+                e(false, 6, 0, 360),
+                e(false, 5, 0, 480),
+                e(false, 6, 0, 720),
+                e(false, 6, 0, 840),
+                e(false, 6, 0, 960),
+                e(false, 6, 0, 1080),
+                e(false, 4, 0, 1200),
+            ],
+            8,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::None,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::None
+            ]
+        );
+    }
+
+    #[test]
+    fn three_four_sixteenths_break_at_each_beat() {
+        // `groups.cpp:67-69`: the 3/4 nodes `{ 8, 0x111 }`, `{ 16, 0x111 }`
+        // start a new beam at every quarter, for 16ths as well as eighths.
+        let groups = BeamGroups::from_time_sig(&scoretk_core::model::TimeSig::new(3, 4));
+        let e = |tick| (false, 6, 0, tick, BeamMode::Auto);
+        let modes = beam_modes_for_voice(
+            &[0, 120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200, 1320].map(e),
+            4,
+            &groups,
+        );
+        assert_eq!(
+            modes,
+            vec![
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Begin,
+                BeamMode::Mid,
+                BeamMode::Mid,
+                BeamMode::Mid
+            ]
         );
     }
 }
