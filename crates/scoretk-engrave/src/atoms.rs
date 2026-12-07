@@ -3858,179 +3858,81 @@ pub fn staff_has_notes(atoms: &[MeasureAtom], first: usize, count: usize) -> boo
         })
 }
 
-/// Re-collect system-level directions (tempo, rehearsal mark) that are
-/// attached to a hidden staff's track into the top visible staff. // Port of
-/// `styledef.cpp:1155` (`systemFlag`): TempoText/RehearsalMark are engraved
-/// once above the top staff (`System::layoutSystem`), so a hidden source
-/// staff must not swallow them.
-pub(crate) fn inject_system_directions(
-    all: &mut [Vec<MeasureAtom>],
-    score: &Score,
-    top_staff_index: usize,
-) {
-    let Some(top) = all.first_mut() else {
-        return;
-    };
-    for atom in top.iter_mut() {
-        let Some(measure) = score.measures.get(atom.ordinal) else {
-            continue;
-        };
-        for (segment_number, segment) in measure.segments.iter().enumerate() {
-            let seg = segment_number as u16;
-            let x = atom.segment_bases.get(segment_number).copied().unwrap_or(0);
-            for annotation in &segment.annotations {
-                if !annotation.annotation.visible() {
-                    continue;
-                }
-                let source_staff = annotation.track().staff().index();
-                // Only recover from hidden staves: a visible source staff is
-                // already laid out (and a same-staff duplicate is harmlessly
-                // deduped), but injecting from it would disturb normal spacing.
-                if source_staff == top_staff_index || score.staff_shown(annotation.track().staff())
-                {
-                    continue;
-                }
-                let (kind, placement) = match &annotation.annotation {
-                    Annotation::Tempo(tempo) => {
-                        let text = tempo.text.plain();
-                        if text.is_empty() {
-                            continue;
-                        }
-                        (
-                            DirectionKind::Tempo {
-                                text: String::from(text),
-                            },
-                            tempo.placement,
-                        )
-                    }
-                    Annotation::RehearsalMark(mark) => {
-                        let text = mark.text.plain();
-                        if text.is_empty() {
-                            continue;
-                        }
-                        (
-                            DirectionKind::RehearsalMark {
-                                text: String::from(text),
-                                frame: mark.frame,
-                            },
-                            mark.placement,
-                        )
-                    }
-                    _ => continue,
-                };
-                let already = atom.directions.iter().any(|d| {
-                    d.segment == seg
-                        && d.placement == placement
-                        && match (&d.kind, &kind) {
-                            (
-                                DirectionKind::Tempo { text: a },
-                                DirectionKind::Tempo { text: b },
-                            ) => a == b,
-                            (
-                                DirectionKind::RehearsalMark { text: a, .. },
-                                DirectionKind::RehearsalMark { text: b, .. },
-                            ) => a == b,
-                            _ => false,
-                        }
-                });
-                if !already {
-                    atom.directions.push(DirectionAtom {
-                        kind,
-                        x,
-                        segment: seg,
-                        placement,
-                        measure: atom.ordinal,
-                    });
-                }
-            }
+/// One system-level direction of an annotation, with its placement: tempo
+/// and rehearsal marks carry `systemFlag` (`styledef.cpp:1155`).
+fn system_direction(annotation: &Annotation) -> Option<(DirectionKind, Placement)> {
+    match annotation {
+        Annotation::Tempo(tempo) => {
+            let text = tempo.text.plain();
+            (!text.is_empty()).then(|| {
+                (
+                    DirectionKind::Tempo {
+                        text: String::from(text),
+                    },
+                    tempo.placement,
+                )
+            })
         }
+        Annotation::RehearsalMark(mark) => {
+            let text = mark.text.plain();
+            (!text.is_empty()).then(|| {
+                (
+                    DirectionKind::RehearsalMark {
+                        text: String::from(text),
+                        frame: mark.frame,
+                    },
+                    mark.placement,
+                )
+            })
+        }
+        _ => None,
     }
 }
 
-/// Per-system variant: injects into the top visible staff of each system, so a
-/// system that hides the score's global top staff (empty-staff hiding) still
-/// receives its system objects. // Port of `System::layoutSystem`: system
-/// objects (`systemFlag`, `styledef.cpp:1155`) are laid out on the system's top
-/// staff, which may differ per system when staves are hidden.
-pub(crate) fn inject_system_directions_for_systems(
+/// Port of `System::layoutSystem`: system objects (`systemFlag`,
+/// `styledef.cpp:1155`) are engraved once on the system's top visible staff.
+/// A hidden source staff is never laid out, so copy its marks there, at that
+/// staff's aligned segment x.
+pub(crate) fn inject_system_directions(
     all: &mut [Vec<MeasureAtom>],
     score: &Score,
     staffs: &[crate::staffs::StaffInfo],
     systems: &[crate::breaking::SystemPlan],
 ) {
     for system in systems {
-        let Some(&top_slot) = system.visible_staves.first() else {
+        let Some(&top) = system.visible_staves.first() else {
             continue;
         };
-        let Some(top_staff) = staffs.get(top_slot) else {
+        let Some(top_index) = staffs.get(top).map(|staff| staff.index) else {
             continue;
         };
-        let top_score_index = top_staff.index;
-        let Some(staff_atoms) = all.get_mut(top_slot) else {
+        let Some(atoms) = all.get_mut(top) else {
             continue;
         };
-        let end = (system.first + system.count).min(staff_atoms.len());
-        for atom in staff_atoms[system.first..end].iter_mut() {
+        let end = (system.first + system.count).min(atoms.len());
+        for atom in &mut atoms[system.first..end] {
             let Some(measure) = score.measures.get(atom.ordinal) else {
                 continue;
             };
-            for (segment_number, segment) in measure.segments.iter().enumerate() {
-                let seg = segment_number as u16;
-                let x = atom.segment_bases.get(segment_number).copied().unwrap_or(0);
+            for (number, segment) in measure.segments.iter().enumerate() {
+                let seg = number as u16;
+                let x = atom.segment_bases.get(number).copied().unwrap_or(0);
                 for annotation in &segment.annotations {
-                    if !annotation.annotation.visible() {
-                        continue;
-                    }
-                    let source_staff = annotation.track().staff().index();
-                    if source_staff == top_score_index
-                        || score.staff_shown(annotation.track().staff())
+                    let staff = annotation.track().staff();
+                    if !annotation.annotation.visible()
+                        || staff.index() == top_index
+                        || score.staff_shown(staff)
                     {
                         continue;
                     }
-                    let (kind, placement) = match &annotation.annotation {
-                        Annotation::Tempo(tempo) => {
-                            let text = tempo.text.plain();
-                            if text.is_empty() {
-                                continue;
-                            }
-                            (
-                                DirectionKind::Tempo {
-                                    text: String::from(text),
-                                },
-                                tempo.placement,
-                            )
-                        }
-                        Annotation::RehearsalMark(mark) => {
-                            let text = mark.text.plain();
-                            if text.is_empty() {
-                                continue;
-                            }
-                            (
-                                DirectionKind::RehearsalMark {
-                                    text: String::from(text),
-                                    frame: mark.frame,
-                                },
-                                mark.placement,
-                            )
-                        }
-                        _ => continue,
+                    let Some((kind, placement)) = system_direction(&annotation.annotation) else {
+                        continue;
                     };
-                    let already = atom.directions.iter().any(|d| {
-                        d.segment == seg
-                            && d.placement == placement
-                            && match (&d.kind, &kind) {
-                                (
-                                    DirectionKind::Tempo { text: a },
-                                    DirectionKind::Tempo { text: b },
-                                ) => a == b,
-                                (
-                                    DirectionKind::RehearsalMark { text: a, .. },
-                                    DirectionKind::RehearsalMark { text: b, .. },
-                                ) => a == b,
-                                _ => false,
-                            }
-                    });
-                    if !already {
+                    if !atom
+                        .directions
+                        .iter()
+                        .any(|direction| direction.segment == seg && direction.kind == kind)
+                    {
                         atom.directions.push(DirectionAtom {
                             kind,
                             x,
@@ -4044,6 +3946,7 @@ pub(crate) fn inject_system_directions_for_systems(
         }
     }
 }
+
 pub fn compute(score: &Score) -> Vec<Vec<MeasureAtom>> {
     compute_with_options(score, &EngraveOptions::default())
 }
@@ -4253,14 +4156,6 @@ pub fn compute_with_metrics(
             atom.directions
                 .retain(|direction| !matches!(direction.kind, DirectionKind::Tempo { .. }));
         }
-    }
-    // System objects (tempo, rehearsal mark) have `systemFlag` true in
-    // MuseScore (`styledef.cpp:1155` TempoText, rehearsal marks likewise) and
-    // are engraved once above the top staff (`System::layoutSystem`). When
-    // they are attached to a hidden staff's track, the hidden staff is never
-    // laid out, so collect them into the top visible staff here.
-    if let Some(top_staff) = staffs.first() {
-        inject_system_directions(&mut all, score, top_staff.index);
     }
     // A `\breathe` on the last beat is stored by the reader in a Breath
     // segment at the *next* measure's start tick (Morandi measures 5 and

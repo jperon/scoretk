@@ -70,21 +70,6 @@ fn counts(score: &Score) -> (usize, usize) {
 }
 
 #[test]
-fn tempo_and_rehearsal_mark_on_hidden_staff_render_on_top_visible_staff() {
-    // Marks live on staff 0's track, but staff 0 is hidden: they must be
-    // drawn above staff 1 (the first visible staff), not lost.
-    let (tempo, mark) = counts(&score_with_marks(true));
-    assert!(
-        tempo > 0,
-        "tempo on hidden staff must be rendered, got {tempo}"
-    );
-    assert!(
-        mark > 0,
-        "rehearsal mark on hidden staff must be rendered, got {mark}"
-    );
-}
-
-#[test]
 fn system_marks_from_hidden_staff_match_normal_top_staff_rendering() {
     // Same marks, but on a visible top staff: the hidden-staff case must
     // produce the same number of rendered items (no loss, no duplication).
