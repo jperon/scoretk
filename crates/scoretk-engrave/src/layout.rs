@@ -160,6 +160,9 @@ pub struct PageSpec {
     /// Verovio `condense: "auto"` / MuseScore `hideEmptyStaves`: hide staves
     /// with no note in a system, except the first system.
     pub hide_empty_staves: bool,
+    /// Ne pas masquer les portées vides du premier système
+    /// (`dontHideStavesInFirstSystem`, défaut vrai comme MuseScore).
+    pub dont_hide_staves_in_first_system: bool,
 }
 
 impl Default for PageSpec {
@@ -214,6 +217,7 @@ impl Default for PageSpec {
             text_scale: 1.0,
             user_text_scale: 1.0,
             hide_empty_staves: false,
+            dont_hide_staves_in_first_system: true,
         }
     }
 }
@@ -295,7 +299,11 @@ impl PageSpec {
             spec.lyric_font_size =
                 print.lyric_font_size * options.lyric_size / crate::options::VEROVIO_LYRIC_SIZE;
         }
-        spec.hide_empty_staves = options.hide_empty_staves;
+        if options.hide_empty_staves {
+            spec.hide_empty_staves = true;
+            // Verovio `condense: "auto"` keeps the first system (`condenseFirstPage: false`).
+            spec.dont_hide_staves_in_first_system = true;
+        }
         spec.title_frame_height = print.title_frame_height;
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
@@ -377,7 +385,11 @@ impl PageSpec {
                 }),
             text_scale: 1.0,
             user_text_scale: 1.0,
-            hide_empty_staves: false,
+            // Port of MuseScore `StyleDef::hideEmptyStaves` /
+            // `dontHideStavesInFirstSystem` (`styledef.cpp`): the style drives
+            // the default; options may force hiding on (Verovio condense).
+            hide_empty_staves: style.hide_empty_staves,
+            dont_hide_staves_in_first_system: style.dont_hide_staves_in_first_system,
         }
     }
 
