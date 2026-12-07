@@ -34,8 +34,8 @@ use alloc::vec::Vec;
 use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
     ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType,
-    Placement, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId, StemDirection,
-    StyleSettings, TimeSig, Track, Transpose,
+    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
+    StemDirection, StyleSettings, TimeSig, Track, Transpose,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -285,7 +285,7 @@ pub enum DirectionKind {
     },
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
-    RehearsalMark { text: String },
+    RehearsalMark { text: String, frame: RehearsalFrame },
     /// Label and span of a volta spanner (`engraving/dom/volta.h`), 11 pt
     /// (`styledef.cpp:620`). Kept once per spanned measure on the top staff,
     /// like a repeat mark, since a volta is a system decoration: each system
@@ -2841,6 +2841,7 @@ fn compute_staff(
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::RehearsalMark {
                                     text: String::from(text),
+                                    frame: mark.frame,
                                 },
                                 x,
                                 segment: seg,

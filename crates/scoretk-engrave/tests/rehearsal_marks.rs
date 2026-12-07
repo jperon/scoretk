@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Rehearsal marks: the style's square frame is ink, and the framed shape is
+//! what autoplace must clear of the measure number and the tempo of the same
+//! segment.
+//!
+//! Sources: `styledef.cpp:1369-1379` (frame type, padding 0.5 sp, width
+//! 0.16 sp, min distance 0.5 sp), `textbase.cpp:1837-1869` (frame = ink bbox
+//! grown by padding + half the pen width, layout bbox grown by half the pen
+//! width), `tdraw.cpp:1702-1725` (pen of width `frameWidth`, no brush) and
+//! `autoplace.cpp:75-119` (minDistance above the north skyline of the whole
+//! shape).
+
+use scoretk_core::model::{
+    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
+    Part, RehearsalFrame, RehearsalMark, Score, Segment, SegmentItem, SegmentType, Staff, Tempo,
+    Track,
+};
+use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
+
+type Box = (i32, i32, i32, i32);
+
+fn bbox_of(items: impl Iterator<Item = Box>) -> Box {
+    let mut result = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for (x0, y0, x1, y1) in items {
+        result.0 = result.0.min(x0);
+        result.1 = result.1.min(y0);
+        result.2 = result.2.max(x1);
+        result.3 = result.3.max(y1);
+    }
+    result
+}
+
+fn bounds(list: &DisplayList, kind: ItemKind) -> Vec<Box> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == kind)
+        .filter_map(|item| item.bbox(list))
+        .collect()
+}
+
+fn overlaps(a: Box, b: Box) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+fn one_measure_score(mark: RehearsalMark, tempo: bool) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+    let track = Track::from_raw(0);
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    let note = score.add_note(Note::new(67, 14));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut chord_rest = ChordRest::chord(Duration::whole());
+    chord_rest.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+    segment.add_annotation(track, Annotation::RehearsalMark(mark));
+    if tempo {
+        segment.add_annotation(
+            track,
+            Annotation::Tempo(Tempo::new("<sym>metNoteQuarterUp</sym> = 100")),
+        );
+    }
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn square_frame_uses_the_style_padding_and_width() {
+    let mut score = one_measure_score(RehearsalMark::new("Refrain 1"), false);
+    score
+        .engraving
+        .style
+        .set_value("rehearsalMarkFramePadding", "0.5");
+    score
+        .engraving
+        .style
+        .set_value("rehearsalMarkFrameWidth", "0.16");
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+
+    let strokes: Vec<&DisplayItem> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::RehearsalMark)
+        .filter(|item| matches!(item.geometry, Geometry::Rect { .. }))
+        .collect();
+    assert_eq!(strokes.len(), 4, "a square frame is four strokes");
+    let ink = bbox_of(
+        page.items
+            .iter()
+            .filter(|item| item.kind == ItemKind::RehearsalMark)
+            .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+            .filter_map(|item| item.bbox(&page)),
+    );
+    let frame = bbox_of(strokes.iter().filter_map(|item| item.bbox(&page)));
+    let padding = SP / 2;
+    let width = (16 * SP) / 100;
+    assert_eq!(frame.0, ink.0 - padding - width);
+    assert_eq!(frame.1, ink.1 - padding - width);
+    assert_eq!(frame.2, ink.2 + padding + width);
+    assert_eq!(frame.3, ink.3 + padding + width);
+    // `tdraw.cpp:1711`: the frame is a pen stroke, not a filled rectangle.
+    assert!(strokes.iter().all(|item| match item.geometry {
+        Geometry::Rect { w, h, .. } => w == width || h == width,
+        _ => false,
+    }));
+}
+
+#[test]
+fn framed_mark_clears_the_measure_number_of_the_next_system() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    for index in 0..2 {
+        let mut measure = Measure::new(index, Fraction::ZERO, Fraction::new(4, 4));
+        let track = Track::from_raw(0);
+        let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+        measure.add_segment(clef);
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut chord_rest = ChordRest::chord(Duration::whole());
+        chord_rest.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+        if index == 1 {
+            segment.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Couplet 1")),
+            );
+        }
+        measure.add_segment(segment);
+        if index == 0 {
+            measure.line_break = true;
+        }
+        score.add_measure(measure);
+    }
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let numbers = bounds(&page, ItemKind::Text);
+    assert!(
+        !numbers.is_empty(),
+        "the second system carries a measure number"
+    );
+    for number in numbers {
+        assert!(
+            !overlaps(mark, number),
+            "the framed rehearsal mark must clear the measure number: {mark:?} vs {number:?}"
+        );
+    }
+}
+
+#[test]
+fn tempo_of_the_same_segment_sits_right_of_the_mark() {
+    let score = one_measure_score(RehearsalMark::new("Intro"), true);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let tempo = bbox_of(bounds(&page, ItemKind::Tempo).into_iter());
+    assert!(
+        tempo.0 >= mark.2,
+        "tempo must start to the right of the mark: {mark:?} vs {tempo:?}"
+    );
+    assert!(
+        mark.1 < tempo.3 && tempo.1 < mark.3,
+        "tempo and mark must share one line: {mark:?} vs {tempo:?}"
+    );
+}
+
+#[test]
+fn no_frame_when_the_mark_declines_it() {
+    let mut mark = RehearsalMark::new("A");
+    mark.frame = RehearsalFrame::NoFrame;
+    let score = one_measure_score(mark, false);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    assert!(
+        !page
+            .items
+            .iter()
+            .any(|item| item.kind == ItemKind::RehearsalMark
+                && matches!(item.geometry, Geometry::Rect { .. })),
+        "a mark with no frame must draw text only"
+    );
+}

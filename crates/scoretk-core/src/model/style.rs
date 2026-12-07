@@ -191,6 +191,14 @@ pub struct StyleSettings {
     /// Minimum horizontal overlap for two outlines to constrain each other
     /// (`Sid::skylineMinHorizontalClearance`, 0.25 sp). // `styledef.cpp:750`.
     pub skyline_min_horizontal_clearance_sp: f64,
+    /// Square rehearsal-mark frame: padding around the ink (0.5 sp), pen
+    /// width (0.16 sp) and clearance required by autoplace (0.5 sp).
+    /// `styledef.cpp:1369-1379` (`rehearsalMarkFrameType` is SQUARE,
+    /// `rehearsalMarkFramePadding`, `rehearsalMarkFrameWidth`,
+    /// `rehearsalMarkMinDistance`).
+    pub rehearsal_mark_frame_padding_sp: f64,
+    pub rehearsal_mark_frame_width_sp: f64,
+    pub rehearsal_mark_min_distance_sp: f64,
     /// Offset of the first lyric line below the bottom staff line
     /// (`Sid::lyricsPosBelow`, 3 sp). // `styledef.cpp:75`.
     pub lyrics_pos_below_sp: f64,
@@ -329,6 +337,10 @@ impl StyleSettings {
             // 4.7.4 defaults (`engraving/style/styledef.cpp:75-79,749-750`).
             min_vertical_distance_sp: 0.5,
             skyline_min_horizontal_clearance_sp: 0.25,
+            // `styledef.cpp:1370,1371,1379`.
+            rehearsal_mark_frame_padding_sp: 0.5,
+            rehearsal_mark_frame_width_sp: 0.16,
+            rehearsal_mark_min_distance_sp: 0.5,
             lyrics_pos_below_sp: 3.0,
             lyrics_min_top_distance_sp: 1.0,
             lyrics_min_bottom_distance_sp: 1.5,
@@ -451,6 +463,15 @@ impl StyleSettings {
             }
             "skylineMinHorizontalClearance" => {
                 Self::set_positive(&mut self.skyline_min_horizontal_clearance_sp, value);
+            }
+            "rehearsalMarkFramePadding" => {
+                Self::set_number(&mut self.rehearsal_mark_frame_padding_sp, value);
+            }
+            "rehearsalMarkFrameWidth" => {
+                Self::set_number(&mut self.rehearsal_mark_frame_width_sp, value);
+            }
+            "rehearsalMarkMinDistance" => {
+                Self::set_number(&mut self.rehearsal_mark_min_distance_sp, value);
             }
             // `lyricsPosBelow` is a PointF in MuseScore; only its y matters
             // for the vertical pass (`lyricslayout.cpp:849`).
