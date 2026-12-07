@@ -148,12 +148,22 @@ pub const DYNAMICS_FONT_SIZE: f64 = 10.0;
 pub const DYNAMICS_POS_ABOVE: i32 = -SP;
 pub const DYNAMICS_POS_BELOW: i32 = 2 * SP;
 pub const TEMPO_FONT_SIZE: f64 = 12.0;
-pub const TEMPO_SYMBOL_SIZE: f64 = 20.0; // tempoMusicalSymbolSize, :2074
+/// Metronome figure inside a tempo run (`tempoMusicalSymbolSize`, 20 pt,
+/// `styledef.cpp:2074`): a `<sym>` fragment of the tempo text takes
+/// `MUSIC_SYMBOL_SIZE` from the tempo style (`dom/textbase.cpp:899-905`),
+/// so it also follows `tempoFontSpatiumDependent` (`:1151`, true). The
+/// separate `metronomeFont*` style (`:1192-1195`) is not used here.
+pub const TEMPO_SYMBOL_SIZE: f64 = 20.0;
 pub const TEMPO_POS_ABOVE: i32 = -2 * SP;
 pub const TEMPO_POS_BELOW: i32 = 3 * SP;
 pub const STAFF_TEXT_FONT_SIZE: f64 = 10.0;
 pub const STAFF_TEXT_POS_ABOVE: i32 = -SP;
 pub const STAFF_TEXT_POS_BELOW: i32 = 5 * SP / 2;
+/// Expression text (`expressionFontSize` 11 pt, `styledef.cpp:1131`) and
+/// system text (`systemTextFontSize` 10 pt, `:1293`): both spatium-dependent
+/// like the staff text above.
+pub const EXPRESSION_FONT_SIZE: f64 = 11.0;
+pub const SYSTEM_TEXT_FONT_SIZE: f64 = 10.0;
 /// Lyric text (`lyricsOddFontSize` 10 pt, `engraving/style/styledef.cpp:878`;
 /// the MuseScore 4.7.4 default lyricist style size). With `harmonyFontSize`
 /// below it gives the 12/10 ratio a chord symbol keeps against the drawn

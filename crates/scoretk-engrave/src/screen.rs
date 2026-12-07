@@ -236,7 +236,9 @@ mod tests {
         assert_eq!(text.printable_width, plain.printable_width);
         assert_eq!(zoomed.user_text_scale, 1.0);
         assert_eq!(text.user_text_scale, 2.0);
-        let em = crate::layout::text_em;
+        let em = |spec: &PageSpec, size: f64| {
+            crate::layout::text_em(size, spec.spatium_mm, false, spec.user_text_scale)
+        };
         assert_eq!(em(&text, 10.0), 2 * em(&plain, 10.0));
     }
 

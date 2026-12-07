@@ -64,7 +64,12 @@ pub(crate) struct CreditLayout {
 /// `text_em` already carries the caller's text multiplier; the automatic
 /// screen fit of a title frame applies on top of it.
 pub(crate) fn frame_text_em(spec: &PageSpec, font_size: f64) -> i32 {
-    (text_em(spec, font_size) as f64 * spec.text_scale) as i32
+    // Frame text (title, composer, copyright) is spatium-independent:
+    // `titleFontSpatiumDependent` and its siblings are false
+    // (`styledef.cpp:829-880,1550-1600`), so its physical point size is
+    // divided by the page's own spatium.
+    (text_em(font_size, spec.spatium_mm, false, spec.user_text_scale) as f64 * spec.text_scale)
+        as i32
 }
 
 struct Block {

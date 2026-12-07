@@ -217,6 +217,12 @@ pub struct StyleSettings {
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:104,106`.
     pub lyrics_font_size: f64,
     pub lyrics_font_spatium_dependent: bool,
+    /// Whether measure numbers follow the staff space
+    /// (`measureNumberFontSpatiumDependent`). MuseScore 4.7.4 defaults to
+    /// false (`engraving/style/styledef.cpp:1212`), but 4.7.3 and earlier
+    /// style files (including the Adeste witness) carry true, so the value
+    /// read from the score is what the engraver must use.
+    pub measure_number_font_spatium_dependent: bool,
     /// Offset of the first lyric line below the bottom staff line
     /// (`Sid::lyricsPosBelow`, 3 sp). // `styledef.cpp:75`.
     pub lyrics_pos_below_sp: f64,
@@ -364,6 +370,10 @@ impl StyleSettings {
             // `styledef.cpp:104,106`: 10 pt, spatium-dependent.
             lyrics_font_size: 10.0,
             lyrics_font_spatium_dependent: true,
+            // `styledef.cpp:1212` (4.7.4) is false; MuseScore 3.x scaled
+            // measure numbers with the staff, and 4.x scores saved by 4.7.3
+            // carry true in their style file.
+            measure_number_font_spatium_dependent: legacy,
             lyrics_pos_below_sp: 3.0,
             lyrics_min_top_distance_sp: 1.0,
             lyrics_min_bottom_distance_sp: 1.5,
@@ -509,6 +519,9 @@ impl StyleSettings {
             "lyricsOddFontSize" => Self::set_positive(&mut self.lyrics_font_size, value),
             "lyricsOddFontSpatiumDependent" => {
                 self.lyrics_font_spatium_dependent = flag(value);
+            }
+            "measureNumberFontSpatiumDependent" => {
+                self.measure_number_font_spatium_dependent = flag(value);
             }
             // `lyricsPosBelow` is a PointF in MuseScore; only its y matters
             // for the vertical pass (`lyricslayout.cpp:849`).
