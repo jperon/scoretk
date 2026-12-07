@@ -35,7 +35,7 @@ use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
     ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType,
     Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
-    StemDirection, StyleSettings, TimeSig, Track, Transpose,
+    StemDirection, StyleSettings, TimeSig, Track, Transpose, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -351,6 +351,21 @@ pub struct DirectionAtom {
     pub placement: Placement,
     /// Index of the source measure.
     pub measure: usize,
+    /// User offset from the `.mscx` (`<offset x="…" y="…"/>`), in fixed units
+    /// of a staff space: `x` to the right, `y` down. It is applied after the
+    /// automatic placement, as `EngravingItem::pos()` adds `m_offset` to
+    /// `ldata()->pos()` (`engraving/dom/engravingitem.h`).
+    pub offset: Option<(i32, i32)>,
+}
+
+/// Converts a model offset in staff spaces to fixed units of a staff space.
+fn direction_offset(offset: Option<UserOffset>) -> Option<(i32, i32)> {
+    offset.map(|offset| {
+        (
+            (offset.x * f64::from(SP)).round() as i32,
+            (offset.y * f64::from(SP)).round() as i32,
+        )
+    })
 }
 
 /// SMuFL glyph of a dynamic text. // Port of the `DYNAMIC_TYPES` table
@@ -2907,6 +2922,7 @@ fn compute_staff(
                                 segment: seg,
                                 placement: dynamic.placement,
                                 measure: ordinal,
+                                offset: direction_offset(annotation.offset),
                             });
                         }
                     }
@@ -2934,6 +2950,7 @@ fn compute_staff(
                                 segment: seg,
                                 placement: tempo.placement,
                                 measure: ordinal,
+                                offset: direction_offset(annotation.offset),
                             });
                         }
                     }
@@ -2959,6 +2976,7 @@ fn compute_staff(
                                 segment: seg,
                                 placement: annotation.annotation.placement(),
                                 measure: ordinal,
+                                offset: direction_offset(annotation.offset),
                             });
                         }
                     }
@@ -2976,6 +2994,7 @@ fn compute_staff(
                                 segment: seg,
                                 placement: mark.placement,
                                 measure: ordinal,
+                                offset: direction_offset(annotation.offset),
                             });
                         }
                     }
@@ -2999,6 +3018,7 @@ fn compute_staff(
                                 segment: seg,
                                 placement: harmony.placement,
                                 measure: ordinal,
+                                offset: direction_offset(annotation.offset),
                             });
                         }
                     }
@@ -3813,6 +3833,7 @@ fn compute_staff(
                                 segment: seg,
                                 placement: breath.placement,
                                 measure: ordinal,
+                                offset: None,
                             });
                         }
                     }
@@ -4022,6 +4043,7 @@ pub(crate) fn inject_system_directions(
                             segment: seg,
                             placement,
                             measure: atom.ordinal,
+                            offset: None,
                         });
                     }
                 }
@@ -4226,6 +4248,7 @@ pub fn compute_with_metrics(
                     segment: 0,
                     placement: Placement::Above,
                     measure: atom.ordinal,
+                    offset: None,
                 });
             }
         }

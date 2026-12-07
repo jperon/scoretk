@@ -4602,6 +4602,20 @@ fn place_directions(
                     }
                 }
             }
+            // `EngravingItem::pos()` is `ldata()->pos() + m_offset`
+            // (`engraving/dom/engravingitem.h`) : le décalage utilisateur
+            // s'ajoute après le placement automatique. L'autoplace mesure la
+            // forme sans ce décalage (`systemPos() - offset()`,
+            // `autoplace.cpp:210` de 5.0) et le remet dans l'entrée de skyline
+            // (`:219`). 4.7.4 le laisse dans la forme mesurée et ajoutée
+            // (`autoplace.cpp:78,121-123`), mais le témoin Adeste ne collisionne
+            // pas : les deux versions donnent la même position ici.
+            if let Some((dx, dy)) = direction.offset {
+                let (dx, dy) = (staff_len(dx, staff_mag), staff_len(dy, staff_mag));
+                for item in &mut out.items[start..] {
+                    item.translate(dx, dy);
+                }
+            }
             base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
         }
         measure_x += grids[measure].end();

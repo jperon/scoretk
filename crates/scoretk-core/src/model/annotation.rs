@@ -54,6 +54,22 @@ pub enum Placement {
     Below,
 }
 
+/// Décalage utilisateur d'une annotation, en espaces de portée.
+///
+/// Correspond à la propriété `OFFSET` d'`EngravingItem`
+/// (`engraving/dom/engravingitem.h`, `PointF m_offset`), lue du
+/// `<offset x="…" y="…"/>` du `.mscx` (`TRead::readItemProperties`,
+/// `engraving/rw/read410/tread.cpp`). `y` croît vers le bas, comme dans
+/// MuseScore : le décalage s'ajoute après le placement automatique
+/// (`EngravingItem::pos()` = `ldata()->pos() + m_offset`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UserOffset {
+    /// Décalage horizontal, en espaces (positif vers la droite).
+    pub x: f64,
+    /// Décalage vertical, en espaces (positif vers le bas).
+    pub y: f64,
+}
+
 /// Cadre d'un repère de répétition.
 ///
 /// Correspond à `FrameType` dans `engraving/dom/textbase.h`, propriété

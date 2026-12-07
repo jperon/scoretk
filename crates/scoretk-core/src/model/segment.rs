@@ -31,7 +31,7 @@
 //! `nb_portées * VOICES`, et l'index est [`Track::raw`], exactement comme
 //! `Segment::_elist` dans MuseScore.
 
-use super::annotation::{Annotation, Placement};
+use super::annotation::{Annotation, Placement, UserOffset};
 use super::chord::ChordRest;
 use super::fraction::Tick;
 use super::ids::{Track, VOICES};
@@ -244,12 +244,19 @@ pub struct SegmentAnnotation {
     pub track: Track,
     /// Annotation elle-même.
     pub annotation: Annotation,
+    /// Décalage utilisateur de l'annotation (`<offset>` du `.mscx`), en
+    /// espaces de portée ; `None` quand l'élément n'en porte pas.
+    pub offset: Option<UserOffset>,
 }
 
 impl SegmentAnnotation {
     /// Construit une annotation de segment rattachée à une piste.
     pub fn new(track: Track, annotation: Annotation) -> Self {
-        Self { track, annotation }
+        Self {
+            track,
+            annotation,
+            offset: None,
+        }
     }
 
     /// Piste de l'annotation.

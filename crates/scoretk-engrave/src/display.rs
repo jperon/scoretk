@@ -349,16 +349,22 @@ impl DisplayItem {
         }
     }
 
-    /// Moves one drawn item down by `dy`, used by lyric autoplace.
-    pub fn translate_y(&mut self, dy: i32) {
+    /// Moves one drawn item by `(dx, dy)`, used by lyric autoplace and by the
+    /// user offset of a direction.
+    pub fn translate(&mut self, dx: i32, dy: i32) {
         match &mut self.geometry {
-            Geometry::Glyph { y, .. }
-            | Geometry::Path { y, .. }
-            | Geometry::Text { y, .. }
-            | Geometry::Scaled { y, .. }
-            | Geometry::Rect { y, .. } => *y += dy,
-            Geometry::Beam { y1, y2, .. } => {
+            Geometry::Glyph { x, y, .. }
+            | Geometry::Path { x, y, .. }
+            | Geometry::Text { x, y, .. }
+            | Geometry::Scaled { x, y, .. }
+            | Geometry::Rect { x, y, .. } => {
+                *x += dx;
+                *y += dy;
+            }
+            Geometry::Beam { x1, y1, x2, y2, .. } => {
+                *x1 += dx;
                 *y1 += dy;
+                *x2 += dx;
                 *y2 += dy;
             }
             Geometry::Curve(path) => {
@@ -370,10 +376,16 @@ impl DisplayItem {
                     &mut path.back1,
                     &mut path.back2,
                 ] {
+                    point.0 += dx;
                     point.1 += dy;
                 }
             }
         }
+    }
+
+    /// Moves one drawn item down by `dy`, used by lyric autoplace.
+    pub fn translate_y(&mut self, dy: i32) {
+        self.translate(0, dy);
     }
 
     /// Scales one item to a staff's magnitude around its staff's top line.
