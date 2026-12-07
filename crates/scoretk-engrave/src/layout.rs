@@ -37,7 +37,7 @@ use scoretk_smufl::{anchor, glyph, glyph_index, text_advance, text_glyph, units_
 
 use crate::atoms::{
     flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, LyricAtom, MeasureAtom,
-    RepeatClass,
+    MelismaEnd, RepeatClass,
 };
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::skyline::Skyline;
@@ -2499,6 +2499,59 @@ fn place_stanza(
     );
 }
 
+/// Right edge of the glyph a melisma line ends on.
+///
+/// // Port of `LyricsLayout::lyricsLineEndX` (`lyricslayout.cpp:822-829`):
+/// for the last chord of the melisma, MuseScore takes `downNote()` when the
+/// stem is up and `upNote()` otherwise; a rest ends on its own right edge.
+fn melisma_end_right(event: &Atom, x: i32, mag: i32) -> i32 {
+    if let Some(chord) = &event.chord {
+        // `ChordAtom::notes` is sorted by line, so the down note is the last
+        // one and the up note the first.
+        let index = if chord.stem_up {
+            chord.notes.len().saturating_sub(1)
+        } else {
+            0
+        };
+        let Some(note) = chord.notes.get(index) else {
+            return x;
+        };
+        let Some(head) = glyph(note.head) else {
+            return x;
+        };
+        // `ChordLayout::layoutChords2` (`chordlayout.cpp:2309-2410`): a head
+        // a second from the previous one moves to the other side of the
+        // stem. `place_chord` follows the beam's direction there; only the
+        // chord's own direction is known here.
+        let mut mirrored = false;
+        for pair in chord.notes[..=index].windows(2) {
+            if pair[1].line - pair[0].line <= 1 {
+                mirrored = !mirrored;
+            }
+        }
+        let head_x = if mirrored {
+            let width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), mag);
+            if chord.stem_up {
+                x - width
+            } else {
+                x + width
+            }
+        } else {
+            x
+        };
+        return head_x + staff_len(units_to_fixed(head.bbox[2]), mag);
+    }
+    match event.kind {
+        AtomKind::Rest { duration, .. } => {
+            let width = glyph(rest_name(duration))
+                .map(|glyph| units_to_fixed(glyph.bbox[2] - glyph.bbox[0]))
+                .unwrap_or(SP);
+            x + staff_len(width, mag)
+        }
+        _ => x,
+    }
+}
+
 /// Hyphens and melisma extender lines of one system.
 ///
 /// `LyricsLayout::createOrRemoveLyricsLine` (`lyricslayout.cpp:383-504`)
@@ -2570,35 +2623,39 @@ fn plan_lyric_lines(
             let text_right = *x + staff_len(SP / 2, mag) - advance / 2 + ink_right;
 
             if lyric.melisma {
-                // `LyricsLayout::createOrRemoveLyricsLine` ends the line at
-                // `Lyrics::endTick()`. When there is no later syllable in
-                // this system, the next same-verse lyric (or the system's
-                // right edge) is only a fallback: a melisma with its own
-                // `<ticks_f>` must not run under unrelated words.
-                let end = lyric
-                    .melisma_end
-                    .and_then(|(measure, segment)| {
-                        events
-                            .iter()
-                            .filter(|(_, event)| {
-                                event.measure == measure
-                                    && usize::from(event.segment) >= usize::from(segment)
-                            })
-                            .map(|(x, _)| *x)
-                            .min()
-                    })
-                    .or_else(|| {
-                        events[index + 1..]
-                            .iter()
-                            .find(|(_, later)| {
-                                later.lyrics.iter().any(|later| later.verse == lyric.verse)
-                            })
-                            .map(|(next, _)| *next)
-                    })
-                    .unwrap_or(right);
+                // `LyricsLine::doComputeEndElement` (`dom/lyricsline.cpp:
+                // 147-156`) ends the line on the last chord/rest it spans,
+                // and `lyricsLineEndX` (`lyricslayout.cpp:822-829`) takes the
+                // right edge of that chord's notehead. A line continuing on
+                // the next system reaches the system's right edge.
+                let end = match lyric.melisma_end {
+                    Some(MelismaEnd::Segment(measure, segment))
+                    | Some(MelismaEnd::Temp(measure, segment)) => events
+                        .iter()
+                        .find(|(_, later)| {
+                            later.measure == measure
+                                && later.segment == segment
+                                && later.voice == event.voice
+                        })
+                        .map_or(right, |(x, later)| melisma_end_right(later, *x, mag)),
+                    None => right,
+                };
                 let pad = staff_len(spec.lyrics_melisma_pad, mag);
                 let start = text_right + pad;
-                let end = (end - pad).max(start + LYRIC_LINE_WIDTH);
+                // `layoutMelismaLine` (`lyricslayout.cpp:243-251`): a line
+                // shorter than `lyricsMelismaMinLength` is dropped, unless it
+                // is a one-chord TEMP melisma, forced to that length
+                // (`lyricsMelismaForce` is false in 4.7.4, `styledef.cpp:95`).
+                let min = staff_len(LYRIC_MELISMA_MIN, mag);
+                let end = if end - start < min - staff_len(LYRIC_MELISMA_TOLERANCE, mag) {
+                    if matches!(lyric.melisma_end, Some(MelismaEnd::Temp(..))) {
+                        start + min
+                    } else {
+                        continue;
+                    }
+                } else {
+                    end
+                };
                 // `layoutMelismaLine` adds one continuous LineF. A melisma
                 // overrides the hyphen of a `Begin`/`Middle` syllable: there
                 // is only one separator per syllable. The line is drawn for
@@ -5138,7 +5195,12 @@ mod tests {
         let second = Atom {
             // `Lyrics::endTick()` reaches the segment of the next syllable:
             // the line must not run to the system's right edge.
-            lyrics: vec![lyric("nuit", LyricsSyllabic::End, true, Some((0, 2)))],
+            lyrics: vec![lyric(
+                "nuit",
+                LyricsSyllabic::End,
+                true,
+                Some(MelismaEnd::Segment(0, 2)),
+            )],
             ..Atom::at_segment(0, AtomKind::Chord, 1)
         };
         let third = Atom {
@@ -5182,7 +5244,12 @@ mod tests {
         }
         // A melisma overrides the hyphen even on a `Begin` syllable.
         let melisma_begin = Atom {
-            lyrics: vec![lyric("chré", LyricsSyllabic::Begin, true, Some((0, 3)))],
+            lyrics: vec![lyric(
+                "chré",
+                LyricsSyllabic::Begin,
+                true,
+                Some(MelismaEnd::Segment(0, 3)),
+            )],
             ..Atom::at_segment(0, AtomKind::Chord, 2)
         };
         let events = vec![(16 * SP, &melisma_begin), (25 * SP, &fourth)];
@@ -5199,6 +5266,100 @@ mod tests {
             - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
             - spec.lyrics_dash_width / 2;
         assert_eq!(lines[0].origin().1, expected);
+    }
+
+    #[test]
+    fn melisma_ends_on_the_last_spanned_note_head() {
+        let head = staff_len(
+            units_to_fixed(glyph("noteheadBlack").unwrap().bbox[2]),
+            1024,
+        );
+        let chord = |x: i32, segment: u16| Atom {
+            chord: Some(ChordAtom {
+                duration: 4,
+                dots: 0,
+                grace: false,
+                stem_up: true,
+                stem_len: 3584,
+                notes: vec![NoteAtom {
+                    line: 4,
+                    head: "noteheadBlack",
+                    accidental: None,
+                    id: NoteIdentity::default(),
+                }],
+                shared_head: false,
+            }),
+            ..Atom::at_segment(x, AtomKind::Chord, segment)
+        };
+        let mut first = chord(4 * SP, 0);
+        first.lyrics = vec![LyricAtom {
+            verse: 0,
+            text: String::from("a"),
+            stanza: None,
+            syllabic: LyricsSyllabic::Single,
+            melisma: true,
+            placement: Placement::Below,
+            melisma_end: Some(MelismaEnd::Segment(0, 1)),
+        }];
+        let second = chord(16 * SP, 1);
+        let third = chord(25 * SP, 2);
+        let events = vec![(4 * SP, &first), (16 * SP, &second), (25 * SP, &third)];
+        let spec = PageSpec::default();
+        let lines = plan_lyric_lines_items(&events, 5 * SP, 30 * SP, 2 * SP, &spec, &[]);
+        let Geometry::Rect { x, w, .. } = lines[0].geometry else {
+            panic!("a melisma is a rectangle");
+        };
+        // `lyricsLineEndX` (`lyricslayout.cpp:823-827`): the right edge of the
+        // last spanned chord's head, not the next syllable's segment.
+        assert_eq!(x + w, 16 * SP + head);
+    }
+
+    #[test]
+    fn short_melisma_line_is_dropped_unless_temp() {
+        let chord = |x: i32| Atom {
+            chord: Some(ChordAtom {
+                duration: 4,
+                dots: 0,
+                grace: false,
+                stem_up: true,
+                stem_len: 3584,
+                notes: vec![NoteAtom {
+                    line: 4,
+                    head: "noteheadBlack",
+                    accidental: None,
+                    id: NoteIdentity::default(),
+                }],
+                shared_head: false,
+            }),
+            ..Atom::at_segment(x, AtomKind::Chord, 0)
+        };
+        let mut event = chord(10 * SP);
+        event.lyrics = vec![LyricAtom {
+            verse: 0,
+            text: String::from("longsyllable"),
+            stanza: None,
+            syllabic: LyricsSyllabic::Single,
+            melisma: true,
+            placement: Placement::Below,
+            melisma_end: Some(MelismaEnd::Segment(0, 0)),
+        }];
+        let spec = PageSpec::default();
+        // The head's right edge is left of the syllable's ink: no line.
+        {
+            let events = vec![(10 * SP, &event)];
+            assert!(
+                plan_lyric_lines_items(&events, 5 * SP, 30 * SP, 2 * SP, &spec, &[]).is_empty()
+            );
+        }
+        // A TEMP one-chord melisma is forced to `lyricsMelismaMinLength`
+        // (`lyricslayout.cpp:243-251`).
+        event.lyrics[0].melisma_end = Some(MelismaEnd::Temp(0, 0));
+        let events = vec![(10 * SP, &event)];
+        let lines = plan_lyric_lines_items(&events, 5 * SP, 30 * SP, 2 * SP, &spec, &[]);
+        let Geometry::Rect { w, .. } = lines[0].geometry else {
+            panic!("a melisma is a rectangle");
+        };
+        assert_eq!(w, LYRIC_MELISMA_MIN);
     }
 
     #[test]
