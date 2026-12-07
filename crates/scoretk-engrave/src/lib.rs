@@ -1136,6 +1136,95 @@ mod tests {
         );
     }
 
+    /// One 4/4 measure: at tick 0, one eighth chord per `(voice, pitch, stem
+    /// direction)`, then eighth rests filling the bar in voice 0.
+    fn eighth_then_rest_score(chords: &[(u8, u8, scoretk_core::model::StemDirection)]) -> Score {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        for &(voice, pitch, direction) in chords {
+            let note = score.add_note(Note::new(pitch, 14));
+            let mut cr = ChordRest::chord(Duration::eighth());
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            chord.engraving.stem = direction;
+            cr.kind = ChordRestKind::Chord(chord);
+            seg.set_element(Track::new(staff, voice), SegmentItem::ChordRest(cr));
+        }
+        measure.add_segment(seg);
+        // Eighth rests fill the bar so the next segment is not the last one
+        // (the last segment also reserves `barNoteDistance`).
+        for i in 1..8usize {
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+            seg.set_element(
+                Track::new(staff, 0),
+                SegmentItem::ChordRest(ChordRest::rest(Duration::eighth())),
+            );
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        score
+    }
+
+    /// Horizontal gap between the rightmost flag and the first rest.
+    fn flag_to_rest_gap(score: &Score) -> i32 {
+        let engraver = Engraver::from_score(score).unwrap();
+        let page = engraver.page(0);
+        let flag_right = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Flag)
+            .filter_map(|item| item.bbox(&page))
+            .map(|bbox| bbox.2)
+            .max()
+            .expect("a flag");
+        let rest_left = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Rest)
+            .filter_map(|item| item.bbox(&page))
+            .map(|bbox| bbox.0)
+            .min()
+            .expect("a rest");
+        rest_left - flag_right
+    }
+
+    /// The flag of an isolated up-stem eighth is part of the chord's right
+    /// shape: the next segment (a rest here) must start after it plus
+    /// `minNoteDistance`, not exactly at its ink edge.
+    /// // Port of `horizontalspacing.cpp` (`shape.right()` + `minNoteDistance`);
+    /// LilyPond keeps the flag in the note's box (`lily/separation-item.cc`).
+    #[test]
+    fn up_stem_flag_clears_the_following_rest() {
+        let score = eighth_then_rest_score(&[(0, 60, scoretk_core::model::StemDirection::Up)]);
+        let gap = flag_to_rest_gap(&score);
+        assert!(gap >= SP / 4, "flag to rest gap {gap} < {}", SP / 4);
+    }
+
+    /// The flag width is reserved for the chord that carries it: with a
+    /// down-stem voice first, the up-stem voice's flag must still clear the
+    /// next segment (a segment-wide stem direction would miss it).
+    #[test]
+    fn up_stem_flag_clears_the_rest_after_a_down_stem_voice() {
+        let score = eighth_then_rest_score(&[
+            (0, 60, scoretk_core::model::StemDirection::Down),
+            (1, 67, scoretk_core::model::StemDirection::Up),
+        ]);
+        let gap = flag_to_rest_gap(&score);
+        assert!(gap >= SP / 4, "flag to rest gap {gap} < {}", SP / 4);
+    }
+
     #[test]
     fn engraves_a_one_staff_score() {
         let score = one_staff_score();

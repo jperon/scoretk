@@ -2230,29 +2230,44 @@ fn first_chord_stem_up(
         }
         if let SegmentItem::ChordRest(cr) = item {
             if let ChordRestKind::Chord(chord) = &cr.kind {
-                let lines: alloc::vec::Vec<i32> = chord
-                    .notes
-                    .iter()
-                    .map(|nid| {
-                        let note = &score.notes[nid.index()];
-                        note_line(note.tpc, note.pitch, bottom)
-                    })
-                    .collect();
-                let chord_len =
-                    duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
-                let multi_voice = voice_spans.iter().any(|&(voice, start, end)| {
-                    voice != track.voice() as u32 && start < tick + chord_len && tick < end
-                });
-                return Some(stem_up(
-                    &lines,
-                    chord.engraving.stem,
-                    multi_voice,
+                return Some(chord_stem_up(
+                    chord,
+                    cr,
+                    score,
+                    bottom,
+                    tick,
                     track.voice() as u32,
+                    voice_spans,
                 ));
             }
         }
     }
     None
+}
+
+/// Stem direction of one chord, using the same rule as the chord event pass
+/// (`stem_up`). A transposition shifts every line equally, so the
+/// untransposed lines suffice for `auto_stem_up`.
+fn chord_stem_up(
+    chord: &scoretk_core::model::Chord,
+    cr: &scoretk_core::model::ChordRest,
+    score: &Score,
+    bottom: i32,
+    tick: i32,
+    voice: u32,
+    voice_spans: &[(u32, i32, i32)],
+) -> bool {
+    let lines: alloc::vec::Vec<i32> = chord
+        .notes
+        .iter()
+        .filter_map(|nid| score.notes.get(nid.index()))
+        .map(|note| note_line(note.tpc, note.pitch, bottom))
+        .collect();
+    let chord_len = duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
+    let multi_voice = voice_spans
+        .iter()
+        .any(|&(other, start, end)| other != voice && start < tick + chord_len && tick < end);
+    stem_up(&lines, chord.engraving.stem, multi_voice, voice)
 }
 
 fn compute_staff(
@@ -3004,14 +3019,12 @@ fn compute_staff(
                     }
                     let beams = duration.saturating_sub(4);
                     // A traditional flag is drawn only when the chord is not
-                    // beamed. Automatically grouped eighths (`BeamMode::Auto`,
-                    // the common case) are beamed whenever a neighbour forms
-                    // a group, so they never carry a flag and must not reserve
-                    // its width; reserving it there would over-space beamed
-                    // groups (see the `beamed_eighths_do_not_widen` test).
-                    // `cr.engraving.beam_mode` is the model's mode, not the
-                    // atom-computed one, matching the existing `beamed` rule
-                    // used for `stem_length` (`chordlayout.cpp:1067-1075`).
+                    // beamed. `beamed_for_segment` mirrors the page's beam
+                    // groups (`layout::beamed_flags`): a rest separates
+                    // chords, so an isolated eighth followed by rests does
+                    // carry its flag and must reserve its width; reserving it
+                    // for beamed groups would over-space them (see the
+                    // `beamed_eighths_do_not_widen` test).
                     let voice = track as usize;
                     let beamed = voice < 4
                         && beamed_for_segment
@@ -3019,7 +3032,9 @@ fn compute_staff(
                             .and_then(|flags| flags.get(segment_number))
                             .copied()
                             .unwrap_or(false);
-                    let flag_drawn = beams > 0 && !beamed;
+                    // A rest draws a rest glyph, never a chord flag.
+                    let flag_drawn =
+                        beams > 0 && !beamed && matches!(cr.kind, ChordRestKind::Chord(_));
                     if flag_drawn {
                         let flag_w = crate::atoms::flag_name(duration, true)
                             .map(glyph_width)
@@ -3029,7 +3044,24 @@ fn compute_staff(
                                     .map(glyph_width)
                                     .unwrap_or(0),
                             );
-                        min_width = min_width.max(glyph_width("noteheadBlack") + flag_w);
+                        // The flag is part of the chord's right shape, so an
+                        // up-stem flag is followed by the usual
+                        // `minNoteDistance`: reserving only the flag put the
+                        // next segment exactly on its ink edge.
+                        // // Port of `horizontalspacing.cpp` (`shape.right()`
+                        // + `minNoteDistance`); LilyPond keeps the flag in
+                        // the note's box (`lily/separation-item.cc`).
+                        let up = if let ChordRestKind::Chord(chord) = &cr.kind {
+                            chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans)
+                        } else {
+                            false
+                        };
+                        let padding = if up {
+                            (style.min_note_distance_sp * SP as f64) as i32
+                        } else {
+                            0
+                        };
+                        min_width = min_width.max(glyph_width("noteheadBlack") + flag_w + padding);
                     }
                     max_min_width = max_min_width.max(min_width);
                     let this_segment_width = (QUARTER_NOTE_SPACE * stretch
