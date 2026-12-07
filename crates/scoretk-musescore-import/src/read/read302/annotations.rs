@@ -31,7 +31,27 @@ use scoretk_core::model::{
     text_style_defaults, tpc, Annotation, FiguredBass, FiguredBassContLine, FiguredBassItem,
     FiguredBassModifier, Harmony, InstrumentChange, Placement, RehearsalFrame, RehearsalMark,
     RichText, StaffText, SystemText, Tempo, TempoKind, TextFormat, TremoloBar, TremoloBarPoint,
+    UserOffset,
 };
+
+/// Décalage utilisateur d'une annotation (`<offset x="…" y="…"/>`, en espaces).
+///
+/// `TRead::readItemProperties` lit la propriété `OFFSET` d'`EngravingItem`
+/// (`engraving/rw/read410/tread.cpp:529`, `engraving/dom/engravingitem.h`) :
+/// un attribut absent vaut zéro, comme `XmlReader::readPoint`.
+pub(crate) fn read_offset(node: &Node) -> Option<UserOffset> {
+    let offset = node.child("offset")?;
+    let value = |name: &str| {
+        offset
+            .attr(name)
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    Some(UserOffset {
+        x: value("x"),
+        y: value("y"),
+    })
+}
 
 /// Lit une annotation de segment, ou `None` si l'élément n'en est pas une.
 ///

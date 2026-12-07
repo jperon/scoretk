@@ -105,7 +105,7 @@ pub use accidentals::{apply_accidentals, key_alter};
 pub use annotation::{
     text_style_defaults, Annotation, Dynamic, Harmony, HarmonyDegree, HarmonyDegreeKind,
     InstrumentChange, Placement, RehearsalFrame, RehearsalMark, StaffText, SwingParameters,
-    SwingUnit, SystemText, Tempo, TempoKind,
+    SwingUnit, SystemText, Tempo, TempoKind, UserOffset,
 };
 pub use chord::{
     Articulation, ArticulationAnchor, ArticulationType, BeamMode, Chord, ChordRest, ChordRestKind,

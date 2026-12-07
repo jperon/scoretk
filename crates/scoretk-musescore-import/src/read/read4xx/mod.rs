@@ -64,7 +64,7 @@ use scoretk_core::model::{
     LyricsSyllabic, Measure, MidiArticulation, Note, NoteId, Part, Placement, RehearsalFrame,
     RehearsalMark, RichText, Score, Segment, SegmentItem, SegmentType, Staff, StaffText,
     StemDirection, SystemText, Tempo, Tick, TimeSig, TimeSigType, Track, Transpose, TremoloKind,
-    Tuplet, TupletId, TupletNumberType, VeloType, VOICES,
+    Tuplet, TupletId, TupletNumberType, UserOffset, VeloType, VOICES,
 };
 
 /// Vrai si un cadre porte un saut de page (`LayoutBreak` `page`).
@@ -1331,11 +1331,18 @@ impl Reader {
                 }
                 "Dynamic" => {
                     let dynamic = nuances::read_dynamic(child);
-                    self.add_annotation(measure_index, tick, track, Annotation::Dynamic(dynamic));
+                    self.add_annotation(
+                        child,
+                        measure_index,
+                        tick,
+                        track,
+                        Annotation::Dynamic(dynamic),
+                    );
                 }
                 "StaffText" => {
                     let text = read_text_base(child);
                     self.add_annotation(
+                        child,
                         measure_index,
                         tick,
                         track,
@@ -1349,6 +1356,7 @@ impl Reader {
                 "Expression" => {
                     let text = read_text_base(child);
                     self.add_annotation(
+                        child,
                         measure_index,
                         tick,
                         track,
@@ -1362,6 +1370,7 @@ impl Reader {
                 "SystemText" => {
                     let text = read_text_base(child);
                     self.add_annotation(
+                        child,
                         measure_index,
                         tick,
                         track,
@@ -1401,7 +1410,13 @@ impl Reader {
                         }
                         tempo.visible = false;
                     }
-                    self.add_annotation(measure_index, tick, track, Annotation::Tempo(tempo));
+                    self.add_annotation(
+                        child,
+                        measure_index,
+                        tick,
+                        track,
+                        Annotation::Tempo(tempo),
+                    );
                 }
                 "RehearsalMark" => {
                     let text = read_text_base(child);
@@ -1412,6 +1427,7 @@ impl Reader {
                         _ => RehearsalFrame::Rectangle,
                     };
                     self.add_annotation(
+                        child,
                         measure_index,
                         tick,
                         track,
@@ -1448,6 +1464,7 @@ impl Reader {
                             .set_instrument_at(tick, instrument.clone());
                     }
                     self.add_annotation(
+                        child,
                         measure_index,
                         tick,
                         track,
@@ -1461,7 +1478,13 @@ impl Reader {
                 }
                 "Harmony" => {
                     let harmony = self.read_harmony_annotation(child);
-                    self.add_annotation(measure_index, tick, track, Annotation::Harmony(harmony));
+                    self.add_annotation(
+                        child,
+                        measure_index,
+                        tick,
+                        track,
+                        Annotation::Harmony(harmony),
+                    );
                 }
                 // `readMeasure206` (`read500/measureread.cpp:448-450`) crée un
                 // `FretDiagram` et lit son `<Harmony>` : c'est la seule source
@@ -1472,6 +1495,7 @@ impl Reader {
                         let mut harmony = self.read_harmony_annotation(node);
                         harmony.fret_diagram = Some(fret::read_fret_diagram(child));
                         self.add_annotation(
+                            child,
                             measure_index,
                             tick,
                             track,
@@ -1489,15 +1513,27 @@ impl Reader {
                         Placement::Above
                     };
                     let annotation = notations::read_fermata(child, default_placement);
-                    self.add_annotation(measure_index, tick, track, annotation);
+                    self.add_annotation(child, measure_index, tick, track, annotation);
                 }
                 "FiguredBass" => {
                     let bass = figures::read_figured_bass(child);
-                    self.add_annotation(measure_index, tick, track, Annotation::FiguredBass(bass));
+                    self.add_annotation(
+                        child,
+                        measure_index,
+                        tick,
+                        track,
+                        Annotation::FiguredBass(bass),
+                    );
                 }
                 "TremoloBar" => {
                     let bar = figures::read_tremolo_bar(child);
-                    self.add_annotation(measure_index, tick, track, Annotation::TremoloBar(bar));
+                    self.add_annotation(
+                        child,
+                        measure_index,
+                        tick,
+                        track,
+                        Annotation::TremoloBar(bar),
+                    );
                 }
                 "MeasureRepeat" | "RepeatMeasure" => {
                     // `TRead::read(MeasureRepeat*)` : `<subtype>` porte le
@@ -2187,13 +2223,20 @@ impl Reader {
 
     fn add_annotation(
         &mut self,
+        element: &Element,
         measure_index: usize,
         tick: Tick,
         track: Track,
         annotation: Annotation,
     ) {
         let index = self.segment_index(measure_index, SegmentType::ChordRest, tick);
-        self.score.measures[measure_index].segments[index].add_annotation(track, annotation);
+        let segment = &mut self.score.measures[measure_index].segments[index];
+        segment.add_annotation(track, annotation);
+        if let Some(offset) = annotation_offset(element) {
+            if let Some(entry) = segment.annotations.last_mut() {
+                entry.offset = Some(offset);
+            }
+        }
     }
 
     /// Convertit un `<tick>` absolu (ticks de fichier) en fraction de ronde.
@@ -2477,6 +2520,25 @@ fn placement(element: Option<&Element>) -> Placement {
         Some("below") => Placement::Below,
         _ => Placement::Above,
     }
+}
+
+/// Décalage utilisateur d'une annotation (`<offset x="…" y="…"/>`, en espaces).
+///
+/// `TRead::readItemProperties` lit la propriété `OFFSET` d'`EngravingItem`
+/// (`engraving/rw/read410/tread.cpp:529`, `engraving/dom/engravingitem.h`) :
+/// un attribut absent vaut zéro, comme `XmlReader::readPoint`.
+fn annotation_offset(element: &Element) -> Option<UserOffset> {
+    let offset = element.child("offset")?;
+    let value = |name: &str| {
+        offset
+            .attr(name)
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    Some(UserOffset {
+        x: value("x"),
+        y: value("y"),
+    })
 }
 
 /// Propriétés communes des textes MuseScore (`TextBase`).

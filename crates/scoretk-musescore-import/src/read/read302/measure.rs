@@ -260,12 +260,17 @@ fn read_voice(
                                 .set_instrument_at(ctx.tick, instrument.clone());
                         }
                     }
-                    segment_mut(
+                    let segment = segment_mut(
                         &mut reader.score.measures[index],
                         SegmentType::ChordRest,
                         ctx.tick,
-                    )
-                    .add_annotation(ctx.track, annotation);
+                    );
+                    segment.add_annotation(ctx.track, annotation);
+                    if let Some(offset) = annotations::read_offset(child) {
+                        if let Some(entry) = segment.annotations.last_mut() {
+                            entry.offset = Some(offset);
+                        }
+                    }
                 }
             }
             // TODO(parité): `<Arpeggio>`, `<FretDiagram>` (3.x), `<Ambitus>`,
