@@ -4770,9 +4770,12 @@ pub fn build_page_with_skylines(
         // drawn above the first measure of every system (except measure 1,
         // `showMeasureNumberOne` false by default), centred on the staff's
         // left edge (`measureNumberFontSize` 8 pt, styledef.cpp:1210).
+        // `Measure::no() + 1` (`measurelayout.cpp:1327`) uses the running
+        // number: a measure excluded from numbering (an anacrusis) does not
+        // consume one, so the witness's second system starts at 10.
         let first = &atoms[0][system.first];
-        if first.number > 0 {
-            let label = alloc::format!("{}", first.number + 1);
+        if first.numbering > 0 {
+            let label = alloc::format!("{}", first.numbering + 1);
             place_text(
                 &mut out,
                 &label,
@@ -6595,6 +6598,35 @@ mod tests {
             x,
             spec.margin_left + 4 * SP - BAR_NOTE_DISTANCE + 5 * SP / 4
         );
+    }
+
+    #[test]
+    fn measure_number_follows_numbering_not_the_source_index() {
+        // `Measure::no() + 1` (`measurelayout.cpp:1327`): a measure excluded
+        // from numbering (the anacrusis) does not consume a number, so the
+        // witness's second system is "10" although its source index is 10.
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        let mut measure = atom(4);
+        measure.number = 10;
+        measure.numbering = 9;
+        measure.width = 40 * SP;
+        let list = page(&[measure], &spec, 0);
+        let mut digits: Vec<(i32, char)> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { codepoint, x, .. } => {
+                    Some((x, char::from_u32(u32::from(codepoint)).unwrap_or('?')))
+                }
+                _ => None,
+            })
+            .collect();
+        digits.sort();
+        let text: String = digits.iter().map(|(_, character)| *character).collect();
+        assert_eq!(text, "10", "the anacrusis must not consume a number");
     }
 
     #[test]
