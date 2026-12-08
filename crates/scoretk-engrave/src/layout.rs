@@ -33,7 +33,9 @@ use alloc::vec::Vec;
 use scoretk_core::model::{
     BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RehearsalFrame, Score, StemDirection,
 };
-use scoretk_smufl::{anchor, glyph, glyph_index, text_advance, text_glyph, units_to_fixed, UPEM};
+use scoretk_smufl::{
+    anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, units_to_fixed, UPEM,
+};
 
 use crate::atoms::{
     flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, LyricAtom, MeasureAtom,
@@ -4161,8 +4163,31 @@ fn bbox_of_items(items: &[DisplayItem], list: &DisplayList) -> Option<(i32, i32,
 /// MuseScore's tempo text is HTML-like (`<sym>metNoteQuarterUp</sym> = 150`,
 /// `musicxml-import/direction.rs::read_metronome`, `:737-768`); the LilyPond
 /// reader normalises `♩` to the SMuFL private-use U+ECA5 (`events.rs:3025-3029`).
+/// MuseScore import parses `<sym>` tags into SMuFL PUA chars via
+/// `RichText::from_markup` (`scoretk-core/src/model/text.rs`), so the
+/// metronome range U+ECA0..=U+ECB7 (and `♩`) must be accepted here too.
+/// Source: SMuFL "Metronome marks" range U+ECA0-U+ECBF.
 fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
-    let text = text.replace(['\u{ECA5}', '♩'], "<sym>metNoteQuarterUp</sym>");
+    // Normalise metronome PUA chars to `<sym>` markup so both raw markup and
+    // RichText-parsed plain text feed the same glyph path.
+    let mut normalised = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch == '♩' {
+            normalised.push_str("<sym>metNoteQuarterUp</sym>");
+            continue;
+        }
+        let cp = ch as u32;
+        if (0xECA0..=0xECB7).contains(&cp) {
+            if let Some(g) = glyph_by_codepoint(cp as u16) {
+                normalised.push_str("<sym>");
+                normalised.push_str(g.name);
+                normalised.push_str("</sym>");
+                continue;
+            }
+        }
+        normalised.push(ch);
+    }
+    let text = normalised;
     let mut parts = Vec::new();
     let mut rest = text.as_str();
     while let Some(open) = rest.find("<sym>") {
