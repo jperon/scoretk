@@ -220,7 +220,8 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
-    let bottom = spec.page_height - spec.margin_top;
+    // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`.
+    let bottom = spec.page_height - spec.margin_bottom;
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     for (index, system) in systems.iter_mut().enumerate() {
         let mut distance = if system.y == 0 && system.first == 0 {
@@ -230,12 +231,13 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
         };
         // A system's bottom is its staff height plus the ink below the last
         // staff (`pagelayout.cpp:257,394`): lyrics of the last verse must not
-        // be pushed past the bottom margin.
-        let height = system.height + system.min_bottom;
+        // be pushed past the bottom margin. `pagelayout.cpp:262` reserves
+        // `max(minBottom, staffLowerBorder)`, not their sum.
+        let height = system.height + system.min_bottom.max(spec.staff_lower_border);
         // An explicit page break ends the page after the *previous* system,
         // so the next system starts a new one even if it would still fit
         // (`pagelayout.cpp:246,266`).
-        if (forced[index.saturating_sub(1)] || y + distance + height > bottom)
+        if (forced[index.saturating_sub(1)] || y + distance + height >= bottom)
             && index > 0
             && system.first > 0
         {
@@ -268,7 +270,10 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
         .windows(2)
         .map(|pair| (pair[1].y - pair[0].y - pair[0].height).max(spec.min_system_distance))
         .collect();
-    let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
+    // `pagelayout.cpp:139,264`: the page ends at its bottom margin, and the
+    // fit test reserves `max(minBottom, staffLowerBorder)` below the incoming
+    // system (`:262`).
+    let bottom = spec.page_height - spec.margin_bottom;
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
     // Keep the first system where the skyline pass put it: the distance below
@@ -278,7 +283,8 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
-            if forced[index - 1] || y + gap + system.height + system.min_bottom > bottom {
+            let extent = system.height + system.min_bottom.max(spec.staff_lower_border);
+            if forced[index - 1] || y + gap + extent >= bottom {
                 page += 1;
                 // A page starts at its top border: the system distance only
                 // separates systems that share a page.
@@ -532,7 +538,7 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
     if overlap == 0 || canonical.len() == 1 && canonical[0].count == 0 {
         return canonical;
     }
-    let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
+    let bottom = spec.page_height - spec.margin_bottom;
     let mut ranges = alloc::vec![canonical[0].clone()];
     let first = canonical[0].first;
     let mut previous: Vec<usize> = (first..first + canonical[0].count).collect();
@@ -563,7 +569,9 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
         while next + drawn.len() - count < systems.len() {
             let candidate = next + drawn.len() - count;
             let gap = system_gap(systems, spec, candidate - 1, candidate);
-            if y + gap + systems[candidate].height + systems[candidate].min_bottom > bottom {
+            let candidate_extent = systems[candidate].height
+                + systems[candidate].min_bottom.max(spec.staff_lower_border);
+            if y + gap + candidate_extent >= bottom {
                 break;
             }
             y += gap;
@@ -711,6 +719,86 @@ mod tests {
         assert_eq!(systems[0].page, 0);
         assert_eq!(systems[1].page, 1);
         assert!(systems[1].y >= spec.margin_top + spec.staff_upper_border);
+    }
+
+    #[test]
+    fn staff_lower_border_is_a_floor_not_an_extra_reservation() {
+        // `pagelayout.cpp:262`: the fit test reserves
+        // `max(minBottom, staffLowerBorder)`, not their sum. With a small
+        // lyric overhang the page still holds the second system.
+        let base = PageSpec::default();
+        let first_y = base.margin_top;
+        let second_y = first_y + 4 * SP + base.min_system_distance;
+        // Top of the first system, both system heights and the distance
+        // between them, plus the larger of the lyric ink and the border.
+        let required = first_y + 2 * 4 * SP + base.min_system_distance + base.staff_lower_border;
+        let spec = PageSpec {
+            page_height: required + base.margin_bottom + SP,
+            ..base
+        };
+        let system = |y: i32, min_bottom: i32| SystemPlan {
+            first: 0,
+            count: 1,
+            scale: 1024,
+            y,
+            page: 0,
+            height: 4 * SP,
+            min_bottom,
+            page_break: false,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        let mut systems = vec![system(first_y, 0), system(second_y, 2 * SP)];
+        repaginate(&mut systems, &spec);
+        assert_eq!(
+            systems[1].page, 0,
+            "staffLowerBorder already covers the small lyric overhang"
+        );
+    }
+
+    #[test]
+    fn the_bottom_margin_comes_from_margin_bottom() {
+        // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`, not the
+        // top margin. A large bottom margin moves the break earlier.
+        let base = PageSpec::default();
+        let first_y = base.margin_top;
+        let second_y = first_y + 4 * SP + base.min_system_distance;
+        let system = |y: i32| SystemPlan {
+            first: 0,
+            count: 1,
+            scale: 1024,
+            y,
+            page: 0,
+            height: 4 * SP,
+            min_bottom: 0,
+            page_break: false,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        // A page tall enough for the pair with the ordinary 9 sp bottom
+        // margin, but not with a 30 sp one.
+        let mut fits = vec![system(first_y), system(second_y)];
+        repaginate(
+            &mut fits,
+            &PageSpec {
+                page_height: 50_000,
+                ..base
+            },
+        );
+        assert_eq!(fits[1].page, 0);
+        let mut breaks = vec![system(first_y), system(second_y)];
+        repaginate(
+            &mut breaks,
+            &PageSpec {
+                page_height: 50_000,
+                margin_bottom: 30 * SP,
+                ..base
+            },
+        );
+        assert_eq!(
+            breaks[1].page, 1,
+            "the bottom margin, not the top one, bounds the page"
+        );
     }
 
     #[test]

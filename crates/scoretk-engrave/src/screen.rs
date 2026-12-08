@@ -122,6 +122,7 @@ impl PageSpec {
             page_height: to_sp(height),
             margin_left: to_sp(margin_x),
             margin_top: to_sp(margin_y),
+            margin_bottom: to_sp(margin_y),
             printable_width: to_sp(width - 2 * margin_x).max(SP),
             // `margin_top` already reserves the top and bottom clearance:
             // the print page's `staffUpperBorder`/`staffLowerBorder` (7 sp

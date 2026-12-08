@@ -59,6 +59,9 @@ pub struct PageSpec {
     pub margin_left: i32,
     /// Top margin from the page edge.
     pub margin_top: i32,
+    /// Bottom margin from the page edge (`pageOddBottomMargin`): the page-fit
+    /// rule reserves it below the last system (`pagelayout.cpp:139,264`).
+    pub margin_bottom: i32,
     /// A4 page height (297 mm / 1.75 mm per sp).
     pub page_height: i32,
     /// // Port of `styledef.cpp:2931` (`minSystemDistance` 8.5 sp).
@@ -228,6 +231,7 @@ impl Default for PageSpec {
             printable_width: 103 * SP,
             margin_left: 9 * SP,
             margin_top: 9 * SP,
+            margin_bottom: 9 * SP,
             page_height: 170 * SP,
             min_system_distance: 8704, // styledef.cpp:58 (8.5 sp)
             min_system_spread: 8704,   // styledef.cpp:66 (8.5 sp)
@@ -392,10 +396,12 @@ impl PageSpec {
         let to_fixed = |mm: f64| ((mm / spatium) * SP as f64 + 0.5) as i32;
         let left = style.page_odd_left_margin_in * 25.4;
         let top = style.page_odd_top_margin_in * 25.4;
+        let bottom = style.page_odd_bottom_margin_in * 25.4;
         Self {
             printable_width: to_fixed(style.page_printable_width_in * 25.4),
             margin_left: to_fixed(left),
             margin_top: to_fixed(top),
+            margin_bottom: to_fixed(bottom),
             page_height: to_fixed(style.page_height_in * 25.4),
             last_system_fill_limit: (style.last_system_fill_limit * 1024.0) as i32,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
