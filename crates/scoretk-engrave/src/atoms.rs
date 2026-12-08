@@ -4030,8 +4030,9 @@ fn system_direction(annotation: &Annotation) -> Option<(DirectionKind, Placement
 
 /// Port of `System::layoutSystem`: system objects (`systemFlag`,
 /// `styledef.cpp:1155`) are engraved once on the system's top visible staff.
-/// A hidden source staff is never laid out, so copy its marks there, at that
-/// staff's aligned segment x.
+/// A staff hidden in that system (empty-staff hiding, not only a globally
+/// hidden one) is never laid out, so copy its marks there, at that staff's
+/// aligned segment x.
 pub(crate) fn inject_system_directions(
     all: &mut [Vec<MeasureAtom>],
     score: &Score,
@@ -4058,10 +4059,13 @@ pub(crate) fn inject_system_directions(
                 let x = atom.segment_bases.get(number).copied().unwrap_or(0);
                 for annotation in &segment.annotations {
                     let staff = annotation.track().staff();
-                    if !annotation.annotation.visible()
-                        || staff.index() == top_index
-                        || score.staff_shown(staff)
-                    {
+                    // `visible_staves` holds positions in the engraver's staff
+                    // list, not model staff indices.
+                    let laid_out = staffs
+                        .iter()
+                        .position(|info| info.index == staff.index())
+                        .is_some_and(|position| system.visible_staves.contains(&position));
+                    if !annotation.annotation.visible() || staff.index() == top_index || laid_out {
                         continue;
                     }
                     let Some((kind, placement)) = system_direction(&annotation.annotation) else {

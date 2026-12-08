@@ -165,3 +165,68 @@ fn system_marks_follow_per_system_top_staff_when_empty_staves_hidden() {
         "rehearsal mark must render on the system's top visible staff, got {mark}"
     );
 }
+
+#[test]
+fn system_marks_survive_empty_staff_hiding_of_a_globally_visible_staff() {
+    // Adeste witness: the marking staff is visible in the model but rests
+    // through the system, so hide-empty-staves drops it there. Its tempo and
+    // rehearsal mark must still be engraved on the system's top visible
+    // staff (`System::layoutSystem`): only a staff actually laid out in the
+    // system owns its system objects.
+    let mut score = Score::new();
+    let top_part = score.add_part(Part::new("Voix", "V."));
+    let bottom_part = score.add_part(Part::new("Orgue", "O."));
+    score.add_staff_with(top_part, Staff::new(top_part));
+    score.add_staff_with(bottom_part, Staff::new(bottom_part));
+
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+    let top_track = Track::from_raw(0);
+    let bottom_track = Track::from_raw(4);
+    let mut clef0 = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 2);
+    clef0.set_element(top_track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    clef0.set_element(bottom_track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef0);
+
+    let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 2);
+    // Top staff: rest only, so it is empty and hidden in this system.
+    seg.set_element(
+        top_track,
+        SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+    );
+    seg.add_annotation(
+        top_track,
+        Annotation::Tempo(Tempo::new("<sym>metNoteQuarterUp</sym> = 110")),
+    );
+    seg.add_annotation(
+        top_track,
+        Annotation::RehearsalMark(RehearsalMark::new("Intro")),
+    );
+    // Bottom staff: notes, so it stays visible and becomes the system top.
+    let note = score.add_note(Note::new(67, 14));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut cr = ChordRest::chord(Duration::whole());
+    cr.kind = ChordRestKind::Chord(chord);
+    seg.set_element(bottom_track, SegmentItem::ChordRest(cr));
+    measure.add_segment(seg);
+    score.add_measure(measure);
+
+    score.engraving.style.hide_empty_staves = true;
+    score.engraving.style.dont_hide_staves_in_first_system = false;
+    let page = Engraver::from_score(&score).expect("engrave").page(0);
+    let tempo = page
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Tempo)
+        .count();
+    let mark = page
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::RehearsalMark)
+        .count();
+    assert!(tempo > 0, "tempo must follow the system's top staff");
+    assert!(
+        mark > 0,
+        "rehearsal mark must follow the system's top staff"
+    );
+}
