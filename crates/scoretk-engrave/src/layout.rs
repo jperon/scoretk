@@ -4166,6 +4166,13 @@ fn autoplace_direction_run(
         .any(|item| item.kind == ItemKind::RehearsalMark)
     {
         spec.rehearsal_mark_min_distance
+    } else if out.items[start..]
+        .iter()
+        .any(|item| item.kind == ItemKind::Fermata)
+    {
+        // `Fermata::minDistance()` is `fermataMinDistance`, 0.4 sp
+        // (`styledef.cpp:1956`), not the generic `minVerticalDistance` (0.5).
+        2 * SP / 5
     } else {
         spec.min_vertical_distance
     };
@@ -4492,6 +4499,42 @@ fn place_directions(
                         staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag),
                         origin_y,
                         1024,
+                    ));
+                }
+                DirectionKind::Fermata {
+                    glyph: name,
+                    anchor,
+                } => {
+                    // // Port of `TLayout::layoutFermata` (`tlayout.cpp:1890-
+                    // 1950`): the symbol is centred on the chord or rest and
+                    // sits half a spatium outside the staff
+                    // (`fermataPosAbove`/`fermataPosBelow`, -0.5/+0.5 sp,
+                    // `styledef.cpp:1954-1955`); autoplace then clears the
+                    // staff shape by `fermataMinDistance` (0.4 sp, `:1956`).
+                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                        continue;
+                    };
+                    let centre = match anchor {
+                        crate::atoms::FermataAnchor::Offset(dx) => x + staff_len(*dx, staff_mag),
+                        crate::atoms::FermataAnchor::MeasureRest => {
+                            let header = measure_header_end(atom, events, event_offset, measure_x)
+                                .max(measure_x);
+                            (header + measure_x + grids[measure].end()) / 2
+                        }
+                    };
+                    let half =
+                        staff_len(units_to_fixed(outline.bbox[2] - outline.bbox[0]), staff_mag) / 2;
+                    let origin_y = if below {
+                        y + STAFF_HEIGHT + SP / 2
+                    } else {
+                        y - SP / 2
+                    };
+                    out.push(DisplayItem::glyph_mag(
+                        ItemKind::Fermata,
+                        index,
+                        centre - half,
+                        origin_y,
+                        staff_mag,
                     ));
                 }
                 DirectionKind::StaffText { text, style } => {

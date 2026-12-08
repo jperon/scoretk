@@ -33,9 +33,9 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
-    ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType,
-    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
-    StemDirection, StyleSettings, TimeSig, Track, Transpose, UserOffset,
+    ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure,
+    NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
+    SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -65,6 +65,14 @@ fn glyph_width(name: &str) -> i32 {
     glyph(name)
         .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
         .unwrap_or(1024)
+}
+
+/// Horizontal centre of a SMuFL glyph relative to its origin, in fixed staff
+/// spaces: `bbox.left + bbox.width / 2` (`Rest::centerX`, `rest.cpp:466-471`).
+fn glyph_centre(name: &str) -> i32 {
+    glyph(name)
+        .map(|g| (units_to_fixed(g.bbox[0]) + units_to_fixed(g.bbox[2])) / 2)
+        .unwrap_or(SP / 2)
 }
 
 /// A note inside a chord atom: position in half-spaces (top line = 0) and
@@ -303,6 +311,12 @@ pub enum DirectionKind {
     Tempo { text: String },
     /// SMuFL glyph name of a `<breath-mark>` / caesura direction.
     Breath { glyph: &'static str },
+    /// Point d'orgue (`Annotation::Fermata`), centred on the chord or rest of
+    /// its segment (`TLayout::layoutFermata`, `tlayout.cpp:1890-1950`).
+    Fermata {
+        glyph: &'static str,
+        anchor: FermataAnchor,
+    },
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
     /// MuseScore style that sets its point size (10, 11 or 10 pt,
@@ -337,6 +351,22 @@ pub enum DirectionKind {
         end_segment: u16,
         closed: bool,
     },
+}
+
+/// Horizontal anchor of a point d'orgue, relative to its segment x.
+///
+/// // Port of the x part of `TLayout::layoutFermata` (`tlayout.cpp:1905-1924`):
+/// the symbol is centred on the chord (`ChordLayout::centerX`) or the rest
+/// (`Rest::centerX`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FermataAnchor {
+    /// Centre of the notehead or rest glyph, in fixed staff spaces from the
+    /// segment x.
+    Offset(i32),
+    /// A full-measure rest is centred between the measure header and the
+    /// measure end (`measurelayout.cpp:1479-1482, :1501-1514`): its offset is
+    /// only known once the measure is laid out.
+    MeasureRest,
 }
 
 /// One direction of a measure atom.
@@ -417,6 +447,31 @@ fn breath_glyph(kind: BreathType) -> Option<&'static str> {
         BreathType::CaesuraSingle => "caesuraSingleStroke",
         _ => return None,
     })
+}
+
+/// SMuFL glyph of a point d'orgue. `Fermata::subtype()` keeps the `Above`
+/// name and `TLayout::layoutFermata` (`tlayout.cpp:1926-1936`) flips it to
+/// `Below` when the placement is below; the curlew sign has no side.
+/// Source: `engraving/dom/fermata.cpp` and `types/symnames.cpp`.
+fn fermata_glyph(kind: FermataType, placement: Placement) -> &'static str {
+    let above = placement == Placement::Above;
+    match (kind, above) {
+        (FermataType::Normal, true) => "fermataAbove",
+        (FermataType::Normal, false) => "fermataBelow",
+        (FermataType::Short, true) => "fermataShortAbove",
+        (FermataType::Short, false) => "fermataShortBelow",
+        (FermataType::Long, true) => "fermataLongAbove",
+        (FermataType::Long, false) => "fermataLongBelow",
+        (FermataType::VeryShort, true) => "fermataVeryShortAbove",
+        (FermataType::VeryShort, false) => "fermataVeryShortBelow",
+        (FermataType::VeryLong, true) => "fermataVeryLongAbove",
+        (FermataType::VeryLong, false) => "fermataVeryLongBelow",
+        (FermataType::LongHenze, true) => "fermataLongHenzeAbove",
+        (FermataType::LongHenze, false) => "fermataLongHenzeBelow",
+        (FermataType::ShortHenze, true) => "fermataShortHenzeAbove",
+        (FermataType::ShortHenze, false) => "fermataShortHenzeBelow",
+        (FermataType::Curlew, _) => "curlewSign",
+    }
 }
 
 /// One event of a measure atom.
@@ -3063,6 +3118,55 @@ fn compute_staff(
                                 offset: direction_offset(annotation.offset),
                             });
                         }
+                    }
+                    // `TLayout::layoutFermata` (`tlayout.cpp:1890-1950`): the
+                    // symbol is centred on the chord (`ChordLayout::centerX`,
+                    // `chordlayout.cpp:2450-2460`) or the rest
+                    // (`Rest::centerX`, `rest.cpp:466-471`); a full-measure
+                    // rest is centred in its measure, which is only known at
+                    // layout time.
+                    Annotation::Fermata(fermata) => {
+                        let anchor = match segment.element(annotation.track()) {
+                            Some(SegmentItem::ChordRest(cr)) => match &cr.kind {
+                                ChordRestKind::Chord(chord) => FermataAnchor::Offset(
+                                    chord
+                                        .notes
+                                        .first()
+                                        .map(|id| {
+                                            let note = score.note(*id);
+                                            glyph_centre(head_name(
+                                                note.head,
+                                                &note.head_group,
+                                                cr.duration.kind,
+                                            ))
+                                        })
+                                        .unwrap_or(SP / 2),
+                                ),
+                                ChordRestKind::Rest(_) => {
+                                    if cr.duration.kind == DurationType::Measure
+                                        || cr.duration.ticks() == measure.len
+                                    {
+                                        FermataAnchor::MeasureRest
+                                    } else {
+                                        FermataAnchor::Offset(glyph_centre(rest_name(
+                                            duration_code(cr.duration.kind),
+                                        )))
+                                    }
+                                }
+                            },
+                            _ => FermataAnchor::Offset(SP / 2),
+                        };
+                        directions.push(DirectionAtom {
+                            kind: DirectionKind::Fermata {
+                                glyph: fermata_glyph(fermata.kind, fermata.placement),
+                                anchor,
+                            },
+                            x,
+                            segment: seg,
+                            placement: fermata.placement,
+                            measure: ordinal,
+                            offset: direction_offset(annotation.offset),
+                        });
                     }
                     // MuseScore draws a Harmony through `TLayout::layoutHarmony`
                     // (`tlayout.cpp:1818-1860`): a text in the chord-symbol
