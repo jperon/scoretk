@@ -2717,11 +2717,19 @@ pub(crate) fn place_lyrics(
         } else {
             lyric_line_offset(lyric.verse, em, spec)
         };
+        let cap = text_cap_height("M", em, false);
+        // `setDefaultPositions` (`lyricslayout.cpp:581-614`) sets the
+        // *baseline* of the lyric (the text position) to
+        // `staffHeight + verse * lineSpacing`; `lyricsPosBelow` is a style
+        // offset applied at draw time. `place_text_kind` takes the top of
+        // the run and adds the cap height, so subtract it here to keep the
+        // drawn baseline at the style position. (Above, the old formula
+        // already cancelled the cap; keep that baseline.)
         let top = if lyric.placement == Placement::Above {
             // Paroles au-dessus de la portée : empilement vers le haut.
             // L'auto-positionnement nord (voir `lyric_verse_moves` avec
             // `above = true`) s'ajoute pour dégager l'encombrement.
-            staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+            staff_y - spec.lyrics_pos_below - line - cap
                 + above_offsets.get(lyric.verse).copied().unwrap_or(0)
         } else {
             staff_y
@@ -2729,6 +2737,7 @@ pub(crate) fn place_lyrics(
                 + spec.lyrics_pos_below
                 + line
                 + below_offsets.get(lyric.verse).copied().unwrap_or(0)
+                - cap
         };
         // The 4.7.4 style centres syllables under the notehead
         // (`lyricsEvenAlign`/`lyricsOddAlign`, `styledef.cpp:109,124`).
@@ -2774,8 +2783,10 @@ fn place_stanza(
     } else {
         lyric_line_offset(lyric.verse, em, spec)
     };
-    let top = if lyric.placement == Placement::Above {
-        staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+    // The label shares the verse's text baseline (`place_lyrics`): the
+    // position is the baseline, not the top of the ink.
+    let baseline = if lyric.placement == Placement::Above {
+        staff_y - spec.lyrics_pos_below - line
             + above_offsets.get(lyric.verse).copied().unwrap_or(0)
     } else {
         staff_y
@@ -2784,7 +2795,6 @@ fn place_stanza(
             + line
             + below_offsets.get(lyric.verse).copied().unwrap_or(0)
     };
-    let baseline = top + text_cap_height("M", em, false);
     // `place_lyrics` centres the syllable's ink on `event_x + SP / 2`.
     let (ink_left, ink_right) = text_ink_bounds(&lyric.text, staff_len(em, mag), false);
     let syllable_left = event_x + SP / 2 - (ink_right - ink_left) / 2;
@@ -2968,16 +2978,15 @@ fn plan_lyric_lines(
             } else {
                 lyric_line_offset(lyric.verse, em, spec)
             };
-            let top = if lyric.placement == Placement::Above {
-                staff_y - spec.lyrics_pos_below - line - text_cap_height("M", em, false)
+            // The text baseline, shared with `place_lyrics`: below the
+            // staff it is the line position itself, above it the line
+            // position is a top and the cap height brings it to the baseline.
+            let text_baseline = if lyric.placement == Placement::Above {
+                staff_y - spec.lyrics_pos_below - line
                     + above_offsets.get(lyric.verse).copied().unwrap_or(0)
             } else {
                 first_line + line + below_offsets.get(lyric.verse).copied().unwrap_or(0)
             };
-            // `place_text_kind` draws the glyphs with their baseline at
-            // `top + cap("M")`; the line segment is placed relative to that
-            // baseline (`lyricslayout.cpp:606-611`, `:598`).
-            let text_baseline = top + text_cap_height("M", em, false);
             let x_height = text_glyph(u16::from(b'x'), false)
                 .map_or(em / 2, |g| i32::from(g.bbox[3]) * em / i32::from(UPEM));
             let y = text_baseline
@@ -3872,15 +3881,46 @@ fn skyline_from_items(
         let Some((x0, y0, x1, y1)) = item.bbox(list) else {
             continue;
         };
+        let mut y0 = y0 - staff_y;
+        let mut y1 = y1 - staff_y;
+        // `LyricsLayout::addToSkyline` (`lyricslayout.cpp:704-742`) adds lyrics
+        // at `Lyrics::yRelativeToStaff()` (`lyrics.cpp:521-531`), i.e. at their
+        // *position*, not at their drawn place:
+        // - a syllable's position is its baseline,
+        //   `staffHeight + verse * lineSpacing` (`setDefaultPositions`,
+        //   `:581-614`): the style offset (`lyricsPosBelow`, 3 sp) is only
+        //   applied when painting, never stored in `pos`;
+        // - a lyric line segment's `pos.y` is that style offset itself
+        //   (`adjustLyricsLineYOffset`, `:836-867`), while our line rects are
+        //   drawn on the text baseline.
+        // MuseScore's skyline is therefore one style offset closer to the
+        // staff than the drawn ink; shift ours the same way. Autoplace moves
+        // are kept (they change `pos` itself). Lines placed above the staff
+        // are left alone: `lyricsPosAbove` (-2 sp) is not in `PageSpec`.
+        if item.kind == ItemKind::Lyrics {
+            if matches!(item.geometry, Geometry::Text { .. }) {
+                if y1 <= 0 {
+                    y0 += spec.lyrics_pos_below;
+                    y1 += spec.lyrics_pos_below;
+                } else if y0 >= STAFF_HEIGHT {
+                    y0 -= spec.lyrics_pos_below;
+                    y1 -= spec.lyrics_pos_below;
+                }
+            } else if matches!(item.geometry, Geometry::Rect { .. }) && y0 >= STAFF_HEIGHT {
+                let shift = y1 - spec.lyrics_pos_below;
+                y0 -= shift;
+                y1 -= shift;
+            }
+        }
         let south_pad = if item.kind == ItemKind::Lyrics {
             (spec.lyrics_min_bottom_distance - spec.min_vertical_distance).max(0)
         } else {
             0
         };
         if item.kind == ItemKind::StaffLine {
-            skyline.add_staff_line(x0, y0 - staff_y, x1, y1 - staff_y);
+            skyline.add_staff_line(x0, y0, x1, y1);
         } else {
-            skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, south_pad);
+            skyline.add(x0, y0, x1, y1, STAFF_HEIGHT, south_pad);
         }
     }
     skyline
@@ -3937,10 +3977,14 @@ fn lyric_verse_moves(
                     required[verse] = required[verse].max(dy);
                 }
             } else {
+                // The verse's ink starts at the top of the text, one cap
+                // height above its baseline (`place_lyrics` positions the
+                // baseline at `staffHeight + lyricsPosBelow + line`).
                 let top = staff_y
                     + STAFF_HEIGHT
                     + spec.lyrics_pos_below
-                    + lyric_line_offset(lyric.verse, em, spec);
+                    + lyric_line_offset(lyric.verse, em, spec)
+                    - text_cap_height("M", em, false);
                 if let Some(south) = skyline.south().max_at(x0, x1) {
                     let dy = (south + spec.lyrics_min_top_distance - (top - staff_y)).max(0);
                     let verse = lyric.verse;
@@ -5832,13 +5876,15 @@ mod tests {
             .filter(|item| item.kind == ItemKind::Lyrics)
             .map(|item| item.origin().1)
             .collect();
-        let cap = text_cap_height("M", em, false);
-        assert!(tops.contains(&(first_line + cap)), "verse 0: {tops:?}");
+        // `setDefaultPositions` positions the text baseline, so the drawn
+        // origin (the baseline) is the line position itself, not
+        // `line + cap height`.
+        assert!(tops.contains(&first_line), "verse 0: {tops:?}");
         assert!(
-            tops.contains(&(expected + cap)),
+            tops.contains(&expected),
             "verse 1 must sit one font line height lower: {tops:?}"
         );
-        assert!(expected - first_line > cap);
+        assert!(expected - first_line > text_cap_height("M", em, false));
         // The same offset applies to the hyphen of verse 1. A hyphen needs
         // its end syllable in the same system (`lyricslayout.cpp:283-285`).
         let event = Atom {
@@ -5857,7 +5903,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         let dash_y = lines[0].bbox(&out).unwrap().1;
         assert!(
-            (expected..expected + text_cap_height("M", em, false)).contains(&dash_y),
+            (expected - text_cap_height("M", em, false)..expected).contains(&dash_y),
             "verse 1 dash must sit on its own line: {dash_y} vs {expected}"
         );
     }
@@ -5944,10 +5990,60 @@ mod tests {
         // A melisma extender sits on the lyrics baseline
         // (LyricsLineSegment / lyricslayout.cpp, lyricsline.cpp), not at
         // the hyphen's mid-x-height.
-        let text_baseline =
-            5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below + text_cap_height("M", em, false);
+        let text_baseline = 5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below;
         let expected = text_baseline - LYRIC_LINE_WIDTH / 2;
         assert_eq!(lines[0].origin().1, expected);
+    }
+
+    #[test]
+    fn lyric_skyline_sits_at_the_text_position_not_the_drawn_offset() {
+        // `LyricsLayout::addToSkyline` (`lyricslayout.cpp:704-742`) translates
+        // the shape by `Lyrics::yRelativeToStaff()`: the baseline without the
+        // `lyricsPosBelow` style offset, and line segments at that offset
+        // itself (`adjustLyricsLineYOffset`, `:836-867`). The drawn items are
+        // one offset lower.
+        let spec = PageSpec::default();
+        let em = 2 * SP;
+        let baseline = STAFF_HEIGHT + spec.lyrics_pos_below;
+        let mut out = DisplayList::new(0);
+        out.push(DisplayItem::rect(
+            ItemKind::StaffLine,
+            0,
+            0,
+            10 * SP,
+            STAFF_HEIGHT,
+        ));
+        out.push(DisplayItem::text(
+            ItemKind::Lyrics,
+            u16::from(b'M'),
+            SP,
+            baseline,
+            em,
+            false,
+        ));
+        out.push(DisplayItem::rect(
+            ItemKind::Lyrics,
+            SP,
+            baseline + em / 2,
+            SP,
+            100,
+        ));
+        let skyline = skyline_from_items(&out.items, &out, 0, &spec, true);
+        let text = out.items[1].bbox(&out).unwrap();
+        let line = out.items[2].bbox(&out).unwrap();
+        let pad = spec.lyrics_min_bottom_distance - spec.min_vertical_distance;
+        // Text: descent kept, style offset removed. Line: at the offset.
+        let expected = (text.3 - spec.lyrics_pos_below)
+            .max(spec.lyrics_pos_below)
+            .max(STAFF_HEIGHT)
+            + pad;
+        assert_eq!(skyline.south().max(), expected);
+        assert!(
+            line.3 > spec.lyrics_pos_below,
+            "the line is drawn at the baseline, below the offset MuseScore uses"
+        );
+        // Nothing pokes above the staff: the north side holds only the staff.
+        assert_eq!(skyline.north().max(), 0);
     }
 
     #[test]
@@ -5993,11 +6089,8 @@ mod tests {
         let (_, hyphen_y, _, _) = rect(&lines[0]);
         let (_, melisma_y, _, melisma_h) = rect(&lines[1]);
         assert_eq!(melisma_h, LYRIC_LINE_WIDTH);
-        let text_baseline = 5 * SP
-            + STAFF_HEIGHT
-            + spec.lyrics_pos_below
-            + lyric_line_offset(0, em, &spec)
-            + text_cap_height("M", em, false);
+        let text_baseline =
+            5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below + lyric_line_offset(0, em, &spec);
         let expected = text_baseline - LYRIC_LINE_WIDTH / 2;
         assert_eq!(melisma_y, expected, "melisma sits on the baseline");
         assert!(
@@ -6352,7 +6445,9 @@ mod tests {
         };
         let events = [(4 * SP, &first)];
         let moves = lyric_verse_moves(&events, 2 * SP, 10 * SP, &staff, &spec, false);
-        assert_eq!(moves, vec![SP]);
+        // The push lands on the baseline, so it also covers the cap height
+        // between the baseline and the top of the text ink.
+        assert_eq!(moves, vec![SP + text_cap_height("M", 2 * SP, false)]);
         let mut out = DisplayList::new(0);
         place_lyrics(
             &mut out,
