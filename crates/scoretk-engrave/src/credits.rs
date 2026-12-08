@@ -366,5 +366,73 @@ pub(crate) fn title_frame_height(credits: &[Credit], spec: &PageSpec) -> i32 {
         .max()
         .unwrap_or(spec.margin_top);
     let required = (bottom - spec.margin_top + spec.frame_system_distance).max(0);
+    // Port of `layout/layout.cpp` / `rendering/score/boxlayout.cpp` and
+    // `pagelayout.cpp`: the VBox height comes from the score (`boxAutoSize`
+    // off keeps the stored height). Only grow the frame when a larger text
+    // scale wraps the credits beyond the stored box.
+    if (spec.text_scale * spec.user_text_scale - 1.0).abs() < 1e-6 && spec.title_frame_height > 0 {
+        return spec.title_frame_height;
+    }
     spec.title_frame_height.max(required)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::PageSpec;
+    use crate::style::SP;
+    use scoretk_core::model::text::{Credit, CreditStyle, RichText};
+
+    fn spec_with_vbox() -> PageSpec {
+        PageSpec {
+            margin_top: 15 * SP / 2, // 7.5sp
+            frame_system_distance: 7 * SP,
+            // Stored VBox = 10sp, so frame = 10sp + 7sp.
+            title_frame_height: 10 * SP + 7 * SP,
+            text_scale: 1.0,
+            user_text_scale: 1.0,
+            ..PageSpec::default()
+        }
+    }
+
+    fn credits_four_lines() -> alloc::vec::Vec<Credit> {
+        let mut title = Credit::new(
+            RichText::new("God rest you merry, gentlemen"),
+            CreditStyle::Title,
+        );
+        title.page = 1;
+        title.vbox_height = 10.0;
+        let mut sub = Credit::new(RichText::new("Traditionnel anglais"), CreditStyle::Subtitle);
+        sub.page = 1;
+        sub.vbox_height = 10.0;
+        let mut comp = Credit::new(RichText::new("David Willcocks"), CreditStyle::Composer);
+        comp.page = 1;
+        comp.vbox_height = 10.0;
+        let mut poet = Credit::new(
+            RichText::new("Orchestration : Jean-Rene Andre\nViolons 1 et 2"),
+            CreditStyle::Lyricist,
+        );
+        poet.page = 1;
+        poet.vbox_height = 10.0;
+        alloc::vec![title, sub, comp, poet]
+    }
+
+    #[test]
+    fn fixed_vbox_height_stays_at_score_value_at_scale_one() {
+        // VBox height=10sp, boxAutoSize off (score value): do not grow from
+        // text at 1:1 scale. (regression: "God rest you merry gentlemen"
+        // violins part overflowed to page 2).
+        let spec = spec_with_vbox();
+        let got = title_frame_height(&credits_four_lines(), &spec);
+        assert_eq!(got, 10 * SP + 7 * SP);
+    }
+
+    #[test]
+    fn vbox_height_grows_when_text_is_scaled_up() {
+        let mut spec = spec_with_vbox();
+        spec.text_scale = 1.5;
+        let got = title_frame_height(&credits_four_lines(), &spec);
+        // Scaled text needs more room than the stored 10sp box.
+        assert!(got > 10 * SP + 7 * SP);
+    }
 }
