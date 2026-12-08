@@ -279,6 +279,11 @@ pub struct StyleSettings {
     /// part (`Sid::mmRestBetweenStaves`, true by default,
     /// `dom/mmrest.cpp:49-60`, `systemlayout.cpp:3269-3290`).
     pub mm_rest_between_staves: bool,
+    /// `Sid::mmRestShowMeasureNumberRange` (`styledef.cpp`, MM rest range
+    /// group): when false the covered-measure range is not drawn. The
+    /// Magnificat witness (`score_style.mss`) sets it to 0 and MuseScore
+    /// 4.7.4 does not render the "[1-30]" range (PDF reference).
+    pub mm_rest_show_measure_number_range: bool,
     /// `Sid::mmRestRangeBracketType` (`styledef.cpp:1251`):
     /// `MMRestRangeBracketType` 0 brackets, 1 parentheses, 2 none
     /// (`dom/mmrestrange.cpp:92-106`).
@@ -412,6 +417,7 @@ impl StyleSettings {
             mm_rest_number_pos_sp: -0.5,
             mm_rest_number_mask_h_bar: true,
             mm_rest_between_staves: true,
+            mm_rest_show_measure_number_range: false,
             mm_rest_range_bracket_type: 0,
             mm_rest_range_font_style: 2,
             spacing_density: 1.0,
@@ -584,6 +590,9 @@ impl StyleSettings {
             "mmRestNumberPos" => Self::set_signed(&mut self.mm_rest_number_pos_sp, value),
             "mmRestNumberMaskHBar" => self.mm_rest_number_mask_h_bar = flag(value),
             "mmRestBetweenStaves" => self.mm_rest_between_staves = flag(value),
+            "mmRestShowMeasureNumberRange" | "mmRestShowRange" => {
+                self.mm_rest_show_measure_number_range = flag(value)
+            }
             "mmRestRangeBracketType" => {
                 if let Ok(kind) = value.parse::<u8>() {
                     self.mm_rest_range_bracket_type = kind;
