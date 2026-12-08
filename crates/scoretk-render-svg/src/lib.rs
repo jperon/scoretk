@@ -135,6 +135,7 @@ fn write_item(out: &mut String, item: &DisplayItem) {
             y,
             size,
             bold,
+            italic,
         } => {
             // Emit a real text run in the same Edwin font the layout measured
             // with (`text_advance`). The browser then rasterises the font at
@@ -146,8 +147,9 @@ fn write_item(out: &mut String, item: &DisplayItem) {
                 let _ = write!(
                     out,
                     "<text class=\"{class}\" font-family=\"Edwin\" font-size=\"{size}\" \
-                     font-weight=\"{}\" x=\"{x}\" y=\"{y}\">",
-                    if bold { 700 } else { 400 }
+                     font-weight=\"{}\"{} x=\"{x}\" y=\"{y}\">",
+                    if bold { 700 } else { 400 },
+                    if italic { " font-style=\"italic\"" } else { "" }
                 );
                 write_xml_char(out, character);
                 out.push_str("</text>");

@@ -208,6 +208,8 @@ pub enum Geometry {
         y: i32,
         size: i32,
         bold: bool,
+        /// `FontStyle::Italic` of the text style (`types.h`, bit 1).
+        italic: bool,
     },
     /// A SMuFL glyph stretched to a given box, used for the piano brace
     /// (`tdraw.cpp:1088-1105` scales the `brace` symbol to the bracket
@@ -313,6 +315,20 @@ impl DisplayItem {
         size: i32,
         bold: bool,
     ) -> Self {
+        Self::text_styled(kind, codepoint, x, y, size, bold, false)
+    }
+
+    /// Text run with an explicit italic flag (`mmRestRangeFontStyle`).
+    #[allow(clippy::too_many_arguments)] // same fields as the geometry
+    pub const fn text_styled(
+        kind: ItemKind,
+        codepoint: u16,
+        x: i32,
+        y: i32,
+        size: i32,
+        bold: bool,
+        italic: bool,
+    ) -> Self {
         Self {
             kind,
             geometry: Geometry::Text {
@@ -321,6 +337,7 @@ impl DisplayItem {
                 y,
                 size,
                 bold,
+                italic,
             },
             source: SourceRef::none(),
         }
@@ -515,6 +532,7 @@ impl DisplayItem {
                 y,
                 size,
                 bold,
+                italic: _,
             } => {
                 let g = scoretk_smufl::text_glyph(codepoint, bold)?;
                 let scale = |units: i16| i32::from(units) * size / i32::from(scoretk_smufl::UPEM);

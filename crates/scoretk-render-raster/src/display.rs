@@ -252,6 +252,9 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             y,
             size,
             bold,
+            // The Edwin subset carries no italic face: the raster keeps the
+            // upright outline (the SVG names the style for full fonts).
+            italic: _,
         } => {
             let Some(glyph) = text_glyph(codepoint, bold) else {
                 return;
