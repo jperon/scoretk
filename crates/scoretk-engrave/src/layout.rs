@@ -3881,37 +3881,16 @@ fn skyline_from_items(
         let Some((x0, y0, x1, y1)) = item.bbox(list) else {
             continue;
         };
-        let mut y0 = y0 - staff_y;
-        let mut y1 = y1 - staff_y;
-        // `LyricsLayout::addToSkyline` (`lyricslayout.cpp:704-742`) adds lyrics
-        // at `Lyrics::yRelativeToStaff()` (`lyrics.cpp:521-531`), i.e. at their
-        // *position*, not at their drawn place:
-        // - a syllable's position is its baseline,
-        //   `staffHeight + verse * lineSpacing` (`setDefaultPositions`,
-        //   `:581-614`): the style offset (`lyricsPosBelow`, 3 sp) is only
-        //   applied when painting, never stored in `pos`;
-        // - a lyric line segment's `pos.y` is that style offset itself
-        //   (`adjustLyricsLineYOffset`, `:836-867`), while our line rects are
-        //   drawn on the text baseline.
-        // MuseScore's skyline is therefore one style offset closer to the
-        // staff than the drawn ink; shift ours the same way. Autoplace moves
-        // are kept (they change `pos` itself). Lines placed above the staff
-        // are left alone: `lyricsPosAbove` (-2 sp) is not in `PageSpec`.
-        if item.kind == ItemKind::Lyrics {
-            if matches!(item.geometry, Geometry::Text { .. }) {
-                if y1 <= 0 {
-                    y0 += spec.lyrics_pos_below;
-                    y1 += spec.lyrics_pos_below;
-                } else if y0 >= STAFF_HEIGHT {
-                    y0 -= spec.lyrics_pos_below;
-                    y1 -= spec.lyrics_pos_below;
-                }
-            } else if matches!(item.geometry, Geometry::Rect { .. }) && y0 >= STAFF_HEIGHT {
-                let shift = y1 - spec.lyrics_pos_below;
-                y0 -= shift;
-                y1 -= shift;
-            }
-        }
+        let y0 = y0 - staff_y;
+        let y1 = y1 - staff_y;
+        // `LyricsLayout::addToSkyline` (`lyricslayout.cpp:704-742`) translates
+        // a lyric's shape by `Lyrics::yRelativeToStaff()`
+        // (`lyrics.cpp:521-531`), which reads `EngravingItem::pos()`:
+        // `ldata()->pos() + m_offset` (`engravingitem.h:680`). The
+        // `lyricsPosBelow` text-style offset is part of that position, so the
+        // drawn bbox already is MuseScore's skyline shape. Shifting it back up
+        // by the offset put a magnified staff's lyrics above the next staff
+        // (Magnificat pages 5-7 at 150 % and 200 %).
         let south_pad = if item.kind == ItemKind::Lyrics {
             (spec.lyrics_min_bottom_distance - spec.min_vertical_distance).max(0)
         } else {
@@ -5996,12 +5975,13 @@ mod tests {
     }
 
     #[test]
-    fn lyric_skyline_sits_at_the_text_position_not_the_drawn_offset() {
+    fn lyric_skyline_uses_the_drawn_position_including_the_style_offset() {
         // `LyricsLayout::addToSkyline` (`lyricslayout.cpp:704-742`) translates
-        // the shape by `Lyrics::yRelativeToStaff()`: the baseline without the
-        // `lyricsPosBelow` style offset, and line segments at that offset
-        // itself (`adjustLyricsLineYOffset`, `:836-867`). The drawn items are
-        // one offset lower.
+        // a lyric's shape by `Lyrics::yRelativeToStaff()`
+        // (`lyrics.cpp:521-531`), which reads `EngravingItem::pos()`:
+        // `ldata()->pos() + m_offset` (`engravingitem.h:680`). The
+        // `lyricsPosBelow` text-style offset is part of that position, so the
+        // drawn bbox already is MuseScore's skyline shape.
         let spec = PageSpec::default();
         let em = 2 * SP;
         let baseline = STAFF_HEIGHT + spec.lyrics_pos_below;
@@ -6021,29 +6001,67 @@ mod tests {
             em,
             false,
         ));
-        out.push(DisplayItem::rect(
-            ItemKind::Lyrics,
-            SP,
-            baseline + em / 2,
-            SP,
-            100,
-        ));
+        out.push(DisplayItem::rect(ItemKind::Lyrics, SP, baseline, SP, 100));
         let skyline = skyline_from_items(&out.items, &out, 0, &spec, true);
         let text = out.items[1].bbox(&out).unwrap();
         let line = out.items[2].bbox(&out).unwrap();
         let pad = spec.lyrics_min_bottom_distance - spec.min_vertical_distance;
-        // Text: descent kept, style offset removed. Line: at the offset.
-        let expected = (text.3 - spec.lyrics_pos_below)
-            .max(spec.lyrics_pos_below)
-            .max(STAFF_HEIGHT)
-            + pad;
+        let expected = text.3.max(line.3).max(STAFF_HEIGHT) + pad;
         assert_eq!(skyline.south().max(), expected);
-        assert!(
-            line.3 > spec.lyrics_pos_below,
-            "the line is drawn at the baseline, below the offset MuseScore uses"
-        );
         // Nothing pokes above the staff: the north side holds only the staff.
         assert_eq!(skyline.north().max(), 0);
+    }
+
+    #[test]
+    fn magnified_lyrics_clear_the_next_staff_by_min_vertical_distance() {
+        // A 150 % or 200 % staff draws its lyrics bigger and lower; the
+        // south skyline must still reach their ink, or the next staff is laid
+        // out inside the syllables (Magnificat pages 5-7). `--lyric-size`
+        // changes the text height, so try the default and 7 MEI units.
+        let spec = PageSpec::default();
+        for mag in [1536, 2048] {
+            for em in [lyric_em(&spec), crate::options::lyric_em_mei(7.0)] {
+                let mut out = DisplayList::new(0);
+                out.push(DisplayItem::rect(
+                    ItemKind::StaffLine,
+                    0,
+                    0,
+                    20 * SP,
+                    STAFF_HEIGHT,
+                ));
+                let lyric = LyricAtom {
+                    verse: 0,
+                    text: String::from("Magnificat"),
+                    stanza: None,
+                    syllabic: LyricsSyllabic::Single,
+                    melisma: false,
+                    placement: Placement::Below,
+                    melisma_end: None,
+                };
+                place_lyrics(&mut out, &[lyric], 4 * SP, 0, em, &spec, &[], &[], 0, mag);
+                out.scale_staff_range(0, out.items.len(), 0, mag);
+                let skyline = skyline_from_items(&out.items, &out, 0, &spec, true);
+                let ink = out
+                    .items
+                    .iter()
+                    .filter(|item| item.kind == ItemKind::Lyrics)
+                    .filter_map(|item| item.bbox(&out))
+                    .map(|bbox| bbox.3)
+                    .max()
+                    .expect("drawn lyrics");
+                let mut lower = crate::skyline::Skyline::new();
+                lower.add_staff_line(0, 0, 20 * SP, STAFF_HEIGHT);
+                let next_top = skyline
+                    .south()
+                    .min_distance(lower.north(), spec.skyline_clearance)
+                    .unwrap_or(0)
+                    + spec.min_vertical_distance;
+                assert!(
+                    next_top - ink >= spec.min_vertical_distance,
+                    "mag {mag}, em {em}: lyric ink ends at {ink}, next staff at {next_top}"
+                );
+            }
+        }
     }
 
     #[test]
