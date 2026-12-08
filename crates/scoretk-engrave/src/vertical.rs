@@ -441,17 +441,20 @@ fn distribute_without_spread(
     let heights: alloc::vec::Vec<i32> =
         on_page.iter().map(|&index| systems[index].height).collect();
     let last = *on_page.last().unwrap();
-    let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
+    // `pagelayout.cpp:139,257-264`: the page ends at its bottom margin and
+    // the last system reserves `max(minBottom, staffLowerBorder)`.
+    let bottom = spec.page_height - spec.margin_bottom;
     let last_staff_height = systems[last]
         .visible_staves
         .last()
         .and_then(|&index| staffs.get(index))
         .map_or(STAFF_HEIGHT, StaffInfo::height);
+    let last_clearance = systems[last].min_bottom.max(spec.staff_lower_border);
     let mut remaining = bottom
         - (systems[last].y
             + systems[last].staff_offsets.last().copied().unwrap_or(0)
-            + last_staff_height
-            + systems[last].min_bottom);
+            + last_staff_height)
+        - last_clearance;
     if remaining <= 0 {
         return;
     }
@@ -509,26 +512,24 @@ fn distribute_without_spread(
 /// the page instead of packing every system against the top margin.
 pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &PageSpec, page: usize) {
     let mut gaps = page_gaps(systems, staffs, spec, page);
-    let last_bottom = systems
-        .iter()
-        .rev()
-        .find(|system| system.page == page)
-        .map(|system| {
-            let last_staff_height = system
-                .visible_staves
-                .last()
-                .and_then(|&index| staffs.get(index))
-                .map_or(STAFF_HEIGHT, StaffInfo::height);
-            system.y
-                + system.staff_offsets.last().copied().unwrap_or(0)
-                + last_staff_height
-                + system.min_bottom
-        });
-    let Some(last_bottom) = last_bottom else {
+    let last = systems.iter().rev().find(|system| system.page == page);
+    let Some(last) = last else {
         return;
     };
-    let bottom = spec.page_height - spec.margin_top - spec.staff_lower_border;
-    spread(&mut gaps, bottom - last_bottom, spec);
+    let last_staff_height = last
+        .visible_staves
+        .last()
+        .and_then(|&index| staffs.get(index))
+        .map_or(STAFF_HEIGHT, StaffInfo::height);
+    let last_bottom = last.y + last.staff_offsets.last().copied().unwrap_or(0) + last_staff_height;
+    // `pagelayout.cpp:139,257-264`: bottom margin, then the larger of the
+    // system's lyric ink and `staffLowerBorder`.
+    let bottom = spec.page_height - spec.margin_bottom;
+    spread(
+        &mut gaps,
+        bottom - last_bottom - last.min_bottom.max(spec.staff_lower_border),
+        spec,
+    );
 
     let mut gap_index = 0;
     let mut y = 0;
