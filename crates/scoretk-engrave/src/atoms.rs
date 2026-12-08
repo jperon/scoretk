@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
-    ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, NoteHeadType,
+    ClefType, DurationType, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType,
     Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
     StemDirection, StyleSettings, TimeSig, Track, Transpose, UserOffset,
 };
@@ -1666,6 +1666,38 @@ fn bar_code(kind: BarLineType) -> BarCode {
         BarLineType::EndRepeat => BarCode(5),
         BarLineType::EndStartRepeat => BarCode(6),
     }
+}
+
+/// End bar line of one source measure as the page draws it: a trailing
+/// `SegmentType::BarLine` segment replaces `Measure::end_bar_line`
+/// (`MeasureLayout::barLinesSetSpan`, `measurelayout.cpp:1552-1583`).
+///
+/// The multi-measure rest is the case that needs it: `createMMRest`
+/// (`measurelayout.cpp:243-275`) copies the end bar line segment of the
+/// *last* underlying measure onto the MMRest, while the atom of the rest is
+/// built from the first measure of the group.
+fn measure_end_bar(measure: &Measure) -> BarCode {
+    let closing = measure
+        .segments
+        .iter()
+        .enumerate()
+        .filter_map(|(number, segment)| {
+            if segment.kind != SegmentType::BarLine {
+                return None;
+            }
+            let bar = segment.iter_elements().find_map(|(_, item)| match item {
+                SegmentItem::BarLine(bar) => Some(bar),
+                _ => None,
+            })?;
+            let trailing = !measure
+                .segments
+                .iter()
+                .skip(number + 1)
+                .any(|next| next.kind == SegmentType::ChordRest);
+            trailing.then(|| bar_code(bar.kind))
+        })
+        .next_back();
+    closing.unwrap_or_else(|| bar_code(measure.end_bar_line))
 }
 
 /// Horizontal extent (in 1/1024 sp) by which a repeat bar's ink reaches to the
@@ -3913,6 +3945,14 @@ fn compute_staff(
             x = x.max(label_x + width + metrics.harmony_distance);
         }
 
+        // An MMRest ends with the bar line of its last underlying measure
+        // (`MeasureLayout::createMMRest`, `measurelayout.cpp:243-275`);
+        // `position` was already advanced past the folded measures.
+        let end_bar = if mm_count > 1 {
+            measure_end_bar(&score.measures[indices[position - 1]])
+        } else {
+            closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
+        };
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
@@ -3921,7 +3961,7 @@ fn compute_staff(
             spring,
             events,
             start_bar: bar_code(measure.start_bar_line),
-            end_bar: closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line)),
+            end_bar,
             line_break,
             page_break,
             clef_name: clef_name(clef),
@@ -5358,6 +5398,57 @@ mod tests {
         assert_eq!(
             up_up, expected,
             "same direction must not carry the correction"
+        );
+    }
+
+    #[test]
+    fn a_multi_measure_rest_ends_with_the_bar_line_of_its_last_measure() {
+        // `MeasureLayout::createMMRest` (`measurelayout.cpp:243-275`): the
+        // generated MMRest gets the end bar line segment of the last underlying
+        // measure, not the one of the first measure where the atom is built.
+        use scoretk_core::model::{
+            BarLine, BarLineType, ChordRest, Duration, Measure, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Voice", "V."));
+        score.add_staff_with(part, Staff::new(part));
+        for index in 0..4 {
+            let mut measure =
+                Measure::new(index, Fraction::new(index as i64, 1), Fraction::new(4, 4));
+            if index == 0 {
+                measure.multi_measure_rest = Some(3);
+            }
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+            segment.set_element(
+                Track::from_raw(0),
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            measure.add_segment(segment);
+            // The double bar closing the MMRest is carried by its last
+            // underlying measure (here measure 2), as a trailing BarLine
+            // segment like the witness.
+            if index == 2 {
+                let mut segment = Segment::new(SegmentType::BarLine, Fraction::new(4, 4), 1);
+                segment.set_element(
+                    Track::from_raw(0),
+                    SegmentItem::BarLine(BarLine {
+                        kind: BarLineType::Double,
+                        ..Default::default()
+                    }),
+                );
+                measure.add_segment(segment);
+            }
+            score.add_measure(measure);
+        }
+        let options = EngraveOptions::default();
+        let spec = crate::layout::PageSpec::from_score_with_options(&score, &options);
+        let atoms = compute_with_metrics(&score, &options, TextMetrics::from_page(&spec));
+        assert_eq!(atoms[0][0].mm_rest_count, 3);
+        assert_eq!(
+            atoms[0][0].end_bar,
+            BarCode(2),
+            "the MMRest must end with the double bar of measure 2"
         );
     }
 }
