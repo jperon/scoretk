@@ -203,7 +203,7 @@ fn staff_pitch(rows: &[usize]) -> usize {
 /// two staves is at least the staff distance, far larger than the smallest
 /// pitch found on the page. A group is therefore one staff when its rows stay
 /// within three times that smallest pitch.
-fn staff_pitches(bytes: &[u8]) -> Vec<usize> {
+fn staff_groups(bytes: &[u8]) -> Vec<Vec<usize>> {
     // A staff line is about one pixel thick and can land on two rows: keep
     // one centre per line before measuring the pitch.
     let mut lines: Vec<usize> = Vec::new();
@@ -230,12 +230,59 @@ fn staff_pitches(bytes: &[u8]) -> Vec<usize> {
         }
     }
     groups
+}
+
+fn staff_pitch_of(group: &[usize]) -> usize {
+    assert_eq!(group.len(), 5, "one staff must have five lines: {group:?}");
+    (group[4] - group[0]) / 4
+}
+
+fn staff_pitches(bytes: &[u8]) -> Vec<usize> {
+    staff_groups(bytes)
         .iter()
-        .map(|group| {
-            assert_eq!(group.len(), 5, "one staff must have five lines: {group:?}");
-            (group[4] - group[0]) / 4
-        })
+        .map(|group| staff_pitch_of(group))
         .collect()
+}
+
+/// Pitches of the staves of every system on the page, top to bottom.
+///
+/// A page can hold several systems once the vertical spread is tight. The
+/// staves of one system are joined by its left barline, so two consecutive
+/// staff groups belong to the same system when a column bridges them.
+fn system_pitches(bytes: &[u8]) -> Vec<Vec<usize>> {
+    let groups = staff_groups(bytes);
+    let mut systems: Vec<Vec<usize>> = Vec::new();
+    for (index, group) in groups.iter().enumerate() {
+        if index == 0 || !joined_by_barline(bytes, &groups[index - 1], group) {
+            systems.push(Vec::new());
+        }
+        systems.last_mut().unwrap().push(staff_pitch_of(group));
+    }
+    systems
+}
+
+/// Whether a vertical line joins the last row of `upper` to the first row of
+/// `lower` across at least four fifths of the gap: the system's left barline.
+fn joined_by_barline(bytes: &[u8], upper: &[usize], lower: &[usize]) -> bool {
+    let top = upper[upper.len() - 1] + 2;
+    let bottom = lower[0] - 2;
+    if bottom <= top {
+        return true;
+    }
+    let span = bottom - top + 1;
+    (0..WIDTH).any(|x| {
+        let mut run = 0;
+        let mut longest = 0;
+        for y in top..=bottom {
+            if bytes[y * WIDTH + x] < 128 {
+                run += 1;
+                longest = longest.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        longest * 5 >= span * 4
+    })
 }
 
 #[test]
@@ -1079,16 +1126,22 @@ fn measures_with_overlap_repeats_the_tail_and_rejects_bad_indices() {
     assert!(peer.finish().success());
 }
 
-/// Opens `path` and returns `(page count, first page, last page's staves)`.
-fn open_and_last_staves(peer: &mut Peer, path: &str) -> (usize, Vec<u8>, Vec<usize>) {
+/// Opens `path` and returns `(page count, first system, last system)`.
+fn open_and_last_staves(peer: &mut Peer, path: &str) -> (usize, Vec<usize>, Vec<usize>) {
     peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
     let answer = peer.line();
     assert!(answer.starts_with("ok "), "{answer}");
     let pages: usize = answer[3..].parse().unwrap();
     assert!(pages > 0, "no page");
-    let (first, _) = peer.page(0);
-    let (last, _) = peer.page(pages - 1);
-    (pages, first, staff_pitches(&last))
+    let (first_page, _) = peer.page(0);
+    let (last_page, _) = peer.page(pages - 1);
+    let mut first = system_pitches(&first_page);
+    let mut last = system_pitches(&last_page);
+    (
+        pages,
+        first.remove(0),
+        last.pop().expect("the last page has no system"),
+    )
 }
 
 #[test]

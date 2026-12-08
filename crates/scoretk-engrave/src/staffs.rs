@@ -169,11 +169,22 @@ pub fn system_offsets_and_height(
 /// Gap from the bottom line of `upper` to the top line of `lower`, without the
 /// staff heights themselves.
 ///
-/// // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2506-2513`):
+/// // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2495-2513`):
 /// `dist = staff->staffHeight() + akkoladeDistance * staffMag(tick)` when the
 /// next visible staff belongs to the same part, `+ staffDistance` (unscaled)
-/// otherwise. The magnitude is the *upper* staff's, not the lower one's.
+/// otherwise; with vertical spreading both become `minStaffSpread`. The
+/// magnitude is the *upper* staff's, not the lower one's.
 pub fn staff_gap(upper: &StaffInfo, lower: &StaffInfo, spec: &PageSpec) -> i32 {
+    // `SystemLayout::layoutSystem` (`systemlayout.cpp:2495-2508`): when
+    // vertical spreading is enabled, both the staff and the akkolade
+    // distances are replaced by `minStaffSpread` before any skyline pass.
+    if spec.enable_vertical_spread {
+        return if upper.part == lower.part {
+            spec.min_staff_spread * upper.mag / 1024
+        } else {
+            spec.min_staff_spread
+        };
+    }
     if upper.part == lower.part {
         spec.akkolade_distance * upper.mag / 1024
     } else {
@@ -194,4 +205,49 @@ pub fn system_offsets(staffs: &[StaffInfo], indices: &[usize], spec: &PageSpec) 
         }
     }
     ys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::SP;
+
+    fn staff(part: usize, mag: i32) -> StaffInfo {
+        StaffInfo {
+            index: part,
+            lines: 5,
+            part,
+            long_name: String::new(),
+            short_name: String::new(),
+            brackets: Vec::new(),
+            bar_line_span: false,
+            merge_matching_rests: false,
+            mag,
+        }
+    }
+
+    #[test]
+    fn vertical_spread_uses_min_staff_spread() {
+        // `SystemLayout::layoutSystem` (`systemlayout.cpp:2495-2508`): with
+        // vertical spreading on, both `staffDistance` and
+        // `akkoladeDistance` become `minStaffSpread`, the akkolade one still
+        // scaled by the upper staff's magnitude.
+        let spec = PageSpec {
+            staff_distance: 6 * SP,
+            akkolade_distance: 7 * SP,
+            min_staff_spread: 3 * SP,
+            enable_vertical_spread: true,
+            ..PageSpec::default()
+        };
+        assert_eq!(staff_gap(&staff(0, 1024), &staff(1, 1024), &spec), 3 * SP);
+        assert_eq!(staff_gap(&staff(0, 1024), &staff(0, 1024), &spec), 3 * SP);
+        assert_eq!(staff_gap(&staff(0, 512), &staff(0, 512), &spec), 3 * SP / 2);
+        // Without spreading the style distances apply unchanged.
+        let spec = PageSpec {
+            enable_vertical_spread: false,
+            ..spec
+        };
+        assert_eq!(staff_gap(&staff(0, 1024), &staff(1, 1024), &spec), 6 * SP);
+        assert_eq!(staff_gap(&staff(0, 512), &staff(0, 512), &spec), 7 * SP / 2);
+    }
 }
