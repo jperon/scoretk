@@ -295,16 +295,26 @@ fn spread(gaps: &mut [Gap], mut remaining: i32, spec: &PageSpec) {
 /// real (magnitude-scaled) height, not `STAFF_HEIGHT`
 /// (`systemlayout.cpp:2954-2955`).
 fn system_gap(upper: &Skyline, upper_height: i32, lower: &Skyline, spec: &PageSpec) -> i32 {
-    let skyline_gap =
-        upper.south().max() - upper_height + spec.min_vertical_distance - lower.north().max();
-    // `minDistance` picks `minSystemSpread` when vertical spreading is on
-    // (`systemlayout.cpp:2932`).
+    // `SystemLayout::minDistance` (`systemlayout.cpp:2954-2956`):
+    // `sld = sysStaff->skyline().minDistance(bottom->staff(firstStaff)->skyline(),
+    // minHorizontalClearance)` then `sld -= bbox.height() - minVerticalDistance`.
+    // `Skyline::minDistance` goes through `Shape::minVerticalDistance`
+    // (`shape.cpp:233-245`): only items overlapping horizontally constrain the
+    // distance, and the largest such overlap wins. No overlap leaves the style
+    // distance alone, so two skylines whose extreme inks sit side by side must
+    // not be charged as if they were stacked.
     let style_gap = if spec.enable_vertical_spread {
         spec.min_system_spread
     } else {
         spec.min_system_distance
     };
-    style_gap.max(skyline_gap)
+    let Some(skyline_gap) = upper
+        .south()
+        .min_distance(lower.north(), spec.skyline_clearance)
+    else {
+        return style_gap;
+    };
+    style_gap.max(skyline_gap - upper_height + spec.min_vertical_distance)
 }
 
 /// Applies the skylines measured on a preliminary layout: widens the offsets
@@ -948,5 +958,86 @@ mod tests {
         assert!(gap12 - bottom1 <= 15 * SP);
         // Page 1 is the last page: must stay put.
         assert_eq!(systems[3].y, 10 * SP);
+    }
+
+    #[test]
+    fn side_by_side_protrusions_are_not_stacked() {
+        // `SystemLayout::minDistance` (`systemlayout.cpp:2954`) goes through
+        // `Skyline::minDistance` → `Shape::minVerticalDistance`
+        // (`shape.cpp:233-245`): only items overlapping horizontally constrain
+        // the distance. The former global maxima charged the upper system's
+        // lowest ink against the lower system's highest ink even when they sat
+        // at opposite ends of the system.
+        let spec = PageSpec {
+            min_system_distance: 8 * SP,
+            min_system_spread: 8 * SP,
+            enable_vertical_spread: false,
+            min_vertical_distance: SP / 2,
+            skyline_clearance: SP / 4,
+            ..PageSpec::default()
+        };
+        let mut upper = staff_skyline();
+        // Low lyric ink at the left edge.
+        upper.add(0, 4 * SP, SP, 12 * SP, 4 * SP, 0);
+        let mut lower = Skyline::new();
+        lower.add_staff_line(0, 0, 10 * SP, 4 * SP);
+        // High rehearsal-mark ink at the right edge: it does not overlap the
+        // lyric, and the upper staff lines (which span the width) only meet it
+        // at their bottom line: 4 - (-10) - 4 + 0.5 = 10.5 sp, not the
+        // 12 - (-10) - 4 + 0.5 = 18.5 sp of the old global maxima.
+        lower.add(9 * SP, -10 * SP, 10 * SP, 0, 4 * SP, 0);
+        assert_eq!(system_gap(&upper, 4 * SP, &lower, &spec), 10 * SP + SP / 2);
+
+        // When the two inks do overlap, the distance clears both:
+        // 12 - (-10) - 4 + 0.5 = 18.5 sp.
+        let mut overlapping = Skyline::new();
+        overlapping.add_staff_line(0, 0, 10 * SP, 4 * SP);
+        overlapping.add(SP / 2, -10 * SP, SP, 0, 4 * SP, 0);
+        assert_eq!(
+            system_gap(&upper, 4 * SP, &overlapping, &spec),
+            18 * SP + SP / 2
+        );
+    }
+
+    #[test]
+    fn repagination_ignores_ink_that_does_not_overlap_horizontally() {
+        // End to end: the three systems fit one page with the style distance,
+        // while charging the non-overlapping inks (18.5 sp, then 10.5 sp)
+        // pushes the third system to page 1.
+        let spec = PageSpec {
+            margin_top: 8 * SP,
+            margin_bottom: 8 * SP,
+            page_height: 58 * SP,
+            min_system_distance: 8 * SP,
+            min_system_spread: 8 * SP,
+            enable_vertical_spread: false,
+            ..PageSpec::default()
+        };
+        let mut systems: Vec<SystemPlan> = (0..3)
+            .map(|first| SystemPlan {
+                first,
+                count: 1,
+                scale: 1024,
+                y: spec.margin_top,
+                page: 0,
+                height: 4 * SP,
+                min_bottom: 0,
+                page_break: false,
+                staff_offsets: vec![0],
+                visible_staves: vec![0],
+            })
+            .collect();
+        let mut upper = staff_skyline();
+        upper.add(0, 4 * SP, SP, 12 * SP, 4 * SP, 0);
+        let mut lower = Skyline::new();
+        lower.add_staff_line(0, 0, 10 * SP, 4 * SP);
+        lower.add(9 * SP, -10 * SP, 10 * SP, 0, 4 * SP, 0);
+        let skylines = vec![vec![vec![upper.clone()], vec![lower.clone()], vec![lower]]];
+        apply_skylines(&mut systems, &skylines, &[], &spec);
+        crate::breaking::repaginate(&mut systems, &spec);
+        assert_eq!(
+            systems.iter().map(|system| system.page).collect::<Vec<_>>(),
+            [0, 0, 0]
+        );
     }
 }
