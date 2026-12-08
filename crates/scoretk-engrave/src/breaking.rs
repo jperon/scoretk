@@ -232,12 +232,14 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
         // A system's bottom is its staff height plus the ink below the last
         // staff (`pagelayout.cpp:257,394`): lyrics of the last verse must not
         // be pushed past the bottom margin. `pagelayout.cpp:262` reserves
-        // `max(minBottom, staffLowerBorder)`, not their sum.
-        let height = system.height + system.min_bottom.max(spec.staff_lower_border);
+        // `max(minBottom, staffLowerBorder)`, not their sum. The clearance is
+        // used for the fit test only; the advance is `y += distance; y +=
+        // height` (`pagelayout.cpp:204-211`), with no minBottom in the spacing.
+        let clearance = system.min_bottom.max(spec.staff_lower_border);
         // An explicit page break ends the page after the *previous* system,
         // so the next system starts a new one even if it would still fit
         // (`pagelayout.cpp:246,266`).
-        if (forced[index.saturating_sub(1)] || y + distance + height >= bottom)
+        if (forced[index.saturating_sub(1)] || y + distance + system.height + clearance >= bottom)
             && index > 0
             && system.first > 0
         {
@@ -251,7 +253,7 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
         y += distance;
         system.y = y;
         system.page = page;
-        y += height;
+        y += system.height;
     }
     page + 1
 }
@@ -754,6 +756,53 @@ mod tests {
             systems[1].page, 0,
             "staffLowerBorder already covers the small lyric overhang"
         );
+    }
+
+    #[test]
+    fn assign_pages_gaps_by_min_distance_not_bottom_clearance() {
+        // `pagelayout.cpp:204-211, 243-265`: the inter-system advance is
+        // `y += distance; ... y += curSystem->height()` (no minBottom). The
+        // bottom clearance `max(minBottom, staffLowerBorder)` is reserved only
+        // for the page-break fit test (`:257-262`), not added to spacing.
+        let spec = PageSpec::default();
+        let mk = |first: usize, min_bottom: i32| SystemPlan {
+            first,
+            count: 1,
+            scale: 1024,
+            y: 0,
+            page: 0,
+            height: 4 * SP,
+            min_bottom,
+            page_break: false,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        // Gap is minSystemDistance, not minSystemDistance + bottom clearance.
+        let mut systems = vec![mk(0, 2 * SP), mk(1, 0)];
+        assign_pages(&mut systems, &spec);
+        let gap = systems[1].y - systems[0].y - systems[0].height;
+        assert_eq!(
+            gap, spec.min_system_distance,
+            "clearance must not widen gap"
+        );
+
+        // The clearance still counts for the fit test: a system whose bottom
+        // ink would cross the margin moves to the next page.
+        let base = PageSpec::default();
+        let first_y = base.margin_top;
+        let extent = 4 * SP + base.min_system_distance + 4 * SP; // h + gap + h
+                                                                 // Just enough for two systems with only the staff lower border...
+        let tight = PageSpec {
+            page_height: first_y + extent + base.staff_lower_border + base.margin_bottom + SP,
+            ..base
+        };
+        let mut fits = vec![mk(0, 0), mk(1, 0)];
+        assign_pages(&mut fits, &tight);
+        assert_eq!(fits[1].page, 0, "two systems fit without extra clearance");
+        // ...but a large min_bottom on the last system must push it over.
+        let mut over = vec![mk(0, 0), mk(1, base.staff_lower_border + 2 * SP)];
+        assign_pages(&mut over, &tight);
+        assert_eq!(over[1].page, 1, "bottom clearance must still be reserved");
     }
 
     #[test]
