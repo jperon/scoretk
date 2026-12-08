@@ -4716,6 +4716,65 @@ mod tests {
     }
 
     #[test]
+    fn bar_line_distances_are_the_style_values() {
+        // // Port of `horizontalspacing.cpp:1195` (bar line → first chord is
+        // `barNoteDistance`) and `paddingtable.cpp` (NOTE→BAR_LINE is
+        // `noteBarDistance`). The 0.1 sp absolute minimum is a floor applied
+        // to each shape distance (`:1219`, `:1244`), never added on top.
+        use scoretk_core::model::{
+            ChordRest, Duration, DurationType, Measure, Part, Segment, SegmentItem, SegmentType,
+            Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("S", "S"));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        for measure_index in 0..2 {
+            let mut measure = Measure::new(measure_index, Fraction::ZERO, Fraction::new(1, 1));
+            if measure_index == 0 {
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(
+                    Track::new(staff, 0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+                );
+                measure.add_segment(segment);
+            } else {
+                for index in 0..8 {
+                    let mut segment =
+                        Segment::new(SegmentType::ChordRest, Fraction::new(index, 8), 1);
+                    segment.set_element(
+                        Track::new(staff, 0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::eighth())),
+                    );
+                    measure.add_segment(segment);
+                }
+                // A 16th rest at the end of the measure: its ink, not its
+                // duration stretch, meets the bar line.
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(15, 16), 1);
+                segment.set_element(
+                    Track::new(staff, 0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::new(DurationType::Sixteenth))),
+                );
+                measure.add_segment(segment);
+            }
+            score.add_measure(measure);
+        }
+        let style = &score.engraving.style;
+        let metrics = TextMetrics::from_style(style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        assert_eq!(
+            atoms[1].segment_bases[0],
+            (style.bar_note_distance_sp * SP as f64) as i32,
+            "bar line → first chord is barNoteDistance, without an extra 0.1 sp"
+        );
+        let last = atoms[1].width - atoms[1].segment_bases.last().copied().unwrap();
+        assert_eq!(
+            last,
+            glyph_width("noteheadBlack") + (style.note_bar_distance_sp * SP as f64) as i32,
+            "NOTE→BAR_LINE is noteBarDistance from the ink edge"
+        );
+    }
+
+    #[test]
     fn lyric_shapes_use_the_page_spec_font_size() {
         use scoretk_core::model::{
             Chord, ChordRest, Clef, ClefType, Duration, Lyrics, Measure, Note, Part, Segment,
