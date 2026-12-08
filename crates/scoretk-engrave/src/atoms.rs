@@ -1266,16 +1266,16 @@ pub fn has_stem(duration: u8) -> bool {
 /// // Port of `horizontalspacing.cpp:773-803`
 /// (`durationStretchForMMRests`): a collapsed group is as wide as a
 /// `timeSig` rest plus up to `mmRestMaxWidthIncrease` (8) extra
-/// `1/denominator` steps, i.e. `measureSpacing^log2(ratio)` in quarters.
-pub fn mmrest_stretch(count: u16, denominator: i64) -> i32 {
-    const RATIO_STRETCH: [i32; 13] = [
-        0, 1024, 1536, 1947, 2304, 2688, 3020, 3326, 3456, 3571, 3678, 3778, 3871,
-    ];
-    let denominator = i32::try_from(denominator).unwrap_or(4);
-    let quarters = if denominator > 0 { 4 / denominator } else { 1 };
-    let extra = (count.saturating_sub(2) as i32).clamp(0, 8) * quarters.max(1);
-    let ratio = 4 * quarters.max(1) + extra;
-    RATIO_STRETCH.get(ratio as usize).copied().unwrap_or(3871)
+/// `1/denominator` steps. Base = `timeSig` (default `mmRestConstantWidth`
+/// false), increment = `1/denominator`, so
+/// `result = (numerator + min(count - 2, 8)) / denominator` in whole notes.
+pub fn mmrest_stretch(count: u16, numerator: i64, denominator: i64, slope: f64) -> i32 {
+    let denominator = i32::try_from(denominator).unwrap_or(4).max(1);
+    let numerator = i32::try_from(numerator).unwrap_or(4).max(1);
+    let increment_count = (i32::from(count).saturating_sub(2)).clamp(0, 8);
+    // 1920 ticks per whole note; quarter = 480 ticks.
+    let result_ticks = (numerator + increment_count) * 1920 / denominator;
+    crate::spacing::duration_stretch(slope, result_ticks.max(1), 480)
 }
 
 pub fn duration_stretch(duration: u8, dots: u8) -> i32 {
@@ -2559,7 +2559,12 @@ fn compute_staff(
         }
         position += mm_count;
         let mm_stretch = if mm_count > 1 {
-            mmrest_stretch(mm_count as u16, measure.nominal_len.denominator())
+            mmrest_stretch(
+                mm_count as u16,
+                measure.nominal_len.numerator(),
+                measure.nominal_len.denominator(),
+                style.measure_spacing,
+            )
         } else {
             0
         };
@@ -3156,10 +3161,20 @@ fn compute_staff(
                         (segment.tick - measure.start_tick).ticks(1920) as i32
                     });
                 let seg_ticks = (next_tick - tick).max(1);
-                let shortest = chord_rests
-                    .iter()
-                    .map(|(_, cr)| {
-                        duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1)
+                // System-wide shortest across all staves, like MuseScore's
+                // `Segment::shortestChordRest()` used by
+                // `HorizontalSpacing::computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:755-787`): one staff's full-measure
+                // rest must not widen a segment that carries sixteenths on
+                // another staff.
+                let shortest = segment
+                    .iter_elements()
+                    .filter_map(|(_, item)| match item {
+                        SegmentItem::ChordRest(cr) => Some(
+                            duration_ticks(duration_code(cr.duration.kind), cr.duration.dots)
+                                .max(1),
+                        ),
+                        _ => None,
                     })
                     .min()
                     .unwrap_or(seg_ticks);
@@ -5398,6 +5413,74 @@ mod tests {
         assert_eq!(
             up_up, expected,
             "same direction must not carry the correction"
+        );
+    }
+
+    #[test]
+    fn system_wide_shortest_drives_segment_stretch() {
+        // Port of `Segment::shortestChordRest()` used by
+        // `HorizontalSpacing::computeSegmentDurationStretch`
+        // (`horizontalspacing.cpp:755-787`): a whole-measure rest on one
+        // staff must not widen a segment that carries sixteenths on another.
+        use scoretk_core::model::{
+            Chord, ChordRest, Clef, ClefType, Duration, Measure, Note, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("P", "P"));
+        score.add_staff_with(part, Staff::new(part));
+        score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
+        let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        clef.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        clef.set_element(
+            Track::from_raw(4),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(clef);
+        for i in 0..4 {
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i, 16), 1);
+            let note = score.add_note(Note::new(67, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr =
+                ChordRest::chord(Duration::new(scoretk_core::model::DurationType::Sixteenth));
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+            if i == 0 {
+                seg.set_element(
+                    Track::from_raw(4),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+                );
+            }
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        let options = EngraveOptions::default();
+        let spec = crate::layout::PageSpec::from_score_with_options(&score, &options);
+        let atoms = compute_with_metrics(&score, &options, TextMetrics::from_page(&spec));
+        let w = atoms[0][0].width;
+        assert!(
+            w < 18 * 1024,
+            "width too wide (quarter-stretch leak): {:.2} sp",
+            w as f64 / 1024.0
+        );
+    }
+
+    #[test]
+    fn mmrest_stretch_uses_time_signature_base() {
+        // `horizontalspacing.cpp:773-803`: base = timeSig, not a fixed 4/4.
+        // 30 bars in 3/4 => (3 + min(28,8)) / 4 = 11/4 in whole notes.
+        let stretch = mmrest_stretch(30, 3, 4, 1.5);
+        // pow(1.5, log2(11)) * 1024 ≈ 4164
+        assert!((4000..=4300).contains(&stretch), "stretch={stretch}");
+        let four_four = mmrest_stretch(30, 4, 4, 1.5);
+        assert!(
+            stretch < four_four,
+            "3/4 ({stretch}) must be < 4/4 ({four_four})"
         );
     }
 
