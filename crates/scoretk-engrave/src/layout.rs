@@ -166,6 +166,9 @@ pub struct PageSpec {
     /// (`measureNumberFontSpatiumDependent`): 4.7.4 defaults to false,
     /// 4.7.3 and earlier style files say true.
     pub measure_number_font_spatium_dependent: bool,
+    /// `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default italic):
+    /// bit 1 of the `FontStyle` mask is italic (`types.h`).
+    pub measure_number_font_italic: bool,
     /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
     /// present (read from a MuseScore style) the glyph mag is this value
     /// instead of the point-size em formula.
@@ -272,6 +275,8 @@ impl Default for PageSpec {
             lyric_font_size: 10.0,
             lyric_font_spatium_dependent: true,
             measure_number_font_spatium_dependent: false,
+            // `styledef.cpp:1214` (4.7.4): italic.
+            measure_number_font_italic: true,
             dynamics_size: None,
             dynamics_above_vocal_staves: true,
             vocal_parts_mask: 0,
@@ -444,6 +449,7 @@ impl PageSpec {
             lyric_font_size: style.lyrics_font_size,
             lyric_font_spatium_dependent: style.lyrics_font_spatium_dependent,
             measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
+            measure_number_font_italic: style.measure_number_font_style & 2 != 0,
             dynamics_size: style.dynamics_size,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
             vocal_parts_mask: score
@@ -3045,12 +3051,16 @@ fn plan_lyric_lines(
                 // is only one separator per syllable. The line is drawn for
                 // the starting syllable: it inherits that syllable's note
                 // identity, not the last measure visited on this staff.
+                // // Port of `LyricsLineSegment` (lyricslayout.cpp /
+                // lyricsline.cpp): the extender is drawn on the lyrics
+                // baseline, not raised to the hyphen's mid-x-height.
+                let melisma_y = text_baseline - LYRIC_LINE_WIDTH / 2;
                 out.set_measure(event.id.measure as usize, part);
                 out.set_note(Some(event.id));
                 out.push(DisplayItem::rect(
                     ItemKind::Lyrics,
                     start,
-                    y,
+                    melisma_y,
                     end - start,
                     LYRIC_LINE_WIDTH,
                 ));
@@ -4867,8 +4877,11 @@ pub fn build_page_with_skylines(
         let first = &atoms[0][system.first];
         if first.numbering > 0 {
             let label = alloc::format!("{}", first.numbering + 1);
-            place_text(
+            // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
+            // italic): bit 1 of the `FontStyle` mask.
+            place_text_kind_styled(
                 &mut out,
+                ItemKind::Text,
                 &label,
                 left,
                 sy - 3 * SP,
@@ -4878,6 +4891,7 @@ pub fn build_page_with_skylines(
                     spec.measure_number_font_spatium_dependent,
                 ),
                 false,
+                spec.measure_number_font_italic,
                 1,
                 1024,
             );
@@ -5893,16 +5907,69 @@ mod tests {
         let lines = plan_lyric_lines_items(&events, 5 * SP, 30 * SP, em, &spec, &[]);
         assert_eq!(lines.len(), 1);
         assert!(rect(&lines[0]).2 > 2 * SP);
-        // `LyricsLineSegment::baseLineShift`: ratio * xHeight above the
-        // verse's text baseline, not above the top of the glyphs.
-        let x_height =
-            i32::from(text_glyph(u16::from(b'x'), false).unwrap().bbox[3]) * em / i32::from(UPEM);
+        // A melisma extender sits on the lyrics baseline
+        // (LyricsLineSegment / lyricslayout.cpp, lyricsline.cpp), not at
+        // the hyphen's mid-x-height.
         let text_baseline =
             5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below + text_cap_height("M", em, false);
-        let expected = text_baseline
-            - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
-            - spec.lyrics_dash_width / 2;
+        let expected = text_baseline - LYRIC_LINE_WIDTH / 2;
         assert_eq!(lines[0].origin().1, expected);
+    }
+
+    #[test]
+    fn melisma_extender_sits_on_the_baseline_not_mid_x_height() {
+        // MuseScore draws the melisma extension on the lyrics baseline
+        // (LyricsLineSegment / lyricslayout.cpp, lyricsline.cpp), unlike the
+        // hyphen which is raised to `lyricsDashYposRatio * xHeight`.
+        let lyric = |text: &str, syllabic, melisma, melisma_end| LyricAtom {
+            verse: 0,
+            text: String::from(text),
+            stanza: None,
+            syllabic,
+            melisma,
+            placement: Placement::Below,
+            melisma_end,
+        };
+        let first = Atom {
+            lyrics: vec![lyric("en", LyricsSyllabic::Begin, false, None)],
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        };
+        let second = Atom {
+            lyrics: vec![lyric(
+                "fant",
+                LyricsSyllabic::End,
+                true,
+                Some(MelismaEnd::Segment(0, 2)),
+            )],
+            ..Atom::at_segment(0, AtomKind::Chord, 1)
+        };
+        let third = Atom {
+            lyrics: vec![lyric("que", LyricsSyllabic::Single, false, None)],
+            ..Atom::at_segment(0, AtomKind::Chord, 2)
+        };
+        let events = vec![(4 * SP, &first), (12 * SP, &second), (24 * SP, &third)];
+        let spec = PageSpec::default();
+        let em = 2 * SP;
+        let lines = plan_lyric_lines_items(&events, 5 * SP, 30 * SP, em, &spec, &[]);
+        assert_eq!(lines.len(), 2, "one hyphen + one melisma extender");
+        let rect = |item: &DisplayItem| match item.geometry {
+            Geometry::Rect { x, y, w, h } => (x, y, w, h),
+            _ => panic!("a lyric line is a rectangle"),
+        };
+        let (_, hyphen_y, _, _) = rect(&lines[0]);
+        let (_, melisma_y, _, melisma_h) = rect(&lines[1]);
+        assert_eq!(melisma_h, LYRIC_LINE_WIDTH);
+        let text_baseline = 5 * SP
+            + STAFF_HEIGHT
+            + spec.lyrics_pos_below
+            + lyric_line_offset(0, em, &spec)
+            + text_cap_height("M", em, false);
+        let expected = text_baseline - LYRIC_LINE_WIDTH / 2;
+        assert_eq!(melisma_y, expected, "melisma sits on the baseline");
+        assert!(
+            melisma_y > hyphen_y,
+            "baseline melisma is lower than the mid-x-height hyphen"
+        );
     }
 
     #[test]
@@ -6724,6 +6791,40 @@ mod tests {
         digits.sort();
         let text: String = digits.iter().map(|(_, character)| *character).collect();
         assert_eq!(text, "10", "the anacrusis must not consume a number");
+    }
+
+    #[test]
+    fn measure_number_font_style_follows_the_style() {
+        // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
+        // italic): bit 1 of the FontStyle mask.
+        let mut measure = atom(4);
+        measure.number = 10;
+        measure.numbering = 9;
+        measure.width = 40 * SP;
+        let italic_flags = |spec: PageSpec| {
+            let list = page(&[measure.clone()], &spec, 0);
+            list.items
+                .iter()
+                .filter_map(|item| match item.geometry {
+                    Geometry::Text {
+                        codepoint, italic, ..
+                    } if char::from_u32(u32::from(codepoint))
+                        .is_some_and(|c| c.is_ascii_digit()) =>
+                    {
+                        Some(italic)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        assert_eq!(italic_flags(spec), vec![true, true]); // "10"
+        let mut plain = spec;
+        plain.measure_number_font_italic = false;
+        assert_eq!(italic_flags(plain), vec![false, false]);
     }
 
     #[test]
