@@ -224,6 +224,9 @@ pub struct StyleSettings {
     /// style files (including the Adeste witness) carry true, so the value
     /// read from the score is what the engraver must use.
     pub measure_number_font_spatium_dependent: bool,
+    /// `Sid::measureNumberFontStyle` (`styledef.cpp:1214`), a `FontStyle`
+    /// mask: 2 is italic (`types.h`). Default is italic in 4.7.4.
+    pub measure_number_font_style: u8,
     /// Offset of the first lyric line below the bottom staff line
     /// (`Sid::lyricsPosBelow`, 3 sp). // `styledef.cpp:75`.
     pub lyrics_pos_below_sp: f64,
@@ -389,6 +392,8 @@ impl StyleSettings {
             // measure numbers with the staff, and 4.x scores saved by 4.7.3
             // carry true in their style file.
             measure_number_font_spatium_dependent: legacy,
+            // `styledef.cpp:1214` (4.7.4): italic.
+            measure_number_font_style: 2,
             lyrics_pos_below_sp: 3.0,
             lyrics_min_top_distance_sp: 1.0,
             lyrics_min_bottom_distance_sp: 1.5,
@@ -540,6 +545,11 @@ impl StyleSettings {
             }
             "measureNumberFontSpatiumDependent" => {
                 self.measure_number_font_spatium_dependent = flag(value);
+            }
+            "measureNumberFontStyle" => {
+                if let Ok(style) = value.parse::<u8>() {
+                    self.measure_number_font_style = style;
+                }
             }
             // `lyricsPosBelow` is a PointF in MuseScore; only its y matters
             // for the vertical pass (`lyricslayout.cpp:849`).

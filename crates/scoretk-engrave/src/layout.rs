@@ -166,6 +166,9 @@ pub struct PageSpec {
     /// (`measureNumberFontSpatiumDependent`): 4.7.4 defaults to false,
     /// 4.7.3 and earlier style files say true.
     pub measure_number_font_spatium_dependent: bool,
+    /// `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default italic):
+    /// bit 1 of the `FontStyle` mask is italic (`types.h`).
+    pub measure_number_font_italic: bool,
     /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
     /// present (read from a MuseScore style) the glyph mag is this value
     /// instead of the point-size em formula.
@@ -272,6 +275,8 @@ impl Default for PageSpec {
             lyric_font_size: 10.0,
             lyric_font_spatium_dependent: true,
             measure_number_font_spatium_dependent: false,
+            // `styledef.cpp:1214` (4.7.4): italic.
+            measure_number_font_italic: true,
             dynamics_size: None,
             dynamics_above_vocal_staves: true,
             vocal_parts_mask: 0,
@@ -444,6 +449,7 @@ impl PageSpec {
             lyric_font_size: style.lyrics_font_size,
             lyric_font_spatium_dependent: style.lyrics_font_spatium_dependent,
             measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
+            measure_number_font_italic: style.measure_number_font_style & 2 != 0,
             dynamics_size: style.dynamics_size,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
             vocal_parts_mask: score
@@ -4867,8 +4873,11 @@ pub fn build_page_with_skylines(
         let first = &atoms[0][system.first];
         if first.numbering > 0 {
             let label = alloc::format!("{}", first.numbering + 1);
-            place_text(
+            // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
+            // italic): bit 1 of the `FontStyle` mask.
+            place_text_kind_styled(
                 &mut out,
+                ItemKind::Text,
                 &label,
                 left,
                 sy - 3 * SP,
@@ -4878,6 +4887,7 @@ pub fn build_page_with_skylines(
                     spec.measure_number_font_spatium_dependent,
                 ),
                 false,
+                spec.measure_number_font_italic,
                 1,
                 1024,
             );
@@ -6724,6 +6734,40 @@ mod tests {
         digits.sort();
         let text: String = digits.iter().map(|(_, character)| *character).collect();
         assert_eq!(text, "10", "the anacrusis must not consume a number");
+    }
+
+    #[test]
+    fn measure_number_font_style_follows_the_style() {
+        // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
+        // italic): bit 1 of the FontStyle mask.
+        let mut measure = atom(4);
+        measure.number = 10;
+        measure.numbering = 9;
+        measure.width = 40 * SP;
+        let italic_flags = |spec: PageSpec| {
+            let list = page(&[measure.clone()], &spec, 0);
+            list.items
+                .iter()
+                .filter_map(|item| match item.geometry {
+                    Geometry::Text {
+                        codepoint, italic, ..
+                    } if char::from_u32(u32::from(codepoint))
+                        .is_some_and(|c| c.is_ascii_digit()) =>
+                    {
+                        Some(italic)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        assert_eq!(italic_flags(spec), vec![true, true]); // "10"
+        let mut plain = spec;
+        plain.measure_number_font_italic = false;
+        assert_eq!(italic_flags(plain), vec![false, false]);
     }
 
     #[test]
