@@ -3239,6 +3239,16 @@ fn compute_staff(
                 continue;
             }
             let segment_staff = |track: Track| track.staff().index() == staff_index;
+            // // Port of `Segment::shortestChordRest` (`segment.cpp:2905-2921`):
+            // a staff that is not shown is not spaced. The engraver draws the
+            // visible staves only, so a hidden staff's rhythm neither creates a
+            // segment of the system nor drives its width.
+            let staff_shown = |track: Track| {
+                score
+                    .staves
+                    .get(track.staff().index())
+                    .is_none_or(|staff| staff.visible)
+            };
             if segment.kind == SegmentType::ChordRest {
                 // P1: fixed proportional spacing, one x per chord/rest segment
                 // (plan §4, stage 1; P2 replaces this with real springs). All
@@ -3252,7 +3262,10 @@ fn compute_staff(
                         _ => None,
                     })
                     .collect();
-                if chord_rests.is_empty() {
+                let has_shown_chord_rest = segment.iter_elements().any(|(track, item)| {
+                    staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
+                });
+                if !has_shown_chord_rest {
                     continue;
                 }
                 // // Port of `computeSegmentDurationStretch`
@@ -3266,28 +3279,46 @@ fn compute_staff(
                     .segments
                     .iter()
                     .skip(segment_number + 1)
-                    .find(|segment| segment.kind == SegmentType::ChordRest)
+                    .filter(|segment| segment.kind == SegmentType::ChordRest)
+                    .find(|segment| {
+                        segment.iter_elements().any(|(track, item)| {
+                            staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
+                        })
+                    })
                     .map_or(measure.len.ticks(1920) as i32, |segment| {
                         (segment.tick - measure.start_tick).ticks(1920) as i32
                     });
                 let seg_ticks = (next_tick - tick).max(1);
-                // System-wide shortest across all staves, like MuseScore's
+                // System-wide shortest across the shown staves, like
                 // `Segment::shortestChordRest()` used by
                 // `HorizontalSpacing::computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:755-787`): one staff's full-measure
                 // rest must not widen a segment that carries sixteenths on
-                // another staff.
+                // another staff. With no chord/rest at all, the measure's
+                // length is the initial value of that function.
+                let measure_ticks = measure.len.ticks(1920) as i32;
                 let shortest = segment
                     .iter_elements()
+                    .filter(|(track, _)| staff_shown(*track))
                     .filter_map(|(_, item)| match item {
                         SegmentItem::ChordRest(cr) => Some(
-                            duration_ticks(duration_code(cr.duration.kind), cr.duration.dots)
-                                .max(1),
+                            if matches!(cr.kind, ChordRestKind::Rest(_))
+                                && matches!(cr.duration.kind, DurationType::Measure)
+                            {
+                                // // Port of `ChordRest::actualTicks`
+                                // (`durationelement.cpp:108-117`): a measure
+                                // rest lasts the whole measure, not a whole
+                                // note (in 12/8 it is 2880 ticks, not 1920).
+                                measure_ticks.max(1)
+                            } else {
+                                duration_ticks(duration_code(cr.duration.kind), cr.duration.dots)
+                                    .max(1)
+                            },
                         ),
                         _ => None,
                     })
                     .min()
-                    .unwrap_or(seg_ticks);
+                    .unwrap_or(measure_ticks);
                 let slope = style.measure_spacing;
                 let seg_stretch = if shortest == seg_ticks {
                     crate::spacing::duration_stretch(slope, seg_ticks, 480)
@@ -3298,6 +3329,21 @@ fn compute_staff(
                 // (`horizontalspacing.cpp:730-745`): `3.5 sp * stretch /
                 // spacingDensity`, bounded below by the notehead, accidental,
                 // dot and `minNoteDistance` widths (`:1216-1276`).
+                let natural_width = QUARTER_NOTE_SPACE * seg_stretch
+                    / ((style.spacing_density * SP as f64) as i32).max(1);
+                if chord_rests.is_empty() {
+                    // // Port of `HorizontalSpacing::spaceSegments`
+                    // (`horizontalspacing.cpp:262-327`): the segment list and
+                    // its x cursor are shared by the whole system, so a staff
+                    // with nothing at this tick adds no shape demand of its
+                    // own but still consumes the segment's duration gap
+                    // (`:730-745`). Skipping it collapsed long notes onto
+                    // their first tick (Minuit chrétien, dotted whole notes);
+                    // a fixed 1.5 sp per empty tick inflated every gap
+                    // (Douce nuit).
+                    x += natural_width;
+                    continue;
+                }
                 let text_widths = if TEXT_WIDTH_SPACING {
                     attached_text_widths(segment, metrics)
                 } else if metrics.harmony_spacing {
@@ -5647,18 +5693,18 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_staff_segment_does_not_advance_the_cursor() {
+    fn an_empty_staff_advances_by_the_shared_segment_width() {
         // // Port of `HorizontalSpacing::spaceSegments`
         // (`horizontalspacing.cpp:262-327`): one segment list and one x
-        // cursor for the whole system, and a segment's width is the demand of
-        // the chord/rests it contains (`chordRestSegmentNaturalWidth`,
-        // `:730-745`). A staff with nothing at that tick therefore adds no
-        // width: MuseScore never reserves a fixed 1.5 sp for it. Doing so let
-        // a sparse staff push the shared grid past the running one (Douce
-        // nuit, measures 37-40: every empty tick cost 1.5 sp on each staff).
+        // cursor for the whole system, so a staff with nothing at a tick adds
+        // no shape demand of its own, but the segment's duration gap
+        // (`chordRestSegmentNaturalWidth`, `:730-745`) still moves it: the
+        // empty staff keeps the running staff's grid. Reserving nothing
+        // collapsed long notes onto their first tick (Minuit chrétien); a
+        // fixed 1.5 sp per empty tick inflated every gap (Douce nuit).
         use scoretk_core::model::{
-            Chord, ChordRest, Duration, DurationType, Fraction, Measure, Note, Part, Score,
-            Segment, SegmentItem, SegmentType, Staff, Track,
+            Chord, ChordRest, Duration, Fraction, Measure, Note, Part, Score, Segment, SegmentItem,
+            SegmentType, Staff, Track,
         };
         let mut score = Score::new();
         let running_part = score.add_part(Part::new("Running", "R."));
@@ -5670,9 +5716,9 @@ mod tests {
             let note = score.add_note(Note::new(67, 14));
             let mut chord = Chord::default();
             chord.notes.push(note);
-            let mut cr = ChordRest::chord(Duration::new(DurationType::Sixteenth));
+            let mut cr = ChordRest::chord(Duration::quarter());
             cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
-            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(index, 16), 2);
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(index, 4), 2);
             segment.set_element(Track::new(running, 0), SegmentItem::ChordRest(cr));
             measure.add_segment(segment);
         }
@@ -5681,20 +5727,24 @@ mod tests {
         let note = score.add_note(Note::new(60, 14));
         let mut chord = Chord::default();
         chord.notes.push(note);
-        let mut cr = ChordRest::chord(Duration::quarter());
+        let mut cr = ChordRest::chord(Duration::whole());
         cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
         measure.segments[0].set_element(Track::new(sparse, 0), SegmentItem::ChordRest(cr));
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, sparse.index(), None, metrics, None, false, true);
-        let bases = &atoms[0].segment_bases;
-        assert!(bases.len() > 1);
-        for pair in bases[1..].windows(2) {
-            assert_eq!(
-                pair[0], pair[1],
-                "an empty staff segment must not advance the cursor: {bases:?}"
-            );
-        }
+        let running_bases =
+            compute_staff(&score, running.index(), None, metrics, None, false, true)[0]
+                .segment_bases
+                .clone();
+        let sparse_bases = compute_staff(&score, sparse.index(), None, metrics, None, false, true)
+            [0]
+        .segment_bases
+        .clone();
+        assert!(sparse_bases.len() > 1);
+        assert_eq!(
+            sparse_bases, running_bases,
+            "an empty staff must keep the shared segment gap"
+        );
     }
 
     #[test]
@@ -5768,6 +5818,51 @@ mod tests {
         assert_eq!(
             dense[0][0].segment_bases[2], sparse[0][0].segment_bases[1],
             "empty segments between two notes must not move the second note"
+        );
+    }
+
+    #[test]
+    fn a_measure_rest_in_12_8_lasts_the_whole_measure() {
+        // // Port of `ChordRest::actualTicks` (`durationelement.cpp:108-117`)
+        // through `Segment::shortestChordRest` (`segment.cpp:2905-2921`): a
+        // measure rest lasts to the end of the measure. In 12/8 it is 2880
+        // ticks, not the whole note's 1920, so it spaces like the dotted whole
+        // note that fills the same measure.
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, DurationType, Fraction, Measure, Note, Part, Score,
+            Segment, SegmentItem, SegmentType, Staff, Track,
+        };
+        let build = |rest: bool| {
+            let mut score = Score::new();
+            let part = score.add_part(Part::new("Only", "O."));
+            let staff = score.add_staff_with(part, Staff::new(part));
+            let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(3, 2));
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 2);
+            let mut cr = if rest {
+                ChordRest::rest(Duration::new(DurationType::Measure))
+            } else {
+                ChordRest::chord(Duration::new(DurationType::Whole))
+            };
+            cr.duration.dots = u8::from(!rest);
+            if !rest {
+                let note = score.add_note(Note::new(60, 14));
+                let mut chord = Chord::default();
+                chord.notes.push(note);
+                cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            }
+            segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+            measure.add_segment(segment);
+            score.add_measure(measure);
+            score
+        };
+        let metrics = |score: &Score| TextMetrics::from_style(&score.engraving.style, 1.0);
+        let rest = build(true);
+        let whole = build(false);
+        let rest = compute_with_metrics(&rest, &EngraveOptions::default(), metrics(&rest));
+        let whole = compute_with_metrics(&whole, &EngraveOptions::default(), metrics(&whole));
+        assert_eq!(
+            rest[0][0].width, whole[0][0].width,
+            "a 12/8 measure rest must space as a full measure"
         );
     }
 }
