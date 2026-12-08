@@ -194,6 +194,56 @@ fn tempo_of_the_same_segment_sits_right_of_the_mark() {
     );
 }
 
+#[test]
+fn tempo_before_the_mark_of_the_same_segment_sits_right_of_it() {
+    // The `.mscx` may list the tempo before the rehearsal mark in the same
+    // segment. MuseScore finds the mark by segment, not by file order
+    // (`TLayout::layoutTempoText`, tlayout.cpp:5580-5598, searches with
+    // `s->findAnnotation(REHEARSAL_MARK, track)` and
+    // `TEMPO_ALIGN_RIGHT_OF_REHEARSAL_MARK`), so the tempo must still land
+    // to the right of the mark's box.
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+    let track = Track::from_raw(0);
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    let note = score.add_note(Note::new(67, 14));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut chord_rest = ChordRest::chord(Duration::whole());
+    chord_rest.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+    // Tempo first, mark second: the opposite of `one_measure_score`.
+    segment.add_annotation(
+        track,
+        Annotation::Tempo(Tempo::new("<sym>metNoteQuarterUp</sym> = 100")),
+    );
+    segment.add_annotation(
+        track,
+        Annotation::RehearsalMark(RehearsalMark::new("Intro")),
+    );
+    measure.add_segment(segment);
+    score.add_measure(measure);
+
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let tempo = bbox_of(bounds(&page, ItemKind::Tempo).into_iter());
+    assert!(
+        tempo.0 >= mark.2,
+        "tempo must start to the right of the mark: {mark:?} vs {tempo:?}"
+    );
+    assert!(
+        mark.1 < tempo.3 && tempo.1 < mark.3,
+        "tempo and mark must share one line: {mark:?} vs {tempo:?}"
+    );
+}
+
 /// Two measures like the Adeste witness: a one-beat anacrusis carrying the
 /// tempo, then the first full measure carrying the framed "Intro" mark.
 fn pickup_score() -> Score {

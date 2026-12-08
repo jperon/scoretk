@@ -4336,19 +4336,22 @@ fn place_directions(
         .iter()
         .enumerate()
     {
-        // MuseScore lays out segment annotations by element type, not in
-        // source order: `SystemLayout::layoutSystemElements` autoplaces every
-        // dynamic first (`layoutDynamicExpressionAndHairpins`,
-        // `systemlayout.cpp:985-1019`, called at `:1276`), then tempo
-        // (`:1345-1350`) and rehearsal marks (`:1361-1363`). Each autoplace
-        // extends the staff skyline (`autoplace.cpp:39-115`), so a dynamic
-        // sharing a segment with a mark or a tempo always sits closer to the
-        // staff. Stable sort: dynamics move first, everything else keeps its
-        // source order (a tempo still follows its mark on the same line).
+        // Stable key: dynamic (0); rehearsal mark sharing a segment with a tempo,
+        // so layoutTempoText aligns right of it (tlayout.cpp:5580-5598) (1); rest (2).
         let mut order: Vec<usize> = (0..atom.directions.len()).collect();
-        order.sort_by_key(|&index| match &atom.directions[index].kind {
-            DirectionKind::Dynamic { .. } => 0,
-            _ => 1,
+        order.sort_by_key(|&i| {
+            let d = &atom.directions[i];
+            match &d.kind {
+                DirectionKind::Dynamic { .. } => 0,
+                DirectionKind::RehearsalMark { .. }
+                    if atom.directions.iter().any(|o| {
+                        o.segment == d.segment && matches!(o.kind, DirectionKind::Tempo { .. })
+                    }) =>
+                {
+                    1
+                }
+                _ => 2,
+            }
         });
         for index in order {
             let direction = &atom.directions[index];
