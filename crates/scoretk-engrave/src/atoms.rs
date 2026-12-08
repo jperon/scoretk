@@ -1527,7 +1527,7 @@ fn shared_unison(chords: &[CollisionChord]) -> bool {
 /// extension of `:122-159` is added. Beam additions, the per-beam shortening
 /// table and the beamed minimum are ported from `stemlayout.cpp:326-397` and
 /// `:415-471` below.
-fn stem_length(
+pub(crate) fn stem_length(
     lines: &[i32],
     heads: &[&str],
     up: bool,

@@ -1097,13 +1097,7 @@ fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
 /// chords, quantised to quarter spaces; the slant is limited both by the
 /// note interval and by the beam's width in staff spaces. The inner stems
 /// are then extended to the beam line (`beamlayout.cpp:1262-1307`).
-fn plan_beams(
-    events: &[(i32, &Atom)],
-    multi_voice: bool,
-    system_y: i32,
-    mag: i32,
-    syllabic_beams: bool,
-) -> BeamPlan {
+fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: bool) -> BeamPlan {
     let mut plan = BeamPlan {
         items: Vec::new(),
         stems: vec![None; events.len()],
@@ -1140,41 +1134,73 @@ fn plan_beams(
             }
             let first = chords[0];
             let last = chords[chords.len() - 1];
+            // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`)
+            // only while another voice sounds under this group: a second
+            // voice elsewhere in the system must not force track parity.
+            let group_start = events[group[0]].1.tick;
+            let last_group = events[group[group.len() - 1]].1;
+            let group_end = last_group.tick + last_group.ticks;
+            let multi_voice = events.iter().any(|(_, event)| {
+                event.voice != voice
+                    && event.tick < group_end
+                    && event.tick + event.ticks > group_start
+            });
             let explicit = events[group[0]].1.beam_dir;
-            // // Port of `Beam::layout1` (`beamlayout.cpp:169-199`) and
-            // `Chord::stemDirection` (`chordlayout.cpp:1584-1588`): the group
-            // follows the first chord's stem direction, overridden by an
-            // explicit `<Beam><StemDirection>`. That chord already carries
-            // the tick-overlap voice rule of `Measure::hasVoices`
-            // (`measure.cpp:2360-2419`); the former system-wide voice count
-            // forced odd voices down even when they never overlapped, so
-            // the beam was anchored above notes whose stems were down and
-            // `far_end - note_y` collapsed to zero (no visible stem).
-            let first_chord = events[first].1.chord.as_ref();
+            // // Port of `Beam::layout1` (`beamlayout.cpp:230-270`): an
+            // explicit `<Beam><StemDirection>` wins. Otherwise a multi-voice
+            // measure forces track parity, and a single-voice group follows
+            // `ChordLayout::computeAutoStemDirection` over the sorted note
+            // positions of *all* its chords (`chordlayout.cpp:1626-1643`),
+            // not the first chord's own direction: A4-D5-C5-B4 nets downward
+            // even though A4 alone wants an up stem.
             let up = match explicit {
                 Some(StemDirection::Up) => true,
                 Some(StemDirection::Down) => false,
-                _ => first_chord.map_or_else(
-                    || {
-                        if multi_voice {
-                            voice.is_multiple_of(2)
-                        } else {
-                            let lines: Vec<i32> = group
+                _ if multi_voice => voice.is_multiple_of(2),
+                _ if events[first].1.grace => true,
+                _ => {
+                    // `findChordWithCustomStemDirection`: an explicit chord
+                    // direction is visible as a stem that disagrees with the
+                    // automatic rule for its own notes.
+                    let custom = group.iter().find_map(|&index| {
+                        let chord = events[index].1.chord.as_ref()?;
+                        let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
+                        (chord.stem_up != crate::atoms::auto_stem_up(&lines))
+                            .then_some(chord.stem_up)
+                    });
+                    match custom {
+                        Some(up) => up,
+                        None => {
+                            // `std::set<NotePosition>` sorts and dedupes.
+                            let mut positions: Vec<i32> = group
                                 .iter()
                                 .filter_map(|&index| events[index].1.chord.as_ref())
                                 .flat_map(|chord| chord.notes.iter().map(|note| note.line))
                                 .collect();
-                            crate::atoms::auto_stem_up(&lines)
+                            positions.sort_unstable();
+                            positions.dedup();
+                            crate::atoms::auto_stem_up(&positions)
                         }
-                    },
-                    |chord| chord.stem_up,
-                ),
+                    }
+                }
             };
             // Override every chord of the group with the beam direction
-            // (`beamlayout.cpp:169-199`, `layout1`).
+            // (`beamlayout.cpp:169-199`, `layout1`). `ChordLayout::layoutStem`
+            // then recomputes each stem with that direction
+            // (`chordlayout.cpp:1608-1622`), which `plan.stems` carries.
             for &index in &chords {
                 if let Some(chord) = &events[index].1.chord {
-                    plan.stems[index] = Some((up, chord.stem_len));
+                    let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
+                    let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
+                    let length = crate::atoms::stem_length(
+                        &lines,
+                        &heads,
+                        up,
+                        chord.duration,
+                        events[index].1.beams,
+                        true,
+                    );
+                    plan.stems[index] = Some((up, length));
                 }
             }
             // // Port of `beamtremololayout.cpp:1368-1375`: the anchor's note
@@ -1201,10 +1227,11 @@ fn plan_beams(
             let anchor = |index: usize| {
                 let chord = events[index].1.chord.as_ref().unwrap();
                 let note_y = anchor_line(index) * HALF_SP;
+                let stem_len = plan.stems[index].map_or(chord.stem_len, |(_, length)| length);
                 let tip = if up {
-                    note_y - chord.stem_len
+                    note_y - stem_len
                 } else {
-                    note_y + chord.stem_len
+                    note_y + stem_len
                 };
                 round_quarter(tip)
             };
@@ -5070,7 +5097,7 @@ pub fn build_page_with_skylines(
             }
             let multi_voice = voices.len() > 1;
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
-            let plan = plan_beams(&events, multi_voice, y, staff_mag, spec.syllabic_beams);
+            let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
             let mut offset_voices = alloc::vec![multi_voice; events.len()];
             let merge_matching = staffs
                 .get(staff_index)
@@ -7761,6 +7788,89 @@ mod tests {
             };
             assert!(h > 0, "an explicit down beam must keep visible stems");
             assert!(y >= 0, "a down stem starts at (or below) the head");
+        }
+    }
+
+    /// Top staff line of the only staff of a one-staff page, in page units.
+    fn staff_top(list: &DisplayList) -> i32 {
+        list.items
+            .iter()
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .filter_map(|item| item.bbox(list))
+            .map(|bbox| bbox.1)
+            .min()
+            .expect("staff lines")
+    }
+
+    #[test]
+    fn a_beam_follows_the_whole_group_not_its_first_chord() {
+        // `Beam::layout1` (`beamlayout.cpp:253-270`): an automatic beam takes
+        // `ChordLayout::computeAutoStemDirection` over the sorted note
+        // positions of *every* chord, not the first chord's own direction.
+        // A4-D5-C5-B4 pairs to a net downward direction; following A4's up
+        // stem lifted the slab 2.4 sp above the staff and widened the
+        // Magnificat A-T gap by 1.65 sp.
+        let lines = [5, 2, 3, 4];
+        let mut atoms: Vec<_> = lines.iter().map(|&line| atom(line)).collect();
+        for (index, measure) in atoms.iter_mut().enumerate() {
+            measure.events[0].beams = 2;
+            // The atoms pass already resolved each chord's own direction.
+            measure.events[0].chord.as_mut().unwrap().stem_up =
+                crate::atoms::auto_stem_up(&[lines[index]]);
+            if index == 0 {
+                measure.events[0].beam_start = true;
+            }
+        }
+        let list = page(&atoms, &PageSpec::default(), 0);
+        let top = staff_top(&list);
+        let beams: Vec<_> = list
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Beam)
+            .collect();
+        assert!(!beams.is_empty());
+        for beam in beams {
+            let Geometry::Beam { y1, y2, .. } = beam.geometry else {
+                panic!("beam must be a slanted rectangle");
+            };
+            assert!(
+                y1 > top && y2 > top,
+                "a net downward group keeps its beam below the top line: {y1}, {y2} vs {top}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_beam_from_the_middle_line_follows_its_lower_notes() {
+        // The same rule with the first chord on the middle line (its own
+        // automatic direction is down) and the rest below it: {4,5,6} nets
+        // upward, so the slab must sit above the staff.
+        let lines = [4, 5, 6];
+        let mut atoms: Vec<_> = lines.iter().map(|&line| atom(line)).collect();
+        for (index, measure) in atoms.iter_mut().enumerate() {
+            measure.events[0].beams = 1;
+            measure.events[0].chord.as_mut().unwrap().stem_up =
+                crate::atoms::auto_stem_up(&[lines[index]]);
+            if index == 0 {
+                measure.events[0].beam_start = true;
+            }
+        }
+        let list = page(&atoms, &PageSpec::default(), 0);
+        let top = staff_top(&list);
+        let beams: Vec<_> = list
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Beam)
+            .collect();
+        assert!(!beams.is_empty());
+        for beam in beams {
+            let Geometry::Beam { y1, y2, .. } = beam.geometry else {
+                panic!("beam must be a slanted rectangle");
+            };
+            assert!(
+                y1 < top && y2 < top,
+                "a net upward group keeps its beam above the top line: {y1}, {y2} vs {top}"
+            );
         }
     }
 
