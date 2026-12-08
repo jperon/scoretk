@@ -425,6 +425,13 @@ fn distribute_without_spread(
     spec: &PageSpec,
     page: usize,
 ) {
+    // // Port of `PageLayout::layoutPage` (`pagelayout.cpp:548-558`): when
+    // vertical spread is disabled the last page is left as-is (no
+    // justification). Only non-last pages get the free height distributed.
+    let last_page = systems.last().map_or(0, |system| system.page);
+    if page == last_page {
+        return;
+    }
     let on_page: alloc::vec::Vec<usize> = systems
         .iter()
         .enumerate()
@@ -795,12 +802,22 @@ mod tests {
             plan(0, vec![0]),
             plan(12 * SP, vec![0]),
             plan(24 * SP, vec![0]),
+            {
+                // A second page makes page 0 a non-last page: distribution
+                // applies (last page would be left as-is, pagelayout.cpp:548-558).
+                let mut s = plan(0, vec![0]);
+                s.page = 1;
+                s
+            },
         ];
-        for system in &mut systems {
+        for system in &mut systems[..3] {
             system.page = 0;
         }
         distribute_page(&mut systems, &[], &spec, 0);
         for pair in systems.windows(2) {
+            if pair[0].page != pair[1].page {
+                continue;
+            }
             assert!(pair[1].y - pair[0].y - pair[0].height <= spec.max_system_distance);
         }
         assert!(systems[1].y > 12 * SP);
@@ -857,5 +874,79 @@ mod tests {
         assert!(systems[0].staff_offsets[1] >= 10 * SP);
         assert!(systems[0].staff_offsets[2] > systems[0].staff_offsets[1]);
         assert!(systems[0].height > 20 * SP);
+    }
+
+    #[test]
+    fn last_page_is_not_justified_when_vertical_spread_is_disabled() {
+        // Port of MuseScore `PageLayout::layoutPage`
+        // (`pagelayout.cpp:548-558`): with vertical spread disabled, the last
+        // page is not justified.
+        let spec = PageSpec {
+            enable_vertical_spread: false,
+            min_system_distance: 8 * SP,
+            max_system_distance: 15 * SP,
+            max_page_fill_spread: 6 * SP,
+            page_height: 120 * SP,
+            margin_top: 10 * SP,
+            margin_bottom: 10 * SP,
+            staff_upper_border: 0,
+            staff_lower_border: 0,
+            ..PageSpec::default()
+        };
+        // Three systems on the only (hence last) page, with lots of free room.
+        let mut systems = vec![
+            plan(10 * SP, vec![0]),
+            plan(26 * SP, vec![0]),
+            plan(42 * SP, vec![0]),
+        ];
+        let before: alloc::vec::Vec<i32> = systems.iter().map(|s| s.y).collect();
+        distribute_all(&mut systems, &[], &spec);
+        let after: alloc::vec::Vec<i32> = systems.iter().map(|s| s.y).collect();
+        assert_eq!(
+            before, after,
+            "last page must keep natural gaps when vertical spread is disabled"
+        );
+    }
+
+    #[test]
+    fn non_last_page_is_justified_when_vertical_spread_is_disabled() {
+        // Port of MuseScore `PageLayout::layoutPage`
+        // (`pagelayout.cpp:524-613`): with vertical spread disabled, non-last
+        // pages are justified up to `maxSystemDistance`.
+        let spec = PageSpec {
+            enable_vertical_spread: false,
+            min_system_distance: 8 * SP,
+            max_system_distance: 15 * SP,
+            max_page_fill_spread: 6 * SP,
+            page_height: 120 * SP,
+            margin_top: 10 * SP,
+            margin_bottom: 10 * SP,
+            staff_upper_border: 0,
+            staff_lower_border: 0,
+            ..PageSpec::default()
+        };
+        let mut systems = vec![
+            plan(10 * SP, vec![0]),
+            plan(26 * SP, vec![0]),
+            plan(42 * SP, vec![0]),
+            {
+                let mut s = plan(10 * SP, vec![0]);
+                s.page = 1;
+                s
+            },
+        ];
+        distribute_all(&mut systems, &[], &spec);
+        // Page 0 is not the last page: it should be justified (gaps grow).
+        let gap01 = systems[1].y - systems[0].y;
+        let gap12 = systems[2].y - systems[1].y;
+        assert!(gap01 > 16 * SP);
+        assert!(gap12 > 16 * SP);
+        // But never beyond maxSystemDistance.
+        let bottom0 = systems[0].height;
+        let bottom1 = systems[1].height;
+        assert!(gap01 - bottom0 <= 15 * SP);
+        assert!(gap12 - bottom1 <= 15 * SP);
+        // Page 1 is the last page: must stay put.
+        assert_eq!(systems[3].y, 10 * SP);
     }
 }
