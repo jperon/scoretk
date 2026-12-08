@@ -232,10 +232,11 @@ fn pickup_score() -> Score {
 }
 
 #[test]
-fn tempo_of_the_pickup_stays_beside_the_mark_of_the_next_measure() {
+fn tempo_of_the_pickup_stacks_below_the_mark_of_the_next_measure() {
     // The tempo of the anacrusis and the mark of the first full measure are
-    // two segments: without the system-wide lookup the mark was autoplaced a
-    // whole line above the tempo instead of sharing its line.
+    // two segments: `TLayout::layoutTempoText` only moves a tempo beside a
+    // mark of its own segment, so the mark is autoplaced after the tempo
+    // (`systemlayout.cpp:1361-1363`) and sits above it, as in the Adeste PDF.
     let score = pickup_score();
     let page = Engraver::new(&score, PageSpec::from_score(&score))
         .expect("engrave")
@@ -243,12 +244,12 @@ fn tempo_of_the_pickup_stays_beside_the_mark_of_the_next_measure() {
     let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
     let tempo = bbox_of(bounds(&page, ItemKind::Tempo).into_iter());
     assert!(
-        tempo.0 >= mark.2,
-        "tempo must start to the right of the mark: {mark:?} vs {tempo:?}"
+        tempo.0 < mark.2 && mark.0 < tempo.2,
+        "tempo and mark share the measure's x range: {mark:?} vs {tempo:?}"
     );
     assert!(
-        mark.1 < tempo.3 && tempo.1 < mark.3,
-        "tempo and mark must share one line: {mark:?} vs {tempo:?}"
+        mark.3 <= tempo.1,
+        "the mark must stack above the tempo, not sit beside it: {mark:?} vs {tempo:?}"
     );
 }
 

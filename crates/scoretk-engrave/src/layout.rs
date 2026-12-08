@@ -4255,39 +4255,6 @@ fn place_directions(
     // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
     // Only a mark that was actually framed is remembered.
     let mut last_mark: Option<(usize, u16, i32, i32)> = None;
-    // Rehearsal marks of the whole system, before drawing. The tempo of an
-    // anacrusis is laid out before the mark of the next measure, yet
-    // `TLayout::layoutTempoText` (`tlayout.cpp:5552-5590`) keeps them on one
-    // line: a tempo colliding with a mark moves to the right of its frame with
-    // half a spatium of padding. Positions come from the shared segment grid,
-    // exactly as the drawing loop computes them.
-    let mut measure_starts = vec![left];
-    for grid in grids.iter().take(system.count) {
-        measure_starts.push(measure_starts.last().copied().unwrap_or(left) + grid.end());
-    }
-    // (left, right, baseline) of every framed mark above the staff.
-    let mut framed_marks: Vec<(i32, i32, i32)> = Vec::new();
-    for (measure, atom) in atoms[system.first..system.first + system.count]
-        .iter()
-        .enumerate()
-    {
-        let start = measure_starts.get(measure).copied().unwrap_or(left);
-        for direction in &atom.directions {
-            if direction.placement != Placement::Above {
-                continue;
-            }
-            if let DirectionKind::RehearsalMark { text, frame } = &direction.kind {
-                let x = shared_segment_x(direction.x, direction.segment, &grids[measure], start);
-                let half = text_run_width(text, rehearsal_em, true) / 2;
-                let pad = if *frame == RehearsalFrame::Rectangle {
-                    spec.rehearsal_mark_frame_padding + spec.rehearsal_mark_frame_width
-                } else {
-                    0
-                };
-                framed_marks.push((x - half, x + half + pad, y + REHEARSAL_MARK_POS_ABOVE));
-            }
-        }
-    }
     // LilyPond's `Chord_name_engraver` prints the current chord again at a
     // line break (`chordChanges = ##t`): an unchanged symbol is suppressed
     // *within* a system, but the first chord event of the next system is
@@ -4705,29 +4672,23 @@ fn place_directions(
                         y + TEMPO_POS_ABOVE
                     };
                     let mut pen = x;
-                    // Beside a rehearsal mark: the reference puts the tempo
-                    // to the mark's right on the same line, provided the run
-                    // still fits. Otherwise it keeps its own line and
-                    // autoplace separates the two. A mark already drawn on
-                    // the same segment wins (it carries the autoplaced
-                    // baseline); otherwise the system-wide pre-scan finds a
-                    // mark whose frame overlaps the natural run, as after an
-                    // anacrusis.
+                    // Beside a rehearsal mark of the SAME segment:
+                    // `TLayout::layoutTempoText` (`tlayout.cpp:5580-5598`)
+                    // moves the tempo to the right of the mark's box (with
+                    // half a spatium of padding) when
+                    // `TEMPO_ALIGN_RIGHT_OF_REHEARSAL_MARK` is set, which
+                    // `TempoText::propertyDefault` makes true
+                    // (`tempotext.cpp`). It never looks at another segment:
+                    // a mark of a later measure is autoplaced after the
+                    // tempo (`systemlayout.cpp:1361-1363`) and therefore
+                    // stacks above it.
                     if !below {
                         let width = tempo_run_width(text, tempo_em, tempo_symbol_em, staff_mag);
                         let beside = last_mark
                             .filter(|&(measure, segment, _, _)| {
                                 measure == direction.measure && segment == direction.segment
                             })
-                            .map(|(_, _, right, mark_baseline)| (right, mark_baseline))
-                            .or_else(|| {
-                                framed_marks
-                                    .iter()
-                                    .find(|(mark_left, mark_right, _)| {
-                                        *mark_right > pen && *mark_left < pen + width
-                                    })
-                                    .map(|&(_, right, mark_baseline)| (right, mark_baseline))
-                            });
+                            .map(|(_, _, right, mark_baseline)| (right, mark_baseline));
                         if let Some((right, mark_baseline)) = beside {
                             let start = right + spec.skyline_clearance;
                             if start + width <= spec.margin_left + spec.printable_width {
