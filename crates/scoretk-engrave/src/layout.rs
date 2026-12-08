@@ -3051,12 +3051,16 @@ fn plan_lyric_lines(
                 // is only one separator per syllable. The line is drawn for
                 // the starting syllable: it inherits that syllable's note
                 // identity, not the last measure visited on this staff.
+                // // Port of `LyricsLineSegment` (lyricslayout.cpp /
+                // lyricsline.cpp): the extender is drawn on the lyrics
+                // baseline, not raised to the hyphen's mid-x-height.
+                let melisma_y = text_baseline - LYRIC_LINE_WIDTH / 2;
                 out.set_measure(event.id.measure as usize, part);
                 out.set_note(Some(event.id));
                 out.push(DisplayItem::rect(
                     ItemKind::Lyrics,
                     start,
-                    y,
+                    melisma_y,
                     end - start,
                     LYRIC_LINE_WIDTH,
                 ));
@@ -5903,16 +5907,69 @@ mod tests {
         let lines = plan_lyric_lines_items(&events, 5 * SP, 30 * SP, em, &spec, &[]);
         assert_eq!(lines.len(), 1);
         assert!(rect(&lines[0]).2 > 2 * SP);
-        // `LyricsLineSegment::baseLineShift`: ratio * xHeight above the
-        // verse's text baseline, not above the top of the glyphs.
-        let x_height =
-            i32::from(text_glyph(u16::from(b'x'), false).unwrap().bbox[3]) * em / i32::from(UPEM);
+        // A melisma extender sits on the lyrics baseline
+        // (LyricsLineSegment / lyricslayout.cpp, lyricsline.cpp), not at
+        // the hyphen's mid-x-height.
         let text_baseline =
             5 * SP + STAFF_HEIGHT + spec.lyrics_pos_below + text_cap_height("M", em, false);
-        let expected = text_baseline
-            - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
-            - spec.lyrics_dash_width / 2;
+        let expected = text_baseline - LYRIC_LINE_WIDTH / 2;
         assert_eq!(lines[0].origin().1, expected);
+    }
+
+    #[test]
+    fn melisma_extender_sits_on_the_baseline_not_mid_x_height() {
+        // MuseScore draws the melisma extension on the lyrics baseline
+        // (LyricsLineSegment / lyricslayout.cpp, lyricsline.cpp), unlike the
+        // hyphen which is raised to `lyricsDashYposRatio * xHeight`.
+        let lyric = |text: &str, syllabic, melisma, melisma_end| LyricAtom {
+            verse: 0,
+            text: String::from(text),
+            stanza: None,
+            syllabic,
+            melisma,
+            placement: Placement::Below,
+            melisma_end,
+        };
+        let first = Atom {
+            lyrics: vec![lyric("en", LyricsSyllabic::Begin, false, None)],
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        };
+        let second = Atom {
+            lyrics: vec![lyric(
+                "fant",
+                LyricsSyllabic::End,
+                true,
+                Some(MelismaEnd::Segment(0, 2)),
+            )],
+            ..Atom::at_segment(0, AtomKind::Chord, 1)
+        };
+        let third = Atom {
+            lyrics: vec![lyric("que", LyricsSyllabic::Single, false, None)],
+            ..Atom::at_segment(0, AtomKind::Chord, 2)
+        };
+        let events = vec![(4 * SP, &first), (12 * SP, &second), (24 * SP, &third)];
+        let spec = PageSpec::default();
+        let em = 2 * SP;
+        let lines = plan_lyric_lines_items(&events, 5 * SP, 30 * SP, em, &spec, &[]);
+        assert_eq!(lines.len(), 2, "one hyphen + one melisma extender");
+        let rect = |item: &DisplayItem| match item.geometry {
+            Geometry::Rect { x, y, w, h } => (x, y, w, h),
+            _ => panic!("a lyric line is a rectangle"),
+        };
+        let (_, hyphen_y, _, _) = rect(&lines[0]);
+        let (_, melisma_y, _, melisma_h) = rect(&lines[1]);
+        assert_eq!(melisma_h, LYRIC_LINE_WIDTH);
+        let text_baseline = 5 * SP
+            + STAFF_HEIGHT
+            + spec.lyrics_pos_below
+            + lyric_line_offset(0, em, &spec)
+            + text_cap_height("M", em, false);
+        let expected = text_baseline - LYRIC_LINE_WIDTH / 2;
+        assert_eq!(melisma_y, expected, "melisma sits on the baseline");
+        assert!(
+            melisma_y > hyphen_y,
+            "baseline melisma is lower than the mid-x-height hyphen"
+        );
     }
 
     #[test]
