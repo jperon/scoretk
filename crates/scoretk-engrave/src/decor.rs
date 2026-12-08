@@ -307,6 +307,16 @@ pub fn place_brackets(
             ) else {
                 continue;
             };
+            // `createBracket` (`systemlayout.cpp:2398-2408`): a group
+            // narrowed to a single visible staff keeps no symbol, unless it
+            // was defined on that staff alone (`bracketSpan() == span`) or an
+            // `alwaysShow…WhenEmptyStavesAreHidden` style asks for it (both
+            // default to false, `styledef.cpp:541-542`). A choir bracket and a
+            // piano brace with one staff left both disappear in MuseScore.
+            let span = last - first + 1;
+            if span == 1 && bracket.span != span {
+                continue;
+            }
             let group_top = y_at(first);
             let group_bottom = y_at(last)
                 + visible
@@ -709,7 +719,10 @@ mod tests {
 
     #[test]
     fn brackets_and_braces_are_drawn_with_instrument_names() {
-        let staffs = vec![staff(0, 0, 2, false), staff(1, 0, 2, false)];
+        // One two-staff bracket and one single-staff bracket: a bracket whose
+        // declared span runs past the last staff is narrowed to one and then
+        // dropped by `createBracket` (`systemlayout.cpp:2384-2408`).
+        let staffs = vec![staff(0, 0, 2, false), staff(1, 0, 1, false)];
         let system = system(2);
         let mut out = DisplayList::new(0);
         place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
@@ -725,7 +738,7 @@ mod tests {
         assert_eq!(out.count(ItemKind::Bracket), 6); // two brackets, each with a line and two hooks
         assert_eq!(out.count(ItemKind::InstrumentName), 10); // "Choir" on two parts
 
-        let staffs = vec![staff(1, 1, 2, true), staff(1, 1, 2, true)];
+        let staffs = vec![staff(1, 1, 2, true), staff(1, 1, 1, true)];
         let mut out = DisplayList::new(0);
         place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
         assert_eq!(out.count(ItemKind::Bracket), 2); // two scaled brace glyphs
@@ -1046,6 +1059,47 @@ mod tests {
         let mut out = DisplayList::new(0);
         place_brackets(&mut out, &staffs, &hidden.visible_staves, &hidden, 20 * SP);
         assert_eq!(out.count(ItemKind::Bracket), 0);
+    }
+
+    #[test]
+    fn a_group_narrowed_to_one_visible_staff_draws_no_bracket() {
+        // `createBracket` (`systemlayout.cpp:2398-2408`): after the group is
+        // trimmed to the visible staves, a span of one is only kept when the
+        // bracket was defined on that one staff (`bracketSpan() == span`) or
+        // when a `alwaysShow…WhenEmptyStavesAreHidden` style asks for it (both
+        // default false, `styledef.cpp:541-542`). A two-staff choir bracket
+        // with one staff left therefore disappears, as in the PDF.
+        let mut staffs = vec![staff(0, 0, 2, false), staff(0, 0, 1, false)];
+        staffs[1].brackets.clear();
+        let system = condensed_system(&staffs, vec![1]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::Bracket), 0);
+
+        // A brace narrowed to one staff follows the same rule: MuseScore
+        // hides staves individually (the choir PDF loses one staff of a
+        // two-staff part), so a piano brace with one hand hidden goes too.
+        let mut staffs = vec![staff(0, 1, 2, false), staff(0, 0, 1, false)];
+        staffs[1].brackets.clear();
+        let system = condensed_system(&staffs, vec![0]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::Bracket), 0);
+
+        // Defined on a single staff: kept.
+        let staffs = vec![staff(0, 0, 1, false)];
+        let system = condensed_system(&staffs, vec![0]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::Bracket), 3);
+
+        // Two visible staves: the span is still two, the bracket is kept.
+        let mut staffs = vec![staff(0, 0, 2, false), staff(0, 0, 1, false)];
+        staffs[1].brackets.clear();
+        let system = condensed_system(&staffs, vec![0, 1]);
+        let mut out = DisplayList::new(0);
+        place_brackets(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::Bracket), 3);
     }
 
     #[test]

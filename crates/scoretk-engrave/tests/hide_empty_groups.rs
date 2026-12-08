@@ -122,7 +122,7 @@ fn brace_boxes(page: &scoretk_engrave::DisplayList, system: usize) -> Vec<(i32, 
 }
 
 #[test]
-fn a_condensed_group_keeps_its_brace_and_a_fully_hidden_group_loses_it() {
+fn a_narrowed_group_loses_its_brace_like_a_fully_hidden_one() {
     let score = two_piano_groups();
     let options = EngraveOptions {
         hide_empty_staves: true,
@@ -139,24 +139,12 @@ fn a_condensed_group_keeps_its_brace_and_a_fully_hidden_group_loses_it() {
 
     // System 1 keeps both groups' braces, spanning all their staves.
     assert_eq!(brace_boxes(&page, 0).len(), 2);
-    // On system 2, the first group's carrier staff is hidden but its second
-    // staff sounds: the brace remains, reduced to that one staff. The second
-    // group is entirely hidden: no second brace.
-    let kept = brace_boxes(&page, 1);
-    assert_eq!(kept.len(), 1, "the surviving group keeps its brace");
+    // On system 2, the first group is narrowed to a single visible staff: a
+    // brace defined on two staves then disappears (`createBracket`,
+    // `systemlayout.cpp:2398-2408`), like the second, entirely hidden group.
+    assert_eq!(brace_boxes(&page, 1).len(), 0);
     let system = &engraver.systems()[1];
     let staff_top = system.y + system.staff_offsets[0];
-    assert!(
-        (kept[0].0 - staff_top).abs() <= SP / 8,
-        "the brace starts at the first visible staff of the group: {:?} vs {}",
-        kept,
-        staff_top
-    );
-    assert!(
-        (kept[0].1 - (staff_top + SP * 4)).abs() <= SP / 2,
-        "the brace ends at the bottom of that staff: {:?}",
-        kept
-    );
 
     // The spanning bar line follows the same visible staves: one stroke
     // across the remaining staff of the first group, none for the hidden one.
