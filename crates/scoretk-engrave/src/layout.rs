@@ -130,6 +130,10 @@ pub struct PageSpec {
     /// it above the first one (`dom/mmrest.cpp:49-60`,
     /// `systemlayout.cpp:3269-3290`).
     pub mm_rest_between_staves: bool,
+    /// // Port of `styledef.cpp` (`mmRestShowMeasureNumberRange`): draw the
+    /// covered-measure range under the bar. The Magnificat style sets it to 0
+    /// and the MuseScore 4.7.4 reference shows no range.
+    pub mm_rest_show_measure_number_range: bool,
     /// // Port of `styledef.cpp:1251` (`mmRestRangeBracketType`):
     /// `MMRestRangeBracketType` 0 brackets, 1 parentheses, 2 none
     /// (`dom/mmrestrange.cpp:92-106`).
@@ -265,8 +269,9 @@ impl Default for PageSpec {
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
             mm_rest_between_staves: true,    // styledef.cpp:528
-            mm_rest_range_bracket_type: 0,   // styledef.cpp:1251 (BRACKETS)
-            mm_rest_range_italic: true,      // styledef.cpp:1256 (Italic)
+            mm_rest_show_measure_number_range: false, // styledef.cpp (MM rest range): off by default
+            mm_rest_range_bracket_type: 0,            // styledef.cpp:1251 (BRACKETS)
+            mm_rest_range_italic: true,               // styledef.cpp:1256 (Italic)
             lyrics_pos_below: 3 * SP,
             lyrics_min_top_distance: SP,
             lyrics_min_bottom_distance: 3 * SP / 2,
@@ -441,6 +446,7 @@ impl PageSpec {
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
             mm_rest_between_staves: style.mm_rest_between_staves,
+            mm_rest_show_measure_number_range: style.mm_rest_show_measure_number_range,
             mm_rest_range_bracket_type: style.mm_rest_range_bracket_type,
             mm_rest_range_italic: style.mm_rest_range_font_style & 2 != 0,
             lyrics_pos_below: (style.lyrics_pos_below_sp * SP as f64) as i32,
@@ -3779,7 +3785,7 @@ fn place_event(
                 // the default `MMRestRangeBracketType::BRACKETS`) and the
                 // range style is italic (`mmRestRangeFontStyle`,
                 // `styledef.cpp:1256`).
-                if event.voice == 0 {
+                if event.voice == 0 && spec.mm_rest_show_measure_number_range {
                     let first = measure_numbering + 1;
                     let last = measure_numbering + usize::from(mm_rest_count);
                     let range = if mm_rest_count > 1 {
@@ -7107,13 +7113,51 @@ mod tests {
     }
 
     #[test]
+    fn mmrest_range_hidden_when_style_disables_it() {
+        // The Magnificat mss sets `mmRestShowMeasureNumberRange` to 0 and the
+        // MuseScore 4.7.4 PDF shows no "[1-30]" range: the range is only drawn
+        // when the style enables it (`MeasureLayout::layoutMMRestRange`).
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            mm_rest_show_measure_number_range: false,
+            ..PageSpec::default()
+        };
+        let mut rest = atom(4);
+        rest.numbering = 0;
+        rest.events = vec![Atom::at_segment(
+            0,
+            AtomKind::Rest {
+                duration: 2,
+                dots: 0,
+                measure: true,
+            },
+            0,
+        )];
+        rest.width = 40 * SP;
+        rest.mm_rest_count = 30;
+        let list = page(&[rest], &spec, 0);
+        let has_range_text = list.items.iter().any(|item| {
+            matches!(
+                item.geometry,
+                Geometry::Text { y, .. } if y > STAFF_HEIGHT
+            )
+        });
+        assert!(
+            !has_range_text,
+            "mmRest range must not be drawn when mmRestShowMeasureNumberRange is 0"
+        );
+    }
+
+    #[test]
     fn mmrest_range_is_written_below_the_staff() {
         // `MeasureLayout::layoutMMRestRange` (`measurelayout.cpp:1352-1395`):
         // the covered measures are written `first–last` (en dash) in the 8 pt
         // range style, centred on the bar and placed below the staff
-        // (`mmRestRangeVPlacement` BELOW, `styledef.cpp:1261`).
+        // (`mmRestRangeVPlacement` BELOW, `styledef.cpp:1261`), when
+        // `mmRestShowMeasureNumberRange` is on.
         let spec = PageSpec {
             printable_width: 1000 * SP,
+            mm_rest_show_measure_number_range: true,
             ..PageSpec::default()
         };
         let mut rest = atom(4);
