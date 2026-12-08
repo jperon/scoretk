@@ -272,6 +272,17 @@ pub struct StyleSettings {
     /// Whether the horizontal bar is interrupted around the number
     /// (`Sid::mmRestNumberMaskHBar`, true by default, `tdraw.cpp:2288-2296`).
     pub mm_rest_number_mask_h_bar: bool,
+    /// Whether the number is centred between the staves of a multi-staff
+    /// part (`Sid::mmRestBetweenStaves`, true by default,
+    /// `dom/mmrest.cpp:49-60`, `systemlayout.cpp:3269-3290`).
+    pub mm_rest_between_staves: bool,
+    /// `Sid::mmRestRangeBracketType` (`styledef.cpp:1251`):
+    /// `MMRestRangeBracketType` 0 brackets, 1 parentheses, 2 none
+    /// (`dom/mmrestrange.cpp:92-106`).
+    pub mm_rest_range_bracket_type: u8,
+    /// `Sid::mmRestRangeFontStyle` (`styledef.cpp:1256`), a `FontStyle` mask:
+    /// 2 is italic (`types.h`).
+    pub mm_rest_range_font_style: u8,
     /// Horizontal padding values used by `HorizontalSpacing::computePadding`
     /// and the padding table (`paddingtable.cpp:55-64, 94-104, 215-216`).
     pub min_note_distance_sp: f64,
@@ -392,9 +403,12 @@ impl StyleSettings {
             lyrics_dash_line_thickness_sp: 0.1,
             lyrics_melisma_pad_sp: 0.2,
             // 4.7.4 defaults (`styledef.cpp:224, 229-230, 243-244, 264, 266,
-            // 527, 529`).
+            // 527-528, 529, 1251, 1256`).
             mm_rest_number_pos_sp: -0.5,
             mm_rest_number_mask_h_bar: true,
+            mm_rest_between_staves: true,
+            mm_rest_range_bracket_type: 0,
+            mm_rest_range_font_style: 2,
             spacing_density: 1.0,
             measure_spacing: 1.5,
             min_note_distance_sp: 0.35,
@@ -559,6 +573,17 @@ impl StyleSettings {
             // (above the middle line), which `set_number` would reject.
             "mmRestNumberPos" => Self::set_signed(&mut self.mm_rest_number_pos_sp, value),
             "mmRestNumberMaskHBar" => self.mm_rest_number_mask_h_bar = flag(value),
+            "mmRestBetweenStaves" => self.mm_rest_between_staves = flag(value),
+            "mmRestRangeBracketType" => {
+                if let Ok(kind) = value.parse::<u8>() {
+                    self.mm_rest_range_bracket_type = kind;
+                }
+            }
+            "mmRestRangeFontStyle" => {
+                if let Ok(style) = value.parse::<u8>() {
+                    self.mm_rest_range_font_style = style;
+                }
+            }
             "spacingDensity" => Self::set_positive(&mut self.spacing_density, value),
             "measureSpacing" => Self::set_positive(&mut self.measure_spacing, value),
             "minNoteDistance" => Self::set_number(&mut self.min_note_distance_sp, value),

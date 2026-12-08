@@ -120,6 +120,18 @@ pub struct PageSpec {
     /// // Port of `styledef.cpp:529` (`mmRestNumberMaskHBar`): interrupt the
     /// MMRest bar around its number (`tdraw.cpp:2288-2296`).
     pub mm_rest_number_mask_h_bar: bool,
+    /// // Port of `styledef.cpp:528` (`mmRestBetweenStaves`): a multi-staff
+    /// part centres the MMRest number between its staves instead of showing
+    /// it above the first one (`dom/mmrest.cpp:49-60`,
+    /// `systemlayout.cpp:3269-3290`).
+    pub mm_rest_between_staves: bool,
+    /// // Port of `styledef.cpp:1251` (`mmRestRangeBracketType`):
+    /// `MMRestRangeBracketType` 0 brackets, 1 parentheses, 2 none
+    /// (`dom/mmrestrange.cpp:92-106`).
+    pub mm_rest_range_bracket_type: u8,
+    /// // Port of `styledef.cpp:1256` (`mmRestRangeFontStyle`): the style is
+    /// a `FontStyle` mask whose bit 1 is italic (`types.h`).
+    pub mm_rest_range_italic: bool,
     /// // Port of `styledef.cpp:75` (`lyricsPosBelow` 3 sp).
     pub lyrics_pos_below: i32,
     /// // Port of `styledef.cpp:76` (`lyricsMinTopDistance` 1 sp).
@@ -243,6 +255,9 @@ impl Default for PageSpec {
             rehearsal_mark_min_distance: SP / 2,
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
+            mm_rest_between_staves: true,    // styledef.cpp:528
+            mm_rest_range_bracket_type: 0,   // styledef.cpp:1251 (BRACKETS)
+            mm_rest_range_italic: true,      // styledef.cpp:1256 (Italic)
             lyrics_pos_below: 3 * SP,
             lyrics_min_top_distance: SP,
             lyrics_min_bottom_distance: 3 * SP / 2,
@@ -412,6 +427,9 @@ impl PageSpec {
             rehearsal_mark_min_distance: (style.rehearsal_mark_min_distance_sp * SP as f64) as i32,
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
+            mm_rest_between_staves: style.mm_rest_between_staves,
+            mm_rest_range_bracket_type: style.mm_rest_range_bracket_type,
+            mm_rest_range_italic: style.mm_rest_range_font_style & 2 != 0,
             lyrics_pos_below: (style.lyrics_pos_below_sp * SP as f64) as i32,
             lyrics_min_top_distance: (style.lyrics_min_top_distance_sp * SP as f64) as i32,
             lyrics_min_bottom_distance: (style.lyrics_min_bottom_distance_sp * SP as f64) as i32,
@@ -1850,6 +1868,7 @@ fn place_measure(
     skip_rests: &[bool],
     mag: i32,
     next_start_bar: crate::atoms::BarCode,
+    mm_rest_number: MmRestNumber,
 ) -> i32 {
     for (index, event) in atom.events.iter().enumerate() {
         // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) keeps
@@ -1882,6 +1901,7 @@ fn place_measure(
             system_y,
             atom.mm_rest_count,
             atom.numbering,
+            mm_rest_number,
             plan.stems.get(event_offset + index).copied().flatten(),
             lyrics_em,
             spec,
@@ -2204,6 +2224,72 @@ fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32,
     }
 }
 
+/// Where the count number of a multi-measure rest goes.
+///
+/// // Port of `MMRest::shouldShowNumberByDefault` (`dom/mmrest.cpp:49-60`)
+/// and `SystemLayout::centerMMRestBetweenStaves`
+/// (`systemlayout.cpp:3269-3290`): with `mmRestBetweenStaves`, the number of
+/// a multi-staff part is hidden above its first staff and centred between
+/// the staves on the following ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MmRestNumber {
+    /// Default position, `mmRestNumberPos` above the staff.
+    #[default]
+    Above,
+    /// Hidden on the first staff of a multi-staff part.
+    Hidden,
+    /// Ink centre in page coordinates, between the staves of the part.
+    Centered(i32),
+}
+
+/// Chooses the MMRest number placement of one visible staff.
+///
+/// // Port of `MMRest::shouldShowNumberByDefault` (`dom/mmrest.cpp:49-60`):
+/// the first staff of a multi-staff part hides the number when another
+/// visible staff follows and `mmRestBetweenStaves` is set.
+/// // Port of `SystemLayout::centerMMRestBetweenStaves`
+/// (`systemlayout.cpp:3269-3290`): the next staff of the same part centres
+/// it in the gap between the two staves.
+fn mm_rest_number_placement(
+    spec: &PageSpec,
+    staffs: &[StaffInfo],
+    visible: &[usize],
+    offsets: &[i32],
+    system_y: i32,
+    position: usize,
+) -> MmRestNumber {
+    if !spec.mm_rest_between_staves {
+        return MmRestNumber::Above;
+    }
+    let Some(info) = visible.get(position).and_then(|&index| staffs.get(index)) else {
+        return MmRestNumber::Above;
+    };
+    let part_staves = staffs
+        .iter()
+        .filter(|staff| staff.part == info.part)
+        .count();
+    let first_of_part = staffs
+        .iter()
+        .find(|staff| staff.part == info.part)
+        .map(|staff| staff.index);
+    if part_staves > 1 && first_of_part == Some(info.index) && visible.get(position + 1).is_some() {
+        return MmRestNumber::Hidden;
+    }
+    if let Some(prev_position) = position.checked_sub(1) {
+        if let Some(prev) = visible
+            .get(prev_position)
+            .and_then(|&index| staffs.get(index))
+        {
+            if prev.part == info.part {
+                let this_top = system_y + offsets.get(position).copied().unwrap_or(0);
+                let prev_top = system_y + offsets.get(prev_position).copied().unwrap_or(0);
+                return MmRestNumber::Centered((prev_top + prev.height() + this_top) / 2);
+            }
+        }
+    }
+    MmRestNumber::Above
+}
+
 /// Inked box of a run of MMRest number digits, and the pen origin that
 /// centres it on the bar.
 ///
@@ -2223,10 +2309,16 @@ fn mmrest_number_box(
     bar_width: i32,
     middle: i32,
     spec: &PageSpec,
+    placement: MmRestNumber,
 ) -> (i32, i32, i32, i32) {
     let (number_width, number_height) = time_sig_rect(width);
     let x = bar_left + (bar_width - number_width) / 2;
-    let y = middle - 2 * SP + spec.mm_rest_number_pos - number_height / 2;
+    let y = match placement {
+        // The digit glyphs are vertically symmetric around their origin
+        // (`timeSig3` bbox -244..244), so the origin is the ink centre.
+        MmRestNumber::Centered(centre) => centre,
+        _ => middle - 2 * SP + spec.mm_rest_number_pos - number_height / 2,
+    };
     (x, y, number_width, number_height)
 }
 
@@ -2240,12 +2332,19 @@ fn place_mmrest_number(
     bar_width: i32,
     middle: i32,
     spec: &PageSpec,
+    placement: MmRestNumber,
 ) -> Option<(i32, i32, i32, i32, i32)> {
-    if count == 0 {
+    if count == 0 || placement == MmRestNumber::Hidden {
         return None;
     }
-    let (x, y, width, height) =
-        mmrest_number_box(u32::from(count), bar_left, bar_width, middle, spec);
+    let (x, y, width, height) = mmrest_number_box(
+        u32::from(count),
+        bar_left,
+        bar_width,
+        middle,
+        spec,
+        placement,
+    );
     let mut pen = x;
     for digit in decimal_digits(u32::from(count)) {
         let name = time_sig_digit(digit);
@@ -2484,6 +2583,25 @@ pub(crate) fn place_text_kind(
     align: u8,
     mag: i32,
 ) {
+    place_text_kind_styled(out, kind, text, x, y, em, bold, false, align, mag);
+}
+
+/// [`place_text_kind`] with an explicit italic flag: the multi-measure rest
+/// range follows `mmRestRangeFontStyle` (`FontStyle::Italic` by default,
+/// `styledef.cpp:1256`).
+#[allow(clippy::too_many_arguments)] // page-local helper: list, style and text run
+pub(crate) fn place_text_kind_styled(
+    out: &mut DisplayList,
+    kind: ItemKind,
+    text: &str,
+    x: i32,
+    y: i32,
+    em: i32,
+    bold: bool,
+    italic: bool,
+    align: u8,
+    mag: i32,
+) {
     let text = display_text(text);
     let text = text.as_str();
     // MuseScore reduces a staff's font (`TextFragment::calculatedFontSize`,
@@ -2523,7 +2641,9 @@ pub(crate) fn place_text_kind(
             continue;
         };
         if text_glyph(codepoint, bold).is_some() {
-            out.push(DisplayItem::text(kind, codepoint, pen, baseline, em, bold));
+            out.push(DisplayItem::text_styled(
+                kind, codepoint, pen, baseline, em, bold, italic,
+            ));
         }
         pen += text_advance(codepoint, advance_em, bold);
     }
@@ -3496,6 +3616,7 @@ fn place_event(
     y: i32,
     mm_rest_count: u16,
     measure_numbering: usize,
+    mm_rest_number: MmRestNumber,
     beam: Option<(bool, i32)>,
     _lyrics_em: i32,
     spec: &PageSpec,
@@ -3581,7 +3702,7 @@ fn place_event(
                 // the bar when its ink overlaps it (`numberBox.bottom() >=
                 // -halfThickness && numberBox.top() <= halfThickness`).
                 let number = if event.voice == 0 {
-                    place_mmrest_number(out, mm_rest_count, left, width, mid, spec)
+                    place_mmrest_number(out, mm_rest_count, left, width, mid, spec, mm_rest_number)
                 } else {
                     None
                 };
@@ -3625,22 +3746,30 @@ fn place_event(
                 // measure), centred on the bar in the range style (8 pt,
                 // not spatium dependent) and placed below the staff
                 // (`mmRestRangeVPlacement` BELOW, `styledef.cpp:1261`, one
-                // spatium under it, `:1259`). Upstream defaults to brackets
-                // (`:1251`); the witness style sets `mmRestRangeBracketType`
-                // to none, which the engraver cannot read yet.
+                // spatium under it, `:1259`). `MMRestRange::setXmlText`
+                // wraps it in brackets per `mmRestRangeBracketType`
+                // (`dom/mmrestrange.cpp:92-106`; the witness style keeps
+                // the default `MMRestRangeBracketType::BRACKETS`) and the
+                // range style is italic (`mmRestRangeFontStyle`,
+                // `styledef.cpp:1256`).
                 if event.voice == 0 {
                     let first = measure_numbering + 1;
                     let last = measure_numbering + usize::from(mm_rest_count);
-                    let text = if mm_rest_count > 1 {
+                    let range = if mm_rest_count > 1 {
                         alloc::format!("{first}–{last}")
                     } else {
                         alloc::format!("{first}")
+                    };
+                    let text = match spec.mm_rest_range_bracket_type {
+                        0 => alloc::format!("[{range}]"),
+                        1 => alloc::format!("({range})"),
+                        _ => range,
                     };
                     let em = text_font_em(spec, MM_REST_RANGE_FONT_SIZE, false);
                     // `place_text_kind` anchors the run's top and derives the
                     // baseline from the cap height, so the top goes one
                     // spatium under the staff.
-                    place_text_kind(
+                    place_text_kind_styled(
                         out,
                         ItemKind::Text,
                         &text,
@@ -3648,6 +3777,7 @@ fn place_event(
                         y + STAFF_HEIGHT + MM_REST_RANGE_POS_BELOW,
                         em,
                         false,
+                        spec.mm_rest_range_italic,
                         1,
                         mag,
                     );
@@ -4770,9 +4900,12 @@ pub fn build_page_with_skylines(
         // drawn above the first measure of every system (except measure 1,
         // `showMeasureNumberOne` false by default), centred on the staff's
         // left edge (`measureNumberFontSize` 8 pt, styledef.cpp:1210).
+        // `Measure::no() + 1` (`measurelayout.cpp:1327`) uses the running
+        // number: a measure excluded from numbering (an anacrusis) does not
+        // consume one, so the witness's second system starts at 10.
         let first = &atoms[0][system.first];
-        if first.number > 0 {
-            let label = alloc::format!("{}", first.number + 1);
+        if first.numbering > 0 {
+            let label = alloc::format!("{}", first.numbering + 1);
             place_text(
                 &mut out,
                 &label,
@@ -4848,6 +4981,8 @@ pub fn build_page_with_skylines(
             let info = staffs.get(staff_index);
             let lines = info.map_or(5, |info| info.lines);
             let part = info.map_or(staff_index, |info| info.part);
+            let mm_rest_number =
+                mm_rest_number_placement(spec, staffs, visible, staff_offsets_local, sy, position);
             // Note ids and `data-staff` use the **model** staff index: the
             // visible-staff position is only an offset into `staff_offsets`.
             // With an excluded or condensed staff they differ, and the SVG
@@ -4937,6 +5072,7 @@ pub fn build_page_with_skylines(
                         .get(system.first + measure + 1)
                         .filter(|_| measure + 1 < system.count)
                         .map_or(crate::atoms::BarCode(0), |next| next.start_bar),
+                    mm_rest_number,
                 );
                 x += grids[measure].end();
                 event_offset += atom.events.len();
@@ -6481,6 +6617,7 @@ mod tests {
             y,
             1,
             0,
+            MmRestNumber::Above,
             None,
             0,
             &PageSpec::default(),
@@ -6499,6 +6636,7 @@ mod tests {
             y,
             1,
             0,
+            MmRestNumber::Above,
             None,
             0,
             &PageSpec::default(),
@@ -6522,6 +6660,7 @@ mod tests {
             y,
             1,
             0,
+            MmRestNumber::Above,
             None,
             0,
             &PageSpec::default(),
@@ -6595,6 +6734,35 @@ mod tests {
             x,
             spec.margin_left + 4 * SP - BAR_NOTE_DISTANCE + 5 * SP / 4
         );
+    }
+
+    #[test]
+    fn measure_number_follows_numbering_not_the_source_index() {
+        // `Measure::no() + 1` (`measurelayout.cpp:1327`): a measure excluded
+        // from numbering (the anacrusis) does not consume a number, so the
+        // witness's second system is "10" although its source index is 10.
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        let mut measure = atom(4);
+        measure.number = 10;
+        measure.numbering = 9;
+        measure.width = 40 * SP;
+        let list = page(&[measure], &spec, 0);
+        let mut digits: Vec<(i32, char)> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { codepoint, x, .. } => {
+                    Some((x, char::from_u32(u32::from(codepoint)).unwrap_or('?')))
+                }
+                _ => None,
+            })
+            .collect();
+        digits.sort();
+        let text: String = digits.iter().map(|(_, character)| *character).collect();
+        assert_eq!(text, "10", "the anacrusis must not consume a number");
     }
 
     #[test]
@@ -6767,8 +6935,13 @@ mod tests {
             .iter()
             .filter_map(|item| match item.geometry {
                 Geometry::Text {
-                    codepoint, x, y, ..
+                    codepoint,
+                    x,
+                    y,
+                    italic,
+                    ..
                 } if y > STAFF_HEIGHT => {
+                    assert!(italic, "mmRestRangeFontStyle is italic");
                     Some((x, y, char::from_u32(u32::from(codepoint)).unwrap_or('?')))
                 }
                 _ => None,
@@ -6776,7 +6949,10 @@ mod tests {
             .collect();
         range.sort();
         let text: String = range.iter().map(|(_, _, character)| *character).collect();
-        assert_eq!(text, "1–3", "the range is first–last measure numbers");
+        assert_eq!(
+            text, "[1–3]",
+            "the range is first–last measure numbers, bracketed by default"
+        );
         let baseline = range[0].1;
         assert!(
             baseline > STAFF_HEIGHT + MM_REST_RANGE_POS_BELOW,
