@@ -47,7 +47,7 @@ use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
 use crate::style::{
     CLEF_KEY_RIGHT_MARGIN, CLEF_LEFT_MARGIN, KEYSIG_ACCIDENTAL_DISTANCE, KEY_TIME_DISTANCE,
-    LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SEGMENT_WIDTH, SP, STEM_WIDTH,
+    LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
     SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
 
@@ -3253,7 +3253,6 @@ fn compute_staff(
                     })
                     .collect();
                 if chord_rests.is_empty() {
-                    x += SEGMENT_WIDTH;
                     continue;
                 }
                 // // Port of `computeSegmentDurationStretch`
@@ -5644,6 +5643,131 @@ mod tests {
             atoms[0][0].end_bar,
             BarCode(2),
             "the MMRest must end with the double bar of measure 2"
+        );
+    }
+
+    #[test]
+    fn an_empty_staff_segment_does_not_advance_the_cursor() {
+        // // Port of `HorizontalSpacing::spaceSegments`
+        // (`horizontalspacing.cpp:262-327`): one segment list and one x
+        // cursor for the whole system, and a segment's width is the demand of
+        // the chord/rests it contains (`chordRestSegmentNaturalWidth`,
+        // `:730-745`). A staff with nothing at that tick therefore adds no
+        // width: MuseScore never reserves a fixed 1.5 sp for it. Doing so let
+        // a sparse staff push the shared grid past the running one (Douce
+        // nuit, measures 37-40: every empty tick cost 1.5 sp on each staff).
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, DurationType, Fraction, Measure, Note, Part, Score,
+            Segment, SegmentItem, SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let running_part = score.add_part(Part::new("Running", "R."));
+        let running = score.add_staff_with(running_part, Staff::new(running_part));
+        let sparse_part = score.add_part(Part::new("Sparse", "S."));
+        let sparse = score.add_staff_with(sparse_part, Staff::new(sparse_part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        for index in 0..4 {
+            let note = score.add_note(Note::new(67, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::new(DurationType::Sixteenth));
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(index, 16), 2);
+            segment.set_element(Track::new(running, 0), SegmentItem::ChordRest(cr));
+            measure.add_segment(segment);
+        }
+        // The sparse staff only sounds at tick 0; every later segment is
+        // empty for it.
+        let note = score.add_note(Note::new(60, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::quarter());
+        cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+        measure.segments[0].set_element(Track::new(sparse, 0), SegmentItem::ChordRest(cr));
+        score.add_measure(measure);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, sparse.index(), None, metrics, None, false, true);
+        let bases = &atoms[0].segment_bases;
+        assert!(bases.len() > 1);
+        for pair in bases[1..].windows(2) {
+            assert_eq!(
+                pair[0], pair[1],
+                "an empty staff segment must not advance the cursor: {bases:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sparse_staff_does_not_widen_a_measure_of_running_notes() {
+        // // Port of `HorizontalSpacing::spaceSegments`
+        // (`horizontalspacing.cpp:262-327`): one segment list and one x
+        // cursor for the whole system, shared by the staves. A staff holding
+        // a whole-measure rest, and a hidden staff's rhythm that only creates
+        // empty segments, must not add width between two notes of the running
+        // staff: the second note keeps the x it has without them.
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, DurationType, Fraction, Measure, Note, Part, Score,
+            Segment, SegmentItem, SegmentType, Staff, Track,
+        };
+        // `extra` adds a hidden staff with 32nds on every 32nd tick.
+        let build = |extra: bool| {
+            let mut score = Score::new();
+            let running_part = score.add_part(Part::new("Running", "R."));
+            let running = score.add_staff_with(running_part, Staff::new(running_part));
+            let rest_part = score.add_part(Part::new("Rest", "R."));
+            let rest = score.add_staff_with(rest_part, Staff::new(rest_part));
+            let hidden = if extra {
+                let hidden_part = score.add_part(Part::new("Hidden", "H."));
+                Some(score.add_staff_with(hidden_part, Staff::new(hidden_part)))
+            } else {
+                None
+            };
+            let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
+            let ticks: Vec<usize> = if extra { (0..8).collect() } else { vec![0, 2] };
+            for index in ticks {
+                let mut segment =
+                    Segment::new(SegmentType::ChordRest, Fraction::new(index as i64, 32), 3);
+                if let Some(hidden) = hidden {
+                    let note = score.add_note(Note::new(67, 14));
+                    let mut chord = Chord::default();
+                    chord.notes.push(note);
+                    let mut cr = ChordRest::chord(Duration::new(DurationType::ThirtySecond));
+                    cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+                    segment.set_element(Track::new(hidden, 0), SegmentItem::ChordRest(cr));
+                }
+                // The running staff sounds twice, on the 16th grid.
+                if index % 2 == 0 && index < 4 {
+                    let note = score.add_note(Note::new(60, 14));
+                    let mut chord = Chord::default();
+                    chord.notes.push(note);
+                    let mut cr = ChordRest::chord(Duration::new(DurationType::Sixteenth));
+                    cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+                    segment.set_element(Track::new(running, 0), SegmentItem::ChordRest(cr));
+                }
+                // The sparse staff only holds a whole-measure rest.
+                if index == 0 {
+                    segment.set_element(
+                        Track::new(rest, 0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::measure())),
+                    );
+                }
+                measure.add_segment(segment);
+            }
+            score.add_measure(measure);
+            if let Some(hidden) = hidden {
+                score.staves[hidden.index()].visible = false;
+            }
+            score
+        };
+        let sparse = build(false);
+        let dense = build(true);
+        let metrics = TextMetrics::from_style(&sparse.engraving.style, 1.0);
+        let sparse = compute_with_metrics(&sparse, &EngraveOptions::default(), metrics);
+        let dense = compute_with_metrics(&dense, &EngraveOptions::default(), metrics);
+        // The second 16th of the running staff is at tick 1/16.
+        assert_eq!(
+            dense[0][0].segment_bases[2], sparse[0][0].segment_bases[1],
+            "empty segments between two notes must not move the second note"
         );
     }
 }
