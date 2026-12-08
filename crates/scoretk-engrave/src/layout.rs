@@ -5000,34 +5000,49 @@ pub fn build_page_with_skylines(
         let indent = crate::decor::system_left_indent(spec, staffs, system.first == 0);
         let left = spec.margin_left + indent;
         let staff_width = spec.printable_width - indent;
-        // // Port of `MeasureLayout`/`measurelayout.cpp`: measure numbers are
-        // drawn above the first measure of every system (except measure 1,
-        // `showMeasureNumberOne` false by default), centred on the staff's
-        // left edge (`measureNumberFontSize` 8 pt, styledef.cpp:1210).
-        // `Measure::no() + 1` (`measurelayout.cpp:1327`) uses the running
-        // number: a measure excluded from numbering (an anacrusis) does not
-        // consume one, so the witness's second system starts at 10.
-        let first = &atoms[0][system.first];
-        if first.numbering > 0 {
-            let label = alloc::format!("{}", first.numbering + 1);
-            // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
-            // italic): bit 1 of the `FontStyle` mask.
-            place_text_kind_styled(
-                &mut out,
-                ItemKind::Text,
-                &label,
-                left,
-                sy - 3 * SP,
-                text_font_em(
-                    spec,
-                    MEASURE_NUMBER_FONT_SIZE,
-                    spec.measure_number_font_spatium_dependent,
-                ),
-                false,
-                spec.measure_number_font_italic,
-                1,
-                1024,
-            );
+        // // Port of `MeasureLayout`/`Measure::showsMeasureNumber`
+        // (`measure.cpp`, `measurelayout.cpp:1327`): irregular measures are
+        // excluded from numbering and do not display a number; the
+        // system-start number (MeasureNumberMode system) goes on the first
+        // *numbered* measure of the system, at its left edge. A normal
+        // first measure starts at `left`; an irregular pickup at system
+        // start shifts the number to the following numbered measure.
+        // `showMeasureNumberOne` is false by default (`styledef.cpp`), so
+        // numbering 0 (the first counted measure) is suppressed.
+        let mut number_x = left;
+        let mut measure_x = left;
+        let mut number_atom: Option<&MeasureAtom> = None;
+        for (mi, grid) in grids.iter().enumerate() {
+            let atom = &atoms[0][system.first + mi];
+            if !atom.exclude_from_numbering {
+                number_x = measure_x;
+                number_atom = Some(atom);
+                break;
+            }
+            measure_x += grid.end();
+        }
+        if let Some(atom) = number_atom {
+            if atom.numbering > 0 {
+                let label = alloc::format!("{}", atom.numbering + 1);
+                // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
+                // italic): bit 1 of the `FontStyle` mask.
+                place_text_kind_styled(
+                    &mut out,
+                    ItemKind::Text,
+                    &label,
+                    number_x,
+                    sy - 3 * SP,
+                    text_font_em(
+                        spec,
+                        MEASURE_NUMBER_FONT_SIZE,
+                        spec.measure_number_font_spatium_dependent,
+                    ),
+                    false,
+                    spec.measure_number_font_italic,
+                    1,
+                    1024,
+                );
+            }
         }
         // Decor is defined on the score's staves, not on this system's
         // visible subset: a bracket or spanning bar line whose carrier staff
@@ -7048,6 +7063,111 @@ mod tests {
         let mut plain = spec;
         plain.measure_number_font_italic = false;
         assert_eq!(italic_flags(plain), vec![false, false]);
+    }
+
+    #[test]
+    fn irregular_system_start_shifts_number_to_next_measure() {
+        // Port of Measure::showsMeasureNumber / MeasureLayout
+        // (measure.cpp, measurelayout.cpp:1327): an irregular measure is
+        // excluded from numbering and does not display a number. When it opens
+        // a system, the system-start number is shown at the first *numbered*
+        // measure's x, not above the irregular pickup.
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        let mut pickup = atom(4);
+        pickup.number = 20;
+        pickup.numbering = 20;
+        pickup.exclude_from_numbering = true;
+        pickup.width = 20 * SP;
+        pickup.spring = 20 * 1024;
+        let pickup_width = pickup.width;
+
+        let mut real = atom(4);
+        real.number = 21;
+        real.numbering = 20; // same numbering: the pickup consumed no number
+        real.exclude_from_numbering = false;
+        real.width = 40 * SP;
+        real.spring = 40 * 1024;
+
+        let list = page(&[pickup, real], &spec, 0);
+        let mut digits: Vec<(i32, i32, char)> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text {
+                    codepoint, x, y, ..
+                } => Some((x, y, char::from_u32(u32::from(codepoint)).unwrap_or('?'))),
+                _ => None,
+            })
+            .collect();
+        digits.sort();
+        let text: String = digits.iter().map(|(_, _, c)| *c).collect();
+        assert_eq!(text, "21", "number belongs to the real measure");
+
+        let left = spec.margin_left;
+        let first_x = digits[0].0;
+        // The irregular pickup occupies at least its natural width; the number
+        // must be anchored at the second measure, not at the system left edge.
+        assert!(
+            first_x > left + pickup_width / 2,
+            "number must sit over the numbered measure, not the irregular pickup: x={first_x}, left={left}, pickup_width={pickup_width}"
+        );
+    }
+
+    #[test]
+    fn irregular_at_nonfirst_system_start_places_number_on_next() {
+        // Same rule at a later system (the reported case: "Strophe 2/3/4/5").
+        let spec = PageSpec {
+            printable_width: 200 * SP,
+            ..PageSpec::default()
+        };
+        let mut m1 = atom(4);
+        m1.number = 1;
+        m1.numbering = 0;
+        m1.width = 40 * SP;
+        m1.spring = 40 * 1024;
+        m1.line_break = true;
+
+        let mut pickup = atom(4);
+        pickup.number = 20;
+        pickup.numbering = 19;
+        pickup.exclude_from_numbering = true;
+        pickup.width = 20 * SP;
+        pickup.spring = 20 * 1024;
+        let pickup_width = pickup.width;
+
+        let mut real = atom(4);
+        real.number = 21;
+        real.numbering = 19; // pickup did not consume a number
+        real.exclude_from_numbering = false;
+        real.width = 40 * SP;
+        real.spring = 40 * 1024;
+
+        let list = page(&[m1, pickup, real], &spec, 0);
+        let mut digits: Vec<(i32, i32, char)> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text {
+                    codepoint, x, y, ..
+                } => Some((x, y, char::from_u32(u32::from(codepoint)).unwrap_or('?'))),
+                _ => None,
+            })
+            .collect();
+        digits.sort_by_key(|(x, y, _)| (*y, *x));
+        // No "1" (showMeasureNumberOne false) and no number on the irregular
+        // pickup itself; only "20" on the real measure of system 2.
+        let text: String = digits.iter().map(|(_, _, c)| *c).collect();
+        assert_eq!(text, "20", "only the numbered measure carries the number");
+
+        let left = spec.margin_left;
+        let number_x = digits[0].0;
+        assert!(
+            number_x > left + pickup_width / 2,
+            "system-2 number must be over the real measure: x={number_x}, left={left}"
+        );
     }
 
     #[test]

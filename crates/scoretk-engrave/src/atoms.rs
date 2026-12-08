@@ -543,6 +543,7 @@ impl Default for MeasureAtom {
         Self {
             number: 0,
             numbering: 0,
+            exclude_from_numbering: false,
             ordinal: 0,
             width: 0,
             spring: 0,
@@ -606,6 +607,12 @@ pub struct MeasureAtom {
     /// (`Measure::no()`; the MMRest range writes `no()+1 – no()+count`,
     /// `measurelayout.cpp:1361-1370`).
     pub numbering: usize,
+    /// // Port of `Measure::showsMeasureNumber` / `Measure::irregular()`
+    /// (`measure.cpp`, `measurelayout.cpp:1327`): an irregular measure
+    /// (actual length != nominal, `<irregular>1</irregular>`) is excluded
+    /// from numbering and must not display a number; the system-start
+    /// number belongs to the first *numbered* measure of the system.
+    pub exclude_from_numbering: bool,
     /// Index in `Score::measures` (0-based), the time map's `ordinal`. Unlike
     /// `number` it is unaffected by displayed-number offsets and section
     /// numbering resets.
@@ -4075,6 +4082,7 @@ fn compute_staff(
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
+            exclude_from_numbering: measure.exclude_from_numbering,
             ordinal,
             width: x + text_extra,
             spring,
