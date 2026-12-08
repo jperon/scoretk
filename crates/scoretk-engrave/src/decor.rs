@@ -252,9 +252,22 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
         .max()
         .unwrap_or(0);
     let brackets = bracket_offset(staffs);
-    let indent = names_width + spec.instrument_name_offset;
+    // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2114-2128`):
+    // the offset only counts with a name, the brackets only with an indent,
+    // and `alignSystemToMargin` drops them entirely when there is none.
+    let mut indent = if names_width > 0 {
+        names_width + spec.instrument_name_offset
+    } else {
+        0
+    };
     if first_system {
-        indent.max(spec.first_system_indent.saturating_sub(brackets)) + brackets
+        indent = indent.max(spec.first_system_indent.saturating_sub(brackets));
+    }
+    if indent == 0 {
+        // `alignSystemToMargin` is true by default (`styledef.cpp:60`) and
+        // left so here: the brackets then sit in the page margin, outside the
+        // printable width (`systemlayout.cpp:2120-2125`).
+        0
     } else {
         indent + brackets
     }
@@ -602,6 +615,27 @@ mod tests {
                 .collect(),
             visible_staves: (0..staff_count).collect(),
         }
+    }
+
+    #[test]
+    fn a_system_without_instrument_names_gets_no_left_indent() {
+        // `SystemLayout::layoutSystem` (`systemlayout.cpp:2114-2128`): the
+        // `instrumentNameOffset` only counts with a name, and when the indent
+        // is null `alignSystemToMargin` (true by default, `styledef.cpp:60`)
+        // puts the brackets in the page margin instead of the system.
+        let mut unnamed = staff(0, 0, 1, false);
+        unnamed.long_name = String::new();
+        unnamed.short_name = String::new();
+        let staffs = vec![unnamed];
+        let spec = PageSpec::default();
+        assert_eq!(system_left_indent(&spec, &staffs, false), 0);
+        assert_eq!(system_left_indent(&spec, &staffs, true), 0);
+        // The first-system indentation is kept, brackets included.
+        let spec = PageSpec {
+            first_system_indent: 5 * SP,
+            ..PageSpec::default()
+        };
+        assert_eq!(system_left_indent(&spec, &staffs, true), 5 * SP);
     }
 
     #[test]

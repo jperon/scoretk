@@ -109,7 +109,17 @@ fn collect_systems(
             // The natural spring widths are the widths MuseScore measures
             // while collecting a system (`horizontalspacing.cpp:730-745,
             // :47-89`); justification only redistributes them afterwards.
-            let break_width = atom.width;
+            // A measure that does not open the system is laid out without the
+            // generated clef/key header: `collectSystem` removes it from every
+            // measure but the first of the system before measuring the system
+            // (`MeasureLayout::removeSystemHeader`, `systemlayout.cpp:201-226`),
+            // so its width must not count against the printable width either.
+            // Keeping it made a measure that was a system start in the
+            // previous iteration unable to join the system before it, and the
+            // layout settled one measure too early (Douce nuit, measures
+            // 25-28).
+            let header = if count == 0 { 0 } else { atom.header_width };
+            let break_width = atom.width - header;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -120,7 +130,7 @@ fn collect_systems(
                 break;
             }
             let (fixed, stretch) = crate::layout::stretch_budget(atom);
-            fixed_extra += fixed;
+            fixed_extra += (fixed - header).max(0);
             stretch_sum += stretch;
             width += break_width;
             count += 1;
@@ -649,6 +659,28 @@ mod tests {
             mm_rest_count: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_measure_that_opened_a_system_can_join_the_previous_one() {
+        // `collectSystem` measures a candidate measure without its generated
+        // clef/key header: `MeasureLayout::removeSystemHeader` drops it from
+        // every measure but the first of the system (`systemlayout.cpp:
+        // 201-226`). A measure that was a system start in a previous pass
+        // must still be able to join the system before it, otherwise the
+        // layout settles one measure too early (Douce nuit, measures 25-28).
+        let spec = PageSpec {
+            printable_width: 9 * 1024,
+            ..PageSpec::default()
+        };
+        let mut first = quarter(1280);
+        first.width = 5 * 1024;
+        let mut second = quarter(1280);
+        second.width = 5 * 1024;
+        second.header_width = 2 * 1024;
+        let systems = collect_systems(&[first, second], &spec, &[], false);
+        assert_eq!(systems.len(), 1);
+        assert_eq!(systems[0].count, 2);
     }
 
     #[test]
