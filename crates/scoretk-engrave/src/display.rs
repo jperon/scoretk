@@ -69,6 +69,8 @@ pub enum ItemKind {
     /// A `<breath-mark>` or caesura: one SMuFL symbol
     /// (`TDraw::draw(Breath*)`, `tdraw.cpp:1154-1159`).
     Breath,
+    /// A point d'orgue (`TDraw::draw(Fermata*)`, `tdraw.cpp:229`).
+    Fermata,
     /// Free `<words>` text (`StaffText`, `Expression` or `SystemText`),
     /// drawn as Edwin text (`TDraw::drawTextBase`, `tdraw.cpp:1221-1224`).
     StaffText,
@@ -112,6 +114,7 @@ impl ItemKind {
             Self::Dynamic => "Dynamic",
             Self::Tempo => "Tempo",
             Self::Breath => "Breath",
+            Self::Fermata => "Fermata",
             Self::StaffText => "StaffText",
             Self::Harmony => "Harmony",
             Self::Stanza => "Stanza",
