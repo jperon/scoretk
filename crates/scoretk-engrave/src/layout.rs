@@ -3270,11 +3270,11 @@ fn place_chord(
         // Notehead, accidental, ledger lines and dots all carry this note's
         // stable identity; the string id is only built by the backends.
         out.set_note(Some(note.id));
-        // Shared unison (`shareHeads`): the head and its dot are drawn by the
-        // other voice, so skip them here (`chordlayout.cpp:1946-2004`).
-        if chord.shared_head {
-            continue;
-        }
+        // Shared unison (`shareHeads`): the notehead is drawn by both voices at
+        // the same position (MuseScore no longer hides noteheads, see
+        // `chordlayout.cpp:2064`, "formerly we hid noteheads..."), so it must
+        // still carry this note's stable identity. Only the duplicate dots are
+        // suppressed for the down-stem voice.
         let head = glyph(note.head).unwrap();
         let head_width = units_to_fixed(head.bbox[2]);
         // `layoutChords2` (`chordlayout.cpp:2316-2415`) moves a conflicting
@@ -3321,7 +3321,9 @@ fn place_chord(
 
         // Dots: // Port of `chordlayout.cpp:2490-2562` (`placeDots`) — a note
         // on a line moves its dot into the adjacent space, up for an up stem.
-        if chord.dots > 0 {
+        // Shared unison: the down-stem voice's dots are already drawn by the
+        // up-stem voice, so suppress them here.
+        if chord.dots > 0 && !chord.shared_head {
             let dot_offset = if note.line % 2 == 0 {
                 if chord.stem_up {
                     -1
@@ -3626,7 +3628,13 @@ fn plan_rest_merges(
         voices.dedup();
         if chord_rests.len() >= 2 && same_x && voices.len() >= 2 {
             let signature = rest_signature(events[chord_rests[0]].1);
-            if signature.is_some()
+            // La fusion automatique (Merge_rests_engraver) ne porte que sur
+            // les silences ordinaires ; les silences de mesure restent gérés
+            // par la propriété mergeMatchingRests (test
+            // merged_and_moved_rests_keep_their_source).
+            let ordinary = signature.is_some_and(|(_, _, measure)| !measure);
+            if ordinary
+                && signature.is_some()
                 && chord_rests
                     .iter()
                     .all(|&index| rest_signature(events[index].1) == signature)

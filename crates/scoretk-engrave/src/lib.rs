@@ -1516,8 +1516,9 @@ mod tests {
         let score = eighth_run_then_rest_score(true);
         let engraver = Engraver::from_score(&score).unwrap();
         let page = engraver.page(0);
-        // Shared unison: the down-stem quarter draws no head of its own.
-        assert_eq!(page.count(ItemKind::Notehead), 3);
+        // Shared unison: the down-stem quarter's head coincides with the
+        // up-stem one, but it is still drawn (and carries its own id).
+        assert_eq!(page.count(ItemKind::Notehead), 4);
         // Only the lone `Begin` eighth carries a flag.
         assert_eq!(page.count(ItemKind::Flag), 1);
         let gap = flag_to_rest_gap(&score);
