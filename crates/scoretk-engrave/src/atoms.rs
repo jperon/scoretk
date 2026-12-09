@@ -2518,13 +2518,16 @@ fn compute_staff(
         .get(staff.part.index())
         .and_then(|part| part.instrument.transpose);
     let inverse = transpose.map(|value| Transpose::new(-value.diatonic, -value.chromatic));
-    // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the minimum
-    // shape padding is 0.1 sp and the distance from a bar line to the first
-    // chord is `barNoteDistance` (the style value, e.g. 0.6 sp in 3.x files
-    // with an explicit `<barNoteDistance>`).
+    // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the distance
+    // from a bar line to the first chord is `barNoteDistance` (the style
+    // value, e.g. 0.6 sp in 3.x files with an explicit
+    // `<barNoteDistance>`). The 0.1 sp minimum padding is a floor applied to
+    // every shape distance (`padding = std::max(padding, absoluteMinPadding)`,
+    // `:1244`), never added to the style value: adding it widened every
+    // measure by 0.2 sp.
     let style = &score.engraving.style;
-    let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32 + SP / 10;
-    let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32 + SP / 10;
+    let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
+    let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
@@ -3434,32 +3437,34 @@ fn compute_staff(
                     let flag_drawn =
                         beams > 0 && !beamed && matches!(cr.kind, ChordRestKind::Chord(_));
                     if flag_drawn {
-                        let flag_w = crate::atoms::flag_name(duration, true)
-                            .map(glyph_width)
-                            .unwrap_or(0)
-                            .max(
-                                crate::atoms::flag_name(duration, false)
-                                    .map(glyph_width)
-                                    .unwrap_or(0),
-                            );
-                        // The flag is part of the chord's right shape, so an
-                        // up-stem flag is followed by the usual
-                        // `minNoteDistance`: reserving only the flag put the
-                        // next segment exactly on its ink edge.
-                        // // Port of `horizontalspacing.cpp` (`shape.right()`
-                        // + `minNoteDistance`); LilyPond keeps the flag in
-                        // the note's box (`lily/separation-item.cc`).
+                        // Only an up-stem hook extends the chord to the
+                        // right: a down-stem hook sits left of the stem
+                        // (`ChordLayout` places it at `stem->flagPosition()`,
+                        // `chordlayout.cpp:483-501`), so it cannot widen the
+                        // advance. The glyph is the one of the actual stem
+                        // direction, not the widest of both.
                         let up = if let ChordRestKind::Chord(chord) = &cr.kind {
                             chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans)
                         } else {
                             false
                         };
-                        let padding = if up {
-                            (style.min_note_distance_sp * SP as f64) as i32
-                        } else {
-                            0
-                        };
-                        min_width = min_width.max(glyph_width("noteheadBlack") + flag_w + padding);
+                        if up {
+                            let flag_w = crate::atoms::flag_name(duration, true)
+                                .map(glyph_width)
+                                .unwrap_or(0);
+                            // // Port of `horizontalspacing.cpp`
+                            // (`shape.right()` + `minNoteDistance`): the hook
+                            // is part of the chord's right shape, anchored on
+                            // the stem (`chordlayout.cpp:483-501`), whose axis
+                            // sits `STEM_WIDTH` inside the head's right edge.
+                            // Without that inset the reserve was one stem too
+                            // wide (Douce nuit, Conducteur: 17 pages with it).
+                            min_width = min_width.max(
+                                glyph_width("noteheadBlack") - STEM_WIDTH
+                                    + flag_w
+                                    + (style.min_note_distance_sp * SP as f64) as i32,
+                            );
+                        }
                     }
                     max_min_width = max_min_width.max(min_width);
                     let this_segment_width = (QUARTER_NOTE_SPACE * stretch
@@ -3866,7 +3871,13 @@ fn compute_staff(
                 };
                 let mut final_width = max_segment_width.max(max_min_width);
                 if last_cr_segment == Some(segment_number) {
-                    final_width = final_width.max(max_min_width + note_bar_distance);
+                    // `max_min_width` is the chord's ink right edge plus
+                    // `minNoteDistance` (base above); the bar-line padding is
+                    // measured from the ink edge itself
+                    // (`paddingtable.cpp`: NOTE→BAR_LINE = `noteBarDistance`),
+                    // so the note-note padding must not be counted again.
+                    let ink_right = max_min_width - (style.min_note_distance_sp * SP as f64) as i32;
+                    final_width = final_width.max(ink_right + note_bar_distance);
                     // `paddingtable.cpp:207-211` fills the Lyrics row (and
                     // column) with `lyricsMinDistance`, so the last syllable
                     // must clear the bar line by that much. MuseScore centres
@@ -4650,6 +4661,118 @@ mod tests {
     use super::*;
     use alloc::vec;
     use scoretk_core::model::tpc;
+
+    #[test]
+    fn a_down_stem_hook_does_not_widen_the_segment() {
+        // `ChordLayout::fillShape` adds the hook at the stem tip
+        // (`chordlayout.cpp:3355-3480`): right of the head for an up stem,
+        // left of it for a down stem. `HorizontalSpacing::spaceSegments`
+        // (`horizontalspacing.cpp:262-327`) only advances by the segment's
+        // natural width, so a down hook cannot push the next segment; the
+        // old max(flag up, flag down) reserve did, one flag width too far.
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, Measure, Note, Part, Segment, SegmentItem, SegmentType,
+            Staff, StemDirection, Track,
+        };
+        let gap = |direction: Option<StemDirection>| {
+            let mut score = Score::new();
+            let part = score.add_part(Part::new("S", "S"));
+            let staff = score.add_staff_with(part, Staff::new(part));
+            let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+            let item = match direction {
+                Some(direction) => {
+                    let note = score.add_note(Note::new(60, 14));
+                    let mut chord = Chord::default();
+                    chord.notes.push(note);
+                    chord.engraving.stem = direction;
+                    let mut cr = ChordRest::chord(Duration::eighth());
+                    cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+                    SegmentItem::ChordRest(cr)
+                }
+                None => SegmentItem::ChordRest(ChordRest::rest(Duration::eighth())),
+            };
+            segment.set_element(Track::new(staff, 0), item);
+            measure.add_segment(segment);
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(1, 8), 1);
+            segment.set_element(
+                Track::new(staff, 0),
+                SegmentItem::ChordRest(ChordRest::rest(Duration::eighth())),
+            );
+            measure.add_segment(segment);
+            score.add_measure(measure);
+            let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+            let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+            atoms[0].segment_bases[1] - atoms[0].segment_bases[0]
+        };
+        let rest = gap(None);
+        let down = gap(Some(StemDirection::Down));
+        let up = gap(Some(StemDirection::Up));
+        assert_eq!(down, rest, "a down hook lies left of the head");
+        assert!(
+            up > rest,
+            "an up hook extends the right shape: {up} > {rest}"
+        );
+    }
+
+    #[test]
+    fn bar_line_distances_are_the_style_values() {
+        // // Port of `horizontalspacing.cpp:1195` (bar line → first chord is
+        // `barNoteDistance`) and `paddingtable.cpp` (NOTE→BAR_LINE is
+        // `noteBarDistance`). The 0.1 sp absolute minimum is a floor applied
+        // to each shape distance (`:1219`, `:1244`), never added on top.
+        use scoretk_core::model::{
+            ChordRest, Duration, DurationType, Measure, Part, Segment, SegmentItem, SegmentType,
+            Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("S", "S"));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        for measure_index in 0..2 {
+            let mut measure = Measure::new(measure_index, Fraction::ZERO, Fraction::new(1, 1));
+            if measure_index == 0 {
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(
+                    Track::new(staff, 0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+                );
+                measure.add_segment(segment);
+            } else {
+                for index in 0..8 {
+                    let mut segment =
+                        Segment::new(SegmentType::ChordRest, Fraction::new(index, 8), 1);
+                    segment.set_element(
+                        Track::new(staff, 0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::eighth())),
+                    );
+                    measure.add_segment(segment);
+                }
+                // A 16th rest at the end of the measure: its ink, not its
+                // duration stretch, meets the bar line.
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(15, 16), 1);
+                segment.set_element(
+                    Track::new(staff, 0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::new(DurationType::Sixteenth))),
+                );
+                measure.add_segment(segment);
+            }
+            score.add_measure(measure);
+        }
+        let style = &score.engraving.style;
+        let metrics = TextMetrics::from_style(style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        assert_eq!(
+            atoms[1].segment_bases[0],
+            (style.bar_note_distance_sp * SP as f64) as i32,
+            "bar line → first chord is barNoteDistance, without an extra 0.1 sp"
+        );
+        let last = atoms[1].width - atoms[1].segment_bases.last().copied().unwrap();
+        assert_eq!(
+            last,
+            glyph_width("noteheadBlack") + (style.note_bar_distance_sp * SP as f64) as i32,
+            "NOTE→BAR_LINE is noteBarDistance from the ink edge"
+        );
+    }
 
     #[test]
     fn lyric_shapes_use_the_page_spec_font_size() {
