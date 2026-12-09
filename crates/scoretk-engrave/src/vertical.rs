@@ -337,9 +337,28 @@ pub fn apply_skylines(
         // gaps between systems do not change.
         if page == 0 && spec.title_frame_height > 0 {
             if let Some(top) = page_skylines.first().and_then(|staves| staves.first()) {
-                let extra = (-top.north().max() + crate::style::PADDING_TO_NOTATION_BELOW
+                let first_y = systems
+                    .iter()
+                    .find(|system| system.page == page)
+                    .map_or(0, |system| system.y);
+                let mut extra = (-top.north().max() + crate::style::PADDING_TO_NOTATION_BELOW
                     - spec.frame_system_distance)
                     .max(0);
+                // A bottom credit pushed under the subtitle overflows the
+                // frame. Only the ink horizontally under its box constrains
+                // the first system, so a rehearsal mark far to the side does
+                // not move it: page y = system y + skyline y, and the
+                // topmost such ink must stay `paddingToNotationBelow` under
+                // the credit.
+                for credit in &spec.descended_credits {
+                    if let Some(highest) = top.north().min_at(credit.x0, credit.x1) {
+                        extra = extra.max(
+                            credit.bottom + crate::style::PADDING_TO_NOTATION_BELOW
+                                - highest
+                                - first_y,
+                        );
+                    }
+                }
                 for system in systems.iter_mut().filter(|system| system.page == page) {
                     system.y += extra;
                 }
@@ -797,6 +816,50 @@ mod tests {
                 + crate::style::PADDING_TO_NOTATION_BELOW
                 - spec.frame_system_distance
         );
+    }
+
+    #[test]
+    fn a_descended_credit_clears_only_the_ink_under_its_box() {
+        // The frame layout can push a bottom credit under the subtitle, past
+        // the VBox bottom. The first system then has to stay
+        // `paddingToNotationBelow` under that credit, but only for the ink
+        // horizontally under it: a mark far to the right must not move it.
+        let spec = PageSpec {
+            margin_top: 8 * SP,
+            title_frame_height: 16 * SP,
+            frame_system_distance: 7 * SP,
+            descended_credits: vec![crate::credits::DescendedCredit {
+                x0: 0,
+                x1: 2 * SP,
+                bottom: 20 * SP,
+            }],
+            ..PageSpec::default()
+        };
+        let first_y = spec.margin_top + spec.title_frame_height; // 24 sp
+        let mut systems = vec![plan(first_y, vec![0])];
+        let mut top = staff_skyline();
+        // Tall ink under the credit: top -6 sp.
+        top.add(0, -6 * SP, SP, -4 * SP, STAFF_HEIGHT, 0);
+        // Lower ink far to the right: it sets the frame rule (1 sp of extra)
+        // but is outside the credit's box.
+        top.add(10 * SP, -SP, 11 * SP, 0, STAFF_HEIGHT, 0);
+        apply_skylines(&mut systems, &[vec![vec![top.clone()]]], &[], &spec);
+        // 20 sp + 2 sp padding - (-6 sp) - 24 sp = 4 sp.
+        assert_eq!(systems[0].y, 28 * SP);
+
+        // Without the credit under that ink nothing changes: the frame rule
+        // alone puts the top ink 2 sp below the frame bottom.
+        let mut systems = vec![plan(first_y, vec![0])];
+        apply_skylines(
+            &mut systems,
+            &[vec![vec![top]]],
+            &[],
+            &PageSpec {
+                descended_credits: Vec::new(),
+                ..spec.clone()
+            },
+        );
+        assert_eq!(systems[0].y, 25 * SP);
     }
 
     #[test]

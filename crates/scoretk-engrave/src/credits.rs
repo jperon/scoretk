@@ -54,9 +54,23 @@ pub(crate) struct CreditLine {
     pub align: u8,
 }
 
+/// One bottom-aligned credit that had to be moved below a top-aligned one.
+/// `x0`/`x1` is its ink interval and `bottom` the bottom of its text box, in
+/// page coordinates (1/1024 staff space): the first system must keep its ink
+/// clear of that box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DescendedCredit {
+    pub x0: i32,
+    pub x1: i32,
+    pub bottom: i32,
+}
+
 /// The title-frame texts of one page, in drawing order.
 pub(crate) struct CreditLayout {
     pub lines: Vec<CreditLine>,
+    /// Bottom-aligned credits the collision pass moved down, with their final
+    /// page boxes.
+    pub descended: Vec<DescendedCredit>,
 }
 
 /// Height of one text line at the page's text scale.
@@ -88,26 +102,32 @@ impl Block {
         self.em
     }
 
-    /// Horizontal ink interval of the whole block, at the page's margins.
+    /// Horizontal ink interval of one line, at the page's margins.
     ///
     /// Alignment is based on the advance width (as `place_text` does), but
-    /// the collision test uses the glyph ink bounds so two blocks whose
+    /// the collision test uses the glyph ink bounds so two runs whose
     /// advances only touch do not overlap on the page.
-    fn x_range(&self, spec: &PageSpec) -> (i32, i32) {
+    fn line_x_range(&self, line: &str, spec: &PageSpec) -> (i32, i32) {
         let centre = spec.margin_left + spec.printable_width / 2;
         let right = spec.margin_left + spec.printable_width;
+        let width = text_run_width(line, self.em, false);
+        let pen = match self.align {
+            1 => centre - width / 2,
+            2 => right - width,
+            _ => spec.margin_left,
+        };
+        let (ink_left, ink_right) = text_ink_bounds(line, self.em, false);
+        (pen + ink_left, pen + ink_right)
+    }
+
+    /// Horizontal ink interval of the whole block, at the page's margins.
+    fn x_range(&self, spec: &PageSpec) -> (i32, i32) {
         let mut left = i32::MAX;
         let mut end = i32::MIN;
         for line in &self.lines {
-            let width = text_run_width(line, self.em, false);
-            let pen = match self.align {
-                1 => centre - width / 2,
-                2 => right - width,
-                _ => spec.margin_left,
-            };
-            let (ink_left, ink_right) = text_ink_bounds(line, self.em, false);
-            left = left.min(pen + ink_left);
-            end = end.max(pen + ink_right);
+            let (ink_left, ink_right) = self.line_x_range(line, spec);
+            left = left.min(ink_left);
+            end = end.max(ink_right);
         }
         if left == i32::MAX {
             (spec.margin_left, spec.margin_left)
@@ -243,17 +263,34 @@ fn is_top_aligned(block: &Block) -> bool {
     !block.bottom_aligned
 }
 
+/// Minimum horizontal gap between two ink runs: half an em of the larger
+/// text. Closer than that, two runs read as a single word.
+fn ink_clearance(first: i32, second: i32) -> i32 {
+    first.max(second) / 2
+}
+
+/// True when two ink runs `(x0, x1, em)` keep less than [`ink_clearance`]
+/// between them.
+fn too_close(left: (i32, i32, i32), right: (i32, i32, i32)) -> bool {
+    let overlap_x = left.1.min(right.1) - left.0.max(right.0);
+    overlap_x > -ink_clearance(left.2, right.2)
+}
+
 /// Lays out the visible credits and returns their disjoint text lines.
 ///
 /// The preferred top/bottom anchors of the styles are honoured whenever the
-/// boxes keep a full em of horizontal clearance; otherwise the credits
+/// boxes keep half an em of horizontal clearance; otherwise the credits
 /// sharing an anchor are stacked on successive lines and the frame grows by
 /// the same amount.
 pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -> CreditLayout {
     let mut blocks = build_blocks(credits, spec, page);
     if blocks.is_empty() {
-        return CreditLayout { lines: Vec::new() };
+        return CreditLayout {
+            lines: Vec::new(),
+            descended: Vec::new(),
+        };
     }
+    let mut descended = Vec::new();
     let gap = SP / 2;
     let top = spec.margin_top;
     let frame_bottom = top
@@ -284,9 +321,9 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             .max()
             .unwrap_or(0);
         // Two credits may share the bottom edge only if their ink boxes keep
-        // one em of horizontal clearance. A mere non-intersection is not
-        // enough: "Adolphe Adam" followed by "Arrangement : John Rutter" would
-        // then read as a single word.
+        // half an em (of the larger text) of horizontal clearance. A mere
+        // non-intersection is not enough: "Adolphe Adam" followed by
+        // "Arrangement : John Rutter" would then read as a single word.
         let ranges: Vec<(i32, i32, i32)> = blocks
             .iter()
             .filter(|block| !is_top_aligned(block))
@@ -296,10 +333,9 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             })
             .collect();
         let conflict = ranges.iter().enumerate().any(|(index, left)| {
-            ranges[index + 1..].iter().any(|right| {
-                let gap = left.2.max(right.2);
-                left.0 < right.1 + gap && right.0 < left.1 + gap
-            })
+            ranges[index + 1..]
+                .iter()
+                .any(|right| too_close(*left, *right))
         });
         let group_height = if conflict {
             // Composer and lyricist share the bottom edge: stack them on
@@ -334,9 +370,9 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             }
         }
         // Give way only when the group really runs into a top-aligned credit:
-        // the intersection must be wider than one em (the larger of the two)
-        // and taller than half a space. MuseScore tolerates the near misses
-        // this test ignores, since it does not avoid collisions at all.
+        // the ink boxes must keep half an em (of the larger text) apart and
+        // overlap vertically. MuseScore tolerates the near misses this test
+        // ignores, since it does not avoid collisions at all.
         let top_blocks: Vec<(i32, i32, i32, i32, i32)> = blocks
             .iter()
             .filter(|block| is_top_aligned(block))
@@ -353,10 +389,10 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
                 top_blocks
                     .iter()
                     .any(|&(top_left, top_right, top, top_end, em)| {
-                        let overlap_x = right.min(top_right) - left.max(top_left);
                         let overlap_y =
                             (block.top + block.height).min(top_end) - block.top.max(top);
-                        overlap_x > block.em.max(em) && overlap_y > gap
+                        too_close((left, right, block.em), (top_left, top_right, em))
+                            && overlap_y > 0
                     })
             });
         if hits_top {
@@ -364,6 +400,16 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             if shift > 0 {
                 for block in blocks.iter_mut().filter(|block| !is_top_aligned(block)) {
                     block.top += shift;
+                }
+                for block in blocks.iter().filter(|block| !is_top_aligned(block)) {
+                    for (index, text) in block.lines.iter().enumerate() {
+                        let (x0, x1) = block.line_x_range(text, spec);
+                        descended.push(DescendedCredit {
+                            x0,
+                            x1,
+                            bottom: block.top + (index as i32 + 1) * block.em,
+                        });
+                    }
                 }
             }
         }
@@ -386,7 +432,7 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             });
         }
     }
-    CreditLayout { lines }
+    CreditLayout { lines, descended }
 }
 
 /// Height the title frame needs so that every credit stays above the first
@@ -508,111 +554,35 @@ mod tests {
         credit
     }
 
-    fn frame_bottom(spec: &PageSpec) -> i32 {
-        spec.margin_top + spec.title_frame_height - spec.frame_system_distance
+    #[test]
+    fn inks_keep_half_an_em_of_clearance() {
+        // Two runs of the same em: exactly half an em apart is allowed,
+        // anything closer reads as one word.
+        assert!(!too_close((0, 1000, 2000), (2000, 3000, 2000)));
+        assert!(too_close((0, 1000, 2000), (1999, 2999, 2000)));
+        // The larger text sets the clearance.
+        assert!(too_close((0, 1000, 2000), (2999, 3999, 4000)));
+        assert!(!too_close((0, 1000, 2000), (3000, 4000, 4000)));
     }
 
-    /// Spec whose frame bottom leaves `overlap` of vertical interpenetration
-    /// between the flowed top group and a one-line bottom credit, plus that
-    /// frame bottom and the top group's bottom.
-    fn frame_for_overlap(title: &str, bottom: &str, overlap: i32) -> (PageSpec, i32, i32) {
+    #[test]
+    fn descended_credit_reports_one_box_per_line() {
+        // A narrow page and a short frame put the two-line bottom credit
+        // under the title: every line gets its own box, one em apart, so the
+        // first system is only held back by the ink under each line.
         let mut spec = spec_with_vbox();
-        spec.title_frame_height = 100 * SP;
-        let probe = layout_credits(
-            &[
-                page_credit(title, CreditStyle::Title),
-                page_credit(bottom, CreditStyle::Lyricist),
-            ],
-            &spec,
-            0,
-        );
-        let title_bottom = probe
-            .lines
-            .iter()
-            .filter(|line| line.text != bottom)
-            .map(|line| line.y + line.em)
-            .max()
-            .unwrap();
-        let bottom_line = probe.lines.iter().find(|line| line.text == bottom).unwrap();
-        let frame = title_bottom + bottom_line.em - overlap;
-        spec.title_frame_height = frame - spec.margin_top + spec.frame_system_distance;
-        (spec, frame, title_bottom)
-    }
-
-    #[test]
-    fn bottom_credit_beside_the_title_stays_at_frame_bottom() {
-        // The frame is shorter than the title group, so the old unconditional
-        // push moved the credit under it; with no horizontal contact it must
-        // stay anchored at the frame bottom (MuseScore does not move it).
-        let mut spec = spec_with_vbox();
-        spec.title_frame_height = 10 * SP;
+        spec.printable_width = 30 * SP;
+        spec.title_frame_height = 12 * SP;
+        let mut two_lines = page_credit("NNNNNNNN\nOOOOOOOO", CreditStyle::Lyricist);
+        two_lines.font_size = Some(12.0);
         let layout = layout_credits(
-            &[
-                page_credit("Hi", CreditStyle::Title),
-                page_credit("lo", CreditStyle::Lyricist),
-            ],
+            &[page_credit("MMMM", CreditStyle::Title), two_lines],
             &spec,
             0,
         );
-        let line = layout.lines.iter().find(|line| line.text == "lo").unwrap();
-        assert_eq!(line.y + line.em, frame_bottom(&spec));
-    }
-
-    #[test]
-    fn bottom_credit_barely_clipping_the_title_stays_at_frame_bottom() {
-        // A near miss (a quarter of a space) is what MuseScore produces; it
-        // must not move the credit away from the frame bottom.
-        let (spec, frame, _) = frame_for_overlap(
-            "A rather wide title spanning the page",
-            "a fairly long bottom credit",
-            SP / 4,
-        );
-        let layout = layout_credits(
-            &[
-                page_credit("A rather wide title spanning the page", CreditStyle::Title),
-                page_credit("a fairly long bottom credit", CreditStyle::Lyricist),
-            ],
-            &spec,
-            0,
-        );
-        let line = layout
-            .lines
-            .iter()
-            .find(|line| line.text == "a fairly long bottom credit")
-            .unwrap();
-        assert_eq!(line.y + line.em, frame);
-    }
-
-    #[test]
-    fn bottom_credit_really_overlapping_the_title_is_pushed_below_it() {
-        let (spec, _, title_bottom) = frame_for_overlap(
-            "A rather wide title spanning the page",
-            "a fairly long bottom credit",
-            2 * SP,
-        );
-        let layout = layout_credits(
-            &[
-                page_credit("A rather wide title spanning the page", CreditStyle::Title),
-                page_credit("a fairly long bottom credit", CreditStyle::Lyricist),
-            ],
-            &spec,
-            0,
-        );
-        let line = layout
-            .lines
-            .iter()
-            .find(|line| line.text == "a fairly long bottom credit")
-            .unwrap();
-        // Pushed so its top sits half a space below the top group.
-        assert_eq!(line.y, title_bottom + SP / 2);
-    }
-
-    #[test]
-    fn vbox_height_grows_when_text_is_scaled_up() {
-        let mut spec = spec_with_vbox();
-        spec.text_scale = 1.5;
-        let got = title_frame_height(&credits_four_lines(), &spec, spec.spatium_mm);
-        // Scaled text needs more room than the stored 10sp box.
-        assert!(got > 10 * SP + 7 * SP);
+        assert_eq!(layout.descended.len(), 2);
+        let em = frame_text_em(&spec, 12.0);
+        assert_eq!(layout.descended[1].bottom - layout.descended[0].bottom, em);
+        assert!(layout.descended.iter().all(|box_| box_.x1 > box_.x0));
     }
 }

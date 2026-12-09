@@ -227,6 +227,10 @@ impl Engraver {
         let mut spec = spec;
         spec.title_frame_height =
             credits::title_frame_height(&credits, &spec, score.engraving.style.spatium_mm.max(0.1));
+        // Bottom credits pushed under the subtitle overflow the frame: the
+        // first system has to stay clear of their final boxes, so publish
+        // them on the spec for the skyline pass.
+        spec.descended_credits = credits::layout_credits(&credits, &spec, 0).descended;
         // Visibility and the resulting system heights are decided once in
         // `breaking::compute_with_atoms`, before pages are assigned; the
         // skylines below can only widen them.

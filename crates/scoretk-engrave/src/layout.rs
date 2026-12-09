@@ -51,7 +51,7 @@ use crate::style::*;
 /// // Port of `styledef.cpp:41-59, 279` (4.7.4 defaults): A4 210 × 297 mm,
 /// 15 mm margins, 180 mm printable width, `minSystemDistance` 8.5 sp,
 /// `maxSystemDistance` 15 sp and `lastSystemFillLimit` 0.3.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PageSpec {
     /// Printable width (180 mm on A4 with 15 mm margins at 1.75 mm/sp).
     pub printable_width: i32,
@@ -82,6 +82,10 @@ pub struct PageSpec {
     /// Height of the first-page VBox plus `frameSystemDistance` (7 sp),
     /// added above the first system. Zero when the score has no title frame.
     pub title_frame_height: i32,
+    /// Bottom-aligned title-frame credits that the credit layout moved below
+    /// a top-aligned one, as page-coordinate ink boxes. The first system must
+    /// keep its own ink clear of them.
+    pub descended_credits: Vec<crate::credits::DescendedCredit>,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
     /// staves of different parts.
     pub staff_distance: i32,
@@ -244,6 +248,7 @@ impl Default for PageSpec {
             first_system_indent: 0,
             spatium_mm: 1.75,
             title_frame_height: 0,
+            descended_credits: Vec::new(),
             staff_distance: 6656,
             akkolade_distance: 6656,
             enable_vertical_spread: true,
@@ -501,6 +506,7 @@ impl PageSpec {
             hide_empty_staves: style.hide_empty_staves,
             dont_hide_staves_in_first_system: style.dont_hide_staves_in_first_system,
             syllabic_beams: true,
+            descended_credits: Vec::new(),
         }
     }
 
@@ -5643,7 +5649,7 @@ mod tests {
         let twice = PageSpec {
             lyric_em_override: Some(crate::options::lyric_em_mei(9.0)),
             lyric_size_mei: Some(9.0),
-            ..verovio
+            ..verovio.clone()
         };
         assert_eq!(lyric_em(&twice), 2 * lyric_em(&verovio));
         for (name, size) in [
@@ -7059,8 +7065,8 @@ mod tests {
         measure.number = 10;
         measure.numbering = 9;
         measure.width = 40 * SP;
-        let italic_flags = |spec: PageSpec| {
-            let list = page(&[measure.clone()], &spec, 0);
+        let italic_flags = |spec: &PageSpec| {
+            let list = page(&[measure.clone()], spec, 0);
             list.items
                 .iter()
                 .filter_map(|item| match item.geometry {
@@ -7079,10 +7085,10 @@ mod tests {
             printable_width: 1000 * SP,
             ..PageSpec::default()
         };
-        assert_eq!(italic_flags(spec), vec![true, true]); // "10"
+        assert_eq!(italic_flags(&spec), vec![true, true]); // "10"
         let mut plain = spec;
         plain.measure_number_font_italic = false;
-        assert_eq!(italic_flags(plain), vec![false, false]);
+        assert_eq!(italic_flags(&plain), vec![false, false]);
     }
 
     #[test]
