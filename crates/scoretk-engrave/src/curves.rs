@@ -36,6 +36,7 @@ use scoretk_core::model::{NoteId, Placement, Score, SpannerNotation, SpannerType
 use crate::atoms::{Atom, MeasureAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
+use crate::layout::BEAM_WIDTH;
 use crate::style::{HALF_SP, SP, STEM_WIDTH};
 
 /// SMuFL end width of a tie or slur (`tieEndWidth`/`slurEndWidth`,
@@ -53,6 +54,13 @@ const SHORT_TIE_LIMIT: i32 = 4 * SP;
 /// (`stemOffsetX` = 0.35 sp, floored by `minOffset` = 0.2 sp,
 /// `slurtielayout.cpp:360-361,493,546`).
 const STEM_OFFSET: i32 = SP * 35 / 100;
+/// Clearance between a slur anchor and a beam's outer edge
+/// (`beamClearance` = 0.35 sp, floored by `minOffset` = 0.2 sp,
+/// `slurtielayout.cpp:363-364, 586-590, 738-742`).
+const BEAM_CLEARANCE: i32 = SP * 35 / 100;
+/// Horizontal inset of a beam-side anchor from the stem
+/// (`beamAnchorInset` = 0.15 sp, `slurtielayout.cpp:364, 596, 745`).
+const BEAM_ANCHOR_INSET: i32 = SP * 15 / 100;
 
 /// Which kind of curve an outline draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +317,9 @@ struct PlacedEvent {
     notes: Vec<(u32, i32, &'static str)>,
     /// Stem as drawn: direction and length, beam included.
     stem: Option<(bool, i32)>,
+    /// For an event of a drawn beam group, whether it is the group's first
+    /// and last element in time (`Beam::elements()`).
+    beam: Option<(bool, bool)>,
 }
 
 /// One curve end resolved to page coordinates.
@@ -334,6 +345,7 @@ pub fn place_system(
     atoms: &[MeasureAtom],
     events: &[(i32, &Atom)],
     stems: &[Option<(bool, i32)>],
+    beam_ends: &[Option<(bool, bool)>],
     staff_y: i32,
     left: i32,
     right: i32,
@@ -391,6 +403,7 @@ pub fn place_system(
                     } else {
                         None
                     },
+                    beam: beam_ends.get(event_index).copied().flatten(),
                 });
             }
             event_index += 1;
@@ -696,8 +709,10 @@ fn resolve(
                 // beam) tip, `stemOffsetX` away from the stem, not at the
                 // notehead. `stemSideInset` (0.5 sp, `:360`) is applied toward
                 // the staff (`yadj *= __up`, `:491-493`): the slur is allowed
-                // to overlap the stem tip slightly, and the shape optimisation
-                // pushes the curve out afterwards.
+                // to overlap the stem tip slightly. A chord inside a beam
+                // (not its outer element on the slur side) is anchored clear
+                // of the beam instead (`:586-597, 738-747`): beam half width
+                // plus `beamClearance`, `beamAnchorInset` from the stem.
                 let stem = if stem_side {
                     event.stem.and_then(|(stem_up, stem_len)| {
                         if stem_up != up {
@@ -711,8 +726,30 @@ fn resolve(
                         let tip = staff_y
                             + anchor_line * HALF_SP
                             + if stem_up { -stem_len } else { stem_len };
+                        let stem_x = stem_x(event, stem_up);
+                        // `start`: `beam()->elements().back() != chord`;
+                        // `end`: `beam()->elements().front() != chord`.
+                        let over_beam =
+                            event
+                                .beam
+                                .is_some_and(|(first, last)| if side > 0 { !last } else { !first });
+                        if over_beam {
+                            let stem_half = if up { -STEM_WIDTH / 2 } else { STEM_WIDTH / 2 };
+                            let x = if side > 0 {
+                                stem_x + stem_half + BEAM_ANCHOR_INSET
+                            } else {
+                                stem_x + stem_half - BEAM_ANCHOR_INSET
+                            };
+                            let y = tip
+                                + if up {
+                                    -(BEAM_WIDTH / 2 + BEAM_CLEARANCE)
+                                } else {
+                                    BEAM_WIDTH / 2 + BEAM_CLEARANCE
+                                };
+                            return Some((x, y));
+                        }
                         Some((
-                            stem_x(event, stem_up) + side * STEM_OFFSET,
+                            stem_x + side * STEM_OFFSET,
                             tip + if up { HALF_SP } else { -HALF_SP },
                         ))
                     })
@@ -950,11 +987,22 @@ mod tests {
         mut measure: MeasureAtom,
         events: &[Atom],
         stems: &[Option<(bool, i32)>],
+        beam_ends: &[Option<(bool, bool)>],
     ) -> CurvePath {
         let placed: Vec<(i32, &Atom)> = events.iter().map(|event| (event.x, event)).collect();
         measure.events = events.to_vec();
         let mut out = DisplayList::new(0);
-        place_system(&mut out, &[measure], &placed, stems, 1000, 0, 2000, 0);
+        place_system(
+            &mut out,
+            &[measure],
+            &placed,
+            stems,
+            beam_ends,
+            1000,
+            0,
+            2000,
+            0,
+        );
         out.items
             .iter()
             .find_map(|item| match item.geometry {
@@ -976,7 +1024,7 @@ mod tests {
         let b = chord_at(2500, 2, true, 3072, &[2, 4]);
         let mut m = measure(0, Vec::new());
         m.curves.push(slur(0, 2, true));
-        let path = slur_path(m, &[a, b], &[Some((true, 3072)), Some((true, 3072))]);
+        let path = slur_path(m, &[a, b], &[Some((true, 3072)), Some((true, 3072))], &[]);
         // Tip: anchor line 4 → 1000 + 4*512 - 3072 = -24; `stemSideInset`
         // (0.5 sp, `slurtielayout.cpp:360`) is applied toward the staff
         // (`yadj *= __up`, `:491-493`), allowing the slur to overlap the tip.
@@ -989,13 +1037,63 @@ mod tests {
     }
 
     #[test]
+    fn a_slur_on_the_stem_side_clears_a_beam() {
+        // Two beamed chords, up slur on the up stems: the start is not the
+        // beam's last element and the end not its first, so `slurPos`
+        // (`slurtielayout.cpp:586-597, 738-747`) anchors both ends half a
+        // beam width plus `beamClearance` beyond the beam line, inset by
+        // `beamAnchorInset` from the stem. With the plain `stemSideInset`
+        // the curve started inside the beam and cut it.
+        let a = chord_at(100, 0, true, 3072, &[2, 4]);
+        let b = chord_at(2500, 2, true, 3072, &[2, 4]);
+        let mut m = measure(0, Vec::new());
+        m.curves.push(slur(0, 2, true));
+        let stems = [Some((true, 3072)), Some((true, 3072))];
+        let beamed = [Some((true, false)), Some((false, true))];
+        let path = slur_path(m, &[a.clone(), b.clone()], &stems, &beamed);
+        let tip = 1000 + 4 * HALF_SP - 3072;
+        let clear = BEAM_WIDTH / 2 + BEAM_CLEARANCE;
+        assert_eq!(path.start.1, tip - clear);
+        assert_eq!(path.end.1, tip - clear);
+        let stem = 100 + head_right("noteheadBlack") - STEM_WIDTH / 2;
+        assert_eq!(path.start.0, stem - STEM_WIDTH / 2 + BEAM_ANCHOR_INSET);
+        assert_eq!(path.end.0, stem + 2400 - STEM_WIDTH / 2 - BEAM_ANCHOR_INSET);
+        // The curve stays above the beam between the anchors.
+        let beam_top = tip - BEAM_WIDTH / 2;
+        for x in [path.start.0 + SP, path.start.0 + 2 * SP, path.end.0 - SP] {
+            let y = cubic_y_at(
+                path.start,
+                midpoint(path.c1, path.back1),
+                midpoint(path.c2, path.back2),
+                path.end,
+                x,
+            )
+            .expect("curve above the beam");
+            assert!(y < beam_top, "slur at {y}, beam top {beam_top}");
+        }
+
+        // The beam's outer elements keep the stem-tip inset: the beam stops
+        // at that stem, so there is nothing to clear on the slur's side.
+        let mut m = measure(0, Vec::new());
+        m.curves.push(slur(0, 2, true));
+        let path = slur_path(
+            m,
+            &[a, b],
+            &stems,
+            &[Some((false, true)), Some((true, false))],
+        );
+        assert_eq!(path.start.1, tip + HALF_SP);
+        assert_eq!(path.end.1, tip + HALF_SP);
+    }
+
+    #[test]
     fn slur_on_the_head_side_keeps_the_notehead_anchor() {
         // Up slur, down stems: opposite side, the notehead anchor is kept.
         let a = chord_at(100, 0, false, 3072, &[2, 4]);
         let b = chord_at(2500, 2, false, 3072, &[2, 4]);
         let mut m = measure(0, Vec::new());
         m.curves.push(slur(0, 2, true));
-        let path = slur_path(m, &[a, b], &[Some((false, 3072)), Some((false, 3072))]);
+        let path = slur_path(m, &[a, b], &[Some((false, 3072)), Some((false, 3072))], &[]);
         assert_eq!(path.start.1, 1000 + 2 * HALF_SP - HALF_SP);
         assert_eq!(path.start.0, 100 + head_right("noteheadBlack"));
         assert_eq!(path.end.1, 1000 + 2 * HALF_SP - HALF_SP);
@@ -1014,6 +1112,7 @@ mod tests {
             m,
             &[a, middle, b],
             &[Some((true, 1536)), Some((true, 3584)), Some((true, 1536))],
+            &[],
         );
         let stem = 1300 + head_right("noteheadBlack") - STEM_WIDTH / 2;
         let tip = 1000 + 4 * HALF_SP - 3584;
