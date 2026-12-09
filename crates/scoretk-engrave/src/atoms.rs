@@ -2989,6 +2989,13 @@ fn compute_staff(
         let mut seen_chordrest = false;
         let mut last_stem_up: Option<bool> = None;
         let mut last_beamed = false;
+        // Last placed shape of each voice on this staff, for
+        // `HorizontalSpacing::spaceAgainstPreviousSegments`
+        // (`horizontalspacing.cpp:343-417`): `(voice, x, right edge,
+        // is_rest, note lines)`. A minimum distance is enforced between two
+        // *existing* shapes, never inside a segment that has nothing on this
+        // staff in the neighbouring segment.
+        let mut last_cr_shapes: Vec<(u32, i32, i32, bool, Vec<i32>)> = Vec::new();
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let prev_stem_up = last_stem_up;
             let prev_beamed = last_beamed;
@@ -3278,19 +3285,25 @@ fn compute_staff(
                 // note use `stretch(shortest) * segTicks / shortest`). The
                 // former per-voice spring counted each voice of a shared
                 // segment twice and halved the justification force.
+                // The next chord/rest in *time*: the model keeps one
+                // `Segment` per voice, so the list is not necessarily sorted
+                // by tick (two voices at the same tick, or a voice added
+                // after another). A later segment at an earlier tick would
+                // otherwise clamp `segTicks` to one tick and collapse the
+                // segment's spring.
                 let next_tick = measure
                     .segments
                     .iter()
-                    .skip(segment_number + 1)
                     .filter(|segment| segment.kind == SegmentType::ChordRest)
-                    .find(|segment| {
+                    .filter(|segment| {
                         segment.iter_elements().any(|(track, item)| {
                             staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
                         })
                     })
-                    .map_or(measure.len.ticks(1920) as i32, |segment| {
-                        (segment.tick - measure.start_tick).ticks(1920) as i32
-                    });
+                    .map(|segment| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .filter(|&next| next > tick)
+                    .min()
+                    .unwrap_or(measure.len.ticks(1920) as i32);
                 let seg_ticks = (next_tick - tick).max(1);
                 // System-wide shortest across the shown staves, like
                 // `Segment::shortestChordRest()` used by
@@ -3377,8 +3390,10 @@ fn compute_staff(
                 // width is the largest demand among the staves sharing that
                 // tick. Voices of one staff share the segment too, so the
                 // widest voice wins instead of the last one processed.
-                let mut max_min_width = 0i32;
+                let mut max_ink_right = 0i32;
                 let mut max_segment_width = 0i32;
+                let mut min_deficit = 0i32;
+                let mut current_shapes: Vec<(u32, i32, bool, Vec<i32>)> = Vec::new();
                 for (track, cr) in chord_rests {
                     // Same rank as `writeMeasureTracks` in the MusicXML
                     // exporter, which also counts rests and skips time-tick
@@ -3395,8 +3410,10 @@ fn compute_staff(
                     } else {
                         seg_stretch
                     };
-                    let mut min_width = glyph_width("noteheadBlack")
-                        + (style.min_note_distance_sp * SP as f64) as i32;
+                    // Right edge of the chord/rest shape, `Shape::right()`
+                    // (`chordlayout.cpp:3283-3298, 3352-3469`): the head,
+                    // then the accidentals and dots that extend to its right.
+                    let mut ink_right = glyph_width("noteheadBlack");
                     if let ChordRestKind::Chord(chord) = &cr.kind {
                         for id in &chord.notes {
                             if let Some(note) = score.notes.get(id.index()) {
@@ -3405,18 +3422,18 @@ fn compute_staff(
                                     .filter(|accidental| accidental.visible)
                                     .and_then(|accidental| accidental_name(accidental.kind))
                                 {
-                                    min_width += glyph_width(name);
+                                    ink_right += glyph_width(name);
                                 }
                             }
                         }
                     }
                     if cr.duration.dots > 0 {
-                        min_width += cr.duration.dots as i32
+                        ink_right += cr.duration.dots as i32
                             * (glyph_width("augmentationDot")
                                 + (style.dot_note_distance_sp * SP as f64) as i32);
                     }
                     if last_seconds && last_cr_segment == Some(segment_number) {
-                        min_width += glyph_width("noteheadBlack");
+                        ink_right += glyph_width("noteheadBlack");
                     }
                     let beams = duration.saturating_sub(4);
                     // A traditional flag is drawn only when the chord is not
@@ -3459,17 +3476,78 @@ fn compute_staff(
                             // sits `STEM_WIDTH` inside the head's right edge.
                             // Without that inset the reserve was one stem too
                             // wide (Douce nuit, Conducteur: 17 pages with it).
-                            min_width = min_width.max(
-                                glyph_width("noteheadBlack") - STEM_WIDTH
-                                    + flag_w
-                                    + (style.min_note_distance_sp * SP as f64) as i32,
-                            );
+                            ink_right =
+                                ink_right.max(glyph_width("noteheadBlack") - STEM_WIDTH + flag_w);
                         }
                     }
-                    max_min_width = max_min_width.max(min_width);
-                    let this_segment_width = (QUARTER_NOTE_SPACE * stretch
-                        / ((style.spacing_density * SP as f64) as i32).max(1))
-                    .max(min_width);
+                    max_ink_right = max_ink_right.max(ink_right);
+                    // // Port of `spaceAgainstPreviousSegments`
+                    // (`horizontalspacing.cpp:343-417`) and
+                    // `minHorizontalDistance`/`computeNotePadding`
+                    // (`:1216-1266`, `:1472-1487`): the minimum distance is
+                    // enforced between this shape and the staff's previous
+                    // one, never inside a segment that has nothing on this
+                    // staff. Same-voice heads keep the table's 0.1 sp, raised
+                    // to `minNoteDistance` only when the shapes intersect
+                    // vertically; a note head is one staff space tall, so two
+                    // heads intersect when their lines differ by at most two
+                    // half-spaces. Different voices kern (no distance at all)
+                    // unless they intersect.
+                    let is_rest = matches!(cr.kind, ChordRestKind::Rest(_));
+                    let lines: Vec<i32> = match &cr.kind {
+                        ChordRestKind::Chord(chord) => chord
+                            .notes
+                            .iter()
+                            .filter_map(|id| score.notes.get(id.index()))
+                            .map(|note| note_line(note.tpc, note.pitch, bottom))
+                            .collect(),
+                        ChordRestKind::Rest(_) => Vec::new(),
+                    };
+                    if !last_cr_shapes.is_empty() {
+                        // The segment's shape is the union of its voices, so
+                        // every element of the previous segment is compared
+                        // with every element of this one (`minHorizontalDistance`,
+                        // `horizontalspacing.cpp:1216-1266`). `minNoteDistance`
+                        // is raised only for a rest pair or a same-voice pair
+                        // whose shapes intersect (`computeNotePadding`,
+                        // `:1472-1487`).
+                        for (last_track, last_x, last_ink, last_rest, last_lines) in &last_cr_shapes
+                        {
+                            let same_voice = *last_track == track;
+                            let intersects = !is_rest
+                                && !*last_rest
+                                && lines.iter().any(|line| {
+                                    last_lines
+                                        .iter()
+                                        .any(|previous| (line - previous).abs() <= 2)
+                                });
+                            let needed = if is_rest || *last_rest {
+                                // NOTE→REST is 0.5 sp in the padding table
+                                // (`paddingtable.cpp:58`).
+                                *last_ink + (style.min_note_distance_sp * SP as f64) as i32
+                            } else if intersects {
+                                *last_ink
+                                    + if same_voice {
+                                        (style.min_note_distance_sp * SP as f64) as i32
+                                    } else {
+                                        SP / 10
+                                    }
+                            } else if same_voice {
+                                *last_ink + SP / 10
+                            } else {
+                                // Different voices kern: a KERNING pair
+                                // without vertical intersection states no
+                                // distance at all (`horizontalspacing.cpp:
+                                // 1248-1272`).
+                                0
+                            };
+                            let have = x - *last_x;
+                            min_deficit = min_deficit.max(needed - have);
+                        }
+                    }
+                    current_shapes.push((track, ink_right, is_rest, lines));
+                    let this_segment_width = QUARTER_NOTE_SPACE * stretch
+                        / ((style.spacing_density * SP as f64) as i32).max(1);
                     max_segment_width = max_segment_width.max(this_segment_width);
                     // `TDraw::drawRest` (`tdraw.cpp:723`) ne grave pas un
                     // silence « gap » (`!item->isGap() || debugDrawGap()`), et
@@ -3869,15 +3947,34 @@ fn compute_staff(
                 } else {
                     0
                 };
-                let mut final_width = max_segment_width.max(max_min_width);
+                if min_deficit > 0 {
+                    if let Some(base) = segment_bases.last_mut() {
+                        apply_segment_reserve(
+                            &mut x,
+                            base,
+                            &mut events,
+                            &mut directions,
+                            ordinal,
+                            seg,
+                            min_deficit,
+                        );
+                    }
+                }
+                for (track_key, ink, rest, lines) in current_shapes {
+                    if let Some(shape) =
+                        last_cr_shapes.iter_mut().find(|shape| shape.0 == track_key)
+                    {
+                        *shape = (track_key, x, ink, rest, lines);
+                    } else {
+                        last_cr_shapes.push((track_key, x, ink, rest, lines));
+                    }
+                }
+                let mut final_width = max_segment_width;
                 if last_cr_segment == Some(segment_number) {
-                    // `max_min_width` is the chord's ink right edge plus
-                    // `minNoteDistance` (base above); the bar-line padding is
-                    // measured from the ink edge itself
-                    // (`paddingtable.cpp`: NOTE→BAR_LINE = `noteBarDistance`),
-                    // so the note-note padding must not be counted again.
-                    let ink_right = max_min_width - (style.min_note_distance_sp * SP as f64) as i32;
-                    final_width = final_width.max(ink_right + note_bar_distance);
+                    // `max_ink_right` is the chord's ink right edge; the
+                    // bar-line padding is measured from the ink edge itself
+                    // (`paddingtable.cpp`: NOTE→BAR_LINE = `noteBarDistance`).
+                    final_width = final_width.max(max_ink_right + note_bar_distance);
                     // `paddingtable.cpp:207-211` fills the Lyrics row (and
                     // column) with `lyricsMinDistance`, so the last syllable
                     // must clear the bar line by that much. MuseScore centres
@@ -3898,7 +3995,7 @@ fn compute_staff(
                             staff_index,
                             measure.number,
                             segment_number,
-                            max_min_width,
+                            max_ink_right,
                             max_segment_width,
                             shape_offset,
                             final_width,
@@ -3910,11 +4007,12 @@ fn compute_staff(
                 // 347-417`, `1216-1266`): the syllable distance is a minimum
                 // between the *notes* carrying two neighbouring syllables,
                 // even when other segments lie between them. The x used here
-                // is the drawn event x (including a voice collision offset),
-                // not the segment base: reserving less than the ink width
-                // left the syllables touching. The shortfall moves this
-                // segment, its events and everything after it, so it is one
-                // width in the natural measure, read by both breaking and
+                // is the segment position itself, the value the shortfall
+                // shifts: anchoring the chain on the drawn event x counted
+                // the shift of the previous segment twice (or missed it) and
+                // let two syllables touch. The shortfall moves this segment,
+                // its events and everything after it, so it is one width in
+                // the natural measure, read by both breaking and
                 // justification; several verses take the maximum, not a sum.
                 // A stanza label carried by this syllable extends its shape to
                 // the left, so its width is part of the demand (`lyricslayout
@@ -3927,7 +4025,7 @@ fn compute_staff(
                 let mut lyric_deficit = 0;
                 let mut updates: Vec<(usize, i32, LyricsSyllabic, i32)> = Vec::new();
                 if LYRIC_SHAPE_SPACING {
-                    for (verse, width, extra, syllabic, lyric_x) in lyric_shapes {
+                    for (verse, width, extra, syllabic, _lyric_x) in lyric_shapes {
                         if prev_lyrics.len() <= verse {
                             prev_lyrics.resize(verse + 1, None);
                         }
@@ -3944,10 +4042,10 @@ fn compute_staff(
                                 style,
                                 metrics.text_size_scale,
                             ) + extra;
-                            let have = measure_origin + lyric_x - previous_x;
+                            let have = measure_origin + x - previous_x;
                             lyric_deficit = lyric_deficit.max(needed - have);
                         }
-                        updates.push((verse, width, syllabic, lyric_x));
+                        updates.push((verse, width, syllabic, x));
                     }
                 }
                 let harmony_deficit = harmony_reserve_deficit(
@@ -4712,6 +4810,93 @@ mod tests {
         assert!(
             up > rest,
             "an up hook extends the right shape: {up} > {rest}"
+        );
+    }
+
+    #[test]
+    fn note_note_minimum_follows_shape_intersection() {
+        // // Port of `computeNotePadding` (`horizontalspacing.cpp:1472-1487`):
+        // `minNoteDistance` only pads two notes of the same voice (or exactly
+        // adjacent in time) whose shapes intersect; otherwise the padding
+        // table's note-note value (0.1 sp) applies (`paddingtable.cpp:55`).
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, DurationType, Measure, Note, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let span = |second_pitch: u8| {
+            let mut score = Score::new();
+            let part = score.add_part(Part::new("S", "S"));
+            let staff = score.add_staff_with(part, Staff::new(part));
+            let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+            for (index, pitch) in [60, second_pitch].into_iter().enumerate() {
+                let note = score.add_note(Note::new(pitch, 14));
+                let mut chord = Chord::default();
+                chord.notes.push(note);
+                let mut cr = ChordRest::chord(Duration::new(DurationType::ThirtySecond));
+                cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+                let mut segment =
+                    Segment::new(SegmentType::ChordRest, Fraction::new(index as i64, 32), 1);
+                segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+                measure.add_segment(segment);
+            }
+            score.add_measure(measure);
+            let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+            let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+            atoms[0].segment_bases[1] - atoms[0].segment_bases[0]
+        };
+        let head = glyph_width("noteheadBlack");
+        let min = (scoretk_core::model::StyleSettings::for_version(4).min_note_distance_sp
+            * SP as f64) as i32;
+        assert_eq!(
+            span(72),
+            head + SP / 10,
+            "an octave apart: the shapes do not intersect, the table padding applies"
+        );
+        assert_eq!(
+            span(60),
+            head + min,
+            "same pitch: the shapes intersect, minNoteDistance applies"
+        );
+    }
+
+    #[test]
+    fn a_shape_constrains_only_the_next_segment_of_its_own_staff() {
+        // // Port of `spaceAgainstPreviousSegments` (`horizontalspacing.cpp:
+        // 343-417`) and `minHorizontalDistance(Segment*, Segment*)`
+        // (`:1294-1330`): the minimum is taken staff by staff, and a staff
+        // with a shape in only one of two segments states nothing. Two voices
+        // alternating (each note in its own segment, never together) keep
+        // their plain springs.
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, DurationType, Measure, Note, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let first_part = score.add_part(Part::new("A", "A"));
+        let first = score.add_staff_with(first_part, Staff::new(first_part));
+        let second_part = score.add_part(Part::new("B", "B"));
+        let second = score.add_staff_with(second_part, Staff::new(second_part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        for (index, staff) in [first, second].into_iter().enumerate() {
+            let note = score.add_note(Note::new(67, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::new(DurationType::ThirtySecond));
+            cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+            let mut segment =
+                Segment::new(SegmentType::ChordRest, Fraction::new(index as i64, 32), 1);
+            segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+            measure.add_segment(segment);
+        }
+        score.add_measure(measure);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, first.index(), None, metrics, None, false, true);
+        let stretch =
+            crate::spacing::duration_stretch(score.engraving.style.measure_spacing, 60, 480);
+        assert_eq!(
+            atoms[0].segment_bases[1] - atoms[0].segment_bases[0],
+            QUARTER_NOTE_SPACE * stretch / 1024,
+            "a note on another staff must not reserve a head between the two segments"
         );
     }
 
