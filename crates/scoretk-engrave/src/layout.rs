@@ -522,7 +522,7 @@ impl PageSpec {
 
 /// Beam width (0.5 sp, `styledef.cpp:225`) and distance between successive
 /// beams (`beamSpacing = 3`, `beamlayout.cpp:328-331`: 3/4 sp).
-const BEAM_WIDTH: i32 = 512;
+pub(crate) const BEAM_WIDTH: i32 = 512;
 const BEAM_DIST: i32 = 768;
 /// // Port of style `beamMinLen` = 1.1 sp (`styledef.cpp:258`): the length of
 /// a beamlet, measured from the stem anchor (`beamlayout.cpp:1323-1325`).
@@ -542,6 +542,10 @@ struct BeamPlan {
     /// `Some((stem_up, stem_length))` for a chord whose stem must reach a
     /// beam instead of stopping at the default length.
     stems: Vec<Option<(bool, i32)>>,
+    /// `Some((is_first, is_last))` for an event of a drawn beam group, in
+    /// time order: the slur anchor needs the ends of the beam
+    /// (`Beam::elements()` in `SlurTieLayout::slurPos`).
+    beam_ends: Vec<Option<(bool, bool)>>,
 }
 
 fn round_quarter(value: i32) -> i32 {
@@ -1101,6 +1105,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
     let mut plan = BeamPlan {
         items: Vec::new(),
         stems: vec![None; events.len()],
+        beam_ends: vec![None; events.len()],
     };
     let mut voices = Vec::new();
     for (_, event) in events {
@@ -1263,6 +1268,12 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             let x2 = stem_x(last);
             if x2 <= x1 {
                 continue;
+            }
+            // The beam is drawn: its first and last elements are the outer
+            // limits a slur anchor must clear (`SlurTieLayout::slurPos`,
+            // `slurtielayout.cpp:459-462, 1400-1426`).
+            for &index in &group {
+                plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
             }
             let width_sp = (x2 - x1) / SP;
             // // Port of `getMaxSlope` (`beamtremololayout.cpp:1252-1271`).
@@ -5209,6 +5220,7 @@ pub fn build_page_with_skylines(
                 &staff_atoms[system.first..system.first + system.count],
                 &events,
                 &plan.stems,
+                &plan.beam_ends,
                 y,
                 left,
                 left + right,
@@ -7833,6 +7845,18 @@ mod tests {
             assert_eq!(y, y1 + BEAM_WIDTH / 2);
             assert!(h > 0);
         }
+        // The slur anchor needs the ends of the drawn beam (`slurPos`,
+        // `slurtielayout.cpp:459-462, 1400-1426`): the first chord is the
+        // group's first element, the second its last.
+        let events: Vec<(i32, &Atom)> = score_atoms
+            .iter()
+            .flat_map(|measure| measure.events.iter().map(|event| (event.x, event)))
+            .collect();
+        let plan = plan_beams(&events, 0, 1024, false);
+        assert_eq!(
+            plan.beam_ends,
+            vec![Some((true, false)), Some((false, true))]
+        );
     }
 
     #[test]
