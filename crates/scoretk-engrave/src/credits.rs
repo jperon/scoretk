@@ -351,7 +351,17 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
 
 /// Height the title frame needs so that every credit stays above the first
 /// system at the current text scale.
-pub(crate) fn title_frame_height(credits: &[Credit], spec: &PageSpec) -> i32 {
+///
+/// `design_spatium_mm` is the spatium the credits (and their stored VBox
+/// height) were authored at, i.e. the score's own. The VBox height is a
+/// constant in staff spaces of that spatium, so it is only authoritative when
+/// the page uses the same one; at another spatium (screen fit) the same
+/// physical frame text needs more staff spaces and the frame must follow it.
+pub(crate) fn title_frame_height(
+    credits: &[Credit],
+    spec: &PageSpec,
+    design_spatium_mm: f64,
+) -> i32 {
     if credits
         .iter()
         .all(|credit| credit.page != 1 || credit.text.plain().is_empty())
@@ -367,12 +377,20 @@ pub(crate) fn title_frame_height(credits: &[Credit], spec: &PageSpec) -> i32 {
         .unwrap_or(spec.margin_top);
     let required = (bottom - spec.margin_top + spec.frame_system_distance).max(0);
     // Port of `layout/layout.cpp` / `rendering/score/boxlayout.cpp` and
-    // `pagelayout.cpp`: the VBox height comes from the score (`boxAutoSize`
-    // off keeps the stored height). Only grow the frame when a larger text
-    // scale wraps the credits beyond the stored box.
-    if (spec.text_scale * spec.user_text_scale - 1.0).abs() < 1e-6 && spec.title_frame_height > 0 {
+    // `pagelayout.cpp`: a VBox never clips its texts, it only keeps the
+    // stored height when `boxAutoSize` is off (`boxlayout.cpp:115-126`).
+    // 9118f199: at the score's own spatium, keep that stored height even when
+    // the texts overflow it (the print reference does the same, and growing
+    // it pushed a system of "God rest you merry gentlemen" to page 2).
+    let same_spatium = (spec.spatium_mm - design_spatium_mm).abs() < 1e-6;
+    if same_spatium
+        && (spec.text_scale * spec.user_text_scale - 1.0).abs() < 1e-6
+        && spec.title_frame_height > 0
+    {
         return spec.title_frame_height;
     }
+    // At another spatium (or another text scale) the stored height is no
+    // longer in the page's units: let the texts push the frame.
     spec.title_frame_height.max(required)
 }
 
@@ -423,15 +441,32 @@ mod tests {
         // text at 1:1 scale. (regression: "God rest you merry gentlemen"
         // violins part overflowed to page 2).
         let spec = spec_with_vbox();
-        let got = title_frame_height(&credits_four_lines(), &spec);
+        let got = title_frame_height(&credits_four_lines(), &spec, spec.spatium_mm);
         assert_eq!(got, 10 * SP + 7 * SP);
+    }
+
+    #[test]
+    fn screen_spatium_grows_the_frame_beyond_the_stored_vbox() {
+        // The stored VBox height is a constant in staff spaces of the score's
+        // print spatium. On a screen page the spatium is 0.9144 mm (7.2 px at
+        // 200 ppi) instead of 1.75 mm, so the same physical credit text is
+        // nearly twice as tall in staff spaces: the frame must follow the
+        // text instead of letting it reach the first system.
+        let design = PageSpec::default().spatium_mm;
+        let mut spec = spec_with_vbox();
+        spec.spatium_mm = 7.2 * 25.4 / 200.0;
+        let got = title_frame_height(&credits_four_lines(), &spec, design);
+        assert!(
+            got > 10 * SP + 7 * SP,
+            "screen frame {got} must exceed the stored VBox"
+        );
     }
 
     #[test]
     fn vbox_height_grows_when_text_is_scaled_up() {
         let mut spec = spec_with_vbox();
         spec.text_scale = 1.5;
-        let got = title_frame_height(&credits_four_lines(), &spec);
+        let got = title_frame_height(&credits_four_lines(), &spec, spec.spatium_mm);
         // Scaled text needs more room than the stored 10sp box.
         assert!(got > 10 * SP + 7 * SP);
     }

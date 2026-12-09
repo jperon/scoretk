@@ -293,9 +293,15 @@ fn measure_range(value: &JsValue) -> Result<Option<RustMeasureRange>, JsError> {
 /// the em of the first one: a partial `relayout({lyricSize})` silently kept the
 /// old size. Both fields are therefore set together, including on the
 /// non-Verovio option path.
+///
+/// cantus' "Taille du texte" setting is this same `lyricSize`, and every
+/// engraved text indication follows it, titles included: the frame credits
+/// multiply their style size by `text_scale`, so the size relative to
+/// Verovio's 4.5 default is carried there too (1.0 at the default).
 fn set_lyric_size(options: &mut RustEngraveOptions, lyric: f64) {
     options.lyric_size = lyric;
     options.lyric_size_mei = Some(lyric);
+    options.text_scale = lyric / scoretk::VEROVIO_LYRIC_SIZE;
 }
 
 /// `condense: "auto"`/`true` is Verovio's hide-empty-staves option.
@@ -356,9 +362,13 @@ mod tests {
         set_lyric_size(&mut options, 4.95);
         assert_eq!(options.lyric_size, 4.95);
         assert_eq!(options.lyric_size_mei, Some(4.95));
+        // "Taille du texte" also scales the frame credits: 4.5 is Verovio's
+        // default (factor 1), 4.95 is 10 % larger.
+        assert_eq!(options.text_scale, 1.1);
         set_lyric_size(&mut options, 7.0);
         assert_eq!(options.lyric_size, 7.0);
         assert_eq!(options.lyric_size_mei, Some(7.0));
+        assert_eq!(options.text_scale, 7.0 / scoretk::VEROVIO_LYRIC_SIZE);
 
         // An explicit Verovio layout already carries the MEI value; applying
         // the same JS field again must not clear it.

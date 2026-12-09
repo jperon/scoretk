@@ -225,7 +225,8 @@ impl Engraver {
         // a larger text scale need a taller frame, otherwise they run into
         // the first system.
         let mut spec = spec;
-        spec.title_frame_height = credits::title_frame_height(&credits, &spec);
+        spec.title_frame_height =
+            credits::title_frame_height(&credits, &spec, score.engraving.style.spatium_mm.max(0.1));
         // Visibility and the resulting system heights are decided once in
         // `breaking::compute_with_atoms`, before pages are assigned; the
         // skylines below can only widen them.
