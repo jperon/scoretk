@@ -283,8 +283,6 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             .map(|block| block.height)
             .max()
             .unwrap_or(0);
-        // A bottom-aligned block may not reach into the top group.
-        let mut bottom = frame_bottom.max(top_bottom + gap + tallest);
         // Two credits may share the bottom edge only if their ink boxes keep
         // one em of horizontal clearance. A mere non-intersection is not
         // enough: "Adolphe Adam" followed by "Arrangement : John Rutter" would
@@ -303,16 +301,24 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
                 left.0 < right.1 + gap && right.0 < left.1 + gap
             })
         });
-        if conflict {
+        let group_height = if conflict {
             // Composer and lyricist share the bottom edge: stack them on
             // successive lines instead of letting their runs touch.
-            let total: i32 = blocks
+            blocks
                 .iter()
                 .filter(|block| !is_top_aligned(block))
                 .map(|block| block.height)
                 .sum::<i32>()
-                + gap * (bottom_count as i32 - 1);
-            bottom = bottom.max(top_bottom + gap + total);
+                + gap * (bottom_count as i32 - 1)
+        } else {
+            tallest
+        };
+        // MuseScore anchors a bottom-aligned text at the bottom of its frame
+        // (`TextLayout::layoutBaseTextBase1`, textlayout.cpp:111-119) and
+        // never moves it away from another text: the stored VBox height is
+        // authoritative when `boxAutoSize` is off (boxlayout.cpp:115-126).
+        let bottom = frame_bottom;
+        if conflict {
             let mut cursor = bottom;
             for block in blocks
                 .iter_mut()
@@ -325,6 +331,40 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
         } else {
             for block in blocks.iter_mut().filter(|block| !is_top_aligned(block)) {
                 block.top = bottom - block.height;
+            }
+        }
+        // Give way only when the group really runs into a top-aligned credit:
+        // the intersection must be wider than one em (the larger of the two)
+        // and taller than half a space. MuseScore tolerates the near misses
+        // this test ignores, since it does not avoid collisions at all.
+        let top_blocks: Vec<(i32, i32, i32, i32, i32)> = blocks
+            .iter()
+            .filter(|block| is_top_aligned(block))
+            .map(|block| {
+                let (left, right) = block.x_range(spec);
+                (left, right, block.top, block.top + block.height, block.em)
+            })
+            .collect();
+        let hits_top = blocks
+            .iter()
+            .filter(|block| !is_top_aligned(block))
+            .any(|block| {
+                let (left, right) = block.x_range(spec);
+                top_blocks
+                    .iter()
+                    .any(|&(top_left, top_right, top, top_end, em)| {
+                        let overlap_x = right.min(top_right) - left.max(top_left);
+                        let overlap_y =
+                            (block.top + block.height).min(top_end) - block.top.max(top);
+                        overlap_x > block.em.max(em) && overlap_y > gap
+                    })
+            });
+        if hits_top {
+            let shift = top_bottom + gap + group_height - bottom;
+            if shift > 0 {
+                for block in blocks.iter_mut().filter(|block| !is_top_aligned(block)) {
+                    block.top += shift;
+                }
             }
         }
     }
@@ -460,6 +500,111 @@ mod tests {
             got > 10 * SP + 7 * SP,
             "screen frame {got} must exceed the stored VBox"
         );
+    }
+
+    fn page_credit(text: &str, style: CreditStyle) -> Credit {
+        let mut credit = Credit::new(RichText::new(text), style);
+        credit.page = 1;
+        credit
+    }
+
+    fn frame_bottom(spec: &PageSpec) -> i32 {
+        spec.margin_top + spec.title_frame_height - spec.frame_system_distance
+    }
+
+    /// Spec whose frame bottom leaves `overlap` of vertical interpenetration
+    /// between the flowed top group and a one-line bottom credit, plus that
+    /// frame bottom and the top group's bottom.
+    fn frame_for_overlap(title: &str, bottom: &str, overlap: i32) -> (PageSpec, i32, i32) {
+        let mut spec = spec_with_vbox();
+        spec.title_frame_height = 100 * SP;
+        let probe = layout_credits(
+            &[
+                page_credit(title, CreditStyle::Title),
+                page_credit(bottom, CreditStyle::Lyricist),
+            ],
+            &spec,
+            0,
+        );
+        let title_bottom = probe
+            .lines
+            .iter()
+            .filter(|line| line.text != bottom)
+            .map(|line| line.y + line.em)
+            .max()
+            .unwrap();
+        let bottom_line = probe.lines.iter().find(|line| line.text == bottom).unwrap();
+        let frame = title_bottom + bottom_line.em - overlap;
+        spec.title_frame_height = frame - spec.margin_top + spec.frame_system_distance;
+        (spec, frame, title_bottom)
+    }
+
+    #[test]
+    fn bottom_credit_beside_the_title_stays_at_frame_bottom() {
+        // The frame is shorter than the title group, so the old unconditional
+        // push moved the credit under it; with no horizontal contact it must
+        // stay anchored at the frame bottom (MuseScore does not move it).
+        let mut spec = spec_with_vbox();
+        spec.title_frame_height = 10 * SP;
+        let layout = layout_credits(
+            &[
+                page_credit("Hi", CreditStyle::Title),
+                page_credit("lo", CreditStyle::Lyricist),
+            ],
+            &spec,
+            0,
+        );
+        let line = layout.lines.iter().find(|line| line.text == "lo").unwrap();
+        assert_eq!(line.y + line.em, frame_bottom(&spec));
+    }
+
+    #[test]
+    fn bottom_credit_barely_clipping_the_title_stays_at_frame_bottom() {
+        // A near miss (a quarter of a space) is what MuseScore produces; it
+        // must not move the credit away from the frame bottom.
+        let (spec, frame, _) = frame_for_overlap(
+            "A rather wide title spanning the page",
+            "a fairly long bottom credit",
+            SP / 4,
+        );
+        let layout = layout_credits(
+            &[
+                page_credit("A rather wide title spanning the page", CreditStyle::Title),
+                page_credit("a fairly long bottom credit", CreditStyle::Lyricist),
+            ],
+            &spec,
+            0,
+        );
+        let line = layout
+            .lines
+            .iter()
+            .find(|line| line.text == "a fairly long bottom credit")
+            .unwrap();
+        assert_eq!(line.y + line.em, frame);
+    }
+
+    #[test]
+    fn bottom_credit_really_overlapping_the_title_is_pushed_below_it() {
+        let (spec, _, title_bottom) = frame_for_overlap(
+            "A rather wide title spanning the page",
+            "a fairly long bottom credit",
+            2 * SP,
+        );
+        let layout = layout_credits(
+            &[
+                page_credit("A rather wide title spanning the page", CreditStyle::Title),
+                page_credit("a fairly long bottom credit", CreditStyle::Lyricist),
+            ],
+            &spec,
+            0,
+        );
+        let line = layout
+            .lines
+            .iter()
+            .find(|line| line.text == "a fairly long bottom credit")
+            .unwrap();
+        // Pushed so its top sits half a space below the top group.
+        assert_eq!(line.y, title_bottom + SP / 2);
     }
 
     #[test]
