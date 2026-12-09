@@ -320,6 +320,8 @@ struct PlacedEvent {
     /// For an event of a drawn beam group, whether it is the group's first
     /// and last element in time (`Beam::elements()`).
     beam: Option<(bool, bool)>,
+    /// Flat index in the system's event list, shared with the beam plan.
+    index: usize,
 }
 
 /// One curve end resolved to page coordinates.
@@ -404,12 +406,15 @@ pub fn place_system(
                         None
                     },
                     beam: beam_ends.get(event_index).copied().flatten(),
+                    index: event_index,
                 });
             }
             event_index += 1;
         }
     }
     for curve in &curves {
+        let over_beams = curve.kind == CurveKind::Slur
+            && slur_over_beams(atoms, beam_ends, &placed_events, curve, curve.up);
         place_curve(
             out,
             curve,
@@ -419,6 +424,7 @@ pub fn place_system(
             right,
             staff_y,
             part,
+            over_beams,
             &placed_notes,
             &placed_events,
         );
@@ -435,6 +441,7 @@ fn place_curve(
     right: i32,
     staff_y: i32,
     part: usize,
+    over_beams: bool,
     placed_notes: &[(NoteIdentity, PlacedNote)],
     placed_events: &[PlacedEvent],
 ) {
@@ -525,6 +532,7 @@ fn place_curve(
         (end_x, end_y),
         curve.up,
         extra,
+        over_beams,
     );
     // Simple collision pass (`SlurTieLayout::avoidCollisions`,
     // `slurtielayout.cpp:2883`): raise the slur above the notes it crosses,
@@ -550,6 +558,7 @@ fn place_curve(
                 (end_x, end_y),
                 curve.up,
                 extra,
+                over_beams,
             );
         }
     }
@@ -562,6 +571,47 @@ fn place_curve(
         },
         outline,
     ));
+}
+
+/// `SlurTieLayout::isOverBeams` (`slurtielayout.cpp:1430-1476`): true when
+/// every chord/rest the slur spans is beamed on the slur's side. The slur
+/// shoulder is then reduced (`computeShoulderHeight`,
+/// `slurtielayout.cpp:2869-2874`).
+fn slur_over_beams(
+    atoms: &[MeasureAtom],
+    beam_ends: &[Option<(bool, bool)>],
+    placed_events: &[PlacedEvent],
+    curve: &Curve,
+    up: bool,
+) -> bool {
+    let (Some(start), Some(end)) = (
+        find_event(placed_events, curve.start),
+        find_event(placed_events, curve.end),
+    ) else {
+        return false;
+    };
+    if start.index >= end.index || start.voice != end.voice {
+        return false;
+    }
+    let mut index = 0;
+    let mut any = false;
+    for atom in atoms {
+        for event in &atom.events {
+            let position = index;
+            index += 1;
+            if position < start.index || position > end.index || event.voice != start.voice {
+                continue;
+            }
+            any = true;
+            let beamed = beam_ends.get(position).is_some_and(Option::is_some);
+            match &event.chord {
+                Some(chord) if beamed && chord.stem_up == up => {}
+                None if beamed => {}
+                _ => return false,
+            }
+        }
+    }
+    any
 }
 
 /// How much the slur shoulder must rise to clear the notes, stems and beams
@@ -799,7 +849,14 @@ fn head_left(head: &str) -> i32 {
 /// and 80 % of the chord, and the thickness is applied on both sides in the
 /// rotated frame. The rotation is done with integer unit vectors so the crate
 /// stays `no_std` without `libm`.
-fn shape(kind: CurveKind, start: (i32, i32), end: (i32, i32), up: bool, extra: i32) -> CurvePath {
+fn shape(
+    kind: CurveKind,
+    start: (i32, i32),
+    end: (i32, i32),
+    up: bool,
+    extra: i32,
+    over_beams: bool,
+) -> CurvePath {
     let (dx, dy) = (end.0 - start.0, end.1 - start.1);
     let length =
         isqrt((i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)) as u64) as i32;
@@ -809,6 +866,9 @@ fn shape(kind: CurveKind, start: (i32, i32), end: (i32, i32), up: bool, extra: i
     let (nx, ny) = (-uy, ux);
     let mut shoulder = match kind {
         CurveKind::Tie => tie_shoulder(length),
+        // A slur over beams has a lower shoulder (`isOverBeams`,
+        // `slurtielayout.cpp:2869-2874`: `shoulderH *= 0.75`).
+        CurveKind::Slur if over_beams => slur_shoulder(length) * 3 / 4,
         CurveKind::Slur => slur_shoulder(length),
     };
     shoulder += extra;
@@ -1044,13 +1104,15 @@ mod tests {
         // beam width plus `beamClearance` beyond the beam line, inset by
         // `beamAnchorInset` from the stem. With the plain `stemSideInset`
         // the curve started inside the beam and cut it.
-        let a = chord_at(100, 0, true, 3072, &[2, 4]);
-        let b = chord_at(2500, 2, true, 3072, &[2, 4]);
+        let events = [
+            chord_at(100, 0, true, 3072, &[2, 4]),
+            chord_at(2500, 2, true, 3072, &[2, 4]),
+        ];
         let mut m = measure(0, Vec::new());
         m.curves.push(slur(0, 2, true));
         let stems = [Some((true, 3072)), Some((true, 3072))];
         let beamed = [Some((true, false)), Some((false, true))];
-        let path = slur_path(m, &[a.clone(), b.clone()], &stems, &beamed);
+        let path = slur_path(m, &events, &stems, &beamed);
         let tip = 1000 + 4 * HALF_SP - 3072;
         let clear = BEAM_WIDTH / 2 + BEAM_CLEARANCE;
         assert_eq!(path.start.1, tip - clear);
@@ -1078,12 +1140,25 @@ mod tests {
         m.curves.push(slur(0, 2, true));
         let path = slur_path(
             m,
-            &[a, b],
+            &events,
             &stems,
             &[Some((false, true)), Some((true, false))],
         );
         assert_eq!(path.start.1, tip + HALF_SP);
         assert_eq!(path.end.1, tip + HALF_SP);
+
+        // A slur over beams has a shoulder reduced by a quarter
+        // (`computeShoulderHeight`, `slurtielayout.cpp:2869-2874`).
+        let mut m = measure(0, Vec::new());
+        m.curves.push(slur(0, 2, true));
+        let plain = slur_path(m, &events, &stems, &beamed);
+        let height = |path: CurvePath| path.bbox().3 - path.bbox().1;
+        assert!(
+            height(path) < height(plain),
+            "over beams {} vs plain {}",
+            height(path),
+            height(plain)
+        );
     }
 
     #[test]
