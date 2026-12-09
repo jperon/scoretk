@@ -2611,14 +2611,14 @@ fn compute_staff(
         // reaches past the end of the engraved range.
         let mm_count = usize::from(measure.multi_measure_rest.unwrap_or(1).max(1))
             .min(indices.len() - position);
-        // A line break carried by a folded measure still ends the displayed
-        // system after the multi-measure rest.
-        let mut line_break = measure.line_break;
-        let mut page_break = measure.page_break;
-        for &skipped in &indices[position + 1..position + mm_count] {
-            line_break |= score.measures[skipped].line_break;
-            page_break |= score.measures[skipped].page_break;
-        }
+        // The MMRest takes the breaks of its last underlying measure only
+        // (`MeasureLayout::createMMRest`, `measurelayout.cpp:235-236`:
+        // `mmrMeasure->setPageBreak(lastMeasure->pageBreak());
+        //  mmrMeasure->setLineBreak(lastMeasure->lineBreak());`). A break on an
+        // intermediate folded measure disappears with it.
+        let last = &score.measures[indices[position + mm_count - 1]];
+        let mut line_break = last.line_break;
+        let page_break = last.page_break;
         if page_break {
             line_break = true;
         }
@@ -5812,6 +5812,53 @@ mod tests {
             atoms[0][0].end_bar,
             BarCode(2),
             "the MMRest must end with the double bar of measure 2"
+        );
+    }
+
+    #[test]
+    fn a_multi_measure_rest_keeps_only_the_breaks_of_its_last_measure() {
+        // `MeasureLayout::createMMRest` (`measurelayout.cpp:235-236`):
+        // `mmrMeasure->setPageBreak(lastMeasure->pageBreak());
+        //  mmrMeasure->setLineBreak(lastMeasure->lineBreak());` -- a break on an
+        // intermediate folded measure is swallowed by the MMRest.
+        use scoretk_core::model::{
+            ChordRest, Duration, Measure, Part, Segment, SegmentItem, SegmentType, Staff, Track,
+        };
+        let line_break_after_mmrest = |break_index: usize| {
+            let mut score = Score::new();
+            let part = score.add_part(Part::new("Voice", "V."));
+            score.add_staff_with(part, Staff::new(part));
+            for index in 0..5 {
+                let mut measure =
+                    Measure::new(index, Fraction::new(index as i64, 1), Fraction::new(4, 4));
+                if index == 0 {
+                    measure.multi_measure_rest = Some(3);
+                }
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(
+                    Track::from_raw(0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+                );
+                measure.add_segment(segment);
+                if index == break_index {
+                    measure.line_break = true;
+                }
+                score.add_measure(measure);
+            }
+            let options = EngraveOptions::default();
+            let spec = crate::layout::PageSpec::from_score_with_options(&score, &options);
+            let atoms = compute_with_metrics(&score, &options, TextMetrics::from_page(&spec));
+            atoms[0][0].line_break
+        };
+        // Measures 0..3 fold into one MMRest: a break on measure 1 is dropped.
+        assert!(
+            !line_break_after_mmrest(1),
+            "a break inside the MMRest must not end the system"
+        );
+        // A break on the last folded measure (2) still ends the system.
+        assert!(
+            line_break_after_mmrest(2),
+            "the last measure's break is kept"
         );
     }
 
