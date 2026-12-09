@@ -30,6 +30,14 @@ use crate::layout::PageSpec;
 use crate::style::{BARLINE_SEPARATION, THICK_BARLINE_WIDTH};
 use crate::MeasureAtom;
 
+/// Squeezability floor: a system may be compressed (scale < 1024) only
+/// down to this fraction of its natural width. Port of MuseScore's
+/// `HorizontalSpacing::squeezeSystemToFit` (`horizontalspacing.cpp:135-190`)
+/// applied during `SystemLayout::collectSystem` (`systemlayout.cpp:206`):
+/// a measure joins the system even when the natural width exceeds the
+/// printable width, provided the overflow fits within this compression.
+const SQUEEZE_FLOOR: i32 = 880;
+
 /// One system, described entirely by atom indices and one scale factor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemPlan {
@@ -126,7 +134,15 @@ fn collect_systems(
             let encoded_break = count > 0
                 && (atoms[first + count - 1].line_break || atoms[first + count - 1].page_break)
                 && !ignore_encoded_breaks;
-            if count > 0 && (width + break_width > printable || encoded_break) {
+            // Squeezability: a measure may join the system even when the
+            // natural width exceeds the printable width, provided the
+            // resulting system can be compressed to fit without crushing the
+            // springs below `SQUEEZE_FLOOR` (`horizontalspacing.cpp:
+            // squeezeSystemToFit`; `systemlayout.cpp:206`). Only then is a
+            // scale below 1024 permitted (see justification below).
+            let over = width + break_width > printable;
+            let squeezable = (width + break_width) * SQUEEZE_FLOOR <= printable * 1024;
+            if count > 0 && (encoded_break || (over && !squeezable)) {
                 break;
             }
             let (fixed, stretch) = crate::layout::stretch_budget(atom);
@@ -172,7 +188,15 @@ fn collect_systems(
             // lyric shapes' minimum distance, and adjacent syllables touched
             // when the text was larger than the notes (e.g. 1.5 zoom, text
             // 1.0).
-            (available * 1024 / stretch_sum).max(1024)
+            // Compression (scale < 1024) is permitted only within the
+            // squeezability limit accepted above; otherwise the system keeps
+            // its natural width and overflows (`horizontalspacing.cpp:1089-1092`).
+            let raw = available * 1024 / stretch_sum;
+            if raw < SQUEEZE_FLOOR {
+                1024
+            } else {
+                raw
+            }
         } else {
             1024
         };
@@ -681,6 +705,28 @@ mod tests {
         let systems = collect_systems(&[first, second], &spec, &[], false);
         assert_eq!(systems.len(), 1);
         assert_eq!(systems[0].count, 2);
+    }
+
+    #[test]
+    fn a_final_measure_joins_previous_system_by_squeezing() {
+        // MuseScore lodges a final measure at the end of the previous system
+        // by compressing it slightly (`SystemLayout::collectSystem`,
+        // `horizontalspacing.cpp:135-190`); a small overflow is therefore
+        // accepted instead of forcing a break, and the scale may drop below
+        // 1024 within the squeezability floor.
+        let spec = PageSpec {
+            printable_width: 9 * 1024,
+            ..PageSpec::default()
+        };
+        let mut first = quarter(1280);
+        first.width = 5 * 1024;
+        let mut second = quarter(1280);
+        second.width = 5 * 1024;
+        second.header_width = 0;
+        let systems = collect_systems(&[first, second], &spec, &[], false);
+        assert_eq!(systems.len(), 1);
+        assert_eq!(systems[0].count, 2);
+        assert!(systems[0].scale < 1024);
     }
 
     #[test]
