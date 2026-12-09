@@ -80,7 +80,7 @@ fn non_final_systems_reach_the_right_margin() {
         ..PageSpec::default()
     };
     spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
-    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let engraver = Engraver::new(&score, spec.clone()).expect("engraving");
     let page = engraver.page(0);
     assert_eq!(engraver.systems().len(), 3);
 
@@ -174,7 +174,7 @@ fn two_voices_long_lyrics_have_no_collisions_enlarged() {
 
     let mut spec = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
     spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
-    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let engraver = Engraver::new(&score, spec.clone()).expect("engraving");
     let atoms: Vec<_> = (0..engraver.staffs().len())
         .map(|staff| engraver.atoms(staff).to_vec())
         .collect();
@@ -235,7 +235,7 @@ fn two_wide_syllables_no_collision_enlarged() {
 
     let mut spec = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
     spec.lyric_em_override = Some(scoretk_engrave::options::lyric_em_mei(6.0));
-    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let engraver = Engraver::new(&score, spec.clone()).expect("engraving");
     let page = engraver.page(0);
 
     // Collect one ink box per syllable.

@@ -863,7 +863,7 @@ mod tests {
             &mut fits,
             &PageSpec {
                 page_height: 50_000,
-                ..base
+                ..base.clone()
             },
         );
         assert_eq!(fits[1].page, 0);
@@ -873,7 +873,7 @@ mod tests {
             &PageSpec {
                 page_height: 50_000,
                 margin_bottom: 30 * SP,
-                ..base
+                ..base.clone()
             },
         );
         assert_eq!(

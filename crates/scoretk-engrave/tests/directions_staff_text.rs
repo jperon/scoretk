@@ -229,7 +229,7 @@ fn a_staff_text_longer_than_the_page_wraps_inside_the_printable_width() {
     let long = "Si deve suonare tutto questo pezzo delicatissimamente e senza sordini";
     let spec = PageSpec::default();
     let right = spec.margin_left + spec.printable_width;
-    let page = Engraver::new(&score_with_words(long), spec)
+    let page = Engraver::new(&score_with_words(long), spec.clone())
         .expect("engrave")
         .page(0);
     let boxes: Vec<_> = staff_text_items(&page)
