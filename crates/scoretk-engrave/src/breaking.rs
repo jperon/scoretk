@@ -31,12 +31,13 @@ use crate::style::{BARLINE_SEPARATION, THICK_BARLINE_WIDTH};
 use crate::MeasureAtom;
 
 /// Squeezability floor: a system may be compressed (scale < 1024) only
-/// down to this fraction of its natural width. Port of MuseScore's
-/// `HorizontalSpacing::squeezeSystemToFit` (`horizontalspacing.cpp:135-190`)
-/// applied during `SystemLayout::collectSystem` (`systemlayout.cpp:206`):
-/// a measure joins the system even when the natural width exceeds the
-/// printable width, provided the overflow fits within this compression.
-const SQUEEZE_FLOOR: i32 = 880;
+/// down to this fraction of its natural spring width. Applies only to the
+/// last measure of the piece joining the previous system (a deliberate
+/// departure from MuseScore, which never accepts overflow at collection
+/// except via `squeezeSystemToFit` on single-measure systems). The fixed
+/// part must still fit (`fixed_total <= printable`) and the scale needed
+/// on the springs `raw = available*1024/stretch_sum` must stay `>= 768`.
+const SQUEEZE_FLOOR: i32 = 768;
 
 /// One system, described entirely by atom indices and one scale factor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,20 +135,31 @@ fn collect_systems(
             let encoded_break = count > 0
                 && (atoms[first + count - 1].line_break || atoms[first + count - 1].page_break)
                 && !ignore_encoded_breaks;
-            // Squeezability: a measure may join the system even when the
-            // natural width exceeds the printable width, provided the
-            // resulting system can be compressed to fit without crushing the
-            // springs below `SQUEEZE_FLOOR` (`horizontalspacing.cpp:
-            // squeezeSystemToFit`; `systemlayout.cpp:206`). Only then is a
-            // scale below 1024 permitted (see justification below).
+            // Squeezability: only the LAST measure of the piece may join the
+            // previous system by slight compression (deliberate departure from
+            // MuseScore, which cuts as soon as `curSysWidth > targetSystemWidth`,
+            // `systemlayout.cpp:206`). The fixed part must still fit and the
+            // scale needed on the springs must stay `>= SQUEEZE_FLOOR`.
             let over = width + break_width > printable;
-            let squeezable = (width + break_width) * SQUEEZE_FLOOR <= printable * 1024;
+            let (fixed, stretch) = crate::layout::stretch_budget(atom);
+            let proj_fixed_extra = fixed_extra + (fixed - header).max(0);
+            let proj_stretch_sum = stretch_sum + stretch;
+            let proj_end_bar = if matches!(atom.end_bar.0, 3 | 5) {
+                THICK_BARLINE_WIDTH + BARLINE_SEPARATION
+            } else {
+                0
+            };
+            let proj_available = printable - proj_fixed_extra - proj_end_bar;
+            let last_measure = first + count == atoms.len() - 1;
+            let squeezable = last_measure
+                && proj_available >= 0
+                && proj_stretch_sum > 0
+                && proj_available * 1024 / proj_stretch_sum >= SQUEEZE_FLOOR;
             if count > 0 && (encoded_break || (over && !squeezable)) {
                 break;
             }
-            let (fixed, stretch) = crate::layout::stretch_budget(atom);
-            fixed_extra += (fixed - header).max(0);
-            stretch_sum += stretch;
+            fixed_extra = proj_fixed_extra;
+            stretch_sum = proj_stretch_sum;
             width += break_width;
             count += 1;
             if (atom.line_break || atom.page_break) && !ignore_encoded_breaks {
@@ -188,14 +200,23 @@ fn collect_systems(
             // lyric shapes' minimum distance, and adjacent syllables touched
             // when the text was larger than the notes (e.g. 1.5 zoom, text
             // 1.0).
-            // Compression (scale < 1024) is permitted only within the
-            // squeezability limit accepted above; otherwise the system keeps
-            // its natural width and overflows (`horizontalspacing.cpp:1089-1092`).
+            // MuseScore only ever *stretches* a spring (force > preTension) and
+            // the `width <= 0` early return leaves an overfull system at its
+            // natural width (`horizontalspacing.cpp:1089-1092`). Compression
+            // (scale < 1024) is permitted only for the squeezed last measure
+            // (see collection above): fixed part fits and `raw >= SQUEEZE_FLOOR`.
+            // Everywhere else an overfull system keeps its natural width, i.e.
+            // `max(1024)`.
             let raw = available * 1024 / stretch_sum;
-            if raw < SQUEEZE_FLOOR {
-                1024
-            } else {
+            if raw >= 1024
+                || (is_last
+                    && count > 1
+                    && fixed_extra + end_bar <= printable
+                    && raw >= SQUEEZE_FLOOR)
+            {
                 raw
+            } else {
+                1024
             }
         } else {
             1024
@@ -709,24 +730,26 @@ mod tests {
 
     #[test]
     fn a_final_measure_joins_previous_system_by_squeezing() {
-        // MuseScore lodges a final measure at the end of the previous system
-        // by compressing it slightly (`SystemLayout::collectSystem`,
-        // `horizontalspacing.cpp:135-190`); a small overflow is therefore
-        // accepted instead of forcing a break, and the scale may drop below
-        // 1024 within the squeezability floor.
+        // Only the last measure of the piece may join the previous system by
+        // slight compression (deliberate departure from MuseScore, which cuts
+        // as soon as `curSysWidth > targetSystemWidth`). A non-final measure
+        // of the same width is rejected and starts its own system.
         let spec = PageSpec {
             printable_width: 9 * 1024,
             ..PageSpec::default()
         };
-        let mut first = quarter(1280);
-        first.width = 5 * 1024;
-        let mut second = quarter(1280);
-        second.width = 5 * 1024;
-        second.header_width = 0;
-        let systems = collect_systems(&[first, second], &spec, &[], false);
-        assert_eq!(systems.len(), 1);
-        assert_eq!(systems[0].count, 2);
-        assert!(systems[0].scale < 1024);
+        let mk = || {
+            let mut m = quarter(1280);
+            m.width = 5 * 1024;
+            m.header_width = 0;
+            m
+        };
+        let systems = collect_systems(&[mk(), mk(), mk()], &spec, &[], false);
+        assert_eq!(systems.len(), 2, "middle measure must not squeeze");
+        assert_eq!(systems[0].count, 1, "first measure stays alone");
+        assert_eq!(systems[1].count, 2, "last measure joins the previous one");
+        assert!(systems[1].scale < 1024, "joined system is compressed");
+        assert!(systems[1].scale >= SQUEEZE_FLOOR);
     }
 
     #[test]
