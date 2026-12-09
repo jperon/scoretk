@@ -694,9 +694,10 @@ fn resolve(
                 // `SlurTieLayout::slurPos` (`slurtielayout.cpp:446-530`): when
                 // the slur is on the stem side, it starts at the stem (or
                 // beam) tip, `stemOffsetX` away from the stem, not at the
-                // notehead. The 0.5 sp inset of the C++ is where the shape
-                // optimisation then pushes the curve out; here the end is
-                // placed 0.5 sp outside the tip directly.
+                // notehead. `stemSideInset` (0.5 sp, `:360`) is applied toward
+                // the staff (`yadj *= __up`, `:491-493`): the slur is allowed
+                // to overlap the stem tip slightly, and the shape optimisation
+                // pushes the curve out afterwards.
                 let stem = if stem_side {
                     event.stem.and_then(|(stem_up, stem_len)| {
                         if stem_up != up {
@@ -712,7 +713,7 @@ fn resolve(
                             + if stem_up { -stem_len } else { stem_len };
                         Some((
                             stem_x(event, stem_up) + side * STEM_OFFSET,
-                            tip - if up { HALF_SP } else { -HALF_SP },
+                            tip + if up { HALF_SP } else { -HALF_SP },
                         ))
                     })
                 } else {
@@ -976,11 +977,12 @@ mod tests {
         let mut m = measure(0, Vec::new());
         m.curves.push(slur(0, 2, true));
         let path = slur_path(m, &[a, b], &[Some((true, 3072)), Some((true, 3072))]);
-        // Tip: anchor line 4 → 1000 + 4*512 - 3072 = -24; the end sits 0.5 sp
-        // outside it.
+        // Tip: anchor line 4 → 1000 + 4*512 - 3072 = -24; `stemSideInset`
+        // (0.5 sp, `slurtielayout.cpp:360`) is applied toward the staff
+        // (`yadj *= __up`, `:491-493`), allowing the slur to overlap the tip.
         let tip = 1000 + 4 * HALF_SP - 3072;
-        assert_eq!(path.start.1, tip - HALF_SP);
-        assert_eq!(path.end.1, tip - HALF_SP);
+        assert_eq!(path.start.1, tip + HALF_SP);
+        assert_eq!(path.end.1, tip + HALF_SP);
         let stem = 100 + head_right("noteheadBlack") - STEM_WIDTH / 2;
         assert_eq!(path.start.0, stem + STEM_OFFSET);
         assert_eq!(path.end.0, stem + 2400 - STEM_OFFSET);
