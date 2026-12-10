@@ -2990,10 +2990,13 @@ fn draw_lyric_dashes(
     if count == 0 {
         return;
     }
-    let shortfall = (staff_len(spec.lyrics_dash_min, mag) - gap).max(0);
-    let left = (start - shortfall / 2).max(lower_bound);
-    let right_bound = (end + shortfall / 2).min(upper_bound);
-    let length = right_bound - left;
+    // Never borrow the syllable padding to reach `lyricsDashMinLength`:
+    // the dash stays inside the padded gap (`lyricslayout.cpp` reserves
+    // `dashMinLength + 2*pad` in horizontal spacing; when spacing is
+    // tighter than that, drawing must keep the pad clear of the ink).
+    let _ = (lower_bound, upper_bound);
+    let left = start;
+    let length = gap;
     if length <= 0 {
         return;
     }
@@ -6552,6 +6555,62 @@ mod tests {
         let events = vec![(10 * SP, &first), (18 * SP, &printed)];
         let lines = plan_lyric_lines_items(&events, 5 * SP, 24 * SP, em, &spec, &[]);
         assert!(lines.is_empty(), "a literal hyphen must not be drawn twice");
+    }
+
+    #[test]
+    fn hyphen_never_touches_ink_when_syllables_are_tight() {
+        // `lyricslayout.cpp:310-339` / `lyricsline.cpp`: the dash sits
+        // between the two syllables' ink shapes, padded by `lyricsDashPad`.
+        // When the gap is smaller than the minimum dash plus its two pads,
+        // the dash must not be drawn over the letters (regression: "heav'-nly"
+        // / "bles-sed" in God rest you merry, gentlemen).
+        let spec = PageSpec::default();
+        let em = 2 * SP;
+        let lyric = |text: &str, syllabic| LyricAtom {
+            verse: 0,
+            text: String::from(text),
+            stanza: None,
+            syllabic,
+            melisma: false,
+            placement: Placement::Below,
+            melisma_end: None,
+        };
+        let first = Atom {
+            lyrics: vec![lyric("heav'", LyricsSyllabic::Begin)],
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        };
+        let second = Atom {
+            lyrics: vec![lyric("nly", LyricsSyllabic::End)],
+            ..Atom::at_segment(0, AtomKind::Chord, 1)
+        };
+        let (_l1, r1) = text_ink_bounds("heav'", em, false);
+        let (l2, _) = text_ink_bounds("nly", em, false);
+        let w1 = text_run_width("heav'", em, false);
+        let w2 = text_run_width("nly", em, false);
+        let x1 = 10 * SP;
+        let pad = spec.lyrics_dash_pad;
+        let min = spec.lyrics_dash_min;
+        let right_ink = x1 + SP / 2 - w1 / 2 + r1;
+        // Ink gap = pad + min/2, smaller than min + 2*pad: no room for a
+        // full dash, so the dash must keep the pad clear of both inks.
+        let left_ink = right_ink + pad + min / 2;
+        let x2 = left_ink - (SP / 2 - w2 / 2 + l2);
+        let events = vec![(x1, &first), (x2, &second)];
+        let lines = plan_lyric_lines_items(&events, 5 * SP, 24 * SP, em, &spec, &[]);
+        for item in &lines {
+            let Geometry::Rect { x, w, .. } = item.geometry else {
+                continue;
+            };
+            assert!(
+                x >= right_ink + pad,
+                "hyphen {x} must clear 'heav\'' ink right {right_ink} by pad {pad}"
+            );
+            assert!(
+                x + w <= left_ink - pad,
+                "hyphen end {} must clear 'nly' ink left {left_ink} by pad {pad}",
+                x + w
+            );
+        }
     }
 
     #[test]
