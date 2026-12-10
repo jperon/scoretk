@@ -602,6 +602,7 @@ impl Default for MeasureAtom {
             mm_rest_count: 1,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
+            segment_text_minima: Vec::new(),
             header_width: 0,
             repeat_marks: Vec::new(),
             directions: Vec::new(),
@@ -705,6 +706,11 @@ pub struct MeasureAtom {
     /// spring, which a squeezed system may reduce; a span is never reduced
     /// below this value. Zero for a span with no recorded demand.
     pub segment_minima: Vec<i32>,
+    /// The part of `segment_minima` that comes from text: lyric and
+    /// chord-symbol distances. The second compression level of an overfull
+    /// system (`SystemPlan::min_scale`) may shrink the note demand but never
+    /// this one, so two syllables or two chord names can never touch.
+    pub segment_text_minima: Vec<i32>,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
@@ -2245,6 +2251,59 @@ fn reserve_minimum(minima: &mut [i32], bases: &[i32], width: i32, from: u16, to:
     }
 }
 
+/// Reserves a text demand (lyric or chord-symbol distance) in both the total
+/// minimum and the text-only minimum: the second compression level may only
+/// give up note spacing, never this.
+fn reserve_text(
+    minima: &mut [i32],
+    text_minima: &mut [i32],
+    bases: &[i32],
+    width: i32,
+    from: u16,
+    to: u16,
+    needed: i32,
+) {
+    reserve_minimum(minima, bases, width, from, to, needed);
+    reserve_minimum(text_minima, bases, width, from, to, needed);
+}
+
+/// Reserves the distance to a new chord symbol across the spans that separate
+/// it from the previous one. A pair that crosses a measure boundary is
+/// anchored at the start of this measure, or on the previous measure's
+/// trailing span when the new label opens it (the span table is per measure).
+#[allow(clippy::too_many_arguments)] // span table, both minima and the measure they anchor on
+fn reserve_text_across(
+    minima: &mut [i32],
+    text_minima: &mut [i32],
+    bases: &[i32],
+    width: i32,
+    seg: u16,
+    last: Option<(usize, u16)>,
+    measure: usize,
+    previous_measure: Option<&mut MeasureAtom>,
+    needed: i32,
+) {
+    let Some((last_measure, from)) = last else {
+        return;
+    };
+    if last_measure == measure {
+        reserve_text(minima, text_minima, bases, width, from, seg, needed);
+    } else if seg > 0 {
+        reserve_text(minima, text_minima, bases, width, 0, seg, needed);
+    } else if let Some(previous) = previous_measure {
+        let last = previous.segment_bases.len().saturating_sub(1);
+        reserve_text(
+            &mut previous.segment_minima,
+            &mut previous.segment_text_minima,
+            &previous.segment_bases,
+            previous.width,
+            last as u16,
+            last as u16 + 1,
+            needed,
+        );
+    }
+}
+
 /// Applies the segment's single combined reserve to the cursor, the shared
 /// segment base and everything anchored on that segment. Both the atom widths
 /// and the drawn grid then see the same x.
@@ -2770,6 +2829,9 @@ fn compute_staff(
     // first chord of a measure must clear the last one of the previous measure
     // (`horizontalspacing.cpp:47-89` works on a whole system).
     let mut last_text: [(i32, i32); 3] = [(0, 0); 3];
+    // Measure and segment of the last chord symbol, to reserve its distance
+    // across the spans that separate it from the next one.
+    let mut last_harmony: Option<(usize, u16)> = None;
     let mut system_x = 0;
     // The imported model can repeat the same `<attributes>` in every measure
     // of a silent staff. MuseScore only draws a clef, key and time signature
@@ -3078,6 +3140,7 @@ fn compute_staff(
             .rposition(|segment| segment.kind == SegmentType::ChordRest);
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
         let mut segment_minima = Vec::with_capacity(measure.segments.len());
+        let mut segment_text_minima = Vec::with_capacity(measure.segments.len());
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
@@ -3268,6 +3331,7 @@ fn compute_staff(
             }
             segment_bases.push(x);
             segment_minima.push(0);
+            segment_text_minima.push(0);
             let seg = segment_number as u16;
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
             // attached to a segment and a track, so its x is this segment's
@@ -4229,18 +4293,25 @@ fn compute_staff(
                     // `SP / 2 + width / 2` after the segment's base x.
                     let lyric_pad =
                         ((style.lyrics_min_distance_sp * SP as f64) as i32).max(SP / 10);
+                    let mut text_min = 0;
                     for (_, width, _, _, _) in &lyric_shapes {
-                        shape_min = shape_min.max(SP / 2 + *width / 2 + lyric_pad);
+                        let demand = SP / 2 + *width / 2 + lyric_pad;
+                        shape_min = shape_min.max(demand);
+                        text_min = text_min.max(demand);
                     }
                     // The last label must clear the bar line by the same
                     // written distance as two consecutive labels: the ink
                     // starts at the segment x, not centred on the notehead.
                     shape_min = shape_min.max(harmony_width + metrics.harmony_distance);
+                    text_min = text_min.max(harmony_width + metrics.harmony_distance);
                     final_width = final_width.max(shape_min);
                     // The trailing span (last base to the measure end) may lose
                     // its spring but never this shape demand.
                     if let Some(minimum) = segment_minima.get_mut(segment_number) {
                         *minimum = (*minimum).max(shape_min);
+                    }
+                    if let Some(minimum) = segment_text_minima.get_mut(segment_number) {
+                        *minimum = (*minimum).max(text_min);
                     }
                     if false && measure.number >= 3 && measure.number <= 4 {
                         panic!(
@@ -4326,8 +4397,9 @@ fn compute_staff(
                             // previous measure's trailing span when the
                             // syllable opens it.
                             if previous_x >= measure_origin {
-                                reserve_minimum(
+                                reserve_text(
                                     &mut segment_minima,
+                                    &mut segment_text_minima,
                                     &segment_bases,
                                     x,
                                     previous_segment,
@@ -4335,8 +4407,9 @@ fn compute_staff(
                                     incompressible,
                                 );
                             } else if seg > 0 {
-                                reserve_minimum(
+                                reserve_text(
                                     &mut segment_minima,
+                                    &mut segment_text_minima,
                                     &segment_bases,
                                     x,
                                     0,
@@ -4345,8 +4418,9 @@ fn compute_staff(
                                 );
                             } else if let Some(previous) = atoms.last_mut() {
                                 let last = previous.segment_bases.len().saturating_sub(1);
-                                reserve_minimum(
+                                reserve_text(
                                     &mut previous.segment_minima,
+                                    &mut previous.segment_text_minima,
                                     &previous.segment_bases,
                                     previous.width,
                                     last as u16,
@@ -4382,7 +4456,22 @@ fn compute_staff(
                         Some((measure_origin + lyric_x + deficit, width, syllabic, seg));
                 }
                 if harmony_width > 0 {
+                    let needed = last_text[1].1 + metrics.harmony_distance + 128;
+                    if last_text[1].1 > 0 {
+                        reserve_text_across(
+                            &mut segment_minima,
+                            &mut segment_text_minima,
+                            &segment_bases,
+                            x,
+                            seg,
+                            last_harmony,
+                            measure_index,
+                            atoms.last_mut(),
+                            needed,
+                        );
+                    }
                     last_text[1] = (measure_origin + x, harmony_width);
+                    last_harmony = Some((measure_index, seg));
                     measure_harmony = Some((x, harmony_width));
                 }
                 // A shifted unison head widens the segment; that extra ink is
@@ -4525,7 +4614,22 @@ fn compute_staff(
                     );
                 }
                 if width > 0 {
+                    let needed = last_text[1].1 + metrics.harmony_distance + 128;
+                    if last_text[1].1 > 0 {
+                        reserve_text_across(
+                            &mut segment_minima,
+                            &mut segment_text_minima,
+                            &segment_bases,
+                            x,
+                            seg,
+                            last_harmony,
+                            measure_index,
+                            atoms.last_mut(),
+                            needed,
+                        );
+                    }
                     last_text[1] = (measure_origin + x, width);
+                    last_harmony = Some((measure_index, seg));
                     measure_harmony = Some((x, width));
                 }
             }
@@ -4592,6 +4696,7 @@ fn compute_staff(
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,
             segment_minima,
+            segment_text_minima,
             header_width: 0,
             repeat_marks: Vec::new(),
             directions,
@@ -4631,6 +4736,7 @@ fn compute_staff(
             system_x = 0;
             prev_lyrics.clear();
             last_text = [(0, 0); 3];
+            last_harmony = None;
         }
     }
     crate::curves::attach(score, staff_index, &mut atoms, &note_places);

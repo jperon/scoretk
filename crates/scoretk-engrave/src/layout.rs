@@ -1809,7 +1809,10 @@ pub fn shared_measures(
                     // `squeezeSystemToFit`'s second loop
                     // (`horizontalspacing.cpp:160-182`): the chord/rest
                     // segment itself is shrunk, so even its incompressible
-                    // minimum scales, with no duration spring left.
+                    // minimum scales, with no duration spring left. Only the
+                    // note demand may give: lyric and chord-symbol distances
+                    // (`segment_text_minima`) never shrink, so two syllables
+                    // or two chord names cannot touch.
                     let minimum = staves
                         .iter()
                         .filter_map(|atom| atom.segment_minima.get(segment))
@@ -1817,7 +1820,15 @@ pub fn shared_measures(
                         .max()
                         .unwrap_or(0)
                         .clamp(0, span);
-                    minimum * system.min_scale / 1024 + (span - minimum) * system.scale / 1024
+                    let text = staves
+                        .iter()
+                        .filter_map(|atom| atom.segment_text_minima.get(segment))
+                        .copied()
+                        .max()
+                        .unwrap_or(0)
+                        .clamp(0, span);
+                    (minimum * system.min_scale / 1024).max(text)
+                        + (span - minimum) * system.scale / 1024
                 } else if system.scale < 1024 {
                     let minimum = staves
                         .iter()
