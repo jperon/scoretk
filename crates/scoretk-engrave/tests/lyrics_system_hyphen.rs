@@ -176,6 +176,47 @@ fn middle_syllable_after_system_break_gets_leading_and_trailing_hyphens() {
 }
 
 #[test]
+fn lone_end_syllable_draws_no_orphan_dashes() {
+    // The oboe part of "Douce nuit" carries a lone "." End syllable at
+    // m. 68, with no preceding syllable of that verse on the staff: no
+    // LyricsLine exists to continue, so MuseScore draws neither dashes
+    // before it nor after it (`lyricslayout.cpp:283-285`).
+    let score = build_score(&[("ni", LyricsSyllabic::End, false)]);
+    let spec = PageSpec::for_screen_with_score_at(800, 600, &score, 1.0, 1.0);
+    let page = Engraver::new(&score, spec).expect("engraving").page(0);
+    let (texts, dashes) = lyric_texts_and_dashes(&page);
+    assert_eq!(texts.len(), 1, "one syllable");
+    assert!(
+        dashes.is_empty(),
+        "a lone End syllable has no LyricsLine: {dashes:?}"
+    );
+}
+
+#[test]
+fn end_syllable_after_closed_word_draws_no_leading_dash() {
+    // A Single syllable closes its word; the End syllable of the next system
+    // is not a continuation of an open LyricsLine.
+    let score = build_score(&[
+        ("sol", LyricsSyllabic::Single, true),
+        ("ni", LyricsSyllabic::End, false),
+    ]);
+    let spec = PageSpec::for_screen_with_score_at(800, 600, &score, 1.0, 1.0);
+    let page = Engraver::new(&score, spec).expect("engraving").page(0);
+    let (texts, dashes) = lyric_texts_and_dashes(&page);
+    assert_eq!(texts.len(), 2, "two syllables");
+    let (_, _, ni_y) = texts[1];
+    let sys2: Vec<_> = dashes
+        .iter()
+        .copied()
+        .filter(|d| (d.2 - ni_y).abs() < 200)
+        .collect();
+    assert!(
+        sys2.is_empty(),
+        "no line was open after the Single syllable: sys2={sys2:?}"
+    );
+}
+
+#[test]
 fn end_or_single_without_next_never_draws_dash_to_system_end() {
     // "ve-" on system 1, "ni" (End, no next) on system 2: leading dash only,
     // no trailing dash to the system right edge.
