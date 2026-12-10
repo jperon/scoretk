@@ -728,7 +728,7 @@ fn layout_tuplet(
     });
     let em = text_font_em(spec, TUPLET_FONT_SIZE, true) * if small { SMALL_NOTE_MAG } else { 1024 }
         / 1024;
-    let _number_width = text_ink_width(&text, em, mag);
+    let number_width = text_ink_width(&text, em, mag);
     let y_number = (p1.1 + p2.1) / 2 - l1 * if is_up { 1 } else { -1 };
     let x_number = if beam_of[cr1].is_some() && beam_of[cr1] == beam_of[cr2] && !has_bracket {
         // Beamed tuplets centre the number on the beam (`:563-572`).
@@ -741,9 +741,60 @@ fn layout_tuplet(
         p1.0 + (p2.0 - p1.0) / 2
     };
 
-    // `TDraw::draw(const Tuplet*)` draws the number first
-    // (`tdraw.cpp:3274-3288`); the bracket follows in the next step.
+    // // Port of the bracket-hole width (`:582-633`).
+    let mut bracket_l: Vec<(i32, i32)> = Vec::new();
+    let mut bracket_r: Vec<(i32, i32)> = Vec::new();
+    if has_bracket {
+        let slope = if p2.0 != p1.0 {
+            (p2.1 - p1.1) as f64 / (p2.0 - p1.0) as f64
+        } else {
+            0.0
+        };
+        let number_gap = scale(SP * 35 / 100); // 0.35 sp, `:584`
+        if is_up {
+            if !text.is_empty() {
+                let mut x = x_number - number_width / 2 - number_gap;
+                p1.0 = p1.0.min(x - l1 / 2);
+                let y = p1.1 + ((x - p1.0) as f64 * slope) as i32;
+                bracket_l = alloc::vec![(p1.0, p1.1), (p1.0, p1.1 - l1), (x, y - l1)];
+                x = x_number + number_width / 2 + number_gap;
+                p2.0 = p2.0.max(x + l1 / 2);
+                let y = p1.1 + ((x - p1.0) as f64 * slope) as i32;
+                bracket_r = alloc::vec![(x, y - l1), (p2.0, p2.1 - l1), (p2.0, p2.1)];
+            } else {
+                bracket_l = alloc::vec![
+                    (p1.0, p1.1),
+                    (p1.0, p1.1 - l1),
+                    (p2.0, p2.1 - l1),
+                    (p2.0, p2.1)
+                ];
+            }
+        } else if !text.is_empty() {
+            let mut x = x_number - number_width / 2 - number_gap;
+            p1.0 = p1.0.min(x - l1 / 2);
+            let y = p1.1 + ((x - p1.0) as f64 * slope) as i32;
+            bracket_l = alloc::vec![(p1.0, p1.1), (p1.0, p1.1 + l1), (x, y + l1)];
+            x = x_number + number_width / 2 + number_gap;
+            p2.0 = p2.0.max(x + l1 / 2);
+            let y = p1.1 + ((x - p1.0) as f64 * slope) as i32;
+            bracket_r = alloc::vec![(x, y + l1), (p2.0, p2.1 + l1), (p2.0, p2.1)];
+        } else {
+            bracket_l = alloc::vec![
+                (p1.0, p1.1),
+                (p1.0, p1.1 + l1),
+                (p2.0, p2.1 + l1),
+                (p2.0, p2.1)
+            ];
+        }
+    }
+
+    // `TDraw::draw(const Tuplet*)` draws the number first, then the bracket
+    // (`tdraw.cpp:3274-3298`).
     place_number(out, &text, x_number, y_number, em, mag);
+    if has_bracket {
+        draw_bracket(out, &bracket_l, scale(TUPLET_BRACKET_WIDTH));
+        draw_bracket(out, &bracket_r, scale(TUPLET_BRACKET_WIDTH));
+    }
 }
 
 /// Ink width of a text run in fixed staff spaces at the drawn staff scale.
@@ -819,6 +870,42 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
             ));
         }
         pen += text_advance(codepoint, advance_em, false);
+    }
+}
+
+/// Draws one polyline of the bracket with the pen width of
+/// `tupletBracketWidth`: vertical hooks as rectangles, slanted runs as
+/// stroke-centred slabs (`TDraw::draw(const Tuplet*)`, `tdraw.cpp:3289-3298`,
+/// `painter->drawPolyline`).
+fn draw_bracket(out: &mut DisplayList, points: &[(i32, i32)], width: i32) {
+    for pair in points.windows(2) {
+        let (x1, y1) = pair[0];
+        let (x2, y2) = pair[1];
+        if x1 == x2 {
+            let (top, height) = if y1 <= y2 {
+                (y1, y2 - y1)
+            } else {
+                (y2, y1 - y2)
+            };
+            if height > 0 {
+                out.push(DisplayItem::rect(
+                    ItemKind::Tuplet,
+                    x1 - width / 2,
+                    top,
+                    width,
+                    height,
+                ));
+            }
+        } else {
+            out.push(DisplayItem::beam(
+                ItemKind::Tuplet,
+                x1,
+                y1 - width / 2,
+                x2,
+                y2 - width / 2,
+                width,
+            ));
+        }
     }
 }
 
@@ -963,5 +1050,49 @@ mod tests {
     fn no_text_number_type_still_keeps_the_group_silent() {
         let list = page(&beamed_triplet(TupletNumberType::None));
         assert_eq!(list.count(ItemKind::Tuplet), 0);
+    }
+
+    #[test]
+    fn unbeamable_group_draws_a_bracket() {
+        // Single chords (no beam group): `calcHasBracket` returns true at
+        // `dom/tuplet.cpp:219-224`, so hooks and a line are drawn around the
+        // number.
+        let atoms = vec![
+            chord(
+                0,
+                0,
+                0,
+                BeamMode::Auto,
+                Some((true, false, TupletNumberType::Number)),
+            ),
+            chord(
+                2000,
+                1,
+                0,
+                BeamMode::Auto,
+                Some((false, true, TupletNumberType::Number)),
+            ),
+        ];
+        let list = page(&atoms);
+        let text = list
+            .items
+            .iter()
+            .filter(|item| {
+                item.kind == ItemKind::Tuplet
+                    && matches!(item.geometry, crate::display::Geometry::Text { .. })
+            })
+            .count();
+        let ink = list
+            .items
+            .iter()
+            .filter(|item| {
+                item.kind == ItemKind::Tuplet
+                    && !matches!(item.geometry, crate::display::Geometry::Text { .. })
+            })
+            .count();
+        assert_eq!(text, 1);
+        // Number present: two three-point polylines -> 2 hooks (rects) and
+        // 2 slanted lines (beams).
+        assert_eq!(ink, 4, "two hooks and two bracket lines");
     }
 }
