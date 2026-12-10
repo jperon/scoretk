@@ -430,6 +430,14 @@ pub fn apply_skylines(
             // the excess below it is what page filling must add
             // (`pagelayout.cpp:257,394`). The skyline already contains the
             // staff lines, hence no protrusion gives exactly zero.
+            // `System::minTop()` (`dom/system.cpp:909-918`): height of the
+            // highest ink above the first visible staff (rehearsal marks,
+            // tempo, repeat marks…). `PageLayout::collectPage`
+            // (`pagelayout.cpp:196-201`) places a page's first system at
+            // `max(staffUpperBorder, minTop())` below the top margin.
+            system.min_top = staff_skylines
+                .first()
+                .map_or(0, |skyline| (-skyline.north().max()).max(0));
             system.min_bottom = staff_skylines
                 .get(last_position)
                 .map_or(0, |skyline| (skyline.south().max() - last_height).max(0));
@@ -662,6 +670,7 @@ mod tests {
             page: 0,
             height: STAFF_HEIGHT,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -677,6 +686,7 @@ mod tests {
             page: 0,
             height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             visible_staves: (0..offsets.len()).collect(),
             staff_offsets: offsets,
@@ -777,6 +787,27 @@ mod tests {
         // height, leaving a 24 sp system height instead of 14 sp.
         assert_eq!(systems[0].staff_offsets[1], 10 * SP);
         assert_eq!(systems[0].height, 10 * SP + STAFF_HEIGHT);
+    }
+
+    #[test]
+    fn the_top_skyline_sets_min_top_for_the_page_top() {
+        // `System::minTop()` (`dom/system.cpp:909-918`) is minus the first
+        // visible staff's north skyline; `PageLayout::collectPage`
+        // (`pagelayout.cpp:196-201`) uses it to keep ink above the staff
+        // inside the page. A rehearsal mark 6 sp above the top line must be
+        // measured even though no staff gap needs it.
+        let spec = PageSpec {
+            margin_top: 8 * SP,
+            staff_upper_border: 0,
+            ..PageSpec::default()
+        };
+        let mut systems = vec![plan(spec.margin_top, vec![0])];
+        let mut top = staff_skyline();
+        top.add(SP, -6 * SP, SP + 100, 0, STAFF_HEIGHT, 0);
+        apply_skylines(&mut systems, &[vec![vec![top]]], &[], &spec);
+        assert_eq!(systems[0].min_top, 6 * SP);
+        crate::breaking::repaginate(&mut systems, &spec);
+        assert_eq!(systems[0].y, spec.margin_top + 6 * SP);
     }
 
     #[test]
@@ -1142,6 +1173,7 @@ mod tests {
                 page: 0,
                 height: 4 * SP,
                 min_bottom: 0,
+                min_top: 0,
                 page_break: false,
                 staff_offsets: vec![0],
                 visible_staves: vec![0],

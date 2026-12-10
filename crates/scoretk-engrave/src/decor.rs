@@ -620,6 +620,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             staff_offsets: (0..staff_count)
                 .map(|index| (index as i32) * 10 * SP)
@@ -924,6 +925,7 @@ mod tests {
                 page: 0,
                 height: offsets.last().copied().unwrap_or(0) + STAFF_HEIGHT,
                 min_bottom: 0,
+                min_top: 0,
                 page_break: false,
                 staff_offsets: offsets,
                 visible_staves: vec![0, 1, 2],
