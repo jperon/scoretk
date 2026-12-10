@@ -2288,6 +2288,7 @@ fn lyric_pair_distance(
     width: i32,
     style: &StyleSettings,
     text_scale: f64,
+    lyric_em: i32,
 ) -> i32 {
     // `lyricsMinDistance` and the word space are written distances: they
     // follow "Taille du texte" like the glyphs themselves. At 4.5 (or without
@@ -2296,7 +2297,8 @@ fn lyric_pair_distance(
     let mut padding = ((table.max(SP / 10) as f64 * text_scale).round() as i32).max(1);
     if matches!(previous, LyricsSyllabic::Begin | LyricsSyllabic::Middle) {
         let dash_min = (style.lyrics_dash_min_length_sp * SP as f64) as i32;
-        let dash_pad = (style.lyrics_dash_pad_sp * SP as f64) as i32;
+        // Marge proportionnelle à la taille du texte (~1/4 em), comme le tracé.
+        let dash_pad = lyric_em / 4;
         padding = padding.max(dash_min + 2 * dash_pad);
     } else {
         padding = padding.max((LYRIC_WORD_SPACE as f64 * text_scale).round() as i32);
@@ -4106,6 +4108,7 @@ fn compute_staff(
                                 width,
                                 style,
                                 metrics.text_size_scale,
+                                metrics.lyric_em,
                             ) + extra;
                             let have = measure_origin + x - previous_x;
                             lyric_deficit = lyric_deficit.max(needed - have);
@@ -5133,6 +5136,7 @@ mod tests {
             r2 - l2,
             &score.engraving.style,
             1.0,
+            em,
         );
         assert!(needed > 0);
         assert!(
@@ -5231,33 +5235,44 @@ mod tests {
     fn same_verse_lyrics_reserve_the_shape_and_dash_padding() {
         // Two 2 sp syllables need their two half-shapes plus the table
         // padding. A word boundary keeps a real space; `Begin`/`Middle`
-        // instead reserve the 0.5 sp dash room of `computeLyricsPadding`.
+        // reserve the dash room: minimum dash + 2 * visible margins (~em/4).
         let style = StyleSettings::for_version(4);
+        let em = 2 * SP;
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
+            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0, em),
             2 * SP + LYRIC_WORD_SPACE
         );
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::End, 2 * SP, 2 * SP, &style, 1.0),
+            lyric_pair_distance(LyricsSyllabic::End, 2 * SP, 2 * SP, &style, 1.0, em),
             2 * SP + LYRIC_WORD_SPACE
         );
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Begin, 2 * SP, 2 * SP, &style, 1.0),
-            2 * SP
-                + (style.lyrics_dash_min_length_sp * SP as f64) as i32
-                + 2 * (style.lyrics_dash_pad_sp * SP as f64) as i32
+            lyric_pair_distance(LyricsSyllabic::Begin, 2 * SP, 2 * SP, &style, 1.0, em),
+            2 * SP + (style.lyrics_dash_min_length_sp * SP as f64) as i32 + 2 * (em / 4)
         );
         // A score's `lyricsMinDistance` raises the floor.
         let mut style = style;
         style.lyrics_min_distance_sp = 1.0;
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
+            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0, em),
             3 * SP
         );
         style.lyrics_min_distance_sp = 0.0;
         assert_eq!(
-            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
+            lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0, em),
             2 * SP + LYRIC_WORD_SPACE
+        );
+    }
+
+    #[test]
+    fn lyric_dash_margin_scales_with_text_size() {
+        // Visible margin around a hyphen is proportional to the lyric em.
+        let style = StyleSettings::for_version(4);
+        let small = lyric_pair_distance(LyricsSyllabic::Begin, 2 * SP, 2 * SP, &style, 1.0, 2 * SP);
+        let big = lyric_pair_distance(LyricsSyllabic::Begin, 2 * SP, 2 * SP, &style, 1.0, 4 * SP);
+        assert!(
+            big - small == 2 * (4 * SP / 4 - 2 * SP / 4),
+            "margin must scale with em"
         );
     }
 
@@ -5319,6 +5334,7 @@ mod tests {
             r2 - l2,
             &score.engraving.style,
             1.0,
+            em,
         );
         let one_space = (r1 - l1 + r2 - l2) / 2 + SP;
         assert!(
@@ -5420,7 +5436,7 @@ mod tests {
         let em = metrics.lyric_em;
         let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
         let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
-        let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style, 1.0);
+        let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style, 1.0, em);
         assert!(
             lyric_gap >= needed,
             "segment gap {lyric_gap} must reserve the lyric pair distance {needed}"

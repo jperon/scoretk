@@ -3084,7 +3084,9 @@ fn plan_lyric_lines(
                             .any(|l| l.verse == lyric.verse && !l.text.is_empty())
                 })
             {
-                let dash_pad = staff_len(spec.lyrics_dash_pad, mag);
+                // Marge proportionnelle à la taille du texte (~1/4 em, approche
+                // d'une espace) pour garder un blanc visible autour du tiret.
+                let dash_pad = advance_em / 4;
                 let sys_left = events
                     .first()
                     .map(|(first_x, _)| *first_x)
@@ -3184,7 +3186,9 @@ fn plan_lyric_lines(
                     continue;
                 }
             }
-            let dash_pad = staff_len(spec.lyrics_dash_pad, mag);
+            // Marge proportionnelle à la taille du texte (~1/4 em, approche
+            // d'une espace) pour garder un blanc visible autour du tiret.
+            let dash_pad = advance_em / 4;
             let start = text_right + dash_pad;
             let end = if let Some((next_x, next_text)) = next {
                 let next_ink = text_ink_bounds(next_text, advance_em, false);
@@ -6583,11 +6587,12 @@ mod tests {
         let (l1, r1) = text_ink_bounds("bles", em, false);
         let (l2, r2) = text_ink_bounds("sed", em, false);
         let x1 = 10 * SP;
-        let pad = spec.lyrics_dash_pad;
+        let advance_em = em; // mag 1024 in this test
+        let pad = advance_em / 4; // visible margin proportional to text size
         let min = spec.lyrics_dash_min;
         // Ink-bounds centre, as place_text_kind does for lyrics.
         let right_ink = x1 + SP / 2 - (l1 + r1) / 2 + r1;
-        let left_ink = right_ink + pad + min / 2; // gap < min + 2*pad
+        let left_ink = right_ink + 2 * pad + min / 2; // tight: only min/2 for the dash itself
         let x2 = left_ink - (SP / 2 - (l2 + r2) / 2 + l2);
         let events = vec![(x1, &first), (x2, &second)];
         let lines = plan_lyric_lines_items(&events, 5 * SP, 24 * SP, em, &spec, &[]);
