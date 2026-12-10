@@ -41,15 +41,17 @@ const HEIGHT: u32 = 800;
 
 /// FNV-1a of page 0 of `v3/voices.mscx` at 600 × 800, default settings.
 ///
-/// The engraving of the piano grand staff changed with commit `5d0da3c4`
-/// ("keep group symbols when empty staves are hidden"): the brace, spanning
-/// bar line and instrument name now follow the group's visible staves, and
-/// the vertical spread of that group is capped by `maxAkkoladeDistance`.
-/// Only those decorations and the inter-staff gap moved (the lower staff by
-/// 41 px); the notes and the Trombone system are unchanged. Verified by
-/// rendering page 0 before and after that commit and comparing the images.
+/// The engraving of instrument names changed with commit `d8be2719` ("aligner
+/// les noms d'instruments sur la largeur maximale des crochets"): a name is
+/// now shifted left by the system's maximum bracket width instead of the
+/// staff's own brackets, so a name on a staff covered by a bracket defined
+/// above it clears that bracket. On this page only the Trombone short name on
+/// the second system moved, 26 px to the left (x 54..184 → 28..158, y
+/// 649..670); the Piano name (which owns the bracket) and all notes, staves
+/// and brackets are unchanged. Verified by rendering page 0 before and after
+/// that commit and comparing the images.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0x95b1_3b3a_ed2b_dd38;
+const EXPECTED_PAGE0_FNV1A: u64 = 0x0f39_292e_6112_a2f8;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

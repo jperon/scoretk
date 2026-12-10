@@ -196,12 +196,14 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `95b13b3aed2bdd38`; it changed from
-`868abb67f5bdb613` with the tie/dynamic/accolade rendering update (visually
-verified on page 0 of `v3/voices.mscx`: tie slurs now drawn, `pp` dynamic
-enlarged, brace). Rebuild the Android library before re-running the device
-smoke test. The single source of truth for the expected value is
-`EXPECTED_PAGE0_FNV1A` in
+seed. The expected checksum is now `0f39292e6112a2f8`; it changed from
+`95b13b3aed2bdd38` with commit `d8be2719` ("aligner les noms d'instruments sur
+la largeur maximale des crochets"): the Trombone short name on the second
+system of page 0 of `v3/voices.mscx` moved 26 px to the left (the Piano name,
+which owns the bracket, and all notes, staves and brackets stayed identical,
+verified by rendering page 0 before and after). Rebuild the Android library
+before re-running the device smoke test. The single source of truth for the
+expected value is `EXPECTED_PAGE0_FNV1A` in
 `crates/scoretk-ffi/tests/abi.rs`, mirrored in `scripts/test-ffi-android.sh`.
 
 ## Plugin integration notes
