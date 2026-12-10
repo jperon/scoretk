@@ -326,6 +326,13 @@ pub fn apply_skylines(
     staffs: &[StaffInfo],
     spec: &PageSpec,
 ) {
+    // Consecutive systems may end up on the same page after `repaginate` even
+    // when the preliminary pagination put them on two pages (a system pushed
+    // down by a widened gap can move the page break before it). Keep the
+    // previous system across page boundaries so the skyline-driven gap between
+    // the two is encoded in their y difference and survives repagination;
+    // a pair that stays on two pages is reset to the page top there.
+    let mut previous: Option<(i32, i32, Skyline, i32)> = None;
     for (page, page_skylines) in skylines.iter().enumerate() {
         // `SystemLayout::minDistance(top VBox, bottom system)`
         // (`systemlayout.cpp:2906-2913`): a title frame keeps
@@ -364,7 +371,6 @@ pub fn apply_skylines(
                 }
             }
         }
-        let mut previous: Option<(i32, i32, Skyline, i32)> = None;
         let on_page = systems.iter_mut().filter(|system| system.page == page);
         for (system, staff_skylines) in on_page.zip(page_skylines.iter()) {
             // MuseScore only compares skylines of two *adjacent visible*
@@ -788,6 +794,57 @@ mod tests {
         apply_skylines(&mut systems, &[skylines], &[], &spec);
         // 14 - 4 (staff height) + 0.5 (clearance) = 10.5 sp.
         assert_eq!(systems[1].y, 14 * SP + SP / 2);
+    }
+
+    #[test]
+    fn repagination_keeps_the_gap_between_a_dynamic_and_the_next_system_mark() {
+        // A dynamic below the upper system and a rehearsal mark above the
+        // lower one are on two different pages at the preliminary pagination.
+        // The skyline pass must still measure their gap: once the widened
+        // gaps move the page break before the upper system, repagination puts
+        // both on the same page (Il est né, Vcl - Cb - Bas, page 2).
+        let spec = PageSpec {
+            margin_top: 8 * SP,
+            margin_bottom: 8 * SP,
+            page_height: 200 * SP,
+            min_system_distance: 8 * SP,
+            min_vertical_distance: SP / 2,
+            skyline_clearance: SP / 4,
+            enable_vertical_spread: false,
+            ..PageSpec::default()
+        };
+        let mut systems = vec![plan(8 * SP, vec![0]), plan(8 * SP, vec![0])];
+        systems[1].page = 1;
+        let mut upper = staff_skyline();
+        // A dynamic hangs 10 sp below the upper staff.
+        upper.add(SP, STAFF_HEIGHT, SP + 100, 14 * SP, STAFF_HEIGHT, 0);
+        let mut lower = Skyline::new();
+        lower.add_staff_line(0, 0, 10 * SP, STAFF_HEIGHT);
+        // A rehearsal mark rises 10 sp above the lower staff.
+        lower.add(SP, -10 * SP, SP + 100, 0, STAFF_HEIGHT, 0);
+        apply_skylines(
+            &mut systems,
+            &[vec![vec![upper]], vec![vec![lower]]],
+            &[],
+            &spec,
+        );
+        // 14 - (-10) - 4 + 0.5 = 20.5 sp, encoded across the page boundary.
+        assert_eq!(
+            systems[1].y - systems[0].y - systems[0].height,
+            20 * SP + SP / 2
+        );
+        crate::breaking::repaginate(&mut systems, &spec);
+        assert_eq!(systems[1].page, 0, "both systems now share a page");
+        assert_eq!(
+            systems[1].y - systems[0].y - systems[0].height,
+            20 * SP + SP / 2,
+            "the skyline gap must survive the page move"
+        );
+        // The mark's top clears the dynamic's bottom by `minVerticalDistance`.
+        assert_eq!(
+            (systems[1].y - 10 * SP) - (systems[0].y + 14 * SP),
+            spec.min_vertical_distance
+        );
     }
 
     #[test]
