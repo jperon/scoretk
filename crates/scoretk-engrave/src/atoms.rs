@@ -35,7 +35,8 @@ use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
     Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic, MarkerType,
     Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
-    SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose, UserOffset,
+    SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -100,6 +101,41 @@ pub struct ChordAtom {
     /// Head is shared with the opposite-stem voice: do not draw the notehead
     /// or its dots (they are drawn by the other voice).
     pub shared_head: bool,
+}
+
+/// One n-olet of an event's tuplet chain, innermost first.
+///
+/// // Port of `Tuplet` (`engraving/dom/tuplet.h:51-203`) reduced to what the
+/// page pass draws: the number (`TupletLayout::createNumber`,
+/// `tupletlayout.cpp:151-211`) and the bracket decision (`calcHasBracket`,
+/// `dom/tuplet.cpp:206-290`). The pivot model keeps the object; the atom keeps
+/// only its display data so a page never borrows the `Score`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TupletAtom {
+    /// Index in `Score::tuplets`: identity shared by every element.
+    pub id: usize,
+    /// `Tuplet::ratio()` numerator and denominator, e.g. `3/2` for a triplet
+    /// (`dom/tuplet.h:39-43`). The number shows the numerator
+    /// (`SHOW_NUMBER`) or `numerator:denominator` (`SHOW_RELATION`),
+    /// `tupletlayout.cpp:186-188`.
+    pub ratio_num: i64,
+    pub ratio_den: i64,
+    /// `TupletNumberType`: number, ratio or nothing (`dom/tuplet.h:32-35`).
+    pub number_type: TupletNumberType,
+    /// Explicit bracket request: `Some(has bracket)` only when the source
+    /// `bracketType` is not `AUTO_BRACKET` (`dom/tuplet.cpp:206-209`).
+    pub bracket: Option<bool>,
+    /// Explicit `<direction>` (`DirectionV::AUTO` when `None`),
+    /// `tupletlayout.cpp:213-218`.
+    pub placement: Option<Placement>,
+    /// `TDuration::hooks()` of the tuplet's total duration, used by
+    /// `Beam::calcBeamBreaks` for beam-embedded tuplets (`beam.cpp:268-279`).
+    pub hooks: u8,
+    /// First/last element of the tuplet in the engraved staff, set by
+    /// [`mark_tuplet_extents`]. A page-local group missing either mark
+    /// crosses a system break and is not drawn (see `tuplet.rs`).
+    pub first: bool,
+    pub last: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -523,6 +559,14 @@ pub struct Atom {
     /// note-level items that are not attached to one particular notehead
     /// (stems, flags and lyric syllables).
     pub id: NoteIdentity,
+    /// N-olet chain of this event, innermost first (empty outside a n-olet).
+    /// The innermost entry is `ChordRest::tuplet`; the following ones are its
+    /// parent n-olets (`DurationElement::tuplet()`, `dom/durationelement.h:52,76`).
+    pub tuplets: Vec<TupletAtom>,
+    /// Explicit `<StemDirection>` of this chord (`Chord::stemDirection()`),
+    /// `None` when AUTO. `TupletLayout::computeDirection` weighs an explicit
+    /// chord ±1000 against an automatic ±1 (`tupletlayout.cpp:220-230`).
+    pub stem_dir: Option<StemDirection>,
 }
 
 impl Default for Atom {
@@ -590,6 +634,8 @@ impl Atom {
             segment,
             lyrics: Vec::new(),
             id: NoteIdentity::default(),
+            tuplets: Vec::new(),
+            stem_dir: None,
         }
     }
 }
@@ -2540,6 +2586,100 @@ fn melisma_end(
     })
 }
 
+/// `TDuration::hooks()` (`engraving/dom/durationtype.cpp:205-217`) of a
+/// duration written as a whole-note fraction: the number of flags of the
+/// largest plain duration that fits in it (`TDuration(const Fraction&)`,
+/// `:406-419`, truncates to that duration).
+fn tuplet_hooks(len: Fraction) -> u8 {
+    if len.numerator() <= 0 {
+        return 0;
+    }
+    // Smallest power of two `p` with 1/p <= len.
+    let mut p: i64 = 1;
+    while p < 1024 && Fraction::new(1, p) > len {
+        p *= 2;
+    }
+    // The hooks table starts at the eighth: 1/4 has 0 hooks, 1/8 has 1.
+    let mut hooks = 0u8;
+    let mut q = p;
+    while q > 4 {
+        hooks += 1;
+        q /= 2;
+    }
+    hooks
+}
+
+/// Atom view of one `Tuplet` of the pivot model.
+fn tuplet_atom(score: &Score, id: TupletId) -> TupletAtom {
+    let tuplet = score.tuplet(id);
+    TupletAtom {
+        id: id.index(),
+        ratio_num: tuplet.ratio.numerator(),
+        ratio_den: tuplet.ratio.denominator(),
+        number_type: tuplet.number_type,
+        // `Tuplet::calcHasBracket` only trusts `bracketType` when it is not
+        // `AUTO_BRACKET` (`dom/tuplet.cpp:206-209`).
+        bracket: tuplet.bracket_explicit.then_some(tuplet.bracket),
+        placement: tuplet.placement,
+        hooks: tuplet_hooks(tuplet.len),
+        first: false,
+        last: false,
+    }
+}
+
+/// Innermost-first chain of the n-olets an event belongs to.
+fn tuplet_chain(score: &Score, innermost: Option<TupletId>) -> Vec<TupletAtom> {
+    let mut chain = Vec::new();
+    let mut current = innermost;
+    while let Some(id) = current {
+        chain.push(tuplet_atom(score, id));
+        current = score.tuplet(id).parent;
+    }
+    chain
+}
+
+/// Marks the first and last atom event of every n-olet chain entry of a staff.
+///
+/// The page pass works on one system at a time; these marks let it tell a
+/// complete n-olet from one that continues on the previous or next system.
+fn mark_tuplet_extents(atoms: &mut [MeasureAtom]) {
+    // Occurrences of each tuplet id, in engraving order.
+    let mut counts: Vec<(usize, usize)> = Vec::new();
+    for atom in atoms.iter() {
+        for event in &atom.events {
+            for tuplet in &event.tuplets {
+                match counts.iter_mut().find(|(id, _)| *id == tuplet.id) {
+                    Some((_, count)) => *count += 1,
+                    None => counts.push((tuplet.id, 1)),
+                }
+            }
+        }
+    }
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    for atom in atoms.iter_mut() {
+        for event in &mut atom.events {
+            for tuplet in &mut event.tuplets {
+                let total = counts
+                    .iter()
+                    .find(|(id, _)| *id == tuplet.id)
+                    .map_or(1, |(_, count)| *count);
+                let position = match seen.iter_mut().find(|(id, _)| *id == tuplet.id) {
+                    Some((_, position)) => {
+                        *position += 1;
+                        *position
+                    }
+                    None => {
+                        seen.push((tuplet.id, 1));
+                        1
+                    }
+                };
+                tuplet.first = position == 1;
+                tuplet.last = position == total;
+            }
+        }
+    }
+}
+
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -3853,6 +3993,11 @@ fn compute_staff(
                                     })
                                     .collect(),
                                 id: event_identity,
+                                tuplets: tuplet_chain(score, cr.tuplet),
+                                stem_dir: match chord.engraving.stem {
+                                    StemDirection::Auto => None,
+                                    direction => Some(direction),
+                                },
                                 ..Default::default()
                             };
                             let voice = track;
@@ -3946,6 +4091,7 @@ fn compute_staff(
                             prev_beam.push((track, duration_ticks(duration, cr.duration.dots)));
                             rest.beam_start = cr.engraving.beam_start;
                             rest.beam_dir = cr.engraving.beam_direction;
+                            rest.tuplets = tuplet_chain(score, cr.tuplet);
                             rest.lyrics = cr
                                 .lyrics
                                 .iter()
@@ -4488,6 +4634,7 @@ fn compute_staff(
         }
     }
     crate::curves::attach(score, staff_index, &mut atoms, &note_places);
+    mark_tuplet_extents(&mut atoms);
     atoms
 }
 
