@@ -33,8 +33,8 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
-    ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure,
-    NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
+    Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic, MarkerType,
+    Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
     SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose, UserOffset,
 };
 
@@ -2343,9 +2343,18 @@ fn initial_clef(score: &Score, staff_index: usize, measure_index: usize) -> Opti
         .flat_map(|segment| segment.iter_elements())
         .filter(|(track, _)| track.staff().index() == staff_index)
         .find_map(|(_, item)| match item {
-            SegmentItem::Clef(clef) => Some(clef.concert),
+            SegmentItem::Clef(clef) => Some(shown_clef(*clef)),
             _ => None,
         })
+}
+
+/// Clef the engraver draws for a concert/transposed pair.
+///
+/// The engraver always draws the written pitch (`concertPitch` false, see
+/// `compute_staff`), so this is the transposed half, exactly what
+/// `Clef::clefType()` returns in MuseScore (`engraving/dom/clef.h`).
+fn shown_clef(clef: Clef) -> ClefType {
+    clef.transposed
 }
 
 /// Clef, key and time signature in force just before `measure_index`.
@@ -2370,7 +2379,7 @@ fn state_before(score: &Score, staff_index: usize, measure_index: usize) -> Staf
                     continue;
                 }
                 match item {
-                    SegmentItem::Clef(clef) => state.clef = Some(clef.concert),
+                    SegmentItem::Clef(clef) => state.clef = Some(shown_clef(*clef)),
                     SegmentItem::KeySig(key) => state.key_fifths = key.concert_key.fifths(),
                     SegmentItem::TimeSig(time) => state.time = Some(time.clone()),
                     _ => {}
@@ -2535,7 +2544,7 @@ fn compute_staff(
     let mut clef = initial_clef(score, staff_index, first_index)
         .or_else(|| inherited.as_ref().and_then(|state| state.clef))
         .or_else(|| {
-            let clef = staff.default_clef.concert;
+            let clef = shown_clef(staff.default_clef);
             (clef != ClefType::Invalid).then_some(clef)
         })
         .unwrap_or(ClefType::G);
@@ -2663,6 +2672,22 @@ fn compute_staff(
         if page_break {
             line_break = true;
         }
+        // `MeasureLayout::createMMRest` (`measurelayout.cpp:277-301`): a clef
+        // at the end of the last underlying measure is copied onto the MMRest
+        // end, where it is drawn and stays in force.
+        let mm_end_clef = if mm_count > 1 {
+            last.segments
+                .iter()
+                .filter(|segment| segment.tick == last.end_tick() && segment.kind.is_clef_type())
+                .flat_map(|segment| segment.iter_elements())
+                .filter(|(track, _)| track.staff().index() == staff_index)
+                .find_map(|(_, item)| match item {
+                    SegmentItem::Clef(clef) => Some(shown_clef(*clef)),
+                    _ => None,
+                })
+        } else {
+            None
+        };
         position += mm_count;
         let mm_stretch = if mm_count > 1 {
             mmrest_stretch(
@@ -3038,6 +3063,10 @@ fn compute_staff(
         // *existing* shapes, never inside a segment that has nothing on this
         // staff in the neighbouring segment.
         let mut last_cr_shapes: Vec<(u32, u16, i32, i32, bool, Vec<i32>)> = Vec::new();
+        // Clef in force at the measure start, which is what a system header
+        // generated on this measure must draw; a later change in the measure
+        // (or at an MMRest end) updates the running clef, not this one.
+        let clef_at_start = clef;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let prev_stem_up = last_stem_up;
             let prev_beamed = last_beamed;
@@ -4206,22 +4235,20 @@ fn compute_staff(
                     // change and must not be drawn again (an imported
                     // `<attributes>` in every measure is the common case).
                     SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() => {
-                        let unchanged = new_clef.concert == clef;
+                        let shown = shown_clef(*new_clef);
+                        let unchanged = shown == clef;
                         if !unchanged && !(has_clef && segment.tick == measure.start_tick) {
-                            let name = clef_name(new_clef.concert);
+                            let name = clef_name(shown);
                             let clef_x = x + CLEF_LEFT_MARGIN;
                             events.push(Atom::at_segment(
                                 clef_x,
-                                AtomKind::Clef {
-                                    name,
-                                    clef: new_clef.concert,
-                                },
+                                AtomKind::Clef { name, clef: shown },
                                 seg,
                             ));
                             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
                             repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
                         }
-                        clef = new_clef.concert;
+                        clef = shown;
                         bottom = bottom_line_note(clef);
                         has_clef = true;
                     }
@@ -4334,6 +4361,34 @@ fn compute_staff(
                 }
             }
         }
+        // The clef copied from the end of the MMRest's last underlying
+        // measure is drawn at the MMRest end, before its closing bar line
+        // (`measurelayout.cpp:277-301`).
+        if let Some(new_clef) = mm_end_clef {
+            // The trailing clef is a segment of its own at the MMRest end:
+            // `getMeasureStartEndPos` (`measurelayout.cpp:1410-1413, 1433`)
+            // stops the MMRest bar at its left edge, and the measure's bar
+            // line stays after it.
+            let base = x;
+            segment_bases.push(base);
+            let seg = u16::try_from(segment_bases.len() - 1).unwrap_or(u16::MAX);
+            if new_clef != clef {
+                let name = clef_name(new_clef);
+                // `TLayout::layout(Clef*)` keeps the glyph at the segment x:
+                // the H bar is already inset by `multiMeasureRestMargin`.
+                events.push(Atom::at_segment(
+                    base,
+                    AtomKind::Clef {
+                        name,
+                        clef: new_clef,
+                    },
+                    seg,
+                ));
+                x = base + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+            }
+            clef = new_clef;
+            bottom = bottom_line_note(clef);
+        }
         // LilyPond's `ChordNames` grid also attaches a label to header and
         // bar-line segments, not just to the last chord/rest. Its left-aligned
         // ink must clear the closing bar line by the same written distance as
@@ -4362,8 +4417,8 @@ fn compute_staff(
             end_bar,
             line_break,
             page_break,
-            clef_name: clef_name(clef),
-            clef,
+            clef_name: clef_name(clef_at_start),
+            clef: clef_at_start,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,
@@ -5630,6 +5685,142 @@ mod tests {
             right <= atom.width,
             "a voice-collision head at {right} must clear the bar line at {}",
             atom.width
+        );
+    }
+
+    #[test]
+    fn mmrest_shows_and_keeps_the_clef_at_the_end_of_its_last_measure() {
+        // `MeasureLayout::createMMRest` (`measurelayout.cpp:277-301`) copies
+        // the clef at the end of the last underlying measure onto the end of
+        // the MMRest, so the change is drawn and stays in force.
+        use scoretk_core::model::{
+            Chord, ChordRest, Clef, ClefType, Duration, Measure, Note, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("B", "B."));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let track = Track::new(staff, 0);
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(track, SegmentItem::Clef(Clef::new(ClefType::F)));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        seg.set_element(
+            track,
+            SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+        );
+        measure.add_segment(seg);
+        score.add_measure(measure);
+
+        // Two measures folded into the MMRest carried by the first one...
+        let mut measure = Measure::new(1, Fraction::new(1, 1), Fraction::new(1, 1));
+        measure.multi_measure_rest = Some(2);
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(1, 1), 1);
+        seg.set_element(
+            track,
+            SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+        );
+        measure.add_segment(seg);
+        score.add_measure(measure);
+
+        // ... whose last measure ends with a clef change to G.
+        let mut measure = Measure::new(2, Fraction::new(2, 1), Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(2, 1), 1);
+        seg.set_element(
+            track,
+            SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::Clef, Fraction::new(3, 1), 1);
+        seg.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+        measure.add_segment(seg);
+        score.add_measure(measure);
+
+        // The next measure holds B4: middle line under a G clef, far above F.
+        let mut measure = Measure::new(3, Fraction::new(3, 1), Fraction::new(1, 1));
+        let note = score.add_note(Note::new(71, tpc::B));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::quarter());
+        cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(3, 1), 1);
+        seg.set_element(track, SegmentItem::ChordRest(cr));
+        measure.add_segment(seg);
+        score.add_measure(measure);
+
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        // The MMRest itself opens in F: its system header must stay F.
+        assert_eq!(atoms[1].clef, ClefType::F);
+        // The trailing G clef is drawn at the MMRest end...
+        assert!(
+            atoms[1].events.iter().any(|event| matches!(
+                event.kind,
+                AtomKind::Clef {
+                    clef: ClefType::G,
+                    ..
+                }
+            )),
+            "the clef at the end of the last folded measure must be drawn"
+        );
+        // ... and the following measure is engraved with it.
+        assert_eq!(atoms[2].clef, ClefType::G);
+        let line = atoms[2]
+            .events
+            .iter()
+            .find_map(|event| event.chord.as_ref())
+            .unwrap()
+            .notes[0]
+            .line;
+        assert_eq!(line, 4, "B4 is the middle line of a G staff");
+        // The trailing clef is a segment of its own, after the rest segment:
+        // the MMRest bar stops before it and the bar line follows it
+        // (`getMeasureStartEndPos`, `measurelayout.cpp:1410-1413, 1433`).
+        let bases = &atoms[1].segment_bases;
+        let clef_segment = atoms[1]
+            .events
+            .iter()
+            .find_map(|event| match event.kind {
+                AtomKind::Clef {
+                    clef: ClefType::G, ..
+                } => Some(usize::from(event.segment)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            clef_segment + 1,
+            bases.len(),
+            "the clef is the last segment"
+        );
+        let engraver = crate::Engraver::from_score(&score).expect("engraving");
+        let page = engraver.page(0);
+        use crate::display::{Geometry, ItemKind};
+        let mut h_bar_end = i32::MIN;
+        let mut clef_x = i32::MIN;
+        let mut bars = Vec::new();
+        for item in &page.items {
+            match (item.kind, item.geometry) {
+                (ItemKind::Rest, Geometry::Rect { x, w, .. }) if w > 10 * SP => {
+                    h_bar_end = h_bar_end.max(x + w);
+                }
+                (ItemKind::Clef, Geometry::Glyph { x, .. }) => clef_x = clef_x.max(x),
+                (ItemKind::BarLine, Geometry::Rect { x, .. }) => bars.push(x),
+                _ => {}
+            }
+        }
+        let bar_x = bars
+            .into_iter()
+            .filter(|&x| x > clef_x)
+            .min()
+            .expect("bar line after the clef");
+        assert!(
+            clef_x > h_bar_end,
+            "the clef at {clef_x} must follow the MMRest bar ending at {h_bar_end}"
+        );
+        assert!(
+            clef_x < bar_x,
+            "the clef at {clef_x} must precede the measure bar line at {bar_x}"
         );
     }
 
