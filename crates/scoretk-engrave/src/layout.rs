@@ -1805,6 +1805,30 @@ pub fn shared_measures(
                 });
                 let advance = if !spring {
                     span
+                } else if system.min_scale < 1024 {
+                    // `squeezeSystemToFit`'s second loop
+                    // (`horizontalspacing.cpp:160-182`): the chord/rest
+                    // segment itself is shrunk, so even its incompressible
+                    // minimum scales, with no duration spring left. The note
+                    // demand gives first: lyric and chord-symbol distances
+                    // (`segment_text_minima`) never shrink, and the system
+                    // overflows instead when even they no longer fit the page.
+                    let minimum = staves
+                        .iter()
+                        .filter_map(|atom| atom.segment_minima.get(segment))
+                        .copied()
+                        .max()
+                        .unwrap_or(0)
+                        .clamp(0, span);
+                    let text = staves
+                        .iter()
+                        .filter_map(|atom| atom.segment_text_minima.get(segment))
+                        .copied()
+                        .max()
+                        .unwrap_or(0)
+                        .clamp(0, span);
+                    (minimum * system.min_scale / 1024).max(text)
+                        + (span - minimum) * system.scale / 1024
                 } else if system.scale < 1024 {
                     let minimum = staves
                         .iter()
@@ -6560,6 +6584,7 @@ mod tests {
             first: 0,
             count: 1,
             scale: 1024,
+            min_scale: 1024,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -6589,6 +6614,7 @@ mod tests {
             first: 0,
             count: 1,
             scale: 512,
+            min_scale: 1024,
             y: 0,
             page: 0,
             height: 4 * SP,
