@@ -4274,15 +4274,6 @@ fn autoplace_direction_run(
     } else {
         spec.min_vertical_distance
     };
-    let mut bounds: Option<(i32, i32, i32, i32)> = None;
-    for item in &out.items[start..] {
-        if let Some((x0, y0, x1, y1)) = item.bbox(out) {
-            bounds = Some(match bounds {
-                None => (x0, y0, x1, y1),
-                Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
-            });
-        }
-    }
     let is_mark = out.items[start..]
         .iter()
         .any(|item| item.kind == ItemKind::RehearsalMark);
@@ -4291,18 +4282,30 @@ fn autoplace_direction_run(
     } else {
         0
     };
-    let dy = bounds.map_or(0, |(x0, y0, x1, y1)| {
+    // `Autoplace` measures the item's *shape*, element by element, against
+    // the skyline (`autoplace.cpp:75,101-119`, `shape.cpp:221-245`): only the
+    // parts that overlap horizontally constrain. Unioning the whole run into
+    // one box let the tall metronome symbol of a tempo text decide the
+    // clearance of its words, which sit far to the right (Minuit chrétien:
+    // the dynamic under "Andante" pushed the whole tempo up against the
+    // symbol instead of the letter above it). Each item takes the largest
+    // constraint it actually meets.
+    let mut dy = 0;
+    for item in &out.items[start..] {
+        let Some((x0, y0, x1, y1)) = item.bbox(out) else {
+            continue;
+        };
         if below {
             let Some(south) = base.south().max_at(x0, x1, clearance) else {
-                return 0;
+                continue;
             };
             // The item's **top** edge must clear the skyline's lowest ink:
             // using its bottom put a dynamic on top of the lyrics below
             // the staff (visible on the Morandi page).
-            (south + staff_y + min_distance - y0).max(0)
+            dy = dy.max((south + staff_y + min_distance - y0).max(0));
         } else {
             let Some(north) = base.north().min_at(x0, x1, clearance) else {
-                return 0;
+                continue;
             };
             // MuseScore measures the distance from the skyline to the whole
             // incoming shape and moves it up by that gap plus `minDistance`
@@ -4311,9 +4314,9 @@ fn autoplace_direction_run(
             // the north skyline: using its top only subtracted one
             // `minVerticalDistance` and drew a tempo over the staff text at
             // the same segment (moonlight measure 1).
-            (north + staff_y - min_distance - y1).min(0)
+            dy = dy.min((north + staff_y - min_distance - y1).min(0));
         }
-    });
+    }
     for item in &mut out.items[start..] {
         item.translate_y(dy);
     }
@@ -4505,16 +4508,40 @@ fn place_directions(
             );
         }
     }
-    let mut measure_x = left;
-    let mut event_offset = 0;
+    // MuseScore lays out the segment annotations of every measure first
+    // (dynamics, expression, hairpins; `SystemLayout::layoutSystemElements`
+    // calls `layoutDynamicExpressionAndHairpins`, `systemlayout.cpp:1276`)
+    // and the system tempo texts afterwards (`:1345-1350`). Keeping the
+    // measure order for tempo put it on the skyline before a later measure's
+    // dynamic, so the dynamic was pushed above the words instead of the
+    // words above the dynamic (Minuit chrétien: `p` under "Andante").
+    let measure_xs: Vec<i32> = {
+        let mut xs = Vec::with_capacity(system.count);
+        let mut x = left;
+        for grid in grids.iter().take(system.count) {
+            xs.push(x);
+            x += grid.end();
+        }
+        xs
+    };
+    let event_offsets: Vec<usize> = {
+        let mut offsets = Vec::with_capacity(system.count);
+        let mut offset = 0;
+        for atom in &atoms[system.first..system.first + system.count] {
+            offsets.push(offset);
+            offset += atom.events.len();
+        }
+        offsets
+    };
+    let mut order: Vec<(usize, usize)> = Vec::new();
     for (measure, atom) in atoms[system.first..system.first + system.count]
         .iter()
         .enumerate()
     {
         // Stable key: dynamic (0); rehearsal mark sharing a segment with a tempo,
         // so layoutTempoText aligns right of it (tlayout.cpp:5580-5598) (1); rest (2).
-        let mut order: Vec<usize> = (0..atom.directions.len()).collect();
-        order.sort_by_key(|&i| {
+        let mut indices: Vec<usize> = (0..atom.directions.len()).collect();
+        indices.sort_by_key(|&i| {
             let d = &atom.directions[i];
             match &d.kind {
                 DirectionKind::Dynamic { .. } => 0,
@@ -4528,522 +4555,544 @@ fn place_directions(
                 _ => 2,
             }
         });
-        for index in order {
-            let direction = &atom.directions[index];
-            let mut below = direction.placement == Placement::Below;
-            // MuseScore 4.7.4 `dom/dynamic.cpp` placement(): vocal staves
-            // force dynamics above when `dynamicsHairpinsAboveForVocalStaves`
-            // is set (instrument id/group "voice").
-            if matches!(direction.kind, DirectionKind::Dynamic { .. })
-                && spec.dynamics_above_vocal_staves
-                && part < 64
-                && (spec.vocal_parts_mask & (1u64 << part)) != 0
+        order.extend(indices.into_iter().map(|index| (measure, index)));
+    }
+    // Stable sort: within each pass the measure order above is preserved.
+    // Tempo texts come after the measure annotations, rehearsal marks after
+    // them (`systemlayout.cpp:1276,1345-1350,1361-1363`) - except a mark of
+    // the tempo's own segment, which `layoutTempoText` reads to place the
+    // tempo beside it (`tlayout.cpp:5580-5598`), so that mark is laid out
+    // first, in pass 0.
+    order.sort_by_key(|&(measure, index)| {
+        let atom = &atoms[system.first + measure];
+        let direction = &atom.directions[index];
+        match &direction.kind {
+            DirectionKind::Tempo { .. } => 1,
+            DirectionKind::RehearsalMark { .. }
+                if !atom.directions.iter().any(|other| {
+                    other.segment == direction.segment
+                        && matches!(other.kind, DirectionKind::Tempo { .. })
+                }) =>
             {
-                below = false;
+                2
             }
-            let start = out.items.len();
-            out.set_measure(atom.ordinal, part);
-            out.set_note(None);
-            let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
-            match &direction.kind {
-                DirectionKind::Dynamic { glyph: name } => {
-                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
-                        continue;
-                    };
-                    // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
-                    // (`styledef.cpp` Sid::dynamicsSize, default 1.0, "percentage
-                    // of the standard size"), scaled by staff magnitude
-                    // (`dom/dynamic.cpp` uses `magS()`). A missing value means the
-                    // default (1.0), never the 10pt text-em formula: that formula
-                    // gave ~516 (half the natural SMuFL size) because a dynamic is
-                    // a music glyph, not text sized by `dynamicsFontSize` (which is
-                    // obsolete since 4.1, `styledef.cpp:1113-1115`).
-                    let size = spec.dynamics_size.unwrap_or(1.0);
-                    let mag = ((size * 1024.0) as i32 * staff_mag / 1024).max(1);
-                    // Use the SMuFL optical centre when the font declares one
-                    // (`dynamicslayout.cpp:87-96`).
-                    let optical = anchor(outline, "opticalCenter")
-                        .map(|(x, _)| units_to_fixed(x) * mag / 1024)
-                        .unwrap_or_else(|| {
-                            units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048
-                        });
-                    let origin_y = if below {
-                        y + STAFF_HEIGHT + DYNAMICS_POS_BELOW
-                    } else {
-                        y + DYNAMICS_POS_ABOVE
-                    };
-                    out.push(DisplayItem::glyph_mag(
-                        ItemKind::Dynamic,
-                        index,
-                        staff_x(x, x + head_centre - optical, staff_mag),
-                        origin_y,
-                        mag,
+            _ => 0,
+        }
+    });
+    for (measure, index) in order {
+        let atom = &atoms[system.first + measure];
+        let measure_x = measure_xs[measure];
+        let event_offset = event_offsets[measure];
+        let direction = &atom.directions[index];
+        let mut below = direction.placement == Placement::Below;
+        // MuseScore 4.7.4 `dom/dynamic.cpp` placement(): vocal staves
+        // force dynamics above when `dynamicsHairpinsAboveForVocalStaves`
+        // is set (instrument id/group "voice").
+        if matches!(direction.kind, DirectionKind::Dynamic { .. })
+            && spec.dynamics_above_vocal_staves
+            && part < 64
+            && (spec.vocal_parts_mask & (1u64 << part)) != 0
+        {
+            below = false;
+        }
+        let start = out.items.len();
+        out.set_measure(atom.ordinal, part);
+        out.set_note(None);
+        let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
+        match &direction.kind {
+            DirectionKind::Dynamic { glyph: name } => {
+                let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                    continue;
+                };
+                // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
+                // (`styledef.cpp` Sid::dynamicsSize, default 1.0, "percentage
+                // of the standard size"), scaled by staff magnitude
+                // (`dom/dynamic.cpp` uses `magS()`). A missing value means the
+                // default (1.0), never the 10pt text-em formula: that formula
+                // gave ~516 (half the natural SMuFL size) because a dynamic is
+                // a music glyph, not text sized by `dynamicsFontSize` (which is
+                // obsolete since 4.1, `styledef.cpp:1113-1115`).
+                let size = spec.dynamics_size.unwrap_or(1.0);
+                let mag = ((size * 1024.0) as i32 * staff_mag / 1024).max(1);
+                // Use the SMuFL optical centre when the font declares one
+                // (`dynamicslayout.cpp:87-96`).
+                let optical = anchor(outline, "opticalCenter")
+                    .map(|(x, _)| units_to_fixed(x) * mag / 1024)
+                    .unwrap_or_else(|| {
+                        units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048
+                    });
+                let origin_y = if below {
+                    y + STAFF_HEIGHT + DYNAMICS_POS_BELOW
+                } else {
+                    y + DYNAMICS_POS_ABOVE
+                };
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::Dynamic,
+                    index,
+                    staff_x(x, x + head_centre - optical, staff_mag),
+                    origin_y,
+                    mag,
+                ));
+            }
+            DirectionKind::Breath { glyph: name } =>
+            // Port of `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`):
+            // a caesura is centred on its half symbol height, a comma
+            // sits half a staff space above (or below) the staff, and
+            // `posX = -bbox.right()` puts the symbol's right edge on the
+            // breath segment.
+            {
+                let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                    continue;
+                };
+                let height = units_to_fixed(outline.bbox[3] - outline.bbox[1]);
+                let caesura = name.starts_with("caesura");
+                let origin_y = if caesura {
+                    y + if below { STAFF_HEIGHT } else { 0 } + height / 2
+                } else if below {
+                    y + STAFF_HEIGHT + SP / 2 + height
+                } else {
+                    y - SP / 2
+                };
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::Breath,
+                    index,
+                    staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag),
+                    origin_y,
+                    1024,
+                ));
+            }
+            DirectionKind::Fermata {
+                glyph: name,
+                anchor,
+            } => {
+                // // Port of `TLayout::layoutFermata` (`tlayout.cpp:1890-
+                // 1950`): the symbol is centred on the chord or rest and
+                // sits half a spatium outside the staff
+                // (`fermataPosAbove`/`fermataPosBelow`, -0.5/+0.5 sp,
+                // `styledef.cpp:1954-1955`); autoplace then clears the
+                // staff shape by `fermataMinDistance` (0.4 sp, `:1956`).
+                let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                    continue;
+                };
+                let centre = match anchor {
+                    crate::atoms::FermataAnchor::Offset(dx) => x + staff_len(*dx, staff_mag),
+                    crate::atoms::FermataAnchor::MeasureRest => {
+                        let header = measure_header_end(atom, events, event_offset, measure_x)
+                            .max(measure_x);
+                        (header + measure_x + grids[measure].end()) / 2
+                    }
+                };
+                let half =
+                    staff_len(units_to_fixed(outline.bbox[2] - outline.bbox[0]), staff_mag) / 2;
+                let origin_y = if below {
+                    y + STAFF_HEIGHT + SP / 2
+                } else {
+                    y - SP / 2
+                };
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::Fermata,
+                    index,
+                    centre - half,
+                    origin_y,
+                    staff_mag,
+                ));
+            }
+            DirectionKind::StaffText { text, style } => {
+                // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
+                // is normal (`styledef.cpp:1316-1319`).
+                let staff_text_em = text_font_em(spec, style.font_size(), true);
+                let baseline = if below {
+                    y + STAFF_HEIGHT + STAFF_TEXT_POS_BELOW
+                } else {
+                    y + STAFF_TEXT_POS_ABOVE
+                };
+                let text = display_text(text);
+                if text.is_empty() {
+                    continue;
+                }
+                // MuseScore 4.7.4 only limits text to a parent width for
+                // items with `layoutToParentWidth()` (frames and pages,
+                // `textlayout.cpp:56,84,174-199`); a StaffText is a
+                // segment child (`tlayout.cpp:5108-5126`), so upstream
+                // draws a long run past the system and clips it at the
+                // page edge. The serve protocol delivers whole pages, so
+                // keep the run inside the printable area: shift it to
+                // the left margin when needed and wrap it to the
+                // printable width, stacking extra lines above the
+                // anchored one.
+                let mut lines = Vec::new();
+                let staff_text_adv = staff_len(staff_text_em, staff_mag);
+                for logical in text.split('\n') {
+                    lines.extend(crate::credits::wrap_line(
+                        logical,
+                        staff_text_adv,
+                        spec.printable_width,
                     ));
                 }
-                DirectionKind::Breath { glyph: name } =>
-                // Port of `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`):
-                // a caesura is centred on its half symbol height, a comma
-                // sits half a staff space above (or below) the staff, and
-                // `posX = -bbox.right()` puts the symbol's right edge on the
-                // breath segment.
-                {
-                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
-                        continue;
-                    };
-                    let height = units_to_fixed(outline.bbox[3] - outline.bbox[1]);
-                    let caesura = name.starts_with("caesura");
-                    let origin_y = if caesura {
-                        y + if below { STAFF_HEIGHT } else { 0 } + height / 2
-                    } else if below {
-                        y + STAFF_HEIGHT + SP / 2 + height
-                    } else {
-                        y - SP / 2
-                    };
-                    out.push(DisplayItem::glyph_mag(
-                        ItemKind::Breath,
-                        index,
-                        staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag),
-                        origin_y,
-                        1024,
-                    ));
-                }
-                DirectionKind::Fermata {
-                    glyph: name,
-                    anchor,
-                } => {
-                    // // Port of `TLayout::layoutFermata` (`tlayout.cpp:1890-
-                    // 1950`): the symbol is centred on the chord or rest and
-                    // sits half a spatium outside the staff
-                    // (`fermataPosAbove`/`fermataPosBelow`, -0.5/+0.5 sp,
-                    // `styledef.cpp:1954-1955`); autoplace then clears the
-                    // staff shape by `fermataMinDistance` (0.4 sp, `:1956`).
-                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
-                        continue;
-                    };
-                    let centre = match anchor {
-                        crate::atoms::FermataAnchor::Offset(dx) => x + staff_len(*dx, staff_mag),
-                        crate::atoms::FermataAnchor::MeasureRest => {
-                            let header = measure_header_end(atom, events, event_offset, measure_x)
-                                .max(measure_x);
-                            (header + measure_x + grids[measure].end()) / 2
-                        }
-                    };
-                    let half =
-                        staff_len(units_to_fixed(outline.bbox[2] - outline.bbox[0]), staff_mag) / 2;
-                    let origin_y = if below {
-                        y + STAFF_HEIGHT + SP / 2
-                    } else {
-                        y - SP / 2
-                    };
-                    out.push(DisplayItem::glyph_mag(
-                        ItemKind::Fermata,
-                        index,
-                        centre - half,
-                        origin_y,
-                        staff_mag,
-                    ));
-                }
-                DirectionKind::StaffText { text, style } => {
-                    // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
-                    // is normal (`styledef.cpp:1316-1319`).
-                    let staff_text_em = text_font_em(spec, style.font_size(), true);
-                    let baseline = if below {
-                        y + STAFF_HEIGHT + STAFF_TEXT_POS_BELOW
-                    } else {
-                        y + STAFF_TEXT_POS_ABOVE
-                    };
-                    let text = display_text(text);
-                    if text.is_empty() {
-                        continue;
-                    }
-                    // MuseScore 4.7.4 only limits text to a parent width for
-                    // items with `layoutToParentWidth()` (frames and pages,
-                    // `textlayout.cpp:56,84,174-199`); a StaffText is a
-                    // segment child (`tlayout.cpp:5108-5126`), so upstream
-                    // draws a long run past the system and clips it at the
-                    // page edge. The serve protocol delivers whole pages, so
-                    // keep the run inside the printable area: shift it to
-                    // the left margin when needed and wrap it to the
-                    // printable width, stacking extra lines above the
-                    // anchored one.
-                    let mut lines = Vec::new();
-                    let staff_text_adv = staff_len(staff_text_em, staff_mag);
-                    for logical in text.split('\n') {
-                        lines.extend(crate::credits::wrap_line(
-                            logical,
-                            staff_text_adv,
-                            spec.printable_width,
-                        ));
-                    }
-                    let widest = lines
-                        .iter()
-                        .map(|line| text_run_width(line, staff_text_adv, false))
-                        .max()
-                        .unwrap_or(0);
-                    let left = spec.margin_left;
-                    let right = spec.margin_left + spec.printable_width;
-                    let text_x = x.clamp(left, right.saturating_sub(widest));
-                    let step = staff_text_em.max(1);
-                    for (index, line) in lines.iter().enumerate() {
-                        let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
-                        place_text_baseline(
-                            out,
-                            ItemKind::StaffText,
-                            line,
-                            text_x,
-                            line_baseline,
-                            staff_text_em,
-                            false,
-                            0,
-                            staff_mag,
-                        );
-                    }
-                }
-                DirectionKind::RehearsalMark { text, frame } => {
-                    // `rehearsalMarkAlign` is HCENTER/BASELINE and
-                    // `rehearsalMarkFontStyle` is BOLD
-                    // (`styledef.cpp:1366,1368`, `tlayout.cpp:4436`).
-                    let baseline = if below {
-                        y + STAFF_HEIGHT + REHEARSAL_MARK_POS_BELOW
-                    } else {
-                        y + REHEARSAL_MARK_POS_ABOVE
-                    };
+                let widest = lines
+                    .iter()
+                    .map(|line| text_run_width(line, staff_text_adv, false))
+                    .max()
+                    .unwrap_or(0);
+                let left = spec.margin_left;
+                let right = spec.margin_left + spec.printable_width;
+                let text_x = x.clamp(left, right.saturating_sub(widest));
+                let step = staff_text_em.max(1);
+                for (index, line) in lines.iter().enumerate() {
+                    let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
                     place_text_baseline(
                         out,
-                        ItemKind::RehearsalMark,
-                        text,
-                        x,
-                        baseline,
-                        rehearsal_em,
-                        true,
-                        1,
-                        staff_mag,
-                    );
-                    // `TextBase::layoutFrame` (`textbase.cpp:1837-1869`):
-                    // frame = ink bbox grown by padding + half the pen width;
-                    // a square frame is widened to height if needed. `tdraw.cpp:
-                    // 1702-1725` strokes that rectangle with `frameWidth` and
-                    // no brush. Four thin rects keep the existing SVG/raster
-                    // backends (which only fill rects) faithful to the pen.
-                    if *frame == RehearsalFrame::Rectangle && spec.rehearsal_mark_frame_width > 0 {
-                        let ink = bbox_of_items(&out.items[start..], out);
-                        let pad = spec.rehearsal_mark_frame_padding;
-                        let stroke = spec.rehearsal_mark_frame_width;
-                        let (mut x0, y0, mut x1, y1) = match ink {
-                            Some((x0, y0, x1, y1)) => (
-                                x0 - pad - stroke,
-                                y0 - pad - stroke,
-                                x1 + pad + stroke,
-                                y1 + pad + stroke,
-                            ),
-                            None => continue,
-                        };
-                        if y1 - y0 > x1 - x0 {
-                            let extra = (y1 - y0 - (x1 - x0)) / 2;
-                            x0 -= extra;
-                            x1 += extra;
-                        }
-                        out.push(DisplayItem::rect(
-                            ItemKind::RehearsalMark,
-                            x0,
-                            y0,
-                            x1 - x0,
-                            stroke,
-                        ));
-                        out.push(DisplayItem::rect(
-                            ItemKind::RehearsalMark,
-                            x0,
-                            y1 - stroke,
-                            x1 - x0,
-                            stroke,
-                        ));
-                        out.push(DisplayItem::rect(
-                            ItemKind::RehearsalMark,
-                            x0,
-                            y0,
-                            stroke,
-                            y1 - y0,
-                        ));
-                        out.push(DisplayItem::rect(
-                            ItemKind::RehearsalMark,
-                            x1 - stroke,
-                            y0,
-                            stroke,
-                            y1 - y0,
-                        ));
-                        last_mark = Some((direction.measure, direction.segment, x1, baseline));
-                    } else {
-                        last_mark = None;
-                    }
-                }
-                DirectionKind::Volta {
-                    text,
-                    start_measure,
-                    end_measure,
-                    start_segment,
-                    end_segment,
-                    closed,
-                } => {
-                    // `voltaPosition` is left aligned and `voltaPosAbove`
-                    // puts the label 3 sp above the staff
-                    // (`styledef.cpp:633,613`, `tlayout.cpp:6498`).
-                    let baseline = if below {
-                        y + STAFF_HEIGHT - VOLTA_POS_ABOVE
-                    } else {
-                        y + VOLTA_POS_ABOVE
-                    };
-                    // `TLayout::layoutVoltaSegment` (`tlayout.cpp:6498`) draws
-                    // the bracket over the spanner's measures, with a hook
-                    // down at its left end and, for a closed volta, one at
-                    // its right end. One bracket per system: if the spanner
-                    // started in an earlier system, the first measure carried
-                    // by this system draws the continuation, without a label.
-                    let starts_here = atom.ordinal == *start_measure;
-                    if measure > 0 && !starts_here {
-                        continue;
-                    }
-                    let start_bar_x = if starts_here && *start_segment != 0 {
-                        let base = grids[measure]
-                            .bases
-                            .get(usize::from(*start_segment))
-                            .copied()
-                            .unwrap_or(direction.x);
-                        shared_segment_x(base, *start_segment, &grids[measure], measure_x)
-                    } else {
-                        // On a system start, begin after the generated
-                        // clef/key header instead of at the staff's left
-                        // edge; inside a system this is the bar line itself.
-                        measure_header_end(atom, events, event_offset, measure_x).max(measure_x)
-                    };
-                    // Let the bracket start just right of the bar stroke and
-                    // stop just left of the closing one: the hooks belong
-                    // inside the measure, not on top of the bar line.
-                    let start_x = start_bar_x + THIN_BARLINE_WIDTH / 2;
-                    let end_local = end_measure.saturating_sub(system.first);
-                    let clipped = end_local >= system.count;
-                    let end_bar_x = if clipped {
-                        // A volta crossing a system ends at that system's
-                        // right edge, like MuseScore's split segments, and
-                        // has no right hook here.
-                        left + grids.iter().map(|grid| grid.end()).sum::<i32>()
-                    } else {
-                        let prefix = grids[..end_local]
-                            .iter()
-                            .map(|grid| grid.end())
-                            .sum::<i32>();
-                        let bar_x = if *end_segment == u16::MAX {
-                            grids[end_local].end()
-                        } else {
-                            grids[end_local]
-                                .xs
-                                .get(usize::from(*end_segment))
-                                .copied()
-                                .unwrap_or_else(|| grids[end_local].end())
-                        };
-                        left + prefix + bar_x
-                    };
-                    let end_x = end_bar_x - THIN_BARLINE_WIDTH / 2;
-                    let width = end_x - start_x;
-                    if width <= 0 {
-                        continue;
-                    }
-                    let line_y = if below {
-                        baseline + volta_em
-                    } else {
-                        baseline - volta_em
-                    };
-                    let hook_width = THIN_BARLINE_WIDTH;
-                    let hook_height = volta_em.max(SP);
-                    let hook_y = if below { line_y - hook_height } else { line_y };
-                    out.push(DisplayItem::rect(
-                        ItemKind::Volta,
-                        start_x - hook_width / 2,
-                        hook_y,
-                        hook_width,
-                        hook_height,
-                    ));
-                    if *closed && !clipped {
-                        out.push(DisplayItem::rect(
-                            ItemKind::Volta,
-                            end_x - hook_width / 2,
-                            hook_y,
-                            hook_width,
-                            hook_height,
-                        ));
-                    }
-                    out.push(DisplayItem::rect(
-                        ItemKind::Volta,
-                        start_x,
-                        line_y,
-                        width,
-                        THIN_BARLINE_WIDTH / 2,
-                    ));
-                    if starts_here {
-                        place_text_baseline(
-                            out,
-                            ItemKind::Volta,
-                            text,
-                            start_x + SP / 4,
-                            baseline,
-                            volta_em,
-                            false,
-                            0,
-                            staff_mag,
-                        );
-                    }
-                }
-                DirectionKind::Harmony { text, .. } => {
-                    // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
-                    // chord-symbol style uses its own 12 pt size and position.
-                    let baseline = if below {
-                        y + STAFF_HEIGHT + HARMONY_POS_BELOW
-                    } else {
-                        y + HARMONY_POS_ABOVE
-                    };
-                    place_text_baseline(
-                        out,
-                        ItemKind::Harmony,
-                        text,
-                        x,
-                        baseline,
-                        harmony_em,
+                        ItemKind::StaffText,
+                        line,
+                        text_x,
+                        line_baseline,
+                        staff_text_em,
                         false,
                         0,
                         staff_mag,
                     );
                 }
-                DirectionKind::Tempo { text } => {
-                    // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
-                    // BOLD (`styledef.cpp:1146,1152`).
-                    let mut baseline = if below {
-                        y + STAFF_HEIGHT + TEMPO_POS_BELOW
-                    } else {
-                        y + TEMPO_POS_ABOVE
+            }
+            DirectionKind::RehearsalMark { text, frame } => {
+                // `rehearsalMarkAlign` is HCENTER/BASELINE and
+                // `rehearsalMarkFontStyle` is BOLD
+                // (`styledef.cpp:1366,1368`, `tlayout.cpp:4436`).
+                let baseline = if below {
+                    y + STAFF_HEIGHT + REHEARSAL_MARK_POS_BELOW
+                } else {
+                    y + REHEARSAL_MARK_POS_ABOVE
+                };
+                place_text_baseline(
+                    out,
+                    ItemKind::RehearsalMark,
+                    text,
+                    x,
+                    baseline,
+                    rehearsal_em,
+                    true,
+                    1,
+                    staff_mag,
+                );
+                // `TextBase::layoutFrame` (`textbase.cpp:1837-1869`):
+                // frame = ink bbox grown by padding + half the pen width;
+                // a square frame is widened to height if needed. `tdraw.cpp:
+                // 1702-1725` strokes that rectangle with `frameWidth` and
+                // no brush. Four thin rects keep the existing SVG/raster
+                // backends (which only fill rects) faithful to the pen.
+                if *frame == RehearsalFrame::Rectangle && spec.rehearsal_mark_frame_width > 0 {
+                    let ink = bbox_of_items(&out.items[start..], out);
+                    let pad = spec.rehearsal_mark_frame_padding;
+                    let stroke = spec.rehearsal_mark_frame_width;
+                    let (mut x0, y0, mut x1, y1) = match ink {
+                        Some((x0, y0, x1, y1)) => (
+                            x0 - pad - stroke,
+                            y0 - pad - stroke,
+                            x1 + pad + stroke,
+                            y1 + pad + stroke,
+                        ),
+                        None => continue,
                     };
-                    let mut pen = x;
-                    // Beside a rehearsal mark of the SAME segment:
-                    // `TLayout::layoutTempoText` (`tlayout.cpp:5580-5598`)
-                    // moves the tempo to the right of the mark's box (with
-                    // half a spatium of padding) when
-                    // `TEMPO_ALIGN_RIGHT_OF_REHEARSAL_MARK` is set, which
-                    // `TempoText::propertyDefault` makes true
-                    // (`tempotext.cpp`). It never looks at another segment:
-                    // a mark of a later measure is autoplaced after the
-                    // tempo (`systemlayout.cpp:1361-1363`) and therefore
-                    // stacks above it.
-                    if !below {
-                        let width = tempo_run_width(text, tempo_em, tempo_symbol_em, staff_mag);
-                        let beside = last_mark
-                            .filter(|&(measure, segment, _, _)| {
-                                measure == direction.measure && segment == direction.segment
-                            })
-                            .map(|(_, _, right, mark_baseline)| (right, mark_baseline));
-                        if let Some((right, mark_baseline)) = beside {
-                            // Half a spatium of padding, as in the 4.7.4 reference.
-                            let start = right + spec.rehearsal_mark_min_distance;
-                            if start + width <= spec.margin_left + spec.printable_width {
-                                pen = start;
-                                baseline = mark_baseline;
-                            }
+                    if y1 - y0 > x1 - x0 {
+                        let extra = (y1 - y0 - (x1 - x0)) / 2;
+                        x0 -= extra;
+                        x1 += extra;
+                    }
+                    out.push(DisplayItem::rect(
+                        ItemKind::RehearsalMark,
+                        x0,
+                        y0,
+                        x1 - x0,
+                        stroke,
+                    ));
+                    out.push(DisplayItem::rect(
+                        ItemKind::RehearsalMark,
+                        x0,
+                        y1 - stroke,
+                        x1 - x0,
+                        stroke,
+                    ));
+                    out.push(DisplayItem::rect(
+                        ItemKind::RehearsalMark,
+                        x0,
+                        y0,
+                        stroke,
+                        y1 - y0,
+                    ));
+                    out.push(DisplayItem::rect(
+                        ItemKind::RehearsalMark,
+                        x1 - stroke,
+                        y0,
+                        stroke,
+                        y1 - y0,
+                    ));
+                    last_mark = Some((direction.measure, direction.segment, x1, baseline));
+                } else {
+                    last_mark = None;
+                }
+            }
+            DirectionKind::Volta {
+                text,
+                start_measure,
+                end_measure,
+                start_segment,
+                end_segment,
+                closed,
+            } => {
+                // `voltaPosition` is left aligned and `voltaPosAbove`
+                // puts the label 3 sp above the staff
+                // (`styledef.cpp:633,613`, `tlayout.cpp:6498`).
+                let baseline = if below {
+                    y + STAFF_HEIGHT - VOLTA_POS_ABOVE
+                } else {
+                    y + VOLTA_POS_ABOVE
+                };
+                // `TLayout::layoutVoltaSegment` (`tlayout.cpp:6498`) draws
+                // the bracket over the spanner's measures, with a hook
+                // down at its left end and, for a closed volta, one at
+                // its right end. One bracket per system: if the spanner
+                // started in an earlier system, the first measure carried
+                // by this system draws the continuation, without a label.
+                let starts_here = atom.ordinal == *start_measure;
+                if measure > 0 && !starts_here {
+                    continue;
+                }
+                let start_bar_x = if starts_here && *start_segment != 0 {
+                    let base = grids[measure]
+                        .bases
+                        .get(usize::from(*start_segment))
+                        .copied()
+                        .unwrap_or(direction.x);
+                    shared_segment_x(base, *start_segment, &grids[measure], measure_x)
+                } else {
+                    // On a system start, begin after the generated
+                    // clef/key header instead of at the staff's left
+                    // edge; inside a system this is the bar line itself.
+                    measure_header_end(atom, events, event_offset, measure_x).max(measure_x)
+                };
+                // Let the bracket start just right of the bar stroke and
+                // stop just left of the closing one: the hooks belong
+                // inside the measure, not on top of the bar line.
+                let start_x = start_bar_x + THIN_BARLINE_WIDTH / 2;
+                let end_local = end_measure.saturating_sub(system.first);
+                let clipped = end_local >= system.count;
+                let end_bar_x = if clipped {
+                    // A volta crossing a system ends at that system's
+                    // right edge, like MuseScore's split segments, and
+                    // has no right hook here.
+                    left + grids.iter().map(|grid| grid.end()).sum::<i32>()
+                } else {
+                    let prefix = grids[..end_local]
+                        .iter()
+                        .map(|grid| grid.end())
+                        .sum::<i32>();
+                    let bar_x = if *end_segment == u16::MAX {
+                        grids[end_local].end()
+                    } else {
+                        grids[end_local]
+                            .xs
+                            .get(usize::from(*end_segment))
+                            .copied()
+                            .unwrap_or_else(|| grids[end_local].end())
+                    };
+                    left + prefix + bar_x
+                };
+                let end_x = end_bar_x - THIN_BARLINE_WIDTH / 2;
+                let width = end_x - start_x;
+                if width <= 0 {
+                    continue;
+                }
+                let line_y = if below {
+                    baseline + volta_em
+                } else {
+                    baseline - volta_em
+                };
+                let hook_width = THIN_BARLINE_WIDTH;
+                let hook_height = volta_em.max(SP);
+                let hook_y = if below { line_y - hook_height } else { line_y };
+                out.push(DisplayItem::rect(
+                    ItemKind::Volta,
+                    start_x - hook_width / 2,
+                    hook_y,
+                    hook_width,
+                    hook_height,
+                ));
+                if *closed && !clipped {
+                    out.push(DisplayItem::rect(
+                        ItemKind::Volta,
+                        end_x - hook_width / 2,
+                        hook_y,
+                        hook_width,
+                        hook_height,
+                    ));
+                }
+                out.push(DisplayItem::rect(
+                    ItemKind::Volta,
+                    start_x,
+                    line_y,
+                    width,
+                    THIN_BARLINE_WIDTH / 2,
+                ));
+                if starts_here {
+                    place_text_baseline(
+                        out,
+                        ItemKind::Volta,
+                        text,
+                        start_x + SP / 4,
+                        baseline,
+                        volta_em,
+                        false,
+                        0,
+                        staff_mag,
+                    );
+                }
+            }
+            DirectionKind::Harmony { text, .. } => {
+                // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
+                // chord-symbol style uses its own 12 pt size and position.
+                let baseline = if below {
+                    y + STAFF_HEIGHT + HARMONY_POS_BELOW
+                } else {
+                    y + HARMONY_POS_ABOVE
+                };
+                place_text_baseline(
+                    out,
+                    ItemKind::Harmony,
+                    text,
+                    x,
+                    baseline,
+                    harmony_em,
+                    false,
+                    0,
+                    staff_mag,
+                );
+            }
+            DirectionKind::Tempo { text } => {
+                // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
+                // BOLD (`styledef.cpp:1146,1152`).
+                let mut baseline = if below {
+                    y + STAFF_HEIGHT + TEMPO_POS_BELOW
+                } else {
+                    y + TEMPO_POS_ABOVE
+                };
+                let mut pen = x;
+                // Beside a rehearsal mark of the SAME segment:
+                // `TLayout::layoutTempoText` (`tlayout.cpp:5580-5598`)
+                // moves the tempo to the right of the mark's box (with
+                // half a spatium of padding) when
+                // `TEMPO_ALIGN_RIGHT_OF_REHEARSAL_MARK` is set, which
+                // `TempoText::propertyDefault` makes true
+                // (`tempotext.cpp`). It never looks at another segment:
+                // a mark of a later measure is autoplaced after the
+                // tempo (`systemlayout.cpp:1361-1363`) and therefore
+                // stacks above it.
+                if !below {
+                    let width = tempo_run_width(text, tempo_em, tempo_symbol_em, staff_mag);
+                    let beside = last_mark
+                        .filter(|&(measure, segment, _, _)| {
+                            measure == direction.measure && segment == direction.segment
+                        })
+                        .map(|(_, _, right, mark_baseline)| (right, mark_baseline));
+                    if let Some((right, mark_baseline)) = beside {
+                        // Half a spatium of padding, as in the 4.7.4 reference.
+                        let start = right + spec.rehearsal_mark_min_distance;
+                        if start + width <= spec.margin_left + spec.printable_width {
+                            pen = start;
+                            baseline = mark_baseline;
                         }
                     }
-                    for (symbol, text) in tempo_parts(text) {
-                        if let Some(name) = symbol {
-                            if let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) {
-                                let mag = (tempo_symbol_em / 4).max(1);
-                                out.push(DisplayItem::glyph_mag(
-                                    ItemKind::Tempo,
-                                    index,
-                                    pen,
-                                    baseline,
-                                    mag,
-                                ));
-                                pen += staff_len(
-                                    units_to_fixed(outline.bbox[2] - outline.bbox[0]) * mag / 1024,
-                                    staff_mag,
-                                );
-                                continue;
-                            }
-                        }
-                        if !text.is_empty() {
-                            place_text_baseline(
-                                out,
+                }
+                for (symbol, text) in tempo_parts(text) {
+                    if let Some(name) = symbol {
+                        if let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) {
+                            let mag = (tempo_symbol_em / 4).max(1);
+                            out.push(DisplayItem::glyph_mag(
                                 ItemKind::Tempo,
-                                &text,
+                                index,
                                 pen,
                                 baseline,
-                                tempo_em,
-                                true,
-                                0,
+                                mag,
+                            ));
+                            pen += staff_len(
+                                units_to_fixed(outline.bbox[2] - outline.bbox[0]) * mag / 1024,
                                 staff_mag,
                             );
-                            pen += staff_len(text_run_width(&text, tempo_em, true), staff_mag);
+                            continue;
                         }
                     }
-                }
-            }
-            let mut moved = 0;
-            if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
-                // A LilyPond `ChordNames` line keeps one baseline for every
-                // symbol: autoplacing each label against the previous one
-                // stacked "Am" above "Am" above "Am" in Encantada.
-                moved = autoplace_direction_run(out, start, y, below, &base, spec);
-            }
-            if matches!(&direction.kind, DirectionKind::RehearsalMark { .. }) {
-                if let Some((_, _, _, ref mut baseline)) = last_mark {
-                    *baseline += moved;
-                }
-            }
-            if matches!(&direction.kind, DirectionKind::Volta { .. }) {
-                // Title-frame texts are drawn before the systems and are
-                // absent from the staff skyline. A volta bracket above the
-                // staff can run into them (Encantada's composer line): lift
-                // only a bracket that actually overlaps such a text, and
-                // only clear the ink it touches, so a bracket already below
-                // the title (repeat06) stays where the style puts it.
-                let mut bounds: Option<(i32, i32, i32, i32)> = None;
-                for item in &out.items[start..] {
-                    if let Some((x0, y0, x1, y1)) = item.bbox(out) {
-                        bounds = Some(match bounds {
-                            None => (x0, y0, x1, y1),
-                            Some(old) => {
-                                (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1))
-                            }
-                        });
-                    }
-                }
-                if let Some((x0, y0, x1, y1)) = bounds {
-                    let mut lift = 0;
-                    for &(cx0, cy0, cx1, cy1) in credit_boxes {
-                        if x1 > cx0 && x0 < cx1 && y1 > cy0 && y0 < cy1 {
-                            lift = lift.min(cy0 - spec.min_vertical_distance - y0);
-                        }
-                    }
-                    if lift < 0 {
-                        for item in &mut out.items[start..] {
-                            item.translate_y(lift);
-                        }
+                    if !text.is_empty() {
+                        place_text_baseline(
+                            out,
+                            ItemKind::Tempo,
+                            &text,
+                            pen,
+                            baseline,
+                            tempo_em,
+                            true,
+                            0,
+                            staff_mag,
+                        );
+                        pen += staff_len(text_run_width(&text, tempo_em, true), staff_mag);
                     }
                 }
             }
-            // `EngravingItem::pos()` is `ldata()->pos() + m_offset`
-            // (`engraving/dom/engravingitem.h`) : le décalage utilisateur
-            // s'ajoute après le placement automatique. L'autoplace mesure la
-            // forme sans ce décalage (`systemPos() - offset()`,
-            // `autoplace.cpp:210` de 5.0) et le remet dans l'entrée de skyline
-            // (`:219`). 4.7.4 le laisse dans la forme mesurée et ajoutée
-            // (`autoplace.cpp:78,121-123`), mais le témoin Adeste ne collisionne
-            // pas : les deux versions donnent la même position ici.
-            if let Some((dx, dy)) = direction.offset {
-                let (dx, dy) = (staff_len(dx, staff_mag), staff_len(dy, staff_mag));
-                for item in &mut out.items[start..] {
-                    item.translate(dx, dy);
-                }
-            }
-            base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
         }
-        measure_x += grids[measure].end();
-        event_offset += atom.events.len();
+        let mut moved = 0;
+        if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
+            // A LilyPond `ChordNames` line keeps one baseline for every
+            // symbol: autoplacing each label against the previous one
+            // stacked "Am" above "Am" above "Am" in Encantada.
+            moved = autoplace_direction_run(out, start, y, below, &base, spec);
+        }
+        if matches!(&direction.kind, DirectionKind::RehearsalMark { .. }) {
+            if let Some((_, _, _, ref mut baseline)) = last_mark {
+                *baseline += moved;
+            }
+        }
+        if matches!(&direction.kind, DirectionKind::Volta { .. }) {
+            // Title-frame texts are drawn before the systems and are
+            // absent from the staff skyline. A volta bracket above the
+            // staff can run into them (Encantada's composer line): lift
+            // only a bracket that actually overlaps such a text, and
+            // only clear the ink it touches, so a bracket already below
+            // the title (repeat06) stays where the style puts it.
+            let mut bounds: Option<(i32, i32, i32, i32)> = None;
+            for item in &out.items[start..] {
+                if let Some((x0, y0, x1, y1)) = item.bbox(out) {
+                    bounds = Some(match bounds {
+                        None => (x0, y0, x1, y1),
+                        Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
+                    });
+                }
+            }
+            if let Some((x0, y0, x1, y1)) = bounds {
+                let mut lift = 0;
+                for &(cx0, cy0, cx1, cy1) in credit_boxes {
+                    if x1 > cx0 && x0 < cx1 && y1 > cy0 && y0 < cy1 {
+                        lift = lift.min(cy0 - spec.min_vertical_distance - y0);
+                    }
+                }
+                if lift < 0 {
+                    for item in &mut out.items[start..] {
+                        item.translate_y(lift);
+                    }
+                }
+            }
+        }
+        // `EngravingItem::pos()` is `ldata()->pos() + m_offset`
+        // (`engraving/dom/engravingitem.h`) : le décalage utilisateur
+        // s'ajoute après le placement automatique. L'autoplace mesure la
+        // forme sans ce décalage (`systemPos() - offset()`,
+        // `autoplace.cpp:210` de 5.0) et le remet dans l'entrée de skyline
+        // (`:219`). 4.7.4 le laisse dans la forme mesurée et ajoutée
+        // (`autoplace.cpp:78,121-123`), mais le témoin Adeste ne collisionne
+        // pas : les deux versions donnent la même position ici.
+        if let Some((dx, dy)) = direction.offset {
+            let (dx, dy) = (staff_len(dx, staff_mag), staff_len(dy, staff_mag));
+            for item in &mut out.items[start..] {
+                item.translate(dx, dy);
+            }
+        }
+        base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
     }
 }
 

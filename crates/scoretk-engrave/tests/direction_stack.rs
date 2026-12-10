@@ -154,3 +154,44 @@ fn a_vocal_dynamic_stays_between_the_staff_and_a_tempo() {
         "the tempo must be stacked above the dynamic: dynamic {dynamic:?}, tempo {tempo:?}"
     );
 }
+
+#[test]
+fn a_tempo_stacks_above_a_dynamic_of_a_later_measure() {
+    // Dynamics of the whole system are laid out before tempo
+    // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1276,
+    // 1345-1350`), even when the tempo belongs to an earlier measure. Placing
+    // the tempo in measure order pushed a later dynamic above it (Minuit
+    // chrétien: `p` over "Andante").
+    let mut score = one_measure_score(&[Direction::Tempo]);
+    let track = Track::from_raw(0);
+    let note = score.add_note(Note::new(67, 14));
+    let mut chord = Chord::default();
+    chord.notes.push(note);
+    let mut chord_rest = ChordRest::chord(Duration::whole());
+    chord_rest.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+    segment.add_annotation(track, Annotation::Dynamic(Dynamic::new("p")));
+    let mut measure = Measure::new(1, Fraction::new(4, 4), Fraction::new(4, 4));
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let dynamic = bounds(&page, ItemKind::Dynamic);
+    // The metronome symbol may sit far left of the dynamic; every Tempo item
+    // that does overlap it horizontally must clear it.
+    for tempo in page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Tempo)
+        .filter_map(|item| item.bbox(&page))
+    {
+        if tempo.0 < dynamic.2 && dynamic.0 < tempo.2 {
+            assert!(
+                tempo.3 <= dynamic.1,
+                "the tempo must stack above the later dynamic: dynamic {dynamic:?}, tempo {tempo:?}"
+            );
+        }
+    }
+}
