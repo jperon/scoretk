@@ -5112,6 +5112,32 @@ fn place_directions(
                 item.translate(dx, dy);
             }
         }
+        // The centred placement of a rehearsal mark only knows its advance
+        // width, and both the frame (padding + pen) and the user offset above
+        // extend the drawn shape past it. Clamp the real ink, frame included,
+        // to the printable area; the left margin is applied last so a mark
+        // wider than the page keeps its start readable.
+        if matches!(&direction.kind, DirectionKind::RehearsalMark { .. }) {
+            if let Some((x0, _, x1, _)) = bbox_of_items(&out.items[start..], out) {
+                let left = spec.margin_left;
+                let right = spec.margin_left + spec.printable_width;
+                let mut dx = 0;
+                if x1 > right {
+                    dx = right - x1;
+                }
+                if x0 + dx < left {
+                    dx = left - x0;
+                }
+                if dx != 0 {
+                    for item in &mut out.items[start..] {
+                        item.translate(dx, 0);
+                    }
+                    if let Some((_, _, ref mut mark_right, _)) = last_mark {
+                        *mark_right += dx;
+                    }
+                }
+            }
+        }
         base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
     }
 }
