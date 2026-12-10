@@ -218,6 +218,24 @@ pub struct StyleSettings {
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:104,106`.
     pub lyrics_font_size: f64,
     pub lyrics_font_spatium_dependent: bool,
+    /// Tempo style (`tempoFontSize` 12 pt, `tempoFontStyle`, and
+    /// `tempoMusicalSymbolSize` 20 pt for the metronome `<sym>`).
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:1149,1152,2181`
+    // and `style/textstyle.cpp` (TEMPO maps `MusicalSymbolsSize` to
+    // `Pid::MUSIC_SYMBOL_SIZE`).
+    pub tempo_font_size: f64,
+    pub tempo_font_style: u8,
+    pub tempo_musical_symbol_size: f64,
+    /// Whether `musicalTextFont` is « Leland Text » (the text-metric variant
+    /// of the music font we carry). Other values (MScore Text, Bravura Text)
+    /// fall back to the notation Leland subset.
+    // Source: MuseScore 4.7.4 `styledef.cpp:591` (`musicalTextFont`).
+    pub musical_text_font_is_leland: bool,
+    /// Rehearsal-mark style (`rehearsalMarkFontSize` 14 pt,
+    /// `rehearsalMarkFontStyle` bold).
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:1363,1368`.
+    pub rehearsal_mark_font_size: f64,
+    pub rehearsal_mark_font_style: u8,
     /// Whether measure numbers follow the staff space
     /// (`measureNumberFontSpatiumDependent`). MuseScore 4.7.4 defaults to
     /// false (`engraving/style/styledef.cpp:1212`), but 4.7.3 and earlier
@@ -393,6 +411,13 @@ impl StyleSettings {
             // `styledef.cpp:104,106`: 10 pt, spatium-dependent.
             lyrics_font_size: 10.0,
             lyrics_font_spatium_dependent: true,
+            // `styledef.cpp:1149,1152,2181` and `:1363,1368`.
+            tempo_font_size: 12.0,
+            tempo_font_style: 1,
+            tempo_musical_symbol_size: 20.0,
+            musical_text_font_is_leland: true,
+            rehearsal_mark_font_size: 14.0,
+            rehearsal_mark_font_style: 1,
             // `styledef.cpp:1212` (4.7.4) is false; MuseScore 3.x scaled
             // measure numbers with the staff, and 4.x scores saved by 4.7.3
             // carry true in their style file.
@@ -548,6 +573,26 @@ impl StyleSettings {
             "lyricsOddFontSize" => Self::set_positive(&mut self.lyrics_font_size, value),
             "lyricsOddFontSpatiumDependent" => {
                 self.lyrics_font_spatium_dependent = flag(value);
+            }
+            "tempoFontSize" => Self::set_positive(&mut self.tempo_font_size, value),
+            "tempoFontStyle" => {
+                if let Ok(style) = value.parse::<u8>() {
+                    self.tempo_font_style = style;
+                }
+            }
+            "tempoMusicalSymbolSize" => {
+                Self::set_positive(&mut self.tempo_musical_symbol_size, value);
+            }
+            "musicalTextFont" => {
+                self.musical_text_font_is_leland = value.to_ascii_lowercase().starts_with("leland");
+            }
+            "rehearsalMarkFontSize" => {
+                Self::set_positive(&mut self.rehearsal_mark_font_size, value);
+            }
+            "rehearsalMarkFontStyle" => {
+                if let Ok(style) = value.parse::<u8>() {
+                    self.rehearsal_mark_font_style = style;
+                }
             }
             "measureNumberFontSpatiumDependent" => {
                 self.measure_number_font_spatium_dependent = flag(value);
@@ -783,6 +828,33 @@ mod tests {
         assert_eq!(style.page_even_top_margin_in, 0.0);
         style.set_value("Spatium", "0");
         assert!(style.spatium_mm > 0.0);
+    }
+
+    #[test]
+    fn tempo_and_rehearsal_mark_styles_are_read() {
+        let mut style = StyleSettings::for_version(4);
+        // 4.7.4 defaults: 12 pt bold tempo with a 20 pt symbol, 14 pt bold
+        // rehearsal mark (`styledef.cpp:1149,1152,2181,1363,1368`).
+        assert_eq!(style.tempo_font_size, 12.0);
+        assert_eq!(style.tempo_font_style, 1);
+        assert_eq!(style.tempo_musical_symbol_size, 20.0);
+        assert_eq!(style.rehearsal_mark_font_size, 14.0);
+        assert_eq!(style.rehearsal_mark_font_style, 1);
+        assert!(style.musical_text_font_is_leland);
+        style.set_value("musicalTextFont", "MScore Text");
+        assert!(!style.musical_text_font_is_leland);
+        style.set_value("musicalTextFont", "Leland Text");
+        assert!(style.musical_text_font_is_leland);
+        style.set_value("tempoFontSize", "10");
+        style.set_value("tempoFontStyle", "3");
+        style.set_value("tempoMusicalSymbolSize", "16");
+        style.set_value("rehearsalMarkFontSize", "11");
+        style.set_value("rehearsalMarkFontStyle", "0");
+        assert_eq!(style.tempo_font_size, 10.0);
+        assert_eq!(style.tempo_font_style, 3);
+        assert_eq!(style.tempo_musical_symbol_size, 16.0);
+        assert_eq!(style.rehearsal_mark_font_size, 11.0);
+        assert_eq!(style.rehearsal_mark_font_style, 0);
     }
 
     #[test]

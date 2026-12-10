@@ -58,6 +58,29 @@ pub fn glyph_index(name: &str) -> Option<u16> {
         .and_then(|index| u16::try_from(index).ok())
 }
 
+/// Préfixe des glyphes de `Leland Text` dans [`GLYPHS`].
+pub const TEXT_SYMBOL_PREFIX: &str = "text.";
+
+/// Cherche un symbole musical de texte (`Leland Text`, `musicalTextFont`)
+/// par son nom SMuFL. MuseScore dessine un `<sym>` inséré dans un texte avec
+/// cette variante de la police, plus petite que la notation à même taille de
+/// point (`TextFragment::font`, `dom/textbase.cpp:900-902`).
+pub fn text_symbol(name: &str) -> Option<&'static Glyph> {
+    text_symbol_index(name).and_then(|index| GLYPHS.get(usize::from(index)))
+}
+
+/// Index d'un symbole musical de texte dans [`GLYPHS`].
+///
+/// La table est triée par nom complet ; le préfixe [`TEXT_SYMBOL_PREFIX`]
+/// n'est pas un nom SMuFL, donc une recherche linéaire limitée aux variantes
+/// texte est suffisante (huit entrées) et évite une allocation.
+pub fn text_symbol_index(name: &str) -> Option<u16> {
+    GLYPHS
+        .iter()
+        .position(|glyph| glyph.name.strip_prefix(TEXT_SYMBOL_PREFIX) == Some(name))
+        .and_then(|index| u16::try_from(index).ok())
+}
+
 /// Cherche un glyphe de texte Edwin par codepoint Unicode. Les deux styles
 /// livrés (Roman, Bold) couvrent les textes de cadre, paroles, accord et
 /// tempo ; l'italique utilise les avances Roman (P4 groundwork).
@@ -85,9 +108,14 @@ pub fn text_width(text: &str, em_fixed: i32, bold: bool) -> i32 {
         .sum()
 }
 
-/// Cherche un glyphe par son codepoint Unicode privé SMuFL.
+/// Cherche un glyphe de notation par son codepoint Unicode privé SMuFL.
+///
+/// Les variantes texte (`text.` dans [`GLYPHS`]) partagent le codepoint de
+/// leur glyphe de notation : elles sont ignorées ici.
 pub fn glyph_by_codepoint(codepoint: u16) -> Option<&'static Glyph> {
-    GLYPHS.iter().find(|glyph| glyph.codepoint == codepoint)
+    GLYPHS
+        .iter()
+        .find(|glyph| !glyph.name.starts_with("text.") && glyph.codepoint == codepoint)
 }
 
 /// Ancre SMuFL d'un glyphe, en font units relatifs à l'origine du glyphe.

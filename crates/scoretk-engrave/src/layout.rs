@@ -34,7 +34,8 @@ use scoretk_core::model::{
     BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RehearsalFrame, Score, StemDirection,
 };
 use scoretk_smufl::{
-    anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, units_to_fixed, UPEM,
+    anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, text_symbol,
+    units_to_fixed, UPEM,
 };
 
 use crate::atoms::{
@@ -175,6 +176,20 @@ pub struct PageSpec {
     /// against the score's own spatium. // Port of `LyricsLayout::layout`.
     pub lyric_font_size: f64,
     pub lyric_font_spatium_dependent: bool,
+    /// Tempo text and metronome symbol styles (`tempoFontSize` 12 pt,
+    /// `tempoFontStyle`, `tempoMusicalSymbolSize` 20 pt). The `FontStyle`
+    /// mask is MuseScore's: bit 0 bold, bit 1 italic (`types.h`).
+    // Source: MuseScore 4.7.4 `styledef.cpp:1149,1152,2181`.
+    pub tempo_font_size: f64,
+    pub tempo_font_style: u8,
+    pub tempo_musical_symbol_size: f64,
+    /// Whether `musicalTextFont` is « Leland Text »: the tempo `<sym>` then
+    /// uses the text-metric Leland glyphs instead of the notation ones.
+    pub tempo_symbol_text_font: bool,
+    /// Rehearsal-mark style (`rehearsalMarkFontSize` 14 pt,
+    /// `rehearsalMarkFontStyle` bold). // `styledef.cpp:1363,1368`.
+    pub rehearsal_mark_font_size: f64,
+    pub rehearsal_mark_font_style: u8,
     /// Whether measure numbers follow the staff space
     /// (`measureNumberFontSpatiumDependent`): 4.7.4 defaults to false,
     /// 4.7.3 and earlier style files say true.
@@ -290,6 +305,12 @@ impl Default for PageSpec {
             lyrics_melisma_pad: LYRIC_MELISMA_PAD,
             lyric_font_size: 10.0,
             lyric_font_spatium_dependent: true,
+            tempo_font_size: TEMPO_FONT_SIZE,
+            tempo_font_style: 1,
+            tempo_musical_symbol_size: TEMPO_SYMBOL_SIZE,
+            tempo_symbol_text_font: true,
+            rehearsal_mark_font_size: REHEARSAL_MARK_FONT_SIZE,
+            rehearsal_mark_font_style: 1,
             measure_number_font_spatium_dependent: false,
             // `styledef.cpp:1214` (4.7.4): italic.
             measure_number_font_italic: true,
@@ -467,6 +488,12 @@ impl PageSpec {
             lyrics_melisma_pad: (style.lyrics_melisma_pad_sp * SP as f64) as i32,
             lyric_font_size: style.lyrics_font_size,
             lyric_font_spatium_dependent: style.lyrics_font_spatium_dependent,
+            tempo_font_size: style.tempo_font_size,
+            tempo_font_style: style.tempo_font_style,
+            tempo_musical_symbol_size: style.tempo_musical_symbol_size,
+            tempo_symbol_text_font: style.musical_text_font_is_leland,
+            rehearsal_mark_font_size: style.rehearsal_mark_font_size,
+            rehearsal_mark_font_style: style.rehearsal_mark_font_style,
             measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
             measure_number_font_italic: style.measure_number_font_style & 2 != 0,
             dynamics_size: style.dynamics_size,
@@ -4373,7 +4400,7 @@ fn bbox_of_items(items: &[DisplayItem], list: &DisplayList) -> Option<(i32, i32,
 /// `RichText::from_markup` (`scoretk-core/src/model/text.rs`), so the
 /// metronome range U+ECA0..=U+ECB7 (and `♩`) must be accepted here too.
 /// Source: SMuFL "Metronome marks" range U+ECA0-U+ECBF.
-fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
+fn tempo_parts(text: &str, text_font: bool) -> Vec<(Option<&'static str>, String)> {
     // Normalise metronome PUA chars to `<sym>` markup so both raw markup and
     // RichText-parsed plain text feed the same glyph path.
     let mut normalised = String::with_capacity(text.len());
@@ -4405,8 +4432,18 @@ fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
             break;
         };
         let name = &after[..close];
-        if let Some(outline) = glyph(name) {
-            parts.push((Some(outline.name), String::new()));
+        // Un `<sym>` de texte est dessiné avec `musicalTextFont`
+        // (`TextFragment::font`, `dom/textbase.cpp:900-902`) : quand c'est
+        // « Leland Text », `text.` préfixe son entrée dans la table, plus
+        // petite que le glyphe de notation à même taille de point. Les autres
+        // polices de texte musical ne sont pas embarquées : repli sur Leland.
+        let symbol = if text_font {
+            text_symbol(name).or_else(|| glyph(name))
+        } else {
+            glyph(name)
+        };
+        if let Some(symbol) = symbol {
+            parts.push((Some(symbol.name), String::new()));
         } else {
             parts.push((None, String::from(name)));
         }
@@ -4421,9 +4458,15 @@ fn tempo_parts(text: &str) -> Vec<(Option<&'static str>, String)> {
 /// Pen advance of a tempo run, used to decide whether it fits beside a
 /// rehearsal mark on the same line. `text_em` and `symbol_em` are the two
 /// sizes the run is drawn with (see `place_directions`).
-fn tempo_run_width(text: &str, text_em: i32, symbol_em: i32, staff_mag: i32) -> i32 {
+fn tempo_run_width(
+    text: &str,
+    text_em: i32,
+    symbol_em: i32,
+    staff_mag: i32,
+    text_font: bool,
+) -> i32 {
     let symbol_mag = (symbol_em / 4).max(1);
-    tempo_parts(text)
+    tempo_parts(text, text_font)
         .iter()
         .map(|(symbol, text)| match symbol {
             Some(name) => glyph(name).map_or(0, |outline| {
@@ -4480,13 +4523,17 @@ fn place_directions(
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
         .unwrap_or(SP / 2);
     let harmony_em = harmony_em(spec);
-    let tempo_em = text_font_em(spec, TEMPO_FONT_SIZE, true);
+    let tempo_em = text_font_em(spec, spec.tempo_font_size, true);
     // A `<sym>` in the tempo run is a TextFragment of the tempo text: it
     // takes `MUSIC_SYMBOL_SIZE` (`tempoMusicalSymbolSize`, 20 pt) and, since
     // `tempoFontSpatiumDependent` is true, is scaled with the spatium
-    // (`dom/textbase.cpp:899-905`; `styledef.cpp:1151,2074`).
-    let tempo_symbol_em = text_font_em(spec, TEMPO_SYMBOL_SIZE, true);
-    let rehearsal_em = text_font_em(spec, REHEARSAL_MARK_FONT_SIZE, true);
+    // (`dom/textbase.cpp:899-905`; `styledef.cpp:1151,2181`). Its outline is
+    // the `Leland Text` one (`musicalTextFont`, `:591`), smaller than the
+    // notation glyph at the same point size.
+    let tempo_symbol_em = text_font_em(spec, spec.tempo_musical_symbol_size, true);
+    let tempo_bold = spec.tempo_font_style & 1 != 0;
+    let rehearsal_em = text_font_em(spec, spec.rehearsal_mark_font_size, true);
+    let rehearsal_bold = spec.rehearsal_mark_font_style & 1 != 0;
     let volta_em = text_font_em(spec, VOLTA_FONT_SIZE, true);
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
@@ -4813,7 +4860,7 @@ fn place_directions(
                     mark_x,
                     baseline,
                     rehearsal_em,
-                    true,
+                    rehearsal_bold,
                     1,
                     staff_mag,
                 );
@@ -5030,7 +5077,13 @@ fn place_directions(
                 // tempo (`systemlayout.cpp:1361-1363`) and therefore
                 // stacks above it.
                 if !below {
-                    let width = tempo_run_width(text, tempo_em, tempo_symbol_em, staff_mag);
+                    let width = tempo_run_width(
+                        text,
+                        tempo_em,
+                        tempo_symbol_em,
+                        staff_mag,
+                        spec.tempo_symbol_text_font,
+                    );
                     let beside = last_mark
                         .filter(|&(measure, segment, _, _)| {
                             measure == direction.measure && segment == direction.segment
@@ -5045,7 +5098,7 @@ fn place_directions(
                         }
                     }
                 }
-                for (symbol, text) in tempo_parts(text) {
+                for (symbol, text) in tempo_parts(text, spec.tempo_symbol_text_font) {
                     if let Some(name) = symbol {
                         if let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) {
                             let mag = (tempo_symbol_em / 4).max(1);
@@ -5071,7 +5124,7 @@ fn place_directions(
                             pen,
                             baseline,
                             tempo_em,
-                            true,
+                            tempo_bold,
                             0,
                             staff_mag,
                         );

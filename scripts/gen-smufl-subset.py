@@ -570,12 +570,9 @@ def esc(text):
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit("usage : gen-smufl-subset.py <dossier-fonts> <dst.rs>")
-    font_dir, destination = sys.argv[1], sys.argv[2]
-    font = open(os.path.join(font_dir, "Leland.otf"), "rb").read()
-    metadata = json.load(open(os.path.join(font_dir, "leland_metadata.json"), encoding="utf-8"))
+def read_outlines(path: str):
+    """Lit les contours CFF, le cmap et les avances d'une police OTF."""
+    font = open(path, "rb").read()
     tables = sfnt_tables(font)
 
     cff_start = tables["CFF "][0]
@@ -589,7 +586,6 @@ def main():
     charstrings, _ = read_index(font, cff_start + int(top.get(17, [0])[0]))
     glyph_count = len(charstrings)
     charset_offset = int(top.get(15, [0])[0])
-    charstrings_offset = int(top.get(17, [0])[0])
     # CFF Top DICT : l'opérateur Private porte (size, offset) dans cet ordre.
     private_size = int(top.get(18, [0, 0])[0])
     private_offset = int(top.get(18, [0, 0])[1])
@@ -623,20 +619,19 @@ def main():
 
     codepoints = read_cmap(font, tables["cmap"][0], glyph_names)
     advances = read_advances(font, tables["hmtx"][0], len(glyph_names))
-    bboxes = metadata["glyphBBoxes"]
-    anchors_meta = metadata["glyphsWithAnchors"]
+    return glyph_names, charstrings, local_subrs, glob_subrs, codepoints, advances
 
-    selected = [i for i, name in enumerate(glyph_names) if keep(name)]
-    selected.sort(key=lambda i: glyph_names[i])
 
-    edge_lines: list[str] = []
-    glyph_lines: list[str] = []
-    anchor_lines: list[str] = []
-    anchor_names: list[str] = []
-    edge_start = 0
-    anchor_start = 0
-    n_lines = n_quads = 0
+def glyph_records(glyph_names, charstrings, local_subrs, glob_subrs, codepoints,
+                  advances, selected, bboxes=None, anchors_meta=None, prefix=""):
+    """Un enregistrement par glyphe : nom, métriques, arêtes et ancres.
 
+    `bboxes`/`anchors_meta` viennent de `leland_metadata.json` pour la police
+    de notation ; sans métadonnées (Leland Text) la bbox est calculée sur le
+    contour et le glyphe n'a pas d'ancre. `prefix` distingue les variantes
+    texte dans la table `GLYPHS` unique (triée par nom).
+    """
+    records = []
     for index in selected:
         name = glyph_names[index]
         outline = Outline(local_subrs, glob_subrs)
@@ -644,48 +639,123 @@ def main():
             raise ValueError("charstring absente pour %s" % name)
         outline.run(charstrings[index])
         ops = glyph_edges(outline.contours)
+        edges: list[str] = []
+        points: list[tuple[int, int]] = []
         for op in ops:
             if op[0] == "M":
                 CURRENT[0], CURRENT[1] = round(op[1][0]), round(op[1][1])
-                edge_lines.append("    Edge::Move(%d, %d)," % (CURRENT[0], CURRENT[1]))
+                points.append((CURRENT[0], CURRENT[1]))
+                edges.append("    Edge::Move(%d, %d)," % (CURRENT[0], CURRENT[1]))
             elif op[0] == "L":
                 x, y = round(op[1][0]), round(op[1][1])
-                edge_lines.append("    Edge::Line(%d, %d)," % (
+                edges.append("    Edge::Line(%d, %d)," % (
                     x - CURRENT[0], y - CURRENT[1]))
                 CURRENT[0], CURRENT[1] = x, y
-                n_lines += 1
+                points.append((x, y))
             else:
                 q1, q2 = op[1], op[2]
                 x, y = round(q2[0]), round(q2[1])
-                edge_lines.append("    Edge::Quad(%d, %d, %d, %d)," % (
+                edges.append("    Edge::Quad(%d, %d, %d, %d)," % (
                     round(q1[0]) - CURRENT[0], round(q1[1]) - CURRENT[1],
                     x - CURRENT[0], y - CURRENT[1]))
                 CURRENT[0], CURRENT[1] = x, y
-                n_quads += 1
+                points.append((round(q1[0]), round(q1[1])))
+                points.append((x, y))
         # remise à zéro du point courant à chaque glyphe
         CURRENT[0] = CURRENT[1] = 0
-        edge_len = len(ops)
-        for anchor_name, value in sorted(anchors_meta.get(name, {}).items()):
+        anchors = []
+        for anchor_name, value in sorted(
+                ({} if anchors_meta is None else anchors_meta.get(name, {})).items()):
+            anchors.append((anchor_name, round(value[0] * SPATIUM_UNITS),
+                            round(value[1] * SPATIUM_UNITS)))
+        if bboxes is not None:
+            box = bboxes.get(name, {"bBoxSW": [0, 0], "bBoxNE": [0, 0]})
+            bbox = (
+                round(box["bBoxSW"][0] * SPATIUM_UNITS),
+                round(box["bBoxSW"][1] * SPATIUM_UNITS),
+                round(box["bBoxNE"][0] * SPATIUM_UNITS),
+                round(box["bBoxNE"][1] * SPATIUM_UNITS),
+            )
+        else:
+            xs = [point[0] for point in points] or [0]
+            ys = [point[1] for point in points] or [0]
+            bbox = (min(xs), min(ys), max(xs), max(ys))
+        records.append({
+            "name": prefix + name,
+            "codepoint": codepoints.get(name, 0),
+            "advance": advances[index],
+            "bbox": bbox,
+            "edges": edges,
+            "anchors": anchors,
+        })
+    return records
+
+
+def format_records(records):
+    """Lignes Rust de GLYPHS/EDGES/ANCHORS pour des enregistrements triés."""
+    glyph_lines: list[str] = []
+    edge_lines: list[str] = []
+    anchor_lines: list[str] = []
+    anchor_names: list[str] = []
+    edge_start = 0
+    anchor_start = 0
+    for record in records:
+        for anchor_name, x, y in record["anchors"]:
             if anchor_name not in anchor_names:
                 anchor_names.append(anchor_name)
             anchor_lines.append("    Anchor { name: %d, x: %d, y: %d }," % (
-                anchor_names.index(anchor_name),
-                round(value[0] * SPATIUM_UNITS), round(value[1] * SPATIUM_UNITS)))
-        box = bboxes.get(name, {"bBoxSW": [0, 0], "bBoxNE": [0, 0]})
-        bbox = (
-            round(box["bBoxSW"][0] * SPATIUM_UNITS),
-            round(box["bBoxSW"][1] * SPATIUM_UNITS),
-            round(box["bBoxNE"][0] * SPATIUM_UNITS),
-            round(box["bBoxNE"][1] * SPATIUM_UNITS),
-        )
+                anchor_names.index(anchor_name), x, y))
         glyph_lines.append(
             '    Glyph { name: "%s", codepoint: 0x%04X, advance: %d, bbox: [%d, %d, %d, %d], '
             'edges: (%d, %d), anchors: (%d, %d) },' % (
-                esc(name), codepoints.get(name, 0), advances[index], *bbox,
-                edge_start, edge_len, anchor_start,
-                len(anchors_meta.get(name, {}))))
-        edge_start += edge_len
-        anchor_start += len(anchors_meta.get(name, {}))
+                esc(record["name"]), record["codepoint"], record["advance"],
+                *record["bbox"], edge_start, len(record["edges"]), anchor_start,
+                len(record["anchors"])))
+        edge_lines.extend(record["edges"])
+        edge_start += len(record["edges"])
+        anchor_start += len(record["anchors"])
+    return {
+        "glyph_lines": glyph_lines,
+        "edge_lines": edge_lines,
+        "anchor_lines": anchor_lines,
+        "anchor_names": anchor_names,
+    }
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage : gen-smufl-subset.py <dossier-fonts> <dst.rs>")
+    font_dir, destination = sys.argv[1], sys.argv[2]
+    metadata = json.load(open(os.path.join(font_dir, "leland_metadata.json"), encoding="utf-8"))
+    bboxes = metadata["glyphBBoxes"]
+    anchors_meta = metadata["glyphsWithAnchors"]
+
+    (glyph_names, charstrings, local_subrs, glob_subrs, codepoints,
+     advances) = read_outlines(os.path.join(font_dir, "Leland.otf"))
+    selected = [i for i, name in enumerate(glyph_names) if keep(name)]
+    selected.sort(key=lambda i: glyph_names[i])
+    records = glyph_records(glyph_names, charstrings, local_subrs, glob_subrs,
+                            codepoints, advances, selected,
+                            bboxes=bboxes, anchors_meta=anchors_meta)
+    notation_count = len(records)
+
+    # `musicalTextFont` (« Leland Text », styledef.cpp:591) : les <sym> d'un
+    # texte sont dessinés avec les glyphes de la variante texte de Leland, plus
+    # petits que ceux de la notation à même taille de police. Le préfixe
+    # `text.` les range dans la même table triée sans collision de nom.
+    text_count = 0
+    text_path = os.path.join(font_dir, "LelandText.otf")
+    if os.path.exists(text_path):
+        (t_names, t_chars, t_local, t_glob, t_cp,
+         t_adv) = read_outlines(text_path)
+        t_selected = [i for i, name in enumerate(t_names) if name.startswith("met")]
+        t_selected.sort(key=lambda i: t_names[i])
+        text_records = glyph_records(t_names, t_chars, t_local, t_glob, t_cp,
+                                     t_adv, t_selected, prefix="text.")
+        text_count = len(text_records)
+        records.extend(text_records)
+    records.sort(key=lambda record: record["name"])
+    subset = format_records(records)
 
     defaults = []
     for key, value in sorted(metadata["engravingDefaults"].items()):
@@ -714,12 +784,16 @@ def main():
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Sous-ensemble SMuFL Leland — **fichier généré, ne pas éditer à la main**.
+//! Sous-ensembles SMuFL Leland et Leland Text — **fichier généré, ne pas
+//! éditer à la main**.
 //!
 //! Régénéré par `python3 -I scripts/gen-smufl-subset.py
 //! crates/scoretk-smufl/fonts/leland crates/scoretk-smufl/src/glyphs.rs`.
-//! Coordonnées en font units (em = 1000, une portée = 250 unités) ; les
-//! `Default` sont en fixed point 1/1024 de portée.
+//! `GLYPHS`/`EDGES` viennent de `Leland.otf` (notation) ; `TEXT_GLYPHS`/
+//! `TEXT_EDGES` de `LelandText.otf` (`musicalTextFont`, les `<sym>` d'un
+//! texte), qui dessine les mêmes symboles plus petits. Coordonnées en font
+//! units (em = 1000, une portée = 250 unités) ; les `Default` sont en fixed
+//! point 1/1024 de portée.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
@@ -763,25 +837,26 @@ pub struct Default {
         out.write("pub const UPEM: i16 = %d;\n" % UPEM)
         out.write("pub const SPATIUM_UNITS: i16 = %d;\n" % SPATIUM_UNITS)
         out.write("#[rustfmt::skip]\n")
-        out.write("pub const GLYPHS: [Glyph; %d] = [\n" % len(selected))
-        out.write("\n".join(glyph_lines) + "\n];\n\n")
+        out.write("pub const GLYPHS: [Glyph; %d] = [\n" % len(subset["glyph_lines"]))
+        out.write("\n".join(subset["glyph_lines"]) + "\n];\n\n")
         out.write("#[allow(clippy::large_const_arrays)]\n")
         out.write("#[rustfmt::skip]\n")
-        out.write("pub const EDGES: [Edge; %d] = [\n" % len(edge_lines))
-        out.write("\n".join(edge_lines) + "\n];\n\n")
+        out.write("pub const EDGES: [Edge; %d] = [\n" % len(subset["edge_lines"]))
+        out.write("\n".join(subset["edge_lines"]) + "\n];\n\n")
         out.write("#[rustfmt::skip]\n")
-        out.write("pub const ANCHORS: [Anchor; %d] = [\n" % len(anchor_lines))
-        out.write("\n".join(anchor_lines) + "\n];\n\n")
+        out.write("pub const ANCHORS: [Anchor; %d] = [\n" % len(subset["anchor_lines"]))
+        out.write("\n".join(subset["anchor_lines"]) + "\n];\n\n")
         out.write("#[rustfmt::skip]\n")
-        out.write("pub const ANCHOR_NAMES: [&str; %d] = [\n" % len(anchor_names))
-        out.write("\n".join('    "%s",' % esc(n) for n in anchor_names) + "\n];\n\n")
+        out.write("pub const ANCHOR_NAMES: [&str; %d] = [\n" % len(subset["anchor_names"]))
+        out.write("\n".join('    "%s",' % esc(n) for n in subset["anchor_names"]) + "\n];\n\n")
         out.write("#[rustfmt::skip]\n")
         out.write("pub const DEFAULTS: [Default; %d] = [\n" % len(defaults))
         out.write("\n".join(defaults) + "\n];\n")
-    print("glyphes : %d, arêtes : %d (%d quadratiques, %d droites), "
+    print("glyphes : %d (notation %d, texte %d), arêtes : %d, "
           "ancres : %d (%d noms), defaults : %d" % (
-              len(selected), len(edge_lines), n_quads, n_lines,
-              len(anchor_lines), len(anchor_names), len(defaults)))
+              len(subset["glyph_lines"]), notation_count, text_count,
+              len(subset["edge_lines"]), len(subset["anchor_lines"]),
+              len(subset["anchor_names"]), len(defaults)))
 
 
 CURRENT = [0, 0]
