@@ -101,6 +101,16 @@ pub(crate) fn place_system(
     let mut beam_members: Vec<Vec<usize>> = Vec::new();
     for voice in voices {
         for group in layout::beam_groups(events, voice, spec.syllabic_beams) {
+            // Grace chords carry no `Beam` of their own: `beamGraceNotes` is
+            // a separate pass (`beamlayout.cpp:546-619`), so they never
+            // change a main chord's beam identity.
+            let group: Vec<usize> = group
+                .into_iter()
+                .filter(|&event| !events[event].1.grace)
+                .collect();
+            if group.len() < 2 {
+                continue;
+            }
             let index = beam_members.len();
             for &event in &group {
                 beam_of[event] = Some(index);
@@ -260,15 +270,16 @@ fn calc_beam_breaks(cr: &Atom, prev: Option<&Atom>, level: i32) -> (bool, bool) 
     (broken16, broken32)
 }
 
-/// Previous/next event of the same voice, like `Chord::prev()`/`next()`.
+/// Previous/next event of the same voice, like `Chord::prev()`/`next()`
+/// (`dom/chord.cpp:1011-1025`): both walk segments, so grace notes (attached
+/// to a chord, not to a segment) are skipped.
 fn neighbour(events: &[(i32, &Atom)], index: usize, forward: bool) -> Option<usize> {
     let voice = events[index].1.voice;
+    let same = |other: usize| events[other].1.voice == voice && !events[other].1.grace;
     if forward {
-        (index + 1..events.len()).find(|&other| events[other].1.voice == voice)
+        (index + 1..events.len()).find(|&other| same(other))
     } else {
-        (0..index)
-            .rev()
-            .find(|&other| events[other].1.voice == voice)
+        (0..index).rev().find(|&other| same(other))
     }
 }
 
