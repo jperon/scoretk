@@ -101,7 +101,7 @@ pub mod text;
 pub mod tremolo_bar;
 pub mod tuplet;
 
-pub use accidentals::{apply_accidentals, key_alter};
+pub use accidentals::{apply_accidentals, key_alter, AccidentalState};
 pub use annotation::{
     text_style_defaults, Annotation, Dynamic, Harmony, HarmonyDegree, HarmonyDegreeKind,
     InstrumentChange, Placement, RehearsalFrame, RehearsalMark, StaffText, SwingParameters,
