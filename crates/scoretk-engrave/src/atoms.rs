@@ -2739,6 +2739,73 @@ fn mark_tuplet_extents(atoms: &mut [MeasureAtom]) {
     }
 }
 
+/// Measure-local ticks (1/1920 whole-note units) at which a lyric syllable
+/// breaks a beam on one staff: a chord on any voice of the staff carrying a
+/// lyric whose syllabic type breaks beams (`syllable_breaks_beam`).
+/// Sorted and deduplicated.
+fn own_syllable_start_ticks(measure: &Measure, staff_index: usize) -> Vec<i32> {
+    let mut ticks = Vec::new();
+    for segment in &measure.segments {
+        if segment.kind != SegmentType::ChordRest {
+            continue;
+        }
+        let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+        for (track, item) in segment.iter_elements() {
+            if track.staff().index() != staff_index {
+                continue;
+            }
+            if let SegmentItem::ChordRest(cr) = item {
+                if matches!(cr.kind, ChordRestKind::Chord(_))
+                    && cr
+                        .lyrics
+                        .iter()
+                        .any(|l| crate::layout::syllable_breaks_beam(l.syllabic))
+                {
+                    ticks.push(tick);
+                }
+            }
+        }
+    }
+    ticks.sort_unstable();
+    ticks.dedup();
+    ticks
+}
+
+/// Effective syllable ticks for beam breaking on `staff_index` in `measure`.
+/// A staff with syllables of its own keeps them. A staff with none borrows
+/// the ticks of the nearest sung staff above it sharing a visible normal
+/// bracket (kind 0, `StaffBracket` in `model/part.rs:367`; a bracket starts
+/// on its carrier staff and covers `span` staves, as in
+/// `decor::bracket_at`): in a two-staff SATB choir the lyrics are usually
+/// attached to the upper staff only, and the lower one must still break its
+/// beams at the same syllables. A brace (kind 1) never shares ticks, and
+/// outside a normal bracket nothing changes.
+fn syllable_start_ticks(score: &Score, measure: &Measure, staff_index: usize) -> Vec<i32> {
+    let own = own_syllable_start_ticks(measure, staff_index);
+    if !own.is_empty() {
+        return own;
+    }
+    for donor in (0..staff_index).rev() {
+        let shares_bracket = score.staves.iter().enumerate().any(|(start, staff)| {
+            staff.brackets.iter().any(|bracket| {
+                bracket.visible
+                    && bracket.kind == 0
+                    && start <= donor
+                    && donor < start + bracket.span
+                    && start <= staff_index
+                    && staff_index < start + bracket.span
+            })
+        });
+        if shares_bracket {
+            let ticks = own_syllable_start_ticks(measure, donor);
+            if !ticks.is_empty() {
+                return ticks;
+            }
+        }
+    }
+    own
+}
+
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -3170,35 +3237,13 @@ fn compute_staff(
         // `Auto`, a flag drawn by the page after a `Begin` chord was counted
         // as beamed and its width was not reserved.
         let mut prev_beam_pre: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
-        // Collect staff-wide syllable-start ticks once: a Begin/Single on any
-        // voice breaks beams for all voices on the staff (LilyPond
-        // auto-beam-engraver.cc).
+        // Collect the syllable-start ticks once: a syllable on any voice
+        // breaks beams for all voices on the staff (LilyPond
+        // auto-beam-engraver.cc). A staff with no lyric in this measure
+        // borrows the ticks of the nearest sung staff above it inside the
+        // same normal bracket (`syllable_start_ticks`).
         let staff_syll_start_ticks: alloc::vec::Vec<i32> = if syllabic_beams {
-            let mut ticks = alloc::vec::Vec::new();
-            for segment in &measure.segments {
-                if segment.kind != SegmentType::ChordRest {
-                    continue;
-                }
-                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
-                for (track, item) in segment.iter_elements() {
-                    if track.staff().index() != staff_index {
-                        continue;
-                    }
-                    if let SegmentItem::ChordRest(cr) = item {
-                        if matches!(cr.kind, ChordRestKind::Chord(_))
-                            && cr
-                                .lyrics
-                                .iter()
-                                .any(|l| crate::layout::syllable_breaks_beam(l.syllabic))
-                        {
-                            ticks.push(tick);
-                        }
-                    }
-                }
-            }
-            ticks.sort_unstable();
-            ticks.dedup();
-            ticks
+            syllable_start_ticks(score, measure, staff_index)
         } else {
             alloc::vec::Vec::new()
         };
