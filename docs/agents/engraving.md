@@ -3685,6 +3685,16 @@ leaves the setting unchanged, and the accepted value applies to subsequent
 `open` calls only. `Document::open_with` forwards it through
 `EngraveOptions::overlap`.
 
+With `hide-empty` also on, the repeated system may be condensed to one staff
+while its lyrics hang far below it (`SystemPlan::min_bottom`). Packing the
+next system at `minSystemDistance` from the staff alone drew those lyrics
+over the next staff. `breaking::drawn_system_gap` now floors every gap on an
+overlap page by the ink rule of `SystemLayout::minDistance`: the upper
+system's `min_bottom` + the lower system's `min_top` + `minVerticalDistance`
+(the exact skyline extents when the inks overlap horizontally, never less).
+The canonical gap is kept when larger. Test:
+`crates/scoretk-engrave/tests/overlap_hide_empty_lyrics.rs`.
+
 ## 46. Repeat marks in the engraver (engrave-jumps, 2026-12-04)
 
 `Measure::repeat_marks` was exported but never drawn: a score with a segno,

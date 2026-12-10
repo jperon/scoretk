@@ -693,6 +693,25 @@ fn system_gap(systems: &[SystemPlan], spec: &PageSpec, before: usize, next: usiz
     (systems[next].y - systems[before].y - systems[before].height).max(spec.min_system_distance)
 }
 
+/// Distance between two systems drawn one after the other on an overlap
+/// page. The canonical gap is only meaningful when both systems shared a
+/// page; a repeated system followed by the first system of the next page
+/// used to inherit `minSystemDistance` alone, and the lyrics hanging below
+/// the repeated system were drawn over the next staff.
+///
+/// The floor is the ink rule of `SystemLayout::minDistance`
+/// (`systemlayout.cpp:2900-2989`, see `vertical::system_gap`): the south
+/// skyline of the upper system's last staff and the north skyline of the
+/// lower system's first staff, reduced to the extents kept in
+/// [`SystemPlan::min_bottom`] and [`SystemPlan::min_top`], plus
+/// `minVerticalDistance`. When the inks do not overlap horizontally the
+/// real rule asks for less, never more, so this cannot under-clear a
+/// collision.
+fn drawn_system_gap(systems: &[SystemPlan], spec: &PageSpec, before: usize, next: usize) -> i32 {
+    let ink = systems[before].min_bottom + systems[next].min_top + spec.min_vertical_distance;
+    system_gap(systems, spec, before, next).max(ink)
+}
+
 /// Builds the pages drawn by `Engraver::page`, after the normal pagination.
 ///
 /// With `overlap = n > 0`, page k+1 starts with the last
@@ -728,20 +747,20 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
         let mut y = spec.margin_top + spec.staff_upper_border.max(top);
         for (index, &system) in drawn.iter().enumerate() {
             if index > 0 {
-                y += system_gap(systems, spec, drawn[index - 1], system);
+                y += drawn_system_gap(systems, spec, drawn[index - 1], system);
             }
             ys.push(y);
             y += systems[system].height;
         }
         // Like `collect_systems`, at least one new system is drawn even if it
         // alone crosses the bottom margin.
-        y += system_gap(systems, spec, last, next);
+        y += drawn_system_gap(systems, spec, last, next);
         ys.push(y);
         y += systems[next].height;
         drawn.push(next);
         while next + drawn.len() - count < systems.len() {
             let candidate = next + drawn.len() - count;
-            let gap = system_gap(systems, spec, candidate - 1, candidate);
+            let gap = drawn_system_gap(systems, spec, candidate - 1, candidate);
             let candidate_extent = systems[candidate].height
                 + systems[candidate].min_bottom.max(spec.staff_lower_border);
             if y + gap + candidate_extent >= bottom {
