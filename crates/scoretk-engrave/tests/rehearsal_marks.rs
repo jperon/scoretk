@@ -27,9 +27,9 @@
 //! shape).
 
 use scoretk_core::model::{
-    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
-    Part, RehearsalFrame, RehearsalMark, Score, Segment, SegmentItem, SegmentType, Staff, Tempo,
-    Track,
+    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Dynamic, Fraction,
+    Measure, Note, Part, RehearsalFrame, RehearsalMark, Score, Segment, SegmentItem, SegmentType,
+    Staff, Tempo, Track,
 };
 use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
 
@@ -396,6 +396,136 @@ fn rehearsal_mark_clears_mmrest_number() {
         assert!(
             !overlaps(mark, *number) && gap >= SP / 8,
             "rehearsal mark must keep clear of the mmRest number: mark={mark:?} number={number:?} gap={gap}"
+        );
+    }
+}
+
+#[test]
+fn rehearsal_mark_on_last_visible_staff_clears_upper_system_dynamic() {
+    // 3 staves, only the last has content (other staves hidden as empty).
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("P", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    score.add_staff_with(part, Staff::new(part));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(2 * 4); // 3rd staff, voice 0
+    for i in 0..6 {
+        let mut measure = Measure::new(i, Fraction::new(i as i64, 1), Fraction::new(4, 4));
+        if i == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        if i == 3 {
+            measure.multi_measure_rest = Some(3);
+            seg.set_element(
+                track,
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            seg.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Couplet 4")),
+            );
+        } else {
+            let note = score.add_note(Note::new(43, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::whole());
+            cr.kind = ChordRestKind::Chord(chord);
+            seg.set_element(track, SegmentItem::ChordRest(cr));
+            if i == 1 {
+                seg.add_annotation(track, Annotation::Dynamic(Dynamic::new("mf")));
+            }
+        }
+        measure.add_segment(seg);
+        score.add_measure(measure);
+    }
+
+    let mut spec = PageSpec::from_score(&score);
+    spec.printable_width = 50 * SP;
+    let engraver = Engraver::new(&score, spec).expect("engrave");
+    let page = engraver.page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let dynamics: Vec<Box> = bounds(&page, ItemKind::Dynamic);
+    assert!(!dynamics.is_empty(), "dynamic must be drawn");
+    for dyn_box in &dynamics {
+        let gap = if mark.1 >= dyn_box.3 {
+            mark.1 - dyn_box.3
+        } else if dyn_box.1 >= mark.3 {
+            dyn_box.1 - mark.3
+        } else {
+            0
+        };
+        assert!(
+            !overlaps(mark, *dyn_box),
+            "rehearsal mark must not overlap upper-system dynamic: mark={mark:?} dyn={dyn_box:?} gap={gap}"
+        );
+    }
+}
+
+#[test]
+fn rehearsal_mark_above_lower_system_clears_ink_below_upper_system() {
+    // Upper system: a low note with a dynamic below staff.
+    // Lower system: an mmRest whose number sits above the staff and a
+    // rehearsal mark on the same measure. The mark is pushed up by the number,
+    // so the inter-system gap must grow to keep the mark clear of the upper
+    // system's dynamic.
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("P", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    for i in 0..6 {
+        let mut measure = Measure::new(i, Fraction::new(i as i64, 1), Fraction::new(4, 4));
+        if i == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        if i == 3 {
+            measure.multi_measure_rest = Some(3);
+            seg.set_element(
+                track,
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            seg.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Couplet 4")),
+            );
+        } else {
+            let note = score.add_note(Note::new(43, 14)); // low G below staff
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::whole());
+            cr.kind = ChordRestKind::Chord(chord);
+            seg.set_element(track, SegmentItem::ChordRest(cr));
+            if i == 1 {
+                seg.add_annotation(track, Annotation::Dynamic(Dynamic::new("mf")));
+            }
+        }
+        measure.add_segment(seg);
+        score.add_measure(measure);
+    }
+
+    let mut spec = PageSpec::from_score(&score);
+    spec.printable_width = 50 * SP;
+    let engraver = Engraver::new(&score, spec).expect("engrave");
+    let page = engraver.page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let dynamics: Vec<Box> = bounds(&page, ItemKind::Dynamic);
+    assert!(!dynamics.is_empty(), "dynamic must be drawn");
+    for dyn_box in &dynamics {
+        let gap = if mark.1 >= dyn_box.3 {
+            mark.1 - dyn_box.3
+        } else if dyn_box.1 >= mark.3 {
+            dyn_box.1 - mark.3
+        } else {
+            0
+        };
+        assert!(
+            !overlaps(mark, *dyn_box),
+            "rehearsal mark must not overlap upper-system dynamic: mark={mark:?} dyn={dyn_box:?} gap={gap}"
         );
     }
 }
