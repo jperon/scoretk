@@ -56,7 +56,7 @@ use crate::layout::{self, text_font_em, PageSpec};
 use crate::style::*;
 
 /// One direct element of a n-olet: a chord, a rest or a nested n-olet
-/// (`Tuplet::elements()`, `dom/tuplet.h:129-130`).
+/// (`Tuplet::elements()`, `dom/tuplet.h:97,180`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirectElement {
     Chord(usize),
@@ -382,7 +382,7 @@ fn calc_has_bracket(
 }
 
 /// Direct elements of a n-olet in engraving order, each once
-/// (`Tuplet::m_currentElements`, `dom/tuplet.h:129-130`).
+/// (`Tuplet::m_currentElements`, `dom/tuplet.h:97,180`).
 fn direct_elements(members: &[usize], events: &[(i32, &Atom)], id: usize) -> Vec<DirectElement> {
     let mut elements: Vec<DirectElement> = Vec::new();
     for &index in members {
