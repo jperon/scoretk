@@ -3032,6 +3032,36 @@ fn draw_lyric_dashes(
     out.set_note(None);
 }
 
+/// `(voice, verse)` pairs whose hyphen `LyricsLine` is still open before
+/// `end`: the last syllable of that verse/track was `Begin`/`Middle`.
+///
+/// `LyricsLayout::createOrRemoveLyricsLine` (`lyricslayout.cpp:383-504`)
+/// creates a line from a `Begin`/`Middle` syllable (a melisma has its own
+/// continuous line, planned from its starting syllable), and
+/// `LyricsLine::findNextLyrics` (`:365-379`) extends it to the next syllable
+/// of the same verse and track. A lone `End`/`Middle` syllable with no such
+/// start anywhere before it has no line at all, hence no segment at the
+/// system start either.
+fn open_lyric_lines_before(atoms: &[MeasureAtom], end: usize) -> Vec<(u32, usize)> {
+    let mut last: Vec<((u32, usize), LyricsSyllabic)> = Vec::new();
+    for event in atoms[..end].iter().flat_map(|measure| &measure.events) {
+        for lyric in &event.lyrics {
+            if lyric.text.is_empty() {
+                continue;
+            }
+            let key = (event.voice, lyric.verse);
+            match last.iter_mut().find(|(seen, _)| *seen == key) {
+                Some((_, syllabic)) => *syllabic = lyric.syllabic,
+                None => last.push((key, lyric.syllabic)),
+            }
+        }
+    }
+    last.into_iter()
+        .filter(|(_, syllabic)| matches!(syllabic, LyricsSyllabic::Begin | LyricsSyllabic::Middle))
+        .map(|(key, _)| key)
+        .collect()
+}
+
 /// Hyphen and melisma lines: // Port of `lyricslayout.cpp:282-363, 243-251`.
 #[allow(clippy::too_many_arguments)] // page-local helper: list, line geometry, style and placement
 fn plan_lyric_lines(
@@ -3047,6 +3077,7 @@ fn plan_lyric_lines(
     max_verse_above: usize,
     part: usize,
     mag: i32,
+    open_before: &[(u32, usize)],
 ) {
     let first_line = staff_y + STAFF_HEIGHT + spec.lyrics_pos_below;
     let advance_em = staff_len(em, mag);
@@ -3085,7 +3116,10 @@ fn plan_lyric_lines(
             // crosses a system break is drawn as two segments — one to the
             // system end, one from the system start. A Middle/End syllable
             // with no previous syllable of the same verse/voice in this
-            // system is the continuation that opens at the system start.
+            // system is the continuation that opens at the system start,
+            // but only if a line was actually opened before it: a lone
+            // Middle/End syllable (no Begin/Middle anywhere earlier) has no
+            // `LyricsLine` and draws nothing (`lyricslayout.cpp:283-285`).
             if !lyric.melisma
                 && matches!(lyric.syllabic, LyricsSyllabic::Middle | LyricsSyllabic::End)
                 && !lyric.text.starts_with('-')
@@ -3096,6 +3130,9 @@ fn plan_lyric_lines(
                             .iter()
                             .any(|l| l.verse == lyric.verse && !l.text.is_empty())
                 })
+                && open_before
+                    .iter()
+                    .any(|&(voice, verse)| voice == event.voice && verse == lyric.verse)
             {
                 // Marge proportionnelle à la taille du texte (~1/4 em, approche
                 // d'une espace) pour garder un blanc visible autour du tiret.
@@ -5379,6 +5416,7 @@ pub fn build_page_with_skylines(
                     );
                 }
             }
+            let open_lyrics = open_lyric_lines_before(staff_atoms, system.first);
             plan_lyric_lines(
                 &mut out,
                 &events,
@@ -5392,6 +5430,7 @@ pub fn build_page_with_skylines(
                 max_verse_above,
                 part,
                 staff_mag,
+                &open_lyrics,
             );
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
@@ -5815,6 +5854,7 @@ mod tests {
             0,
             0,
             1024,
+            &[],
         );
         out.items
     }
