@@ -351,7 +351,10 @@ pub fn apply_skylines(
                 // topmost such ink must stay `paddingToNotationBelow` under
                 // the credit.
                 for credit in &spec.descended_credits {
-                    if let Some(highest) = top.north().min_at(credit.x0, credit.x1) {
+                    if let Some(highest) =
+                        top.north()
+                            .min_at(credit.x0, credit.x1, spec.skyline_clearance)
+                    {
                         extra = extra.max(
                             credit.bottom + crate::style::PADDING_TO_NOTATION_BELOW
                                 - highest

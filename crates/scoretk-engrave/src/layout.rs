@@ -4044,7 +4044,7 @@ fn lyric_verse_moves(
                 let line = lyric_line_offset(max_verse.saturating_sub(lyric.verse), em, spec);
                 let top_rel = -spec.lyrics_pos_below - line - text_cap_height("M", em, false);
                 let bottom_rel = top_rel + text_cap_height("M", em, false);
-                if let Some(north) = skyline.north().min_at(x0, x1) {
+                if let Some(north) = skyline.north().min_at(x0, x1, spec.skyline_clearance) {
                     let dy = (bottom_rel + spec.lyrics_min_top_distance - north).max(0);
                     let verse = lyric.verse;
                     required[verse] = required[verse].max(dy);
@@ -4058,7 +4058,7 @@ fn lyric_verse_moves(
                     + spec.lyrics_pos_below
                     + lyric_line_offset(lyric.verse, em, spec)
                     - text_cap_height("M", em, false);
-                if let Some(south) = skyline.south().max_at(x0, x1) {
+                if let Some(south) = skyline.south().max_at(x0, x1, spec.skyline_clearance) {
                     let dy = (south + spec.lyrics_min_top_distance - (top - staff_y)).max(0);
                     let verse = lyric.verse;
                     required[verse] = required[verse].max(dy);
@@ -4180,15 +4180,16 @@ fn place_repeat_marks(
                 });
             }
         }
+        let clearance = spec.skyline_clearance.max(spec.min_vertical_distance);
         let dy = bounds.map_or(0, |(x0, y0, x1, y1)| {
             if below {
-                let Some(south) = base.south().max_at(x0, x1) else {
+                let Some(south) = base.south().max_at(x0, x1, clearance) else {
                     return 0;
                 };
                 let limit = south + spec.min_vertical_distance;
                 (limit - (y0 - staff_y)).max(0)
             } else {
-                let Some(north) = base.north().min_at(x0, x1) else {
+                let Some(north) = base.north().min_at(x0, x1, clearance) else {
                     return 0;
                 };
                 let limit = north - spec.min_vertical_distance;
@@ -4246,9 +4247,10 @@ fn autoplace_direction_run(
             });
         }
     }
+    let clearance = spec.skyline_clearance.max(min_distance);
     let dy = bounds.map_or(0, |(x0, y0, x1, y1)| {
         if below {
-            let Some(south) = base.south().max_at(x0, x1) else {
+            let Some(south) = base.south().max_at(x0, x1, clearance) else {
                 return 0;
             };
             // The item's **top** edge must clear the skyline's lowest ink:
@@ -4256,7 +4258,7 @@ fn autoplace_direction_run(
             // the staff (visible on the Morandi page).
             (south + staff_y + min_distance - y0).max(0)
         } else {
-            let Some(north) = base.north().min_at(x0, x1) else {
+            let Some(north) = base.north().min_at(x0, x1, clearance) else {
                 return 0;
             };
             // MuseScore measures the distance from the skyline to the whole
@@ -4894,7 +4896,8 @@ fn place_directions(
                             })
                             .map(|(_, _, right, mark_baseline)| (right, mark_baseline));
                         if let Some((right, mark_baseline)) = beside {
-                            let start = right + spec.skyline_clearance;
+                            // Half a spatium of padding, as in the 4.7.4 reference.
+                            let start = right + SP / 2;
                             if start + width <= spec.margin_left + spec.printable_width {
                                 pen = start;
                                 baseline = mark_baseline;
