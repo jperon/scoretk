@@ -4140,7 +4140,6 @@ fn compute_staff(
                                 metrics.lyric_em,
                             ) + extra;
                             let have = measure_origin + x - previous_x;
-                            lyric_deficit = lyric_deficit.max(needed - have);
                             // Incompressible distance of the pair: its ink
                             // plus at least one staff space. The natural
                             // layout only asks for the 0.6 sp word gap
@@ -4148,9 +4147,15 @@ fn compute_staff(
                             // may not give up: it already sits at that gap,
                             // while an unsqueezed system is stretched and
                             // keeps a full space (deliberate departure from
-                            // MuseScore, like the squeeze itself).
+                            // MuseScore, like the squeeze itself). Reserve the
+                            // full space from the start: a system that is
+                            // neither stretched nor squeezed (an unjustified
+                            // last system) would otherwise draw two words at
+                            // the bare 0.6 sp gap, which reads as one word
+                            // ("We shall", Once in royal David's city).
                             let incompressible =
                                 needed.max((previous_width + width) / 2 + extra + SP);
+                            lyric_deficit = lyric_deficit.max(incompressible - have);
                             // The syllable ink and its minimum padding are not
                             // squeezable: only the spans' duration spring is.
                             // A pair does not stop at a measure boundary (the
