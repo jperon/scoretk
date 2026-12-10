@@ -28,7 +28,7 @@ use alloc::vec::Vec;
 
 use crate::layout::PageSpec;
 use crate::style::{BARLINE_SEPARATION, THICK_BARLINE_WIDTH};
-use crate::MeasureAtom;
+use crate::{AtomKind, MeasureAtom};
 
 /// Squeezability floor: a system may be compressed (scale < 1024) only
 /// down to this fraction of its duration spring. Applies only to the last
@@ -41,6 +41,67 @@ use crate::MeasureAtom;
 /// (`fixed_total <= printable`) and the scale needed on the springs
 /// `raw = available*1024/spring_sum` must stay `>= 768`.
 const SQUEEZE_FLOOR: i32 = 768;
+
+/// Scale the text part of the span minimum still needs once the note minima
+/// are reduced to `min_scale`, for the `count` merged measures starting at
+/// `first`. Returns 1024 while the text floors fit the `available` width (they
+/// are then never reduced), and the factor that makes the excess above the
+/// note part fit otherwise: the last resort of
+/// `HorizontalSpacing::squeezeSystemToFit` (`horizontalspacing.cpp:160-182`)
+/// accepts collisions rather than letting the system overflow the page.
+///
+/// One exception: when the text alone is wider than the whole printable
+/// width, no factor can lay it out without collisions, so it is kept intact
+/// (`MeasureAtom::segment_text_minima`) instead of being crushed for a fit it
+/// can never reach.
+fn text_scale_for(
+    atoms: &[MeasureAtom],
+    first: usize,
+    count: usize,
+    min_scale: i32,
+    available: i32,
+    printable: i32,
+) -> i32 {
+    let mut notes = 0;
+    let mut excess = 0;
+    let mut text_total = 0;
+    for atom in &atoms[first..first + count] {
+        let bases = &atom.segment_bases;
+        for (segment, &base) in bases.iter().enumerate() {
+            let next = bases.get(segment + 1).copied().unwrap_or(atom.width);
+            let span = next - base;
+            let spring = atom.events.iter().any(|event| {
+                usize::from(event.segment) == segment
+                    && !event.grace
+                    && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+            });
+            if !spring {
+                continue;
+            }
+            let minimum = atom
+                .segment_minima
+                .get(segment)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, span);
+            let text = atom
+                .segment_text_minima
+                .get(segment)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, span);
+            let note = minimum * min_scale / 1024;
+            notes += note;
+            excess += (text - note).max(0);
+            text_total += text;
+        }
+    }
+    if text_total > printable || notes + excess <= available || excess == 0 {
+        1024
+    } else {
+        ((available - notes).max(0) * 1024 / excess).clamp(0, 1024)
+    }
+}
 
 /// One system, described entirely by atom indices and one scale factor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +121,13 @@ pub struct SystemPlan {
     /// exhausted, MuseScore shrinks every chord/rest segment itself
     /// (`segment.setWidth(w * widthReduction)`), fixed segments excluded.
     pub min_scale: i32,
+    /// Scale applied to the text part of the span minimum (`MeasureAtom::
+    /// segment_text_minima`) once the note minima have already given way, 1024
+    /// meaning intact. Last resort only: a system whose text floors still fit
+    /// after `min_scale` keeps 1024, so syllables are never moved closer while
+    /// they fit. // Port of the accepted collisions at the end of
+    /// `HorizontalSpacing::squeezeSystemToFit` (`horizontalspacing.cpp:160-182`).
+    pub text_scale: i32,
     /// Distance of the system's top staff line from the page top.
     pub y: i32,
     /// Page that holds this system (0-based).
@@ -238,7 +306,7 @@ fn collect_systems(
         // (`systemlayout.cpp:414-417`). Systems that already fit keep their
         // natural or justified width.
         let overfull = width > printable;
-        let (scale, min_scale) = if justify && span_total > 0 && available > 0 {
+        let (scale, min_scale, text_scale) = if justify && span_total > 0 && available > 0 {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
             // shape widths. Solving it against the measured natural segment
@@ -251,7 +319,7 @@ fn collect_systems(
             // 414-417`), so it never reaches this force at its natural width.
             if available >= span_total {
                 // Enough room: justify the whole span, exactly as before.
-                (available * 1024 / span_total, 1024)
+                (available * 1024 / span_total, 1024, 1024)
             } else if is_last && count > 1 {
                 // Deliberate departure for the squeezed last measure (see
                 // collection above): the spring gives, but never below a
@@ -263,9 +331,9 @@ fn collect_systems(
                     0
                 };
                 if spring_scale >= SQUEEZE_FLOOR {
-                    (spring_scale, 1024)
+                    (spring_scale, 1024, 1024)
                 } else {
-                    (1024, 1024)
+                    (1024, 1024, 1024)
                 }
             } else if overfull {
                 // // Port of `HorizontalSpacing::squeezeSystemToFit`
@@ -277,27 +345,34 @@ fn collect_systems(
                     } else {
                         0
                     };
-                    (spring_scale.max(0), 1024)
+                    (spring_scale.max(0), 1024, 1024)
                 } else {
                     // First loop exhausted ("Things don't fit without
                     // collisions, so give up and allow collisions", `:160`):
                     // the second loop (`:160-182`) shrinks every chord/rest
                     // segment itself, fixed segments excluded. Reduce the
                     // incompressible minima by the same factor, with no
-                    // spring left.
-                    (0, (available * 1024 / minimum_sum).max(0))
+                    // spring left; the text part only gives once it no
+                    // longer fits at that reduction.
+                    let min_scale = (available * 1024 / minimum_sum).max(0);
+                    (
+                        0,
+                        min_scale,
+                        text_scale_for(atoms, first, count, min_scale, available, printable),
+                    )
                 }
             } else {
-                (1024, 1024)
+                (1024, 1024, 1024)
             }
         } else {
-            (1024, 1024)
+            (1024, 1024, 1024)
         };
         systems.push(SystemPlan {
             first,
             count,
             scale,
             min_scale,
+            text_scale,
             y: 0,
             page: 0,
             height: 0,
@@ -1055,6 +1130,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y,
             page: 0,
             height,
@@ -1084,6 +1160,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y,
             page: 0,
             height,
@@ -1129,6 +1206,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y,
             page: 0,
             height: 4 * SP,
@@ -1158,6 +1236,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -1207,6 +1286,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y,
             page: 0,
             height: 4 * SP,
@@ -1259,6 +1339,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y,
             page: 0,
             height: 4 * SP,
@@ -1291,6 +1372,7 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y,
             page: 0,
             height,
@@ -1481,6 +1563,7 @@ mod option_tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
+            text_scale: 1024,
             y: 100 * index as i32,
             page: 0,
             height: 4 * SP,

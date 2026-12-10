@@ -24,7 +24,7 @@
 //! kept its natural width and overflowed the page.
 
 use scoretk_engrave::atoms::{Atom, AtomKind};
-use scoretk_engrave::breaking::compute;
+use scoretk_engrave::breaking::{compute, SystemPlan};
 use scoretk_engrave::layout::{shared_measures, PageSpec};
 use scoretk_engrave::MeasureAtom;
 
@@ -56,6 +56,71 @@ fn squeezed(atoms: &[MeasureAtom], printable: i32) -> (i32, i32) {
     assert_eq!(systems.len(), 1, "a lone measure is never split");
     let grid = &shared_measures(&[atoms.to_vec()], &systems[0])[0];
     (systems[0].scale, grid.xs.last().copied().unwrap_or(0))
+}
+
+/// One measure with a fixed 1 sp trailing span and two 1 sp chord spans whose
+/// minima (and text floors) are 1 sp each.
+fn text_measure(text: i32) -> MeasureAtom {
+    let chord = |segment| Atom {
+        segment,
+        kind: AtomKind::Chord,
+        ..Default::default()
+    };
+    MeasureAtom {
+        width: 3 * 1024,
+        segment_bases: vec![0, 1024, 2 * 1024, 3 * 1024],
+        segment_minima: vec![1024, 1024, 0],
+        segment_text_minima: vec![text, text, 0],
+        events: vec![chord(0), chord(1)],
+        ..Default::default()
+    }
+}
+
+/// Squeezed plan of a single-measure score: `(system, grid end)`.
+fn squeezed_system(atoms: &[MeasureAtom], printable: i32) -> (SystemPlan, i32) {
+    let spec = PageSpec {
+        printable_width: printable,
+        ..PageSpec::default()
+    };
+    let systems = compute(atoms, &spec);
+    assert_eq!(systems.len(), 1, "a lone measure is never split");
+    let grid = &shared_measures(&[atoms.to_vec()], &systems[0])[0];
+    (systems[0].clone(), grid.xs.last().copied().unwrap_or(0))
+}
+
+#[test]
+fn text_floors_give_when_the_notes_have_no_room_left() {
+    let atoms = [text_measure(1024)];
+    // 1 sp available after the fixed span: the two 1 sp note minima shrink to
+    // 0.5 sp each, but the text floors still ask for 2 sp, so they give too.
+    let (system, end) = squeezed_system(&atoms, 2048);
+    assert!(end <= 2048, "grid {end} must fit the printable width");
+    assert_eq!(system.scale, 0);
+    assert_eq!(system.min_scale, 512);
+    assert_eq!(system.text_scale, 0);
+}
+
+#[test]
+fn text_floors_are_kept_while_they_fit() {
+    let atoms = [text_measure(512)];
+    // Same 1.5 sp available: the notes shrink to 0.75 sp each, enough for the
+    // 0.5 sp text floors, which must stay intact.
+    let (system, end) = squeezed_system(&atoms, 2560);
+    assert!(end <= 2560, "grid {end} must fit the printable width");
+    assert_eq!(system.min_scale, 768);
+    assert_eq!(system.text_scale, 1024);
+}
+
+#[test]
+fn text_wider_than_the_page_is_not_crushed() {
+    let atoms = [text_measure(1024)];
+    // 0.5 sp printable after the fixed span: the 2 sp text floor is wider
+    // than the whole page, so no scale keeps it apart. Keep it intact rather
+    // than crushing it for a fit it can never reach.
+    let (system, end) = squeezed_system(&atoms, 1536);
+    assert_eq!(system.text_scale, 1024);
+    assert_eq!(system.min_scale, 256);
+    assert!(end > 1536, "the text alone cannot fit: grid {end}");
 }
 
 #[test]
