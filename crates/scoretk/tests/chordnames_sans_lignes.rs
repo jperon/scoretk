@@ -78,7 +78,9 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 // The chord labels are now real <text> runs in Edwin (the browser rasterises
 // the same font the layout measured), so the witness changes while the
 // staff/clef/bar geometry stays byte-identical.
-const WITNESS_SVG_FNV1A: u64 = 0xbcf51fd0_6045e2ad;
+// The first system now descends below the chord names (topmark,
+// `pagelayout.cpp:196-201`), which lowers the staff in the witness SVG.
+const WITNESS_SVG_FNV1A: u64 = 0xd86345d0_fdc63f1d;
 
 #[test]
 fn carrier_staff_has_zero_lines() {
