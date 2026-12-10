@@ -1932,9 +1932,10 @@ fn note_atoms(
             None => (note.tpc, note.pitch),
         };
         // `EngraveOptions::transpose_semitones` reuses the model's
-        // `transpose_tpc` (`engraving/dom/transpose.cpp`): the diatonic interval
-        // is the closest letter change (seven steps per twelve semitones),
-        // which fixes the spelling while the pitch moves chromatically.
+        // `transpose_tpc` (`engraving/dom/transpose.cpp`): the diatonic
+        // interval is the enharmonic spelling that keeps the key signature
+        // simplest (see `transposition_interval`), which fixes the spelling
+        // while the pitch moves chromatically.
         let (written_tpc, written_pitch) = match extra {
             Some(interval) => (
                 transpose_tpc(written_tpc, interval),
@@ -2835,13 +2836,16 @@ fn compute_staff(
     // A transposition moves the tonic like any note (`transposeTpc`,
     // `transpose.cpp:718-741`). One fifth is seven semitones and four letter
     // steps, so `fifths = 7 * chromatic - 12 * diatonic`; the key then moves
-    // by the same interval as the notes, consistent with their spelling.
+    // by the same interval as the notes, consistent with their spelling. The
+    // interval is chosen to keep the resulting key simple, so the shift
+    // itself may exceed seven fifths: only the resulting key is clamped,
+    // when it cannot be written with seven accidentals.
     let key_shift = extra.map_or(0, |interval| {
-        (7 * interval.chromatic - 12 * interval.diatonic).clamp(-7, 7) as i8
+        7 * interval.chromatic - 12 * interval.diatonic
     });
-    let mut key_fifths = inherited
-        .as_ref()
-        .map_or(0, |state| (state.key_fifths + key_shift).clamp(-7, 7));
+    let mut key_fifths = inherited.as_ref().map_or(0, |state| {
+        (i32::from(state.key_fifths) + key_shift).clamp(-7, 7) as i8
+    });
     // The key already in force is not a change: no cancellation naturals.
     let mut prev_fifths = key_fifths;
     // MuseScore engraves the written pitch by default (`concertPitch` false):
@@ -4557,7 +4561,8 @@ fn compute_staff(
                         has_clef = true;
                     }
                     SegmentItem::KeySig(key) if segment.kind == SegmentType::KeySig && !has_key => {
-                        let fifths = (key.concert_key.fifths() + key_shift).clamp(-7, 7);
+                        let fifths =
+                            (i32::from(key.concert_key.fifths()) + key_shift).clamp(-7, 7) as i8;
                         // `prev_fifths` is already the transposed key in
                         // force: shifting it again drew naturals cancelling a
                         // key that was never there.
@@ -4930,6 +4935,45 @@ pub fn compute_with_options(score: &Score, options: &EngraveOptions) -> Vec<Vec<
     compute_with_metrics(score, options, metrics)
 }
 
+/// Fifths of the first key signature of the piece: the reference key the
+/// transposition spelling is chosen from.
+fn first_key_fifths(score: &Score) -> i8 {
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            if segment.kind != SegmentType::KeySig {
+                continue;
+            }
+            for (_, item) in segment.iter_elements() {
+                if let SegmentItem::KeySig(key) = item {
+                    return key.concert_key.fifths();
+                }
+            }
+        }
+    }
+    0
+}
+
+/// The enharmonic spelling of a `semitones` transposition that gives the
+/// simplest key signature from `start_fifths`.
+///
+/// The key moves by `7 * chromatic - 12 * diatonic` fifths, exactly like a
+/// note through `transpose_tpc` (`transpose.cpp:718-741`): each diatonic step
+/// is another enharmonic spelling of the same sounding interval. Keep the
+/// spelling whose key has the fewest accidentals (`|fifths|`), and on the
+/// 6/-6 tie prefer flats, as MuseScore's `transposeKey` does.
+fn transposition_interval(start_fifths: i8, semitones: i32) -> Transpose {
+    let target = i32::from(start_fifths) + 7 * semitones;
+    let mut fifths = target.rem_euclid(12);
+    if fifths > 6 {
+        fifths -= 12;
+    } else if fifths == 6 {
+        // +6 and -6 are equally simple: MuseScore prefers flats.
+        fifths = -6;
+    }
+    let diatonic = (target - fifths) / 12;
+    Transpose::new(diatonic, semitones)
+}
+
 /// Atom pass with the exact text ems the page pass will draw.
 ///
 /// Each staff reserves the lyric widths of its own magnitude: a part reduced
@@ -4942,12 +4986,11 @@ pub fn compute_with_metrics(
     metrics: TextMetrics,
 ) -> Vec<Vec<MeasureAtom>> {
     let semitones = options.transpose_semitones;
-    let diatonic = if semitones >= 0 {
-        (semitones * 7 + 6) / 12
-    } else {
-        (semitones * 7 - 6) / 12
-    };
-    let extra = (semitones != 0).then(|| Transpose::new(diatonic, semitones));
+    // The spelling of the transposition is chosen once, from the piece's
+    // first key signature: the notes and every key signature then move by
+    // the same interval, so the whole piece stays coherent.
+    let extra =
+        (semitones != 0).then(|| transposition_interval(first_key_fifths(score), semitones));
     let staffs = crate::staffs::StaffInfo::from_score_with_options(score, options);
     let mut all: Vec<Vec<MeasureAtom>> = staffs
         .iter()

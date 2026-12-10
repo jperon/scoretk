@@ -1145,11 +1145,22 @@ mod tests {
 
     #[test]
     fn key_signature_transposition_follows_the_note_spelling() {
-        // D major (two sharps) moved by an interval lands on the key spelled
-        // by `transpose_tpc` for its notes: down a tone is C major, not the
-        // one-sharp key a count of diatonic steps would give. The first key
-        // has no previous key to cancel, so it must never carry naturals.
-        for (semitones, expected) in [(-2, 0), (-1, 7), (1, -3), (2, 4), (-5, 3)] {
+        // The transposition keeps the enharmonic spelling that leaves the
+        // simplest key signature, starting from the piece's first key. D major
+        // (two sharps) down a semitone is D-flat major (five flats), not
+        // C-sharp major (seven sharps); up a tritone it is A-flat major (four
+        // flats). +4 is the 6/-6 tie: MuseScore prefers flats, so G-flat
+        // major. The first key has no previous key to cancel, so it must never
+        // carry naturals.
+        for (semitones, expected) in [
+            (-2, 0),
+            (-1, -5),
+            (1, -3),
+            (2, 4),
+            (-5, 3),
+            (4, -6),
+            (6, -4),
+        ] {
             let score = one_staff_score_with(ClefType::G, Key::D);
             let options = EngraveOptions {
                 transpose_semitones: semitones,
