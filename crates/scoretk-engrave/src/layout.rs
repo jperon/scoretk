@@ -2960,13 +2960,11 @@ fn melisma_end_right(event: &Atom, x: i32, mag: i32) -> i32 {
 /// upper_bound]`. // Port of `lyricslayout.cpp:315-359` (count/force
 /// `:315-320`; shortfall clamped to syllable ink `:326-339`; centred dashes
 /// with half end gaps `:341-359`; `styledef.cpp:82` `lyricsDashMaxDistance`).
-#[allow(clippy::too_many_arguments)] // page-local: bounds, style and source context
+#[allow(clippy::too_many_arguments)] // page-local: style and source context
 fn draw_lyric_dashes(
     out: &mut DisplayList,
     start: i32,
     end: i32,
-    lower_bound: i32,
-    upper_bound: i32,
     y: i32,
     mag: i32,
     spec: &PageSpec,
@@ -2984,8 +2982,12 @@ fn draw_lyric_dashes(
     } else {
         gap / max_distance
     };
-    if gap > staff_len(spec.lyrics_dash_min, mag) || spec.lyrics_dash_force {
+    if spec.lyrics_dash_force || gap > staff_len(spec.lyrics_dash_min, mag) {
         count = count.max(1);
+    } else {
+        // No room for the minimum dash and not forced: draw nothing
+        // (`lyricslayout.cpp:315-320`).
+        count = 0;
     }
     if count == 0 {
         return;
@@ -2994,7 +2996,6 @@ fn draw_lyric_dashes(
     // the dash stays inside the padded gap (`lyricslayout.cpp` reserves
     // `dashMinLength + 2*pad` in horizontal spacing; when spacing is
     // tighter than that, drawing must keep the pad clear of the ink).
-    let _ = (lower_bound, upper_bound);
     let left = start;
     let length = gap;
     if length <= 0 {
@@ -3042,10 +3043,10 @@ fn plan_lyric_lines(
                 continue;
             }
             let (ink_left, ink_right) = text_ink_bounds(&lyric.text, advance_em, false);
-            // `place_text_kind` centres the run with its advance width, so
-            // the glyph ink sits at `origin - advance / 2 + ink`.
-            let advance = text_run_width(&lyric.text, advance_em, false);
-            let text_left = *x + staff_len(SP / 2, mag) - advance / 2 + ink_left;
+            // `place_text_kind` centres lyrics on the ink bbox (not the advance
+            // width): `origin - (ink_left + ink_right) / 2 + ink`.
+            let ink_center = (ink_left + ink_right) / 2;
+            let text_left = *x + staff_len(SP / 2, mag) - ink_center + ink_left;
             let line = if lyric.placement == Placement::Above {
                 lyric_line_offset(max_verse_above.saturating_sub(lyric.verse), em, spec)
             } else {
@@ -3065,7 +3066,7 @@ fn plan_lyric_lines(
             let y = text_baseline
                 - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
                 - spec.lyrics_dash_width / 2;
-            let text_right = *x + staff_len(SP / 2, mag) - advance / 2 + ink_right;
+            let text_right = *x + staff_len(SP / 2, mag) - ink_center + ink_right;
 
             // `lyricsline.cpp` / `lyricslayout.cpp`: a `LyricsLine` that
             // crosses a system break is drawn as two segments — one to the
@@ -3092,8 +3093,6 @@ fn plan_lyric_lines(
                     out,
                     sys_left + dash_pad,
                     text_left - dash_pad,
-                    sys_left,
-                    text_left,
                     y,
                     mag,
                     spec,
@@ -3187,21 +3186,18 @@ fn plan_lyric_lines(
             }
             let dash_pad = staff_len(spec.lyrics_dash_pad, mag);
             let start = text_right + dash_pad;
-            let (end, end_bound) = if let Some((next_x, next_text)) = next {
+            let end = if let Some((next_x, next_text)) = next {
                 let next_ink = text_ink_bounds(next_text, advance_em, false);
-                let next_left = next_x + staff_len(SP / 2, mag)
-                    - text_run_width(next_text, advance_em, false) / 2
-                    + next_ink.0;
-                (next_left - dash_pad, next_left)
+                let next_center = (next_ink.0 + next_ink.1) / 2;
+                let next_left = next_x + staff_len(SP / 2, mag) - next_center + next_ink.0;
+                next_left - dash_pad
             } else {
                 // Word continues on the next system (`lyricsline.cpp`:
                 // `!isSingleEndType()` / `dashesEndOfSystem`): dash runs to
                 // the system end.
-                (right - dash_pad, right)
+                right - dash_pad
             };
-            draw_lyric_dashes(
-                out, start, end, text_right, end_bound, y, mag, spec, part, event,
-            );
+            draw_lyric_dashes(out, start, end, y, mag, spec, part, event);
         }
     }
 }
@@ -6559,11 +6555,12 @@ mod tests {
 
     #[test]
     fn hyphen_never_touches_ink_when_syllables_are_tight() {
-        // `lyricslayout.cpp:310-339` / `lyricsline.cpp`: the dash sits
-        // between the two syllables' ink shapes, padded by `lyricsDashPad`.
-        // When the gap is smaller than the minimum dash plus its two pads,
-        // the dash must not be drawn over the letters (regression: "heav'-nly"
-        // / "bles-sed" in God rest you merry, gentlemen).
+        // `lyricslayout.cpp:310-339,745-830`: the dash sits between the two
+        // syllables' ink shapes, padded by `lyricsDashPad`. Lyrics are centred
+        // on the ink bbox (`place_text_kind`), so the dash must use that same
+        // centre (not the advance width) and never borrow the padding.
+        // Regression: "bles-sed" (God rest you merry, gentlemen, m.23 soprano)
+        // touched the letters when the syllables were tight.
         let spec = PageSpec::default();
         let em = 2 * SP;
         let lyric = |text: &str, syllabic| LyricAtom {
@@ -6576,41 +6573,57 @@ mod tests {
             melisma_end: None,
         };
         let first = Atom {
-            lyrics: vec![lyric("heav'", LyricsSyllabic::Begin)],
+            lyrics: vec![lyric("bles", LyricsSyllabic::Begin)],
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let second = Atom {
-            lyrics: vec![lyric("nly", LyricsSyllabic::End)],
+            lyrics: vec![lyric("sed", LyricsSyllabic::End)],
             ..Atom::at_segment(0, AtomKind::Chord, 1)
         };
-        let (_l1, r1) = text_ink_bounds("heav'", em, false);
-        let (l2, _) = text_ink_bounds("nly", em, false);
-        let w1 = text_run_width("heav'", em, false);
-        let w2 = text_run_width("nly", em, false);
+        let (l1, r1) = text_ink_bounds("bles", em, false);
+        let (l2, r2) = text_ink_bounds("sed", em, false);
         let x1 = 10 * SP;
         let pad = spec.lyrics_dash_pad;
         let min = spec.lyrics_dash_min;
-        let right_ink = x1 + SP / 2 - w1 / 2 + r1;
-        // Ink gap = pad + min/2, smaller than min + 2*pad: no room for a
-        // full dash, so the dash must keep the pad clear of both inks.
-        let left_ink = right_ink + pad + min / 2;
-        let x2 = left_ink - (SP / 2 - w2 / 2 + l2);
+        // Ink-bounds centre, as place_text_kind does for lyrics.
+        let right_ink = x1 + SP / 2 - (l1 + r1) / 2 + r1;
+        let left_ink = right_ink + pad + min / 2; // gap < min + 2*pad
+        let x2 = left_ink - (SP / 2 - (l2 + r2) / 2 + l2);
         let events = vec![(x1, &first), (x2, &second)];
         let lines = plan_lyric_lines_items(&events, 5 * SP, 24 * SP, em, &spec, &[]);
+        assert!(
+            !lines.is_empty(),
+            "a dash fits when the padded gap is positive"
+        );
         for item in &lines {
             let Geometry::Rect { x, w, .. } = item.geometry else {
                 continue;
             };
             assert!(
                 x >= right_ink + pad,
-                "hyphen {x} must clear 'heav\'' ink right {right_ink} by pad {pad}"
+                "hyphen {x} must clear 'bles' ink {right_ink} by pad {pad}"
             );
             assert!(
                 x + w <= left_ink - pad,
-                "hyphen end {} must clear 'nly' ink left {left_ink} by pad {pad}",
+                "hyphen end {} must clear 'sed' ink {left_ink} by pad {pad}",
                 x + w
             );
         }
+        // No room for pads: no dash drawn at all.
+        let left_ink2 = right_ink + pad / 2;
+        let x2b = left_ink2 - (SP / 2 - (l2 + r2) / 2 + l2);
+        let lines2 = plan_lyric_lines_items(
+            &[(x1, &first), (x2b, &second)],
+            5 * SP,
+            24 * SP,
+            em,
+            &spec,
+            &[],
+        );
+        assert!(
+            lines2.is_empty(),
+            "no dash when the ink gap leaves no padded room"
+        );
     }
 
     #[test]
