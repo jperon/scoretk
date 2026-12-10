@@ -1824,7 +1824,12 @@ pub fn shared_measures(
 /// keep their own fixed x; a voice pushed by a collision keeps its offset
 /// from the segment it belongs to (`chordlayout.cpp:1887-2130`).
 pub fn shared_event_x(event: &Atom, grid: &SharedMeasure, left: i32) -> i32 {
-    if event.segment == u16::MAX || !matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }) {
+    if event.segment == u16::MAX
+        || !matches!(
+            event.kind,
+            AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::Clef { .. }
+        )
+    {
         return left + event.x;
     }
     shared_segment_x(event.x, event.segment, grid, left)
@@ -1969,12 +1974,20 @@ fn place_measure(
         let absolute_x = events
             .get(event_offset + index)
             .map_or(left + event.x, |item| item.0);
-        let right = left
-            + grid
+        // `getMeasureStartEndPos` (`measurelayout.cpp:1410-1413, 1433`)
+        // stops an MMRest bar at the next segment carrying an element for
+        // *this* staff. The shared grid also holds a trailing clef segment
+        // added by another staff, so a staff whose own segment table ends
+        // here keeps the full measure end.
+        let right = if usize::from(event.segment) + 1 < atom.segment_bases.len() {
+            left + grid
                 .xs
                 .get(usize::from(event.segment) + 1)
                 .copied()
-                .unwrap_or_else(|| grid.end());
+                .unwrap_or_else(|| grid.end())
+        } else {
+            left + grid.end()
+        };
         place_event(
             out,
             event,

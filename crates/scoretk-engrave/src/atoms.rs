@@ -4365,18 +4365,26 @@ fn compute_staff(
         // measure is drawn at the MMRest end, before its closing bar line
         // (`measurelayout.cpp:277-301`).
         if let Some(new_clef) = mm_end_clef {
+            // The trailing clef is a segment of its own at the MMRest end:
+            // `getMeasureStartEndPos` (`measurelayout.cpp:1410-1413, 1433`)
+            // stops the MMRest bar at its left edge, and the measure's bar
+            // line stays after it.
+            let base = x;
+            segment_bases.push(base);
+            let seg = u16::try_from(segment_bases.len() - 1).unwrap_or(u16::MAX);
             if new_clef != clef {
                 let name = clef_name(new_clef);
-                let clef_x = x + CLEF_LEFT_MARGIN;
+                // `TLayout::layout(Clef*)` keeps the glyph at the segment x:
+                // the H bar is already inset by `multiMeasureRestMargin`.
                 events.push(Atom::at_segment(
-                    clef_x,
+                    base,
                     AtomKind::Clef {
                         name,
                         clef: new_clef,
                     },
-                    u16::try_from(measure.segments.len().saturating_sub(1)).unwrap_or(0),
+                    seg,
                 ));
-                x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                x = base + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             }
             clef = new_clef;
             bottom = bottom_line_note(clef);
@@ -5766,6 +5774,54 @@ mod tests {
             .notes[0]
             .line;
         assert_eq!(line, 4, "B4 is the middle line of a G staff");
+        // The trailing clef is a segment of its own, after the rest segment:
+        // the MMRest bar stops before it and the bar line follows it
+        // (`getMeasureStartEndPos`, `measurelayout.cpp:1410-1413, 1433`).
+        let bases = &atoms[1].segment_bases;
+        let clef_segment = atoms[1]
+            .events
+            .iter()
+            .find_map(|event| match event.kind {
+                AtomKind::Clef {
+                    clef: ClefType::G, ..
+                } => Some(usize::from(event.segment)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            clef_segment + 1,
+            bases.len(),
+            "the clef is the last segment"
+        );
+        let engraver = crate::Engraver::from_score(&score).expect("engraving");
+        let page = engraver.page(0);
+        use crate::display::{Geometry, ItemKind};
+        let mut h_bar_end = i32::MIN;
+        let mut clef_x = i32::MIN;
+        let mut bars = Vec::new();
+        for item in &page.items {
+            match (item.kind, item.geometry) {
+                (ItemKind::Rest, Geometry::Rect { x, w, .. }) if w > 10 * SP => {
+                    h_bar_end = h_bar_end.max(x + w);
+                }
+                (ItemKind::Clef, Geometry::Glyph { x, .. }) => clef_x = clef_x.max(x),
+                (ItemKind::BarLine, Geometry::Rect { x, .. }) => bars.push(x),
+                _ => {}
+            }
+        }
+        let bar_x = bars
+            .into_iter()
+            .filter(|&x| x > clef_x)
+            .min()
+            .expect("bar line after the clef");
+        assert!(
+            clef_x > h_bar_end,
+            "the clef at {clef_x} must follow the MMRest bar ending at {h_bar_end}"
+        );
+        assert!(
+            clef_x < bar_x,
+            "the clef at {clef_x} must precede the measure bar line at {bar_x}"
+        );
     }
 
     #[test]
