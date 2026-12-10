@@ -1005,7 +1005,11 @@ pub(crate) fn syllable_breaks_beam(syllabic: scoretk_core::model::LyricsSyllabic
     )
 }
 
-fn beam_groups(events: &[(i32, &Atom)], voice: u32, syllabic_beams: bool) -> Vec<Vec<usize>> {
+pub(crate) fn beam_groups(
+    events: &[(i32, &Atom)],
+    voice: u32,
+    syllabic_beams: bool,
+) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     for (index, (_, event)) in events.iter().enumerate() {
@@ -1084,7 +1088,7 @@ fn beam_groups(events: &[(i32, &Atom)], voice: u32, syllabic_beams: bool) -> Vec
 
 /// Scales a length expressed in the staff's spatium. `mag` is 1/1024, as in
 /// [`crate::display::DisplayItem::scale_staff`].
-fn staff_len(value: i32, mag: i32) -> i32 {
+pub(crate) fn staff_len(value: i32, mag: i32) -> i32 {
     value * mag / 1024
 }
 
@@ -5370,6 +5374,20 @@ pub fn build_page_with_skylines(
                 left,
                 left + right,
                 part,
+            );
+            // N-olet numbers and brackets: chord-level items like the curves,
+            // placed on the same absolute grid and before the skylines so the
+            // directions and lyrics clear them (`TupletLayout::layout`,
+            // `tupletlayout.cpp:41-92`).
+            crate::tuplet::place_system(
+                &mut out,
+                &events,
+                &plan.stems,
+                y,
+                lines,
+                spec,
+                part,
+                staff_mag,
             );
             // // Port of `Segment::annotations()` / `DynamicsLayout`: a
             // direction is laid out against the notation's skyline, before

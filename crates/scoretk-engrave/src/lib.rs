@@ -72,6 +72,7 @@ pub mod skyline;
 pub mod spacing;
 pub mod staffs;
 pub mod style;
+pub mod tuplet;
 pub mod vertical;
 
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
