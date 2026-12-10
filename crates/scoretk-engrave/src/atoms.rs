@@ -2832,11 +2832,12 @@ fn compute_staff(
         })
         .unwrap_or(ClefType::G);
     let mut bottom = bottom_line_note(clef);
-    // A transposition by `n` semitones moves the key by the closest number of
-    // diatonic steps on the circle of fifths (`transpose.cpp:514-527`).
+    // A transposition moves the tonic like any note (`transposeTpc`,
+    // `transpose.cpp:718-741`). One fifth is seven semitones and four letter
+    // steps, so `fifths = 7 * chromatic - 12 * diatonic`; the key then moves
+    // by the same interval as the notes, consistent with their spelling.
     let key_shift = extra.map_or(0, |interval| {
-        let numerator = interval.chromatic * 7 + if interval.chromatic >= 0 { 6 } else { -6 };
-        (numerator / 12).clamp(-7, 7) as i8
+        (7 * interval.chromatic - 12 * interval.diatonic).clamp(-7, 7) as i8
     });
     let mut key_fifths = inherited
         .as_ref()
@@ -4557,7 +4558,10 @@ fn compute_staff(
                     }
                     SegmentItem::KeySig(key) if segment.kind == SegmentType::KeySig && !has_key => {
                         let fifths = (key.concert_key.fifths() + key_shift).clamp(-7, 7);
-                        let previous = (prev_fifths + key_shift).clamp(-7, 7);
+                        // `prev_fifths` is already the transposed key in
+                        // force: shifting it again drew naturals cancelling a
+                        // key that was never there.
+                        let previous = prev_fifths;
                         key_fifths = fifths;
                         prev_fifths = fifths;
                         if fifths != previous {

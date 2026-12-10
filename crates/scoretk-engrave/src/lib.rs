@@ -1131,15 +1131,50 @@ mod tests {
         for (before, after) in plain_lines.iter().zip(&shifted_lines) {
             assert_eq!(*after, before - 1);
         }
-        // The written key also moves one fifth (G major -> D major).
+        // The written key follows the notes: G major up a whole tone is
+        // A major (three sharps), not the two-sharp key of D major.
         assert!(shifted[0][0]
             .events
             .iter()
-            .any(|event| matches!(event.kind, AtomKind::KeySig { fifths: 2, .. })));
+            .any(|event| matches!(event.kind, AtomKind::KeySig { fifths: 3, .. })));
         assert!(plain[0][0]
             .events
             .iter()
             .any(|event| matches!(event.kind, AtomKind::KeySig { fifths: 1, .. })));
+    }
+
+    #[test]
+    fn key_signature_transposition_follows_the_note_spelling() {
+        // D major (two sharps) moved by an interval lands on the key spelled
+        // by `transpose_tpc` for its notes: down a tone is C major, not the
+        // one-sharp key a count of diatonic steps would give. The first key
+        // has no previous key to cancel, so it must never carry naturals.
+        for (semitones, expected) in [(-2, 0), (-1, 7), (1, -3), (2, 4), (-5, 3)] {
+            let score = one_staff_score_with(ClefType::G, Key::D);
+            let options = EngraveOptions {
+                transpose_semitones: semitones,
+                ..EngraveOptions::default()
+            };
+            let atoms = crate::atoms::compute_with_options(&score, &options);
+            let keys = atoms[0][0]
+                .events
+                .iter()
+                .filter_map(|event| match event.kind {
+                    AtomKind::KeySig {
+                        fifths,
+                        prev_fifths,
+                        ..
+                    } => Some((fifths, prev_fifths)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let drawn = keys.first().map_or(0, |&(fifths, _)| fifths);
+            assert_eq!(drawn, expected, "{semitones} semitones: {keys:?}");
+            assert!(
+                keys.iter().all(|&(_, previous)| previous == 0),
+                "{semitones} semitones cancels a fictitious key: {keys:?}"
+            );
+        }
     }
 
     /// A dense measure (eighth notes filling the bar) must leave at least
