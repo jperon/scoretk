@@ -196,8 +196,11 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `0f39292e6112a2f8`; it changed from
-`95b13b3aed2bdd38` with commit `d8be2719` ("aligner les noms d'instruments sur
+seed. The expected checksum is now `ebb667be4e5ca190`; it changed from
+`0f39292e6112a2f8` with the `squeeze` merge (`d706c196`, an overfull system is
+compressed to the page: the single measure of page 0 no longer runs past the
+staff end and its final bar line now closes the staves). Before that it was
+`0f39292e6112a2f8`, changed from `95b13b3aed2bdd38` with commit `d8be2719` ("aligner les noms d'instruments sur
 la largeur maximale des crochets"): the Trombone short name on the second
 system of page 0 of `v3/voices.mscx` moved 26 px to the left (the Piano name,
 which owns the bracket, and all notes, staves and brackets stayed identical,

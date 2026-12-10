@@ -41,7 +41,7 @@ adb_bin="${ADB:-adb}"
 remote=/data/local/tmp/scoretk-ffi-smoke
 # FNV-1a of page 0 of v3/voices.mscx at 600x800 (EXPECTED_PAGE0_FNV1A in
 # crates/scoretk-ffi/tests/abi.rs); changed with the instrument-name alignment.
-expected=0f39292e6112a2f8
+expected=ebb667be4e5ca190
 library=target/android/arm64-v8a/libscoretk_ffi.so
 [[ -f "$library" ]] || {
   echo "missing $library: run scripts/build-ffi-android.sh first" >&2

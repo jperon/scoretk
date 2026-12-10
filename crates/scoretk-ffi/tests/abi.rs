@@ -51,7 +51,7 @@ const HEIGHT: u32 = 800;
 /// and brackets are unchanged. Verified by rendering page 0 before and after
 /// that commit and comparing the images.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0x0f39_292e_6112_a2f8;
+const EXPECTED_PAGE0_FNV1A: u64 = 0xebb6_67be_4e5c_a190;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still
