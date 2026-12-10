@@ -68,6 +68,15 @@ pub struct SystemPlan {
     /// south skyline, which contains the lyric shapes (`lyricslayout.cpp:733,
     /// :739`), never from an arbitrary margin. Zero until the skyline pass.
     pub min_bottom: i32,
+    /// Distance from the top line of the first visible staff up to the
+    /// highest ink of the system (rehearsal and repeat marks, tempo text,
+    /// dynamics above the staff…). // Port of `System::minTop()`
+    /// (`dom/system.cpp:909-918`): `-firstVisibleSysStaff->skyline().north().max()`,
+    /// never negative. `PageLayout::collectPage` (`pagelayout.cpp:196-201`)
+    /// places the first system of a page at
+    /// `max(staffUpperBorder, minTop())` below the top margin. Zero until
+    /// the skyline pass.
+    pub min_top: i32,
     /// A `<LayoutBreak>` page ends the page after this system
     /// (`pagelayout.cpp:246,266`). Set from the last measure atom of the
     /// system; ignored in Verovio's `breaks: "auto"` mode.
@@ -261,6 +270,7 @@ fn collect_systems(
             page: 0,
             height: 0,
             min_bottom: 0,
+            min_top: 0,
             page_break: atoms[first + count - 1].page_break && !ignore_encoded_breaks,
             staff_offsets: alloc::vec![0],
             visible_staves: alloc::vec![0],
@@ -367,8 +377,10 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     let mut page = 0;
     // Keep the first system where the skyline pass put it: the distance below
     // the title frame already includes the top staff's north skyline
-    // (`systemlayout.cpp:2906-2913`).
-    let mut y = systems[0].y;
+    // (`systemlayout.cpp:2906-2913`). Without a frame, the top margin is the
+    // floor and the north skyline can still push the system down
+    // (`pagelayout.cpp:196-201`).
+    let mut y = systems[0].y.max(spec.margin_top + systems[0].min_top);
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
@@ -376,8 +388,12 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
             if forced[index - 1] || y + gap + extent >= bottom {
                 page += 1;
                 // A page starts at its top border: the system distance only
-                // separates systems that share a page.
-                y = spec.margin_top + spec.staff_upper_border;
+                // separates systems that share a page. // Port of
+                // `PageLayout::collectPage` (`pagelayout.cpp:196-201`):
+                // `distance = max(staffUpperBorder, curSystem->minTop())`,
+                // where `minTop()` is the highest ink above the top staff
+                // (`dom/system.cpp:909-918`).
+                y = spec.margin_top + spec.staff_upper_border.max(system.min_top);
                 gap = 0;
             }
             y += gap;
@@ -659,7 +675,12 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
         let count = overlap.min(previous.len() - 1);
         let mut drawn = previous[previous.len() - count..].to_vec();
         let mut ys = Vec::with_capacity(drawn.len() + 1);
-        let mut y = spec.margin_top + spec.staff_upper_border;
+        // // Port of `PageLayout::collectPage` (`pagelayout.cpp:196-201`):
+        // the repeated first system starts below
+        // `max(staffUpperBorder, minTop())`. A one-system page repeats
+        // nothing, so `drawn` can be empty.
+        let top = drawn.first().map_or(0, |&system| systems[system].min_top);
+        let mut y = spec.margin_top + spec.staff_upper_border.max(top);
         for (index, &system) in drawn.iter().enumerate() {
             if index > 0 {
                 y += system_gap(systems, spec, drawn[index - 1], system);
@@ -996,6 +1017,7 @@ mod tests {
             page: 0,
             height,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -1005,6 +1027,43 @@ mod tests {
         assert_eq!(systems[0].page, 0);
         assert_eq!(systems[1].page, 1);
         assert!(systems[1].y >= spec.margin_top + spec.staff_upper_border);
+    }
+
+    #[test]
+    fn the_first_system_of_a_page_clears_its_top_skyline() {
+        // `pagelayout.cpp:196-201`: with no previous system the distance from
+        // the top margin is `max(staffUpperBorder, curSystem->minTop())`,
+        // `minTop()` being the highest ink above the top staff
+        // (`dom/system.cpp:909-918`). The first system of a page must not be
+        // clipped by the top margin.
+        let spec = PageSpec::default();
+        let mk = |y: i32, height: i32, min_top: i32| SystemPlan {
+            first: 0,
+            count: 1,
+            scale: 1024,
+            y,
+            page: 0,
+            height,
+            min_bottom: 0,
+            min_top,
+            page_break: false,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        // The first system's mark protrudes 10 sp, past the 7 sp border.
+        // The second one is pushed to page 1 and protrudes 12 sp.
+        let mut systems = vec![
+            mk(spec.margin_top, 20 * SP, 10 * SP),
+            mk(200 * SP, 4 * SP, 12 * SP),
+        ];
+        repaginate(&mut systems, &spec);
+        assert_eq!(systems[0].y, spec.margin_top + 10 * SP);
+        assert_eq!(systems[1].page, 1);
+        assert_eq!(
+            systems[1].y,
+            spec.margin_top + 12 * SP,
+            "the second page starts below the top skyline, not at the margin"
+        );
     }
 
     #[test]
@@ -1030,6 +1089,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -1057,6 +1117,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -1104,6 +1165,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -1154,6 +1216,7 @@ mod tests {
             page: 0,
             height: 4 * SP,
             min_bottom,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -1184,6 +1247,7 @@ mod tests {
             page: 0,
             height,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             staff_offsets: vec![0],
             visible_staves: vec![0],
@@ -1294,12 +1358,16 @@ mod tests {
 pub fn one_system_per_page(systems: &mut [SystemPlan], spec: &PageSpec) {
     for (page, system) in systems.iter_mut().enumerate() {
         system.page = page;
-        system.y = spec.margin_top
-            + if page == 0 {
-                spec.title_frame_height
-            } else {
-                spec.staff_upper_border
-            };
+        // // Port of `PageLayout::collectPage` (`pagelayout.cpp:196-201`):
+        // a page's first system clears `max(staffUpperBorder, minTop())`;
+        // the first page's frame distance already contains the top ink
+        // (`systemlayout.cpp:2906-2913`).
+        let base = if page == 0 {
+            spec.title_frame_height
+        } else {
+            spec.staff_upper_border
+        };
+        system.y = spec.margin_top + base.max(system.min_top);
     }
 }
 
@@ -1313,14 +1381,20 @@ pub fn limit_systems_per_page(systems: &mut [SystemPlan], spec: &PageSpec, max: 
     }
     let mut page = 0;
     let mut on_page = 0;
-    let mut y = spec.margin_top + spec.title_frame_height;
+    let mut y = spec.margin_top
+        + spec
+            .title_frame_height
+            .max(systems.first().map_or(0, |system| system.min_top));
     let mut previous: Option<(i32, i32)> = None;
     for system in systems.iter_mut() {
         if on_page == max {
             page += 1;
             on_page = 0;
             previous = None;
-            y = spec.margin_top + spec.staff_upper_border;
+            // // Port of `PageLayout::collectPage` (`pagelayout.cpp:196-201`):
+            // the new page's first system clears `max(staffUpperBorder,
+            // minTop())`.
+            y = spec.margin_top + spec.staff_upper_border.max(system.min_top);
         }
         let (old_y, height) = (system.y, system.height);
         if let Some((previous_y, previous_height)) = previous {
@@ -1362,6 +1436,7 @@ mod option_tests {
             page: 0,
             height: 4 * SP,
             min_bottom: 0,
+            min_top: 0,
             page_break: false,
             staff_offsets: alloc::vec![0],
             visible_staves: alloc::vec![0],
