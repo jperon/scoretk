@@ -60,15 +60,6 @@ pub struct SystemPlan {
     /// exhausted, MuseScore shrinks every chord/rest segment itself
     /// (`segment.setWidth(w * widthReduction)`), fixed segments excluded.
     pub min_scale: i32,
-    /// Scale applied to the text part of the span minimum (`MeasureAtom::
-    /// segment_text_minima`), 1024 meaning intact. Always 1024: the text floor
-    /// is the incompressible distance between two syllables or two chord
-    /// names, and shrinking it puts them on top of each other and removes the
-    /// hyphen that needs the reserved gap. A system whose text does not fit is
-    /// left overfull rather than made unreadable. Deliberate departure from
-    /// `HorizontalSpacing::squeezeSystemToFit` (`horizontalspacing.cpp:
-    /// 160-182`), which accepts those collisions.
-    pub text_scale: i32,
     /// Distance of the system's top staff line from the page top.
     pub y: i32,
     /// Page that holds this system (0-based).
@@ -247,7 +238,7 @@ fn collect_systems(
         // (`systemlayout.cpp:414-417`). Systems that already fit keep their
         // natural or justified width.
         let overfull = width > printable;
-        let (scale, min_scale, text_scale) = if justify && span_total > 0 && available > 0 {
+        let (scale, min_scale) = if justify && span_total > 0 && available > 0 {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
             // shape widths. Solving it against the measured natural segment
@@ -260,7 +251,7 @@ fn collect_systems(
             // 414-417`), so it never reaches this force at its natural width.
             if available >= span_total {
                 // Enough room: justify the whole span, exactly as before.
-                (available * 1024 / span_total, 1024, 1024)
+                (available * 1024 / span_total, 1024)
             } else if is_last && count > 1 {
                 // Deliberate departure for the squeezed last measure (see
                 // collection above): the spring gives, but never below a
@@ -272,9 +263,9 @@ fn collect_systems(
                     0
                 };
                 if spring_scale >= SQUEEZE_FLOOR {
-                    (spring_scale, 1024, 1024)
+                    (spring_scale, 1024)
                 } else {
-                    (1024, 1024, 1024)
+                    (1024, 1024)
                 }
             } else if overfull {
                 // // Port of `HorizontalSpacing::squeezeSystemToFit`
@@ -286,7 +277,7 @@ fn collect_systems(
                     } else {
                         0
                     };
-                    (spring_scale.max(0), 1024, 1024)
+                    (spring_scale.max(0), 1024)
                 } else {
                     // First loop exhausted ("Things don't fit without
                     // collisions, so give up and allow collisions", `:160`):
@@ -298,20 +289,19 @@ fn collect_systems(
                     // never gives, so two syllables or two chord names never
                     // touch; the system overflows the page instead.
                     let min_scale = (available * 1024 / minimum_sum).max(0);
-                    (0, min_scale, 1024)
+                    (0, min_scale)
                 }
             } else {
-                (1024, 1024, 1024)
+                (1024, 1024)
             }
         } else {
-            (1024, 1024, 1024)
+            (1024, 1024)
         };
         systems.push(SystemPlan {
             first,
             count,
             scale,
             min_scale,
-            text_scale,
             y: 0,
             page: 0,
             height: 0,
@@ -1069,7 +1059,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y,
             page: 0,
             height,
@@ -1099,7 +1088,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y,
             page: 0,
             height,
@@ -1145,7 +1133,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y,
             page: 0,
             height: 4 * SP,
@@ -1175,7 +1162,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -1225,7 +1211,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y,
             page: 0,
             height: 4 * SP,
@@ -1278,7 +1263,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y,
             page: 0,
             height: 4 * SP,
@@ -1311,7 +1295,6 @@ mod tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y,
             page: 0,
             height,
@@ -1502,7 +1485,6 @@ mod option_tests {
             count: 1,
             scale: 1024,
             min_scale: 1024,
-            text_scale: 1024,
             y: 100 * index as i32,
             page: 0,
             height: 4 * SP,

@@ -100,7 +100,6 @@ fn text_floors_never_give_even_when_the_notes_have_no_room_left() {
     let (system, end) = squeezed_system(&atoms, 2048);
     assert_eq!(system.scale, 0);
     assert_eq!(system.min_scale, 512);
-    assert_eq!(system.text_scale, 1024);
     assert!(end > 2048, "the text floor cannot fit: grid {end}");
 }
 
@@ -112,7 +111,6 @@ fn text_floors_are_kept_while_they_fit() {
     let (system, end) = squeezed_system(&atoms, 2560);
     assert!(end <= 2560, "grid {end} must fit the printable width");
     assert_eq!(system.min_scale, 768);
-    assert_eq!(system.text_scale, 1024);
 }
 
 #[test]
@@ -122,7 +120,6 @@ fn text_wider_than_the_page_is_not_crushed() {
     // than the whole page, so no scale keeps it apart. Keep it intact rather
     // than crushing it for a fit it can never reach.
     let (system, end) = squeezed_system(&atoms, 1536);
-    assert_eq!(system.text_scale, 1024);
     assert_eq!(system.min_scale, 256);
     assert!(end > 1536, "the text alone cannot fit: grid {end}");
 }
