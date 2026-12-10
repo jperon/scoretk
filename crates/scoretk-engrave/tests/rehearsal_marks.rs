@@ -337,6 +337,55 @@ fn no_frame_when_the_mark_declines_it() {
 }
 
 #[test]
+fn a_wide_mark_stays_inside_a_narrow_page() {
+    // "Strophe 2" is about 16 sp wide. On a 300 px page (7 px per staff space,
+    // about 38 sp printable) a mark centred on the last beat of the measure
+    // would pass the right edge. MuseScore clips at the page edge; the narrow
+    // screen keeps the whole mark readable inside the printable area.
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 4));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    for beat in 0..4 {
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut chord_rest = ChordRest::chord(Duration::quarter());
+        chord_rest.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(beat, 4), 1);
+        segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+        if beat == 3 {
+            segment.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Strophe 2")),
+            );
+        }
+        measure.add_segment(segment);
+    }
+    score.add_measure(measure);
+
+    let spec = PageSpec::for_px(300, 400, 1.0);
+    let engraver = Engraver::new(&score, spec.clone()).expect("engrave");
+    let page = engraver.page(0);
+    let mark = bbox_of(
+        page.items
+            .iter()
+            .filter(|item| item.kind == ItemKind::RehearsalMark)
+            .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+            .filter_map(|item| item.bbox(&page)),
+    );
+    let printable_right = spec.margin_left + spec.printable_width;
+    assert!(
+        mark.2 <= printable_right,
+        "the mark must end inside the printable area: mark={mark:?} right={printable_right}"
+    );
+}
+
+#[test]
 fn rehearsal_mark_clears_mmrest_number() {
     let mut score = Score::new();
     let part = score.add_part(Part::new("Part", "P."));

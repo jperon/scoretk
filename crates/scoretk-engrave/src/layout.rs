@@ -4762,11 +4762,27 @@ fn place_directions(
                 } else {
                     y + REHEARSAL_MARK_POS_ABOVE
                 };
+                // A mark wider than the space left of the page edge is clipped
+                // by MuseScore; on a narrow screen a label like "Strophe 2"
+                // (about 16 sp) centred on a late segment passes the right
+                // margin. Like the long StaffText above, keep it readable
+                // inside the printable area by shifting the centred run left.
+                // The advance width bounds the glyph ink on the right.
+                let half = text_run_width(text, rehearsal_em, true).max(0) / 2;
+                let left = spec.margin_left;
+                let right = spec.margin_left + spec.printable_width;
+                let mut mark_x = x;
+                if mark_x + half > right {
+                    mark_x = right - half;
+                }
+                if mark_x - half < left {
+                    mark_x = left + half;
+                }
                 place_text_baseline(
                     out,
                     ItemKind::RehearsalMark,
                     text,
-                    x,
+                    mark_x,
                     baseline,
                     rehearsal_em,
                     true,
