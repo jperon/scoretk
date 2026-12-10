@@ -317,3 +317,70 @@ fn no_system_overflows_page_with_enlarged_lyrics() {
         );
     }
 }
+
+/// A span is never drawn narrower than its incompressible lyric demand, even
+/// on a system that is not stretched (the last, unjustified system of a page).
+/// `segment_minima` used to be read only for a squeezed system, so two words
+/// could be drawn at the 0.6 sp natural word gap instead of the full space the
+/// engine reserves ("We shall", Once in royal David's city).
+#[test]
+fn an_unjustified_span_keeps_its_lyric_minimum() {
+    let mut score = scoretk_core::model::Score::new();
+    let part = score.add_part(Part::new("V", "V."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(
+        Track::from_raw(0),
+        SegmentItem::Clef(Clef::new(ClefType::G)),
+    );
+    measure.add_segment(clef);
+    for (i, text) in ["We", "shall"].iter().enumerate() {
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::eighth());
+        cr.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+        cr.lyrics
+            .push(Lyrics::new(0, LyricsSyllabic::Single, *text));
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(i as i64, 8), 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+        measure.add_segment(seg);
+    }
+    score.add_measure(measure);
+
+    // Force the last-system path: with `fill < lastSystemFillLimit` the
+    // system keeps its natural width (`scale == 1024`).
+    let mut spec = PageSpec::for_screen_with_score_at(600, 800, &score, 1.0, 1.0);
+    spec.last_system_fill_limit = 1024;
+    let engraver = Engraver::new(&score, spec).expect("engraving");
+    let page = engraver.page(0);
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<String, (i32, i32)> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for item in &page.items {
+        if item.kind != ItemKind::Lyrics {
+            continue;
+        }
+        let Some(id) = item.source.xml_id(&page.sources) else {
+            continue;
+        };
+        let Some((l, _, r, _)) = item.bbox(&page) else {
+            continue;
+        };
+        if !map.contains_key(&id) {
+            order.push(id.clone());
+        }
+        let e = map.entry(id).or_insert((l, r));
+        e.0 = e.0.min(l);
+        e.1 = e.1.max(r);
+    }
+    let boxes: Vec<(i32, i32)> = order.iter().map(|id| map[id]).collect();
+    assert_eq!(boxes.len(), 2);
+    let gap = boxes[1].0 - boxes[0].1;
+    // One fixed-point unit is lost to the integer half-width rounding.
+    assert!(
+        gap >= SP - 1,
+        "gap {gap} < one staff space ({SP}); boxes {boxes:?}"
+    );
+}
