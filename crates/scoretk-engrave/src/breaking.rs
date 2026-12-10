@@ -30,6 +30,18 @@ use crate::layout::PageSpec;
 use crate::style::{BARLINE_SEPARATION, THICK_BARLINE_WIDTH};
 use crate::MeasureAtom;
 
+/// Squeezability floor: a system may be compressed (scale < 1024) only
+/// down to this fraction of its duration spring. Applies only to the last
+/// measure of the piece joining the previous system (a deliberate departure
+/// from MuseScore, which never accepts overflow at collection except via
+/// `squeezeSystemToFit` on single-measure systems). Each span first keeps its
+/// incompressible demand (`MeasureAtom::segment_minima`: note collisions and
+/// lyrics, `horizontalspacing.cpp:1216-1266`); only the spring beyond it is
+/// scaled. The fixed part plus those minima must still fit
+/// (`fixed_total <= printable`) and the scale needed on the springs
+/// `raw = available*1024/spring_sum` must stay `>= 768`.
+const SQUEEZE_FLOOR: i32 = 768;
+
 /// One system, described entirely by atom indices and one scale factor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemPlan {
@@ -97,6 +109,7 @@ fn collect_systems(
         let mut count = 0;
         let mut width = 0;
         let mut fixed_extra = 0;
+        let mut minimum_sum = 0;
         let mut stretch_sum = 0;
         while first + count < atoms.len() {
             let atom = &atoms[first + count];
@@ -126,12 +139,35 @@ fn collect_systems(
             let encoded_break = count > 0
                 && (atoms[first + count - 1].line_break || atoms[first + count - 1].page_break)
                 && !ignore_encoded_breaks;
-            if count > 0 && (width + break_width > printable || encoded_break) {
+            // Squeezability: only the LAST measure of the piece may join the
+            // previous system by slight compression (deliberate departure from
+            // MuseScore, which cuts as soon as `curSysWidth > targetSystemWidth`,
+            // `systemlayout.cpp:206`). The fixed part and the spans'
+            // incompressible minima must still fit, and the scale needed on
+            // the remaining springs must stay `>= SQUEEZE_FLOOR`: a measure
+            // that only fits by crushing the lyrics does not join.
+            let over = width + break_width > printable;
+            let (fixed, minimum, spring) = crate::layout::stretch_budget(atom);
+            let proj_fixed_extra = fixed_extra + (fixed - header).max(0);
+            let proj_minimum_sum = minimum_sum + minimum;
+            let proj_stretch_sum = stretch_sum + spring;
+            let proj_end_bar = if matches!(atom.end_bar.0, 3 | 5) {
+                THICK_BARLINE_WIDTH + BARLINE_SEPARATION
+            } else {
+                0
+            };
+            let proj_available = printable - proj_fixed_extra - proj_minimum_sum - proj_end_bar;
+            let last_measure = first + count == atoms.len() - 1;
+            let squeezable = last_measure
+                && proj_available >= 0
+                && proj_stretch_sum > 0
+                && proj_available * 1024 / proj_stretch_sum >= SQUEEZE_FLOOR;
+            if count > 0 && (encoded_break || (over && !squeezable)) {
                 break;
             }
-            let (fixed, stretch) = crate::layout::stretch_budget(atom);
-            fixed_extra += (fixed - header).max(0);
-            stretch_sum += stretch;
+            fixed_extra = proj_fixed_extra;
+            minimum_sum = proj_minimum_sum;
+            stretch_sum = proj_stretch_sum;
             width += break_width;
             count += 1;
             if (atom.line_break || atom.page_break) && !ignore_encoded_breaks {
@@ -158,7 +194,8 @@ fn collect_systems(
             0
         };
         let available = (printable - fixed_extra - end_bar).max(0);
-        let scale = if justify && stretch_sum > 0 && available > 0 {
+        let span_total = minimum_sum + stretch_sum;
+        let scale = if justify && span_total > 0 && available > 0 {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
             // shape widths. Solving it against the measured natural segment
@@ -172,7 +209,29 @@ fn collect_systems(
             // lyric shapes' minimum distance, and adjacent syllables touched
             // when the text was larger than the notes (e.g. 1.5 zoom, text
             // 1.0).
-            (available * 1024 / stretch_sum).max(1024)
+            if available >= span_total {
+                // Enough room: justify the whole span, exactly as before.
+                available * 1024 / span_total
+            } else {
+                // Not enough room: only the duration spring may give, and
+                // never below a span's incompressible demand
+                // (`MeasureAtom::segment_minima`: note collisions, lyrics).
+                // Compression (scale < 1024) is permitted only for the
+                // squeezed last measure (see collection above), and only
+                // down to `SQUEEZE_FLOOR`; everywhere else an overfull
+                // system keeps its natural width (`horizontalspacing.cpp:
+                // 1089-1092`).
+                let spring_scale = if stretch_sum > 0 && available >= minimum_sum {
+                    (available - minimum_sum) * 1024 / stretch_sum
+                } else {
+                    0
+                };
+                if is_last && count > 1 && spring_scale >= SQUEEZE_FLOOR {
+                    spring_scale
+                } else {
+                    1024
+                }
+            }
         } else {
             1024
         };
@@ -345,6 +404,18 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
                 .max()
                 .unwrap_or(*base);
         }
+        // A demand stated by any staff is incompressible for the system: the
+        // grid is shared, so take the largest minimum of every span, like the
+        // bases above.
+        merged.segment_minima = (0..merged.segment_bases.len())
+            .map(|index| {
+                all.iter()
+                    .filter_map(|atoms| atoms[measure].segment_minima.get(index))
+                    .copied()
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
         merged.width = merged.width.max(atom.width);
         merged.spring = merged.spring.max(atom.spring);
         merged.start_bar.0 = merged.start_bar.0.max(atom.start_bar.0);
@@ -681,6 +752,67 @@ mod tests {
         let systems = collect_systems(&[first, second], &spec, &[], false);
         assert_eq!(systems.len(), 1);
         assert_eq!(systems[0].count, 2);
+    }
+
+    #[test]
+    fn a_final_measure_joins_previous_system_by_squeezing() {
+        // Only the last measure of the piece may join the previous system by
+        // slight compression (deliberate departure from MuseScore, which cuts
+        // as soon as `curSysWidth > targetSystemWidth`). A non-final measure
+        // of the same width is rejected and starts its own system.
+        let spec = PageSpec {
+            printable_width: 9 * 1024,
+            ..PageSpec::default()
+        };
+        let mk = || {
+            let mut m = quarter(1280);
+            m.width = 5 * 1024;
+            m.header_width = 0;
+            m
+        };
+        let systems = collect_systems(&[mk(), mk(), mk()], &spec, &[], false);
+        assert_eq!(systems.len(), 2, "middle measure must not squeeze");
+        assert_eq!(systems[0].count, 1, "first measure stays alone");
+        assert_eq!(systems[1].count, 2, "last measure joins the previous one");
+        assert!(systems[1].scale < 1024, "joined system is compressed");
+        assert!(systems[1].scale >= SQUEEZE_FLOOR);
+    }
+
+    #[test]
+    fn a_final_measure_does_not_join_by_crushing_lyrics() {
+        // A span already at its lyric demand has no duration spring left
+        // (`MeasureAtom::segment_minima`): squeezing it would put two
+        // syllables on top of each other, so the final measure must start a
+        // new system instead of joining the previous one.
+        let spec = PageSpec {
+            printable_width: 9 * 1024,
+            ..PageSpec::default()
+        };
+        let mk = || {
+            let mut m = quarter(1280);
+            m.width = 5 * 1024;
+            m.header_width = 0;
+            m.segment_bases = vec![0, 5 * 1024];
+            // The whole span is lyric ink and padding: nothing squeezable.
+            m.segment_minima = vec![5 * 1024];
+            m.events = vec![
+                Atom::at_segment(0, AtomKind::Chord, 0),
+                Atom::at_segment(5 * 1024, AtomKind::Chord, 1),
+            ];
+            m
+        };
+        let systems = collect_systems(&[mk(), mk()], &spec, &[], false);
+        assert_eq!(systems.len(), 2, "lyrics leave no spring to squeeze");
+        assert_eq!(systems[0].count, 1);
+
+        // Same measures with duration spring on the spans: they join.
+        let mut first = mk();
+        first.segment_minima = vec![0];
+        let mut last = mk();
+        last.segment_minima = vec![0];
+        let systems = collect_systems(&[first, last], &spec, &[], false);
+        assert_eq!(systems.len(), 1);
+        assert!(systems[0].scale < 1024);
     }
 
     #[test]

@@ -1645,14 +1645,17 @@ fn segment_span(atom: &MeasureAtom, index: usize) -> i32 {
     }
 }
 
-/// Natural width budget of a measure: fixed segments (headers, grace notes)
-/// and chord/rest segments that take part in justification. // Port of
+/// Width budget of a measure: `(fixed, minimum, spring)`. Fixed segments
+/// (headers, grace notes) and the incompressible demand of every chord/rest
+/// span (`MeasureAtom::segment_minima`: note collisions and lyrics) never
+/// move; only the rest of a chord/rest span is duration spring that
+/// justification may stretch or a squeezed system may compress. // Port of
 /// `HorizontalSpacing::justifySystem` (`horizontalspacing.cpp:198-212`):
 /// only chord/rest springs are stretched; their width and `1 / stretch`
 /// determine the force. Using the actual segment widths here (instead of
 /// `3.5 sp * spring`) accounts for the minimum widths of short notes and
 /// dotted heads, which can otherwise push the system past the right margin.
-pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32) {
+pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32, i32) {
     // Walk the *segment table*, not the event list: a staff can omit an event
     // at a segment that another staff of the same system occupies, and
     // `shared_measures` still advances the common grid there. Counting only
@@ -1675,29 +1678,38 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32) {
                 fixed += width;
             }
         }
-        return (fixed, stretch);
+        return (fixed, 0, stretch);
     }
     let mut fixed = bases[0];
-    let mut stretch = 0;
+    let mut minimum = 0;
+    let mut spring = 0;
     for (segment, &base) in bases.iter().enumerate() {
         let next = bases.get(segment + 1).copied().unwrap_or(atom.width);
-        // The lyric demand is already part of this span (`max(note width,
-        // lyric demand)`, `horizontalspacing.cpp:1216-1266`): count it once,
-        // as stretchable width, so a non-final system can be justified to the
-        // right margin without shrinking below the syllables' minimum.
         let span = next - base;
-        let spring = atom.events.iter().any(|event| {
+        let is_spring = atom.events.iter().any(|event| {
             usize::from(event.segment) == segment
                 && !event.grace
                 && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
         });
-        if spring {
-            stretch += span;
+        if is_spring {
+            // The lyric and note demands are already part of this span
+            // (`max(note width, lyric demand)`, `horizontalspacing.cpp:
+            // 1216-1266`): keep them incompressible, so a squeezed system
+            // can never put two syllables on top of each other. What is left
+            // is duration spring.
+            let min = atom
+                .segment_minima
+                .get(segment)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, span);
+            minimum += min;
+            spring += span - min;
         } else {
             fixed += span;
         }
     }
-    (fixed, stretch)
+    (fixed, minimum, spring)
 }
 
 /// One system-wide horizontal grid for a measure. MuseScore lays out a
@@ -1773,11 +1785,12 @@ pub fn shared_measures(
             xs.push(bases[0]);
             for (segment, &base) in bases.iter().enumerate() {
                 let next = bases.get(segment + 1).copied().unwrap_or(width);
-                // One width for each gap: the lyric shortfall is already in
-                // the base, so justification stretches `max(note, lyrics)`
-                // itself and can reach the right margin. The force is never
-                // below 1 (`breaking.rs`), so a syllable pair can only move
-                // further apart.
+                // One width for each gap. A stretched system scales the whole
+                // span, as before. A squeezed one (`scale < 1024`, last
+                // measure joined by compression) keeps every span's
+                // incompressible demand, the largest over the staves, and
+                // scales only the duration spring beyond it: the syllables'
+                // minimum distance is never reduced.
                 let span = next - base;
                 let spring = staves.iter().any(|atom| {
                     atom.events.iter().any(|event| {
@@ -1786,14 +1799,21 @@ pub fn shared_measures(
                             && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
                     })
                 });
-                xs.push(
-                    xs[segment]
-                        + if spring {
-                            span * system.scale / 1024
-                        } else {
-                            span
-                        },
-                );
+                let advance = if !spring {
+                    span
+                } else if system.scale < 1024 {
+                    let minimum = staves
+                        .iter()
+                        .filter_map(|atom| atom.segment_minima.get(segment))
+                        .copied()
+                        .max()
+                        .unwrap_or(0)
+                        .clamp(0, span);
+                    minimum + (span - minimum) * system.scale / 1024
+                } else {
+                    span * system.scale / 1024
+                };
+                xs.push(xs[segment] + advance);
             }
             SharedMeasure { bases, xs }
         })
@@ -6361,7 +6381,7 @@ mod tests {
             ],
             ..first.clone()
         };
-        let (fixed, stretch) = stretch_budget(&merged);
+        let (fixed, minimum, spring) = stretch_budget(&merged);
         let system = crate::breaking::SystemPlan {
             first: 0,
             count: 1,
@@ -6375,8 +6395,36 @@ mod tests {
             visible_staves: vec![0, 1],
         };
         let grids = shared_measures(&[vec![first], vec![second]], &system);
-        assert_eq!(fixed + stretch, grids[0].end());
+        assert_eq!(minimum, 0);
+        assert_eq!(fixed + minimum + spring, grids[0].end());
         assert_eq!(grids[0].end(), 10 * SP);
+    }
+
+    #[test]
+    fn a_squeezed_grid_never_shrinks_a_span_below_its_minimum() {
+        // Compression (scale < 1024) may only eat the duration spring: a
+        // span already at its note/lyric demand keeps that demand.
+        let chord = |x, segment| Atom::at_segment(x, AtomKind::Chord, segment);
+        let mut measure = atom(0);
+        measure.segment_bases = vec![0, 4 * SP, 8 * SP];
+        measure.width = 10 * SP;
+        measure.segment_minima = vec![2 * SP, SP];
+        measure.events = vec![chord(0, 0), chord(4 * SP, 1), chord(8 * SP, 2)];
+        let system = crate::breaking::SystemPlan {
+            first: 0,
+            count: 1,
+            scale: 512,
+            y: 0,
+            page: 0,
+            height: 4 * SP,
+            min_bottom: 0,
+            page_break: false,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        let grid = &shared_measures(&[vec![measure]], &system)[0];
+        // span 0: 2 sp + 2 sp * 1/2, span 1: 1 sp + 3 sp * 1/2, span 2: 2 sp * 1/2.
+        assert_eq!(grid.xs, vec![0, 3 * SP, 11 * SP / 2, 13 * SP / 2]);
     }
 
     #[test]

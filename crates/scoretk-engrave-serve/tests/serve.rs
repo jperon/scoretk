@@ -470,7 +470,9 @@ fn zooming_in_does_not_multiply_the_page_count() {
     // number of staff spaces, so they only became fatal once the page held
     // few staff spaces: at 1.5 this two-page score needed seven pages, most
     // of them a single system with a large void below.
-    let file = corpus("v4/voiceswitching.mscx");
+    // `mmrest.mscx` stays multi-page at 600x800 after the last measure may
+    // join the previous system (squeeze).
+    let file = corpus("v4/mmrest.mscx");
     let path = file.to_str().unwrap();
     let mut peer = Peer::start();
 
@@ -1051,7 +1053,8 @@ fn a_page_whose_content_fits_keeps_the_screen_height() {
 fn measures_cover_every_page_in_order() {
     // The drawn ordinals partition 1..=total and consecutive pages follow
     // each other when no overlap is requested.
-    let path = corpus("v4/voiceswitching.mscx");
+    // `mmrest.mscx` remains multi-page at 600x800 after the squeeze change.
+    let path = corpus("v4/mmrest.mscx");
     let mut peer = Peer::start();
 
     peer.send("measures 0");
@@ -1093,7 +1096,8 @@ fn measures_cover_every_page_in_order() {
 fn measures_with_overlap_repeats_the_tail_and_rejects_bad_indices() {
     // Page 0 holds several systems, so overlap 1 redraws its last measure at
     // the head of page 1.
-    let path = corpus("v4/voiceswitching.mscx");
+    // `mmrest.mscx` remains multi-page at 600x800 after the squeeze change.
+    let path = corpus("v4/mmrest.mscx");
     let mut peer = Peer::start();
 
     peer.send("set overlap 1");
