@@ -4109,6 +4109,16 @@ fn compute_staff(
                             ) + extra;
                             let have = measure_origin + x - previous_x;
                             lyric_deficit = lyric_deficit.max(needed - have);
+                            // Incompressible distance of the pair: its ink
+                            // plus at least one staff space. The natural
+                            // layout only asks for the 0.6 sp word gap
+                            // (`LYRIC_WORD_SPACE`), which a squeezed system
+                            // may not give up: it already sits at that gap,
+                            // while an unsqueezed system is stretched and
+                            // keeps a full space (deliberate departure from
+                            // MuseScore, like the squeeze itself).
+                            let incompressible =
+                                needed.max((previous_width + width) / 2 + extra + SP);
                             // The syllable ink and its minimum padding are not
                             // squeezable: only the spans' duration spring is.
                             // A pair does not stop at a measure boundary (the
@@ -4124,7 +4134,7 @@ fn compute_staff(
                                     x,
                                     previous_segment,
                                     seg,
-                                    needed,
+                                    incompressible,
                                 );
                             } else if seg > 0 {
                                 reserve_minimum(
@@ -4133,7 +4143,7 @@ fn compute_staff(
                                     x,
                                     0,
                                     seg,
-                                    needed,
+                                    incompressible,
                                 );
                             } else if let Some(previous) = atoms.last_mut() {
                                 let last = previous.segment_bases.len().saturating_sub(1);
@@ -4143,7 +4153,7 @@ fn compute_staff(
                                     previous.width,
                                     last as u16,
                                     last as u16 + 1,
-                                    needed,
+                                    incompressible,
                                 );
                             }
                         }
@@ -5248,6 +5258,115 @@ mod tests {
         assert_eq!(
             lyric_pair_distance(LyricsSyllabic::Single, 2 * SP, 2 * SP, &style, 1.0),
             2 * SP + LYRIC_WORD_SPACE
+        );
+    }
+
+    /// One quarter chord carrying a single lyric syllable.
+    fn lyric_chord_segment(
+        score: &mut Score,
+        staff: scoretk_core::model::StaffId,
+        tick: Fraction,
+        text: &str,
+    ) -> scoretk_core::model::Segment {
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, Lyrics, Note, Segment, SegmentItem, SegmentType, Track,
+        };
+        let note = score.add_note(Note::new(67, 14));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut rest = ChordRest::chord(Duration::quarter());
+        rest.kind = scoretk_core::model::ChordRestKind::Chord(chord);
+        rest.lyrics
+            .push(Lyrics::new(0, LyricsSyllabic::Single, text));
+        let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+        segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(rest));
+        segment
+    }
+
+    #[test]
+    fn a_lyric_pair_keeps_a_full_space_as_its_incompressible_minimum() {
+        // A squeezed system may only eat the duration spring: two syllables
+        // keep their ink plus one full staff space, not merely the 0.6 sp
+        // natural word gap (`LYRIC_WORD_SPACE`). Measured on the private
+        // score: at the 0.6 sp floor "like" and "stars" touched, while the
+        // unsqueezed (stretched) system kept a full space.
+        use scoretk_core::model::{Measure, Part, Staff};
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("S", "S"));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        measure.add_segment(lyric_chord_segment(
+            &mut score,
+            staff,
+            Fraction::ZERO,
+            "Gloria",
+        ));
+        measure.add_segment(lyric_chord_segment(
+            &mut score,
+            staff,
+            Fraction::QUARTER,
+            "amen",
+        ));
+        score.add_measure(measure);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let em = metrics.lyric_em;
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let natural = lyric_pair_distance(
+            LyricsSyllabic::Single,
+            r1 - l1,
+            r2 - l2,
+            &score.engraving.style,
+            1.0,
+        );
+        let one_space = (r1 - l1 + r2 - l2) / 2 + SP;
+        assert!(
+            natural < one_space,
+            "the natural word gap is the tight one: {natural} vs {one_space}"
+        );
+        let minimum = atoms[0].segment_minima.iter().copied().max().unwrap_or(0);
+        assert!(
+            minimum >= one_space,
+            "squeeze minimum {minimum} must keep a full space ({one_space})"
+        );
+    }
+
+    #[test]
+    fn a_lyric_pair_across_a_barline_keeps_a_full_space_as_its_minimum() {
+        // The pair does not stop at a measure boundary: the first measure's
+        // trailing span carries it, and that span must keep a full space too
+        // (not the 0.6 sp word gap).
+        use scoretk_core::model::{Measure, Part, Staff};
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("S", "S"));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut first = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        first.add_segment(lyric_chord_segment(
+            &mut score,
+            staff,
+            Fraction::ZERO,
+            "Gloria",
+        ));
+        score.add_measure(first);
+        let mut second = Measure::new(1, Fraction::new(1, 1), Fraction::new(1, 1));
+        second.add_segment(lyric_chord_segment(
+            &mut score,
+            staff,
+            Fraction::new(1, 1),
+            "amen",
+        ));
+        score.add_measure(second);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let em = metrics.lyric_em;
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let one_space = (r1 - l1 + r2 - l2) / 2 + SP;
+        let minimum = atoms[0].segment_minima.last().copied().unwrap_or(0);
+        assert!(
+            minimum >= one_space,
+            "the trailing span carries the pair: {minimum} >= {one_space}"
         );
     }
 
