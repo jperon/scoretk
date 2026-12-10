@@ -400,6 +400,7 @@ fn chord_ink(
     events: &[(i32, &Atom)],
     index: usize,
     up_note: bool,
+    staff_y: i32,
     mag: i32,
 ) -> (i32, i32, i32, i32) {
     let chord = events[index].1.chord.as_ref().unwrap();
@@ -411,7 +412,7 @@ fn chord_ink(
     let Some(note) = note else {
         return (events[index].0, 0, events[index].0, 0);
     };
-    let ny = note.line * HALF_SP;
+    let ny = staff_y + note.line * HALF_SP;
     let bbox = glyph(note.head).map_or([0, -250, 500, 250], |glyph| glyph.bbox);
     (
         events[index].0 + layout::staff_len(units_to_fixed(bbox[0]), mag),
@@ -500,7 +501,7 @@ fn layout_tuplet(
         } else {
             anchor
         };
-        let ny = anchor * HALF_SP;
+        let ny = staff_y + anchor * HALF_SP;
         if up {
             (ny - len, ny)
         } else {
@@ -541,7 +542,7 @@ fn layout_tuplet(
                 p1 = (stem_x(cr1, true) - stem_left, top);
                 l2l = TUPLET_V_STEM_DISTANCE;
             } else {
-                let ink = chord_ink(events, cr1, true, mag);
+                let ink = chord_ink(events, cr1, true, staff_y, mag);
                 p1 = (ink.0 - note_left, ink.1);
             }
         }
@@ -551,7 +552,7 @@ fn layout_tuplet(
                 p2 = (stem_x(cr2, true) + STEM_WIDTH + stem_right, top);
                 l2r = TUPLET_V_STEM_DISTANCE;
             } else {
-                let ink = chord_ink(events, cr2, true, mag);
+                let ink = chord_ink(events, cr2, true, staff_y, mag);
                 p2 = (ink.2 + note_right, ink.1);
             }
         }
@@ -600,7 +601,7 @@ fn layout_tuplet(
                     let (top, _) = stem_y(index, true);
                     (top, stem_x(index, true), STEM_WIDTH)
                 } else {
-                    let ink = chord_ink(events, index, true, mag);
+                    let ink = chord_ink(events, index, true, staff_y, mag);
                     (ink.1, ink.0, ink.2 - ink.0)
                 };
                 let x3 = x3 + width / 2;
@@ -624,7 +625,7 @@ fn layout_tuplet(
                 p1 = (stem_x(cr1, false) - stem_left, bottom);
                 l2l = TUPLET_V_STEM_DISTANCE;
             } else {
-                let ink = chord_ink(events, cr1, false, mag);
+                let ink = chord_ink(events, cr1, false, staff_y, mag);
                 p1 = (ink.0 - note_left, ink.3);
             }
         }
@@ -634,7 +635,7 @@ fn layout_tuplet(
                 p2 = (stem_x(cr2, false) + STEM_WIDTH + stem_right, bottom);
                 l2r = TUPLET_V_STEM_DISTANCE;
             } else {
-                let ink = chord_ink(events, cr2, false, mag);
+                let ink = chord_ink(events, cr2, false, staff_y, mag);
                 p2 = (ink.2 + note_right, ink.3);
             }
         }
@@ -676,7 +677,7 @@ fn layout_tuplet(
                     continue;
                 }
                 let (bottom, x3, width) = if final_up(index) {
-                    let ink = chord_ink(events, index, false, mag);
+                    let ink = chord_ink(events, index, false, staff_y, mag);
                     (ink.3, ink.0, ink.2 - ink.0)
                 } else {
                     let (_, bottom) = stem_y(index, false);
