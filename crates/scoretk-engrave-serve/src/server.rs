@@ -43,6 +43,12 @@
 //! and `overlap`, the mode applies to later `open` commands only, so the
 //! already open document keeps its staves.
 //!
+//! `set transpose <n>` shifts written pitches by `n` signed semitones
+//! (-12..=12, 0 by default, like wasm's `transposeSemitones`); a non-integer
+//! or out-of-range value is an `err` reply that changes nothing. Like the
+//! other settings it applies to later `open` commands only: an already open
+//! document is not re-engraved.
+//!
 //! `set part <index> <percent>` and `set parts reset` fill
 //! `EngraveOptions::part_mag_percent`, the **same** runtime part size cantus
 //! sends as `partSizes` (0-based part index, percentage): 10 to 300, and 100
@@ -170,6 +176,10 @@ impl<W: Write> Server<W> {
                     Ok(())
                 }
                 _ => Err("invalid set value".to_owned()),
+            },
+            "transpose" => match value.parse::<i32>() {
+                Ok(value) => self.settings.set_transpose(value),
+                Err(_) => Err("invalid set value".to_owned()),
             },
             "ly-score" => match value {
                 "auto" => {

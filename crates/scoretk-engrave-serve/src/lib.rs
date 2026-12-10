@@ -38,7 +38,9 @@
 //! `set text` these sizes apply to every `open` and only `set parts reset`
 //! clears them; `parts` lists the parts of the open document. `set hide-empty
 //! on|off` hides staves with no note from the second system on (off by
-//! default), like wasm's `hideEmptyStaves`. `scores <path>` lists a LilyPond
+//! default), like wasm's `hideEmptyStaves`; `set transpose <n>` shifts written
+//! pitches by `n` signed semitones (-12..=12, 0 by default), like wasm's
+//! `transposeSemitones`. `scores <path>` lists a LilyPond
 //! file's `\score` candidates (one line each, `*` on the recommendation) and
 //! `set ly-score <n>|auto` selects one for later `open` commands, like wasm's
 //! `lyScore` and the CLI's `--ly-score` (`auto` restores the recommendation).
