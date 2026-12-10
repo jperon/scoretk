@@ -421,6 +421,40 @@ mod tests {
         score
     }
 
+    /// One staff of quarter notes with explicit (pitch, tpc) spellings, under
+    /// `key`: the caller can then engrave it with a transposition.
+    fn score_with_notes(key: Key, notes: &[(u8, i8)]) -> Score {
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::from_raw(0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::KeySig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::KeySig(KeySig::new(key)));
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+        measure.add_segment(seg);
+        for (index, &(pitch, note_tpc)) in notes.iter().enumerate() {
+            let note = score.add_note(Note::new(pitch, note_tpc));
+            let mut chord_rest = ChordRest::chord(Duration::quarter());
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            chord_rest.kind = ChordRestKind::Chord(chord);
+            let tick = Fraction::new(index as i64, 4);
+            let mut seg = Segment::new(SegmentType::ChordRest, tick, 1);
+            seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(chord_rest));
+            measure.add_segment(seg);
+        }
+        score.add_measure(measure);
+        score
+    }
+
     /// Clef glyph origin on the staff line declared by its `ClefType`.
     ///
     /// // Port of `tlayout.cpp:1696`: `yoff = lineDist * (5 - ClefInfo::line)`
@@ -1186,6 +1220,64 @@ mod tests {
                 "{semitones} semitones cancels a fictitious key: {keys:?}"
             );
         }
+    }
+
+    #[test]
+    fn transposition_keeps_only_the_accidentals_the_key_does_not_give() {
+        use scoretk_core::model::tpc;
+        // D major scale, spelled against its key: every degree is diatonic,
+        // so a transposed render must print no accidental at all, whatever
+        // the transposed key (D-flat, E-flat, G-flat major).
+        let scale = [
+            (62, tpc::D),
+            (64, tpc::E),
+            (66, tpc::F_SHARP),
+            (67, tpc::G),
+            (69, tpc::A),
+            (71, tpc::B),
+            (73, tpc::C_SHARP),
+            (74, tpc::D),
+        ];
+        let accidentals = |score: &Score, semitones: i32| {
+            let options = EngraveOptions {
+                transpose_semitones: semitones,
+                ..EngraveOptions::default()
+            };
+            let atoms = crate::atoms::compute_with_options(score, &options);
+            let keys = atoms[0][0]
+                .events
+                .iter()
+                .filter_map(|event| match event.kind {
+                    AtomKind::KeySig { fifths, .. } => Some(fifths),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let signs = atoms[0][0]
+                .events
+                .iter()
+                .filter_map(|event| event.chord.as_ref())
+                .flat_map(|chord| chord.notes.iter())
+                .filter_map(|note| note.accidental)
+                .collect::<Vec<_>>();
+            (keys, signs)
+        };
+        for (semitones, expected_key) in [(-1, -5), (1, -3), (4, -6)] {
+            let score = score_with_notes(Key::D, &scale);
+            let (keys, signs) = accidentals(&score, semitones);
+            assert_eq!(keys.first().copied(), Some(expected_key), "{semitones}");
+            assert!(
+                signs.is_empty(),
+                "{semitones} semitones draws redundant accidentals: {signs:?}"
+            );
+        }
+        // A real alteration is still printed, once per measure and degree:
+        // G-sharp in D major becomes G natural against G-flat major.
+        let score = score_with_notes(
+            Key::D,
+            &[(69, tpc::A), (68, tpc::G_SHARP), (68, tpc::G_SHARP)],
+        );
+        let (_, signs) = accidentals(&score, -1);
+        assert_eq!(signs, ["accidentalNatural"]);
     }
 
     /// A dense measure (eighth notes filling the bar) must leave at least

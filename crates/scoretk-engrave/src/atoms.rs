@@ -32,11 +32,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    transpose_tpc, AccidentalType, Annotation, BarLineType, BeamMode, BreathType, ChordRestKind,
-    Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic, MarkerType,
-    Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
-    SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    transpose_tpc, AccidentalState, AccidentalType, Annotation, BarLineType, BeamMode, BreathType,
+    ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic,
+    MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem,
+    SegmentType, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose,
+    TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -1903,6 +1903,7 @@ fn record_note_places(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // chord, context, two transpositions, accidental state, identity
 fn note_atoms(
     chord: &scoretk_core::model::Chord,
     score: &Score,
@@ -1910,8 +1911,13 @@ fn note_atoms(
     bottom: i32,
     inverse: Option<Transpose>,
     extra: Option<Transpose>,
+    // Key in force and accidentals already printed in this measure, for a
+    // transposed render: the printed sign depends on both, exactly like the
+    // key signature drawn next to it. `None` keeps the source's own signs.
+    accidentals: Option<&mut AccidentalState>,
     identity: NoteIdentity,
 ) -> Vec<NoteAtom> {
+    let mut accidentals = accidentals;
     let mut notes = Vec::new();
     for (index, id) in chord.notes.iter().enumerate() {
         let Some(note) = score.notes.get(id.index()) else {
@@ -1943,19 +1949,17 @@ fn note_atoms(
             ),
             None => (written_tpc, written_pitch),
         };
-        let accidental = if extra.is_some() {
-            let alteration = (i32::from(written_tpc) - 13).div_euclid(7);
-            match alteration {
-                1 => accidental_name(AccidentalType::Sharp),
-                -1 => accidental_name(AccidentalType::Flat),
-                2 => accidental_name(AccidentalType::DoubleSharp),
-                -2 => accidental_name(AccidentalType::DoubleFlat),
-                _ => None,
-            }
-        } else {
-            note.accidental
+        let accidental = match (extra, accidentals.as_deref_mut()) {
+            // The correct accidental is the one MuseScore would print for the
+            // transposed spelling: a sign only when the key in force (or an
+            // earlier sign of the measure) does not already give that pitch.
+            (Some(_), Some(state)) => state
+                .check(written_tpc, written_pitch)
+                .and_then(accidental_name),
+            _ => note
+                .accidental
                 .filter(|a| a.visible)
-                .and_then(|a| accidental_name(a.kind))
+                .and_then(|a| accidental_name(a.kind)),
         };
         // The exporter's `n{index}` is the rank in `Chord::notes` (model
         // order), not the line-sorted position in this atom.
@@ -3024,6 +3028,7 @@ fn compute_staff(
                     bottom,
                     inverse,
                     extra,
+                    None,
                     NoteIdentity::default(),
                 ))
             });
@@ -3085,6 +3090,7 @@ fn compute_staff(
                     bottom,
                     inverse,
                     extra,
+                    None,
                     NoteIdentity::default(),
                 ))
             });
@@ -3094,6 +3100,10 @@ fn compute_staff(
         let mut has_clef = false;
         let mut has_key = false;
         let mut has_time = false;
+        // Printed-accidental state of this measure for a transposed render:
+        // it reads the very key drawn above (`key_fifths`, updated by the
+        // KeySig segments below) and records each sign as it is printed.
+        let mut accidental_state = AccidentalState::new(key_fifths);
         if first {
             // // Port of `horizontalspacing.cpp:1199-1207`
             // (`getFirstSegmentXPos`): the header clef starts at
@@ -3950,6 +3960,7 @@ fn compute_staff(
                                     bottom,
                                     inverse,
                                     extra,
+                                    extra.is_some().then_some(&mut accidental_state),
                                     grace_identity,
                                 );
                                 if !notes.is_empty() {
@@ -4020,6 +4031,7 @@ fn compute_staff(
                                 bottom,
                                 inverse,
                                 extra,
+                                extra.is_some().then_some(&mut accidental_state),
                                 chord_identity,
                             );
 
@@ -4569,6 +4581,7 @@ fn compute_staff(
                         let previous = prev_fifths;
                         key_fifths = fifths;
                         prev_fifths = fifths;
+                        accidental_state.set_key(fifths);
                         if fifths != previous {
                             events.push(Atom::at_segment(
                                 x,
