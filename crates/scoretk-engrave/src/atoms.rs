@@ -105,7 +105,7 @@ pub struct ChordAtom {
 
 /// One n-olet of an event's tuplet chain, innermost first.
 ///
-/// // Port of `Tuplet` (`engraving/dom/tuplet.h:62-171`) reduced to what the
+/// // Port of `Tuplet` (`engraving/dom/tuplet.h:51-203`) reduced to what the
 /// page pass draws: the number (`TupletLayout::createNumber`,
 /// `tupletlayout.cpp:151-211`) and the bracket decision (`calcHasBracket`,
 /// `dom/tuplet.cpp:206-290`). The pivot model keeps the object; the atom keeps
@@ -561,7 +561,7 @@ pub struct Atom {
     pub id: NoteIdentity,
     /// N-olet chain of this event, innermost first (empty outside a n-olet).
     /// The innermost entry is `ChordRest::tuplet`; the following ones are its
-    /// `Tuplet::parent` ancestors (`dom/tuplet.h:118-130`).
+    /// parent n-olets (`DurationElement::tuplet()`, `dom/durationelement.h:52,76`).
     pub tuplets: Vec<TupletAtom>,
     /// Explicit `<StemDirection>` of this chord (`Chord::stemDirection()`),
     /// `None` when AUTO. `TupletLayout::computeDirection` weighs an explicit

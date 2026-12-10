@@ -204,7 +204,7 @@ pub const TUPLET_NOTE_DISTANCE: i32 = 0;
 pub const TUPLET_BRACKET_WIDTH: i32 = SP / 10;
 pub const TUPLET_BRACKET_HOOK_HEIGHT: i32 = 3 * SP / 4;
 pub const TUPLET_FONT_SIZE: f64 = 9.0;
-/// `smallNoteMag` (`styledef.cpp:474`): a tuplet made only of small (grace or
+/// `smallNoteMag` (`styledef.cpp:472`): a tuplet made only of small (grace or
 /// cue) elements draws its number at 0.7 (`tupletlayout.cpp:210`).
 pub const SMALL_NOTE_MAG: i32 = 717; // 0.7, rounded to 1/1024
 
