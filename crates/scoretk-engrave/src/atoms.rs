@@ -725,6 +725,29 @@ pub struct MeasureAtom {
 }
 
 impl MeasureAtom {
+    /// Width the clef/key header generated at a system start adds to this
+    /// measure: the clef, its margins, and a non-C key signature followed by
+    /// `keyTimesigDistance`. // Port of `measurelayout.cpp:2530-2590`
+    /// (`addHeaderClef`) and `:2597-2660` (`addHeaderKeySig`), with the
+    /// style distances of `styledef.cpp` (`clefLeftMargin`,
+    /// `clefKeyRightMargin`, `keysigAccidentalDistance`,
+    /// `keyTimesigDistance`).
+    pub fn system_header_width(&self) -> i32 {
+        let clef_width = glyph_width(self.clef_name);
+        let mut width = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+        if self.key_fifths != 0 {
+            let name = if self.key_fifths > 0 {
+                "accidentalSharp"
+            } else {
+                "accidentalFlat"
+            };
+            width += self.key_fifths.unsigned_abs().min(7) as i32
+                * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
+                + KEY_TIME_DISTANCE;
+        }
+        width
+    }
+
     /// Returns a copy preceded by the clef/key header MuseScore generates at
     /// the start of a system. // Port of `measurelayout.cpp:2530-2590` and
     /// `:2597-2660`: `genClef` and `genKeysig` are true by default, so a
@@ -734,7 +757,7 @@ impl MeasureAtom {
     pub fn with_system_header(&self) -> Self {
         let mut atom = self.clone();
         let clef_width = glyph_width(self.clef_name);
-        let mut header_width = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+        let header_width = self.system_header_width();
         let mut events = Vec::with_capacity(self.events.len() + 2);
         events.push(Atom::simple(
             CLEF_LEFT_MARGIN,
@@ -744,11 +767,6 @@ impl MeasureAtom {
             },
         ));
         if self.key_fifths != 0 {
-            let name = if self.key_fifths > 0 {
-                "accidentalSharp"
-            } else {
-                "accidentalFlat"
-            };
             let key_x = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             events.push(Atom::simple(
                 key_x,
@@ -758,9 +776,6 @@ impl MeasureAtom {
                     clef: self.clef,
                 },
             ));
-            header_width += self.key_fifths.unsigned_abs().min(7) as i32
-                * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
-                + KEY_TIME_DISTANCE;
         }
         for event in &mut atom.events {
             event.x += header_width;

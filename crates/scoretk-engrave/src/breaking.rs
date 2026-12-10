@@ -92,8 +92,22 @@ pub struct SystemPlan {
 /// `shouldBeJustified` (`:459-489`) leaves the last system unstretched when
 /// it fills less than `lastSystemFillLimit` of the page width and no further
 /// measure follows.
+///
+/// `headers` gives, per measure, the width of the clef/key header generated
+/// when that measure opens a system (the widest staff, as `align_headers`
+/// makes every staff carry the same one). The measure that opens a system is
+/// measured *with* its generated header and every following measure
+/// *without* one, exactly like MuseScore's sequential loop:
+/// `MeasureLayout::addSystemHeader` (`measurelayout.cpp:2680-2745`) is called
+/// on `m->isFirstInSystem()` before `HorizontalSpacing::
+/// updateSpacingForLastAddedMeasure` (`systemlayout.cpp:161-178`), and
+/// `MeasureLayout::removeSystemHeader` (`measurelayout.cpp:2746-2775`) on the
+/// others. Deciding the header together with the break avoids the
+/// oscillation of a fixed-point pass: a header that pushes a measure to the
+/// next system must not stay on the measure it left behind.
 fn collect_systems(
     atoms: &[MeasureAtom],
+    headers: &[i32],
     spec: &PageSpec,
     staffs: &[crate::staffs::StaffInfo],
     ignore_encoded_breaks: bool,
@@ -122,17 +136,21 @@ fn collect_systems(
             // The natural spring widths are the widths MuseScore measures
             // while collecting a system (`horizontalspacing.cpp:730-745,
             // :47-89`); justification only redistributes them afterwards.
-            // A measure that does not open the system is laid out without the
-            // generated clef/key header: `collectSystem` removes it from every
-            // measure but the first of the system before measuring the system
-            // (`MeasureLayout::removeSystemHeader`, `systemlayout.cpp:201-226`),
-            // so its width must not count against the printable width either.
-            // Keeping it made a measure that was a system start in the
-            // previous iteration unable to join the system before it, and the
-            // layout settled one measure too early (Douce nuit, measures
-            // 25-28).
-            let header = if count == 0 { 0 } else { atom.header_width };
-            let break_width = atom.width - header;
+            //
+            // The first measure of the score already carries its own header
+            // from the atom pass, so only a system opening later gets the
+            // generated one; a measure that does not open the system is
+            // measured without any header (`removeSystemHeader`).
+            let header = if count == 0 {
+                if first > 0 {
+                    headers.get(first).copied().unwrap_or(0)
+                } else {
+                    0
+                }
+            } else {
+                -atom.header_width
+            };
+            let break_width = atom.width + header;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -148,7 +166,7 @@ fn collect_systems(
             // that only fits by crushing the lyrics does not join.
             let over = width + break_width > printable;
             let (fixed, minimum, spring) = crate::layout::stretch_budget(atom);
-            let proj_fixed_extra = fixed_extra + (fixed - header).max(0);
+            let proj_fixed_extra = fixed_extra + (fixed + header).max(0);
             let proj_minimum_sum = minimum_sum + minimum;
             let proj_stretch_sum = stretch_sum + spring;
             let proj_end_bar = if matches!(atom.end_bar.0, 3 | 5) {
@@ -466,61 +484,67 @@ pub fn compute_with_atoms(
     staffs: &[crate::staffs::StaffInfo],
     ignore_encoded_breaks: bool,
 ) -> (Vec<SystemPlan>, Vec<Vec<MeasureAtom>>) {
-    let mut augmented = all.to_vec();
+    // Generated header of every measure if it opened a system, widest staff
+    // at each measure: `addSystemHeader` runs for every staff
+    // (`measurelayout.cpp:2680-2745`) and `align_headers` gives them all the
+    // same width afterwards.
+    let headers: Vec<i32> = (0..all[0].len())
+        .map(|measure| {
+            all.iter()
+                .map(|atoms| atoms[measure].system_header_width())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:153-225`):
+    // one sequential pass, with the header of a measure included exactly when
+    // that measure opens the system being measured. No fixed-point pass is
+    // needed: the decision is made while the system is built, so a measure
+    // that is pushed to the next system cannot leave its header behind.
     let mut systems = collect_systems(
-        &merged_score(&augmented),
+        &merged_score(all),
+        &headers,
         spec,
         staffs,
         ignore_encoded_breaks,
     );
-    for _ in 0..8 {
-        let mut next = all.to_vec();
-        for system in &systems {
-            if system.first > 0 && system.first < all[0].len() {
-                // Each staff keeps its own clef/key header, built from its
-                // own default clef and key (`measurelayout.cpp:2530-2660`).
-                for (staff, atoms) in next.iter_mut().enumerate() {
-                    if let Some(source) = all.get(staff) {
-                        atoms[system.first] = source[system.first].with_system_header();
-                    }
+    let mut augmented = all.to_vec();
+    for system in &systems {
+        if system.first > 0 && system.first < all[0].len() {
+            // Each staff keeps its own clef/key header, built from its
+            // own default clef and key (`measurelayout.cpp:2530-2660`).
+            for (staff, atoms) in augmented.iter_mut().enumerate() {
+                if let Some(source) = all.get(staff) {
+                    atoms[system.first] = source[system.first].with_system_header();
                 }
-                align_headers(&mut next, system.first);
             }
+            align_headers(&mut augmented, system.first);
         }
-        // Share every staff's segment grid: a lyric spacing demand added on
-        // one staff must survive in the merged (max) grid used for breaking
-        // and drawing. Keeping per-staff bases let another staff's wider note
-        // hide the demand and put the syllables back on top of one another.
-        // The demand is part of the base itself, so one maximum per segment
-        // is the only width arithmetic here.
-        for measure in 0..next[0].len() {
-            let count = next
-                .iter()
-                .map(|atoms| atoms[measure].segment_bases.len())
-                .max()
-                .unwrap_or(0);
-            let bases: Vec<i32> = (0..count)
-                .map(|index| {
-                    next.iter()
-                        .filter_map(|atoms| atoms[measure].segment_bases.get(index).copied())
-                        .max()
-                        .unwrap_or(0)
-                })
-                .collect();
-            for atoms in next.iter_mut() {
-                atoms[measure].segment_bases = bases.clone();
-            }
+    }
+    // Share every staff's segment grid: a lyric spacing demand added on
+    // one staff must survive in the merged (max) grid used for breaking
+    // and drawing. Keeping per-staff bases let another staff's wider note
+    // hide the demand and put the syllables back on top of one another.
+    // The demand is part of the base itself, so one maximum per segment
+    // is the only width arithmetic here.
+    for measure in 0..augmented[0].len() {
+        let count = augmented
+            .iter()
+            .map(|atoms| atoms[measure].segment_bases.len())
+            .max()
+            .unwrap_or(0);
+        let bases: Vec<i32> = (0..count)
+            .map(|index| {
+                augmented
+                    .iter()
+                    .filter_map(|atoms| atoms[measure].segment_bases.get(index).copied())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
+        for atoms in augmented.iter_mut() {
+            atoms[measure].segment_bases = bases.clone();
         }
-        if next == augmented {
-            break;
-        }
-        augmented = next;
-        systems = collect_systems(
-            &merged_score(&augmented),
-            spec,
-            staffs,
-            ignore_encoded_breaks,
-        );
     }
     // One visibility decision per system, before any height, skyline or
     // display-list pass: the same `visibleStaves` list is used everywhere
@@ -733,13 +757,13 @@ mod tests {
     }
 
     #[test]
-    fn a_measure_that_opened_a_system_can_join_the_previous_one() {
-        // `collectSystem` measures a candidate measure without its generated
-        // clef/key header: `MeasureLayout::removeSystemHeader` drops it from
-        // every measure but the first of the system (`systemlayout.cpp:
-        // 201-226`). A measure that was a system start in a previous pass
-        // must still be able to join the system before it, otherwise the
-        // layout settles one measure too early (Douce nuit, measures 25-28).
+    fn only_the_measure_that_opens_a_system_is_measured_with_its_header() {
+        // `collectSystem` measures the first measure of a system with its
+        // generated clef/key header and every following measure without it:
+        // `MeasureLayout::addSystemHeader` is called on the measure that
+        // opens the system (`measurelayout.cpp:2680-2745`, consulted from
+        // `systemlayout.cpp:153-178`), `removeSystemHeader` on the others
+        // (`:2746-2775`). The header is fixed width, so it changes the break.
         let spec = PageSpec {
             printable_width: 9 * 1024,
             ..PageSpec::default()
@@ -748,10 +772,106 @@ mod tests {
         first.width = 5 * 1024;
         let mut second = quarter(1280);
         second.width = 5 * 1024;
-        second.header_width = 2 * 1024;
-        let systems = collect_systems(&[first, second], &spec, &[], false);
-        assert_eq!(systems.len(), 1);
+        // The second measure would carry a 2 sp header if it opened a system.
+        let headers = [0, 2 * 1024];
+        let systems = collect_systems(
+            &[first.clone(), second.clone()],
+            &headers,
+            &spec,
+            &[],
+            false,
+        );
+        assert_eq!(
+            systems.len(),
+            1,
+            "joined measure is measured without header"
+        );
         assert_eq!(systems[0].count, 2);
+        // Narrower page: the pair no longer fits, so the second measure opens
+        // a system and its header is counted there.
+        let narrow = PageSpec {
+            printable_width: 8 * 1024,
+            ..spec
+        };
+        let systems = collect_systems(&[first, second], &headers, &narrow, &[], false);
+        assert_eq!(systems.len(), 2);
+        assert_eq!(systems[1].count, 1);
+    }
+
+    #[test]
+    fn carried_headers_match_the_final_systems() {
+        // Regression for the stale-header defect: the old fixed-point pass
+        // (up to 8 iterations) could settle on atoms whose generated header
+        // sat on a measure that no longer opened a system while the system's
+        // first measure had none. The drawing then kept a header the breaking
+        // pass had measured as absent, and the system overflowed the page.
+        // The sequential pass decides the header with the break, so every
+        // system start carries exactly one and no interior measure does.
+        let spec = PageSpec {
+            printable_width: 9 * 1024,
+            ..PageSpec::default()
+        };
+        let atoms: Vec<_> = (0..6)
+            .map(|i| {
+                let mut measure = quarter(1280 + i * 4864);
+                measure.key_fifths = 1;
+                measure
+            })
+            .collect();
+        let (systems, augmented) = compute_with_atoms(&[atoms], &spec, &[], false);
+        assert!(systems.len() > 2, "the narrow page must break");
+        for system in &systems {
+            for (offset, atom) in augmented[0][system.first..system.first + system.count]
+                .iter()
+                .enumerate()
+            {
+                let measure = system.first + offset;
+                let header = atom.header_width;
+                if measure == system.first {
+                    if system.first == 0 {
+                        assert_eq!(header, 0, "measure 0 keeps its own header");
+                    } else {
+                        assert!(header > 0, "system {measure} must open with its header");
+                    }
+                } else {
+                    assert_eq!(header, 0, "interior measure {measure} carries no header");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_system_grid_fits_the_printable_width() {
+        // After justification, the shared grid of a system (the same one the
+        // page pass draws) must end inside the printable width. A header counted
+        // by the break but not drawn (or the reverse) showed up here as a grid
+        // wider than the page.
+        let spec = PageSpec {
+            printable_width: 12 * 1024,
+            ..PageSpec::default()
+        };
+        let atoms: Vec<_> = (0..6)
+            .map(|_| {
+                let mut measure = quarter(1280);
+                measure.width = 5 * 1024;
+                measure.key_fifths = 1;
+                measure
+            })
+            .collect();
+        let (systems, augmented) = compute_with_atoms(&[atoms], &spec, &[], false);
+        assert!(systems.len() > 2, "the page must break");
+        for system in &systems {
+            let grid: i32 = crate::layout::shared_measures(&augmented, system)
+                .iter()
+                .map(|measure| measure.xs.last().copied().unwrap_or(0))
+                .sum();
+            assert!(
+                grid <= spec.printable_width,
+                "system at {}: grid {grid} exceeds printable {}",
+                system.first,
+                spec.printable_width
+            );
+        }
     }
 
     #[test]
@@ -770,7 +890,7 @@ mod tests {
             m.header_width = 0;
             m
         };
-        let systems = collect_systems(&[mk(), mk(), mk()], &spec, &[], false);
+        let systems = collect_systems(&[mk(), mk(), mk()], &[], &spec, &[], false);
         assert_eq!(systems.len(), 2, "middle measure must not squeeze");
         assert_eq!(systems[0].count, 1, "first measure stays alone");
         assert_eq!(systems[1].count, 2, "last measure joins the previous one");
@@ -801,7 +921,7 @@ mod tests {
             ];
             m
         };
-        let systems = collect_systems(&[mk(), mk()], &spec, &[], false);
+        let systems = collect_systems(&[mk(), mk()], &[], &spec, &[], false);
         assert_eq!(systems.len(), 2, "lyrics leave no spring to squeeze");
         assert_eq!(systems[0].count, 1);
 
@@ -810,7 +930,7 @@ mod tests {
         first.segment_minima = vec![0];
         let mut last = mk();
         last.segment_minima = vec![0];
-        let systems = collect_systems(&[first, last], &spec, &[], false);
+        let systems = collect_systems(&[first, last], &[], &spec, &[], false);
         assert_eq!(systems.len(), 1);
         assert!(systems[0].scale < 1024);
     }
