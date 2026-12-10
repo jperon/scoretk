@@ -175,20 +175,31 @@ fn instrument_name_em(spec: &PageSpec, style_size: f64, part_mag: i32) -> i32 {
     crate::layout::text_font_em(spec, style_size, true) * part_mag / 1024
 }
 
-/// Total width of the visible brackets/braces of a system, including the gap
-/// to the staff lines (`SystemLayout::totalBracketOffset`,
-/// `systemlayout.cpp:2215-2277`).
-fn bracket_offset(staffs: &[StaffInfo]) -> i32 {
+/// Total width of the visible brackets/braces covering `staff_index`,
+/// including the gap to the staff lines. A bracket defined on an earlier
+/// staff spans down to here and takes the same horizontal column
+/// (`SystemLayout::totalBracketOffset`, `systemlayout.cpp:2215-2277`).
+fn bracket_width_at(staffs: &[StaffInfo], staff_index: usize) -> i32 {
     staffs
         .iter()
-        .map(|staff| {
-            staff
-                .brackets
-                .iter()
-                .filter(|bracket| bracket.visible)
-                .map(|bracket| bracket_width(bracket.kind))
-                .sum::<i32>()
+        .enumerate()
+        .flat_map(|(start, staff)| {
+            staff.brackets.iter().filter(move |bracket| {
+                bracket.visible && staff_index >= start && staff_index < start + bracket.span
+            })
         })
+        .map(|bracket| bracket_width(bracket.kind))
+        .sum()
+}
+
+/// Maximum total width of the visible brackets/braces over the whole system,
+/// including the gap to the staff lines (`SystemLayout::totalBracketOffset`,
+/// `systemlayout.cpp:2215-2277`). The name zone is shifted left by this
+/// maximum, so every name aligns to the same column regardless of which
+/// bracket group covers its staff.
+fn bracket_offset(staffs: &[StaffInfo]) -> i32 {
+    (0..staffs.len())
+        .map(|index| bracket_width_at(staffs, index))
         .max()
         .unwrap_or(0)
 }
@@ -461,12 +472,12 @@ pub fn place_instrument_names(
         if text.is_empty() {
             continue;
         }
-        let bracket: i32 = staff
-            .brackets
-            .iter()
-            .filter(|bracket| bracket.visible)
-            .map(|bracket| bracket_width(bracket.kind))
-            .sum();
+        // The whole name column is shifted left by the system's widest bracket
+        // stack (`SystemLayout::layoutInstrumentNames` uses
+        // `totalBracketOffset()`), not by this staff's own brackets: a staff
+        // covered by a bracket defined above it has no bracket of its own but
+        // must still clear that bracket.
+        let bracket = bracket_offset(staffs);
         let x = left - bracket - spec.instrument_name_offset;
         // `layoutInstrumentNames` (`systemlayout.cpp:2770-2793`) centres the
         // text block on the staff range; the line step is one em: a 12 pt
@@ -820,6 +831,71 @@ mod tests {
         // leaves only the first-system indentation.
         let one = vec![staff(0, 0, 1, false), staff(0, 0, 1, false)];
         assert_eq!(system_left_indent(&spec, &one, false), 0);
+    }
+
+    #[test]
+    fn instrument_name_clears_a_bracket_defined_on_an_earlier_staff() {
+        // A bracket (or brace) is declared on the first staff of a group and
+        // spans the staves below: a later staff covered by it carries no bracket
+        // of its own, so its instrument name must still be shifted left by the
+        // system's full bracket stack (`SystemLayout::layoutInstrumentNames` uses
+        // `totalBracketOffset()`, not the staff's own brackets). Same for braces.
+        fn assert_clears(bracket_kind: i8, brace: bool) {
+            let mut s0 = staff(0, bracket_kind, 2, brace);
+            s0.long_name = "Violon 1".into();
+            s0.short_name = "Vln 1".into();
+            let s1 = StaffInfo {
+                index: 1,
+                lines: 5,
+                part: 1,
+                long_name: "Violon 2".into(),
+                short_name: "Vln 2".into(),
+                brackets: Vec::new(),
+                bar_line_span: false,
+                merge_matching_rests: false,
+                mag: 1024,
+            };
+            let staffs = vec![s0, s1];
+            let spec = PageSpec::default();
+            let plan = system(2);
+            let indent = system_left_indent(&spec, &staffs, false);
+            let left = spec.margin_left + indent;
+            let mut out = DisplayList::new(0);
+            place_brackets(&mut out, &staffs, &plan.visible_staves, &plan, left);
+            place_instrument_names(
+                &mut out,
+                &spec,
+                &staffs,
+                &plan.visible_staves,
+                &plan,
+                left,
+                false,
+            );
+            let name_right = out
+                .items
+                .iter()
+                .filter(|item| item.kind == ItemKind::InstrumentName)
+                .filter_map(|item| item.bbox(&out))
+                .map(|b| b.2)
+                .max()
+                .expect("instrument names drawn");
+            let bracket_left = out
+                .items
+                .iter()
+                .filter(|item| item.kind == ItemKind::Bracket)
+                .filter_map(|item| item.bbox(&out))
+                .map(|b| b.0)
+                .min()
+                .expect("bracket drawn");
+            assert!(
+                name_right <= bracket_left,
+                "name right edge {name_right} overlaps bracket left edge {bracket_left} (kind {bracket_kind}) left={left} indent={indent} bo={} offset={}",
+                bracket_offset(&staffs),
+                spec.instrument_name_offset
+            );
+        }
+        assert_clears(0, false); // normal bracket
+        assert_clears(1, true); // brace / accolade
     }
 
     #[test]
