@@ -23,7 +23,7 @@
 use scoretk_core::model::tpc;
 use scoretk_core::model::{
     Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Key, Measure, Note, Part,
-    Score, Segment, SegmentItem, SegmentType, Staff, Track,
+    Score, Segment, SegmentItem, SegmentType, Staff, Track, Transpose,
 };
 use scoretk_engrave::{AtomKind, Engraver};
 
@@ -65,6 +65,42 @@ fn engraved_lines(clef: ClefType, notes: &[(u8, i8)]) -> Vec<i32> {
         .filter(|event| event.kind == AtomKind::Chord)
         .flat_map(|event| event.chord.as_ref().unwrap().notes.iter().map(|n| n.line))
         .collect()
+}
+
+#[test]
+fn a_transposing_instrument_uses_its_transposed_clef() {
+    // Contrabass-like part: concert clef F8vb, transposed clef F, sounding an
+    // octave below written. The engraver draws the written pitch
+    // (`concertPitch` false), so it must pick the transposed clef, as
+    // `Clef::clefType()` does in MuseScore: concert A2 becomes written A3,
+    // the top line of the bass staff, not seven steps above it.
+    let mut score = Score::new();
+    let mut part = Part::new("Cb", "Cb.");
+    part.instrument.transpose = Some(Transpose::new(-7, -12));
+    let part = score.add_part(part);
+    let mut staff = Staff::new(part);
+    staff.default_clef = Clef::pair(ClefType::F8Vb, ClefType::F);
+    score.add_staff_with(part, staff);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let track = Track::from_raw(0);
+    let id = score.add_note(Note::new(45, tpc::A));
+    let mut chord = Chord::default();
+    chord.notes.push(id);
+    let mut cr = ChordRest::chord(Duration::quarter());
+    cr.kind = ChordRestKind::Chord(chord);
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(track, SegmentItem::ChordRest(cr));
+    measure.add_segment(segment);
+    score.add_measure(measure);
+
+    let engraver = Engraver::from_score(&score).expect("engraving");
+    let lines: Vec<i32> = engraver.atoms(0)[0]
+        .events
+        .iter()
+        .filter(|event| event.kind == AtomKind::Chord)
+        .flat_map(|event| event.chord.as_ref().unwrap().notes.iter().map(|n| n.line))
+        .collect();
+    assert_eq!(lines, vec![0], "written A3 is the top line of an F staff");
 }
 
 #[test]
