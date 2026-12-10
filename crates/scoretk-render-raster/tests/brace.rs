@@ -65,6 +65,7 @@ fn a_brace_fills_the_height_of_its_group_at_every_display_scale() {
         page: 0,
         height: 10 * SP + STAFF_HEIGHT,
         min_bottom: 0,
+        min_top: 0,
         page_break: false,
         staff_offsets: vec![0, 10 * SP],
         visible_staves: vec![0, 1],
