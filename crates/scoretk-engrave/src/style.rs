@@ -188,6 +188,26 @@ pub const HARMONY_HARMONY_DISTANCE: i32 = SP / 2;
 pub const HARMONY_POS_ABOVE: i32 = -SP;
 pub const HARMONY_POS_BELOW: i32 = 2 * SP;
 
+/// N-olet (`TupletLayout::layout`, `tupletlayout.cpp:41-92`), from the 4.7.4
+/// style defaults (`styledef.cpp:714-745`): `tupletMaxSlope` 0.5 (`:714`),
+/// `tupletVHeadDistance`/`tupletVStemDistance` 0.5 sp (`:716-717`),
+/// `tupletStemLeftDistance`/`tupletStemRightDistance` 0.5 sp (`:718-719`),
+/// `tupletNoteLeftDistance`/`tupletNoteRightDistance` 0 (`:720-721`),
+/// `tupletBracketWidth` 0.1 sp (`:722`), `tupletBracketHookHeight` 0.75 sp
+/// (`:735`). The number uses `tupletFontSize` 9 pt (`:727`), Edwin
+/// (`:726`) italic (`:731`) and spatium dependent (`:729`).
+pub const TUPLET_MAX_SLOPE: f64 = 0.5;
+pub const TUPLET_V_HEAD_DISTANCE: i32 = SP / 2;
+pub const TUPLET_V_STEM_DISTANCE: i32 = SP / 2;
+pub const TUPLET_STEM_DISTANCE: i32 = SP / 2;
+pub const TUPLET_NOTE_DISTANCE: i32 = 0;
+pub const TUPLET_BRACKET_WIDTH: i32 = SP / 10;
+pub const TUPLET_BRACKET_HOOK_HEIGHT: i32 = 3 * SP / 4;
+pub const TUPLET_FONT_SIZE: f64 = 9.0;
+/// `smallNoteMag` (`styledef.cpp:474`): a tuplet made only of small (grace or
+/// cue) elements draws its number at 0.7 (`tupletlayout.cpp:210`).
+pub const SMALL_NOTE_MAG: i32 = 717; // 0.7, rounded to 1/1024
+
 /// Width of a segment in the P1 fixed proportional spacing.
 ///
 /// P2 replaces this with `HorizontalSpacing` (`horizontalspacing.cpp`).

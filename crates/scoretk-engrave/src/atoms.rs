@@ -563,6 +563,10 @@ pub struct Atom {
     /// The innermost entry is `ChordRest::tuplet`; the following ones are its
     /// `Tuplet::parent` ancestors (`dom/tuplet.h:118-130`).
     pub tuplets: Vec<TupletAtom>,
+    /// Explicit `<StemDirection>` of this chord (`Chord::stemDirection()`),
+    /// `None` when AUTO. `TupletLayout::computeDirection` weighs an explicit
+    /// chord ±1000 against an automatic ±1 (`tupletlayout.cpp:220-230`).
+    pub stem_dir: Option<StemDirection>,
 }
 
 impl Default for Atom {
@@ -631,6 +635,7 @@ impl Atom {
             lyrics: Vec::new(),
             id: NoteIdentity::default(),
             tuplets: Vec::new(),
+            stem_dir: None,
         }
     }
 }
@@ -3974,6 +3979,10 @@ fn compute_staff(
                                     .collect(),
                                 id: event_identity,
                                 tuplets: tuplet_chain(score, cr.tuplet),
+                                stem_dir: match chord.engraving.stem {
+                                    StemDirection::Auto => None,
+                                    direction => Some(direction),
+                                },
                                 ..Default::default()
                             };
                             let voice = track;

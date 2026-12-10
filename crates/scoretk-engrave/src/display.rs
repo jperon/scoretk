@@ -88,6 +88,9 @@ pub enum ItemKind {
     Tie,
     /// Phrasing slur (`TDraw::draw(Slur*)`).
     Slur,
+    /// N-olet: its number as Edwin text and/or its bracket
+    /// (`TDraw::draw(const Tuplet*)`, `tdraw.cpp:3263-3300`).
+    Tuplet,
 }
 
 impl ItemKind {
@@ -122,6 +125,7 @@ impl ItemKind {
             Self::Volta => "Volta",
             Self::Tie => "Tie",
             Self::Slur => "Slur",
+            Self::Tuplet => "Tuplet",
         }
     }
 }
