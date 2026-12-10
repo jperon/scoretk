@@ -89,15 +89,19 @@ fn squeezed_system(atoms: &[MeasureAtom], printable: i32) -> (SystemPlan, i32) {
 }
 
 #[test]
-fn text_floors_give_when_the_notes_have_no_room_left() {
+fn text_floors_never_give_even_when_the_notes_have_no_room_left() {
     let atoms = [text_measure(1024)];
     // 1 sp available after the fixed span: the two 1 sp note minima shrink to
-    // 0.5 sp each, but the text floors still ask for 2 sp, so they give too.
+    // 0.5 sp each, but the text floors still ask for 2 sp. They are the
+    // incompressible distance between two syllables or chord names
+    // (`MeasureAtom::segment_text_minima`): crushing them would put the two
+    // texts on top of each other and remove the hyphen. The system overflows
+    // instead (`lyrics_spacing` guards the drawn result).
     let (system, end) = squeezed_system(&atoms, 2048);
-    assert!(end <= 2048, "grid {end} must fit the printable width");
     assert_eq!(system.scale, 0);
     assert_eq!(system.min_scale, 512);
-    assert_eq!(system.text_scale, 0);
+    assert_eq!(system.text_scale, 1024);
+    assert!(end > 2048, "the text floor cannot fit: grid {end}");
 }
 
 #[test]
