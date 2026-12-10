@@ -27,9 +27,9 @@
 //! shape).
 
 use scoretk_core::model::{
-    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
-    Part, RehearsalFrame, RehearsalMark, Score, Segment, SegmentItem, SegmentType, Staff, Tempo,
-    Track,
+    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Dynamic, Fraction,
+    Measure, Note, Part, RehearsalFrame, RehearsalMark, Score, Segment, SegmentItem, SegmentType,
+    Staff, Tempo, Track,
 };
 use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
 
@@ -195,6 +195,21 @@ fn tempo_of_the_same_segment_sits_right_of_the_mark() {
 }
 
 #[test]
+fn rehearsal_mark_keeps_visible_gap_from_same_segment_tempo() {
+    let score = one_measure_score(RehearsalMark::new("Intro"), true);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let tempo = bbox_of(bounds(&page, ItemKind::Tempo).into_iter());
+    let gap = tempo.0 - mark.2;
+    assert!(
+        gap >= SP / 4,
+        "mark frame must keep a visible gap from the tempo: mark={mark:?} tempo={tempo:?} gap={gap}"
+    );
+}
+
+#[test]
 fn tempo_before_the_mark_of_the_same_segment_sits_right_of_it() {
     // The `.mscx` may list the tempo before the rehearsal mark in the same
     // segment. MuseScore finds the mark by segment, not by file order
@@ -319,4 +334,198 @@ fn no_frame_when_the_mark_declines_it() {
                 && matches!(item.geometry, Geometry::Rect { .. })),
         "a mark with no frame must draw text only"
     );
+}
+
+#[test]
+fn rehearsal_mark_clears_mmrest_number() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    for measure_index in 0..4 {
+        let mut measure = Measure::new(
+            measure_index,
+            Fraction::new(measure_index as i64, 1),
+            Fraction::new(4, 4),
+        );
+        if measure_index == 0 {
+            measure.multi_measure_rest = Some(4);
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+            segment.set_element(
+                track,
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            segment.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Strophe 3")),
+            );
+            measure.add_segment(segment);
+        } else {
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+            segment.set_element(
+                track,
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            measure.add_segment(segment);
+        }
+        score.add_measure(measure);
+    }
+
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let numbers: Vec<Box> = bounds(&page, ItemKind::TimeSig);
+    assert!(!numbers.is_empty(), "the mmRest number must be drawn");
+    for number in &numbers {
+        let gap_x = if mark.2 <= number.0 {
+            number.0 - mark.2
+        } else if number.2 <= mark.0 {
+            mark.0 - number.2
+        } else {
+            0
+        };
+        let gap_y = if mark.3 <= number.1 {
+            number.1 - mark.3
+        } else if number.3 <= mark.1 {
+            mark.1 - number.3
+        } else {
+            0
+        };
+        let gap = gap_x.max(gap_y);
+        assert!(
+            !overlaps(mark, *number) && gap >= SP / 8,
+            "rehearsal mark must keep clear of the mmRest number: mark={mark:?} number={number:?} gap={gap}"
+        );
+    }
+}
+
+#[test]
+fn rehearsal_mark_on_last_visible_staff_clears_upper_system_dynamic() {
+    // 3 staves, only the last has content (other staves hidden as empty).
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("P", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    score.add_staff_with(part, Staff::new(part));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(2 * 4); // 3rd staff, voice 0
+    for i in 0..6 {
+        let mut measure = Measure::new(i, Fraction::new(i as i64, 1), Fraction::new(4, 4));
+        if i == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        if i == 3 {
+            measure.multi_measure_rest = Some(3);
+            seg.set_element(
+                track,
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            seg.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Couplet 4")),
+            );
+        } else {
+            let note = score.add_note(Note::new(43, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::whole());
+            cr.kind = ChordRestKind::Chord(chord);
+            seg.set_element(track, SegmentItem::ChordRest(cr));
+            if i == 1 {
+                seg.add_annotation(track, Annotation::Dynamic(Dynamic::new("mf")));
+            }
+        }
+        measure.add_segment(seg);
+        score.add_measure(measure);
+    }
+
+    let mut spec = PageSpec::from_score(&score);
+    spec.printable_width = 50 * SP;
+    let engraver = Engraver::new(&score, spec).expect("engrave");
+    let page = engraver.page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let dynamics: Vec<Box> = bounds(&page, ItemKind::Dynamic);
+    assert!(!dynamics.is_empty(), "dynamic must be drawn");
+    for dyn_box in &dynamics {
+        let gap = if mark.1 >= dyn_box.3 {
+            mark.1 - dyn_box.3
+        } else if dyn_box.1 >= mark.3 {
+            dyn_box.1 - mark.3
+        } else {
+            0
+        };
+        assert!(
+            !overlaps(mark, *dyn_box),
+            "rehearsal mark must not overlap upper-system dynamic: mark={mark:?} dyn={dyn_box:?} gap={gap}"
+        );
+    }
+}
+
+#[test]
+fn rehearsal_mark_above_lower_system_clears_ink_below_upper_system() {
+    // Upper system: a low note with a dynamic below staff.
+    // Lower system: an mmRest whose number sits above the staff and a
+    // rehearsal mark on the same measure. The mark is pushed up by the number,
+    // so the inter-system gap must grow to keep the mark clear of the upper
+    // system's dynamic.
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("P", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    for i in 0..6 {
+        let mut measure = Measure::new(i, Fraction::new(i as i64, 1), Fraction::new(4, 4));
+        if i == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        if i == 3 {
+            measure.multi_measure_rest = Some(3);
+            seg.set_element(
+                track,
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            seg.add_annotation(
+                track,
+                Annotation::RehearsalMark(RehearsalMark::new("Couplet 4")),
+            );
+        } else {
+            let note = score.add_note(Note::new(43, 14)); // low G below staff
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::whole());
+            cr.kind = ChordRestKind::Chord(chord);
+            seg.set_element(track, SegmentItem::ChordRest(cr));
+            if i == 1 {
+                seg.add_annotation(track, Annotation::Dynamic(Dynamic::new("mf")));
+            }
+        }
+        measure.add_segment(seg);
+        score.add_measure(measure);
+    }
+
+    let mut spec = PageSpec::from_score(&score);
+    spec.printable_width = 50 * SP;
+    let engraver = Engraver::new(&score, spec).expect("engrave");
+    let page = engraver.page(0);
+    let mark = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let dynamics: Vec<Box> = bounds(&page, ItemKind::Dynamic);
+    assert!(!dynamics.is_empty(), "dynamic must be drawn");
+    for dyn_box in &dynamics {
+        let gap = if mark.1 >= dyn_box.3 {
+            mark.1 - dyn_box.3
+        } else if dyn_box.1 >= mark.3 {
+            dyn_box.1 - mark.3
+        } else {
+            0
+        };
+        assert!(
+            !overlaps(mark, *dyn_box),
+            "rehearsal mark must not overlap upper-system dynamic: mark={mark:?} dyn={dyn_box:?} gap={gap}"
+        );
+    }
 }

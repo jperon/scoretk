@@ -130,10 +130,14 @@ impl SkylineLine {
     /// Lowest ink within an x range, used by `LyricsLayout::
     /// checkCollisionsWithStaffElements` (`lyricslayout.cpp:616-652`) to keep
     /// a lyric line clear of the staff's own outline.
-    pub fn max_at(&self, x0: i32, x1: i32) -> Option<i32> {
+    ///
+    /// `clearance` is the horizontal padding (`skylineMinHorizontalClearance`):
+    /// an interval closer than that to the query range is considered
+    /// overlapping, like `Shape::intersects` (`shape.h:192-198`).
+    pub fn max_at(&self, x0: i32, x1: i32, clearance: i32) -> Option<i32> {
         let mut lowest: Option<i32> = None;
         for interval in &self.intervals {
-            if interval.x1 > x0 && interval.x0 < x1 {
+            if interval.x1 + clearance > x0 && interval.x0 < x1 + clearance {
                 lowest = Some(lowest.map_or(interval.y1, |value| value.max(interval.y1)));
             }
         }
@@ -144,10 +148,10 @@ impl SkylineLine {
     /// [`Self::max_at`]. An element placed above the staff must clear the
     /// topmost point of every item it overlaps; a tall stem or rest that
     /// starts near the staff would otherwise report only its low bottom edge.
-    pub fn min_at(&self, x0: i32, x1: i32) -> Option<i32> {
+    pub fn min_at(&self, x0: i32, x1: i32, clearance: i32) -> Option<i32> {
         let mut highest: Option<i32> = None;
         for interval in &self.intervals {
-            if interval.x1 > x0 && interval.x0 < x1 {
+            if interval.x1 + clearance > x0 && interval.x0 < x1 + clearance {
                 highest = Some(highest.map_or(interval.y0, |value| value.min(interval.y0)));
             }
         }
