@@ -2613,6 +2613,23 @@ pub fn harmony_em(spec: &PageSpec) -> i32 {
     text_font_em(spec, HARMONY_FONT_SIZE, true)
 }
 
+/// Font em of a notation symbol whose size belongs to the engraving, not to a
+/// written text indication (the n-olet number today).
+///
+/// The style's point size is converted exactly like a spatium-dependent text
+/// style ([`text_em`]), but the result is **not** multiplied by the "Taille du
+/// texte" setting (`PageSpec::user_text_scale`, nor the `lyricSize` override
+/// of `PageSpec::lyric_em_override`) and not by the screen viewer's staff-zoom
+/// compensation (`PageSpec::notation_text_scale`). In MuseScore the n-olet
+/// number is a `Text` child of the `Tuplet` at `tupletFontSize` (9 pt,
+/// `styledef.cpp:727`); only `Staff::staffMag` scales it with its own staff,
+/// like the glyphs around it (`TupletLayout::createNumber`,
+/// `tupletlayout.cpp:151-211`). The staff magnitude is applied once by the
+/// caller (`DisplayItem::scale_staff`), never here.
+pub fn notation_symbol_em(spec: &PageSpec, style_size: f64) -> i32 {
+    text_em(style_size, spec.spatium_mm, true, 1.0)
+}
+
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
 /// the same item widths to size its segments).
 pub(crate) fn text_run_width(text: &str, em: i32, bold: bool) -> i32 {
