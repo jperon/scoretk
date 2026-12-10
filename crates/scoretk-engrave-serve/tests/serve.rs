@@ -1206,3 +1206,49 @@ fn hide_empty_hides_the_empty_staff_but_rejects_other_values() {
     peer.send("quit");
     assert!(peer.finish().success());
 }
+
+#[test]
+fn transpose_shifts_the_page_and_rejects_invalid_values() {
+    // `v4/part-textlines.mscx` has a staff written in D major: a chromatic
+    // shift changes its notes, accidentals and key signature, hence the page.
+    let path = corpus("v4/part-textlines.mscx");
+    let path = path.to_str().unwrap();
+    let mut peer = Peer::start();
+
+    for command in [
+        "set transpose 13",
+        "set transpose -13",
+        "set transpose 1.5",
+        "set transpose x",
+        "set transpose on",
+    ] {
+        peer.send(command);
+        assert!(peer.line().starts_with("err "), "{command}");
+    }
+    // The refused values left the default (0) in place.
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    assert!(peer.line().starts_with("ok "));
+    let (plain, _) = peer.page(0);
+    peer.send("close");
+    assert_eq!(peer.line(), "ok");
+
+    peer.send("set transpose -2");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    assert!(peer.line().starts_with("ok "));
+    let (transposed, _) = peer.page(0);
+    assert_ne!(transposed, plain, "transpose -2 must change the page");
+
+    // 0 restores the exact original page, as for `scale`/`text`.
+    peer.send("close");
+    assert_eq!(peer.line(), "ok");
+    peer.send("set transpose 0");
+    assert_eq!(peer.line(), "ok");
+    peer.send(&format!("open {WIDTH} {HEIGHT} {path}"));
+    assert!(peer.line().starts_with("ok "));
+    let (restored, _) = peer.page(0);
+    assert_eq!(restored, plain);
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}

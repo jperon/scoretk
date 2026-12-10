@@ -18,8 +18,9 @@
 //! Engraving settings shared by the line protocol and the C ABI.
 //!
 //! Both front ends expose the same settings (`scale`, `text`, `part`/
-//! `parts reset`, `overlap` and `hide-empty`) with the same bounds and the
-//! same "applies to the next `open` only" rule. `ly-score` is a line-protocol
+//! `parts reset`, `overlap`, `hide-empty`, `syllabic-beams` and `transpose`)
+//! with the same bounds and the same "applies to the next `open` only" rule.
+//! `ly-score` is a line-protocol
 //! setting (no direct C setter): it selects a LilyPond `\score` by index for
 //! the next `open`. Keeping them here avoids two subtly different copies of
 //! the protocol.
@@ -42,6 +43,10 @@ pub const PART_MAG_MIN: i32 = 10;
 pub const PART_MAG_MAX: i32 = 300;
 /// Bounds of `set overlap <n>`: number of systems repeated on the next page.
 pub const OVERLAP_MAX: usize = 8;
+/// Bounds of `set transpose <n>`: signed semitones applied to the written
+/// pitch. 0 keeps the written pitch.
+pub const TRANSPOSE_MIN: i32 = -12;
+pub const TRANSPOSE_MAX: i32 = 12;
 
 /// Settings in force for the next [`Settings::open`], whatever the path.
 #[derive(Debug, Clone)]
@@ -56,6 +61,10 @@ pub struct Settings {
     /// Source: LilyPond `lily/auto-beam-engraver.cc` `set_beaming` breaks at a
     /// lyric event (`lyrics_.size() == 1`). Default true.
     pub(crate) syllabic_beams: bool,
+    /// Chromatic transposition in signed semitones (`set transpose <n>`),
+    /// applied to written pitches on the next `open`. 0 keeps the written
+    /// pitch, like wasm's `transposeSemitones`.
+    pub(crate) transpose: i32,
     /// LilyPond `\score` index for the next `open`; `None` is `auto`.
     pub(crate) ly_score: Option<usize>,
 }
@@ -69,6 +78,7 @@ impl Default for Settings {
             overlap: 0,
             hide_empty_staves: false,
             syllabic_beams: true,
+            transpose: 0,
             ly_score: None,
         }
     }
@@ -148,6 +158,20 @@ impl Settings {
         self.syllabic_beams = value;
     }
 
+    /// Chromatic transposition in signed semitones (`set transpose <n>`),
+    /// applied to written pitches on the next `open`, like wasm's
+    /// `transposeSemitones` and the CLI's `--transpose-semitones`. 0 keeps the
+    /// written pitch; bounded to -12..=12.
+    pub fn set_transpose(&mut self, value: i32) -> Result<(), String> {
+        if !(TRANSPOSE_MIN..=TRANSPOSE_MAX).contains(&value) {
+            return Err(format!(
+                "set value out of range (expected {TRANSPOSE_MIN}..={TRANSPOSE_MAX})"
+            ));
+        }
+        self.transpose = value;
+        Ok(())
+    }
+
     /// Selects a LilyPond `\score` by index (`set ly-score <n>`) for the next
     /// `open`, like wasm's `lyScore` and the CLI's `--ly-score`.
     pub fn set_ly_score(&mut self, value: usize) {
@@ -189,6 +213,23 @@ mod tests {
         assert!(!settings.syllabic_beams);
         settings.set_syllabic_beams(true);
         assert!(settings.syllabic_beams);
+    }
+
+    #[test]
+    fn transpose_defaults_to_zero_and_is_bounded() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.transpose, 0, "transpose defaults to 0");
+        assert!(settings.set_transpose(-2).is_ok());
+        assert_eq!(settings.transpose, -2);
+        assert!(settings.set_transpose(TRANSPOSE_MIN).is_ok());
+        assert!(settings.set_transpose(TRANSPOSE_MAX).is_ok());
+        for error in [settings.set_transpose(-13), settings.set_transpose(13)] {
+            assert!(error.is_err(), "{error:?}");
+        }
+        assert_eq!(
+            settings.transpose, TRANSPOSE_MAX,
+            "a refused value changes nothing"
+        );
     }
 
     #[test]

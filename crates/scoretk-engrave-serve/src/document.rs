@@ -87,6 +87,8 @@ impl Document {
     /// break beams between notes of different syllables on sung staves
     /// (default true, like LilyPond `autoBeaming`; source:
     /// `lily/auto-beam-engraver.cc` `set_beaming`).
+    /// `Settings::transpose` is [`EngraveOptions::transpose_semitones`]:
+    /// signed semitones applied to the written pitch (0 keeps it).
     /// `Settings::ly_score` selects one LilyPond `\score` by index, with
     /// `None` keeping the reader's recommendation.
     pub fn open_with(
@@ -127,6 +129,7 @@ impl Document {
                 overlap: settings.overlap,
                 hide_empty_staves: settings.hide_empty_staves,
                 syllabic_beams: settings.syllabic_beams,
+                transpose_semitones: settings.transpose,
                 ..EngraveOptions::default()
             };
             let engraver = Engraver::new_with_options(&score, spec, &options)
