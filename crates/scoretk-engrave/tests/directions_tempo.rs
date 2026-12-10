@@ -17,14 +17,16 @@
 
 //! A `<metronome>` (or a tempo `<words>`) direction must be engraved:
 //! MuseScore's `tempoPlacement` is ABOVE, its `tempoPosAbove` offset is
-//! -2 sp, its text is 12 pt bold and its metronome symbol is 20 pt
-//! (`engraving/style/styledef.cpp:1149,1156-1157,2074`).
+//! -2 sp, its text is 12 pt bold and its metronome symbol is a 20 pt `<sym>`
+//! drawn with `Leland Text` (`musicalTextFont`), the text-metric variant of
+//! the music font, so its ink is smaller than a notation glyph at the same
+//! point size (`engraving/style/styledef.cpp:591,1149,1156-1157,2181`).
 //! The LilyPond reader writes the metronome note as U+ECA5
 //! (`events.rs::tempo_text`, `:3025-3029`).
 
 use scoretk_core::model::{
     Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
-    Part, Segment, SegmentItem, SegmentType, Staff, Tempo, TimeSig, Track,
+    Part, RehearsalMark, Segment, SegmentItem, SegmentType, Staff, Tempo, TimeSig, Track,
 };
 use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
 
@@ -115,7 +117,7 @@ fn one_tempo_annotation_is_drawn_once_with_the_symbol_size() {
     assert_eq!(
         tempo
             .iter()
-            .filter(|item| page.glyph_name(item) == Some("metNoteQuarterUp"))
+            .filter(|item| page.glyph_name(item) == Some("text.metNoteQuarterUp"))
             .count(),
         1,
         "the metronome note must be drawn once, not once per voice: {tempo:?}"
@@ -135,7 +137,7 @@ fn one_tempo_annotation_is_drawn_once_with_the_symbol_size() {
         );
     }
     let symbol_mag = tempo.iter().find_map(|item| match item.geometry {
-        Geometry::Glyph { mag, .. } if page.glyph_name(item) == Some("metNoteQuarterUp") => {
+        Geometry::Glyph { mag, .. } if page.glyph_name(item) == Some("text.metNoteQuarterUp") => {
             Some(mag)
         }
         _ => None,
@@ -145,13 +147,129 @@ fn one_tempo_annotation_is_drawn_once_with_the_symbol_size() {
         _ => None,
     });
     // At the default 1.75 mm spatium: the 12 pt text is 2477 fixed
-    // (2.42 sp) and the 20 pt symbol mag is 1032 (4.03 sp), the same
-    // 20/12 ratio as the witness PDF's 14.28 pt ♩ against 8.57 pt text.
+    // (2.42 sp) and the 20 pt symbol mag is 1032 (4.03 sp). The symbol's
+    // ink is the Leland Text outline (0.622 em for a quarter note), not the
+    // 1.034 em notation outline, so it spans about 2.5 sp like MuseScore.
     assert_eq!(
         (symbol_mag, text_em),
         (Some(1032), Some(2477)),
         "the metronome note uses tempoMusicalSymbolSize (20 pt), the text 12 pt"
     );
+}
+
+#[test]
+fn the_metronome_note_uses_the_text_font_outline() {
+    // `TextFragment::font` picks `musicalTextFont` (`Leland Text`) for a
+    // `<sym>` inside a text (`dom/textbase.cpp:900-902`). Its metronome
+    // glyphs are drawn at roughly 0.6 em of the notation ones, so a 20 pt
+    // symbol is visually close to the 12 pt text instead of 1.67x it.
+    let score = score_with_tempo("\u{ECA5} = 150");
+    let page = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    let symbol = page
+        .items
+        .iter()
+        .find(|item| page.glyph_name(item) == Some("text.metNoteQuarterUp"))
+        .expect("the metronome note is a text-font glyph");
+    let (_, top, _, bottom) = symbol.bbox(&page).expect("symbol box");
+    let height = bottom - top;
+    // 0.622 em at mag 1032 = 2568 fixed (2.51 sp); the notation glyph would
+    // be 4268 (4.17 sp). One staff space is 1024.
+    assert!(
+        (2400..2700).contains(&height),
+        "the text-font metronome note must span about 2.5 sp, got {height}"
+    );
+}
+
+#[test]
+fn tempo_symbol_and_rehearsal_mark_follow_the_text_size() {
+    // cantus' « Taille du texte » reaches the engraver as `lyricSize`: every
+    // written indication keeps its MuseScore style ratio to the effective
+    // lyric em (`text_font_em`). The metronome figure is a 20 pt `<sym>` and
+    // the mark a 14 pt text, so both must double from 4.5 to 9.
+    let mut score = score_with_tempo("\u{ECA5} = 150");
+    let track = Track::from_raw(0);
+    if let Some(segment) = score.measures[0]
+        .segments
+        .iter_mut()
+        .find(|segment| segment.kind == SegmentType::ChordRest)
+    {
+        segment.add_annotation(track, Annotation::RehearsalMark(RehearsalMark::new("A")));
+    }
+    let page = |lyric_size: f64| {
+        let spec = PageSpec {
+            lyric_em_override: Some(scoretk_engrave::options::lyric_em_mei(lyric_size)),
+            lyric_size_mei: Some(lyric_size),
+            ..PageSpec::default()
+        };
+        Engraver::new(&score, spec).expect("engrave").page(0)
+    };
+    let at = |lyric_size: f64| {
+        let page = page(lyric_size);
+        let symbol = page
+            .items
+            .iter()
+            .find(|item| page.glyph_name(item) == Some("text.metNoteQuarterUp"))
+            .and_then(|item| match item.geometry {
+                Geometry::Glyph { mag, .. } => Some(mag),
+                _ => None,
+            })
+            .expect("metronome symbol");
+        let mark = page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::RehearsalMark)
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { size, .. } => Some(size),
+                _ => None,
+            })
+            .max()
+            .expect("rehearsal mark text");
+        (symbol, mark)
+    };
+    let small = at(4.5);
+    let large = at(9.0);
+    assert_eq!(small, (1152, 3226), "4.5: 20/10 and 14/10 of a 2304 em");
+    assert_eq!(large.0, 2 * small.0, "the tempo symbol doubles");
+    assert!(
+        (large.1 - 2 * small.1).abs() <= 2,
+        "the rehearsal mark doubles: {} vs {}",
+        large.1,
+        2 * small.1
+    );
+
+    // `set text` of the serve is `PageSpec::user_text_scale`, which
+    // multiplies the same point styles.
+    let page = Engraver::new(
+        &score,
+        PageSpec {
+            user_text_scale: 2.0,
+            ..PageSpec::default()
+        },
+    )
+    .expect("engrave")
+    .page(0);
+    let symbol = page
+        .items
+        .iter()
+        .find(|item| page.glyph_name(item) == Some("text.metNoteQuarterUp"))
+        .and_then(|item| match item.geometry {
+            Geometry::Glyph { mag, .. } => Some(mag),
+            _ => None,
+        })
+        .expect("metronome symbol");
+    let mark = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::RehearsalMark)
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { size, .. } => Some(size),
+            _ => None,
+        })
+        .max()
+        .expect("rehearsal mark text");
+    assert_eq!((symbol, mark), (2064, 5778), "set text 2 doubles both");
 }
 
 #[test]
@@ -164,7 +282,7 @@ fn a_global_tempo_is_engraved_once_on_the_top_staff() {
         .items
         .iter()
         .filter(|item| item.kind.as_str() == "Tempo")
-        .filter(|item| page.glyph_name(item) == Some("metNoteQuarterUp"))
+        .filter(|item| page.glyph_name(item) == Some("text.metNoteQuarterUp"))
         .count();
     assert_eq!(
         note_symbols, 1,
@@ -190,7 +308,7 @@ fn a_metronome_is_bold_text_with_a_note_symbol_above_the_staff() {
     assert!(
         tempo
             .iter()
-            .any(|item| page.glyph_name(item) == Some("metNoteQuarterUp")),
+            .any(|item| page.glyph_name(item) == Some("text.metNoteQuarterUp")),
         "the metronome note must be a SMuFL glyph, got {:?}",
         tempo
             .iter()

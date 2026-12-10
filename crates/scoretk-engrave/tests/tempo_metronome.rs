@@ -10,7 +10,7 @@ use scoretk_core::model::{
     Part, Score, Segment, SegmentItem, SegmentType, Staff, Tempo, Track,
 };
 use scoretk_engrave::{Engraver, ItemKind, PageSpec};
-use scoretk_smufl::glyph_index;
+use scoretk_smufl::text_symbol_index;
 
 fn engrave_tempo(markup: &str) -> scoretk_engrave::DisplayList {
     let mut score = Score::new();
@@ -54,7 +54,7 @@ fn tempo_glyphs(page: &scoretk_engrave::DisplayList) -> Vec<u16> {
 fn tempo_renders_eighth_and_dotted_quarter_metronome_glyphs() {
     // Eighth note (croche) — the reported case.
     let page = engrave_tempo("<sym>metNote8thUp</sym> = 80");
-    let eighth = glyph_index("metNote8thUp").expect("glyph in subset");
+    let eighth = text_symbol_index("metNote8thUp").expect("text glyph in subset");
     assert!(
         tempo_glyphs(&page).contains(&eighth),
         "eighth-note metronome glyph must be drawn for <sym>metNote8thUp</sym>"
@@ -62,8 +62,8 @@ fn tempo_renders_eighth_and_dotted_quarter_metronome_glyphs() {
 
     // Dotted quarter (noire pointée) = quarter + metAugmentationDot.
     let page = engrave_tempo("<sym>metNoteQuarterUp</sym><sym>metAugmentationDot</sym> = 80");
-    let quarter = glyph_index("metNoteQuarterUp").expect("glyph in subset");
-    let dot = glyph_index("metAugmentationDot").expect("glyph in subset");
+    let quarter = text_symbol_index("metNoteQuarterUp").expect("text glyph in subset");
+    let dot = text_symbol_index("metAugmentationDot").expect("text glyph in subset");
     let glyphs = tempo_glyphs(&page);
     assert!(
         glyphs.contains(&quarter),

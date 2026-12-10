@@ -2070,7 +2070,7 @@ impl TextMetrics {
                 text_scale,
             ),
             tempo_em: crate::layout::text_em(
-                crate::style::TEMPO_FONT_SIZE,
+                style.tempo_font_size,
                 style.spatium_mm,
                 true,
                 text_scale,
@@ -2090,7 +2090,7 @@ impl TextMetrics {
             harmony_em: crate::layout::harmony_em(spec),
             // The atom must reserve the em the page pass will draw: use the
             // same single scaling point as every other text family.
-            tempo_em: crate::layout::text_font_em(spec, crate::style::TEMPO_FONT_SIZE, true),
+            tempo_em: crate::layout::text_font_em(spec, spec.tempo_font_size, true),
             harmony_spacing: true,
             harmony_distance: scaled_harmony_distance(
                 spec.lyric_size_mei

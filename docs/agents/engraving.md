@@ -4247,3 +4247,44 @@ advance table.
 - Headless before/after captures (Cantus `index.html`, 3× device scale):
   `/tmp/nix-shell.OAQNvb/nix-shell-853072-714642353/opencode/po-shots/`
   (`before-scoretk-*`, `after-scoretk-*`, plus `before-verovio-*` as reference).
+
+## 56. Tempo metronome symbol and file-driven text styles (marksize, 2026-12-10)
+
+The `<sym>` of a tempo text is drawn with `musicalTextFont`, i.e.
+`Leland Text` in a 4.7.4 default score (`styledef.cpp:591`), at the tempo
+style's `MUSIC_SYMBOL_SIZE` (`tempoMusicalSymbolSize`, 20 pt by default,
+`dom/textbase.cpp:900-902`). The engraver used the notation `Leland` outline
+for it, which is about 1.66x taller at the same point size: on Douce nuit the
+eighth-note ink went from 4.32 sp to 2.60 sp against 2.51 sp in the MuseScore
+PDF, and on Il est né from 4.17 sp to 2.51 sp against 2.40 sp. `LelandText.otf`
+is now converted by `scripts/gen-smufl-subset.py` into the same generated
+`GLYPHS`/`EDGES` tables under the `text.` prefix (`scoretk_smufl::text_symbol`,
+`text_symbol_index`), so no second font table or renderer branch was needed.
+Adeste fideles is saved with `musicalSymbolFont` Emmentaler and
+`musicalTextFont` MScore Text: its metronome glyph is a Bravura Text outline
+we do not carry, so the engraver falls back to the notation Leland glyph
+(4.17 sp against 3.47 sp in its PDF) instead of silently pretending to use
+Leland Text.
+
+The tempo and rehearsal-mark sizes and weights now come from the score's
+style instead of frozen constants: `tempoFontSize`/`tempoFontStyle`/
+`tempoMusicalSymbolSize`, `rehearsalMarkFontSize`/`rehearsalMarkFontStyle`
+and `musicalTextFont` are read into `StyleSettings` and forwarded through
+`PageSpec` (`layout::text_font_em` remains the single scaling point, so
+`lyricSize` and the serve's `set text` still scale both). Measured on the
+three scores, the rehearsal mark already matched MuseScore once expressed in
+staff spaces: its frame is 3.40 sp in our SVG against 3.46 (Douce nuit), 3.40
+against 3.31 (Il est né) and 3.48 against 3.20 (Adeste), at the 14 pt / 10 pt
+= 1.4 ratio to the syllables that the PDF also shows. What made it look
+"massive" was the absolute page scale: `PageSpec::fixed_to_mm` writes every
+SVG page at 1.75 mm per staff space, while Douce nuit's own spatium is
+1.45 mm, so the whole SVG page is 1.2x the A4 PDF at 100 %; the standalone SVG
+also has no embedded Edwin, only `font-family="Edwin"`, so a viewer without
+that font substitutes its own (often sans-serif) face. Both are outside the
+text-style fix and left unchanged here.
+
+Targeted tests: `directions_tempo::the_metronome_note_uses_the_text_font_outline`
+(text-font ink about 2.5 sp, not 4.2), `tempo_symbol_and_rehearsal_mark_follow_the_text_size`
+(4.5 → 9 doubles the symbol magnitude and the mark em, and `set text` 2.0
+doubles both), `tempo_metronome` (text-font indices for eighth, quarter and
+augmentation dot) and `style::tests::tempo_and_rehearsal_mark_styles_are_read`.
