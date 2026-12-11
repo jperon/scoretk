@@ -4248,7 +4248,7 @@ advance table.
   `/tmp/nix-shell.OAQNvb/nix-shell-853072-714642353/opencode/po-shots/`
   (`before-scoretk-*`, `after-scoretk-*`, plus `before-verovio-*` as reference).
 
-## 56. Tempo metronome symbol and file-driven text styles (marksize, 2026-12-10)
+## 59. Tempo metronome symbol and file-driven text styles (marksize, 2026-12-10)
 
 The `<sym>` of a tempo text is drawn with `musicalTextFont`, i.e.
 `Leland Text` in a 4.7.4 default score (`styledef.cpp:591`), at the tempo
@@ -4266,25 +4266,46 @@ we do not carry, so the engraver falls back to the notation Leland glyph
 (4.17 sp against 3.47 sp in its PDF) instead of silently pretending to use
 Leland Text.
 
-The tempo and rehearsal-mark sizes and weights now come from the score's
-style instead of frozen constants: `tempoFontSize`/`tempoFontStyle`/
-`tempoMusicalSymbolSize`, `rehearsalMarkFontSize`/`rehearsalMarkFontStyle`
-and `musicalTextFont` are read into `StyleSettings` and forwarded through
-`PageSpec` (`layout::text_font_em` remains the single scaling point, so
-`lyricSize` and the serve's `set text` still scale both). Measured on the
-three scores, the rehearsal mark already matched MuseScore once expressed in
-staff spaces: its frame is 3.40 sp in our SVG against 3.46 (Douce nuit), 3.40
-against 3.31 (Il est né) and 3.48 against 3.20 (Adeste), at the 14 pt / 10 pt
-= 1.4 ratio to the syllables that the PDF also shows. What made it look
-"massive" was the absolute page scale: `PageSpec::fixed_to_mm` writes every
-SVG page at 1.75 mm per staff space, while Douce nuit's own spatium is
-1.45 mm, so the whole SVG page is 1.2x the A4 PDF at 100 %; the standalone SVG
-also has no embedded Edwin, only `font-family="Edwin"`, so a viewer without
-that font substitutes its own (often sans-serif) face. Both are outside the
-text-style fix and left unchanged here.
+The tempo and rehearsal-mark styles are still read from the score
+(`tempoFontStyle`, `tempoMusicalSymbolSize`, `rehearsalMarkFontStyle`,
+`rehearsalMarkFrameType`…), but **their text size is now the lyric em**
+(`layout::lyric_em`), not `tempoFontSize` / `rehearsalMarkFontSize` expressed
+as a ratio to `lyricsOddFontSize`. This is a **deliberate departure from
+MuseScore 4.7.4, decided by the user for e-reader readability**: when « Taille
+du texte » is enlarged, the syllables grow and the marks (14 pt, 1.4×) and
+tempo text (12 pt, 1.2×) became disproportionate to the staff on a small
+screen. A rehearsal mark keeps its bold weight and its frame, with the frame
+padding and pen scaled to the new em; a tempo text keeps its bold weight, and
+its metronome figure stays the `Leland Text` outline at the style ratio
+`tempoMusicalSymbolSize / tempoFontSize` (20/12) to the tempo text. Both go
+through the same `lyric_em` as the syllables, so `lyricSize` and the serve's
+`set text` scale them exactly like the lyrics: one code path, no new setting.
+On the Douce nuit witness (824×1648 px page 0, default 1.75 mm spatium) the
+text em goes from 2064 (lyrics) / 2889 (mark) / 2477 (tempo, symbol magnitude
+1032) to 2064 / 2064 / 2064 (symbol magnitude 860).
+
+A second deliberate departure fixes the mark placement after a multi-measure
+rest: a tempo anchored on the compressed rest can run past its notational
+width, under the next measure's rehearsal mark, and MuseScore's autoplace then
+stacks the mark above it. On the same witness with automatic breaks,
+« Strophe 1 » (measure 5) was drawn above « Intro ♪ = 80 » (measure 1). When
+the mark fits beside the tempo's ink, it is now slid right with the usual half
+a spatium gap instead of being stacked; otherwise the MuseScore behaviour is
+kept. This is limited to a tempo anchored on a multi-measure rest, so the
+ordinary stacking of a mark over a pickup tempo is unchanged
+(`rehearsal_marks::tempo_of_the_pickup_stacks_below_the_mark_of_the_next_measure`).
+
+What also made the mark look "massive" was the absolute page scale:
+`PageSpec::fixed_to_mm` writes every SVG page at 1.75 mm per staff space, while
+Douce nuit's own spatium is 1.45 mm, so the whole SVG page is 1.2x the A4 PDF
+at 100 %; the standalone SVG also has no embedded Edwin, only
+`font-family="Edwin"`, so a viewer without that font substitutes its own
+(often sans-serif) face. Both are outside the text-style fix and left
+unchanged here.
 
 Targeted tests: `directions_tempo::the_metronome_note_uses_the_text_font_outline`
-(text-font ink about 2.5 sp, not 4.2), `tempo_symbol_and_rehearsal_mark_follow_the_text_size`
+(text-font ink about 2.1 sp, not 3.4), `tempo_symbol_and_rehearsal_mark_follow_the_text_size`
 (4.5 → 9 doubles the symbol magnitude and the mark em, and `set text` 2.0
-doubles both), `tempo_metronome` (text-font indices for eighth, quarter and
+doubles both), `a_mark_after_an_mmrest_tempo_sits_beside_it` (side by side, not
+stacked), `tempo_metronome` (text-font indices for eighth, quarter and
 augmentation dot) and `style::tests::tempo_and_rehearsal_mark_styles_are_read`.
