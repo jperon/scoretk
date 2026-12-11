@@ -2028,7 +2028,9 @@ pub struct TextMetrics {
     pub lyric_em: i32,
     /// Harmony symbol em (`computePadding`, `:1567-1581`).
     pub harmony_em: i32,
-    /// Tempo text em (`computePadding`, `:1567-1581`).
+    /// Tempo text em (`computePadding`, `:1567-1581`): the lyric em, since
+    /// the tempo text is drawn at the lyric size (deliberate departure for
+    /// e-reader readability, see `place_directions`).
     pub tempo_em: i32,
     /// Whether chord symbols reserve their own width in the spacing pass.
     /// `TEXT_WIDTH_SPACING` keeps the other text families off the print path.
@@ -2056,25 +2058,22 @@ impl TextMetrics {
     /// the pre-screen layout because `PageSpec::from_score` keeps the score's
     /// own spatium and lyric font size.
     pub fn from_style(style: &StyleSettings, text_scale: f64) -> Self {
+        let lyric_em = crate::layout::text_em(
+            style.lyrics_font_size,
+            style.spatium_mm,
+            style.lyrics_font_spatium_dependent,
+            text_scale,
+        );
         Self {
-            lyric_em: crate::layout::text_em(
-                style.lyrics_font_size,
-                style.spatium_mm,
-                style.lyrics_font_spatium_dependent,
-                text_scale,
-            ),
+            lyric_em,
             harmony_em: crate::layout::text_em(
                 crate::style::HARMONY_FONT_SIZE,
                 style.spatium_mm,
                 true,
                 text_scale,
             ),
-            tempo_em: crate::layout::text_em(
-                style.tempo_font_size,
-                style.spatium_mm,
-                true,
-                text_scale,
-            ),
+            // The tempo text follows the lyric size, like a rehearsal mark.
+            tempo_em: lyric_em,
             harmony_spacing: true,
             harmony_distance: crate::style::HARMONY_HARMONY_DISTANCE,
             text_size_scale: 1.0,
@@ -2088,9 +2087,9 @@ impl TextMetrics {
         Self {
             lyric_em: crate::layout::lyric_em(spec),
             harmony_em: crate::layout::harmony_em(spec),
-            // The atom must reserve the em the page pass will draw: use the
-            // same single scaling point as every other text family.
-            tempo_em: crate::layout::text_font_em(spec, spec.tempo_font_size, true),
+            // The atom must reserve the em the page pass will draw: the
+            // tempo text is drawn at the lyric em (see `place_directions`).
+            tempo_em: crate::layout::lyric_em(spec),
             harmony_spacing: true,
             harmony_distance: scaled_harmony_distance(
                 spec.lyric_size_mei
@@ -5586,8 +5585,9 @@ mod tests {
     fn text_metrics_agree_on_the_em_of_every_text_family() {
         // The spacing pass and the page pass must reserve the same ems: at
         // the witness 1.25 mm spatium, 11 pt lyrics are 2270 and 12 pt
-        // harmony/tempo 2477 (measured against the 1.75 mm default), not
-        // the 3178/3467 of the score's own spatium.
+        // harmony 2477 (measured against the 1.75 mm default), not
+        // the 3178/3467 of the score's own spatium. The tempo text follows
+        // the lyric size.
         use scoretk_core::model::StyleSettings;
 
         let style = StyleSettings {
@@ -5605,7 +5605,7 @@ mod tests {
         let from_page = TextMetrics::from_page(&spec);
         assert_eq!(from_style.lyric_em, 2270);
         assert_eq!(from_style.harmony_em, 2477);
-        assert_eq!(from_style.tempo_em, 2477);
+        assert_eq!(from_style.tempo_em, 2270);
         assert_eq!(from_style, from_page);
     }
 
