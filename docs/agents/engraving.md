@@ -3685,6 +3685,16 @@ leaves the setting unchanged, and the accepted value applies to subsequent
 `open` calls only. `Document::open_with` forwards it through
 `EngraveOptions::overlap`.
 
+With `hide-empty` also on, the repeated system may be condensed to one staff
+while its lyrics hang far below it (`SystemPlan::min_bottom`). Packing the
+next system at `minSystemDistance` from the staff alone drew those lyrics
+over the next staff. `breaking::drawn_system_gap` now floors every gap on an
+overlap page by the ink rule of `SystemLayout::minDistance`: the upper
+system's `min_bottom` + the lower system's `min_top` + `minVerticalDistance`
+(the exact skyline extents when the inks overlap horizontally, never less).
+The canonical gap is kept when larger. Test:
+`crates/scoretk-engrave/tests/overlap_hide_empty_lyrics.rs`.
+
 ## 46. Repeat marks in the engraver (engrave-jumps, 2026-12-04)
 
 `Measure::repeat_marks` was exported but never drawn: a score with a segno,
@@ -4309,3 +4319,39 @@ Targeted tests: `directions_tempo::the_metronome_note_uses_the_text_font_outline
 doubles both), `a_mark_after_an_mmrest_tempo_sits_beside_it` (side by side, not
 stacked), `tempo_metronome` (text-font indices for eighth, quarter and
 augmentation dot) and `style::tests::tempo_and_rehearsal_mark_styles_are_read`.
+
+## 59. N-olet number follows its staff, not the text size (tuplet3, 2026-12-10)
+
+On the Kobo (serve engine, `set scale 0.49`, `set text 0.90`, 1072 × 1448)
+the triplet "3" of the tenor staff of `12- Gloria Patri.mscz` was measured at
+**23 px of ink on a 10 px staff space = 2.30 sp**, against **1.26 sp** in the
+MuseScore PDF next to the file (300 dpi, 23 px of ink over an 18.25 px staff
+space; all 45 "3" glyphs of page 1 have the same height). The CLI A4 render
+(no setting) was already at **1.30 sp** (`Tuplet` text at 1857/1024 sp em,
+Edwin "3" ink 719/1000 em).
+
+Cause: the n-olet number took the `layout::text_font_em` path, the single
+scaling point of cantus' "Taille du texte" setting, so it received
+`user_text_scale` (`set text`), the viewer's zoom compensation
+`notation_text_scale` (staff zoomed out, text kept at its pixel size) and the
+`lyricSize` override. In MuseScore the number is a `Text` child of the
+`Tuplet` at `tupletFontSize` (`TupletLayout::createNumber`,
+`tupletlayout.cpp:151-211`, `styledef.cpp:727`): only `smallNoteMag` and
+`Staff::staffMag` scale it, with the staff around it. The staff magnitude
+already contains the part size (`set part`), and `DisplayItem::scale_staff`
+applies it exactly once, so there is no mag × part mag × text double scaling
+left.
+
+Fix: `layout::notation_symbol_em` converts a style point size like a
+spatium-dependent text style but ignores every text setting; `tuplet.rs` uses
+it for the number. Targeted test
+`tuplet::tests::tuplet_number_follows_the_staff_and_ignores_text_settings`:
+the em stays 1857 with `user_text_scale` 0.5, `notation_text_scale` 2 and a
+`lyricSize` override (3686 before the fix), and halves when the staff
+magnitude is halved.
+
+Measured after the fix: **13 px = 1.30 sp** on the same tenor staff, and
+still 13 px with `set text 0.45` or `set text 1.00` (the system moves, the
+digit does not change size). The 9 pt constant is the 4.7.4 default;
+`tupletUseSymbols` and reading `tupletFontSize` from the score style remain
+out of scope, as noted in `tuplet.rs`.

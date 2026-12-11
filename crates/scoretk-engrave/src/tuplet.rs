@@ -52,7 +52,7 @@ use scoretk_smufl::{glyph, text_advance, text_glyph, units_to_fixed, UPEM};
 
 use crate::atoms::{Atom, AtomKind, TupletAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::layout::{self, text_font_em, PageSpec};
+use crate::layout::{self, notation_symbol_em, PageSpec};
 use crate::style::*;
 
 /// One direct element of a n-olet: a chord, a rest or a nested n-olet
@@ -738,7 +738,11 @@ fn layout_tuplet(
             .as_ref()
             .is_some_and(|chord| chord.grace)
     });
-    let em = text_font_em(spec, TUPLET_FONT_SIZE, true) * if small { SMALL_NOTE_MAG } else { 1024 }
+    // The n-olet number is part of the notation: `tupletFontSize` at the
+    // staff's own magnitude, not the "Taille du texte" setting
+    // (`TupletLayout::createNumber`, `tupletlayout.cpp:151-211`; see
+    // [`notation_symbol_em`]).
+    let em = notation_symbol_em(spec, TUPLET_FONT_SIZE) * if small { SMALL_NOTE_MAG } else { 1024 }
         / 1024;
     let number_width = text_ink_width(&text, em, mag);
     let y_number = (p1.1 + p2.1) / 2 - l1 * if is_up { 1 } else { -1 };
@@ -985,20 +989,28 @@ mod tests {
     }
 
     fn page(atoms: &[Atom]) -> DisplayList {
+        page_with(atoms, &PageSpec::default(), 1024)
+    }
+
+    fn page_with(atoms: &[Atom], spec: &PageSpec, mag: i32) -> DisplayList {
         let events: Vec<(i32, &Atom)> = atoms.iter().map(|atom| (atom.x, atom)).collect();
         let stems = vec![Some((true, 3584)); atoms.len()];
         let mut out = DisplayList::new(0);
-        place_system(
-            &mut out,
-            &events,
-            &stems,
-            0,
-            5,
-            &PageSpec::default(),
-            0,
-            1024,
-        );
+        place_system(&mut out, &events, &stems, 0, 5, spec, 0, mag);
         out
+    }
+
+    /// Font em of the n-olet number, in fixed staff spaces (1/1024).
+    fn number_size(list: &DisplayList) -> i32 {
+        list.items
+            .iter()
+            .find_map(|item| match item.geometry {
+                crate::display::Geometry::Text { size, .. } if item.kind == ItemKind::Tuplet => {
+                    Some(size)
+                }
+                _ => None,
+            })
+            .expect("a tuplet number")
     }
 
     #[test]
@@ -1062,6 +1074,35 @@ mod tests {
     fn no_text_number_type_still_keeps_the_group_silent() {
         let list = page(&beamed_triplet(TupletNumberType::None));
         assert_eq!(list.count(ItemKind::Tuplet), 0);
+    }
+
+    /// The n-olet number is notation, not a written indication: its size is
+    /// `tupletFontSize` at the staff's magnitude, untouched by "Taille du
+    /// texte" (`user_text_scale`, `lyricSize`) or by the viewer's zoom
+    /// compensation (`notation_text_scale`).
+    #[test]
+    fn tuplet_number_follows_the_staff_and_ignores_text_settings() {
+        let atoms = beamed_triplet(TupletNumberType::Number);
+        let print = PageSpec::default();
+        let base = number_size(&page_with(&atoms, &print, 1024));
+        // 9 pt measured against MuseScore's default 1.75 mm spatium.
+        assert_eq!(base, 1857);
+        let mut viewer = print.clone();
+        viewer.user_text_scale = 0.5;
+        viewer.notation_text_scale = 2.0;
+        viewer.lyric_em_override = Some(4096);
+        viewer.lyric_size_mei = Some(9.0);
+        assert_eq!(
+            number_size(&page_with(&atoms, &viewer, 1024)),
+            base,
+            "text settings must not resize the n-olet number"
+        );
+        // A half-size part (staff magnitude) draws it half as large, once.
+        let mut half = page_with(&atoms, &print, 512);
+        for item in &mut half.items {
+            item.scale_staff(0, 512);
+        }
+        assert_eq!(number_size(&half), base / 2);
     }
 
     #[test]

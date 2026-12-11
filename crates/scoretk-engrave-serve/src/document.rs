@@ -130,6 +130,8 @@ impl Document {
                 hide_empty_staves: settings.hide_empty_staves,
                 syllabic_beams: settings.syllabic_beams,
                 transpose_semitones: settings.transpose,
+                // Same choice as the web: Verovio's default `breaks` is "auto".
+                ignore_encoded_breaks: true,
                 ..EngraveOptions::default()
             };
             let engraver = Engraver::new_with_options(&score, spec, &options)
