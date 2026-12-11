@@ -4573,11 +4573,12 @@ fn place_directions(
     // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
     // Only a mark that was actually framed is remembered.
     let mut last_mark: Option<(usize, u16, i32, i32)> = None;
-    // Ink and text baseline of a tempo anchored on a multi-measure rest, in
-    // page coordinates. A compressed rest can be much narrower than its tempo
-    // text, which then runs over the following measure; a later rehearsal mark
-    // slides beside it instead of stacking above it (see the mark branch).
-    let mut mmrest_tempo: Option<(i32, i32, i32, i32, i32)> = None;
+    // Source measure, ink and text baseline of a tempo anchored on a
+    // multi-measure rest, in page coordinates. A compressed rest can be much
+    // narrower than its tempo text, which then runs over the following
+    // measure; a later rehearsal mark slides beside it instead of stacking
+    // above it (see the mark branch).
+    let mut mmrest_tempo: Option<(usize, i32, i32, i32, i32, i32)> = None;
     // LilyPond's `Chord_name_engraver` prints the current chord again at a
     // line break (`chordChanges = ##t`): an unchanged symbol is suppressed
     // *within* a system, but the first chord event of the next system is
@@ -4981,16 +4982,36 @@ fn place_directions(
                 // beside the tempo's ink, slide it right instead so both stay
                 // on one line. Done before the autoplace below, which then
                 // sees a clear shape.
-                if let Some((tempo_x0, tempo_y0, tempo_x1, tempo_y1, tempo_baseline)) = mmrest_tempo
+                if let Some((
+                    tempo_measure,
+                    tempo_x0,
+                    tempo_y0,
+                    tempo_x1,
+                    tempo_y1,
+                    tempo_baseline,
+                )) = mmrest_tempo
                 {
                     if let Some((x0, y0, x1, y1)) = bbox_of_items(&out.items[start..], out) {
                         let right = spec.margin_left + spec.printable_width;
-                        // The tempo must start left of the mark and run under
-                        // it: a later measure's tempo does not move an earlier
-                        // mark.
-                        if tempo_x0 < x0 && x0 < tempo_x1 && y0 < tempo_y1 && tempo_y0 < y1 {
-                            let wanted = tempo_x1 + spec.rehearsal_mark_min_distance - x0;
-                            if wanted > 0 && x1 + wanted <= right {
+                        // The tempo must not come from a later measure than
+                        // the mark, and the two inks must really overlap: a
+                        // mark shifted left by a negative offset can start
+                        // left of the tempo and still run under it, so the
+                        // left edges are not ordered.
+                        let dx = direction
+                            .offset
+                            .map_or(0, |(dx, _)| staff_len(dx, staff_mag));
+                        if tempo_measure <= direction.measure
+                            && x0 < tempo_x1
+                            && tempo_x0 < x1
+                            && y0 < tempo_y1
+                            && tempo_y0 < y1
+                        {
+                            // The user offset is applied after this slide (see
+                            // below): aim the final ink, offset included, just
+                            // after the tempo.
+                            let wanted = tempo_x1 + spec.rehearsal_mark_min_distance - x0 - dx;
+                            if wanted > 0 && x1 + wanted + dx <= right {
                                 // Same line as the tempo, not a staircase.
                                 let down = tempo_baseline - baseline;
                                 for item in &mut out.items[start..] {
@@ -5283,7 +5304,14 @@ fn place_directions(
                 let offset_y = direction
                     .offset
                     .map_or(0, |(_, dy)| staff_len(dy, staff_mag));
-                mmrest_tempo = Some((x0, y0, x1, y1, baseline + moved + offset_y));
+                mmrest_tempo = Some((
+                    direction.measure,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    baseline + moved + offset_y,
+                ));
             }
         }
         // The centred placement of a rehearsal mark only knows its advance

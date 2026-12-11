@@ -30,6 +30,7 @@
 use scoretk_core::model::{
     Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note,
     Part, RehearsalMark, Segment, SegmentItem, SegmentType, Staff, Tempo, TimeSig, Track,
+    UserOffset,
 };
 use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
 
@@ -341,6 +342,48 @@ fn a_mark_after_an_mmrest_tempo_sits_beside_it() {
     assert!(
         mark.0 >= tempo.2,
         "the mark must sit right of the tempo, not above it: mark={mark:?} tempo={tempo:?}"
+    );
+    assert!(
+        mark.1 < tempo.3 && tempo.1 < mark.3,
+        "the mark and the tempo must share one line: mark={mark:?} tempo={tempo:?}"
+    );
+}
+
+#[test]
+fn a_mark_with_a_negative_offset_still_slides_beside_an_mmrest_tempo() {
+    // The Douce nuit witness carries `<offset x="-3.7">` on the mark: its
+    // ink starts left of the tempo's while running under it. The overlap
+    // test must not require the tempo to start left of the mark, and the
+    // slide must account for the offset applied afterwards.
+    let mut score = score_with_tempo("\u{ECA5} = 100");
+    score.measures[0].multi_measure_rest = Some(4);
+    let track = Track::from_raw(0);
+    for index in 1..4 {
+        score.add_measure(rest_measure(index));
+    }
+    // The mark sits later in the compressed measure, under the tempo's ink,
+    // its left edge before the tempo's start; the negative user offset of
+    // the witness then pushes the drawn ink further left.
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(1, 4), 1);
+    segment.set_element(
+        track,
+        SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+    );
+    segment.add_annotation(
+        track,
+        Annotation::RehearsalMark(RehearsalMark::new("Strophe 1")),
+    );
+    segment.annotations.last_mut().expect("mark").offset = Some(UserOffset { x: -3.7, y: 0.0 });
+    score.measures[0].add_segment(segment);
+
+    let page = Engraver::new(&score, PageSpec::for_px(1200, 400, 1.0))
+        .expect("engrave")
+        .page(0);
+    let mark = ink_bounds(&page, ItemKind::RehearsalMark);
+    let tempo = ink_bounds(&page, ItemKind::Tempo);
+    assert!(
+        mark.0 >= tempo.2,
+        "the mark must clear the tempo's ink, not overlap it: mark={mark:?} tempo={tempo:?}"
     );
     assert!(
         mark.1 < tempo.3 && tempo.1 < mark.3,
