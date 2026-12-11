@@ -17,8 +17,10 @@
 //! When cantus gives `lyricSize` (Verovio MEI units), **every** engraved
 //! indication drawn in a text font follows the same em as the lyrics, keeping
 //! its MuseScore style ratio to `lyricsOddFontSize` (10 pt). This covers
-//! directions, tempo, rehearsal marks, markers/jumps, measure numbers, volta
-//! labels, instrument names and stanza labels. Titles and composers are page
+//! directions, markers/jumps, measure numbers, volta labels, instrument names
+//! and stanza labels. Tempo texts and rehearsal marks are the deliberate
+//! exception: they are drawn at the lyric em itself (e-reader readability,
+//! see `docs/agents/engraving.md` § 59). Titles and composers are page
 //! credits and stay at their own style size.
 //!
 //! The two assertions are deliberately separate: the *ink* of the SVG text runs
@@ -66,13 +68,15 @@ const ALL_TEXTS: &[u8] = br#"<score-partwise version="4.0">
 
 /// `(display-list class, SVG class, style point size)`. The point sizes are
 /// the 4.7.4 defaults: `staffTextFontSize` 10 (styledef.cpp:1311),
-/// `tempoFontSize` 12 (:1149), `rehearsalMarkFontSize` 14 (:1363),
 /// `repeatLeftFontSize` 10 (:1401), `measureNumberFontSize` 8 (:1210),
-/// `voltaFontSize` 11 (:620) and `longInstrumentFontSize` 10 (:1065).
+/// `voltaFontSize` 11 (:620) and `longInstrumentFontSize` 10 (:1065). Tempo
+/// (`tempoFontSize` 12, :1149) and rehearsal marks (`rehearsalMarkFontSize`
+/// 14, :1363) are listed at 10 because they are drawn at the lyric em itself,
+/// a deliberate departure for e-reader readability (engraving.md § 59).
 const TEXT_CLASSES: &[(&str, &str, f64)] = &[
     ("StaffText", "StaffText", 10.0),
-    ("Tempo", "Tempo", 12.0),
-    ("RehearsalMark", "RehearsalMark", 14.0),
+    ("Tempo", "Tempo", 10.0),
+    ("RehearsalMark", "RehearsalMark", 10.0),
     ("Marker", "Marker", 10.0),
     ("Jump", "Jump", 10.0),
     ("Text", "Text", 8.0),
@@ -162,8 +166,8 @@ fn every_engraved_text_follows_lyric_size_mei_units() {
             vec![expected],
             "lyricSize 4.5: {kind} em must be lyric em × {style_size}/10"
         );
-        // 14/10 and 11/10 round differently at 4.5 and 9: compare to the
-        // style ratio at each size, not to twice a rounded integer.
+        // 11/10 rounds differently at 4.5 and 9: compare to the style ratio
+        // at each size, not to twice a rounded integer.
         let expected_bigger = (f64::from(lyric_bigger[0]) * style_size / 10.0).round() as i32;
         assert_eq!(
             text_sizes(&bigger, kind),

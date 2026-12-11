@@ -116,8 +116,12 @@ fn square_frame_uses_the_style_padding_and_width() {
             .filter_map(|item| item.bbox(&page)),
     );
     let frame = bbox_of(strokes.iter().filter_map(|item| item.bbox(&page)));
-    let padding = SP / 2;
-    let width = (16 * SP) / 100;
+    // The mark text follows the lyric em (2064 at the default 1.75 mm
+    // spatium) instead of the 14 pt style (2889), and the frame keeps its
+    // proportion to the text: the style's 0.5 sp padding and 0.16 sp pen are
+    // scaled by 2064/2889.
+    let padding = ((SP / 2) as f64 * 2064.0 / 2889.0).round() as i32;
+    let width = (((16 * SP) / 100) as f64 * 2064.0 / 2889.0).round() as i32;
     assert_eq!(frame.0, ink.0 - padding - width);
     assert_eq!(frame.1, ink.1 - padding - width);
     assert_eq!(frame.2, ink.2 + padding + width);

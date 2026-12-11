@@ -17,10 +17,13 @@
 
 //! A `<metronome>` (or a tempo `<words>`) direction must be engraved:
 //! MuseScore's `tempoPlacement` is ABOVE, its `tempoPosAbove` offset is
-//! -2 sp, its text is 12 pt bold and its metronome symbol is a 20 pt `<sym>`
-//! drawn with `Leland Text` (`musicalTextFont`), the text-metric variant of
-//! the music font, so its ink is smaller than a notation glyph at the same
-//! point size (`engraving/style/styledef.cpp:591,1149,1156-1157,2181`).
+//! -2 sp, its text is bold and its metronome symbol is a `<sym>` drawn with
+//! `Leland Text` (`musicalTextFont`), the text-metric variant of the music
+//! font, so its ink is smaller than a notation glyph at the same point size
+//! (`engraving/style/styledef.cpp:591,1149,1156-1157,2181`). The text size is
+//! the lyric em (deliberate departure from MuseScore for e-reader
+//! readability, `docs/agents/engraving.md` § 59), and the symbol keeps the
+//! style's `tempoMusicalSymbolSize / tempoFontSize` ratio to it.
 //! The LilyPond reader writes the metronome note as U+ECA5
 //! (`events.rs::tempo_text`, `:3025-3029`).
 
@@ -55,6 +58,22 @@ fn score_with_tempo(text: &str) -> scoretk_core::model::Score {
     measure.add_segment(segment);
     score.add_measure(measure);
     score
+}
+
+fn ink_bounds(list: &scoretk_engrave::DisplayList, kind: ItemKind) -> (i32, i32, i32, i32) {
+    let mut bounds = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for (x0, y0, x1, y1) in list
+        .items
+        .iter()
+        .filter(|item| item.kind == kind)
+        .filter_map(|item| item.bbox(list))
+    {
+        bounds.0 = bounds.0.min(x0);
+        bounds.1 = bounds.1.min(y0);
+        bounds.2 = bounds.2.max(x1);
+        bounds.3 = bounds.3.max(y1);
+    }
+    bounds
 }
 
 fn staff_top(list: &scoretk_engrave::DisplayList) -> i32 {
@@ -146,14 +165,15 @@ fn one_tempo_annotation_is_drawn_once_with_the_symbol_size() {
         Geometry::Text { size, .. } => Some(size),
         _ => None,
     });
-    // At the default 1.75 mm spatium: the 12 pt text is 2477 fixed
-    // (2.42 sp) and the 20 pt symbol mag is 1032 (4.03 sp). The symbol's
-    // ink is the Leland Text outline (0.622 em for a quarter note), not the
-    // 1.034 em notation outline, so it spans about 2.5 sp like MuseScore.
+    // At the default 1.75 mm spatium the tempo text is drawn at the lyric
+    // em, 2064 fixed (2.02 sp), and the symbol keeps the style ratio
+    // tempoMusicalSymbolSize / tempoFontSize = 20/12: 3440 fixed, mag 860.
+    // The symbol's ink is the Leland Text outline (0.622 em for a quarter
+    // note), not the 1.034 em notation outline.
     assert_eq!(
         (symbol_mag, text_em),
-        (Some(1032), Some(2477)),
-        "the metronome note uses tempoMusicalSymbolSize (20 pt), the text 12 pt"
+        (Some(860), Some(2064)),
+        "the metronome note keeps its 20/12 ratio to the lyric-sized tempo text"
     );
 }
 
@@ -174,20 +194,21 @@ fn the_metronome_note_uses_the_text_font_outline() {
         .expect("the metronome note is a text-font glyph");
     let (_, top, _, bottom) = symbol.bbox(&page).expect("symbol box");
     let height = bottom - top;
-    // 0.622 em at mag 1032 = 2568 fixed (2.51 sp); the notation glyph would
-    // be 4268 (4.17 sp). One staff space is 1024.
+    // 0.622 em at mag 860 = 2140 fixed (2.09 sp); the notation glyph would
+    // be 3473 (3.39 sp). One staff space is 1024.
     assert!(
-        (2400..2700).contains(&height),
-        "the text-font metronome note must span about 2.5 sp, got {height}"
+        (2050..2250).contains(&height),
+        "the text-font metronome note must span about 2.1 sp, got {height}"
     );
 }
 
 #[test]
 fn tempo_symbol_and_rehearsal_mark_follow_the_text_size() {
-    // cantus' « Taille du texte » reaches the engraver as `lyricSize`: every
-    // written indication keeps its MuseScore style ratio to the effective
-    // lyric em (`text_font_em`). The metronome figure is a 20 pt `<sym>` and
-    // the mark a 14 pt text, so both must double from 4.5 to 9.
+    // cantus' « Taille du texte » reaches the engraver as `lyricSize`: the
+    // tempo text and the rehearsal mark are drawn at the effective lyric em
+    // (deliberate departure from MuseScore, for e-reader readability), and
+    // the metronome figure keeps the style's 20/12 ratio to the tempo text.
+    // Both must double from 4.5 to 9.
     let mut score = score_with_tempo("\u{ECA5} = 150");
     let track = Track::from_raw(0);
     if let Some(segment) = score.measures[0]
@@ -230,7 +251,11 @@ fn tempo_symbol_and_rehearsal_mark_follow_the_text_size() {
     };
     let small = at(4.5);
     let large = at(9.0);
-    assert_eq!(small, (1152, 3226), "4.5: 20/10 and 14/10 of a 2304 em");
+    assert_eq!(
+        small,
+        (960, 2304),
+        "4.5: 20/12 of the 2304 lyric em, mark 2304"
+    );
     assert_eq!(large.0, 2 * small.0, "the tempo symbol doubles");
     assert!(
         (large.1 - 2 * small.1).abs() <= 2,
@@ -269,7 +294,58 @@ fn tempo_symbol_and_rehearsal_mark_follow_the_text_size() {
         })
         .max()
         .expect("rehearsal mark text");
-    assert_eq!((symbol, mark), (2064, 5778), "set text 2 doubles both");
+    assert_eq!((symbol, mark), (1720, 4128), "set text 2 doubles both");
+}
+
+/// One empty 1/4 measure at `index`.
+fn rest_measure(index: usize) -> Measure {
+    let mut measure = Measure::new(index, Fraction::new(index as i64, 1), Fraction::new(1, 4));
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    segment.set_element(
+        Track::from_raw(0),
+        SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+    );
+    measure.add_segment(segment);
+    measure
+}
+
+#[test]
+fn a_mark_after_an_mmrest_tempo_sits_beside_it() {
+    // A multi-measure rest is compressed: a tempo anchored on it can run past
+    // its notational width, under the next measure's rehearsal mark.
+    // MuseScore autoplaces the mark above the tempo; on a wide enough page we
+    // slide it beside the tempo instead so both stay on one line (deliberate
+    // departure for e-reader readability).
+    let mut score = score_with_tempo("\u{ECA5} = 100");
+    score.measures[0].multi_measure_rest = Some(4);
+    for index in 1..4 {
+        score.add_measure(rest_measure(index));
+    }
+    let mut measure = rest_measure(4);
+    let segment = measure
+        .segments
+        .iter_mut()
+        .find(|segment| segment.kind == SegmentType::ChordRest)
+        .expect("chord/rest segment");
+    segment.add_annotation(
+        Track::from_raw(0),
+        Annotation::RehearsalMark(RehearsalMark::new("Strophe 1")),
+    );
+    score.add_measure(measure);
+
+    let page = Engraver::new(&score, PageSpec::for_px(1200, 400, 1.0))
+        .expect("engrave")
+        .page(0);
+    let mark = ink_bounds(&page, ItemKind::RehearsalMark);
+    let tempo = ink_bounds(&page, ItemKind::Tempo);
+    assert!(
+        mark.0 >= tempo.2,
+        "the mark must sit right of the tempo, not above it: mark={mark:?} tempo={tempo:?}"
+    );
+    assert!(
+        mark.1 < tempo.3 && tempo.1 < mark.3,
+        "the mark and the tempo must share one line: mark={mark:?} tempo={tempo:?}"
+    );
 }
 
 #[test]

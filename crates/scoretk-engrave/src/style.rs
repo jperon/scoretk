@@ -123,7 +123,10 @@ pub const MEASURE_NUMBER_FONT_SIZE: f64 = 8.0;
 pub const MM_REST_RANGE_FONT_SIZE: f64 = 8.0;
 pub const MM_REST_RANGE_POS_BELOW: i32 = SP;
 /// Rehearsal marks (`rehearsalMarkFontSize` 14 pt, `styledef.cpp:1363`;
-/// bold and centred, `:1366,1368`, 2 sp above the staff, `:1377`).
+/// bold and centred, `:1366,1368`, 2 sp above the staff, `:1377`). The mark
+/// text is drawn at the lyric em (deliberate departure for e-reader
+/// readability, `docs/agents/engraving.md` § 59); this size is the reference
+/// the frame's style padding and pen are proportioned to.
 pub const REHEARSAL_MARK_FONT_SIZE: f64 = 14.0;
 pub const REHEARSAL_MARK_POS_ABOVE: i32 = -2 * SP;
 pub const REHEARSAL_MARK_POS_BELOW: i32 = 4 * SP;
@@ -153,6 +156,9 @@ pub const REPEAT_POS_ABOVE: i32 = 2 * SP;
 pub const DYNAMICS_FONT_SIZE: f64 = 10.0;
 pub const DYNAMICS_POS_ABOVE: i32 = -SP;
 pub const DYNAMICS_POS_BELOW: i32 = 2 * SP;
+/// The tempo text is drawn at the lyric em (deliberate departure for
+/// e-reader readability, `docs/agents/engraving.md` § 59); this style size
+/// only remains the denominator of the metronome figure's ratio.
 pub const TEMPO_FONT_SIZE: f64 = 12.0;
 /// Metronome figure inside a tempo run (`tempoMusicalSymbolSize`, 20 pt,
 /// `styledef.cpp:2074`): a `<sym>` fragment of the tempo text takes

@@ -2567,14 +2567,15 @@ fn notation_text_em(spec: &PageSpec, em: i32) -> i32 {
 /// This is the single scaling point of the "Taille du texte" setting of
 /// cantus (`lyricSize` in Verovio's MEI unit, one unit = half a staff space,
 /// default 4.5). When that option is given, all written indications drawn in
-/// an Edwin text font (directions, tempo, rehearsal marks, markers/jumps,
-/// measure numbers, voltas, instrument names, stanza labels, chord symbols)
-/// keep the MuseScore style ratio `style_size / lyricsOddFontSize` against
-/// the *effective* lyric em. The style sizes are frozen in `style.rs`:
-/// 10 pt (`LYRIC_FONT_SIZE`, `styledef.cpp:104`), 12 pt (`TEMPO_FONT_SIZE`,
-/// `styledef.cpp:1149`, and `HARMONY_FONT_SIZE`, `style.rs:136`), 14 pt
-/// (`REHEARSAL_MARK_FONT_SIZE`, `:1363`), 8 pt (`MEASURE_NUMBER_FONT_SIZE`,
-/// `:1210`) and 11 pt (`VOLTA_FONT_SIZE`, `:620`). Deriving an em from
+/// an Edwin text font (directions, markers/jumps, measure numbers, voltas,
+/// instrument names, stanza labels, chord symbols) keep the MuseScore style
+/// ratio `style_size / lyricsOddFontSize` against the *effective* lyric em.
+/// Tempo texts and rehearsal marks do not go through this ratio: they are
+/// drawn at the lyric em itself (deliberate departure, see `place_directions`).
+/// The style sizes are frozen in `style.rs`:
+/// 10 pt (`LYRIC_FONT_SIZE`, `styledef.cpp:104`), 12 pt (`HARMONY_FONT_SIZE`,
+/// `style.rs:136`), 8 pt (`MEASURE_NUMBER_FONT_SIZE`, `:1210`) and 11 pt
+/// (`VOLTA_FONT_SIZE`, `:620`). Deriving an em from
 /// `lyricSize / 4.5` instead scaled the point style at the page's spatium,
 /// which on a Verovio page made the text more than twice as tall as the
 /// syllables at the default. Without the option (print / MuseScore) the
@@ -4508,11 +4509,12 @@ fn place_directions(
     credit_boxes: &[(i32, i32, i32, i32)],
     staff_mag: i32,
 ) {
-    // Every text family goes through `text_font_em`: with cantus' `lyricSize`
-    // it keeps its 4.7.4 style ratio to the effective lyric em (10/10 for
-    // dynamics and staff/system text, 11/10 for expression and voltas, 12/10
-    // for tempo, 14/10 for rehearsal marks, 8/10 for measure numbers); without
-    // it the point style is kept.
+    // Most text families go through `text_font_em`: with cantus' `lyricSize`
+    // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
+    // dynamics and staff/system text, 11/10 for expression and voltas, 8/10
+    // for measure numbers); without it the point style is kept. Tempo and
+    // rehearsal marks are the exception: they are drawn at the lyric em
+    // itself (deliberate departure, see below).
     // `styledef.cpp:1114,1131,1293,1311,1149,1363,620,1210,878`.
     // `TextLayout::layoutBaseTextBase` centres a notehead-relative item on
     // `layoutWidth = symWidth(noteheadBlack) * staffMag`
@@ -4523,16 +4525,27 @@ fn place_directions(
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]) / 2)
         .unwrap_or(SP / 2);
     let harmony_em = harmony_em(spec);
-    let tempo_em = text_font_em(spec, spec.tempo_font_size, true);
+    // Deliberate departure from MuseScore, decided for e-reader readability:
+    // a tempo text and a rehearsal mark are drawn at the lyric em itself
+    // (the same text size as the syllables), not at the 12 pt / 14 pt style
+    // ratio to `lyricsOddFontSize`. `lyric_em` is the single scaling
+    // point, so « Taille du texte » (`lyricSize`, the serve's `set text`)
+    // moves them exactly like the syllables.
+    let lyric = lyric_em(spec);
+    let tempo_em = lyric;
     // A `<sym>` in the tempo run is a TextFragment of the tempo text: it
-    // takes `MUSIC_SYMBOL_SIZE` (`tempoMusicalSymbolSize`, 20 pt) and, since
-    // `tempoFontSpatiumDependent` is true, is scaled with the spatium
-    // (`dom/textbase.cpp:899-905`; `styledef.cpp:1151,2181`). Its outline is
+    // keeps the style's `MUSIC_SYMBOL_SIZE` / text size ratio
+    // (`tempoMusicalSymbolSize` 20 pt over `tempoFontSize` 12 pt,
+    // `dom/textbase.cpp:899-905`; `styledef.cpp:1151,2181`). Its outline is
     // the `Leland Text` one (`musicalTextFont`, `:591`), smaller than the
     // notation glyph at the same point size.
-    let tempo_symbol_em = text_font_em(spec, spec.tempo_musical_symbol_size, true);
+    let tempo_symbol_em = if spec.tempo_font_size > 0.0 {
+        (f64::from(tempo_em) * spec.tempo_musical_symbol_size / spec.tempo_font_size).round() as i32
+    } else {
+        tempo_em
+    };
     let tempo_bold = spec.tempo_font_style & 1 != 0;
-    let rehearsal_em = text_font_em(spec, spec.rehearsal_mark_font_size, true);
+    let rehearsal_em = lyric;
     let rehearsal_bold = spec.rehearsal_mark_font_style & 1 != 0;
     let volta_em = text_font_em(spec, VOLTA_FONT_SIZE, true);
     // A direction must also clear the directions drawn before it: after each
@@ -4543,6 +4556,11 @@ fn place_directions(
     // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
     // Only a mark that was actually framed is remembered.
     let mut last_mark: Option<(usize, u16, i32, i32)> = None;
+    // Ink and text baseline of a tempo anchored on a multi-measure rest, in
+    // page coordinates. A compressed rest can be much narrower than its tempo
+    // text, which then runs over the following measure; a later rehearsal mark
+    // slides beside it instead of stacking above it (see the mark branch).
+    let mut mmrest_tempo: Option<(i32, i32, i32, i32, i32)> = None;
     // LilyPond's `Chord_name_engraver` prints the current chord again at a
     // line break (`chordChanges = ##t`): an unchanged symbol is suppressed
     // *within* a system, but the first chord event of the next system is
@@ -4673,6 +4691,9 @@ fn place_directions(
         let start = out.items.len();
         out.set_measure(atom.ordinal, part);
         out.set_note(None);
+        // Baseline a tempo run was drawn at, kept for the mmrest bookkeeping
+        // below (it is only set by the Tempo arm).
+        let mut drawn_baseline: Option<i32> = None;
         let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
         match &direction.kind {
             DirectionKind::Dynamic { glyph: name } => {
@@ -4870,10 +4891,26 @@ fn place_directions(
                 // 1702-1725` strokes that rectangle with `frameWidth` and
                 // no brush. Four thin rects keep the existing SVG/raster
                 // backends (which only fill rects) faithful to the pen.
-                if *frame == RehearsalFrame::Rectangle && spec.rehearsal_mark_frame_width > 0 {
+                // The frame stays proportional to the text: its style padding
+                // and pen were designed for the 14 pt mark style, so they are
+                // scaled with the em actually drawn. `text_em` without a
+                // text-size multiplier gives that reference at the page's
+                // spatium; the mark em already carries « Taille du texte ».
+                let frame_ref_em =
+                    text_em(spec.rehearsal_mark_font_size, spec.spatium_mm, true, 1.0);
+                let frame_part = |value: i32| {
+                    if frame_ref_em > 0 {
+                        (f64::from(value) * f64::from(rehearsal_em) / f64::from(frame_ref_em))
+                            .round() as i32
+                    } else {
+                        value
+                    }
+                };
+                let frame_width = frame_part(spec.rehearsal_mark_frame_width);
+                if *frame == RehearsalFrame::Rectangle && frame_width > 0 {
                     let ink = bbox_of_items(&out.items[start..], out);
-                    let pad = spec.rehearsal_mark_frame_padding;
-                    let stroke = spec.rehearsal_mark_frame_width;
+                    let pad = frame_part(spec.rehearsal_mark_frame_padding);
+                    let stroke = frame_width;
                     let (mut x0, y0, mut x1, y1) = match ink {
                         Some((x0, y0, x1, y1)) => (
                             x0 - pad - stroke,
@@ -4919,6 +4956,38 @@ fn place_directions(
                     last_mark = Some((direction.measure, direction.segment, x1, baseline));
                 } else {
                     last_mark = None;
+                }
+                // Deliberate departure from MuseScore for e-reader
+                // readability: a tempo anchored on a multi-measure rest can
+                // overflow the compressed rest and run under this mark.
+                // MuseScore autoplaces the mark above it; when the mark fits
+                // beside the tempo's ink, slide it right instead so both stay
+                // on one line. Done before the autoplace below, which then
+                // sees a clear shape.
+                if let Some((tempo_x0, tempo_y0, tempo_x1, tempo_y1, tempo_baseline)) = mmrest_tempo
+                {
+                    if let Some((x0, y0, x1, y1)) = bbox_of_items(&out.items[start..], out) {
+                        let right = spec.margin_left + spec.printable_width;
+                        // The tempo must start left of the mark and run under
+                        // it: a later measure's tempo does not move an earlier
+                        // mark.
+                        if tempo_x0 < x0 && x0 < tempo_x1 && y0 < tempo_y1 && tempo_y0 < y1 {
+                            let wanted = tempo_x1 + spec.rehearsal_mark_min_distance - x0;
+                            if wanted > 0 && x1 + wanted <= right {
+                                // Same line as the tempo, not a staircase.
+                                let down = tempo_baseline - baseline;
+                                for item in &mut out.items[start..] {
+                                    item.translate(wanted, down);
+                                }
+                                if let Some((_, _, ref mut mark_right, ref mut mark_baseline)) =
+                                    last_mark
+                                {
+                                    *mark_right += wanted;
+                                    *mark_baseline += down;
+                                }
+                            }
+                        }
+                    }
                 }
             }
             DirectionKind::Volta {
@@ -5131,6 +5200,7 @@ fn place_directions(
                         pen += staff_len(text_run_width(&text, tempo_em, true), staff_mag);
                     }
                 }
+                drawn_baseline = Some(baseline);
             }
         }
         let mut moved = 0;
@@ -5187,6 +5257,16 @@ fn place_directions(
             let (dx, dy) = (staff_len(dx, staff_mag), staff_len(dy, staff_mag));
             for item in &mut out.items[start..] {
                 item.translate(dx, dy);
+            }
+        }
+        if matches!(&direction.kind, DirectionKind::Tempo { .. }) && atom.mm_rest_count > 1 {
+            if let (Some(baseline), Some((x0, y0, x1, y1))) =
+                (drawn_baseline, bbox_of_items(&out.items[start..], out))
+            {
+                let offset_y = direction
+                    .offset
+                    .map_or(0, |(_, dy)| staff_len(dy, staff_mag));
+                mmrest_tempo = Some((x0, y0, x1, y1, baseline + moved + offset_y));
             }
         }
         // The centred placement of a rehearsal mark only knows its advance
