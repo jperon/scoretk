@@ -88,6 +88,11 @@ impl Peer {
     /// height and grows to the page content, so the caller must not assume
     /// `WIDTH * HEIGHT` bytes.
     fn page(&mut self, index: usize) -> (Vec<u8>, usize) {
+        self.page_at(index, WIDTH)
+    }
+
+    /// [`Self::page`] for a page `width` pixels wide.
+    fn page_at(&mut self, index: usize, width: usize) -> (Vec<u8>, usize) {
         self.send(&format!("page {index}"));
         let header = self.line();
         let mut fields = header.split(' ');
@@ -104,7 +109,7 @@ impl Peer {
             .unwrap();
         assert_eq!(fields.next(), None, "trailing field in {header:?}");
         assert!(height >= HEIGHT, "page shorter than the screen: {header:?}");
-        assert_eq!(count, WIDTH * height, "inconsistent byte count: {header:?}");
+        assert_eq!(count, width * height, "inconsistent byte count: {header:?}");
         let mut bytes = vec![0u8; count];
         self.stdout.read_exact(&mut bytes).unwrap();
         (bytes, height)
@@ -470,9 +475,9 @@ fn zooming_in_does_not_multiply_the_page_count() {
     // number of staff spaces, so they only became fatal once the page held
     // few staff spaces: at 1.5 this two-page score needed seven pages, most
     // of them a single system with a large void below.
-    // `mmrest.mscx` stays multi-page at 600x800 after the last measure may
-    // join the previous system (squeeze).
-    let file = corpus("v4/mmrest.mscx");
+    // `layout_elements.mscx` stays multi-page at 600x800 once the encoded
+    // breaks are ignored and the systems are filled by width.
+    let file = corpus("v3/layout_elements.mscx");
     let path = file.to_str().unwrap();
     let mut peer = Peer::start();
 
@@ -1053,8 +1058,9 @@ fn a_page_whose_content_fits_keeps_the_screen_height() {
 fn measures_cover_every_page_in_order() {
     // The drawn ordinals partition 1..=total and consecutive pages follow
     // each other when no overlap is requested.
-    // `mmrest.mscx` remains multi-page at 600x800 after the squeeze change.
-    let path = corpus("v4/mmrest.mscx");
+    // `layout_elements.mscx` remains multi-page at 600x800 once the encoded
+    // breaks are ignored and the systems are filled by width.
+    let path = corpus("v3/layout_elements.mscx");
     let mut peer = Peer::start();
 
     peer.send("measures 0");
@@ -1096,8 +1102,9 @@ fn measures_cover_every_page_in_order() {
 fn measures_with_overlap_repeats_the_tail_and_rejects_bad_indices() {
     // Page 0 holds several systems, so overlap 1 redraws its last measure at
     // the head of page 1.
-    // `mmrest.mscx` remains multi-page at 600x800 after the squeeze change.
-    let path = corpus("v4/mmrest.mscx");
+    // `voiceswitching.mscx` remains multi-page at 600x800 once the encoded
+    // breaks are ignored and the systems are filled by width.
+    let path = corpus("v4/voiceswitching.mscx");
     let mut peer = Peer::start();
 
     peer.send("set overlap 1");
@@ -1156,6 +1163,12 @@ fn hide_empty_hides_the_empty_staff_but_rejects_other_values() {
     let path = corpus("v3/barline01.mscx");
     let path = path.to_str().unwrap();
     let mut peer = Peer::start();
+    // The encoded breaks are ignored on screen, so the default layout packs
+    // the score tightly and the last system still has notes on every staff:
+    // zooming in restores many systems, the last one holding only rests on
+    // staff 3.
+    peer.send("set scale 1.5");
+    assert_eq!(peer.line(), "ok");
 
     for command in [
         "set hide-empty 1",
@@ -1202,6 +1215,107 @@ fn hide_empty_hides_the_empty_staff_but_rejects_other_values() {
     assert_eq!(restored_pages, plain_pages);
     assert_eq!(restored_first, plain_first);
     assert_eq!(restored_staves, plain_staves);
+
+    peer.send("quit");
+    assert!(peer.finish().success());
+}
+
+/// MusicXML score of eight whole notes with an encoded system break before
+/// the fifth measure, written once for the whole test binary.
+fn encoded_break_fixture() -> &'static str {
+    static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let mut measures = String::new();
+        for number in 1..=8 {
+            measures.push_str(&format!("<measure number=\"{number}\">"));
+            if number == 1 {
+                measures.push_str(
+                    "<attributes><divisions>1</divisions>\
+                     <time><beats>4</beats><beat-type>4</beat-type></time></attributes>",
+                );
+            }
+            if number == 5 {
+                measures.push_str(r#"<print new-system="yes"/>"#);
+            }
+            measures.push_str(
+                "<note><pitch><step>C</step><octave>4</octave></pitch>\
+                 <duration>4</duration><type>whole</type></note></measure>",
+            );
+        }
+        let source = format!(
+            r#"<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">{measures}</part>
+</score-partwise>"#
+        );
+        let path = std::env::temp_dir().join(format!(
+            "scoretk-serve-encoded-break-{}.musicxml",
+            std::process::id()
+        ));
+        std::fs::write(&path, source).expect("fixture");
+        path
+    })
+    .to_str()
+    .expect("UTF-8 fixture path")
+}
+
+/// Number of systems drawn on a one-staff page `width` pixels wide: a new
+/// system starts when consecutive staff lines are further apart than the
+/// spacing inside one staff.
+fn page_systems(bytes: &[u8], width: usize) -> usize {
+    let mut lines: Vec<usize> = Vec::new();
+    for (row, pixels) in bytes.chunks(width).enumerate() {
+        // A short final system is not justified, so its staff lines are far
+        // shorter than the page: a twentieth of the width still separates
+        // them from stems and glyphs.
+        if longest_dark_run(pixels) < width / 20 {
+            continue;
+        }
+        match lines.last_mut() {
+            Some(previous) if row - *previous <= 1 => *previous = (row + *previous) / 2,
+            _ => lines.push(row),
+        }
+    }
+    let smallest = staff_pitch(&lines);
+    assert!(smallest > 1, "no staff line found");
+    let mut systems = 0;
+    let mut previous: Option<usize> = None;
+    for row in lines {
+        if previous.is_none_or(|last| row - last > 3 * smallest) {
+            systems += 1;
+        }
+        previous = Some(row);
+    }
+    systems
+}
+
+#[test]
+fn encoded_system_breaks_are_ignored_on_a_wide_screen() {
+    // The score is laid out for A4 with a system break every four measures.
+    // On a wide screen the server must use the width instead of keeping those
+    // breaks, which would leave the measures before each break alone in a
+    // justified system. Same choice as the web, where Verovio's default
+    // `breaks` is "auto" (`EngraveOptions::from_verovio`).
+    const WIDE: usize = 4000;
+    let path = encoded_break_fixture();
+    let mut peer = Peer::start();
+    peer.send(&format!("open {WIDE} {HEIGHT} {path}"));
+    let answer = peer.line();
+    assert!(answer.starts_with("ok "), "{answer}");
+
+    let (first, last, total) = peer.measures(0);
+    assert_eq!(
+        (first, last, total),
+        (1, 8, 8),
+        "the measures after the encoded break are not on the first page"
+    );
+    let (bytes, height) = peer.page_at(0, WIDE);
+    assert_eq!(bytes.len(), WIDE * height);
+    assert_eq!(
+        page_systems(&bytes, WIDE),
+        1,
+        "the encoded system break split the wide page into several systems"
+    );
 
     peer.send("quit");
     assert!(peer.finish().success());
