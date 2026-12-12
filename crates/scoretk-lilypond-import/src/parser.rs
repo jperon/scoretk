@@ -2677,6 +2677,9 @@ impl<'a> Parser<'a> {
         // Position en début d'itération, absente à la première : le bloc vient
         // d'ouvrir sa propre accolade et rien n'a encore été lu dedans.
         let mut before = None;
+        // Set by a lyric tie (`ze~en`): the next syllable read is part of the
+        // previous one, so that both words share one note.
+        let mut elision = false;
         while !self.at_end() {
             if let Some(before) = before {
                 self.guard_progress(before);
@@ -2702,6 +2705,7 @@ impl<'a> Parser<'a> {
             if self.eat_punct(';') {
                 continue;
             }
+            let count = syllables.len();
             match self.peek().cloned() {
                 Some(token) if token.is_command("skip") => {
                     self.position += 1;
@@ -2872,9 +2876,12 @@ impl<'a> Parser<'a> {
                 Some(token) if token.is_punct('~') => {
                     // Élision (`l'~ami`) : gardée dans le texte de la
                     // syllabe précédente, que l'export MusicXML écrit tel quel.
+                    // The word after the `~` joins that syllable (see below):
+                    // LilyPond sets `ze~en` as one LyricText on one note.
                     self.position += 1;
                     if let Some(previous) = syllables.last_mut() {
                         previous.text.push('~');
+                        elision = true;
                     }
                 }
                 Some(token) if token.is_punct('_') => {
@@ -2890,6 +2897,22 @@ impl<'a> Parser<'a> {
                     self.position += 1;
                 }
                 None => break,
+            }
+            if elision && syllables.len() > count {
+                elision = false;
+                // One word after the tie: fold it into the tied syllable. Its
+                // hyphen, extender and duration now end the joined syllable.
+                if syllables.len() == count + 1 && count > 0 && !syllables[count].skip {
+                    if let Some(next) = syllables.pop() {
+                        let previous = &mut syllables[count - 1];
+                        previous.text.push_str(&next.text);
+                        previous.hyphen = next.hyphen;
+                        previous.extender = next.extender;
+                        if next.ticks.is_some() {
+                            previous.ticks = next.ticks;
+                        }
+                    }
+                }
             }
         }
         (syllables, verse, stanza, couplets)

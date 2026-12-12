@@ -3671,17 +3671,48 @@ fn lyricsto_saute_liaisons_et_prolonge_melisme() {
 fn lyricsto_chaines_markup_et_elision() {
     // Une chaîne et un `\markup` simple servent de syllabes ; `~` d'élision
     // est conservé dans le texte, comme le fait l'export MusicXML.
+    // LilyPond sets `at~taque` as one syllable on one note, so the fourth
+    // note gets no lyric.
     let score = read_lilypond(
         "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
          \\new Lyrics \\lyricsto \"s\" { \"chaîne\" \\markup { \"suite\" } at~taque } >> }",
     )
     .expect("lecture");
     assert_eq!(hauteurs(&score), vec![60, 62, 64, 65]);
-    let textes: Vec<String> = paroles(&score)
+    let textes: Vec<(u8, String)> = paroles(&score)
         .into_iter()
-        .map(|(_, _, _, text, _)| text)
+        .map(|(pitch, _, _, text, _)| (pitch, text))
         .collect();
-    assert_eq!(textes, vec!["chaîne", "suite", "at~", "taque"]);
+    assert_eq!(
+        textes,
+        vec![
+            (60, "chaîne".to_owned()),
+            (62, "suite".to_owned()),
+            (64, "at~taque".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_elision_partage_une_note() {
+    // `brû -- ze~en sie -- de` (alde-friezen): the tie joins two words on
+    // one note, so the words after it keep their notes. A hyphen after the
+    // tied word still ends the joined syllable.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f g } } \
+         \\new Lyrics \\lyricsto \"s\" { brû -- ze~en sie -- de dy~it -- s } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Begin, "brû".to_owned(), false),
+            (62, 0, LyricsSyllabic::End, "ze~en".to_owned(), false),
+            (64, 0, LyricsSyllabic::Begin, "sie".to_owned(), false),
+            (65, 0, LyricsSyllabic::End, "de".to_owned(), false),
+            (67, 0, LyricsSyllabic::Begin, "dy~it".to_owned(), false),
+        ]
+    );
 }
 
 #[test]
