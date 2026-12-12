@@ -84,6 +84,9 @@ pub(crate) struct Parser<'a> {
     current_book: Option<usize>,
     /// `\transposition` trouvé dans le bloc `\midi` de la partition courante.
     midi_transposition: Option<PitchSpec>,
+    /// `\tempo` of the current score's `\midi` block: the playback tempo
+    /// until the music sets one (`tempoWholesPerMinute`).
+    midi_tempo: Option<Music>,
     /// Le bloc `\midi` déplace `Staff_performer` de `Staff` vers `Voice` :
     /// chaque voix a alors sa propre piste (`bwv869b.ly`).
     midi_voices_as_staves: bool,
@@ -267,10 +270,43 @@ struct Partition {
     unfold_repeats: bool,
     /// `\articulate` vu dans cette partition seulement.
     articulate: bool,
+    /// `\tempo` of this score's `\midi` block, if any.
+    midi_tempo: Option<Music>,
     /// Ligne du premier jeton.
     line: u32,
     /// Colonne du premier jeton.
     column: u32,
+}
+
+/// Puts `tempo` (a `\tempo` read from a `\midi` block), hidden, at the
+/// start of the first voice of `score`: it sets the playback tempo, prints
+/// nothing, and a `\tempo` in the music still overrides it.
+fn prepend_hidden_tempo(score: &mut ScoreAst, tempo: Music) {
+    let Music::Context(Context::Tempo {
+        text,
+        beats_per_minute,
+        ..
+    }) = tempo
+    else {
+        return;
+    };
+    let first = score
+        .groups
+        .iter_mut()
+        .flat_map(|group| group.staves.iter_mut())
+        .flat_map(|staff| staff.voices.iter_mut())
+        .next();
+    if let Some(voice) = first {
+        let music = std::mem::replace(&mut voice.music, Music::Empty);
+        voice.music = Music::Seq(vec![
+            Music::Context(Context::Tempo {
+                text,
+                beats_per_minute,
+                visible: false,
+            }),
+            music,
+        ]);
+    }
 }
 
 /// Groupes de tags posés au départ par LilyPond (`scm/music-functions.scm`) :
@@ -454,6 +490,7 @@ pub(crate) fn parse_with_score(
         books: Vec::new(),
         current_book: None,
         midi_transposition: None,
+        midi_tempo: None,
         midi_voices_as_staves: false,
         staff_size: None,
         last_markup_fontsize: None,
@@ -704,6 +741,18 @@ impl<'a> Parser<'a> {
             document.playback_transposition = differences
                 .as_ref()
                 .and_then(|(differences, _)| differences.transposition);
+            // `\midi { \tempo 4 = 112 }` sets the playback tempo of its
+            // score (`tempoWholesPerMinute` of the Score context) and prints
+            // nothing. It comes from the engraved score's own `\midi`, or
+            // from the MIDI `\score` when that plays the same music. Added
+            // after `playback::detect`, which compares the music as written.
+            let midi_tempo = self.partitions[engraved].midi_tempo.clone().or_else(|| {
+                midi.filter(|_| differences.is_some())
+                    .and_then(|index| self.partitions[index].midi_tempo.clone())
+            });
+            if let Some(tempo) = midi_tempo {
+                prepend_hidden_tempo(&mut self.partitions[engraved].score, tempo);
+            }
             if let Some((differences, unfold_repeats)) = &differences {
                 document.playback_unfold_repeats |= differences.unfold_repeats || *unfold_repeats;
                 document
@@ -811,6 +860,7 @@ impl<'a> Parser<'a> {
                     has_midi,
                     unfold_repeats,
                     articulate,
+                    midi_tempo: self.midi_tempo.take(),
                     line: token.line,
                     column: token.column,
                 });
@@ -1010,6 +1060,7 @@ impl<'a> Parser<'a> {
             has_midi: false,
             unfold_repeats,
             articulate,
+            midi_tempo: self.midi_tempo.take(),
             line: token.line,
             column: token.column,
         });
@@ -1104,6 +1155,7 @@ impl<'a> Parser<'a> {
         let mut has_midi = false;
         self.pending_score_header = Some(Vec::new());
         self.midi_transposition = None;
+        self.midi_tempo = None;
         self.midi_voices_as_staves = false;
         // `\unfoldRepeats` est propre au score courant
         // (`scm/music-functions.scm`) : un second `\score` qui déplie ses
@@ -1206,6 +1258,7 @@ impl<'a> Parser<'a> {
             self.skip_braced();
             if midi {
                 self.midi_transposition = self.find_midi_transposition(start);
+                self.midi_tempo = self.find_midi_tempo(start);
                 self.midi_voices_as_staves |= self.staff_performer_dans_voice(start);
             }
             if layout && self.timing_translator_deplacé(start) {
@@ -3138,6 +3191,7 @@ impl<'a> Parser<'a> {
                 has_midi,
                 unfold_repeats,
                 articulate,
+                midi_tempo: self.midi_tempo.take(),
                 line: token.line,
                 column: token.column,
             });
@@ -5484,6 +5538,7 @@ impl<'a> Parser<'a> {
         Music::Context(Context::Tempo {
             text,
             beats_per_minute,
+            visible: true,
         })
     }
 
@@ -7726,6 +7781,17 @@ impl<'a> Parser<'a> {
             }
         }
         retire && ajoute
+    }
+
+    /// `\tempo` of a `\midi` block (`\midi { \tempo 4 = 112 }`), read
+    /// between `start` and the current position, which is left unchanged.
+    fn find_midi_tempo(&mut self, start: usize) -> Option<Music> {
+        let end = self.position;
+        let index = (start..end).find(|&index| self.tokens[index].is_command("tempo"))?;
+        self.position = index + 1;
+        let tempo = self.parse_tempo();
+        self.position = end;
+        Some(tempo)
     }
 
     /// Cherche `\transposition <hauteur>` dans le bloc `\midi` déjà parcouru.
@@ -10077,6 +10143,7 @@ mod tests {
             books: Vec::new(),
             current_book: None,
             midi_transposition: None,
+            midi_tempo: None,
             midi_voices_as_staves: false,
             playback_articulate: false,
             playback_unfold_repeats: false,
@@ -10148,6 +10215,7 @@ mod tests {
                 books: Vec::new(),
                 current_book: None,
                 midi_transposition: None,
+                midi_tempo: None,
                 midi_voices_as_staves: false,
                 playback_articulate: false,
                 playback_unfold_repeats: false,

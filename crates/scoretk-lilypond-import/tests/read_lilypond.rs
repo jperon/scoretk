@@ -4674,6 +4674,56 @@ fn tempo_symbole_metronomique_revient_au_symbole_du_modele() {
     assert_eq!(texts, vec!["\u{ECA5} = 88"]);
 }
 
+/// Tempos of a score as (beats per minute, visible).
+fn tempos(score: &scoretk_core::model::Score) -> Vec<(Option<f64>, bool)> {
+    score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations.iter())
+        .filter_map(|annotation| match &annotation.annotation {
+            scoretk_core::model::Annotation::Tempo(tempo) => Some((
+                tempo.beats_per_second.map(|value| (value * 60.0).round()),
+                tempo.visible,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `\midi { \tempo 4 = 112 }` sets the playback tempo
+/// (`tempoWholesPerMinute`) and prints nothing: a hidden tempo, which
+/// MusicXML writes as a bare `<sound tempo>`.
+#[test]
+fn tempo_du_bloc_midi_joue_sans_s_afficher() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(112.0), false)]);
+    let xml = export_musicxml(&score).expect("export MusicXML");
+    assert!(
+        xml.contains("<sound tempo=\"112\"/>"),
+        "pas de sound tempo :\n{xml}"
+    );
+    assert!(!xml.contains("<metronome"), "tempo affiché :\n{xml}");
+}
+
+/// A separate MIDI `\score` of the same music gives its `\midi` tempo to the
+/// engraved score, with or without `\unfoldRepeats`.
+#[test]
+fn tempo_du_score_midi_separe() {
+    for midi in ["", "\\unfoldRepeats "] {
+        let score = read_lilypond(&format!(
+            "m = \\fixed c' {{ c4 d e f }} \
+             \\score {{ \\new Voice \\m \\layout {{ }} }} \
+             \\score {{ {midi}\\new Voice \\m \\midi {{ \\tempo 4 = 96 }} }}"
+        ))
+        .expect("lecture");
+        assert_eq!(tempos(&score), vec![(Some(96.0), false)], "{midi}");
+    }
+}
+
 /// `midiMergeUnisons` (`scm/define-context-properties.scm:555`,
 /// `lily/midi-walker.cc:95-115`) ne joue qu'une attaque quand deux notes de
 /// même hauteur se chevauchent dans la même piste MIDI. Le modèle garde les

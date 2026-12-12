@@ -239,6 +239,9 @@ pub(crate) enum Context {
     Tempo {
         text: String,
         beats_per_minute: Option<f64>,
+        /// False for the `\tempo` of a `\midi` block: it sets the playback
+        /// tempo but prints nothing.
+        visible: bool,
     },
     /// `\mark`.
     Mark(String),

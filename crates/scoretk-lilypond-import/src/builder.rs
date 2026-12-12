@@ -4206,12 +4206,13 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
         AnnotationEvent::Tempo {
             text,
             beats_per_minute,
+            visible,
         } => Annotation::Tempo(Tempo {
             text: RichText::new(text.clone()),
             beats_per_second: beats_per_minute.map(|value| value / 60.0),
             follow_text: false,
             placement: Placement::Above,
-            visible: true,
+            visible: *visible,
             kind: Default::default(),
         }),
         AnnotationEvent::Mark(text) => Annotation::RehearsalMark(RehearsalMark::new(text.clone())),

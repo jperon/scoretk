@@ -154,6 +154,8 @@ pub(crate) enum AnnotationEvent {
         text: String,
         /// Battements par minute.
         beats_per_minute: Option<f64>,
+        /// False for a tempo that only sets playback (`\midi { \tempo … }`).
+        visible: bool,
     },
     /// Repère de répétition.
     Mark(String),
@@ -1175,11 +1177,13 @@ impl<'a> Interpreter<'a> {
             Context::Tempo {
                 text,
                 beats_per_minute,
+                visible,
             } => {
                 if !text.trim().is_empty() || beats_per_minute.is_some() {
                     self.annotation(AnnotationEvent::Tempo {
                         text: tempo_text(text),
                         beats_per_minute: *beats_per_minute,
+                        visible: *visible,
                     });
                 }
             }
