@@ -4738,27 +4738,37 @@ fn tempo_du_score_midi_separe_ignore_quand_la_musique_differe() {
     assert_eq!(tempos(&score), vec![]);
 }
 
-/// A `\tempo` at the start of the music overrides the hidden `\midi` tempo:
-/// the hidden one is prepended, so the printed one is the last tempo in
-/// effect. MusicXML therefore carries both `<sound tempo>` elements in that
-/// order, and a player reading them in order ends on 60.
+/// A `\tempo` at the start of the music overrides the `\midi` tempo: as in
+/// LilyPond's MIDI (a single tempo event, 60 bpm), no hidden tempo is added,
+/// and MusicXML carries a single `<sound tempo>`.
 #[test]
 fn tempo_de_la_musique_prime_sur_le_tempo_midi() {
     let score = read_lilypond(
         "\\score { \\fixed c' { \\tempo 4 = 60 c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
     )
     .expect("lecture");
-    assert_eq!(
-        tempos(&score),
-        vec![(Some(112.0), false), (Some(60.0), true)]
-    );
+    assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
     let xml = export_musicxml(&score).expect("export MusicXML");
     let joues: Vec<&str> = xml
         .split("<sound tempo=\"")
         .skip(1)
         .filter_map(|reste| reste.split('"').next())
         .collect();
-    assert_eq!(joues, vec!["112", "60"], "ordre des sound tempo :\n{xml}");
+    assert_eq!(joues, vec!["60"], "sound tempo :\n{xml}");
+}
+
+/// A `\tempo` later in the music does not count as a starting tempo: the
+/// hidden `\midi` tempo still sets the playback until then.
+#[test]
+fn tempo_tardif_garde_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { \\clef bass c4 d \\tempo 4 = 60 e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        tempos(&score),
+        vec![(Some(112.0), false), (Some(60.0), true)]
+    );
 }
 
 /// A `\midi` block without `\tempo` adds no hidden tempo; the same score with
@@ -11593,4 +11603,15 @@ fn saut_de_page_lilypond_est_lu() {
     let line = lire(r"c1 \break c1");
     assert!(line.measures[0].line_break);
     assert!(!line.measures[0].page_break);
+}
+
+/// A clef or key before the `\tempo` does not change that: the music still
+/// starts with its own tempo, so no hidden `\midi` tempo is added.
+#[test]
+fn tempo_apres_cle_prime_sur_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\relative c { \\clef bass \\key g \\major \\tempo 4 = 60 c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
 }

@@ -278,9 +278,38 @@ struct Partition {
     column: u32,
 }
 
+/// Whether `music` sets a `\tempo` before its first sounding event:
+/// `Some(true)` for a tempo, `Some(false)` for a note, rest or anything else
+/// that may take time, `None` if it only holds clefs, keys and the like.
+fn leading_tempo(music: &Music) -> Option<bool> {
+    match music {
+        Music::Empty => None,
+        Music::Seq(items) => items.iter().find_map(leading_tempo),
+        Music::Context(context) => match context {
+            Context::Tempo { .. } => Some(true),
+            Context::Clef(_)
+            | Context::Key { .. }
+            | Context::Time { .. }
+            | Context::Partial(_)
+            | Context::Bar(_)
+            | Context::Mark(_)
+            | Context::AutoBeaming(_) => None,
+            Context::Fixed { music, .. }
+            | Context::Relative { music, .. }
+            | Context::NonRelative { music }
+            | Context::Transpose { music, .. }
+            | Context::UnfoldRepeats { music } => leading_tempo(music),
+            _ => Some(false),
+        },
+        _ => Some(false),
+    }
+}
+
 /// Puts `tempo` (a `\tempo` read from a `\midi` block), hidden, at the
 /// start of the first voice of `score`: it sets the playback tempo, prints
-/// nothing, and a `\tempo` in the music still overrides it.
+/// nothing, and a `\tempo` in the music still overrides it. When the music
+/// itself starts with a `\tempo`, the hidden one is left out: LilyPond's
+/// MIDI then holds only the tempo of the music.
 fn prepend_hidden_tempo(score: &mut ScoreAst, tempo: Music) {
     let Music::Context(Context::Tempo {
         text,
@@ -297,6 +326,9 @@ fn prepend_hidden_tempo(score: &mut ScoreAst, tempo: Music) {
         .flat_map(|staff| staff.voices.iter_mut())
         .next();
     if let Some(voice) = first {
+        if leading_tempo(&voice.music) == Some(true) {
+            return;
+        }
         let music = std::mem::replace(&mut voice.music, Music::Empty);
         voice.music = Music::Seq(vec![
             Music::Context(Context::Tempo {
