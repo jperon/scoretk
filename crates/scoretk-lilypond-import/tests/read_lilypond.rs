@@ -4724,6 +4724,56 @@ fn tempo_du_score_midi_separe() {
     }
 }
 
+/// A separate MIDI `\score` whose music differs from the engraved one (other
+/// notes, with no `\transpose`, `\unfoldRepeats` or `\removeWithTag` to explain
+/// the difference) is not the same performance: its `\midi { \tempo }` is
+/// ignored and the engraved score keeps no tempo at all.
+#[test]
+fn tempo_du_score_midi_separe_ignore_quand_la_musique_differe() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { c4 d e f } \\layout { } } \
+         \\score { \\fixed c' { g4 a b c' } \\midi { \\tempo 4 = 96 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![]);
+}
+
+/// A `\tempo` at the start of the music overrides the hidden `\midi` tempo:
+/// the hidden one is prepended, so the printed one is the last tempo in
+/// effect. MusicXML therefore carries both `<sound tempo>` elements in that
+/// order, and a player reading them in order ends on 60.
+#[test]
+fn tempo_de_la_musique_prime_sur_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { \\tempo 4 = 60 c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        tempos(&score),
+        vec![(Some(112.0), false), (Some(60.0), true)]
+    );
+    let xml = export_musicxml(&score).expect("export MusicXML");
+    let joues: Vec<&str> = xml
+        .split("<sound tempo=\"")
+        .skip(1)
+        .filter_map(|reste| reste.split('"').next())
+        .collect();
+    assert_eq!(joues, vec!["112", "60"], "ordre des sound tempo :\n{xml}");
+}
+
+/// A `\midi` block without `\tempo` adds no hidden tempo; the same score with
+/// `\midi { \tempo 4 = 90 }` gets exactly one.
+#[test]
+fn midi_sans_tempo_n_ajoute_aucun_tempo() {
+    let sans = read_lilypond("\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { } }")
+        .expect("lecture");
+    assert_eq!(tempos(&sans), vec![]);
+    let avec =
+        read_lilypond("\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { \\tempo 4 = 90 } }")
+            .expect("lecture");
+    assert_eq!(tempos(&avec), vec![(Some(90.0), false)]);
+}
+
 /// `midiMergeUnisons` (`scm/define-context-properties.scm:555`,
 /// `lily/midi-walker.cc:95-115`) ne joue qu'une attaque quand deux notes de
 /// même hauteur se chevauchent dans la même piste MIDI. Le modèle garde les
