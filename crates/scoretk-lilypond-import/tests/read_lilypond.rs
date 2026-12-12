@@ -11600,3 +11600,22 @@ fn saut_de_page_lilypond_est_lu() {
     assert!(line.measures[0].line_break);
     assert!(!line.measures[0].page_break);
 }
+
+#[test]
+fn lyricsto_tilde_suivi_d_une_espace_ne_lie_pas() {
+    // LilyPond reads `ze~ en` as two LyricEvents, "ze~" and "en", so each
+    // keeps its own note; only `ze~en`, without a space, is one syllable.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\lyricsto \"s\" { ze~ en to } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Single, "ze~".to_owned(), false),
+            (62, 0, LyricsSyllabic::Single, "en".to_owned(), false),
+            (64, 0, LyricsSyllabic::Single, "to".to_owned(), false),
+        ]
+    );
+}

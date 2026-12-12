@@ -2877,11 +2877,15 @@ impl<'a> Parser<'a> {
                     // Élision (`l'~ami`) : gardée dans le texte de la
                     // syllabe précédente, que l'export MusicXML écrit tel quel.
                     // The word after the `~` joins that syllable (see below):
-                    // LilyPond sets `ze~en` as one LyricText on one note.
+                    // LilyPond sets `ze~en` as one LyricText on one note, but
+                    // `ze~ en` as two: only a word right after the `~` joins.
+                    let joined = self.peek_at(1).is_some_and(|next| {
+                        next.line == token.line && next.column == token.column + 1
+                    });
                     self.position += 1;
                     if let Some(previous) = syllables.last_mut() {
                         previous.text.push('~');
-                        elision = true;
+                        elision = joined;
                     }
                 }
                 Some(token) if token.is_punct('_') => {
