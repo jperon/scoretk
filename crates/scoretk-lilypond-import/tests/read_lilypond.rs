@@ -3753,11 +3753,12 @@ fn paroles_sans_lyricsto_elision_garde_la_duree_du_mot_lie() {
 
 #[test]
 fn lyricsto_elision_ne_replie_pas_un_skip() {
-    // A `\skip` after the tie is not a word: it stays a separate (empty)
-    // syllable, so it consumes its note without a lyric.
+    // A `\skip` right after the tie is not a word: even though it is the one
+    // token that follows `~`, it stays a separate (empty) syllable and
+    // consumes its note without a lyric (no folding into `ze~`).
     let score = read_lilypond(
         "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
-         \\new Lyrics \\lyricsto \"s\" { ze~ \\skip 4 en to } >> }",
+         \\new Lyrics \\lyricsto \"s\" { ze~\\skip 4 en to } >> }",
     )
     .expect("lecture");
     assert_eq!(
@@ -3772,12 +3773,13 @@ fn lyricsto_elision_ne_replie_pas_un_skip() {
 
 #[test]
 fn lyricsto_elision_ne_replie_qu_une_syllabe() {
-    // `\vA` inserts two syllables in one step: only a single word after the
-    // tie may be folded into it, so `en` and `to` keep their own notes.
+    // `\vA` right after the tie inserts two syllables in one step: only a
+    // single word after `~` may be folded into it, so `en` and `to` keep
+    // their own notes.
     let score = read_lilypond(
         "vA = \\lyricmode { en to } \
          \\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
-         \\new Lyrics \\lyricsto \"s\" { ze~ \\vA } >> }",
+         \\new Lyrics \\lyricsto \"s\" { ze~\\vA } >> }",
     )
     .expect("lecture");
     assert_eq!(
