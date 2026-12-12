@@ -3671,17 +3671,125 @@ fn lyricsto_saute_liaisons_et_prolonge_melisme() {
 fn lyricsto_chaines_markup_et_elision() {
     // Une chaîne et un `\markup` simple servent de syllabes ; `~` d'élision
     // est conservé dans le texte, comme le fait l'export MusicXML.
+    // LilyPond sets `at~taque` as one syllable on one note, so the fourth
+    // note gets no lyric.
     let score = read_lilypond(
         "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
          \\new Lyrics \\lyricsto \"s\" { \"chaîne\" \\markup { \"suite\" } at~taque } >> }",
     )
     .expect("lecture");
     assert_eq!(hauteurs(&score), vec![60, 62, 64, 65]);
-    let textes: Vec<String> = paroles(&score)
+    let textes: Vec<(u8, String)> = paroles(&score)
         .into_iter()
-        .map(|(_, _, _, text, _)| text)
+        .map(|(pitch, _, _, text, _)| (pitch, text))
         .collect();
-    assert_eq!(textes, vec!["chaîne", "suite", "at~", "taque"]);
+    assert_eq!(
+        textes,
+        vec![
+            (60, "chaîne".to_owned()),
+            (62, "suite".to_owned()),
+            (64, "at~taque".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_elision_partage_une_note() {
+    // `brû -- ze~en sie -- de` (alde-friezen): the tie joins two words on
+    // one note, so the words after it keep their notes. A hyphen after the
+    // tied word still ends the joined syllable.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f g } } \
+         \\new Lyrics \\lyricsto \"s\" { brû -- ze~en sie -- de dy~it -- s } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Begin, "brû".to_owned(), false),
+            (62, 0, LyricsSyllabic::End, "ze~en".to_owned(), false),
+            (64, 0, LyricsSyllabic::Begin, "sie".to_owned(), false),
+            (65, 0, LyricsSyllabic::End, "de".to_owned(), false),
+            (67, 0, LyricsSyllabic::Begin, "dy~it".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_elision_garde_le_melisme_du_mot_lie() {
+    // `ze~en __`: the extender of the tied word now ends the joined
+    // syllable, so the next note is part of the melisma and gets no lyric.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\lyricsto \"s\" { ze~en __ to } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Single, "ze~en".to_owned(), true),
+            (64, 0, LyricsSyllabic::Single, "to".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
+fn paroles_sans_lyricsto_elision_garde_la_duree_du_mot_lie() {
+    // `ze~en2`: the explicit duration of the tied word now drives the joined
+    // syllable, so `to2` starts a half note later (on `d2`, not on `e2`).
+    let score = read_lilypond(
+        "\\score { << \\new Staff { \\fixed c' { \\time 4/4 c2 d2 e2 f2 } } \
+         \\new Lyrics { ze~en2 to2 } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Single, "ze~en".to_owned(), false),
+            (62, 0, LyricsSyllabic::Single, "to".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_elision_ne_replie_pas_un_skip() {
+    // A `\skip` right after the tie is not a word: even though it is the one
+    // token that follows `~`, it stays a separate (empty) syllable and
+    // consumes its note without a lyric (no folding into `ze~`).
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\lyricsto \"s\" { ze~\\skip 4 en to } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Single, "ze~".to_owned(), false),
+            (64, 0, LyricsSyllabic::Single, "en".to_owned(), false),
+            (65, 0, LyricsSyllabic::Single, "to".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
+fn lyricsto_elision_ne_replie_qu_une_syllabe() {
+    // `\vA` right after the tie inserts two syllables in one step: only a
+    // single word after `~` may be folded into it, so `en` and `to` keep
+    // their own notes.
+    let score = read_lilypond(
+        "vA = \\lyricmode { en to } \
+         \\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\lyricsto \"s\" { ze~\\vA } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Single, "ze~".to_owned(), false),
+            (62, 0, LyricsSyllabic::Single, "en".to_owned(), false),
+            (64, 0, LyricsSyllabic::Single, "to".to_owned(), false),
+        ]
+    );
 }
 
 #[test]
@@ -11493,4 +11601,23 @@ fn saut_de_page_lilypond_est_lu() {
     let line = lire(r"c1 \break c1");
     assert!(line.measures[0].line_break);
     assert!(!line.measures[0].page_break);
+}
+
+#[test]
+fn lyricsto_tilde_suivi_d_une_espace_ne_lie_pas() {
+    // LilyPond reads `ze~ en` as two LyricEvents, "ze~" and "en", so each
+    // keeps its own note; only `ze~en`, without a space, is one syllable.
+    let score = read_lilypond(
+        "\\score { << \\new Voice = \"s\" { \\fixed c' { c4 d e f } } \
+         \\new Lyrics \\lyricsto \"s\" { ze~ en to } >> }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        paroles(&score),
+        vec![
+            (60, 0, LyricsSyllabic::Single, "ze~".to_owned(), false),
+            (62, 0, LyricsSyllabic::Single, "en".to_owned(), false),
+            (64, 0, LyricsSyllabic::Single, "to".to_owned(), false),
+        ]
+    );
 }
