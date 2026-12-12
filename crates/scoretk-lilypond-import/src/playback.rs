@@ -362,7 +362,8 @@ pub(crate) struct Differences {
 ///
 /// Renvoie `None` sauf si les deux partitions ont la même forme jouée et la
 /// même musique une fois les `\transpose`, `\unfoldRepeats` et
-/// `\removeWithTag` retirés. Les paroles du score MIDI peuvent manquer : elles
+/// `\removeWithTag` retirés. The same music without any of these gives empty
+/// differences: the MIDI score can still carry a `\midi { \tempo }`. Les paroles du score MIDI peuvent manquer : elles
 /// ne changent pas la lecture. L'intervalle renvoyé est celui de la partition
 /// MIDI **moins** celui de la partition gravée : les deux peuvent porter un
 /// `\transpose` (l'identité `\transpose c c` est courante dans les fichiers de
@@ -404,9 +405,6 @@ pub(crate) fn detect(engraved: &ScoreAst, midi: &ScoreAst) -> Option<Differences
             Some(precedent) if precedent != ecart => return None,
             Some(_) => {}
         }
-    }
-    if !transpose_trouve && !unfold_trouve && removed_tags.is_empty() {
-        return None;
     }
     Some(Differences {
         transposition: transpose_trouve.then_some(intervalle.unwrap_or(0)),
