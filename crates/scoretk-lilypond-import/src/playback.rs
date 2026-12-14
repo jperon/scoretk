@@ -362,8 +362,9 @@ pub(crate) struct Differences {
 ///
 /// Renvoie `None` sauf si les deux partitions ont la même forme jouée et la
 /// même musique une fois les `\transpose`, `\unfoldRepeats` et
-/// `\removeWithTag` retirés. The same music without any of these gives empty
-/// differences: the MIDI score can still carry a `\midi { \tempo }`. Les paroles du score MIDI peuvent manquer : elles
+/// `\removeWithTag` retirés. La même musique sans aucun de ces écarts donne
+/// des différences vides : le score MIDI peut malgré tout porter un
+/// `\midi { \tempo }`. Les paroles du score MIDI peuvent manquer : elles
 /// ne changent pas la lecture. L'intervalle renvoyé est celui de la partition
 /// MIDI **moins** celui de la partition gravée : les deux peuvent porter un
 /// `\transpose` (l'identité `\transpose c c` est courante dans les fichiers de

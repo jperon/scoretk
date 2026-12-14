@@ -1221,7 +1221,8 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     place_spanners(&mut score, &staves);
     // Les annotations (dont les tempos) sont posées par `place_spanners` : le
     // tempo du `\midi` n'est qu'un tempo par défaut, qu'un tempo visible à
-    // l'instant 0, dans n'importe quelle voix, remplace.
+    // l'instant 0, dans n'importe quelle voix, remplace s'il porte une valeur
+    // de métronome ; un `\tempo` texte seul le laisse en vigueur.
     crate::hidden_tempo::drop_masked_midi_tempo(&mut score);
     place_repeats(&mut score, &staves);
     apply_final_bar_line(&mut score);
