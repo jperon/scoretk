@@ -1219,6 +1219,10 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     }
     scoretk_core::model::apply_accidentals(&mut score);
     place_spanners(&mut score, &staves);
+    // Les annotations (dont les tempos) sont posées par `place_spanners` : le
+    // tempo du `\midi` n'est qu'un tempo par défaut, qu'un tempo visible à
+    // l'instant 0, dans n'importe quelle voix, remplace.
+    crate::hidden_tempo::drop_masked_midi_tempo(&mut score);
     place_repeats(&mut score, &staves);
     apply_final_bar_line(&mut score);
     sync_end_bar_segments(&mut score);
@@ -4206,12 +4210,13 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
         AnnotationEvent::Tempo {
             text,
             beats_per_minute,
+            visible,
         } => Annotation::Tempo(Tempo {
             text: RichText::new(text.clone()),
             beats_per_second: beats_per_minute.map(|value| value / 60.0),
             follow_text: false,
             placement: Placement::Above,
-            visible: true,
+            visible: *visible,
             kind: Default::default(),
         }),
         AnnotationEvent::Mark(text) => Annotation::RehearsalMark(RehearsalMark::new(text.clone())),

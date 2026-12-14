@@ -67,6 +67,7 @@ mod chordnames;
 pub use capabilities::CAPABILITIES;
 mod events;
 mod gregorian;
+mod hidden_tempo;
 mod include;
 mod lexer;
 mod modes;

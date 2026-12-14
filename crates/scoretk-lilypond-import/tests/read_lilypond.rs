@@ -4782,6 +4782,203 @@ fn tempo_symbole_metronomique_revient_au_symbole_du_modele() {
     assert_eq!(texts, vec!["\u{ECA5} = 88"]);
 }
 
+/// Tempos of a score as (beats per minute, visible).
+fn tempos(score: &scoretk_core::model::Score) -> Vec<(Option<f64>, bool)> {
+    score
+        .measures
+        .iter()
+        .flat_map(|measure| measure.segments.iter())
+        .flat_map(|segment| segment.annotations.iter())
+        .filter_map(|annotation| match &annotation.annotation {
+            scoretk_core::model::Annotation::Tempo(tempo) => Some((
+                tempo.beats_per_second.map(|value| (value * 60.0).round()),
+                tempo.visible,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `\midi { \tempo 4 = 112 }` sets the playback tempo
+/// (`tempoWholesPerMinute`) and prints nothing: a hidden tempo, which
+/// MusicXML writes as a bare `<sound tempo>`.
+#[test]
+fn tempo_du_bloc_midi_joue_sans_s_afficher() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(112.0), false)]);
+    let xml = export_musicxml(&score).expect("export MusicXML");
+    assert!(
+        xml.contains("<sound tempo=\"112\"/>"),
+        "pas de sound tempo :\n{xml}"
+    );
+    assert!(!xml.contains("<metronome"), "tempo affiché :\n{xml}");
+}
+
+/// A separate MIDI `\score` of the same music gives its `\midi` tempo to the
+/// engraved score, with or without `\unfoldRepeats`.
+#[test]
+fn tempo_du_score_midi_separe() {
+    for midi in ["", "\\unfoldRepeats "] {
+        let score = read_lilypond(&format!(
+            "m = \\fixed c' {{ c4 d e f }} \
+             \\score {{ \\new Voice \\m \\layout {{ }} }} \
+             \\score {{ {midi}\\new Voice \\m \\midi {{ \\tempo 4 = 96 }} }}"
+        ))
+        .expect("lecture");
+        assert_eq!(tempos(&score), vec![(Some(96.0), false)], "{midi}");
+    }
+}
+
+/// A separate MIDI `\score` whose music differs from the engraved one (other
+/// notes, with no `\transpose`, `\unfoldRepeats` or `\removeWithTag` to explain
+/// the difference) is not the same performance: its `\midi { \tempo }` is
+/// ignored and the engraved score keeps no tempo at all.
+#[test]
+fn tempo_du_score_midi_separe_ignore_quand_la_musique_differe() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { c4 d e f } \\layout { } } \
+         \\score { \\fixed c' { g4 a b c' } \\midi { \\tempo 4 = 96 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![]);
+}
+
+/// A `\tempo` at the start of the music overrides the `\midi` tempo: as in
+/// LilyPond's MIDI (a single tempo event, 60 bpm), no hidden tempo is added,
+/// and MusicXML carries a single `<sound tempo>`.
+#[test]
+fn tempo_de_la_musique_prime_sur_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { \\tempo 4 = 60 c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
+    let xml = export_musicxml(&score).expect("export MusicXML");
+    let joues: Vec<&str> = xml
+        .split("<sound tempo=\"")
+        .skip(1)
+        .filter_map(|reste| reste.split('"').next())
+        .collect();
+    assert_eq!(joues, vec!["60"], "sound tempo :\n{xml}");
+}
+
+/// A `\tempo` later in the music does not count as a starting tempo: the
+/// hidden `\midi` tempo still sets the playback until then.
+#[test]
+fn tempo_tardif_garde_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { \\clef bass c4 d \\tempo 4 = 60 e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(
+        tempos(&score),
+        vec![(Some(112.0), false), (Some(60.0), true)]
+    );
+}
+
+/// A `\midi` block without `\tempo` adds no hidden tempo; the same score with
+/// `\midi { \tempo 4 = 90 }` gets exactly one.
+#[test]
+fn midi_sans_tempo_n_ajoute_aucun_tempo() {
+    let sans = read_lilypond("\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { } }")
+        .expect("lecture");
+    assert_eq!(tempos(&sans), vec![]);
+    let avec =
+        read_lilypond("\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { \\tempo 4 = 90 } }")
+            .expect("lecture");
+    assert_eq!(tempos(&avec), vec![(Some(90.0), false)]);
+}
+
+/// `\transpose`, `\unfoldRepeats`, `\absolute`, `\fixed` and `\relative` only
+/// wrap their argument: a `\tempo` at the very start of that argument still
+/// comes before the first note, so the hidden `\midi` tempo is left out.
+#[test]
+fn tempo_en_tete_sous_une_enveloppe_prime_sur_le_tempo_midi() {
+    for music in [
+        "\\transpose c d { \\tempo 4 = 60 c'4 }",
+        "\\unfoldRepeats { \\tempo 4 = 60 c'4 }",
+        "\\absolute { \\tempo 4 = 60 c'4 }",
+        "\\fixed c' { \\tempo 4 = 60 c'4 }",
+        "\\relative c' { \\tempo 4 = 60 c4 }",
+    ] {
+        let score = read_lilypond(&format!(
+            "\\score {{ \\fixed c' {{ {music} }} \\layout {{ }} \\midi {{ \\tempo 4 = 112 }} }}"
+        ))
+        .expect("lecture");
+        assert_eq!(tempos(&score), vec![(Some(60.0), true)], "{music}");
+    }
+}
+
+/// Clefs, keys, time signatures, partials, bars, marks and auto-beaming set
+/// up the coming music without taking time: a `\tempo` after them is still
+/// the starting tempo, so the hidden `\midi` tempo is left out.
+#[test]
+fn contexte_avant_le_tempo_ne_cache_pas_le_tempo_d_entree() {
+    for music in [
+        "\\clef bass \\key g \\major \\tempo 4 = 60 c'4",
+        "\\time 3/4 \\tempo 4 = 60 c'4",
+        "\\partial 4 \\tempo 4 = 60 c'4",
+        "\\bar \"|\" \\tempo 4 = 60 c'4",
+        "\\mark \"A\" \\tempo 4 = 60 c'4",
+        "\\autoBeamOff \\tempo 4 = 60 c'4",
+    ] {
+        let score = read_lilypond(&format!(
+            "\\score {{ \\fixed c' {{ {music} }} \\layout {{ }} \\midi {{ \\tempo 4 = 112 }} }}"
+        ))
+        .expect("lecture");
+        assert_eq!(tempos(&score), vec![(Some(60.0), true)], "{music}");
+    }
+}
+
+/// A context before the `\tempo` does not hide it, even one that may take
+/// effect at the first note (an ottava change): in LilyPond 2.26's MIDI,
+/// `\ottava 1 \tempo 4 = 60 c4 d e f` with `\midi { \tempo 4 = 112 }` gives
+/// `[(0, 60)]`, so the hidden `\midi` tempo is left out.
+#[test]
+fn ottava_avant_le_tempo_ne_cache_pas_le_tempo_d_entree() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { \\ottava 1 \\tempo 4 = 60 c'4 } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
+}
+
+/// Any `\tempo` at instant 0 replaces the `\midi` tempo, whichever voice holds
+/// it. With `\midi { \tempo 4 = 112 }`, LilyPond 2.26 gives `[(0, 60)]` for
+/// each source below: `\set Staff.instrumentName = "x" \tempo 4 = 60 c4 d e f`,
+/// `\ottava 1 \tempo 4 = 60 c4 d e f`, and a tempo in the second staff of
+/// `<< \new Staff \fixed c' { c4 d e f }
+///    \new Staff \fixed c' { \tempo 4 = 60 c4 d e f } >>`.
+#[test]
+fn tempo_a_l_instant_zero_dans_n_importe_quelle_voix_prime_sur_le_tempo_midi() {
+    for music in [
+        "\\fixed c' { \\set Staff.instrumentName = \"x\" \\tempo 4 = 60 c4 d e f }",
+        "\\fixed c' { \\ottava 1 \\tempo 4 = 60 c4 d e f }",
+        "<< \\new Staff \\fixed c' { c4 d e f } \\new Staff \\fixed c' { \\tempo 4 = 60 c4 d e f } >>",
+    ] {
+        let score = read_lilypond(&format!(
+            "\\score {{ {music} \\layout {{ }} \\midi {{ \\tempo 4 = 112 }} }}"
+        ))
+        .expect("lecture");
+        assert_eq!(tempos(&score), vec![(Some(60.0), true)], "{music}");
+    }
+}
+
+/// A zero-length skip before the tempo (the empty offset an ossia staff gets
+/// at position 0) is no sounding event: `\tempo` is still the starting tempo,
+/// so the hidden `\midi` tempo is left out.
+#[test]
+fn silence_nul_en_tete_ne_cache_pas_le_tempo_d_entree() {
+    let score = read_lilypond(
+        "\\score { { << \\new Staff { \\tempo 4 = 60 c'4 } { c'4 } >> } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
+}
+
 /// `midiMergeUnisons` (`scm/define-context-properties.scm:555`,
 /// `lily/midi-walker.cc:95-115`) ne joue qu'une attaque quand deux notes de
 /// même hauteur se chevauchent dans la même piste MIDI. Le modèle garde les
@@ -11603,6 +11800,17 @@ fn saut_de_page_lilypond_est_lu() {
     assert!(!line.measures[0].page_break);
 }
 
+/// A clef or key before the `\tempo` does not change that: the music still
+/// starts with its own tempo, so no hidden `\midi` tempo is added.
+#[test]
+fn tempo_apres_cle_prime_sur_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\relative c { \\clef bass \\key g \\major \\tempo 4 = 60 c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
+}
+
 #[test]
 fn lyricsto_tilde_suivi_d_une_espace_ne_lie_pas() {
     // LilyPond reads `ze~ en` as two LyricEvents, "ze~" and "en", so each
@@ -11620,4 +11828,15 @@ fn lyricsto_tilde_suivi_d_une_espace_ne_lie_pas() {
             (64, 0, LyricsSyllabic::Single, "to".to_owned(), false),
         ]
     );
+}
+
+/// A text-only `\tempo "Allegro"` at the start sets no speed: LilyPond's MIDI
+/// keeps the `\midi` tempo (112), so the hidden tempo stays.
+#[test]
+fn tempo_texte_seul_garde_le_tempo_midi() {
+    let score = read_lilypond(
+        "\\score { \\fixed c' { \\tempo \"Allegro\" c4 d e f } \\layout { } \\midi { \\tempo 4 = 112 } }",
+    )
+    .expect("lecture");
+    assert_eq!(tempos(&score), vec![(Some(112.0), false), (None, true)]);
 }
