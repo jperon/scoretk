@@ -17,12 +17,14 @@
 
 //! Tempo masqué du bloc `\midi` face au tempo de la musique.
 //!
-//! LilyPond applique le `\tempo` du `\midi` comme tempo de lecture, mais un
-//! `\tempo` visible à l'instant 0, dans n'importe quelle voix, le remplace :
-//! son MIDI ne porte alors que le tempo de la musique. Le lecteur ajoute le
-//! tempo du `\midi` en tête de la première voix
+//! LilyPond applique le `\tempo` du `\midi` comme tempo de lecture. Un
+//! `\tempo` visible à l'instant 0, dans n'importe quelle voix, le remplace
+//! s'il porte une indication de métronome : son MIDI ne transporte alors que
+//! le tempo de la musique. Un `\tempo` réduit à un texte ne fournit aucune
+//! valeur de tempo et laisse donc le tempo du `\midi` en vigueur. Le lecteur
+//! ajoute le tempo du `\midi` en tête de la première voix
 //! (`parser::prepend_hidden_tempo`) ; cette passe le retire dès qu'un tempo
-//! visible existe à l'instant 0.
+//! visible avec valeur existe à l'instant 0.
 
 use scoretk_core::model::{Annotation, Fraction, Score, SegmentAnnotation};
 
@@ -31,8 +33,9 @@ fn is_tempo(entry: &SegmentAnnotation, visible: bool) -> bool {
     matches!(&entry.annotation, Annotation::Tempo(tempo) if tempo.visible == visible)
 }
 
-/// True for a visible tempo that sets a speed. A text-only `\tempo "Allegro"`
-/// changes nothing in LilyPond's MIDI, so the `\midi` tempo stays in effect.
+/// Vrai pour un tempo visible qui fixe une vitesse. Un `\tempo "Allegro"`
+/// réduit à un texte ne change rien au MIDI de LilyPond : le tempo du `\midi`
+/// reste alors en vigueur.
 fn is_metronome_tempo(entry: &SegmentAnnotation) -> bool {
     matches!(
         &entry.annotation,
