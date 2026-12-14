@@ -84,8 +84,8 @@ pub(crate) struct Parser<'a> {
     current_book: Option<usize>,
     /// `\transposition` trouvé dans le bloc `\midi` de la partition courante.
     midi_transposition: Option<PitchSpec>,
-    /// `\tempo` du bloc `\midi` de la partition courante : le tempo de
-    /// lecture, jusqu'à ce que la musique en pose un (`tempoWholesPerMinute`).
+    /// `\tempo` of the current score's `\midi` block: the playback tempo
+    /// until the music sets one (`tempoWholesPerMinute`).
     midi_tempo: Option<Music>,
     /// Le bloc `\midi` déplace `Staff_performer` de `Staff` vers `Voice` :
     /// chaque voix a alors sa propre piste (`bwv869b.ly`).
@@ -270,7 +270,7 @@ struct Partition {
     unfold_repeats: bool,
     /// `\articulate` vu dans cette partition seulement.
     articulate: bool,
-    /// `\tempo` du bloc `\midi` de cette partition, s'il y en a un.
+    /// `\tempo` of this score's `\midi` block, if any.
     midi_tempo: Option<Music>,
     /// Ligne du premier jeton.
     line: u32,
@@ -278,12 +278,12 @@ struct Partition {
     column: u32,
 }
 
-/// Place `tempo` (un `\tempo` lu dans un bloc `\midi`), masqué, en tête de la
-/// première voix de `score` : il fixe le tempo de lecture et n'affiche rien.
-/// Un `\tempo` visible à l'instant 0, dans n'importe quelle voix, le masque
-/// ensuite s'il porte une valeur de métronome ; un `\tempo` réduit à un texte
-/// laisse le tempo du `\midi` en vigueur. C'est `builder` qui retire le tempo
-/// masqué (`hidden_tempo::drop_masked_midi_tempo`).
+/// Puts `tempo` (a `\tempo` read from a `\midi` block), hidden, at the
+/// start of the first voice of `score`: it sets the playback tempo and
+/// prints nothing. A visible `\tempo` at instant 0, in any voice, then masks
+/// it when it carries a metronome value; a text-only `\tempo` leaves the
+/// `\midi` tempo in effect. `builder` removes the hidden tempo afterwards
+/// (`hidden_tempo::drop_masked_midi_tempo`).
 fn prepend_hidden_tempo(score: &mut ScoreAst, tempo: Music) {
     let Music::Context(Context::Tempo {
         text,
@@ -744,11 +744,11 @@ impl<'a> Parser<'a> {
             document.playback_transposition = differences
                 .as_ref()
                 .and_then(|(differences, _)| differences.transposition);
-            // `\midi { \tempo 4 = 112 }` fixe le tempo de lecture de sa
-            // partition (`tempoWholesPerMinute` du contexte Score) et
-            // n'affiche rien. Il vient du `\midi` de la partition gravée, ou
-            // du `\score` MIDI quand celui-ci joue la même musique. Ajouté
-            // après `playback::detect`, qui compare la musique telle qu'écrite.
+            // `\midi { \tempo 4 = 112 }` sets the playback tempo of its
+            // score (`tempoWholesPerMinute` of the Score context) and prints
+            // nothing. It comes from the engraved score's own `\midi`, or
+            // from the MIDI `\score` when that plays the same music. Added
+            // after `playback::detect`, which compares the music as written.
             let midi_tempo = self.partitions[engraved].midi_tempo.clone().or_else(|| {
                 midi.filter(|_| differences.is_some())
                     .and_then(|index| self.partitions[index].midi_tempo.clone())
@@ -7813,8 +7813,8 @@ impl<'a> Parser<'a> {
         retire && ajoute
     }
 
-    /// `\tempo` d'un bloc `\midi` (`\midi { \tempo 4 = 112 }`), lu entre
-    /// `start` et la position courante, qui n'est pas modifiée.
+    /// `\tempo` of a `\midi` block (`\midi { \tempo 4 = 112 }`), read
+    /// between `start` and the current position, which is left unchanged.
     fn find_midi_tempo(&mut self, start: usize) -> Option<Music> {
         let end = self.position;
         let index = (start..end).find(|&index| self.tokens[index].is_command("tempo"))?;

@@ -15,27 +15,25 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Tempo masqué du bloc `\midi` face au tempo de la musique.
+//! The hidden `\midi` tempo facing the music's tempo.
 //!
-//! LilyPond applique le `\tempo` du `\midi` comme tempo de lecture. Un
-//! `\tempo` visible à l'instant 0, dans n'importe quelle voix, le remplace
-//! s'il porte une indication de métronome : son MIDI ne transporte alors que
-//! le tempo de la musique. Un `\tempo` réduit à un texte ne fournit aucune
-//! valeur de tempo et laisse donc le tempo du `\midi` en vigueur. Le lecteur
-//! ajoute le tempo du `\midi` en tête de la première voix
-//! (`parser::prepend_hidden_tempo`) ; cette passe le retire dès qu'un tempo
-//! visible avec valeur existe à l'instant 0.
+//! LilyPond applies the `\midi` `\tempo` as the playback tempo. A visible
+//! `\tempo` at instant 0, in any voice, replaces it only when it carries a
+//! metronome value: its MIDI then carries only the music's tempo. A text-only
+//! `\tempo` provides no tempo value, so the `\midi` tempo stays in effect.
+//! The reader prepends the `\midi` tempo to the first voice
+//! (`parser::prepend_hidden_tempo`); this pass drops it as soon as a visible
+//! tempo with a value exists at instant 0.
 
 use scoretk_core::model::{Annotation, Fraction, Score, SegmentAnnotation};
 
-/// Vrai pour un tempo de visibilité donnée.
+/// True for a tempo of the given visibility.
 fn is_tempo(entry: &SegmentAnnotation, visible: bool) -> bool {
     matches!(&entry.annotation, Annotation::Tempo(tempo) if tempo.visible == visible)
 }
 
-/// Vrai pour un tempo visible qui fixe une vitesse. Un `\tempo "Allegro"`
-/// réduit à un texte ne change rien au MIDI de LilyPond : le tempo du `\midi`
-/// reste alors en vigueur.
+/// True for a visible tempo that sets a speed. A text-only `\tempo "Allegro"`
+/// changes nothing in LilyPond's MIDI, so the `\midi` tempo stays in effect.
 fn is_metronome_tempo(entry: &SegmentAnnotation) -> bool {
     matches!(
         &entry.annotation,
@@ -43,12 +41,11 @@ fn is_metronome_tempo(entry: &SegmentAnnotation) -> bool {
     )
 }
 
-/// Retire les tempos masqués du `\midi` quand la musique pose un tempo visible
-/// à l'instant 0.
+/// Drops the hidden `\midi` tempos when the music sets a visible tempo at
+/// instant 0.
 ///
-/// L'instant d'un segment est `measure.start_tick + segment.tick` ; seul
-/// l'instant 0 est concerné, un `\tempo` plus tardif laisse le tempo masqué en
-/// vigueur jusque-là.
+/// A segment's instant is `measure.start_tick + segment.tick`; only instant 0
+/// matters, a later `\tempo` leaves the hidden tempo in effect until then.
 pub(crate) fn drop_masked_midi_tempo(score: &mut Score) {
     let visible_at_start = score.measures.iter().any(|measure| {
         measure.segments.iter().any(|segment| {

@@ -1219,10 +1219,10 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     }
     scoretk_core::model::apply_accidentals(&mut score);
     place_spanners(&mut score, &staves);
-    // Les annotations (dont les tempos) sont posées par `place_spanners` : le
-    // tempo du `\midi` n'est qu'un tempo par défaut, qu'un tempo visible à
-    // l'instant 0, dans n'importe quelle voix, remplace s'il porte une valeur
-    // de métronome ; un `\tempo` texte seul le laisse en vigueur.
+    // Annotations (tempos included) are placed by `place_spanners`: the
+    // `\midi` tempo is only a default tempo, which a visible tempo at instant
+    // 0, in any voice, replaces when it carries a metronome value; a text-only
+    // `\tempo` leaves it in effect.
     crate::hidden_tempo::drop_masked_midi_tempo(&mut score);
     place_repeats(&mut score, &staves);
     apply_final_bar_line(&mut score);

@@ -154,8 +154,7 @@ pub(crate) enum AnnotationEvent {
         text: String,
         /// Battements par minute.
         beats_per_minute: Option<f64>,
-        /// Faux pour un tempo qui ne fixe que la lecture
-        /// (`\midi { \tempo … }`).
+        /// False for a tempo that only sets playback (`\midi { \tempo … }`).
         visible: bool,
     },
     /// Repère de répétition.

@@ -4782,7 +4782,7 @@ fn tempo_symbole_metronomique_revient_au_symbole_du_modele() {
     assert_eq!(texts, vec!["\u{ECA5} = 88"]);
 }
 
-/// Tempos d'une partition, en (battements par minute, visible).
+/// Tempos of a score as (beats per minute, visible).
 fn tempos(score: &scoretk_core::model::Score) -> Vec<(Option<f64>, bool)> {
     score
         .measures
@@ -4799,9 +4799,9 @@ fn tempos(score: &scoretk_core::model::Score) -> Vec<(Option<f64>, bool)> {
         .collect()
 }
 
-/// `\midi { \tempo 4 = 112 }` fixe le tempo de lecture
-/// (`tempoWholesPerMinute`) et n'affiche rien : c'est un tempo masqué, que
-/// MusicXML écrit en simple `<sound tempo>`.
+/// `\midi { \tempo 4 = 112 }` sets the playback tempo
+/// (`tempoWholesPerMinute`) and prints nothing: a hidden tempo, which
+/// MusicXML writes as a bare `<sound tempo>`.
 #[test]
 fn tempo_du_bloc_midi_joue_sans_s_afficher() {
     let score = read_lilypond(
@@ -4817,8 +4817,8 @@ fn tempo_du_bloc_midi_joue_sans_s_afficher() {
     assert!(!xml.contains("<metronome"), "tempo affiché :\n{xml}");
 }
 
-/// Un `\score` MIDI séparé, sur la même musique, donne son tempo `\midi` à la
-/// partition gravée, avec ou sans `\unfoldRepeats`.
+/// A separate MIDI `\score` of the same music gives its `\midi` tempo to the
+/// engraved score, with or without `\unfoldRepeats`.
 #[test]
 fn tempo_du_score_midi_separe() {
     for midi in ["", "\\unfoldRepeats "] {
@@ -4832,10 +4832,10 @@ fn tempo_du_score_midi_separe() {
     }
 }
 
-/// Un `\score` MIDI séparé dont la musique diffère de la partition gravée
-/// (autres notes, sans `\transpose`, `\unfoldRepeats` ni `\removeWithTag`
-/// pour expliquer l'écart) n'est pas la même exécution : son `\midi { \tempo }`
-/// est ignoré et la partition gravée ne garde aucun tempo.
+/// A separate MIDI `\score` whose music differs from the engraved one (other
+/// notes, with no `\transpose`, `\unfoldRepeats` or `\removeWithTag` to explain
+/// the difference) is not the same performance: its `\midi { \tempo }` is
+/// ignored and the engraved score keeps no tempo at all.
 #[test]
 fn tempo_du_score_midi_separe_ignore_quand_la_musique_differe() {
     let score = read_lilypond(
@@ -4846,9 +4846,9 @@ fn tempo_du_score_midi_separe_ignore_quand_la_musique_differe() {
     assert_eq!(tempos(&score), vec![]);
 }
 
-/// Un `\tempo` en tête de la musique prime sur le tempo du `\midi` : comme
-/// dans le MIDI de LilyPond (un seul événement de tempo, 60 bpm), aucun tempo
-/// masqué n'est ajouté, et MusicXML ne porte qu'un `<sound tempo>`.
+/// A `\tempo` at the start of the music overrides the `\midi` tempo: as in
+/// LilyPond's MIDI (a single tempo event, 60 bpm), no hidden tempo is added,
+/// and MusicXML carries a single `<sound tempo>`.
 #[test]
 fn tempo_de_la_musique_prime_sur_le_tempo_midi() {
     let score = read_lilypond(
@@ -4865,8 +4865,8 @@ fn tempo_de_la_musique_prime_sur_le_tempo_midi() {
     assert_eq!(joues, vec!["60"], "sound tempo :\n{xml}");
 }
 
-/// Un `\tempo` plus tard dans la musique ne compte pas comme tempo de départ :
-/// le tempo masqué du `\midi` fixe encore la lecture jusque-là.
+/// A `\tempo` later in the music does not count as a starting tempo: the
+/// hidden `\midi` tempo still sets the playback until then.
 #[test]
 fn tempo_tardif_garde_le_tempo_midi() {
     let score = read_lilypond(
@@ -4879,8 +4879,8 @@ fn tempo_tardif_garde_le_tempo_midi() {
     );
 }
 
-/// Un bloc `\midi` sans `\tempo` n'ajoute aucun tempo masqué ; la même
-/// partition avec `\midi { \tempo 4 = 90 }` en reçoit exactement un.
+/// A `\midi` block without `\tempo` adds no hidden tempo; the same score with
+/// `\midi { \tempo 4 = 90 }` gets exactly one.
 #[test]
 fn midi_sans_tempo_n_ajoute_aucun_tempo() {
     let sans = read_lilypond("\\score { \\fixed c' { c4 d e f } \\layout { } \\midi { } }")
@@ -4892,9 +4892,9 @@ fn midi_sans_tempo_n_ajoute_aucun_tempo() {
     assert_eq!(tempos(&avec), vec![(Some(90.0), false)]);
 }
 
-/// `\transpose`, `\unfoldRepeats`, `\absolute`, `\fixed` et `\relative` ne
-/// font qu'envelopper leur argument : un `\tempo` au tout début de cet argument
-/// précède encore la première note, donc le tempo masqué du `\midi` est écarté.
+/// `\transpose`, `\unfoldRepeats`, `\absolute`, `\fixed` and `\relative` only
+/// wrap their argument: a `\tempo` at the very start of that argument still
+/// comes before the first note, so the hidden `\midi` tempo is left out.
 #[test]
 fn tempo_en_tete_sous_une_enveloppe_prime_sur_le_tempo_midi() {
     for music in [
@@ -4912,9 +4912,9 @@ fn tempo_en_tete_sous_une_enveloppe_prime_sur_le_tempo_midi() {
     }
 }
 
-/// Clés, armures, mesures, levées, barres, repères et ligatures automatiques
-/// préparent la musique à venir sans prendre de temps : un `\tempo` après eux
-/// reste le tempo de départ, donc le tempo masqué du `\midi` est écarté.
+/// Clefs, keys, time signatures, partials, bars, marks and auto-beaming set
+/// up the coming music without taking time: a `\tempo` after them is still
+/// the starting tempo, so the hidden `\midi` tempo is left out.
 #[test]
 fn contexte_avant_le_tempo_ne_cache_pas_le_tempo_d_entree() {
     for music in [
@@ -4933,11 +4933,10 @@ fn contexte_avant_le_tempo_ne_cache_pas_le_tempo_d_entree() {
     }
 }
 
-/// Un contexte avant le `\tempo` ne le masque pas, même s'il peut prendre
-/// effet à la première note (un changement d'ottava) : dans le MIDI de
-/// LilyPond 2.26, `\ottava 1 \tempo 4 = 60 c4 d e f` avec
-/// `\midi { \tempo 4 = 112 }` donne `[(0, 60)]`, donc le tempo masqué du
-/// `\midi` est écarté.
+/// A context before the `\tempo` does not hide it, even one that may take
+/// effect at the first note (an ottava change): in LilyPond 2.26's MIDI,
+/// `\ottava 1 \tempo 4 = 60 c4 d e f` with `\midi { \tempo 4 = 112 }` gives
+/// `[(0, 60)]`, so the hidden `\midi` tempo is left out.
 #[test]
 fn ottava_avant_le_tempo_ne_cache_pas_le_tempo_d_entree() {
     let score = read_lilypond(
@@ -4947,11 +4946,11 @@ fn ottava_avant_le_tempo_ne_cache_pas_le_tempo_d_entree() {
     assert_eq!(tempos(&score), vec![(Some(60.0), true)]);
 }
 
-/// Tout `\tempo` avec valeur de métronome à l'instant 0 prime sur le tempo du
-/// `\midi`, quelle que soit la voix qui le porte. Avec
-/// `\midi { \tempo 4 = 112 }`, LilyPond 2.26 donne `[(0, 60)]` pour chacune
-/// des sources ci-dessous : `\set Staff.instrumentName = "x" \tempo 4 = 60 c4 d e f`,
-/// `\ottava 1 \tempo 4 = 60 c4 d e f`, et un tempo dans la seconde portée de
+/// Any `\tempo` with a metronome value at instant 0 overrides the `\midi`
+/// tempo, whichever voice holds it. With
+/// `\midi { \tempo 4 = 112 }`, LilyPond 2.26 gives `[(0, 60)]` for
+/// each source below: `\set Staff.instrumentName = "x" \tempo 4 = 60 c4 d e f`,
+/// `\ottava 1 \tempo 4 = 60 c4 d e f`, and a tempo in the second staff of
 /// `<< \new Staff \fixed c' { c4 d e f }
 ///    \new Staff \fixed c' { \tempo 4 = 60 c4 d e f } >>`.
 #[test]
@@ -4969,9 +4968,9 @@ fn tempo_a_l_instant_zero_dans_n_importe_quelle_voix_prime_sur_le_tempo_midi() {
     }
 }
 
-/// Un silence de longueur nulle avant le tempo (le décalage vide qu'une portée
-/// d'ossia reçoit à la position 0) n'est pas un événement sonore : le `\tempo`
-/// reste le tempo de départ, donc le tempo masqué du `\midi` est écarté.
+/// A zero-length skip before the tempo (the empty offset an ossia staff gets
+/// at position 0) is no sounding event: `\tempo` is still the starting tempo,
+/// so the hidden `\midi` tempo is left out.
 #[test]
 fn silence_nul_en_tete_ne_cache_pas_le_tempo_d_entree() {
     let score = read_lilypond(
@@ -11802,9 +11801,8 @@ fn saut_de_page_lilypond_est_lu() {
     assert!(!line.measures[0].page_break);
 }
 
-/// Une clé ou une armure avant le `\tempo` n'y change rien : la musique
-/// commence toujours par son propre tempo, donc aucun tempo masqué du `\midi`
-/// n'est ajouté.
+/// A clef or key before the `\tempo` does not change that: the music still
+/// starts with its own tempo, so no hidden `\midi` tempo is added.
 #[test]
 fn tempo_apres_cle_prime_sur_le_tempo_midi() {
     let score = read_lilypond(
@@ -11833,9 +11831,8 @@ fn lyricsto_tilde_suivi_d_une_espace_ne_lie_pas() {
     );
 }
 
-/// Un `\tempo "Allegro"` réduit à un texte en tête ne fixe aucune vitesse :
-/// le MIDI de LilyPond garde le tempo du `\midi` (112), donc le tempo masqué
-/// reste.
+/// A text-only `\tempo "Allegro"` at the start sets no speed: LilyPond's MIDI
+/// keeps the `\midi` tempo (112), so the hidden tempo stays.
 #[test]
 fn tempo_texte_seul_garde_le_tempo_midi() {
     let score = read_lilypond(
