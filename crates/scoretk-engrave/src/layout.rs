@@ -4452,6 +4452,13 @@ fn place_directions(
             && (spec.vocal_parts_mask & (1u64 << part)) != 0,
         staff_mag,
         spec,
+        continuation_x: events
+            .iter()
+            .find(|(_, event)| matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }))
+            .map_or(left, |&(first_note, _)| {
+                let header = measure_header_end(&atoms[system.first], events, 0, left);
+                first_note.min(header.max(left) + SP)
+            }),
     };
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     // The end of the list is a step of its own, for a system without tempo.

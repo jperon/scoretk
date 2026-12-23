@@ -340,3 +340,129 @@ fn a_far_dynamic_extends_the_end() {
     let page = engrave(&score);
     near(strokes(&page)[0].x2, dynamic_edges(&page).0 - SP / 2);
 }
+
+/// Two measures on two systems, with a hairpin from the second quarter of the
+/// first to the third quarter of the second.
+fn broken(kind: HairpinType, niente: bool) -> DisplayList {
+    let mut score = score(2, 67);
+    score.measures[0].line_break = true;
+    hairpin(&mut score, kind, 1, 6)
+        .hairpin
+        .as_mut()
+        .unwrap()
+        .niente = niente;
+    engrave(&score)
+}
+
+/// Half of `hairpinContHeight` 0.5 sp (`styledef.cpp:281-288`).
+const CONT: i32 = SP / 4;
+
+/// `layoutSystemSLine` and `layoutHairpinSegment`: a crescendo stops
+/// `lineEndToBarlineDistance` (0.25 sp) before the bar line and resumes after
+/// the header of the next system, 0.5 sp open.
+#[test]
+fn a_crescendo_broken_between_two_systems_keeps_its_opening() {
+    let page = broken(HairpinType::Crescendo, false);
+    let top = strokes(&page);
+    assert_eq!(top.len(), 4, "{top:?}");
+    let (first, second) = (&top[..2], &top[2..]);
+    near(first[0].y1, first[1].y1);
+    near(first[1].y2 - first[0].y2, 2 * HALF);
+    near(second[1].y1 - second[0].y1, 2 * CONT);
+    near(second[1].y2 - second[0].y2, 2 * HALF);
+    let bar = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| item.bbox(&page))
+        .map(|b| b.0)
+        .filter(|&x| x > heads(&page)[3])
+        .min()
+        .expect("barline");
+    near(first[0].x2, bar - SP / 4);
+    // The first note of the second system is the fifth one.
+    assert!(second[0].x1 <= heads(&page)[4], "{second:?}");
+    near(second[0].x2, heads(&page)[6] - SP);
+}
+
+/// Same functions: a diminuendo keeps 0.5 sp open at the break.
+#[test]
+fn a_diminuendo_broken_between_two_systems_closes_on_the_second() {
+    let lines = strokes(&broken(HairpinType::Diminuendo, false));
+    near(lines[1].y1 - lines[0].y1, 2 * HALF);
+    near(lines[1].y2 - lines[0].y2, 2 * CONT);
+    near(lines[3].y1 - lines[2].y1, 2 * HALF);
+    assert_eq!(lines[2].y2, lines[3].y2);
+}
+
+/// Extent of the ink of the hairpin curves (the `niente` circle), sampled:
+/// an item's bbox also holds the control points.
+fn circle(list: &DisplayList) -> Option<(i32, i32, i32, i32)> {
+    let cubic = |p: [(i32, i32); 4], t: f64| {
+        let u = 1.0 - t;
+        let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+        let at = |f: fn((i32, i32)) -> i32| {
+            p.iter()
+                .zip(w)
+                .map(|(&p, w)| f64::from(f(p)) * w)
+                .sum::<f64>()
+                .round() as i32
+        };
+        (at(|p| p.0), at(|p| p.1))
+    };
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Hairpin)
+        .filter_map(|item| match item.geometry {
+            Geometry::Curve(c) => Some(c),
+            _ => None,
+        })
+        .flat_map(|c| {
+            (0..=32).flat_map(move |i| {
+                let t = f64::from(i) / 32.0;
+                [
+                    cubic([c.start, c.c1, c.c2, c.end], t),
+                    cubic([c.start, c.back1, c.back2, c.end], t),
+                ]
+            })
+        })
+        .fold(None, |b, (x, y)| {
+            let b = b.unwrap_or((x, y, x, y));
+            Some((b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y)))
+        })
+}
+
+/// `layoutHairpinSegment` (`tlayout.cpp`): a circle of radius 0.3 sp on the
+/// pointed end, the strokes starting at its far side.
+#[test]
+fn a_niente_crescendo_starts_with_a_circle() {
+    let mut score = score(2, 67);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3)
+        .hairpin
+        .as_mut()
+        .unwrap()
+        .niente = true;
+    let page = engrave(&score);
+    let (x0, y0, x1, y1) = circle(&page).expect("circle");
+    let radius = SP * 3 / 10;
+    near(x0, heads(&page)[0] - WIDTH / 2);
+    assert!((x1 - x0 - 2 * radius - WIDTH).abs() <= 8, "{x0} {x1}");
+    assert!((y1 - y0 - 2 * radius - WIDTH).abs() <= 8, "{y0} {y1}");
+    near(strokes(&page)[0].x1, heads(&page)[0] + 2 * radius);
+}
+
+/// Same function: only the system holding the pointed end draws the circle.
+#[test]
+fn a_broken_niente_diminuendo_has_one_circle_at_its_end() {
+    let page = broken(HairpinType::Diminuendo, true);
+    let (x0, ..) = circle(&page).expect("circle");
+    assert!(x0 > heads(&page)[4]);
+    assert_eq!(
+        page.items
+            .iter()
+            .filter(|item| matches!(item.geometry, Geometry::Curve(_)))
+            .filter(|item| item.kind == ItemKind::Hairpin)
+            .count(),
+        4
+    );
+}
