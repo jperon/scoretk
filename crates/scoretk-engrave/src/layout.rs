@@ -5462,14 +5462,7 @@ pub fn build_page_with_skylines(
             left,
             system.first == 0 && page == 0,
         );
-        crate::decor::place_initial_barline(
-            &mut out,
-            staffs,
-            &groups,
-            visible,
-            system_for_decor,
-            left,
-        );
+        crate::decor::place_initial_barline(&mut out, staffs, visible, system_for_decor, left);
         // The start-repeat bar line follows the header of the group's first
         // staff; every staff then draws its dots at that same x.
         let mut start_repeat_x = alloc::vec![None; visible.len()];
