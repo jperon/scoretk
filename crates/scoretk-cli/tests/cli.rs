@@ -632,3 +632,66 @@ fn elements_non_graves_resumes_sur_la_sortie_d_erreur() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn options_svg_contours_et_un_fichier_par_systeme() {
+    let dir = temp_dir();
+    let input = corpus("copypastesymbollist-lyrics.mscx");
+    let run = |args: &[&str], output: &Path| {
+        let status = binary()
+            .arg(&input)
+            .args(args)
+            .arg("-o")
+            .arg(output)
+            .stderr(Stdio::null())
+            .status()
+            .expect("exécution");
+        status.code()
+    };
+
+    let page = dir.join("page.svg");
+    assert_eq!(run(&[], &page), Some(0));
+    let text = std::fs::read_to_string(&page).expect("page");
+    assert!(text.contains("<text class=\"Lyrics\""), "pas de paroles");
+
+    let outlines = dir.join("contours.svg");
+    let args = ["--svg-outlines", "--svg-no-background"];
+    assert_eq!(run(&args, &outlines), Some(0));
+    let text = std::fs::read_to_string(&outlines).expect("contours");
+    assert!(!text.contains("<text"), "{text}");
+    assert!(text.contains("<path class=\"Lyrics\""));
+    assert!(!text.contains("class=\"Page\""));
+
+    // Une page étroite et basse : plusieurs systèmes sur plusieurs pages.
+    let args = [
+        "--svg-systems",
+        "--svg-outlines",
+        "--page-width-px",
+        "300",
+        "--page-height-px",
+        "300",
+    ];
+    assert_eq!(run(&args, &dir.join("x.svg")), Some(0));
+    let mut count = 0;
+    while let Ok(text) = std::fs::read_to_string(dir.join(format!("x-{}.svg", count + 1))) {
+        assert!(!text.contains("<text"));
+        assert!(text.contains("data-staff-top="));
+        count += 1;
+    }
+    assert!(count > 1, "{count} système(s)");
+    assert!(!dir.join("x.svg").exists());
+
+    let stdout = binary()
+        .arg(&input)
+        .args(args)
+        .args(["--to", "svg"])
+        .output()
+        .expect("exécution");
+    assert_eq!(stdout.status.code(), Some(2));
+    assert!(stdout.stdout.is_empty());
+
+    for option in ["--svg-outlines", "--svg-no-background", "--svg-systems"] {
+        assert_eq!(run(&[option], &dir.join("x.musicxml")), Some(2), "{option}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
