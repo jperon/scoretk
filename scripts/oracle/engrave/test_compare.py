@@ -16,24 +16,33 @@
 # this program. If not, see the LICENSE file at the root of this repository or
 # <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-"""Tests of parse_svg in compare.py, with the Python standard library only.
+"""Tests of compare.py, with the Python standard library only.
 
 Usage: python3 -m unittest scripts/oracle/engrave/test_compare.py
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 # compare.py is a script next to this test, not an installed module.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import (  # noqa: E402
     compare,
+    compare_signs,
+    element_box,
     exact_bbox_of_path,
     lyric_collision_pairs,
+    main,
+    parse_signs,
     parse_svg,
 )
 
@@ -195,6 +204,157 @@ class RestCompareTest(unittest.TestCase):
         )
         self.assertEqual(result["rests_matched"], 0)
         self.assertEqual(result["rests_unmatched"], 2)
+
+
+def sign(name: str, x: float, y: float, width: float = 10, height: float = 10) -> str:
+    """A rectangular glyph path of class `name` with top left corner (x, y)."""
+    right, bottom = x + width, y + height
+    return (
+        f'<path class="{name}" d="M{x},{y} L{right},{y} L{right},{bottom}'
+        f' L{x},{bottom} Z" />'
+    )
+
+
+def line(name: str, points: str) -> str:
+    return f'<polyline class="{name}" points="{points}" />'
+
+
+@contextlib.contextmanager
+def pages_of(*bodies: str):
+    with tempfile.TemporaryDirectory() as directory:
+        paths = [Path(directory) / f"page-{i}.svg" for i in range(len(bodies))]
+        for path, body in zip(paths, bodies):
+            path.write_text(svg_with_body(body), encoding="utf-8")
+        yield paths
+
+
+def signs_of(body: str) -> dict:
+    with pages_of(body) as paths:
+        return parse_signs(paths[0])
+
+
+def measure(reference: str, ours: str) -> dict:
+    with pages_of(reference, ours) as paths:
+        return compare_signs(paths[:1], paths[1:])
+
+
+class SignBoxTest(unittest.TestCase):
+    def box(self, element: str) -> tuple:
+        return element_box(ET.fromstring(element))
+
+    def test_rotated_matrix(self) -> None:
+        # MuseScore rotates its arpeggio glyphs by a quarter turn.
+        box = self.box('<path d="M0,0 L10,0 L10,2 Z" transform="matrix(0,-1,1,0,100,50)" />')
+        self.assertEqual(box, (100.0, 40.0, 102.0, 50.0))
+
+    def test_rotated_curve_uses_its_extremum(self) -> None:
+        box = self.box('<path d="M0,0 Q10,20 20,0" transform="matrix(0,1,-1,0,0,0)" />')
+        self.assertEqual(box, (-10.0, 0.0, 0.0, 20.0))
+
+    def test_translate_then_scale(self) -> None:
+        box = self.box('<path d="M0,0 L10,10" transform="translate(5,7) scale(0.5)" />')
+        self.assertEqual(box, (5.0, 7.0, 10.0, 12.0))
+
+    def test_polyline_rect_and_line(self) -> None:
+        self.assertEqual(self.box('<polyline points="1,2 5,9" />'), (1.0, 2.0, 5.0, 9.0))
+        self.assertEqual(
+            self.box('<rect x="1" y="2" width="3" height="4" />'), (1.0, 2.0, 4.0, 6.0))
+        self.assertEqual(self.box('<line x1="5" y1="9" x2="1" y2="2" />'), (1.0, 2.0, 5.0, 9.0))
+
+    def test_unknown_element_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            self.box('<circle r="3" />')
+
+
+class SignGroupTest(unittest.TestCase):
+    def count(self, name: str, *elements: str) -> int:
+        return len(signs_of("".join(elements))[name])
+
+    def test_stacked_fingerings_stay_apart(self) -> None:
+        self.assertEqual(self.count(
+            "Fingering", sign("Fingering", 100, 60), sign("Fingering", 100, 71)), 2)
+
+    def test_trill_glyphs_make_one_sign(self) -> None:
+        self.assertEqual(self.count(
+            "TrillSegment", sign("TrillSegment", 100, -20), sign("TrillSegment", 112, -20),
+            sign("TrillSegment", 124, -20), sign("TrillSegment", 200, -20)), 2)
+
+    def test_broken_hairpin_lines_make_one_sign(self) -> None:
+        name = "HairpinSegment"
+        self.assertEqual(self.count(
+            name, line(name, "100,60 200,55"), line(name, "100,70 200,75")), 1)
+
+    def test_successive_hairpins_stay_apart(self) -> None:
+        name = "HairpinSegment"
+        self.assertEqual(self.count(
+            name, line(name, "100,60 200,55 300,60"), line(name, "301,60 400,55 500,60")), 2)
+
+
+class SignMeasureTest(unittest.TestCase):
+    def test_height_error_is_signed_and_counted(self) -> None:
+        # Ten units are one staff space; ours is 5 units too low.
+        values = measure(sign("Articulation", 100, 60), sign("Articulation", 100, 65))
+        values = values["Articulation"]
+        self.assertEqual((values["expected"], values["drawn"], values["matched"]), (1, 1, 1))
+        self.assertEqual((values["within_y"], values["within_both"]), (0, 0))
+        self.assertAlmostEqual(values["error_sum"], 0.5)
+
+    def test_x_error_only_fails_both_axes(self) -> None:
+        values = measure(sign("Ornament", 100, 60), sign("Ornament", 105, 60))["Ornament"]
+        self.assertEqual((values["within_y"], values["within_both"]), (1, 0))
+
+    def test_missing_sign_counts(self) -> None:
+        values = measure(sign("Fingering", 100, 60), "")["Fingering"]
+        self.assertEqual((values["total"], values["unmatched"]), (1, 1))
+
+    def test_glyphs_of_different_shape_are_not_paired(self) -> None:
+        values = measure(
+            sign("Articulation", 100, 60), sign("Articulation", 100, 60, width=20)
+        )["Articulation"]
+        self.assertEqual((values["matched"], values["unmatched"]), (0, 2))
+
+    def test_stretched_lines_are_paired_whatever_their_length(self) -> None:
+        values = measure(
+            line("HairpinSegment", "100,60 200,55"), line("HairpinSegment", "100,60 300,55")
+        )["HairpinSegment"]
+        self.assertEqual(values["matched"], 1)
+
+    def test_collision_with_notehead_beyond_a_fifth_of_a_space(self) -> None:
+        head = sign("Note", 100, 60)
+        touching = measure(head + sign("Articulation", 108, 60), "")["Articulation"]
+        overlapping = measure(head + sign("Articulation", 107, 60), "")["Articulation"]
+        self.assertEqual((touching["hits_ref"], overlapping["hits_ref"]), (0, 1))
+
+    def test_two_colliding_signs_both_count(self) -> None:
+        body = sign("Fingering", 100, 60) + sign("Ornament", 105, 65)
+        values = measure("", body)
+        self.assertEqual(
+            (values["Fingering"]["hits_ours"], values["Ornament"]["hits_ours"]), (1, 1))
+
+    def test_the_parts_of_one_sign_do_not_collide(self) -> None:
+        body = sign("TrillSegment", 100, 60) + sign("TrillSegment", 105, 60)
+        self.assertEqual(measure(body, "")["TrillSegment"]["hits_ref"], 0)
+
+
+class SignTotalsTest(unittest.TestCase):
+    def test_synthetic_files_are_totalled_apart(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            for name in ("lots", "refs", "ours"):
+                (out / name).mkdir()
+            (out / "lots/corpus.txt").write_text("/a/plain.mscx\n/a/signe-x.mscx\n")
+            for identifier in ("plain", "signe-x"):
+                for side in ("refs", "ours"):
+                    (out / side / f"{identifier}-1.svg").write_text(
+                        svg_with_body(sign("Articulation", 100, 60)))
+            with mock.patch.object(sys, "argv", ["compare.py", directory]):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    main()
+            summary = (out / "resume.md").read_text()
+            rows = [json.loads(row) for row in (out / "raw.jsonl").read_text().splitlines()]
+        self.assertIn("| Files measured | 1 |", summary.split("## Signs")[0])
+        self.assertIn("## Signs, `signe-*` files", summary)
+        self.assertEqual([row["signs"]["Articulation"]["matched"] for row in rows], [1, 1])
 
 
 if __name__ == "__main__":
