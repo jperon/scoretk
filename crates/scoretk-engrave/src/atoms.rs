@@ -32,11 +32,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    transpose_tpc, AccidentalState, AccidentalType, Annotation, BarLineType, BeamMode, BreathType,
-    ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic,
-    MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem,
-    SegmentType, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track,
-    Transpose, TupletId, TupletNumberType, UserOffset,
+    transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
+    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction,
+    GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame,
+    RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId, StemDirection,
+    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -575,6 +575,8 @@ pub struct Atom {
     /// `None` when AUTO. `TupletLayout::computeDirection` weighs an explicit
     /// chord ±1000 against an automatic ±1 (`tupletlayout.cpp:220-230`).
     pub stem_dir: Option<StemDirection>,
+    /// Articulations of the chord (`Chord::articulations()`), in file order.
+    pub articulations: Vec<Articulation>,
 }
 
 impl Default for Atom {
@@ -645,6 +647,7 @@ impl Atom {
             id: NoteIdentity::default(),
             tuplets: Vec::new(),
             stem_dir: None,
+            articulations: Vec::new(),
         }
     }
 }
@@ -4092,6 +4095,7 @@ fn compute_staff(
                                         segment: seg,
                                         lyrics: Vec::new(),
                                         id: grace_id,
+                                        articulations: grace.chord.articulations.clone(),
                                         ..Default::default()
                                     });
                                 }
@@ -4194,6 +4198,7 @@ fn compute_staff(
                                     })
                                     .collect(),
                                 id: event_identity,
+                                articulations: chord.articulations.clone(),
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,

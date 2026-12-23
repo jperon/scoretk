@@ -1669,7 +1669,7 @@ impl Reader {
                     tremolo = notations::read_tremolo_two_chord(child);
                 }
                 "Articulation" => {
-                    for articulation in notations::read_articulations(child) {
+                    for articulation in notations::read_articulations(child, self.version) {
                         match crate::read::notation_names::ornament_from_articulation(&articulation)
                         {
                             Some(ornament) => ornaments.push(ornament),

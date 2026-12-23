@@ -64,6 +64,11 @@ EXPLICIT = frozenset((
     "augmentationDot", "metAugmentationDot",
     # Repeat markers: SMuFL keeps them outside the `repeat` family.
     "segno", "segnoSerpent1", "segnoSerpent2", "coda", "codaSquare",
+    # Articulations outside the `artic` family (bowings, mutes, snap pizzicato).
+    "stringsUpBow", "stringsUpBowTurned", "stringsDownBow",
+    "stringsDownBowTurned", "brassMuteOpen", "brassMuteClosed",
+    "pluckedSnapPizzicatoAbove", "pluckedSnapPizzicatoBelow",
+    "stringsHarmonic",
 ))
 
 

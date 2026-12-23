@@ -70,6 +70,7 @@ pub(crate) fn read_articulations(node: &Node) -> Vec<Articulation> {
             visible,
             up,
             play,
+            joined: false,
         })
         .collect()
 }

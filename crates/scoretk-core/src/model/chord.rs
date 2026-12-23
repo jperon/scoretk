@@ -199,6 +199,10 @@ pub struct Articulation {
     /// Vrai si l'articulation agit sur la lecture
     /// (`Articulation::playArticulation()`, `<play>0</play>` pour la couper).
     pub play: bool,
+    /// This articulation and the previous one of the chord come from a single
+    /// combined symbol (`articAccentStaccato`…), which MuseScore 4.1+ draws
+    /// as one glyph.
+    pub joined: bool,
 }
 
 impl Articulation {
@@ -210,6 +214,7 @@ impl Articulation {
             visible: true,
             up: true,
             play: true,
+            joined: false,
         }
     }
 }
