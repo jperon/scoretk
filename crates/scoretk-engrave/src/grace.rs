@@ -389,14 +389,16 @@ pub(crate) fn place(events: &mut [Atom], x: i32, beamed: impl Fn(u32) -> bool) -
         let mut group: Vec<Shape> = Vec::new();
         let mut offsets = alloc::vec![0; indices.len()];
         let mut lines = Vec::new();
+        // A beamed grace note has no hook, hence needs no room for one.
+        let beamed = crate::grace_beams::runs(&indices, |index| events[index].beams).concat();
         for (slot, &index) in indices.iter().enumerate().rev() {
             let Some(chord) = &events[index].chord else {
                 continue;
             };
             lines.extend(chord.notes.iter().map(|note| note.line));
             let mut shapes = Vec::new();
-            // Grace notes are not beamed here: each draws its own hook.
-            chord_shapes(chord, voice, 0, GRACE_MAG, true, &mut shapes);
+            let hook = !beamed.contains(&index);
+            chord_shapes(chord, voice, 0, GRACE_MAG, hook, &mut shapes);
             let offset = -distance(&shapes, &group).unwrap_or(0).max(0);
             offsets[slot] = offset;
             group.extend(shapes.into_iter().map(|mut shape| {

@@ -73,7 +73,9 @@ jobs:
             target: x86_64-unknown-linux-musl
             ext: ""
             archive: tar.gz
-          - runner: macos-latest
+          # Cross-compiled on Intel: hosted macOS arm64 runners often cannot be
+          # acquired (capacity), and the binary is never run by this workflow.
+          - runner: macos-15-intel
             target: aarch64-apple-darwin
             ext: ""
             archive: tar.gz

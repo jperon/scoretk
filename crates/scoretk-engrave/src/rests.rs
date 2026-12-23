@@ -37,6 +37,7 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::atoms::{has_stem, rest_name, Atom, AtomKind, NoteAtom};
 use crate::grace::{intrinsic_mag, scaled, stem_left};
 use crate::style::{DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, SP, STEM_WIDTH};
+use crate::voices::actual_ticks;
 use scoretk_core::model::BeamMode;
 
 /// Staff lines of the engraved staves. // `StaffType::lines()`: the page only
@@ -128,19 +129,6 @@ fn rest_base_y(event: &Atom, staff_y: i32, offset_voices: bool) -> i32 {
 /// Glyph origin of a rest, for the page pass.
 pub(crate) fn rest_origin(event: &Atom, staff_y: i32, offset_voices: bool) -> i32 {
     rest_base_y(event, staff_y, offset_voices)
-}
-
-/// Real duration of an event, in MuseScore ticks: `Atom::ticks` is the
-/// nominal `ChordRest::ticks()` and ignores the n-olet ratios, while
-/// `actualTicks()` divides by each tuplet ratio (`durationelement.cpp:84-114`).
-fn actual_ticks(event: &Atom) -> i64 {
-    let mut ticks = i64::from(event.ticks);
-    for tuplet in &event.tuplets {
-        if tuplet.ratio_num > 0 {
-            ticks = ticks * tuplet.ratio_den / tuplet.ratio_num;
-        }
-    }
-    ticks
 }
 
 /// `[start, end)` of an event in its measure, in MuseScore ticks. A measure

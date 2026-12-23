@@ -4524,6 +4524,60 @@ Measured (`scripts/oracle/engrave`, `Articulation` row):
   spacing crosses. Paired in score order, 49 of the 50 signs are within
   0.1 sp; the other is an accent 0.35 sp off under a slur end.
 
+## 65. The "several voices" test (engrave-voices, 2026-12-23)
+
+`Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`) is not
+"another voice than mine sounds": it scans voices 2 to 4 only, never the first,
+the querying chord's own voice included, so a lone second-voice chord already
+has voices. Gap and invisible rests do not count. `src/voices.rs` holds the
+test, used for chord and grace stems, slur direction
+(`slurtielayout.cpp:2609-2618`), tie direction (`:3025-3029`, stem side) and
+rest n-olets (`tupletlayout.cpp:231-241`, whole-measure `MStaff` flag).
+Articulations, rests and beams already applied it.
+
+Limits:
+
+- The model has no stem, hook or beam visibility: a stemmed chord always
+  counts.
+- The whole-measure rule of tablature staves is not ported.
+- The beam and articulation tests still compare nominal durations, ignoring
+  n-olet ratios.
+
+Without voices, `src/tie_direction.rs` ports the rest of
+`SlurTieLayout::calculateDirection(Tie*)` (`slurtielayout.cpp:3005-3125`):
+mixed stems curve a single-note tie up, and in a chord the only second or
+unison, else the counts of notes and ties on each side, pick each note's side.
+
+- Simple tablature staves and the string comparison of `compareNotesPos`
+  (`utils.cpp:922-931`) are not ported.
+Ties and slurs read `chord->up()` after the beams: `createBeams` runs in
+measure layout (`measurelayout.cpp:1041`) and `layout1` sets the direction of
+every chord of the group (`beamlayout.cpp:230-270`, `:315-328`), before any
+tie or slur direction is computed. `layout::drawn_beams`, shared by
+`plan_beams` and `curves::attach`, gives that direction over the whole staff,
+before systems exist; `ChordAtom::stem_up` itself is unchanged. `isOverBeams`
+(`slurtielayout.cpp:1451`) reads the drawn stem too. On `tests/corpus/{v3,v4}`
+(56 files) this turns 2 of 64 slurs and 2 of 31 ties, all in `moonlight`.
+
+- Only the beams we draw turn stems (groups anchored by a `beam_mode` or a
+  `<Beam>`).
+- A beam crossing a barline that is also a system break is drawn per system by
+  `plan_beams`, while the curves take the direction of the whole group.
+
+`src/slur_direction.rs` ports `SlurTieLayout::computeUp(Slur*)` and
+`isDirectionMixture` (`slurtielayout.cpp:2566-2636`, `:2902-2943`), replacing
+the stem majority: a slur opposes the stem of its first chord or rest (an
+unbeamed rest counts as up, `chordlayout.cpp:1620`); with voices, any voice
+after the first goes below, voice 3 included; else it goes above when the
+stems of its voice differ between its ends. A cross-staff beam at the start
+puts it above. On the same corpus this turns one slur, `v3/moonlight` bar 33,
+now above like the 4.7.4 SVG.
+
+- A slur cannot end on a grace note: `SpannerAnchor` has a tick and a track
+  only, and the 4.x reader drops `<grace>` in `<location>`. The grace rules
+  are ported and unit-tested, unreachable from a document.
+- The drum staff and cross-system `computeUp` calls are not needed.
+
 ## 66. Hairpin wedges
 
 `hairpins.rs` ports `TLayout::layoutHairpinSegment`,
@@ -4570,3 +4624,37 @@ Known differences:
   (`dynamics_niente`).
 - `scripts/oracle/engrave` counts each stroke as a sign: its hairpin matching
   and collision columns are not meaningful for this class.
+
+## 67. Grace note beams (engrave-grace-beams, 2026-12-23)
+
+`crates/scoretk-engrave/src/grace_beams.rs` ports the grace beams of 4.7.4.
+`beam_groups` now skips grace notes, so a main beam continues over them.
+
+Rules ported:
+
+- `beamlayout.cpp:555-623, 718-723` (`beamGraceNotes`): each side of a main
+  chord beams its own grace notes; a quarter or longer ends the beam; two notes
+  at least. A beamed grace note has no hook, and `grace.rs` reserves none.
+- `beamlayout.cpp:225-300`: stem up, unless the measure has several voices
+  (voice parity). The stem directions of the chords are ignored.
+- `beamlayout.cpp:338-340`: beam width and distance times `graceNoteMag` 0.7.
+  `beamlayout.cpp:1323`: beamlets 1.1 sp times 0.7.
+- `stemlayout.cpp:42-182`: default stem of a grace chord without hook.
+- `beamtremololayout.cpp`, `isGrace` paths of `calculateAnchors`: target line
+  the second from the far side, `setSmallInnerBeamPos`, collision minimum
+  lengths times 0.7, `addMiddleLineSlant`, `add8thSpaceSlant`; neither
+  `offsetBeamWithAnchorShortening` nor `setValidBeamPositions`.
+
+Fixed on the way: the atoms of the grace notes of a chord were pushed last
+note first, so they were drawn mirrored.
+
+Measured against the 4.7.4 SVG of `v4/changevisibility.mscx` (read through its
+reference MusicXML), three grace eighths: beam ends, beam height, thickness
+(0.35 sp) and stem spacing (1.21 sp) within 0.01 sp; last grace to main note
+1.36 sp in both. The foot of a grace stem sits 0.05 sp further from the note
+than upstream (`place_chord` does not scale the stem anchor; unchanged here).
+
+Not ported: the beam mode and beam direction of a grace note (the model has
+none), cross-staff grace beams, `calc4BeamsException`, the acciaccatura slash,
+the placement of the grace notes written after their main note (still
+provisional, so their beam follows that stacking).

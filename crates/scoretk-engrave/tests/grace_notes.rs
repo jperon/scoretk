@@ -102,11 +102,10 @@ fn two_grace_notes_are_stacked() {
     let heads = heads(&engrave(r"{ c''1 \grace { d''16 e''16 } c''1 }"));
     assert!(heads[1].grace && heads[2].grace && !heads[3].grace);
     // Grace head 0.91 sp, then `graceToGraceNoteDist` 0.3 sp and
-    // `graceToMainNoteDist` 0.45 sp. Grace notes are not beamed here, so
-    // the last hook is drawn and pushes the main note to `HOOK -> NOTE`
-    // (MuseScore beams the pair: 1.36 sp).
+    // `graceToMainNoteDist` 0.45 sp. The pair is beamed: no hook pushes
+    // the main note away.
     assert_sp(heads[2].x - heads[1].x, 121);
-    assert_sp(heads[3].x - heads[2].x, 192);
+    assert_sp(heads[3].x - heads[2].x, 136);
 }
 
 #[test]

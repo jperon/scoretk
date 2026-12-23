@@ -29,16 +29,21 @@
 //! Shapes and thicknesses follow `SlurTieLayout::computeBezier` and
 //! `computeMidThickness` (`slurtielayout.cpp:2638-2862`, `:3176-3204`).
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use scoretk_core::model::{NoteId, Placement, Score, SpannerNotation, SpannerType, Tick};
+use scoretk_core::model::{
+    Chord, ChordRestKind, NoteId, Placement, Score, SegmentItem, SpannerNotation, SpannerType, Tick,
+};
 
 use crate::articulations::EventSigns;
-use crate::atoms::{Atom, MeasureAtom};
+use crate::atoms::{Atom, AtomKind, MeasureAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
 use crate::layout::BEAM_WIDTH;
+use crate::slur_direction::{cross_beamed, slur_up, SlurEnd};
 use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::tie_direction::TieNote;
 
 /// SMuFL end width of a tie or slur (`tieEndWidth`/`slurEndWidth`,
 /// `styledef.cpp:562,566`: 0.05 sp), in fixed staff spaces.
@@ -107,8 +112,25 @@ pub struct NotePlace {
 /// Resolves the ties of one staff into [`Curve`]s and stores each one in every
 /// measure it spans. `places` comes from the chord pass, which knows the
 /// stable identity of each drawn note.
-pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[NotePlace]) {
+pub fn attach(
+    score: &Score,
+    staff: usize,
+    atoms: &mut [MeasureAtom],
+    places: &[NotePlace],
+    syllabic_beams: bool,
+) {
+    // `chord->up()` is read after `Beam::layout1` has turned the beamed chords.
+    let turned = beamed_stems(atoms, syllabic_beams);
+    let cross = cross_beamed(atoms, syllabic_beams);
+    let final_up = |place: &NotePlace| {
+        place
+            .end
+            .note
+            .and_then(|id| turned.get(&stem_key(id)).copied())
+            .unwrap_or(place.stem_up)
+    };
     let mut curves: Vec<Curve> = Vec::new();
+    let chords = chords_by_note(score);
     for place in places {
         let Some(note) = score.notes.get(place.note.index()) else {
             continue;
@@ -134,8 +156,21 @@ pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[
             kind: CurveKind::Tie,
             start: place.end,
             end: target.end,
-            // A tie sits opposite its stem; `<up>` overrides (`tie_up`).
-            up: note.tie_up.unwrap_or(!place.stem_up),
+            // `<up>` overrides (`tie_up`). With voices the tie goes on the
+            // stem side of its start chord, else of its end chord
+            // (`slurtielayout.cpp:3025-3029`); otherwise its place in the
+            // start chord decides (`crate::tie_direction`).
+            up: note.tie_up.unwrap_or_else(|| {
+                let (start_up, end_up) = (final_up(place), final_up(target));
+                if chord_has_voices(atoms, place.end) {
+                    start_up
+                } else if chord_has_voices(atoms, target.end) {
+                    end_up
+                } else {
+                    let (notes, primary) = tie_notes(score, &chords, place.note);
+                    crate::tie_direction::tie_up(&notes, primary, start_up, end_up)
+                }
+            }),
         });
     }
     // A slur is a spanner between two ticks of one track
@@ -166,7 +201,17 @@ pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[
         let up = match slur.and_then(|slur| slur.placement) {
             Some(Placement::Above) => true,
             Some(Placement::Below) => false,
-            _ => slur_direction(atoms, start, end),
+            _ => {
+                let end_voice = spanner.end.track.voice();
+                slur_up(
+                    atoms,
+                    &turned,
+                    &cross,
+                    slur_end(atoms, score, spanner.start.tick, voice, start),
+                    slur_end(atoms, score, spanner.end.tick, end_voice, end),
+                    spanner.end.track.staff() == spanner.start.track.staff(),
+                )
+            }
         };
         curves.push(Curve {
             id: curves.len() as u32,
@@ -177,6 +222,95 @@ pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[
         });
     }
     distribute(atoms, &curves);
+}
+
+/// The stem direction of the beamed chords, by [`stem_key`].
+pub(crate) type BeamedStems = BTreeMap<(u32, u8, u32, bool), bool>;
+
+/// What names a chord of one staff: measure, voice, rank and graceness.
+pub(crate) fn stem_key(id: NoteIdentity) -> (u32, u8, u32, bool) {
+    (id.measure, id.voice, id.chord, id.grace.is_some())
+}
+
+/// The directions the beams give their chords (`crate::layout::drawn_beams`,
+/// the rule `plan_beams` draws with).
+fn beamed_stems(atoms: &[MeasureAtom], syllabic_beams: bool) -> BeamedStems {
+    let events: Vec<(i32, &Atom)> = atoms
+        .iter()
+        .flat_map(|atom| atom.events.iter().map(|event| (0, event)))
+        .collect();
+    let mut stems = BeamedStems::new();
+    for beam in crate::layout::drawn_beams(&events, syllabic_beams) {
+        // Rests of the group take the beam's direction too
+        // (`chordlayout.cpp:1616-1619`).
+        for index in beam.group {
+            let event = events[index].1;
+            let id = match &event.chord {
+                Some(chord) => chord.notes.first().map(|note| note.id),
+                None => Some(event.id),
+            };
+            if let Some(id) = id {
+                stems.insert(stem_key(id), beam.up);
+            }
+        }
+    }
+    stems
+}
+
+/// The chord, grace chords included, holding each note of the score.
+fn chords_by_note(score: &Score) -> Vec<Option<&Chord>> {
+    let mut chords = alloc::vec![None; score.notes.len()];
+    let mut add = |chord| {
+        let chord: &Chord = chord;
+        for id in &chord.notes {
+            if let Some(slot) = chords.get_mut(id.index()) {
+                *slot = Some(chord);
+            }
+        }
+    };
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for (_, item) in segment.iter_elements() {
+                let SegmentItem::ChordRest(cr) = item else {
+                    continue;
+                };
+                if let ChordRestKind::Chord(chord) = &cr.kind {
+                    add(chord);
+                    for grace in &chord.grace_chords {
+                        add(grace.chord());
+                    }
+                }
+            }
+        }
+    }
+    chords
+}
+
+/// Every note of the chord of `id`, hidden ones included, by ascending pitch
+/// like `Chord::notes()`, and the rank of `id` among them.
+fn tie_notes(score: &Score, chords: &[Option<&Chord>], id: NoteId) -> (Vec<TieNote>, usize) {
+    let mut ids = chords
+        .get(id.index())
+        .copied()
+        .flatten()
+        .map_or_else(|| alloc::vec![id], |chord| chord.notes.clone());
+    ids.retain(|id| score.notes.get(id.index()).is_some());
+    // Only the differences between lines matter: any bottom line will do.
+    let line = |id: &NoteId| {
+        let note = &score.notes[id.index()];
+        crate::atoms::note_line(note.tpc, note.pitch, 0)
+    };
+    ids.sort_by_key(|id| (score.notes[id.index()].pitch, line(id)));
+    let primary = ids.iter().position(|&other| other == id).unwrap_or(0);
+    let notes = ids
+        .iter()
+        .map(|id| TieNote {
+            line: line(id),
+            pitch: score.notes[id.index()].pitch,
+            tie_for: score.notes[id.index()].tie_forward.is_some(),
+        })
+        .collect();
+    (notes, primary)
 }
 
 /// Segment anchor of the chord at `tick` in `voice`.
@@ -212,77 +346,79 @@ fn find_end(atoms: &[MeasureAtom], score: &Score, tick: Tick, voice: u8) -> Opti
     })
 }
 
-/// Default slur direction: with several voices sounding together the slur
-/// follows its voice's direction (voices 1 and 3 above, 2 and 4 below, like
-/// `\voiceOne`..`\voiceFour` in LilyPond). MuseScore's
-/// `SlurTieLayout::computeUp` (`slurtielayout.cpp:2606-2623`) selects the
-/// polyphony case the same way but forces every voice after the first one
-/// below; the parity kept here leaves voice 3 above, like its stem
-/// (`ChordLayout::computeUp`, `chordlayout.cpp:1584-1588`). Without
-/// polyphony, the slur sits on the notehead side, i.e. opposite the majority
-/// of the stems it covers; an even split falls back to the first chord.
-fn slur_direction(atoms: &[MeasureAtom], start: CurveEnd, end: CurveEnd) -> bool {
-    let first = start.measure.min(end.measure);
-    let last = start.measure.max(end.measure);
-    if polyphonic(atoms, first, last) {
-        return u32::from(start.voice).is_multiple_of(2);
-    }
-    let mut up = 0;
-    let mut down = 0;
-    let mut first_stem_up = None;
-    for atom in atoms {
-        if atom.ordinal < first || atom.ordinal > last {
-            continue;
+/// The chord or rest `SlurTieLayout::computeUp` reads at `tick`: the one of
+/// the voice starting there, else the chord the curve is drawn on.
+fn slur_end(
+    atoms: &[MeasureAtom],
+    score: &Score,
+    tick: Tick,
+    voice: u8,
+    drawn: CurveEnd,
+) -> SlurEnd {
+    let exact = atoms.iter().find_map(|atom| {
+        let measure = score.measures.get(atom.ordinal)?;
+        if tick < measure.start_tick || tick >= measure.end_tick() {
+            return None;
         }
-        for event in &atom.events {
-            let Some(chord) = &event.chord else {
-                continue;
-            };
-            if chord.grace {
-                continue;
-            }
-            if first_stem_up.is_none()
-                && atom.ordinal == start.measure
-                && event.segment == start.segment
-            {
-                first_stem_up = Some(chord.stem_up);
-            }
-            if chord.stem_up {
-                up += 1;
-            } else {
-                down += 1;
-            }
-        }
-    }
-    if down > up {
-        true
-    } else if up > down {
-        false
-    } else {
-        !first_stem_up.unwrap_or(true)
+        let relative = (tick - measure.start_tick).ticks(1920) as i32;
+        let event = atom.events.iter().position(|event| {
+            event.voice == u32::from(voice)
+                && !event.grace
+                && event.tick == relative
+                && (event.chord.is_some() || matches!(event.kind, AtomKind::Rest { .. }))
+        })?;
+        Some(SlurEnd {
+            measure: atom.ordinal,
+            event,
+        })
+    });
+    exact.unwrap_or_else(|| drawn_event(atoms, drawn))
+}
+
+/// The [`SlurEnd`] of the chord a curve is drawn on.
+fn drawn_event(atoms: &[MeasureAtom], end: CurveEnd) -> SlurEnd {
+    let event = atoms
+        .iter()
+        .find(|atom| atom.ordinal == end.measure)
+        .and_then(|atom| {
+            atom.events.iter().position(|event| {
+                event.segment == end.segment
+                    && event.voice == u32::from(end.voice)
+                    && event.chord.as_ref().is_some_and(|chord| !chord.grace)
+            })
+        });
+    SlurEnd {
+        measure: end.measure,
+        event: event.unwrap_or(usize::MAX),
     }
 }
 
-/// `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`), the
-/// test `SlurTieLayout::computeUp` consults: true when two voices of the
-/// staff sound at the same time. Atom events carry their voice, tick and
-/// duration, so this is the same overlap test as the stem direction.
-fn polyphonic(atoms: &[MeasureAtom], first: usize, last: usize) -> bool {
+/// The chord atom a curve end anchors on.
+fn end_event(atoms: &[MeasureAtom], end: CurveEnd) -> Option<&Atom> {
     atoms
         .iter()
-        .filter(|atom| atom.ordinal >= first && atom.ordinal <= last)
+        .find(|atom| atom.ordinal == end.measure)?
+        .events
+        .iter()
+        .find(|event| {
+            event.segment == end.segment
+                && event.voice == u32::from(end.voice)
+                && event.chord.as_ref().is_some_and(|chord| !chord.grace)
+        })
+}
+
+/// `hasVoices(staffIdx, chord->tick(), chord->actualTicks())` of the chord at
+/// `end`.
+fn chord_has_voices(atoms: &[MeasureAtom], end: CurveEnd) -> bool {
+    let Some((_, start, stop)) = end_event(atoms, end).and_then(crate::voices::atom_span) else {
+        return false;
+    };
+    atoms
+        .iter()
+        .filter(|atom| atom.ordinal == end.measure)
         .any(|atom| {
-            let spans: Vec<(u32, i32, i32)> = atom
-                .events
-                .iter()
-                .filter(|event| event.ticks > 0)
-                .map(|event| (event.voice, event.tick, event.tick + event.ticks))
-                .collect();
-            spans.iter().enumerate().any(|(index, a)| {
-                spans[index + 1..]
-                    .iter()
-                    .any(|b| a.0 != b.0 && a.1 < b.2 && b.1 < a.2)
-            })
+            let spans = atom.events.iter().filter_map(crate::voices::atom_span);
+            crate::voices::has_voices(spans, start, stop)
         })
 }
 
@@ -660,13 +796,19 @@ fn slur_over_beams(
             any = true;
             let beamed = beam_ends.get(position).is_some_and(Option::is_some);
             match &event.chord {
-                Some(chord) if beamed && chord.stem_up == up => {}
+                Some(_) if beamed && drawn_up(placed_events, position) == Some(up) => {}
                 None if beamed => {}
                 _ => return false,
             }
         }
     }
     any
+}
+
+/// The stem direction drawn for the event at `index`.
+fn drawn_up(placed_events: &[PlacedEvent], index: usize) -> Option<bool> {
+    let event = placed_events.iter().find(|event| event.index == index)?;
+    event.stem.map(|(up, _)| up)
 }
 
 /// How much the slur shoulder must rise to clear the notes, stems and beams
@@ -1285,12 +1427,26 @@ mod tests {
         }
     }
 
+    fn slur_direction(
+        atoms: &[MeasureAtom],
+        turned: &BeamedStems,
+        start: CurveEnd,
+        end: CurveEnd,
+    ) -> bool {
+        slur_up(
+            atoms,
+            turned,
+            &Default::default(),
+            drawn_event(atoms, start),
+            drawn_event(atoms, end),
+            true,
+        )
+    }
+
     #[test]
     fn polyphonic_slur_follows_the_voice_direction() {
-        // Voice 1 (track 0) and voice 3 (track 2) go above, voices 2 and 4
-        // below, like LilyPond's `\voiceOne`..`\voiceFour`; the polyphony
-        // gate itself is `SlurTieLayout::computeUp`
-        // (`slurtielayout.cpp:2606-2623`).
+        // Voice 1 goes above; every later voice goes below, voice 3 included
+        // (`slurtielayout.cpp:2619-2625`: `voice() > 0` sets `up` false).
         let atoms = vec![measure(
             0,
             vec![
@@ -1300,32 +1456,70 @@ mod tests {
                 chord(3, 480, 480, false),
             ],
         )];
-        // The stems alone split evenly, so each assertion exercises the
-        // polyphony rule rather than the majority fallback.
-        assert!(slur_direction(&atoms, end(0, 0), end(0, 0)), "voice 1");
-        assert!(!slur_direction(&atoms, end(0, 1), end(0, 1)), "voice 2");
-        assert!(slur_direction(&atoms, end(0, 2), end(0, 2)), "voice 3");
-        assert!(!slur_direction(&atoms, end(0, 3), end(0, 3)), "voice 4");
+        assert!(
+            slur_direction(&atoms, &BeamedStems::new(), end(0, 0), end(0, 0)),
+            "voice 1"
+        );
+        assert!(
+            !slur_direction(&atoms, &BeamedStems::new(), end(0, 1), end(0, 1)),
+            "voice 2"
+        );
+        assert!(
+            !slur_direction(&atoms, &BeamedStems::new(), end(0, 2), end(0, 2)),
+            "voice 3"
+        );
+        assert!(
+            !slur_direction(&atoms, &BeamedStems::new(), end(0, 3), end(0, 3)),
+            "voice 4"
+        );
     }
 
     #[test]
     fn monophonic_slur_stays_on_the_notehead_side() {
         // Without polyphony, the slur sits opposite the stems it covers.
         let up = vec![measure(0, vec![chord(0, 0, 480, true)])];
-        assert!(!slur_direction(&up, end(0, 0), end(0, 0)));
+        assert!(!slur_direction(
+            &up,
+            &BeamedStems::new(),
+            end(0, 0),
+            end(0, 0)
+        ));
         let down = vec![measure(0, vec![chord(0, 0, 480, false)])];
-        assert!(slur_direction(&down, end(0, 0), end(0, 0)));
+        assert!(slur_direction(
+            &down,
+            &BeamedStems::new(),
+            end(0, 0),
+            end(0, 0)
+        ));
+    }
+
+    #[test]
+    fn a_second_voice_slur_alone_goes_below() {
+        // `hasVoices` counts the slur's own voice (`measure.cpp:2373`,
+        // `slurtielayout.cpp:2609-2624`): down stems do not lift it above.
+        let atoms = vec![measure(0, vec![chord(1, 0, 480, false)])];
+        assert!(!slur_direction(
+            &atoms,
+            &BeamedStems::new(),
+            end(0, 1),
+            end(0, 1)
+        ));
     }
 
     #[test]
     fn alternating_voices_are_not_polyphony() {
-        // `Measure::hasVoices` needs two voices sounding together; two voices
-        // that merely alternate in the measure keep the stem-majority rule.
+        // `Measure::hasVoices` only looks at voices 2 to 4 under the slur: a
+        // second voice sounding after it keeps the stem rule.
         let atoms = vec![measure(
             0,
             vec![chord(0, 0, 240, true), chord(1, 240, 240, false)],
         )];
-        assert!(!slur_direction(&atoms, end(0, 0), end(0, 0)));
+        assert!(!slur_direction(
+            &atoms,
+            &BeamedStems::new(),
+            end(0, 0),
+            end(0, 0)
+        ));
     }
 
     #[test]
@@ -1334,5 +1528,39 @@ mod tests {
             let root = isqrt(value);
             assert!(root * root <= value && (root + 1) * (root + 1) > value);
         }
+    }
+
+    #[test]
+    fn a_slur_over_beams_reads_the_drawn_stems() {
+        // `isOverBeams` (`slurtielayout.cpp:1451`) compares `cr->up()`, which
+        // the beam has turned: both chords had a down stem of their own.
+        let mut second = chord(0, 240, 240, false);
+        second.segment = 1;
+        let atoms = [measure(0, vec![chord(0, 0, 240, false), second])];
+        let placed: Vec<PlacedEvent> = (0..2)
+            .map(|index| PlacedEvent {
+                measure: 0,
+                segment: index as u16,
+                voice: 0,
+                x: index as i32 * SP,
+                notes: Vec::new(),
+                stem: Some((true, SP)),
+                beam: Some((index == 0, index == 1)),
+                index,
+            })
+            .collect();
+        let curve = Curve {
+            id: 0,
+            kind: CurveKind::Slur,
+            start: end(0, 0),
+            end: CurveEnd {
+                segment: 1,
+                ..end(0, 0)
+            },
+            up: true,
+        };
+        let beam_ends = [Some((true, false)), Some((false, true))];
+        assert!(slur_over_beams(&atoms, &beam_ends, &placed, &curve, true));
+        assert!(!slur_over_beams(&atoms, &beam_ends, &placed, &curve, false));
     }
 }
