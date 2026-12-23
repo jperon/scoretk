@@ -591,3 +591,44 @@ fn aide_documente_les_codes_de_sortie() {
     assert!(texte.contains("Codes de sortie"), "{texte}");
     assert!(texte.contains("non prise en charge"), "{texte}");
 }
+
+/// A minimal MusicXML score of one whole note, with `before` preceding it.
+fn one_note_musicxml(before: &str, after: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    {before}<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>{after}
+  </measure></part>
+</score-partwise>"#
+    )
+}
+
+#[test]
+fn elements_non_graves_resumes_sur_la_sortie_d_erreur() {
+    let dir = temp_dir();
+    let wedge = |kind: &str| {
+        format!(r#"<direction><direction-type><wedge type="{kind}"/></direction-type></direction>"#)
+    };
+    let cases = [
+        (
+            one_note_musicxml(&wedge("crescendo"), &wedge("stop")),
+            "scoretk : éléments non gravés : 1 hairpin\n",
+        ),
+        (one_note_musicxml("", ""), ""),
+    ];
+    for (number, (source, expected)) in cases.iter().enumerate() {
+        let input = dir.join(format!("{number}.musicxml"));
+        std::fs::write(&input, source).expect("écriture");
+        for mode in [&["--to", "svg"][..], &["--layout-json"][..]] {
+            let output = binary().arg(&input).args(mode).output().expect("exécution");
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(!output.stdout.is_empty());
+            assert_eq!(String::from_utf8_lossy(&output.stderr), *expected);
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
