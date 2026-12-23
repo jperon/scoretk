@@ -4514,12 +4514,12 @@ Measured (`scripts/oracle/engrave`, `Articulation` row):
 | corpus, before | 28 | 0 | 0 | 0 |
 | corpus, after | 28 | 28 | 26 | 20 |
 | `signe-*`, before | 50 | 0 | 0 | 0 |
-| `signe-*`, after | 50 | 54 | 48 | 37 |
+| `signe-*`, after | 50 | 50 | 50 | 41 |
 
 - The corpus misses come from 3.x scores, which MuseScore draws with
   Emmentaler (`legacy-style-defaults-v3.mss`) and the engraver with Leland:
   six tenutos of `timesig-05` are 0.10 sp off (taller dot), and the two
   accents of `voices` are not paired (glyph 1.80 x 1.01 against 1.45 x 0.94).
 - On `signe-articulations` the oracle pairs by x, which the fixed horizontal
-  spacing crosses. Paired in score order, the differences are the four
-  combined signs (see above) and one accent 0.35 sp off under a slur end.
+  spacing crosses. Paired in score order, 49 of the 50 signs are within
+  0.1 sp; the other is an accent 0.35 sp off under a slur end.
