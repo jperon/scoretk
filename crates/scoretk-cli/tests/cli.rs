@@ -610,14 +610,12 @@ fn one_note_musicxml(before: &str, after: &str) -> String {
 #[test]
 fn elements_non_graves_resumes_sur_la_sortie_d_erreur() {
     let dir = temp_dir();
-    let wedge = |kind: &str| {
-        format!(r#"<direction><direction-type><wedge type="{kind}"/></direction-type></direction>"#)
-    };
+    let arpeggio = one_note_musicxml("", "").replace(
+        "<type>whole</type>",
+        "<type>whole</type><notations><arpeggiate/></notations>",
+    );
     let cases = [
-        (
-            one_note_musicxml(&wedge("crescendo"), &wedge("stop")),
-            "scoretk : éléments non gravés : 1 hairpin\n",
-        ),
+        (arpeggio, "scoretk : éléments non gravés : 1 arpeggio\n"),
         (one_note_musicxml("", ""), ""),
     ];
     for (number, (source, expected)) in cases.iter().enumerate() {
