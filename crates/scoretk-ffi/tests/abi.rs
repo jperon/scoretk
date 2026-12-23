@@ -41,9 +41,16 @@ const HEIGHT: u32 = 800;
 
 /// FNV-1a of page 0 of `v3/voices.mscx` at 600 × 800, default settings.
 ///
-/// The engraving of instrument names changed with commit `d8be2719` ("aligner
-/// les noms d'instruments sur la largeur maximale des crochets"): a name is
-/// now shifted left by the system's maximum bracket width instead of the
+/// The system-initial bar line changed with commit `55bc3a67` ("draw one
+/// system-initial bar line across all visible staves"): on page 0 it used to
+/// end at the second staff and now reaches the last one (SVG height
+/// 14439 → 28783, same x and y). Verified by rendering page 0 at `b998e21d`
+/// and after that commit and comparing both the SVG (this one element differs)
+/// and the images (pixels differ only in x 198..200, y 492..688).
+///
+/// Earlier, the engraving of instrument names changed with commit `d8be2719`
+/// ("aligner les noms d'instruments sur la largeur maximale des crochets"): a
+/// name is now shifted left by the system's maximum bracket width instead of the
 /// staff's own brackets, so a name on a staff covered by a bracket defined
 /// above it clears that bracket. On this page only the Trombone short name on
 /// the second system moved, 26 px to the left (x 54..184 → 28..158, y
@@ -51,7 +58,7 @@ const HEIGHT: u32 = 800;
 /// and brackets are unchanged. Verified by rendering page 0 before and after
 /// that commit and comparing the images.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0xebb6_67be_4e5c_a190;
+const EXPECTED_PAGE0_FNV1A: u64 = 0xc921_2e0e_c314_b366;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

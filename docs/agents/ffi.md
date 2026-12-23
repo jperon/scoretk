@@ -197,7 +197,10 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `ebb667be4e5ca190`; it changed from
+seed. The expected checksum is now `c9212e0ec314b366`; it changed from
+`ebb667be4e5ca190` with commit `55bc3a67` (the system-initial bar line of page 0
+now spans all visible staves instead of stopping at the second one; no other
+SVG element differs). Before that it was `ebb667be4e5ca190`, changed from
 `0f39292e6112a2f8` with the `squeeze` merge (`d706c196`, an overfull system is
 compressed to the page: the single measure of page 0 no longer runs past the
 staff end and its final bar line now closes the staves). Before that it was
