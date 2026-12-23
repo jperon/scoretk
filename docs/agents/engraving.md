@@ -4542,5 +4542,14 @@ Limits:
 - The whole-measure rule of tablature staves is not ported.
 - The beam and articulation tests still compare nominal durations, ignoring
   n-olet ratios.
-- Voice 3 slurs stay above (deliberate, MuseScore puts them below), and the
-  single-note tie with mixed stems (`:3030-3037`) is not ported.
+- Voice 3 slurs stay above (deliberate, MuseScore puts them below).
+
+Without voices, `src/tie_direction.rs` ports the rest of
+`SlurTieLayout::calculateDirection(Tie*)` (`slurtielayout.cpp:3005-3125`):
+mixed stems curve a single-note tie up, and in a chord the only second or
+unison, else the counts of notes and ties on each side, pick each note's side.
+
+- Simple tablature staves and the string comparison of `compareNotesPos`
+  (`utils.cpp:922-931`) are not ported.
+- The stem direction read for a tie is the one of the chord pass, before a
+  beam turns it.
