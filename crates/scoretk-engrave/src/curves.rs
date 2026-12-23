@@ -31,7 +31,9 @@
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::{NoteId, Placement, Score, SpannerNotation, SpannerType, Tick};
+use scoretk_core::model::{
+    Chord, ChordRestKind, NoteId, Placement, Score, SegmentItem, SpannerNotation, SpannerType, Tick,
+};
 
 use crate::articulations::EventSigns;
 use crate::atoms::{Atom, MeasureAtom};
@@ -39,6 +41,7 @@ use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
 use crate::layout::BEAM_WIDTH;
 use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::tie_direction::TieNote;
 
 /// SMuFL end width of a tie or slur (`tieEndWidth`/`slurEndWidth`,
 /// `styledef.cpp:562,566`: 0.05 sp), in fixed staff spaces.
@@ -109,6 +112,7 @@ pub struct NotePlace {
 /// stable identity of each drawn note.
 pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[NotePlace]) {
     let mut curves: Vec<Curve> = Vec::new();
+    let chords = chords_by_note(score);
     for place in places {
         let Some(note) = score.notes.get(place.note.index()) else {
             continue;
@@ -136,15 +140,16 @@ pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[
             end: target.end,
             // `<up>` overrides (`tie_up`). With voices the tie goes on the
             // stem side of its start chord, else of its end chord
-            // (`slurtielayout.cpp:3025-3029`); otherwise it sits opposite
-            // its stem.
+            // (`slurtielayout.cpp:3025-3029`); otherwise its place in the
+            // start chord decides (`crate::tie_direction`).
             up: note.tie_up.unwrap_or_else(|| {
                 if chord_has_voices(atoms, place.end) {
                     place.stem_up
                 } else if chord_has_voices(atoms, target.end) {
                     target.stem_up
                 } else {
-                    !place.stem_up
+                    let (notes, primary) = tie_notes(score, &chords, place.note);
+                    crate::tie_direction::tie_up(&notes, primary, place.stem_up, target.stem_up)
                 }
             }),
         });
@@ -188,6 +193,62 @@ pub fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom], places: &[
         });
     }
     distribute(atoms, &curves);
+}
+
+/// The chord, grace chords included, holding each note of the score.
+fn chords_by_note(score: &Score) -> Vec<Option<&Chord>> {
+    let mut chords = alloc::vec![None; score.notes.len()];
+    let mut add = |chord| {
+        let chord: &Chord = chord;
+        for id in &chord.notes {
+            if let Some(slot) = chords.get_mut(id.index()) {
+                *slot = Some(chord);
+            }
+        }
+    };
+    for measure in &score.measures {
+        for segment in &measure.segments {
+            for (_, item) in segment.iter_elements() {
+                let SegmentItem::ChordRest(cr) = item else {
+                    continue;
+                };
+                if let ChordRestKind::Chord(chord) = &cr.kind {
+                    add(chord);
+                    for grace in &chord.grace_chords {
+                        add(grace.chord());
+                    }
+                }
+            }
+        }
+    }
+    chords
+}
+
+/// Every note of the chord of `id`, hidden ones included, by ascending pitch
+/// like `Chord::notes()`, and the rank of `id` among them.
+fn tie_notes(score: &Score, chords: &[Option<&Chord>], id: NoteId) -> (Vec<TieNote>, usize) {
+    let mut ids = chords
+        .get(id.index())
+        .copied()
+        .flatten()
+        .map_or_else(|| alloc::vec![id], |chord| chord.notes.clone());
+    ids.retain(|id| score.notes.get(id.index()).is_some());
+    // Only the differences between lines matter: any bottom line will do.
+    let line = |id: &NoteId| {
+        let note = &score.notes[id.index()];
+        crate::atoms::note_line(note.tpc, note.pitch, 0)
+    };
+    ids.sort_by_key(|id| (score.notes[id.index()].pitch, line(id)));
+    let primary = ids.iter().position(|&other| other == id).unwrap_or(0);
+    let notes = ids
+        .iter()
+        .map(|id| TieNote {
+            line: line(id),
+            pitch: score.notes[id.index()].pitch,
+            tie_for: score.notes[id.index()].tie_forward.is_some(),
+        })
+        .collect();
+    (notes, primary)
 }
 
 /// Segment anchor of the chord at `tick` in `voice`.

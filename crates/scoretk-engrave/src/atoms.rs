@@ -864,7 +864,7 @@ fn bottom_line_note(clef: ClefType) -> i32 {
 }
 
 /// Note position in half-space units: top line = 0, bottom line = 8.
-fn note_line(tpc_value: i8, pitch: u8, bottom: i32) -> i32 {
+pub(crate) fn note_line(tpc_value: i8, pitch: u8, bottom: i32) -> i32 {
     8 - (diatonic(tpc_value, pitch) - bottom)
 }
 
