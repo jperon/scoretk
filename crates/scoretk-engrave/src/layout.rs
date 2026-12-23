@@ -3608,35 +3608,20 @@ fn place_event(
                 place_chord(out, chord, x, y, beam, mag);
             }
         }
-        AtomKind::Rest {
-            duration,
-            dots,
-            measure,
-        } => {
+        AtomKind::Rest { dots, measure, .. } => {
             out.set_note(Some(event.id));
-            // // Port of `RestLayout::computeVoiceOffset`
-            // (`restlayout.cpp:694-765`): only a measure whose voices overlap
-            // offsets rests, and the *first* voice moves one line **up**
-            // (`up = voice 0 or 2`, `upSign = -1`), the second one down. The
-            // former code left voice 0 on the middle line and pushed voice 1
-            // onto it, which superposed rests and notes in the organ part.
-            let voice_offset = if offset_voices {
-                if event.voice.is_multiple_of(2) {
-                    -SP
-                } else {
-                    SP
-                }
-            } else {
-                0
-            };
             if rest_merged {
                 // The surviving rest keeps its own identity; the skipped
                 // duplicate must not leak it to the following bar line.
                 out.set_note(None);
                 return;
             }
-            let name = rest_name(duration);
-            let rest_y = y + HALF_SP + voice_offset + rest_offset;
+            // // Port of `RestLayout::layoutRest` (`restlayout.cpp:145-176`):
+            // the glyph origin is `naturalLine + voiceOffset +
+            // wholeRestOffset` below the staff top, then the collision moves.
+            // `computeVoiceOffset` (`:694-765`) already decided the voice
+            // offset: voices 0/2 move one line up, 1/3 one line down.
+            let rest_y = crate::rests::rest_origin(event, y, offset_voices) + rest_offset;
             // The MMRest branch keeps the header exception of
             // `getMeasureStartEndPos` (`measurelayout.cpp:1435-1440`): x1 is
             // the first chord/rest segment x minus `barNoteDistance`.
@@ -3742,6 +3727,12 @@ fn place_event(
                 out.set_note(None);
                 return;
             }
+            // // Port of `Rest::getSymbol` (`rest.cpp:246-284`) after
+            // `updateSymbol`: the ledger-line variant follows the final line.
+            // `rest_y` is page-absolute; the glyph line is staff-local
+            // (`RestLayout::updateSymbol` divides `item->pos().y()`).
+            let name = crate::rests::rest_glyph(event, rest_y - y);
+            let no_ledger = crate::rests::rest_no_ledger_width(event);
             let width = glyph(name)
                 .map(|glyph| units_to_fixed(glyph.bbox[2] - glyph.bbox[0]))
                 .unwrap_or(SP);
@@ -3756,16 +3747,21 @@ fn place_event(
                 x
             };
             out.glyph(ItemKind::Rest, name, rest_x, rest_y);
+            // // Port of `RestLayout::layoutRest` (`restlayout.cpp:167-176`):
+            // the dot sits `symWidthNoLedgerLines + dotNoteDistance` right of
+            // the rest origin, `dotDotDistance` apart, at `dotLine` half
+            // spaces (`Rest::getDotline`, `rest.cpp:339-361`, positive down).
+            let dot_y = rest_y + crate::rests::rest_dot_line(event) * HALF_SP;
             for index in 0..usize::from(dots) {
                 out.glyph(
                     ItemKind::Dot,
                     "augmentationDot",
                     staff_x(
                         rest_x,
-                        rest_x + 2 * SP + index as i32 * DOT_DOT_DISTANCE,
+                        rest_x + no_ledger + DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE,
                         mag,
                     ),
-                    rest_y,
+                    dot_y,
                 );
             }
             out.set_note(None);
@@ -7114,6 +7110,9 @@ mod tests {
         // `RestLayout::computeVoiceOffset` (`restlayout.cpp:694-765`):
         // voices 0/2 move one line up, voices 1/3 one line down, and a
         // monophonic measure keeps the rest at its natural line.
+        // A quarter rest's natural line is the middle one
+        // (`computeNaturalLine(5)` = 2, `restlayout.cpp:157-160`), so the
+        // three cases are y + 1 sp, y + 3 sp and y + 2 sp.
         let rest = |voice| Atom {
             voice,
             ..Atom::at_segment(
@@ -7168,12 +7167,12 @@ mod tests {
         );
         let first = out.items[0].origin().1;
         let second = out.items[1].origin().1;
-        assert_eq!(first, y - SP / 2);
-        assert_eq!(second, y + 3 * SP / 2);
+        assert_eq!(first, y + SP, "voice 1: middle line, one line up");
+        assert_eq!(second, y + 3 * SP, "voice 2: middle line, one line down");
         let mut mono = DisplayList::new(0);
         place_event(
             &mut mono,
-            &rest(1),
+            &rest(0),
             0,
             SP,
             0,
@@ -7190,7 +7189,125 @@ mod tests {
             false,
             1024,
         );
-        assert_eq!(mono.items[0].origin().1, y + SP / 2);
+        assert_eq!(
+            mono.items[0].origin().1,
+            y + 2 * SP,
+            "no voice offset: the rest stays on the middle line"
+        );
+    }
+
+    /// Places one rest event and returns the rest and dot origins.
+    fn place_one_rest(
+        duration: u8,
+        dots: u8,
+        measure: bool,
+        offset_voices: bool,
+    ) -> (i32, i32, Option<(i32, i32)>) {
+        let event = Atom {
+            kind: AtomKind::Rest {
+                duration,
+                dots,
+                measure,
+            },
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        };
+        let mut out = DisplayList::new(0);
+        place_event(
+            &mut out,
+            &event,
+            2 * SP,
+            4 * SP,
+            0,
+            4 * SP,
+            5 * SP,
+            1,
+            0,
+            MmRestNumber::Above,
+            None,
+            0,
+            &PageSpec::default(),
+            offset_voices,
+            0,
+            false,
+            1024,
+        );
+        let rest = out.items[0].origin();
+        let dot = out
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Dot)
+            .map(DisplayItem::origin);
+        (rest.0, rest.1, dot)
+    }
+
+    #[test]
+    fn single_voice_rest_lines_follow_the_cpp() {
+        // `RestLayout::layoutRest` (`restlayout.cpp:157-162`): the natural
+        // line of a five-line staff is the middle one (`computeNaturalLine`,
+        // `:770-774`), a quarter rest stays there, and a whole rest moves one
+        // line up (`computeWholeOrBreveRestOffset`, `:767-782`).
+        let (_, quarter, _) = place_one_rest(4, 0, false, false);
+        let (_, whole, _) = place_one_rest(2, 0, false, false);
+        assert_eq!(quarter, 5 * SP + 2 * SP);
+        assert_eq!(whole, 5 * SP + SP);
+    }
+
+    #[test]
+    fn a_rest_off_the_staff_gets_the_ledger_line_glyph() {
+        // `Rest::getSymbol` (`rest.cpp:246-284`) picks the `*LegerLine`
+        // variant when the final line is outside `0..lines`;
+        // `symWidthNoLedgerLines` (`:286-299`) keeps the plain glyph width.
+        let whole = Atom::at_segment(
+            0,
+            AtomKind::Rest {
+                duration: 2,
+                dots: 0,
+                measure: false,
+            },
+            0,
+        );
+        assert_eq!(crate::rests::rest_glyph(&whole, 4 * SP), "restWhole");
+        assert_eq!(
+            crate::rests::rest_glyph(&whole, 5 * SP),
+            "restWholeLegerLine"
+        );
+        assert_eq!(crate::rests::rest_glyph(&whole, -SP), "restWholeLegerLine");
+        assert_eq!(
+            crate::rests::rest_no_ledger_width(&whole),
+            units_to_fixed(
+                glyph("restWhole").unwrap().bbox[2] - glyph("restWhole").unwrap().bbox[0]
+            )
+        );
+        let half = Atom::at_segment(
+            0,
+            AtomKind::Rest {
+                duration: 3,
+                dots: 0,
+                measure: false,
+            },
+            0,
+        );
+        assert_eq!(crate::rests::rest_glyph(&half, 5 * SP), "restHalfLegerLine");
+    }
+
+    #[test]
+    fn rest_dots_follow_dotline_and_the_no_ledger_width() {
+        // `Rest::getDotline` (`rest.cpp:339-361`): -1 for a quarter rest, -3
+        // for a 32nd; x = `symWidthNoLedgerLines + dotNoteDistance`
+        // (`restlayout.cpp:167-176`).
+        let (rest_x, rest_y, dot) = place_one_rest(4, 1, false, false);
+        let (dot_x, dot_y) = dot.unwrap();
+        assert_eq!(dot_y, rest_y - HALF_SP);
+        assert_eq!(
+            dot_x,
+            rest_x
+                + units_to_fixed(
+                    glyph("restQuarter").unwrap().bbox[2] - glyph("restQuarter").unwrap().bbox[0]
+                )
+                + DOT_NOTE_DISTANCE
+        );
+        let (_, rest_y, dot) = place_one_rest(7, 1, false, false);
+        assert_eq!(dot.unwrap().1, rest_y - 3 * HALF_SP);
     }
 
     #[test]

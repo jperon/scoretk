@@ -37,17 +37,196 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::atoms::{rest_name, Atom, AtomKind, ChordAtom};
 use crate::style::{HALF_SP, SP};
 
-/// Vertical extent of a rest glyph at its natural line, in staff-local
-/// coordinates. // Port of `RestLayout::fillShape` (`restlayout.cpp:145-149`):
-/// collision resolution uses the glyph's shape, not its origin.
+/// Staff lines of the engraved staves. // `StaffType::lines()`: the page only
+/// draws five-line staves.
+const STAFF_LINES: i32 = 5;
+
+/// // Port of `RestLayout::computeNaturalLine` (`restlayout.cpp:770-774`):
+/// the middle line, rounded down for an odd number of lines.
+fn natural_line(lines: i32) -> i32 {
+    if lines % 2 != 0 {
+        lines / 2
+    } else {
+        (lines + 1) / 2
+    }
+}
+
+/// One spatium step per voice, up for voices 0 and 2, down for 1 and 3.
+// // Port of the tail of `RestLayout::computeVoiceOffset`
+// (`restlayout.cpp:757-765`), with the default `multiVoiceRestTwoSpaceOffset`
+// false (one space).
+fn voice_offset(offset_voices: bool, voice: u32) -> i32 {
+    if !offset_voices {
+        return 0;
+    }
+    if voice.is_multiple_of(2) {
+        -1
+    } else {
+        1
+    }
+}
+
+/// // Port of `Rest::isWholeRest` (`rest.cpp:364-369`): a whole rest, or a
+/// measure rest shorter than two whole notes.
+fn is_whole_rest(duration: u8, measure: bool, ticks: i32) -> bool {
+    duration == 2 && !(measure && ticks >= 2 * 1920)
+}
+
+/// // Port of `Rest::isBreveRest` (`rest.cpp:371-376`): a breve, or a measure
+/// rest of two whole notes or more.
+fn is_breve_rest(duration: u8, measure: bool, ticks: i32) -> bool {
+    duration == 1 || (measure && ticks >= 2 * 1920)
+}
+
+/// // Port of `RestLayout::computeWholeOrBreveRestOffset`
+/// (`restlayout.cpp:767-782`), in one-space steps.
+fn whole_or_breve_offset(
+    duration: u8,
+    measure: bool,
+    ticks: i32,
+    voice_offset: i32,
+    lines: i32,
+) -> i32 {
+    if is_whole_rest(duration, measure, ticks) {
+        // A whole rest sits one line above the middle line, except when the
+        // voice offset already puts it there or below.
+        let move_to_line_above = lines > 5
+            || ((lines > 1 || voice_offset == -1 || voice_offset == 2)
+                && !(voice_offset == -2 || voice_offset == 1));
+        if move_to_line_above {
+            return -1;
+        }
+    } else if is_breve_rest(duration, measure, ticks) && lines == 1 {
+        return 1;
+    }
+    0
+}
+
+/// Line of a rest's glyph origin: `naturalLine + voiceOffset +
+/// wholeRestOffset` (`restlayout.cpp:157-160`).
+fn rest_line(event: &Atom, offset_voices: bool, lines: i32) -> i32 {
+    let voice = voice_offset(offset_voices, event.voice);
+    let AtomKind::Rest {
+        duration, measure, ..
+    } = event.kind
+    else {
+        return natural_line(lines) + voice;
+    };
+    natural_line(lines)
+        + voice
+        + whole_or_breve_offset(duration, measure, event.ticks, voice, lines)
+}
+
+/// y of a rest's glyph origin, staff-local (`ldata->setPosY(finalLine *
+/// lineDist * spatium)`, `restlayout.cpp:162`).
+fn rest_base_y(event: &Atom, staff_y: i32, offset_voices: bool) -> i32 {
+    staff_y + rest_line(event, offset_voices, STAFF_LINES) * SP
+}
+
+/// Glyph origin of a rest, for the page pass.
+pub(crate) fn rest_origin(event: &Atom, staff_y: i32, offset_voices: bool) -> i32 {
+    rest_base_y(event, staff_y, offset_voices)
+}
+
+/// Glyph drawn at `y`, after the voice and collision moves: the line is
+/// re-derived from the final position (`RestLayout::updateSymbol`,
+/// `restlayout.cpp:784-794`).
+pub(crate) fn rest_glyph(event: &Atom, y: i32) -> &'static str {
+    let AtomKind::Rest {
+        duration, measure, ..
+    } = event.kind
+    else {
+        return "restQuarter";
+    };
+    rest_symbol(
+        duration,
+        measure,
+        event.ticks,
+        y.div_euclid(SP),
+        STAFF_LINES,
+    )
+}
+
+/// Width of a rest without its ledger line (`symWidthNoLedgerLines`).
+pub(crate) fn rest_no_ledger_width(event: &Atom) -> i32 {
+    let AtomKind::Rest {
+        duration, measure, ..
+    } = event.kind
+    else {
+        return SP;
+    };
+    rest_width_no_ledger(duration, measure, event.ticks)
+}
+
+/// Half-space line of a rest's dots (`Rest::getDotline`).
+pub(crate) fn rest_dot_line(event: &Atom) -> i32 {
+    match event.kind {
+        AtomKind::Rest { duration, .. } => dot_line(duration),
+        _ => 0,
+    }
+}
+
+/// Base SMuFL glyph of a rest, before the ledger-line variant.
+// // Port of `Rest::getSymbol` (`rest.cpp:246-284`) without the `line` test: a
+// measure rest of two whole notes or more is drawn as a breve.
+fn rest_base_name(duration: u8, measure: bool, ticks: i32) -> &'static str {
+    if duration == 2 && measure && ticks >= 2 * 1920 {
+        "restDoubleWhole"
+    } else {
+        rest_name(duration)
+    }
+}
+
+/// // Port of `Rest::getSymbol` (`rest.cpp:246-284`): the glyph depends on the
+/// line it ends on, with a ledger-line variant off the staff.
+fn rest_symbol(duration: u8, measure: bool, ticks: i32, line: i32, lines: i32) -> &'static str {
+    let base = rest_base_name(duration, measure, ticks);
+    if line < 0 || line >= lines {
+        return match base {
+            "restWhole" => "restWholeLegerLine",
+            "restHalf" => "restHalfLegerLine",
+            "restDoubleWhole" => "restDoubleWholeLegerLine",
+            _ => base,
+        };
+    }
+    base
+}
+
+/// // Port of `Rest::symWidthNoLedgerLines` (`rest.cpp:286-299`): the width of
+/// the base glyph, without the ledger line.
+fn rest_width_no_ledger(duration: u8, measure: bool, ticks: i32) -> i32 {
+    glyph(rest_base_name(duration, measure, ticks))
+        .map(|glyph| units_to_fixed(glyph.bbox[2] - glyph.bbox[0]))
+        .unwrap_or(SP)
+}
+
+/// // Port of `Rest::getDotline` (`rest.cpp:339-361`), in half spaces from the
+/// rest origin, positive downwards.
+pub(crate) fn dot_line(duration: u8) -> i32 {
+    match duration {
+        7 | 8 => -3,  // 32nd, 64th
+        9..=12 => -5, // 128th and shorter
+        2 => 1,       // whole and measure rests
+        _ => -1,
+    }
+}
+
+/// Vertical extent of a rest glyph at `centre`, in staff-local coordinates.
+/// // Port of `RestLayout::fillShape` (`restlayout.cpp:145-149`): collision
+/// resolution uses the glyph's shape, not its origin.
 pub(crate) fn rest_shape(event: &Atom, centre: i32) -> Option<(i32, i32)> {
-    let AtomKind::Rest { duration, .. } = event.kind else {
+    let AtomKind::Rest {
+        duration, measure, ..
+    } = event.kind
+    else {
         return None;
     };
-    let glyph = glyph(rest_name(duration))?;
+    let line = centre.div_euclid(SP);
+    let name = rest_symbol(duration, measure, event.ticks, line, STAFF_LINES);
+    let glyph = glyph(name)?;
     Some((
-        centre + units_to_fixed(glyph.bbox[1]),
-        centre + units_to_fixed(glyph.bbox[3]),
+        centre - units_to_fixed(glyph.bbox[3]),
+        centre - units_to_fixed(glyph.bbox[1]),
     ))
 }
 
@@ -66,8 +245,8 @@ pub(crate) fn chord_shape(
     for note in &chord.notes {
         let head = glyph(note.head)?;
         let centre = staff_y + note.line * HALF_SP;
-        top = top.min(centre + units_to_fixed(head.bbox[1]));
-        bottom = bottom.max(centre + units_to_fixed(head.bbox[3]));
+        top = top.min(centre - units_to_fixed(head.bbox[3]));
+        bottom = bottom.max(centre - units_to_fixed(head.bbox[1]));
     }
     if let Some((up, length)) = stem {
         let anchor = if up {
@@ -97,17 +276,7 @@ pub(crate) fn plan_rest_offsets(
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
 ) -> Vec<i32> {
-    let voice_offset = |voice: u32, index: usize| {
-        if offset_voices.get(index).copied().unwrap_or(false) {
-            if voice.is_multiple_of(2) {
-                -SP
-            } else {
-                SP
-            }
-        } else {
-            0
-        }
-    };
+    let offset = |index: usize| offset_voices.get(index).copied().unwrap_or(false);
     let mut offsets = vec![0; events.len()];
     // A merged duplicate is not drawn, so it must not push the surviving
     // rest either (`RestLayout::resolveVerticalRestConflicts` only lays out
@@ -123,11 +292,15 @@ pub(crate) fn plan_rest_offsets(
         .collect();
     for &index in &rests {
         let (rx, event) = events[index];
-        let centre = staff_y + HALF_SP + voice_offset(event.voice, index);
+        let centre = rest_base_y(event, staff_y, offset(index)) + offsets[index];
         let AtomKind::Rest { duration, .. } = event.kind else {
             continue;
         };
-        let whole_or_half = matches!(duration, 1 | 2);
+        let whole_or_half = is_whole_rest(
+            duration,
+            matches!(event.kind, AtomKind::Rest { measure: true, .. }),
+            event.ticks,
+        ) || duration == 3;
         let min_clearance = if whole_or_half {
             55 * SP / 100
         } else {
@@ -147,8 +320,11 @@ pub(crate) fn plan_rest_offsets(
             else {
                 continue;
             };
-            let (rest_top, rest_bottom) =
-                rest_shape(event, centre + offsets[index]).unwrap_or((centre, centre));
+            let (rest_top, rest_bottom) = rest_shape(
+                event,
+                rest_base_y(event, staff_y, offset(index)) + offsets[index],
+            )
+            .unwrap_or((centre, centre));
             let rest_above = event.voice < chord_event.voice;
             let clearance = if rest_above {
                 top - rest_bottom
@@ -165,7 +341,7 @@ pub(crate) fn plan_rest_offsets(
             let outside = if rest_above {
                 rest_bottom + margin < min_clearance
             } else {
-                rest_top - margin > 3 * SP - min_clearance
+                rest_top - margin > (STAFF_LINES - 1) * SP - min_clearance
             };
             let step = if outside { SP / 2 } else { SP };
             let steps = (-margin + step - 1) / step;
@@ -181,10 +357,8 @@ pub(crate) fn plan_rest_offsets(
             let first_event = events[first].1;
             let second_event = events[second].1;
             let first_above = first_event.voice < second_event.voice;
-            let first_y =
-                staff_y + HALF_SP + voice_offset(first_event.voice, first) + offsets[first];
-            let second_y =
-                staff_y + HALF_SP + voice_offset(second_event.voice, second) + offsets[second];
+            let first_y = rest_base_y(first_event, staff_y, offset(first)) + offsets[first];
+            let second_y = rest_base_y(second_event, staff_y, offset(second)) + offsets[second];
             let (Some((a0, a1)), Some((b0, b1))) = (
                 rest_shape(first_event, first_y),
                 rest_shape(second_event, second_y),
