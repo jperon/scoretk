@@ -4577,3 +4577,37 @@ now above like the 4.7.4 SVG.
   only, and the 4.x reader drops `<grace>` in `<location>`. The grace rules
   are ported and unit-tested, unreachable from a document.
 - The drum staff and cross-system `computeUp` calls are not needed.
+
+## 67. Grace note beams (engrave-grace-beams, 2026-12-23)
+
+`crates/scoretk-engrave/src/grace_beams.rs` ports the grace beams of 4.7.4.
+`beam_groups` now skips grace notes, so a main beam continues over them.
+
+Rules ported:
+
+- `beamlayout.cpp:555-623, 718-723` (`beamGraceNotes`): each side of a main
+  chord beams its own grace notes; a quarter or longer ends the beam; two notes
+  at least. A beamed grace note has no hook, and `grace.rs` reserves none.
+- `beamlayout.cpp:225-300`: stem up, unless the measure has several voices
+  (voice parity). The stem directions of the chords are ignored.
+- `beamlayout.cpp:338-340`: beam width and distance times `graceNoteMag` 0.7.
+  `beamlayout.cpp:1323`: beamlets 1.1 sp times 0.7.
+- `stemlayout.cpp:42-182`: default stem of a grace chord without hook.
+- `beamtremololayout.cpp`, `isGrace` paths of `calculateAnchors`: target line
+  the second from the far side, `setSmallInnerBeamPos`, collision minimum
+  lengths times 0.7, `addMiddleLineSlant`, `add8thSpaceSlant`; neither
+  `offsetBeamWithAnchorShortening` nor `setValidBeamPositions`.
+
+Fixed on the way: the atoms of the grace notes of a chord were pushed last
+note first, so they were drawn mirrored.
+
+Measured against the 4.7.4 SVG of `v4/changevisibility.mscx` (read through its
+reference MusicXML), three grace eighths: beam ends, beam height, thickness
+(0.35 sp) and stem spacing (1.21 sp) within 0.01 sp; last grace to main note
+1.36 sp in both. The foot of a grace stem sits 0.05 sp further from the note
+than upstream (`place_chord` does not scale the stem anchor; unchanged here).
+
+Not ported: the beam mode and beam direction of a grace note (the model has
+none), cross-staff grace beams, `calc4BeamsException`, the acciaccatura slash,
+the placement of the grace notes written after their main note (still
+provisional, so their beam follows that stacking).

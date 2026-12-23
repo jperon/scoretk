@@ -955,7 +955,7 @@ fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
 /// a chord with fewer strokes on one side points toward that side; otherwise
 /// a lone note that ends a beat subdivision hooks back. Our atoms carry no
 /// tuplet, so that branch of the port is not represented here.
-fn is_beamlet_before(
+pub(crate) fn is_beamlet_before(
     events: &[(i32, &Atom)],
     group: &[usize],
     position: usize,
@@ -1042,7 +1042,9 @@ pub(crate) fn beam_groups(
     let mut groups = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     for (index, (_, event)) in events.iter().enumerate() {
-        if event.voice != voice {
+        // Grace notes have beams of their own (`crate::grace_beams`); a main
+        // beam continues over them.
+        if event.voice != voice || event.grace {
             continue;
         }
         let mode = event.beam_mode;
@@ -1178,7 +1180,6 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
             if chords.len() < 2 {
                 continue;
             }
-            let first = chords[0];
             // // Port of `Beam::layout1` (`beamlayout.cpp:237-238`) calling
             // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`):
             // only the measure of the first element is scanned, only voices
@@ -1212,7 +1213,6 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
                 Some(StemDirection::Up) => true,
                 Some(StemDirection::Down) => false,
                 _ if multi_voice => voice.is_multiple_of(2),
-                _ if events[first].1.grace => true,
                 _ => {
                     // `findChordWithCustomStemDirection`: an explicit chord
                     // direction is visible as a stem that disagrees with the
@@ -1242,6 +1242,7 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
             beams.push(DrawnBeam { group, chords, up });
         }
     }
+    beams.extend(crate::grace_beams::drawn(events));
     beams
 }
 
@@ -1260,6 +1261,21 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
     for DrawnBeam { group, chords, up } in drawn_beams(events, syllabic_beams) {
         let first = chords[0];
         let last = chords[chords.len() - 1];
+        if events[first].1.grace {
+            for &index in &group {
+                plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
+            }
+            crate::grace_beams::plan(
+                events,
+                &group,
+                up,
+                system_y,
+                mag,
+                &mut plan.items,
+                &mut plan.stems,
+            );
+            continue;
+        }
         // Override every chord of the group with the beam direction
         // (`beamlayout.cpp:169-199`, `layout1`). `ChordLayout::layoutStem`
         // then recomputes each stem with that direction
@@ -3413,7 +3429,7 @@ fn place_ledger_lines(
 /// The constant is calibrated against the 4.7.4 SVG for a normal head
 /// (`stemUpSE` 40 / `stemDownNW` -42 font units); other heads shift by the
 /// difference of their own anchors.
-fn stem_anchor_offset(head: &str, up: bool) -> i32 {
+pub(crate) fn stem_anchor_offset(head: &str, up: bool) -> i32 {
     let (name, baseline) = if up {
         ("stemUpSE", 40)
     } else {
