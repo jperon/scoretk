@@ -4514,8 +4514,28 @@ fn place_directions(
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
         if at == hairpins_at {
             let start = out.items.len();
-            crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
-            base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
+            let drawn = crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
+            let end = out.items.len();
+            crate::snapping::align(out, &attached, &drawn);
+            // Rebuilt, not completed: the signs just moved must leave no ink
+            // at their old place (`SystemLayout::updateSkylineForElement`).
+            base = hairpin_base.clone();
+            base.merge(skyline_from_items(
+                &out.items[start..end],
+                out,
+                y,
+                spec,
+                true,
+            ));
+            for a in &attached {
+                base.merge(skyline_from_items(
+                    &out.items[a.items.clone()],
+                    out,
+                    y,
+                    spec,
+                    true,
+                ));
+            }
         }
         let Some(&(measure, index)) = entry else {
             continue;
@@ -5070,6 +5090,33 @@ fn place_directions(
                 drawn_baseline = Some(baseline);
             }
         }
+        // `TLayout::layoutExpression`: beside the dynamic of its segment.
+        let mut snapped_to = None;
+        if matches!(
+            direction.kind,
+            DirectionKind::StaffText {
+                style: FreeTextStyle::Expression,
+                ..
+            }
+        ) {
+            let dynamic = attached
+                .iter()
+                .position(|a| a.dynamic && a.at == (atom.ordinal, direction.segment));
+            if let Some(index) = dynamic.filter(|&i| attached[i].below == below) {
+                let offset_x = direction
+                    .offset
+                    .map_or(0, |(dx, _)| staff_len(dx, staff_mag));
+                crate::snapping::place_beside(
+                    out,
+                    start,
+                    &attached[index],
+                    spec.dynamics_size.unwrap_or(1.0),
+                    offset_x,
+                    staff_mag,
+                );
+                snapped_to = Some(index);
+            }
+        }
         let mut moved = 0;
         if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
             // A LilyPond `ChordNames` line keeps one baseline for every
@@ -5179,11 +5226,37 @@ fn place_directions(
             }
         );
         if dynamic || expression {
+            let centre = crate::snapping::optical_centre(
+                &out.items[start..],
+                dynamic,
+                spec.dynamics_size.unwrap_or(1.0),
+                text_font_em(spec, FreeTextStyle::Expression.font_size(), true),
+            );
+            let Some(centre) = centre else {
+                continue;
+            };
+            let forte = matches!(
+                direction.kind,
+                DirectionKind::Dynamic {
+                    glyph: "dynamicForte"
+                        | "dynamicMF"
+                        | "dynamicFF"
+                        | "dynamicFFF"
+                        | "dynamicFFFF"
+                        | "dynamicFFFFF"
+                        | "dynamicFFFFFF"
+                        | "dynamicSforzando1"
+                        | "dynamicRinforzando"
+                }
+            );
             attached.push(crate::hairpins::Attached {
                 at: (atom.ordinal, direction.segment),
                 below,
                 dynamic,
                 items: start..out.items.len(),
+                centre,
+                forte,
+                snapped_to,
             });
         } else {
             hairpin_base.merge(shape.clone());

@@ -30,6 +30,7 @@
 //! A dynamic or an expression at either end makes room for itself
 //! (`manageHairpinSnapping`, `tlayout.cpp:3043-3109`). The model keeps no
 //! voice for a direction, so any one of the staff on the same side counts.
+//! [`crate::snapping`] then aligns a hairpin with what it snapped to.
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -71,6 +72,12 @@ pub(crate) struct Attached {
     pub dynamic: bool,
     /// Its display items.
     pub items: Range<usize>,
+    /// y of its optical centre (`AlignmentLayout::yOpticalCenter`).
+    pub centre: i32,
+    /// A dynamic ending with a forte sign (kerning of an expression).
+    pub forte: bool,
+    /// The dynamic an expression snapped to, as an index in the same list.
+    pub snapped_to: Option<usize>,
 }
 
 impl Attached {
@@ -194,6 +201,28 @@ fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
     start_anchor(score, tick)
 }
 
+/// What a drawn hairpin snapped to on its start side.
+#[derive(Clone, Copy)]
+pub(crate) enum SnapBefore {
+    /// Index in the list of dynamics and expressions.
+    Text(usize),
+    /// [`HairpinAtom::id`] of the preceding hairpin.
+    Hairpin(u32),
+}
+
+/// A hairpin drawn on the system.
+pub(crate) struct DrawnHairpin {
+    pub id: u32,
+    pub above: bool,
+    /// Its display items.
+    pub items: Range<usize>,
+    /// y of its axis.
+    pub centre: i32,
+    pub before: Option<SnapBefore>,
+    /// Index of the dynamic or expression it snapped to at its end.
+    pub after: Option<usize>,
+}
+
 /// The system a staff's hairpins are drawn on, in page coordinates.
 pub(crate) struct HairpinPage<'a> {
     /// Atoms of the system's measures, for this staff.
@@ -256,7 +285,8 @@ pub(crate) fn place_system(
     page: &HairpinPage<'_>,
     skyline: &Skyline,
     attached: &[Attached],
-) {
+) -> Vec<DrawnHairpin> {
+    let mut drawn = Vec::new();
     let mut hairpins: Vec<HairpinAtom> = Vec::new();
     for atom in page.atoms {
         for hairpin in &atom.hairpins {
@@ -266,10 +296,10 @@ pub(crate) fn place_system(
         }
     }
     hairpins.sort_by_key(|h| h.id);
-    for hairpin in hairpins {
+    for &hairpin in &hairpins {
         // `layoutSystemSLine`: the part of the hairpin on this system.
         let (Some(first), Some(last)) = (page.atoms.first(), page.atoms.last()) else {
-            return;
+            break;
         };
         let begins = hairpin.start.measure >= first.ordinal;
         let ends = hairpin.end.measure <= last.ordinal;
@@ -292,11 +322,27 @@ pub(crate) fn place_system(
         let snapped = |at: Option<(usize, u16)>, dynamic: bool| {
             attached
                 .iter()
-                .filter(|a| Some(a.at) == at && a.below != above)
-                .max_by_key(|a| a.dynamic == dynamic)
+                .enumerate()
+                .filter(|(_, a)| Some(a.at) == at && a.below != above)
+                .max_by_key(|(_, a)| a.dynamic == dynamic)
         };
         let before = snapped(hairpin.snap_start, false).filter(|_| begins);
         let after = snapped(hairpin.snap_end, true).filter(|_| ends);
+        let (before_index, after_index) = (before.map(|a| a.0), after.map(|a| a.0));
+        let (before, after) = (before.map(|a| a.1), after.map(|a| a.1));
+        // `findElementToSnapBefore`: failing a text, the hairpin of the same
+        // side ending where this one starts.
+        let link = before_index.map(SnapBefore::Text).or_else(|| {
+            let start = hairpin.snap_start.filter(|_| begins)?;
+            hairpins
+                .iter()
+                .find(|h| {
+                    h.id != hairpin.id
+                        && h.snap_end == Some(start)
+                        && (h.above || page.vocal_above) == above
+                })
+                .map(|h| SnapBefore::Hairpin(h.id))
+        });
         let distance = staff_len(DYNAMICS_DISTANCE, page.staff_mag);
         let (mut x, mut end) = (x, end);
         if let Some((_, right)) = before.and_then(|a| a.edges(out)) {
@@ -361,6 +407,7 @@ pub(crate) fn place_system(
         };
         out.set_measure(measure, page.part);
         out.set_note(None);
+        let first_item = out.items.len();
         // Horizontal lengths of the tip follow the staff's spatium here;
         // the staff pass scales the vertical ones.
         let tip_width = staff_len(2 * radius, page.staff_mag);
@@ -387,7 +434,16 @@ pub(crate) fn place_system(
             };
             push_circle(out, (middle, centre + LINE_WIDTH / 2), page.staff_mag);
         }
+        drawn.push(DrawnHairpin {
+            id: hairpin.id,
+            above,
+            items: first_item..out.items.len(),
+            centre: page.y + line,
+            before: link,
+            after: after_index,
+        });
     }
+    drawn
 }
 
 /// The `niente` circle (`drawEllipse` with the line's pen, `tdraw.cpp:1908`)
