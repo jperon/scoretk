@@ -4523,3 +4523,24 @@ Measured (`scripts/oracle/engrave`, `Articulation` row):
 - On `signe-articulations` the oracle pairs by x, which the fixed horizontal
   spacing crosses. Paired in score order, 49 of the 50 signs are within
   0.1 sp; the other is an accent 0.35 sp off under a slur end.
+
+## 65. The "several voices" test (engrave-voices, 2026-12-23)
+
+`Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`) is not
+"another voice than mine sounds": it scans voices 2 to 4 only, never the first,
+the querying chord's own voice included, so a lone second-voice chord already
+has voices. Gap and invisible rests do not count. `src/voices.rs` holds the
+test, used for chord and grace stems, slur direction
+(`slurtielayout.cpp:2609-2618`), tie direction (`:3025-3029`, stem side) and
+rest n-olets (`tupletlayout.cpp:231-241`, whole-measure `MStaff` flag).
+Articulations, rests and beams already applied it.
+
+Limits:
+
+- The model has no stem, hook or beam visibility: a stemmed chord always
+  counts.
+- The whole-measure rule of tablature staves is not ported.
+- The beam and articulation tests still compare nominal durations, ignoring
+  n-olet ratios.
+- Voice 3 slurs stay above (deliberate, MuseScore puts them below), and the
+  single-note tie with mixed stems (`:3030-3037`) is not ported.
