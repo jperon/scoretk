@@ -49,8 +49,11 @@ files and writes SVGs into an unversioned output directory.
      local y repeats on every system of the page, so grouping by local y
      merged all systems and produced negative measure widths. Double/final
      bar lines (two MuseScore strokes 0.6-1.1 sp apart, two scoretk
-     rectangles 0.37 sp apart) count as one boundary; a plain start bar
-     line is not drawn by MuseScore and is not counted either.
+     rectangles 0.37 sp apart) count as one boundary. MuseScore draws a
+     start bar line at the left edge of every staff of a multi-staff system
+     (scoretk does not draw it on ungrouped staves yet): it is discarded,
+     and the staff lines' left edge is the first boundary of every system,
+     so the first measure is measured on both sides.
    `worst.py <out> [count]` dumps the worst element-level differences (20 by
    default), unmatched elements included.
    The P5 figures compare the page count, the number of staff systems on

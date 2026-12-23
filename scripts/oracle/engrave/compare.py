@@ -38,6 +38,10 @@ from pathlib import Path
 SVG = "{http://www.w3.org/2000/svg}"
 NUMBERS = re.compile(r"-?\d+(?:\.\d+)?")
 TOL = 0.1
+# A bar line this close to the staff lines' left edge is the start bar line
+# MuseScore draws at the beginning of every staff of a multi-staff system
+# (local x about 0.08 sp), not a measure boundary.
+START_BARLINE_TOL = 0.7
 
 
 def pairs(text: str) -> list[tuple[float, float]]:
@@ -282,10 +286,7 @@ def parse_svg(path: Path) -> dict:
     # rectangles 0.37 sp apart: both are ONE measure boundary, so lines less
     # than 1.5 sp apart are merged at their leftmost stroke (MuseScore draws
     # the thin stroke at the measure's right edge and the thick one after
-    # it, `tdraw.cpp:752`). A plain
-    # start bar line is not counted either: MuseScore does not draw one at
-    # the beginning of a normal system, and counting scoretk's would shift
-    # every measure width by one boundary.
+    # it, `tdraw.cpp:752`).
     by_system: dict[int, list[float]] = {}
     for absolute_y, local_x, local_y in sorted(raw_barlines):
         # A bar line of a grand staff spans several staves, so its centre y
@@ -296,11 +297,20 @@ def parse_svg(path: Path) -> dict:
             key=lambda index: abs(absolute_y - (systems[index][2] + 2 * spatium)),
             default=0,
         ) if systems else 0
+        if local_x <= START_BARLINE_TOL:
+            # MuseScore draws a start bar line at the left edge of every
+            # staff of a multi-staff system; scoretk does not draw it on
+            # ungrouped staves yet. It is not a measure boundary, and keeping
+            # it on one side only would shift every measure width by one.
+            continue
         group = by_system.setdefault(key, [])
         if not group or local_x - group[-1] > 1.5:
             group.append(local_x)
-    # Consecutive system groups must be in reading order (top to bottom).
-    result["barlines_by_system"] = [by_system[key] for key in sorted(by_system)]
+    # The staff lines' left edge is the first boundary of every system, so
+    # the first measure is measured on both sides whether or not a start bar
+    # line was drawn. Consecutive system groups are in reading order
+    # (top to bottom).
+    result["barlines_by_system"] = [[0.0] + by_system[key] for key in sorted(by_system)]
     result["measure_widths"] = [
         round(right - left, 4)
         for bars in result["barlines_by_system"]
