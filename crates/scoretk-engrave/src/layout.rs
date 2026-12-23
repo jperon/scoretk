@@ -208,8 +208,9 @@ pub struct PageSpec {
     /// Place dynamics above vocal staves.
     // Source: MuseScore 4.7.4 `styledef.cpp` Sid::dynamicsHairpinsAboveForVocalStaves.
     pub dynamics_above_vocal_staves: bool,
-    /// Per-part vocal flag bitmask (instrument id starts with "voice").
-    // Source: MuseScore 4.7.4 `dom/dynamic.cpp` placement() uses staff vocal group.
+    /// Per-part vocal flag bitmask (see `is_vocal_instrument`).
+    // Source: MuseScore 4.7.4 `dom/engravingitem.cpp`
+    // setPlacementBasedOnVoiceAssignment() tests `isVocalInstrument()`.
     pub vocal_parts_mask: u64,
     /// Verovio `lyricSize` converted to a fixed em (1/1024 staff space).
     /// Overrides `lyric_font_size` in the lyric em only; `None` keeps the
@@ -505,7 +506,7 @@ impl PageSpec {
                 .iter()
                 .enumerate()
                 .fold(0u64, |mask, (i, part)| {
-                    if i < 64 && is_vocal_instrument_id(&part.instrument.id) {
+                    if i < 64 && is_vocal_instrument(&part.instrument) {
                         mask | (1u64 << i)
                     } else {
                         mask
@@ -4292,12 +4293,18 @@ fn tempo_run_width(
         .sum()
 }
 
-/// True for a vocal instrument (MuseScore group/id "voice").
-// Source: MuseScore 4.7.4 `dom/staff.cpp` isVocalStaff() / instrument group "voice"
-// (`engraving/dom/dynamic.cpp` placement() uses this for vocal staves).
-fn is_vocal_instrument_id(id: &str) -> bool {
-    let id = id.trim();
-    id == "voice" || id.starts_with("voice.") || id.starts_with("voice-")
+/// True for a vocal instrument (MuseScore 4.7.4
+/// `Instrument::isVocalInstrument`, `dom/instrument.cpp:792`): the family of the
+/// template is `voices` or `voice-groups`. Sources without a template
+/// identifier are judged on their MusicXML sound identifier.
+fn is_vocal_instrument(instrument: &scoretk_core::model::Instrument) -> bool {
+    match &instrument.musescore_id {
+        Some(id) => scoretk_core::instruments::VOCAL_TEMPLATE_IDS.contains(&id.as_str()),
+        None => {
+            let id = instrument.id.trim();
+            id == "voice" || id.starts_with("voice.") || id.starts_with("voice-")
+        }
+    }
 }
 
 /// Emits the segment annotations of one staff: dynamics below the staff,

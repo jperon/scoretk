@@ -15,3 +15,4 @@ scoretk-smufl = { path = "../scoretk-smufl" }
 [dev-dependencies]
 scoretk-lilypond-import = { path = "../scoretk-lilypond-import" }
 scoretk-musicxml-import = { path = "../scoretk-musicxml-import" }
+scoretk-musescore-import = { path = "../scoretk-musescore-import" }

@@ -143,6 +143,7 @@ fn piano(score: &mut Score) -> (PartId, StaffId) {
 
 fn piano_instrument() -> Instrument {
     Instrument {
+        musescore_id: None,
         id: "keyboard.piano".to_owned(),
         long_name: "Piano".to_owned(),
         short_name: "Pno.".to_owned(),
@@ -874,6 +875,7 @@ fn transposition_et_concert_pitch() {
     let mut score = Score::new();
     let part_id = score.add_part(Part::new("Bb Clarinet", "Bb Cl."));
     score.part_mut(part_id).instrument = Instrument {
+        musescore_id: None,
         id: "wind.reed.clarinet.bflat".to_owned(),
         long_name: "B♭ Clarinet".to_owned(),
         short_name: "Bb Cl.".to_owned(),
@@ -1291,6 +1293,7 @@ fn corpus_linked_ties() {
     let mut score = Score::new();
     let part_id = score.add_part(Part::new("Flute", "Fl."));
     score.part_mut(part_id).instrument = Instrument {
+        musescore_id: None,
         id: "wind.flutes.flute".to_owned(),
         long_name: "Flute".to_owned(),
         short_name: "Fl.".to_owned(),
@@ -1470,6 +1473,7 @@ fn corpus_paroles() {
     let mut score = Score::new();
     let part_id = score.add_part(Part::new("Voice", ""));
     score.part_mut(part_id).instrument = Instrument {
+        musescore_id: None,
         id: "voice.vocals".to_owned(),
         long_name: "Voice".to_owned(),
         short_name: String::new(),

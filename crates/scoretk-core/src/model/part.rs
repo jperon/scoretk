@@ -58,6 +58,13 @@ pub struct Instrument {
     /// Identifiant MusicXML / identifiant MuseScore de l'instrument, par
     /// exemple `"keyboard.piano"`.
     pub id: String,
+    /// MuseScore template identifier, the `id` attribute of `<Instrument>`
+    /// (`Instrument::m_id`), which gives the instrument family.
+    ///
+    /// `None` when the source has no such notion (MusicXML, LilyPond, ABC,
+    /// MIDI…); `Some("")` for a MuseScore source without the attribute. Only
+    /// engraving reads it.
+    pub musescore_id: Option<String>,
     /// Nom long de l'instrument.
     pub long_name: String,
     /// Nom court de l'instrument.
@@ -116,6 +123,7 @@ impl Instrument {
         let short_name = short_name.into();
         Self {
             id,
+            musescore_id: None,
             track_name: long_name.clone(),
             long_name,
             short_name,

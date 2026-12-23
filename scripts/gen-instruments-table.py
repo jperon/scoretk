@@ -31,8 +31,8 @@ l'import MIDI (choix du gabarit, transposition, clefs de concert) : c'est une
 donnée de modèle, sans logique de format, donc elle vit dans `scoretk-core`.
 
 Le second fichier XML est celui de **MuseScore 4.7.4**, la version qui produit
-les références : seules les clefs en sont extraites (4 bits par portée dans un
-`u16`, voir `CLEF_CODES`), car la copie 5.0 en diffère pour 13 instruments
+les références : en sont extraits les familles vocales, le nombre de portées et
+les clefs (4 bits par portée dans un `u16`, voir `CLEF_CODES`), car la copie 5.0 en diffère pour 13 instruments
 exotiques. Les clefs codées sont jointes aux gabarits du premier XML par
 identifiant, sans dépendre de l'ordre des instruments.
 """
@@ -94,6 +94,26 @@ ref_staves = {
     instr_id: max(1, min(4, int(instr.findtext('staves', '1') or '1')))
     for instr_id, instr in ref_by_id.items()
 }
+
+
+def family_of(instr, by_id, seen):
+    """`<family>` du gabarit, `init` copié puis surchargé comme dans le C++."""
+    family = None
+    for child in instr:
+        if child.tag == 'init' and child.text and child.text not in seen:
+            parent = by_id.get(child.text.strip())
+            if parent is not None:
+                family = family_of(parent, by_id, seen | {child.text})
+        elif child.tag == 'family':
+            family = child.text
+    return family
+
+
+# `Instrument::isVocalInstrument` (`dom/instrument.cpp:792`), familles 4.7.4.
+ref_vocal_ids = [
+    instr_id for instr_id, instr in ref_by_id.items()
+    if family_of(instr, ref_by_id, {instr_id}) in ('voices', 'voice-groups')
+]
 
 
 def _pitch_range(text, upper=False):
@@ -286,6 +306,14 @@ out.append('''/// Identifiant du gabarit préféré pour chaque programme GM 0-1
 pub const GM1_PREFERRED_IDS: [&str; 128] = [''')
 for preferred_id in preferred:
     out.append(f'    "{esc(preferred_id)}",')
+out.append('];')
+out.append('')
+out.append('''/// Identifiants des gabarits de MuseScore **4.7.4** dont la famille est
+/// `voices` ou `voice-groups` (`Instrument::isVocalInstrument`,
+/// `engraving/dom/instrument.cpp:792`).
+pub const VOCAL_TEMPLATE_IDS: &[&str] = &[''')
+for vocal_id in ref_vocal_ids:
+    out.append(f'    "{esc(vocal_id)}",')
 out.append('];')
 out.append('')
 out.append('''/// Vrai si le gabarit porte le programme MIDI donné.

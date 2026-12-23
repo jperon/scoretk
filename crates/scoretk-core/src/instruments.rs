@@ -13844,6 +13844,29 @@ pub const GM1_PREFERRED_IDS: [&str; 128] = [
     "cannon",
 ];
 
+/// Identifiants des gabarits de MuseScore **4.7.4** dont la famille est
+/// `voices` ou `voice-groups` (`Instrument::isVocalInstrument`,
+/// `engraving/dom/instrument.cpp:792`).
+pub const VOCAL_TEMPLATE_IDS: &[&str] = &[
+    "boy-soprano",
+    "soprano",
+    "soprano-c-clef",
+    "mezzo-soprano",
+    "mezzo-soprano-c-clef",
+    "countertenor",
+    "alto",
+    "alto-c-clef",
+    "contralto",
+    "tenor",
+    "tenor-c-clef",
+    "baritone",
+    "baritone-c-clef",
+    "voice",
+    "bass",
+    "women",
+    "men",
+];
+
 /// Vrai si le gabarit porte le programme MIDI donné.
 pub fn template_has_program(template: &Template, program: u8) -> bool {
     template.program_mask & (1u128 << u32::from(program)) != 0

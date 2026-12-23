@@ -156,6 +156,13 @@ pub fn read_score(container: &MsczContainer) -> Result<Score> {
             apply_style_file(&mut score, mss)?;
         }
     }
+    // MuseScore 4.7.4 fixes the direction of the dynamics and hairpins of a
+    // file older than 4.40 when reading it (measured with `mscore`, changing
+    // only the version): the vocal rule never moves them, even with the style
+    // value set. Explicit placements are kept.
+    if version.as_u32() < 440 {
+        score.engraving.style.dynamics_above_vocal_staves = false;
+    }
     // `Measure::checkMeasure` est appelé juste après la lecture de chaque
     // mesure par MuseScore ; les silences « gap » qui en résultent font
     // avancer le curseur d'export (`<forward>`/`<backup>`).
