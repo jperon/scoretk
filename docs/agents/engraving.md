@@ -4542,7 +4542,6 @@ Limits:
 - The whole-measure rule of tablature staves is not ported.
 - The beam and articulation tests still compare nominal durations, ignoring
   n-olet ratios.
-- Voice 3 slurs stay above (deliberate, MuseScore puts them below).
 
 Without voices, `src/tie_direction.rs` ports the rest of
 `SlurTieLayout::calculateDirection(Tie*)` (`slurtielayout.cpp:3005-3125`):
@@ -4564,3 +4563,17 @@ before systems exist; `ChordAtom::stem_up` itself is unchanged. `isOverBeams`
   `<Beam>`).
 - A beam crossing a barline that is also a system break is drawn per system by
   `plan_beams`, while the curves take the direction of the whole group.
+
+`src/slur_direction.rs` ports `SlurTieLayout::computeUp(Slur*)` and
+`isDirectionMixture` (`slurtielayout.cpp:2566-2636`, `:2902-2943`), replacing
+the stem majority: a slur opposes the stem of its first chord or rest (an
+unbeamed rest counts as up, `chordlayout.cpp:1620`); with voices, any voice
+after the first goes below, voice 3 included; else it goes above when the
+stems of its voice differ between its ends. A cross-staff beam at the start
+puts it above. On the same corpus this turns one slur, `v3/moonlight` bar 33,
+now above like the 4.7.4 SVG.
+
+- A slur cannot end on a grace note: `SpannerAnchor` has a tick and a track
+  only, and the 4.x reader drops `<grace>` in `<location>`. The grace rules
+  are ported and unit-tested, unreachable from a document.
+- The drum staff and cross-system `computeUp` calls are not needed.
