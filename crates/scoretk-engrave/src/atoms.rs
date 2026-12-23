@@ -43,6 +43,7 @@ use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
 use crate::curves::{Curve, CurveEnd, NotePlace};
+use crate::hairpins::HairpinAtom;
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
@@ -618,6 +619,7 @@ impl Default for MeasureAtom {
             directions: Vec::new(),
             mid_bars: Vec::new(),
             curves: Vec::new(),
+            hairpins: Vec::new(),
         }
     }
 }
@@ -739,6 +741,8 @@ pub struct MeasureAtom {
     /// Ties and slurs spanning this measure, copied to every measure they
     /// cross so a page can draw them without the score.
     pub curves: Vec<Curve>,
+    /// Hairpins spanning this measure, like `curves`.
+    pub hairpins: Vec<HairpinAtom>,
 }
 
 impl MeasureAtom {
@@ -4911,6 +4915,7 @@ fn compute_staff(
             directions,
             mid_bars,
             curves: Vec::new(),
+            hairpins: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final
@@ -4949,6 +4954,7 @@ fn compute_staff(
         }
     }
     crate::curves::attach(score, staff_index, &mut atoms, &note_places);
+    crate::hairpins::attach(score, staff_index, &mut atoms);
     mark_tuplet_extents(&mut atoms);
     atoms
 }

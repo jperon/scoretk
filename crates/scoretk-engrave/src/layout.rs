@@ -1768,7 +1768,7 @@ pub struct SharedMeasure {
 }
 
 impl SharedMeasure {
-    fn end(&self) -> i32 {
+    pub(crate) fn end(&self) -> i32 {
         self.xs.last().copied().unwrap_or(0)
     }
 }
@@ -4419,7 +4419,7 @@ fn place_directions(
     // the tempo's own segment, which `layoutTempoText` reads to place the
     // tempo beside it (`tlayout.cpp:5580-5598`), so that mark is laid out
     // first, in pass 0.
-    order.sort_by_key(|&(measure, index)| {
+    let pass = |&(measure, index): &(usize, usize)| {
         let atom = &atoms[system.first + measure];
         let direction = &atom.directions[index];
         match &direction.kind {
@@ -4434,8 +4434,34 @@ fn place_directions(
             }
             _ => 0,
         }
-    });
-    for (measure, index) in order {
+    };
+    order.sort_by_key(pass);
+    // Hairpins follow the dynamics of the whole system and precede tempo
+    // texts and marks (`systemlayout.cpp:985-1020,1276`). They ignore the
+    // dynamics, so they get their own skyline.
+    let hairpins_at = order.partition_point(|entry| pass(entry) == 0);
+    let mut hairpin_base = base.clone();
+    let hairpin_page = crate::hairpins::HairpinPage {
+        atoms: &atoms[system.first..system.first + system.count],
+        grids,
+        measure_xs: &measure_xs,
+        y,
+        part,
+        vocal_above: spec.dynamics_above_vocal_staves
+            && part < 64
+            && (spec.vocal_parts_mask & (1u64 << part)) != 0,
+        staff_mag,
+    };
+    // The end of the list is a step of its own, for a system without tempo.
+    for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
+        if at == hairpins_at {
+            let start = out.items.len();
+            crate::hairpins::place_system(out, &hairpin_page, &hairpin_base);
+            base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
+        }
+        let Some(&(measure, index)) = entry else {
+            continue;
+        };
         let atom = &atoms[system.first + measure];
         let measure_x = measure_xs[measure];
         let event_offset = event_offsets[measure];
@@ -5085,7 +5111,11 @@ fn place_directions(
                 }
             }
         }
-        base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
+        let shape = skyline_from_items(&out.items[start..], out, y, spec, true);
+        if !matches!(direction.kind, DirectionKind::Dynamic { .. }) {
+            hairpin_base.merge(shape.clone());
+        }
+        base.merge(shape);
     }
 }
 

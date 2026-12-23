@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Port of `src/engraving/rendering/score/tlayout.cpp` of MuseScore Studio
+// 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and others, modified
+// (rewritten in Rust) in 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Hairpins: one test per rule. Expected values come from the 4.7.4 sources
+//! (`styledef.cpp`, `tlayout.cpp`, `autoplace.cpp`, `hairpin.cpp`) or from
+//! its SVG export of `hairpin_simple.mscx`, as each test says.
+
+use scoretk_core::model::{
+    Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Hairpin, HairpinType,
+    Measure, Note, Part, Placement, Score, Segment, SegmentItem, SegmentType, Spanner,
+    SpannerAnchor, SpannerType, Staff, Track,
+};
+use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
+
+const SP: i32 = 1024;
+/// `hairpinLineWidth` 0.12 sp.
+const WIDTH: i32 = SP * 12 / 100;
+/// Half of `hairpinHeight` 1.15 sp.
+const HALF: i32 = SP * 115 / 200;
+
+/// One stroke: centre line from `(x1, y1)` to `(x2, y2)`, y from the top line
+/// of the first staff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stroke {
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+}
+
+/// `measures` 4/4 measures of four quarters of MIDI pitch `pitch`.
+fn score(measures: i64, pitch: u8) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    for index in 0..measures {
+        let start = Fraction::new(index * 4, 4);
+        let mut measure = Measure::new(index as usize, start, Fraction::new(4, 4));
+        if index == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, start, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        for beat in 0..4 {
+            let note = score.add_note(Note::new(
+                pitch,
+                match pitch {
+                    57 => 17,
+                    60 => 14,
+                    _ => 15,
+                },
+            ));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut chord_rest = ChordRest::chord(Duration::quarter());
+            chord_rest.kind = ChordRestKind::Chord(chord);
+            let mut segment = Segment::new(
+                SegmentType::ChordRest,
+                Fraction::new(index * 4 + beat, 4),
+                1,
+            );
+            segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+            measure.add_segment(segment);
+        }
+        score.add_measure(measure);
+    }
+    score
+}
+
+/// Adds a hairpin from quarter `from` to quarter `to`.
+fn hairpin(score: &mut Score, kind: HairpinType, from: i64, to: i64) -> &mut Spanner {
+    let track = Track::from_raw(0);
+    let mut spanner = Spanner::new(
+        SpannerType::Hairpin(kind),
+        SpannerAnchor::new(Fraction::new(from, 4), track),
+        SpannerAnchor::new(Fraction::new(to, 4), track),
+    );
+    spanner.hairpin = Some(Hairpin::new());
+    let id = score.add_spanner(spanner);
+    score.spanner_mut(id)
+}
+
+fn engrave(score: &Score) -> DisplayList {
+    Engraver::new(score, PageSpec::from_score(score))
+        .expect("engrave")
+        .page(0)
+}
+
+fn staff_top(list: &DisplayList) -> i32 {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine)
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some(y + h / 2),
+            _ => None,
+        })
+        .expect("staff lines")
+}
+
+fn strokes(list: &DisplayList) -> Vec<Stroke> {
+    let top = staff_top(list);
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Hairpin)
+        .filter_map(|item| match item.geometry {
+            Geometry::Beam {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+            } => Some(Stroke {
+                x1,
+                y1: y1 + width / 2 - top,
+                x2,
+                y2: y2 + width / 2 - top,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Left edges of the noteheads, in order.
+fn heads(list: &DisplayList) -> Vec<i32> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead)
+        .filter_map(|item| item.bbox(list))
+        .map(|b| b.0)
+        .collect()
+}
+
+fn near(a: i32, b: i32) {
+    assert!((a - b).abs() <= 2, "{a} != {b}");
+}
+
+/// `styledef.cpp:281-288`: 1.75 sp under the bottom line.
+const BELOW: i32 = 4 * SP + SP * 175 / 100;
+
+#[test]
+fn a_crescendo_opens_from_its_first_note_to_one_space_before_its_last() {
+    let mut score = score(2, 67);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3);
+    let page = engrave(&score);
+    let lines = strokes(&page);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let heads = heads(&page);
+    for line in &lines {
+        // `Hairpin::linePos`: the start segment, and one spatium before the
+        // end segment.
+        near(line.x1, heads[0]);
+        near(line.x2, heads[3] - SP);
+        near(line.y1, BELOW);
+    }
+    // Opening 1.15 sp (`styledef.cpp`, and 95.08/82.68 in the 4.7.4 SVG).
+    near(lines[1].y2 - lines[0].y2, 2 * HALF);
+    let width = page.items.iter().find_map(|item| match item.geometry {
+        Geometry::Beam { width, .. } if item.kind == ItemKind::Hairpin => Some(width),
+        _ => None,
+    });
+    assert_eq!(width, Some(WIDTH));
+}
+
+#[test]
+fn a_diminuendo_closes_on_its_end() {
+    let mut score = score(2, 67);
+    hairpin(&mut score, HairpinType::Diminuendo, 0, 3);
+    let lines = strokes(&engrave(&score));
+    near(lines[1].y1 - lines[0].y1, 2 * HALF);
+    assert_eq!(lines[0].y2, lines[1].y2);
+}
+
+#[test]
+fn a_hairpin_ending_on_a_barline_stops_one_space_before_it() {
+    let mut score = score(2, 67);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 4);
+    let page = engrave(&score);
+    let bar = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| item.bbox(&page))
+        .map(|b| b.0)
+        .min()
+        .expect("barline");
+    // `Hairpin::linePos(Grip::END)` takes the `EndBarLine` segment.
+    near(strokes(&page)[0].x2, bar - SP);
+}
+
+#[test]
+fn a_vocal_staff_takes_its_hairpin_above() {
+    let mut score = score(1, 67);
+    score.parts[0].instrument.id = "voice.soprano".into();
+    score.engraving.style.dynamics_above_vocal_staves = true;
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3);
+    let lines = strokes(&engrave(&score));
+    // `hairpinPosAbove` -1.75 sp (`styledef.cpp:758` selects the side). The
+    // up stems stay below that line's box.
+    assert!(lines[0].y1 <= -SP * 175 / 100 + 2, "{lines:?}");
+}
+
+#[test]
+fn an_explicit_placement_above_is_kept() {
+    let mut score = score(1, 60);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3)
+        .hairpin
+        .as_mut()
+        .unwrap()
+        .placement = Placement::Above;
+    near(strokes(&engrave(&score))[0].y1, -SP * 175 / 100);
+}
+
+#[test]
+fn a_low_note_pushes_the_hairpin_down() {
+    let mut score = score(1, 57);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3);
+    let page = engrave(&score);
+    let top = staff_top(&page);
+    let lowest = page
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::Notehead | ItemKind::Stem))
+        .filter_map(|item| item.bbox(&page))
+        .map(|b| b.3 - top)
+        .max()
+        .unwrap();
+    // `autoplaceSpannerSegment`: the box top is `hairpinMinDistance` (0.7 sp)
+    // under the skyline.
+    let box_top = strokes(&page)[0].y1 - HALF - WIDTH / 2;
+    assert!(box_top + HALF + WIDTH / 2 > BELOW);
+    assert!(
+        (box_top - lowest - SP * 7 / 10).abs() <= WIDTH,
+        "{box_top} {lowest}"
+    );
+}
+
+#[test]
+fn a_small_staff_scales_the_hairpin() {
+    let mut score = score(1, 67);
+    score.staves[0].small = true;
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3);
+    let page = engrave(&score);
+    let lines = strokes(&page);
+    // `smallStaffMag` 0.7 (`styledef.cpp`): every vertical length follows the
+    // staff's spatium (`Staff::staffMag`).
+    near(lines[0].y1, BELOW * 716 / 1024);
+    near(lines[1].y2 - lines[0].y2, 2 * HALF * 716 / 1024);
+}
+
+#[test]
+fn an_invisible_hairpin_is_not_drawn() {
+    let plain = score(1, 67);
+    let mut hidden = plain.clone();
+    hairpin(&mut hidden, HairpinType::Crescendo, 0, 3).visible = false;
+    assert_eq!(engrave(&hidden).items, engrave(&plain).items);
+}
+
+#[test]
+fn a_score_without_hairpin_has_no_hairpin_item() {
+    let page = engrave(&score(2, 67));
+    assert!(strokes(&page).is_empty());
+}
