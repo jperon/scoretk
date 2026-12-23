@@ -1233,7 +1233,7 @@ impl BeamGroups {
 
 /// Actual duration in MuseScore ticks (480 per quarter, 1920 per whole),
 /// used by `Groups::baseBeamMode` to find the beat subdivision.
-fn duration_ticks(duration: u8, dots: u8) -> i32 {
+pub(crate) fn duration_ticks(duration: u8, dots: u8) -> i32 {
     if duration < 2 {
         return 1920;
     }
@@ -1486,7 +1486,8 @@ pub(crate) fn auto_stem_up(lines: &[i32]) -> bool {
 }
 
 /// // Port of `chordlayout.cpp:1564-1588`: an explicit stem direction wins
-/// when there is no beam (P1 has no beams). With two voices on the staff the
+/// when there is no beam (P1 has no beams). When the staff has voices
+/// (`crate::voices`) the
 /// stems are forced by track parity (`computeUp`: `track() % 2 == 0`);
 /// otherwise the automatic rule applies.
 fn stem_up(lines: &[i32], explicit: StemDirection, multi_voice: bool, track: u32) -> bool {
@@ -2642,10 +2643,9 @@ fn chord_stem_up(
         .filter_map(|nid| score.notes.get(nid.index()))
         .map(|note| note_line(note.tpc, note.pitch, bottom))
         .collect();
-    let chord_len = duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
-    let multi_voice = voice_spans
-        .iter()
-        .any(|&(other, start, end)| other != voice && start < tick + chord_len && tick < end);
+    let chord_len = crate::voices::model_ticks(score, cr, 0);
+    let multi_voice =
+        crate::voices::has_voices(voice_spans.iter().copied(), tick, tick + chord_len);
     stem_up(&lines, chord.engraving.stem, multi_voice, voice)
 }
 
@@ -3221,13 +3221,9 @@ fn compute_staff(
                 }
             }
         }
-        // // Port of `Measure::hasVoices(staffIdx, tick, len)`
-        // (`measure.cpp:2360-2419`, consulted by `chordlayout.cpp:1584`):
-        // MuseScore forces stem directions by track parity only while two
-        // voices actually overlap in time. A measure merely *containing*
-        // two voices that never share a tick does not qualify: the notes
-        // keep their automatic (pitch-based) direction, which is what the
-        // choral staves of a four-part score require.
+        // Spans of the elements `Measure::hasVoices` sees (`crate::voices`),
+        // consulted by `chordlayout.cpp:1584`: stems follow the track parity
+        // only while a voice other than the first sounds.
         let mut voice_spans: alloc::vec::Vec<(u32, i32, i32)> = alloc::vec::Vec::new();
         // `Groups::actualBeamMode` scans the whole measure on the chord's
         // track for its beat subdivision (`groups.cpp:181-192`): the shortest
@@ -3242,9 +3238,11 @@ fn compute_staff(
                 }
                 if let SegmentItem::ChordRest(cr) = item {
                     let voice = track.voice() as u32;
-                    let len =
-                        duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
-                    voice_spans.push((voice, start, start + len));
+                    if crate::voices::counts(score, cr) {
+                        let measure_ticks = measure.len.ticks(1920) as i32;
+                        let len = crate::voices::model_ticks(score, cr, measure_ticks);
+                        voice_spans.push((voice, start, start + len));
+                    }
                     if time_denominator == 4 && segment.kind == SegmentType::ChordRest {
                         let beat = (start / 480).max(0) as usize;
                         let beats = match beat_subdivisions
@@ -4033,14 +4031,17 @@ fn compute_staff(
                                     let g_duration = duration_code(grace.duration.kind);
                                     // // Port of `ChordLayout::computeUp`
                                     // (`chordlayout.cpp:1584-1595`): a grace
-                                    // note points up unless voices share
-                                    // the staff.
-                                    let main_len =
-                                        duration_ticks(duration, cr.duration.dots).max(1);
-                                    let multi_voice =
-                                        voice_spans.iter().any(|&(voice, start, end)| {
-                                            voice != track && start < tick + main_len && tick < end
-                                        });
+                                    // note points up unless the staff has
+                                    // voices. Its interval starts on the main
+                                    // chord (`engravingitem.cpp:578-590`) and
+                                    // lasts its own duration.
+                                    let grace_len =
+                                        duration_ticks(g_duration, grace.duration.dots).max(1);
+                                    let multi_voice = crate::voices::has_voices(
+                                        voice_spans.iter().copied(),
+                                        tick,
+                                        tick + grace_len,
+                                    );
                                     let g_up = match grace.chord.engraving.stem {
                                         StemDirection::Up => true,
                                         StemDirection::Down => false,
@@ -4117,10 +4118,12 @@ fn compute_staff(
                             let lines: Vec<i32> = notes.iter().map(|n| n.line).collect();
                             let chord_x = x;
                             let heads: Vec<&str> = notes.iter().map(|n| n.head).collect();
-                            let chord_len = duration_ticks(duration, cr.duration.dots).max(1);
-                            let multi_voice = voice_spans.iter().any(|&(voice, start, end)| {
-                                voice != track && start < tick + chord_len && tick < end
-                            });
+                            let chord_len = crate::voices::model_ticks(score, cr, 0);
+                            let multi_voice = crate::voices::has_voices(
+                                voice_spans.iter().copied(),
+                                tick,
+                                tick + chord_len,
+                            );
                             let up = stem_up(&lines, chord.engraving.stem, multi_voice, track);
                             record_note_places(
                                 &mut note_places,

@@ -79,6 +79,7 @@ pub mod style;
 mod timesig;
 pub mod tuplet;
 pub mod vertical;
+mod voices;
 
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use breaking::SystemPlan;
