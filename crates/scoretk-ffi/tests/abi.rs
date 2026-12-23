@@ -41,14 +41,23 @@ const HEIGHT: u32 = 800;
 
 /// FNV-1a of page 0 of `v3/voices.mscx` at 600 × 800, default settings.
 ///
-/// The system-initial bar line changed with commit `55bc3a67` ("draw one
+/// The rests of page 0 moved with the port of `RestLayout` rest placement
+/// (merge `99a3e25e`): measure rests of a staff holding several voices move
+/// away from the other voices by whole lines, a measure rest hangs from its
+/// line and a quarter rest of the last staff sits lower. The measure rest now
+/// above the first staff is the topmost ink, so the whole system is drawn
+/// 27 to 28 px lower. Verified by rendering page 0 at `609633da` and after that
+/// merge and comparing the images: once the old one is shifted by that offset
+/// (1 px tolerance), pixels differ only on rests.
+///
+/// Earlier, the system-initial bar line changed with commit `55bc3a67` ("draw one
 /// system-initial bar line across all visible staves"): on page 0 it used to
 /// end at the second staff and now reaches the last one (SVG height
 /// 14439 → 28783, same x and y). Verified by rendering page 0 at `b998e21d`
 /// and after that commit and comparing both the SVG (this one element differs)
 /// and the images (pixels differ only in x 198..200, y 492..688).
 ///
-/// Earlier, the engraving of instrument names changed with commit `d8be2719`
+/// Before that, the engraving of instrument names changed with commit `d8be2719`
 /// ("aligner les noms d'instruments sur la largeur maximale des crochets"): a
 /// name is now shifted left by the system's maximum bracket width instead of the
 /// staff's own brackets, so a name on a staff covered by a bracket defined
@@ -58,7 +67,7 @@ const HEIGHT: u32 = 800;
 /// and brackets are unchanged. Verified by rendering page 0 before and after
 /// that commit and comparing the images.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0xc921_2e0e_c314_b366;
+const EXPECTED_PAGE0_FNV1A: u64 = 0x2e08_be4e_fef3_c8ce;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

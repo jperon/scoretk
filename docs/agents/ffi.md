@@ -197,7 +197,13 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `c9212e0ec314b366`; it changed from
+seed. The expected checksum is now `2e08be4efef3c8ce`; it changed from
+`c9212e0ec314b366` with the port of `RestLayout` rest placement (merge
+`99a3e25e`): rests move on page 0 and, the measure rest above the first staff
+now being the topmost ink, the whole system is drawn 27 to 28 px lower
+(verified on the images: once the old one is shifted, pixels differ only on
+rests). The device values above predate this change. Before that it was
+`c9212e0ec314b366`, changed from
 `ebb667be4e5ca190` with commit `55bc3a67` (the system-initial bar line of page 0
 now spans all visible staves instead of stopping at the second one; no other
 SVG element differs). Before that it was `ebb667be4e5ca190`, changed from
