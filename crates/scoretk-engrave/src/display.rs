@@ -94,6 +94,8 @@ pub enum ItemKind {
     /// N-olet: its number as Edwin text and/or its bracket
     /// (`TDraw::draw(const Tuplet*)`, `tdraw.cpp:3263-3300`).
     Tuplet,
+    /// One stroke or tip of a hairpin (`TDraw::draw(HairpinSegment*)`).
+    Hairpin,
 }
 
 impl ItemKind {
@@ -130,6 +132,7 @@ impl ItemKind {
             Self::Slur => "Slur",
             Self::Articulation => "Articulation",
             Self::Tuplet => "Tuplet",
+            Self::Hairpin => "HairpinSegment",
         }
     }
 }

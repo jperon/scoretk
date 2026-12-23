@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Port of `src/engraving/rendering/score/tlayout.cpp`
+// (`layoutHairpinSegment`, `layoutSystemSLine`), of
+// `src/engraving/rendering/score/autoplace.cpp` (`autoplaceSpannerSegment`)
+// and of `src/engraving/dom/hairpin.cpp` (`Hairpin::linePos`) of MuseScore
+// Studio 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and others,
+// modified (rewritten in Rust) in 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Hairpins (crescendo and diminuendo wedges), resolved against the compact
+//! atoms like the curves of [`crate::curves`]: [`attach`] stores each hairpin
+//! of a staff in the measures it spans, [`place_system`] draws it on a system.
+//! Hairpins drawn as a line with a text (`cresc.`) are not handled.
+//!
+//! A dynamic or an expression at either end makes room for itself
+//! (`manageHairpinSnapping`, `tlayout.cpp:3043-3109`). The model keeps no
+//! voice for a direction, so any one of the staff on the same side counts.
+
+use alloc::vec::Vec;
+use core::ops::Range;
+
+use scoretk_core::model::{Placement, Score, SegmentType, SpannerType, Tick};
+
+use crate::atoms::MeasureAtom;
+use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
+use crate::layout::{shared_segment_x, staff_len, PageSpec, SharedMeasure};
+use crate::skyline::Skyline;
+use crate::style::{SP, STAFF_HEIGHT, THIN_BARLINE_WIDTH};
+
+/// `hairpinPosAbove`/`hairpinPosBelow` (`styledef.cpp:281-288`): 1.75 sp
+/// from the top line or from the bottom line.
+const OFFSET: i32 = SP * 175 / 100;
+/// Half of `hairpinHeight` (1.15 sp).
+const HALF_HEIGHT: i32 = SP * 115 / 200;
+/// Half of `hairpinContHeight` (0.5 sp): the narrow side of a hairpin
+/// broken between two systems.
+const HALF_CONT_HEIGHT: i32 = SP / 4;
+/// Radius of the `niente` circle: half of 0.6 sp (`tlayout.cpp:2942-2944`).
+const TIP_RADIUS: i32 = SP * 3 / 10;
+/// `lineEndToBarlineDistance` (`styledef.cpp:577`, 0.25 sp).
+const LINE_END_DISTANCE: i32 = SP / 4;
+/// `hairpinLineWidth` (0.12 sp).
+const LINE_WIDTH: i32 = SP * 12 / 100;
+/// `hairpinMinDistance` (`styledef.cpp:1962`, 0.7 sp).
+const MIN_DISTANCE: i32 = SP * 7 / 10;
+
+/// `autoplaceHairpinDynamicsDistance` (`styledef.cpp:754`, 0.5 sp).
+const DYNAMICS_DISTANCE: i32 = SP / 2;
+
+/// A dynamic or an expression drawn on the system.
+pub(crate) struct Attached {
+    /// Measure ordinal and source segment of the annotation.
+    pub at: (usize, u16),
+    pub below: bool,
+    /// `false` for an expression.
+    pub dynamic: bool,
+    /// Its display items.
+    pub items: Range<usize>,
+}
+
+impl Attached {
+    /// Left and right edges of the drawn annotation.
+    fn edges(&self, out: &DisplayList) -> Option<(i32, i32)> {
+        out.items[self.items.clone()]
+            .iter()
+            .filter_map(|item| item.bbox(out))
+            .fold(None, |edges, (x0, _, x1, _)| {
+                Some(edges.map_or((x0, x1), |(l, r): (i32, i32)| (l.min(x0), r.max(x1))))
+            })
+    }
+}
+
+/// A position of the score, in atom coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HairpinAnchor {
+    /// 0-based measure ordinal (`MeasureAtom::ordinal`).
+    pub measure: usize,
+    /// Source segment index; `None` for the bar line closing the measure.
+    pub segment: Option<u16>,
+}
+
+/// One hairpin, stored in every measure it spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HairpinAtom {
+    /// Unique within one staff.
+    pub id: u32,
+    pub crescendo: bool,
+    /// Circled tip (`hairpinCircledTip`).
+    pub niente: bool,
+    /// Explicit `<direction>up`; otherwise the staff decides.
+    pub above: bool,
+    pub start: HairpinAnchor,
+    pub end: HairpinAnchor,
+    /// Segments whose dynamic or expression the hairpin snaps to
+    /// (`findStartDynamicOrExpression`, `findEndDynamicOrExpression`).
+    pub snap_start: Option<(usize, u16)>,
+    pub snap_end: Option<(usize, u16)>,
+}
+
+/// Resolves the hairpins of one staff.
+pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
+    let mut id = 0;
+    for spanner in &score.spanners {
+        let SpannerType::Hairpin(kind) = spanner.kind else {
+            continue;
+        };
+        if !spanner.visible || spanner.start.track.staff().index() != staff {
+            continue;
+        }
+        let detail = spanner.hairpin.as_ref();
+        if detail.is_some_and(|h| h.line || !h.begin_text.is_empty() || !h.end_text.is_empty()) {
+            continue;
+        }
+        let Some(start) = start_anchor(score, spanner.start.tick) else {
+            continue;
+        };
+        let Some(end) = end_anchor(score, spanner.end.tick) else {
+            continue;
+        };
+        let hairpin = HairpinAtom {
+            id,
+            crescendo: kind == scoretk_core::model::HairpinType::Crescendo,
+            niente: detail.is_some_and(|h| h.niente),
+            above: detail.is_some_and(|h| h.placement == Placement::Above),
+            start,
+            end,
+            snap_start: segment_at(score, spanner.start.tick),
+            snap_end: (spanner.end.tick != spanner.start.tick)
+                .then(|| segment_at(score, spanner.end.tick))
+                .flatten(),
+        };
+        id += 1;
+        for atom in atoms.iter_mut() {
+            if atom.ordinal >= start.measure && atom.ordinal <= end.measure {
+                atom.hairpins.push(hairpin);
+            }
+        }
+    }
+}
+
+/// First chord/rest segment at or after `tick` (`Score::tick2rightSegment`).
+fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
+    score
+        .measures
+        .iter()
+        .enumerate()
+        .find_map(|(ordinal, measure)| {
+            if tick >= measure.end_tick() {
+                return None;
+            }
+            let segment = measure
+                .segments
+                .iter()
+                .position(|s| s.kind == SegmentType::ChordRest && s.tick >= tick)?;
+            Some(HairpinAnchor {
+                measure: ordinal,
+                segment: Some(segment as u16),
+            })
+        })
+}
+
+/// The chord/rest segment exactly at `tick`, where annotations sit.
+fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
+    let anchor = start_anchor(score, tick)?;
+    let segment = anchor.segment?;
+    (score.measures[anchor.measure].segments[usize::from(segment)].tick == tick)
+        .then_some((anchor.measure, segment))
+}
+
+/// `Hairpin::linePos(Grip::END)` (`hairpin.cpp`): a hairpin ending on a
+/// measure boundary ends on the bar line before it.
+fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
+    if let Some(ordinal) = score.measures.iter().position(|m| m.end_tick() == tick) {
+        return Some(HairpinAnchor {
+            measure: ordinal,
+            segment: None,
+        });
+    }
+    start_anchor(score, tick)
+}
+
+/// The system a staff's hairpins are drawn on, in page coordinates.
+pub(crate) struct HairpinPage<'a> {
+    /// Atoms of the system's measures, for this staff.
+    pub atoms: &'a [MeasureAtom],
+    pub grids: &'a [SharedMeasure],
+    /// Left x of each measure.
+    pub measure_xs: &'a [i32],
+    /// Top line of the staff.
+    pub y: i32,
+    pub part: usize,
+    /// `dynamicsHairpinsAboveForVocalStaves` on a vocal staff
+    /// (`styledef.cpp:758`).
+    pub vocal_above: bool,
+    pub staff_mag: i32,
+    pub spec: &'a PageSpec,
+    /// Where a hairpin coming from the previous system starts
+    /// (`Measure::firstNoteRestSegmentX`: 1 sp after the header, at most
+    /// the first note or rest).
+    pub continuation_x: i32,
+}
+
+impl HairpinPage<'_> {
+    /// x of an anchor on this system; `None` when it is on another one.
+    fn x(&self, anchor: HairpinAnchor) -> Option<i32> {
+        let measure = self
+            .atoms
+            .iter()
+            .position(|atom| atom.ordinal == anchor.measure)?;
+        let left = self.measure_xs[measure];
+        let grid = &self.grids[measure];
+        Some(match anchor.segment {
+            Some(segment) => {
+                let base = grid.bases.get(usize::from(segment)).copied().unwrap_or(0);
+                shared_segment_x(base, segment, grid, left)
+            }
+            // A bar line segment starts at the left of its stroke.
+            None => left + grid.end() - THIN_BARLINE_WIDTH / 2,
+        })
+    }
+
+    /// Where a hairpin going on to the next system stops
+    /// (`Measure::endingXForOpenEndedLines`).
+    fn open_end_x(&self) -> i32 {
+        let last = self.grids.len() - 1;
+        self.measure_xs[last] + self.grids[last].end() - THIN_BARLINE_WIDTH / 2 - LINE_END_DISTANCE
+    }
+
+    /// `Hairpin::linePos(Grip::END)`: one spatium before the end segment.
+    fn end_x(&self, anchor: HairpinAnchor) -> Option<i32> {
+        Some(self.x(anchor)? - staff_len(SP, self.staff_mag))
+    }
+}
+
+/// Draws the hairpins of one staff of a system. `skyline` holds the ink of
+/// the staff without the dynamics, which hairpins ignore
+/// (`Autoplace::itemsShouldIgnoreEachOther`), and without the expressions of
+/// `attached`, ignored only by the hairpin snapped to them.
+pub(crate) fn place_system(
+    out: &mut DisplayList,
+    page: &HairpinPage<'_>,
+    skyline: &Skyline,
+    attached: &[Attached],
+) {
+    let mut hairpins: Vec<HairpinAtom> = Vec::new();
+    for atom in page.atoms {
+        for hairpin in &atom.hairpins {
+            if !hairpins.iter().any(|h| h.id == hairpin.id) {
+                hairpins.push(*hairpin);
+            }
+        }
+    }
+    hairpins.sort_by_key(|h| h.id);
+    for hairpin in hairpins {
+        // `layoutSystemSLine`: the part of the hairpin on this system.
+        let (Some(first), Some(last)) = (page.atoms.first(), page.atoms.last()) else {
+            return;
+        };
+        let begins = hairpin.start.measure >= first.ordinal;
+        let ends = hairpin.end.measure <= last.ordinal;
+        let x = if begins {
+            page.x(hairpin.start)
+        } else {
+            Some(page.continuation_x)
+        };
+        let end = if ends {
+            page.end_x(hairpin.end)
+        } else {
+            Some(page.open_end_x())
+        };
+        let (Some(x), Some(end)) = (x, end) else {
+            continue;
+        };
+        let above = hairpin.above || page.vocal_above;
+        // `manageHairpinSnapping`: an expression wins over a dynamic at the
+        // start, a dynamic over an expression at the end.
+        let snapped = |at: Option<(usize, u16)>, dynamic: bool| {
+            attached
+                .iter()
+                .filter(|a| Some(a.at) == at && a.below != above)
+                .max_by_key(|a| a.dynamic == dynamic)
+        };
+        let before = snapped(hairpin.snap_start, false).filter(|_| begins);
+        let after = snapped(hairpin.snap_end, true).filter(|_| ends);
+        let distance = staff_len(DYNAMICS_DISTANCE, page.staff_mag);
+        let (mut x, mut end) = (x, end);
+        if let Some((_, right)) = before.and_then(|a| a.edges(out)) {
+            x = x.max(right + distance);
+        }
+        if let Some((left, _)) = after.and_then(|a| a.edges(out)) {
+            // Shortened to make room, or extended across a gap over 3 sp.
+            let limit = left - distance;
+            if limit < end || limit - end > staff_len(3 * SP, page.staff_mag) {
+                end = limit;
+            }
+        }
+        // `layoutHairpinSegment`: never shorter than one spatium.
+        let end = end.max(x + staff_len(SP, page.staff_mag));
+        let mut skyline = skyline.clone();
+        for a in attached.iter().filter(|a| !a.dynamic) {
+            let is = |other: Option<&Attached>| other.is_some_and(|o| o.items == a.items);
+            if !is(before) && !is(after) {
+                skyline.merge(crate::layout::skyline_from_items(
+                    &out.items[a.items.clone()],
+                    out,
+                    page.y,
+                    page.spec,
+                    true,
+                ));
+            }
+        }
+        let line = if above {
+            -OFFSET
+        } else {
+            STAFF_HEIGHT + OFFSET
+        };
+        let (start_half, end_half) = match (hairpin.crescendo, begins, ends) {
+            (true, true, _) => (0, HALF_HEIGHT),
+            (true, false, _) => (HALF_CONT_HEIGHT, HALF_HEIGHT),
+            (false, _, true) => (HALF_HEIGHT, 0),
+            (false, _, false) => (HALF_HEIGHT, HALF_CONT_HEIGHT),
+        };
+        // The circle sits on the pointed end, so only on the system that
+        // holds it.
+        let tip = hairpin.niente && if hairpin.crescendo { begins } else { ends };
+        let radius = if tip { TIP_RADIUS } else { 0 };
+        // `autoplaceSpannerSegment`: the segment's whole box is pushed away
+        // from the staff until it clears the skyline by the minimum distance.
+        let extent = start_half.max(end_half) + LINE_WIDTH / 2;
+        let line = if above {
+            skyline
+                .north()
+                .min_at(x, end, 0)
+                .map_or(line, |top| line.min(top - MIN_DISTANCE - extent))
+        } else {
+            skyline
+                .south()
+                .max_at(x, end, 0)
+                .map_or(line, |bottom| line.max(bottom + MIN_DISTANCE + extent))
+        };
+        let centre = page.y + line - LINE_WIDTH / 2;
+        let measure = if begins {
+            hairpin.start.measure
+        } else {
+            first.ordinal
+        };
+        out.set_measure(measure, page.part);
+        out.set_note(None);
+        // Horizontal lengths of the tip follow the staff's spatium here;
+        // the staff pass scales the vertical ones.
+        let tip_width = staff_len(2 * radius, page.staff_mag);
+        let (from, to) = if hairpin.crescendo {
+            (x + tip_width, end)
+        } else {
+            (x, end - tip_width)
+        };
+        for side in [-1, 1] {
+            out.push(DisplayItem::beam(
+                ItemKind::Hairpin,
+                from,
+                centre + side * start_half,
+                to,
+                centre + side * end_half,
+                LINE_WIDTH,
+            ));
+        }
+        if tip {
+            let middle = if hairpin.crescendo {
+                x + tip_width / 2
+            } else {
+                end - tip_width / 2
+            };
+            push_circle(out, (middle, centre + LINE_WIDTH / 2), page.staff_mag);
+        }
+    }
+}
+
+/// The `niente` circle (`drawEllipse` with the line's pen, `tdraw.cpp:1908`)
+/// as four overlapping half rings, the display list having no circle.
+fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32) {
+    // A cubic reaches 3/4 of its control height: 4/3 of the half axis.
+    let outer = TIP_RADIUS + LINE_WIDTH / 2;
+    let inner = TIP_RADIUS - LINE_WIDTH / 2;
+    for (along, across) in [((1, 0), (0, 1)), ((0, 1), (1, 0))] {
+        for side in [-1, 1] {
+            // `u` runs along the chord, `v` bulges out of it.
+            let point = |u: i32, v: i32| {
+                let dx = along.0 * u + across.0 * side * v;
+                let dy = along.1 * u + across.1 * side * v;
+                (centre.0 + staff_len(dx, mag), centre.1 + dy)
+            };
+            let start = point(-TIP_RADIUS, 0);
+            let end = point(TIP_RADIUS, 0);
+            let (high, low) = (outer * 4 / 3, inner * 4 / 3);
+            out.push(DisplayItem::curve(
+                ItemKind::Hairpin,
+                CurvePath {
+                    start,
+                    end,
+                    c1: point(-outer, high),
+                    c2: point(outer, high),
+                    back1: point(-inner, low),
+                    back2: point(inner, low),
+                },
+            ));
+        }
+    }
+}

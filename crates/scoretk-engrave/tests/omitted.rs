@@ -17,9 +17,9 @@
 
 use scoretk_core::model::{
     Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
-    Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Harmony,
-    InstrumentChange, MeasureRepeatMark, NoteHeadGroup, OttavaType, RehearsalFrame, RehearsalMark,
-    RichText, Segment, StaffId, TboxText, TimeSig, TimeSigType, Track, TremoloBar,
+    Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType,
+    Harmony, InstrumentChange, MeasureRepeatMark, NoteHeadGroup, OttavaType, RehearsalFrame,
+    RehearsalMark, RichText, Segment, StaffId, TboxText, TimeSig, TimeSigType, Track, TremoloBar,
 };
 use scoretk_core::model::{
     Annotation, Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRest,
@@ -285,4 +285,30 @@ fn every_other_omitted_element_is_listed_once() {
             "volta",
         ]
     );
+}
+
+#[test]
+fn only_the_line_forms_of_a_hairpin_are_listed() {
+    let anchor = |tick| SpannerAnchor::new(Fraction::new(tick, 4), Track::from_raw(0));
+    let spanner = |hairpin: Hairpin| {
+        let mut spanner = Spanner::new(
+            SpannerType::Hairpin(HairpinType::Crescendo),
+            anchor(0),
+            anchor(1),
+        );
+        spanner.hairpin = Some(hairpin);
+        spanner
+    };
+    let listed = |hairpin| {
+        let mut score = score(|_, _| {}, Vec::new());
+        score.add_spanner(spanner(hairpin));
+        items(&score, &EngraveOptions::default())
+    };
+    assert!(listed(Hairpin::new()).is_empty());
+    let mut line = Hairpin::new();
+    line.line = true;
+    assert_eq!(listed(line), ["hairpin"]);
+    let mut text = Hairpin::new();
+    text.begin_text = "cresc.".into();
+    assert_eq!(listed(text), ["hairpin"]);
 }
