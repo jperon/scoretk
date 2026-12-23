@@ -7083,7 +7083,8 @@ mod tests {
         };
         let events = vec![(4 * SP, &rest), (4 * SP, &chord)];
         let offsets = plan_rest_offsets(&events, 5 * SP, &[true, true], &[None, None], &[]);
-        let (_, rest_shape) = rest_shape(&rest, 5 * SP + SP / 2 - SP + offsets[0]).unwrap();
+        // Voice 1 of a quarter rest: middle line (2 sp) one line up.
+        let (_, rest_shape) = rest_shape(&rest, 5 * SP + 2 * SP - SP + offsets[0]).unwrap();
         let (chord_top, _) = chord_shape(&chord, 5 * SP, None).unwrap();
         assert!(
             offsets[0] < 0,
@@ -7097,6 +7098,84 @@ mod tests {
         // With one voice only, no collision correction is applied.
         let offsets = plan_rest_offsets(&events[..1], 5 * SP, &[false], &[None], &[]);
         assert_eq!(offsets, vec![0]);
+    }
+
+    #[test]
+    fn a_rest_moves_away_from_an_overlapping_chord_of_another_segment() {
+        // `collectChordsOverlappingRests` (`utils.cpp:1222-1256`): a chord of
+        // an earlier segment that still sounds under the rest joins the
+        // collision pass. Only its extreme notehead is then used, with no
+        // minimum clearance (`restlayout.cpp:242-249`).
+        let note = |line| crate::atoms::NoteAtom {
+            line,
+            head: "noteheadBlack",
+            accidental: None,
+            id: NoteIdentity::default(),
+        };
+        let chord = Atom {
+            voice: 1,
+            tick: 0,
+            ticks: 1920,
+            chord: Some(ChordAtom {
+                duration: 2,
+                dots: 0,
+                grace: false,
+                stem_up: true,
+                stem_len: 0,
+                notes: alloc::vec![note(0), note(8)],
+                shared_head: false,
+            }),
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        };
+        let rest = Atom {
+            voice: 0,
+            tick: 480,
+            ticks: 480,
+            ..Atom::at_segment(
+                4 * SP,
+                AtomKind::Rest {
+                    duration: 4,
+                    dots: 0,
+                    measure: false,
+                },
+                1,
+            )
+        };
+        let events = vec![(4 * SP, &chord), (4 * SP, &rest)];
+        let offsets = plan_rest_offsets(&events, 5 * SP, &[true, true], &[None, None], &[]);
+        // The chord's top head (line 0) sits above the rest: the rest moves up.
+        assert!(
+            offsets[1] <= -SP,
+            "overlapping chord must push the rest up, got {}",
+            offsets[1]
+        );
+    }
+
+    #[test]
+    fn two_rests_of_one_segment_move_apart() {
+        // `RestLayout::resolveRestVSRest` (`restlayout.cpp:278-362`): with no
+        // voice offset the two rests superpose. A quarter rest is about
+        // 2.93 sp tall, so the margin is about -3.48 sp and the two rests
+        // move apart by ceil(3.48) = 4 steps: floor(4 / 2) = 2 each.
+        let rest = |voice| Atom {
+            voice,
+            tick: 0,
+            ticks: 480,
+            ..Atom::at_segment(
+                4 * SP,
+                AtomKind::Rest {
+                    duration: 4,
+                    dots: 0,
+                    measure: false,
+                },
+                0,
+            )
+        };
+        let first = rest(0);
+        let second = rest(1);
+        let events = vec![(4 * SP, &first), (4 * SP, &second)];
+        let offsets = plan_rest_offsets(&events, 5 * SP, &[false, false], &[None, None], &[]);
+        assert_eq!(offsets, vec![-2 * SP, 2 * SP]);
     }
 
     #[test]

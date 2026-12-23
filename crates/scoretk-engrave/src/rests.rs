@@ -34,8 +34,8 @@ use alloc::vec::Vec;
 
 use scoretk_smufl::{glyph, units_to_fixed};
 
-use crate::atoms::{rest_name, Atom, AtomKind, ChordAtom};
-use crate::style::{HALF_SP, SP};
+use crate::atoms::{rest_name, Atom, AtomKind};
+use crate::style::{DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, SP, STEM_WIDTH};
 
 /// Staff lines of the engraved staves. // `StaffType::lines()`: the page only
 /// draws five-line staves.
@@ -268,56 +268,470 @@ pub(crate) fn dot_line(duration: u8) -> i32 {
     }
 }
 
+/// One ink rectangle of a glyph shape: x in system coordinates, y downwards
+/// (staff-local), like `ShapeElement`'s `RectF`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InkBox {
+    x0: i32,
+    x1: i32,
+    top: i32,
+    bottom: i32,
+}
+
+impl InkBox {
+    /// `RectF::height() <= 0`: a flat box contributes no clearance
+    /// (`shape.cpp:264,270`).
+    fn is_flat(self) -> bool {
+        self.bottom <= self.top
+    }
+}
+
+/// // Port of `mu::engraving::intersects` (`shape.h:192-198`).
+fn intersects(a: i32, b: i32, c: i32, d: i32, min_clearance: i32) -> bool {
+    if a == b || c == d {
+        return false;
+    }
+    b + min_clearance > c && a < d + min_clearance
+}
+
+/// // Port of `Shape::verticalClearance` (`shape.cpp:256-281`): `below` is
+/// under `above`; the smallest gap between horizontally intersecting boxes,
+/// negative when they overlap. `None` stands for the upstream `DBL_MAX` (no
+/// horizontal overlap at all).
+fn vertical_clearance(above: &[InkBox], below: &[InkBox]) -> Option<i32> {
+    let mut distance: Option<i32> = None;
+    for lower in below {
+        if lower.is_flat() {
+            continue;
+        }
+        for upper in above {
+            if upper.is_flat() {
+                continue;
+            }
+            if intersects(upper.x0, upper.x1, lower.x0, lower.x1, 0) {
+                let gap = lower.top - upper.bottom;
+                distance = Some(distance.map_or(gap, |d: i32| d.min(gap)));
+            }
+        }
+    }
+    distance
+}
+
+/// Top and bottom of a shape's ink (`Shape::top()`/`bottom()`).
+fn envelope(shape: &[InkBox]) -> Option<(i32, i32)> {
+    let mut boxes = shape.iter().filter(|b| !b.is_flat());
+    let first = boxes.next()?;
+    let (mut top, mut bottom) = (first.top, first.bottom);
+    for b in boxes {
+        top = top.min(b.top);
+        bottom = bottom.max(b.bottom);
+    }
+    Some((top, bottom))
+}
+
+/// Ink of a rest glyph and its dots at `(x, y)`.
+// // Port of `RestLayout::fillShape` (`restlayout.cpp:823-840`).
+fn rest_ink(event: &Atom, x: i32, y: i32) -> Vec<InkBox> {
+    let AtomKind::Rest {
+        duration,
+        dots,
+        measure,
+    } = event.kind
+    else {
+        return Vec::new();
+    };
+    let mut shape = Vec::new();
+    let name = rest_symbol(
+        duration,
+        measure,
+        event.ticks,
+        y.div_euclid(SP),
+        STAFF_LINES,
+    );
+    if let Some(glyph) = glyph(name) {
+        shape.push(InkBox {
+            x0: x + units_to_fixed(glyph.bbox[0]),
+            x1: x + units_to_fixed(glyph.bbox[2]),
+            top: y - units_to_fixed(glyph.bbox[3]),
+            bottom: y - units_to_fixed(glyph.bbox[1]),
+        });
+    }
+    if let Some(dot) = glyph("augmentationDot") {
+        let dot_y = y + dot_line(duration) * HALF_SP;
+        let mut dot_x =
+            x + rest_width_no_ledger(duration, measure, event.ticks) + DOT_NOTE_DISTANCE;
+        for _ in 0..dots {
+            shape.push(InkBox {
+                x0: dot_x + units_to_fixed(dot.bbox[0]),
+                x1: dot_x + units_to_fixed(dot.bbox[2]),
+                top: dot_y - units_to_fixed(dot.bbox[3]),
+                bottom: dot_y - units_to_fixed(dot.bbox[1]),
+            });
+            dot_x += DOT_DOT_DISTANCE;
+        }
+    }
+    shape
+}
+
+/// Ink of a chord's noteheads and stem at `x`.
+// // Port of `Chord::shape()` as used by `RestLayout::resolveRestVSChord`
+// (`restlayout.cpp:230-240`): invisibles and arpeggios are removed; the heads
+// and stem are the parts that overlap a neighbouring voice's rest.
+fn chord_ink(event: &Atom, x: i32, staff_y: i32, stem: Option<(bool, i32)>) -> Vec<InkBox> {
+    let Some(chord) = event.chord.as_ref() else {
+        return Vec::new();
+    };
+    let mut shape = Vec::new();
+    for note in &chord.notes {
+        let Some(head) = glyph(note.head) else {
+            continue;
+        };
+        let centre = staff_y + note.line * HALF_SP;
+        shape.push(InkBox {
+            x0: x + units_to_fixed(head.bbox[0]),
+            x1: x + units_to_fixed(head.bbox[2]),
+            top: centre - units_to_fixed(head.bbox[3]),
+            bottom: centre - units_to_fixed(head.bbox[1]),
+        });
+    }
+    if let Some((up, length)) = stem {
+        let anchor = if up {
+            chord.notes.first().map(|note| note.line)
+        } else {
+            chord.notes.last().map(|note| note.line)
+        };
+        if let Some(line) = anchor {
+            let anchor_y = staff_y + line * HALF_SP;
+            let (top, bottom) = if up {
+                (anchor_y - length, anchor_y)
+            } else {
+                (anchor_y, anchor_y + length)
+            };
+            shape.push(InkBox {
+                x0: x - STEM_WIDTH / 2,
+                x1: x + STEM_WIDTH / 2,
+                top,
+                bottom,
+            });
+        }
+    }
+    shape
+}
+
+/// Notehead box of `Chord::upNote()`/`downNote()`: for a non-drum staff the
+/// back note for up, the front one for down (`chord.cpp:107-160`), and
+/// `ChordAtom::notes` is sorted by line (`atoms.rs:1981`).
+fn extreme_note_box(event: &Atom, x: i32, staff_y: i32, above: bool) -> Option<InkBox> {
+    let chord = event.chord.as_ref()?;
+    let note = if above {
+        chord.notes.first()?
+    } else {
+        chord.notes.last()?
+    };
+    let head = glyph(note.head)?;
+    let centre = staff_y + note.line * HALF_SP;
+    Some(InkBox {
+        x0: x + units_to_fixed(head.bbox[0]),
+        x1: x + units_to_fixed(head.bbox[2]),
+        top: centre - units_to_fixed(head.bbox[3]),
+        bottom: centre - units_to_fixed(head.bbox[1]),
+    })
+}
+
 /// Vertical extent of a rest glyph at `centre`, in staff-local coordinates.
 /// // Port of `RestLayout::fillShape` (`restlayout.cpp:145-149`): collision
 /// resolution uses the glyph's shape, not its origin.
 pub(crate) fn rest_shape(event: &Atom, centre: i32) -> Option<(i32, i32)> {
-    let AtomKind::Rest {
-        duration, measure, ..
-    } = event.kind
-    else {
-        return None;
-    };
-    let line = centre.div_euclid(SP);
-    let name = rest_symbol(duration, measure, event.ticks, line, STAFF_LINES);
-    let glyph = glyph(name)?;
-    Some((
-        centre - units_to_fixed(glyph.bbox[3]),
-        centre - units_to_fixed(glyph.bbox[1]),
-    ))
+    envelope(&rest_ink(event, 0, centre))
 }
 
-/// Vertical extent of a chord's noteheads and stem, staff-local.
-/// // Port of `Chord::shape()` as used by `RestLayout::resolveRestVSChord`
-/// (`restlayout.cpp:230-240`): invisible elements and arpeggios are removed;
-/// the head and stem are the parts that overlap a neighbouring voice's rest.
+/// Vertical extent of a chord's noteheads and stem, staff-local. Only the
+/// tests ask for the envelope of a chord: the collision pass needs its boxes.
+#[cfg(test)]
 pub(crate) fn chord_shape(
     event: &Atom,
     staff_y: i32,
     stem: Option<(bool, i32)>,
 ) -> Option<(i32, i32)> {
-    let chord: &ChordAtom = event.chord.as_ref()?;
-    let mut top = i32::MAX;
-    let mut bottom = i32::MIN;
-    for note in &chord.notes {
-        let head = glyph(note.head)?;
-        let centre = staff_y + note.line * HALF_SP;
-        top = top.min(centre - units_to_fixed(head.bbox[3]));
-        bottom = bottom.max(centre - units_to_fixed(head.bbox[1]));
-    }
-    if let Some((up, length)) = stem {
-        let anchor = if up {
-            staff_y + chord.notes.first()?.line * HALF_SP
-        } else {
-            staff_y + chord.notes.last()?.line * HALF_SP
-        };
-        if up {
-            top = top.min(anchor - length);
-        } else {
-            bottom = bottom.max(anchor + length);
+    envelope(&chord_ink(event, 0, staff_y, stem))
+}
+
+/// `RestVerticalClearance` (`rest.h:33-58`): how far a rest may still move up
+/// (`above`) or down (`below`) before touching something, in staff-space
+/// steps.
+#[derive(Clone, Copy, Debug)]
+struct RestClearance {
+    above: i32,
+    below: i32,
+    locked: bool,
+}
+
+impl Default for RestClearance {
+    fn default() -> Self {
+        Self {
+            above: 1000,
+            below: 1000,
+            locked: false,
         }
     }
-    (top <= bottom).then_some((top, bottom))
+}
+
+impl RestClearance {
+    fn set_above(&mut self, value: i32) {
+        self.above = self.above.min(value).max(0);
+    }
+
+    fn set_below(&mut self, value: i32) {
+        self.below = self.below.min(value).max(0);
+    }
+}
+
+/// One segment of the system: measure identity, segment index and the
+/// chord/rest event indices sharing it, in voice order.
+struct SegmentGroup {
+    measure: usize,
+    segment: u16,
+    events: Vec<usize>,
+}
+
+/// Groups the chord/rest events by segment. Segments are identified by
+/// `(measure, segment)`: ticks are measure-relative and a measure number
+/// alone would mix two measures at the same tick.
+fn segment_groups(events: &[(i32, &Atom)]) -> Vec<SegmentGroup> {
+    let mut groups: Vec<SegmentGroup> = Vec::new();
+    for (index, (_, event)) in events.iter().enumerate() {
+        if !matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }) {
+            continue;
+        }
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| group.measure == event.measure && group.segment == event.segment)
+        {
+            group.events.push(index);
+        } else {
+            groups.push(SegmentGroup {
+                measure: event.measure,
+                segment: event.segment,
+                events: vec![index],
+            });
+        }
+    }
+    for group in &mut groups {
+        group.events.sort_by_key(|&index| events[index].1.voice);
+    }
+    groups.sort_by_key(|group| (group.measure, group.segment));
+    groups
+}
+
+/// // Port of `collectChordsOverlappingRests` (`utils.cpp:1222-1256`): chords
+/// of previous segments, in tracks that hold no rest at this segment, whose
+/// real duration still overlaps the segment's tick.
+fn collect_chords_overlapping_rests(
+    events: &[(i32, &Atom)],
+    group: &SegmentGroup,
+    groups: &[SegmentGroup],
+    chords: &mut Vec<usize>,
+) {
+    let has_rest = |voice: u32| {
+        group.events.iter().any(|&index| {
+            events[index].1.voice == voice && matches!(events[index].1.kind, AtomKind::Rest { .. })
+        })
+    };
+    let tracks: Vec<u32> = (0..4).filter(|&voice| !has_rest(voice)).collect();
+    let current_tick = group
+        .events
+        .iter()
+        .map(|&index| events[index].1.tick)
+        .min()
+        .unwrap_or(0);
+    // `segment->prev()` walks towards the measure start: nearest first.
+    for previous in groups
+        .iter()
+        .filter(|previous| previous.measure == group.measure && previous.segment < group.segment)
+        .rev()
+    {
+        for &voice in &tracks {
+            for &index in &previous.events {
+                let event = events[index].1;
+                if event.voice != voice || event.chord.is_none() {
+                    continue;
+                }
+                let (_, end) = event_span(event);
+                if end > i64::from(current_tick) {
+                    chords.push(index);
+                }
+            }
+        }
+    }
+}
+
+/// // Port of `RestLayout::resolveRestVSChord` (`restlayout.cpp:201-270`).
+#[allow(clippy::too_many_arguments)] // port: events, rests, chords, geometry and state
+fn resolve_rest_vs_chord(
+    events: &[(i32, &Atom)],
+    rests: &[usize],
+    chords: &[usize],
+    staff_y: i32,
+    offset_voices: &[bool],
+    stems: &[Option<(bool, i32)>],
+    offsets: &mut [i32],
+    clearance: &mut [RestClearance],
+) {
+    for &rest_index in rests {
+        let rest = events[rest_index].1;
+        let is_whole_or_half = match rest.kind {
+            AtomKind::Rest {
+                duration, measure, ..
+            } => is_whole_rest(duration, measure, rest.ticks) || duration == 3,
+            _ => false,
+        };
+        let mut min_clearance = if is_whole_or_half {
+            55 * SP / 100
+        } else {
+            35 * SP / 100
+        };
+        for &chord_index in chords {
+            let chord = events[chord_index].1;
+            let rest_above = rest.voice < chord.voice;
+            let rest_y =
+                rest_base_y(rest, staff_y, offset_voices[rest_index]) + offsets[rest_index];
+            let rest_ink = rest_ink(rest, events[rest_index].0, rest_y);
+            let chord_ink = chord_ink(
+                chord,
+                events[chord_index].0,
+                staff_y,
+                stems.get(chord_index).copied().flatten(),
+            );
+            if chord_ink.is_empty() {
+                continue;
+            }
+            let same_segment = rest.measure == chord.measure && rest.segment == chord.segment;
+            let clearance_value = if same_segment {
+                if rest_above {
+                    vertical_clearance(&rest_ink, &chord_ink)
+                } else {
+                    vertical_clearance(&chord_ink, &rest_ink)
+                }
+            } else {
+                let Some(limit) =
+                    extreme_note_box(chord, events[chord_index].0, staff_y, rest_above)
+                else {
+                    continue;
+                };
+                let Some((rest_top, rest_bottom)) = envelope(&rest_ink) else {
+                    continue;
+                };
+                min_clearance = 0;
+                Some(if rest_above {
+                    limit.top - rest_bottom
+                } else {
+                    rest_top - limit.bottom
+                })
+            };
+            let Some(clearance_value) = clearance_value else {
+                continue;
+            };
+            let margin = clearance_value - min_clearance;
+            let margin_steps = margin.div_euclid(SP);
+            if rest_above {
+                clearance[rest_index].set_below(margin_steps);
+            } else {
+                clearance[rest_index].set_above(margin_steps);
+            }
+            if margin > 0 {
+                continue;
+            }
+            clearance[rest_index].locked = true;
+            let Some((rest_top, rest_bottom)) = rest_shape(rest, rest_y) else {
+                continue;
+            };
+            let out_above_staff = rest_above && rest_bottom + margin < min_clearance;
+            let out_below_staff =
+                !rest_above && rest_top - margin > (STAFF_LINES - 1) * SP - min_clearance;
+            // Whole and half rests only move by whole lines
+            // (`restlayout.cpp:255-266`).
+            let use_half_space_steps = (out_above_staff || out_below_staff) && !is_whole_or_half;
+            let step = if use_half_space_steps { SP / 2 } else { SP };
+            let steps = (-margin + step - 1) / step;
+            let up_sign = if rest_above { -1 } else { 1 };
+            offsets[rest_index] += steps * step * up_sign;
+            // `updateSymbol` is implicit: the glyph is re-derived from the
+            // moved y by `rest_ink`/`rest_glyph`.
+        }
+    }
+}
+
+/// Steps each rest takes when they move apart: `floor`/`ceil` of the needed
+/// steps, capped by both clearances; a blocked rest gives its steps to the
+/// other (`restlayout.cpp:327-345`).
+fn split_steps(steps: i32, max_step1: i32, max_step2: i32) -> (i32, i32) {
+    let mut step1 = steps / 2;
+    let mut step2 = steps - step1;
+    let max_step1 = max_step1.max(0);
+    let max_step2 = max_step2.max(0);
+    if step1 > max_step1 {
+        step2 += step1 - max_step1; // First rest is locked, move the second more.
+    }
+    if step2 > max_step2 {
+        step1 += step2 - max_step2; // Second rest is locked, move the first more.
+    }
+    (step1.min(max_step1), step2.min(max_step2))
+}
+
+/// // Port of `RestLayout::resolveRestVSRest` (`restlayout.cpp:278-362`),
+/// without the beam part (a rest is never beamed in this model).
+fn resolve_rest_vs_rest(
+    events: &[(i32, &Atom)],
+    rests: &[usize],
+    staff_y: i32,
+    offset_voices: &[bool],
+    offsets: &mut [i32],
+    clearance: &mut [RestClearance],
+) {
+    for position in 0..rests.len() - 1 {
+        let first = rests[position];
+        let second = rests[position + 1];
+        let first_event = events[first].1;
+        let second_event = events[second].1;
+        let first_y = rest_base_y(first_event, staff_y, offset_voices[first]) + offsets[first];
+        let second_y = rest_base_y(second_event, staff_y, offset_voices[second]) + offsets[second];
+        let first_shape = rest_ink(first_event, events[first].0, first_y);
+        let second_shape = rest_ink(second_event, events[second].0, second_y);
+        let first_above = first_event.voice < second_event.voice;
+        let Some(clearance_value) = (if first_above {
+            vertical_clearance(&first_shape, &second_shape)
+        } else {
+            vertical_clearance(&second_shape, &first_shape)
+        }) else {
+            continue;
+        };
+        let margin = clearance_value - 55 * SP / 100;
+        let margin_steps = margin.div_euclid(SP);
+        if first_above {
+            clearance[first].set_below(margin_steps);
+            clearance[second].set_above(margin_steps);
+        } else {
+            clearance[first].set_above(margin_steps);
+            clearance[second].set_below(margin_steps);
+        }
+        if margin > 0 {
+            continue;
+        }
+        let steps = (-margin + SP - 1) / SP;
+        let max_step1 = if first_above {
+            clearance[first].above
+        } else {
+            clearance[first].below
+        };
+        let max_step2 = if first_above {
+            clearance[second].below
+        } else {
+            clearance[second].above
+        };
+        let (step1, step2) = split_steps(steps, max_step1, max_step2);
+        offsets[first] += step1 * SP * if first_above { -1 } else { 1 };
+        offsets[second] += step2 * SP * if first_above { 1 } else { -1 };
+    }
 }
 
 /// Rest offsets from `RestLayout::resolveVerticalRestConflicts`
@@ -333,106 +747,58 @@ pub(crate) fn plan_rest_offsets(
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
 ) -> Vec<i32> {
-    let offset = |index: usize| offset_voices.get(index).copied().unwrap_or(false);
     let mut offsets = vec![0; events.len()];
-    // A merged duplicate is not drawn, so it must not push the surviving
-    // rest either (`RestLayout::resolveVerticalRestConflicts` only lays out
-    // the rests that are kept).
-    let rests: Vec<usize> = events
-        .iter()
-        .enumerate()
-        .filter(|&(index, (_, event))| {
-            matches!(event.kind, AtomKind::Rest { .. })
-                && !skipped.get(index).copied().unwrap_or(false)
-        })
-        .map(|(index, _)| index)
-        .collect();
-    for &index in &rests {
-        let (rx, event) = events[index];
-        let centre = rest_base_y(event, staff_y, offset(index)) + offsets[index];
-        let AtomKind::Rest { duration, .. } = event.kind else {
+    let mut clearance = vec![RestClearance::default(); events.len()];
+    let groups = segment_groups(events);
+    // One `resolveVerticalRestConflicts` call per segment
+    // (`restlayout.cpp:178-199`).
+    for group in &groups {
+        // `collectChordsAndRest` (`utils.cpp:1198-1220`): full-measure rests
+        // are not part of the rest list (approximated here by the measure
+        // flag), and a merged duplicate is not laid out.
+        let rests: Vec<usize> = group
+            .events
+            .iter()
+            .copied()
+            .filter(|&index| {
+                matches!(events[index].1.kind, AtomKind::Rest { measure: false, .. })
+                    && !skipped.get(index).copied().unwrap_or(false)
+            })
+            .collect();
+        if rests.is_empty() {
             continue;
-        };
-        let whole_or_half = is_whole_rest(
-            duration,
-            matches!(event.kind, AtomKind::Rest { measure: true, .. }),
-            event.ticks,
-        ) || duration == 3;
-        let min_clearance = if whole_or_half {
-            55 * SP / 100
-        } else {
-            35 * SP / 100
-        };
-        for (other, (cx, chord_event)) in events.iter().enumerate() {
-            if other == index || chord_event.chord.is_none() || chord_event.voice == event.voice {
-                continue;
-            }
-            // The upstream pass is per segment (`collectChordsAndRest`,
-            // `restlayout.cpp:178`); our events share one x per segment.
-            if (cx - rx).abs() > SP / 4 {
-                continue;
-            }
-            let Some((top, bottom)) =
-                chord_shape(chord_event, staff_y, stems.get(other).copied().flatten())
-            else {
-                continue;
-            };
-            let (rest_top, rest_bottom) = rest_shape(
-                event,
-                rest_base_y(event, staff_y, offset(index)) + offsets[index],
-            )
-            .unwrap_or((centre, centre));
-            let rest_above = event.voice < chord_event.voice;
-            let clearance = if rest_above {
-                top - rest_bottom
-            } else {
-                rest_top - bottom
-            };
-            let margin = clearance - min_clearance;
-            if margin >= 0 {
-                continue;
-            }
-            let up_sign = if rest_above { -1 } else { 1 };
-            // Half-space steps once the rest leaves the staff
-            // (`restlayout.cpp:255-266`).
-            let outside = if rest_above {
-                rest_bottom + margin < min_clearance
-            } else {
-                rest_top - margin > (STAFF_LINES - 1) * SP - min_clearance
-            };
-            let step = if outside { SP / 2 } else { SP };
-            let steps = (-margin + step - 1) / step;
-            offsets[index] += steps * step * up_sign;
         }
-    }
-    // Two rests of the same segment also move apart (`resolveRestVSRest`).
-    for (position, &first) in rests.iter().enumerate() {
-        for &second in rests.iter().skip(position + 1) {
-            if (events[first].0 - events[second].0).abs() > SP / 4 {
-                continue;
-            }
-            let first_event = events[first].1;
-            let second_event = events[second].1;
-            let first_above = first_event.voice < second_event.voice;
-            let first_y = rest_base_y(first_event, staff_y, offset(first)) + offsets[first];
-            let second_y = rest_base_y(second_event, staff_y, offset(second)) + offsets[second];
-            let (Some((a0, a1)), Some((b0, b1))) = (
-                rest_shape(first_event, first_y),
-                rest_shape(second_event, second_y),
-            ) else {
-                continue;
-            };
-            let clearance = if first_above { b0 - a1 } else { a0 - b1 };
-            let margin = clearance - 55 * SP / 100;
-            if margin >= 0 {
-                continue;
-            }
-            let steps = (-margin + SP - 1) / SP;
-            let first_steps = steps / 2;
-            let second_steps = steps - first_steps;
-            let sign = if first_above { -1 } else { 1 };
-            offsets[first] += first_steps * SP * sign;
-            offsets[second] -= second_steps * SP * sign;
+        let mut chords: Vec<usize> = group
+            .events
+            .iter()
+            .copied()
+            .filter(|&index| events[index].1.chord.is_some())
+            .collect();
+        collect_chords_overlapping_rests(events, group, &groups, &mut chords);
+        for &index in &rests {
+            clearance[index] = RestClearance::default();
+        }
+        if !chords.is_empty() {
+            resolve_rest_vs_chord(
+                events,
+                &rests,
+                &chords,
+                staff_y,
+                offset_voices,
+                stems,
+                &mut offsets,
+                &mut clearance,
+            );
+        }
+        if rests.len() >= 2 {
+            resolve_rest_vs_rest(
+                events,
+                &rests,
+                staff_y,
+                offset_voices,
+                &mut offsets,
+                &mut clearance,
+            );
         }
     }
     offsets
@@ -514,4 +880,20 @@ pub(crate) fn plan_rest_merges(
         }
     }
     skip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_steps;
+
+    #[test]
+    fn a_blocked_rest_reports_its_move_on_the_other() {
+        // `restlayout.cpp:327-345`: the steps are split floor/ceil, capped by
+        // each rest's vertical clearance, and a capped rest gives its share
+        // to the other one.
+        assert_eq!(split_steps(2, 1000, 1000), (1, 1));
+        assert_eq!(split_steps(2, 0, 1000), (0, 2), "first rest blocked");
+        assert_eq!(split_steps(2, 1000, 0), (2, 0), "second rest blocked");
+        assert_eq!(split_steps(3, 1000, 1), (2, 1));
+    }
 }
