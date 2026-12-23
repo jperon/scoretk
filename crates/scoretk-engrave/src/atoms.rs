@@ -3996,9 +3996,15 @@ fn compute_staff(
                             // keep this provisional stacking to the left.
                             let head_w = glyph_width("noteheadBlack");
                             let grace_w = head_w * 7 / 10;
-                            let mut grace_x = x - head_w - MIN_NOTE_DISTANCE - grace_w;
-                            for (grace_index, grace) in chord.grace_chords.iter().enumerate().rev()
-                            {
+                            let step = grace_w + MIN_NOTE_DISTANCE * 7 / 10;
+                            let mut grace_x = x
+                                - head_w
+                                - MIN_NOTE_DISTANCE
+                                - grace_w
+                                - step * (chord.grace_chords.len() as i32 - 1).max(0);
+                            // In written order: placement and beams read the
+                            // events left to right.
+                            for (grace_index, grace) in chord.grace_chords.iter().enumerate() {
                                 // The exporter keeps the original index in
                                 // `grace_chords` and derives the side from the
                                 // grace type (`grace_is_after`, :3695).
@@ -4104,7 +4110,7 @@ fn compute_staff(
                                         ..Default::default()
                                     });
                                 }
-                                grace_x -= grace_w + MIN_NOTE_DISTANCE * 7 / 10;
+                                grace_x += step;
                             }
                             let chord_identity =
                                 NoteIdentity::note(ordinal, staff_raw, track as u8, chord_rank, 0);
