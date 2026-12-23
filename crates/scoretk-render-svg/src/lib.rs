@@ -35,7 +35,7 @@ extern crate alloc;
 
 mod options;
 
-pub use options::{render_page_with, SvgOptions};
+pub use options::{render_page_with, render_systems, SvgOptions, SystemSvg};
 
 use alloc::collections::BTreeSet;
 use alloc::fmt::Write;

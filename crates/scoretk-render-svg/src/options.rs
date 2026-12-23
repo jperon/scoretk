@@ -22,9 +22,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use scoretk_engrave::display::{DisplayItem, DisplayList};
+use scoretk_engrave::display::{DisplayItem, DisplayList, Geometry, ItemKind};
+use scoretk_engrave::identity::SourceRef;
 use scoretk_engrave::layout::PageSpec;
-use scoretk_smufl::{text_glyph, Edge, TEXT_EDGES, UPEM};
+use scoretk_smufl::{text_glyph, units_to_fixed, Edge, EDGES, GLYPHS, TEXT_EDGES, UPEM};
 
 use crate::{write_grouped_items, write_item};
 
@@ -130,14 +131,13 @@ fn is_blank(codepoint: u16) -> bool {
     char::from_u32(u32::from(codepoint)).is_some_and(char::is_whitespace)
 }
 
-/// Groups the items of a page by system, writing those without one (title
-/// frame) directly into `out`.
-pub(crate) fn split_systems<'a>(
-    list: &'a DisplayList,
+/// Groups items by system, handing those without one to `without_system`.
+fn split_systems<'a>(
+    items: &'a [DisplayItem],
     mut without_system: impl FnMut(&'a DisplayItem),
 ) -> BTreeMap<usize, Vec<&'a DisplayItem>> {
     let mut systems: BTreeMap<usize, Vec<&DisplayItem>> = BTreeMap::new();
-    for item in &list.items {
+    for item in items {
         match item.source.system_index() {
             Some(system) => systems.entry(system).or_default().push(item),
             None => without_system(item),
@@ -151,10 +151,10 @@ pub fn render_page_with(list: &DisplayList, spec: &PageSpec, options: &SvgOption
     let width = spec.printable_width + 2 * spec.margin_left;
     let height = spec.page_height;
     let mut out = String::new();
-    write_header(&mut out, (0, 0, width, height), options);
+    write_header(&mut out, (0, 0, width, height), "", options);
     // Group without reordering any item inside a (system, measure, staff)
     // bucket: the paths/rects and their coordinates stay byte-identical.
-    let systems = split_systems(list, |item| write_item(&mut out, item, options));
+    let systems = split_systems(&list.items, |item| write_item(&mut out, item, options));
     for (system, items) in systems {
         write_system(&mut out, list, system, &items, options);
     }
@@ -163,10 +163,12 @@ pub fn render_page_with(list: &DisplayList, spec: &PageSpec, options: &SvgOption
 }
 
 /// XML declaration, `<svg>` opening tag showing the box `(x, y, w, h)` of the
-/// page at page scale, and the background if asked for.
-pub(crate) fn write_header(
+/// page at page scale, and the background if asked for. `attributes` is added
+/// to the opening tag.
+fn write_header(
     out: &mut String,
     (x, y, width, height): (i32, i32, i32, i32),
+    attributes: &str,
     options: &SvgOptions,
 ) {
     let width_mm = PageSpec::fixed_to_mm(width);
@@ -175,7 +177,7 @@ pub(crate) fn write_header(
     let _ = write!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width_mm:.3}mm\" \
-         height=\"{height_mm:.3}mm\" viewBox=\"{x} {y} {width} {height}\">"
+         height=\"{height_mm:.3}mm\" viewBox=\"{x} {y} {width} {height}\"{attributes}>"
     );
     out.push('\n');
     if options.background {
@@ -187,7 +189,7 @@ pub(crate) fn write_header(
 }
 
 /// The `<g class="system">` group of one system.
-pub(crate) fn write_system(
+fn write_system(
     out: &mut String,
     list: &DisplayList,
     system: usize,
@@ -199,6 +201,249 @@ pub(crate) fn write_system(
     out.push_str("</g>");
 }
 
+/// One system of a page as a standalone drawing. Lengths are in the page's
+/// 1/1024 staff space units; [`PageSpec::fixed_to_mm`] converts them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemSvg {
+    /// Index of the system on its page (`data-system`).
+    pub system: usize,
+    /// Left edge of the ink box in the page.
+    pub x: i32,
+    /// Top edge of the ink box in the page.
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    /// Centre of the topmost staff line of the system, in page coordinates
+    /// (also `data-staff-top` on `<svg>`); `None` when no staff line is drawn.
+    pub staff_top: Option<i32>,
+    pub svg: String,
+}
+
+/// Renders each system of a page as its own SVG, cropped to the ink of its
+/// elements and at the scale of the page. The title frame belongs to no system
+/// and is left out, and a system without ink gives no drawing. The
+/// background option paints the cropped box only.
+///
+/// The box comes from the embedded outlines. With `<text>` (the default), a
+/// viewer that draws with another font than Edwin may overflow it.
+pub fn render_systems(
+    list: &DisplayList,
+    _spec: &PageSpec,
+    options: &SvgOptions,
+) -> Vec<SystemSvg> {
+    let mut drawings = Vec::new();
+    let music = &list.items[title_frame_len(list)..];
+    for (system, items) in split_systems(music, |_| {}) {
+        let mut ink = Ink::EMPTY;
+        for item in &items {
+            add_ink(&mut ink, item, options);
+        }
+        if ink.right <= ink.left || ink.bottom <= ink.top {
+            continue;
+        }
+        let (width, height) = (ink.right - ink.left, ink.bottom - ink.top);
+        let staff_top = items
+            .iter()
+            .filter(|item| item.kind == ItemKind::StaffLine)
+            .filter_map(|item| match item.geometry {
+                Geometry::Rect { y, h, .. } => Some(y + h / 2),
+                _ => None,
+            })
+            .min();
+        let mut attributes = String::new();
+        if let Some(value) = staff_top {
+            let _ = write!(attributes, " data-staff-top=\"{value}\"");
+        }
+        let mut svg = String::new();
+        write_header(
+            &mut svg,
+            (ink.left, ink.top, width, height),
+            &attributes,
+            options,
+        );
+        write_system(&mut svg, list, system, &items, options);
+        svg.push_str("\n</svg>\n");
+        drawings.push(SystemSvg {
+            system,
+            x: ink.left,
+            y: ink.top,
+            width,
+            height,
+            staff_top,
+            svg,
+        });
+    }
+    drawings
+}
+
+/// Number of title-frame items. The engraver pushes them first, before any
+/// placement is set; their empty [`SourceRef`] reads as system 0.
+fn title_frame_len(list: &DisplayList) -> usize {
+    list.items
+        .iter()
+        .take_while(|item| item.kind == ItemKind::Text && item.source == SourceRef::none())
+        .count()
+}
+
+/// Bounding box of the points drawn so far.
+#[derive(Clone, Copy)]
+struct Ink {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Ink {
+    const EMPTY: Self = Self {
+        left: i32::MAX,
+        top: i32::MAX,
+        right: i32::MIN,
+        bottom: i32::MIN,
+    };
+
+    fn point(&mut self, x: i32, y: i32) {
+        self.span((x, x), (y, y));
+    }
+
+    fn span(&mut self, (left, right): (i32, i32), (top, bottom): (i32, i32)) {
+        self.left = self.left.min(left);
+        self.right = self.right.max(right);
+        self.top = self.top.min(top);
+        self.bottom = self.bottom.max(bottom);
+    }
+}
+
+/// Floor and ceiling of `numerator / denominator` (`denominator > 0`).
+fn outward(numerator: i64, denominator: i64) -> (i32, i32) {
+    let floor = numerator.div_euclid(denominator);
+    let ceil = floor + i64::from(numerator.rem_euclid(denominator) != 0);
+    (floor as i32, ceil as i32)
+}
+
+/// Adds the outline of a SMuFL glyph placed at `(x, y)` with 1/1024 scales.
+fn add_glyph(ink: &mut Ink, index: u16, (x, y): (i32, i32), (sx, sy): (i32, i32)) {
+    let Some(glyph) = GLYPHS.get(usize::from(index)) else {
+        return;
+    };
+    let start = usize::from(glyph.edges.0);
+    let mut add = |px: i32, py: i32| {
+        let (left, right) = outward(i64::from(px) * i64::from(sx), 1024);
+        let (top, bottom) = outward(i64::from(py) * i64::from(sy), 1024);
+        ink.span((x + left, x + right), (y + top, y + bottom));
+    };
+    let (mut cx, mut cy) = (0, 0);
+    for edge in &EDGES[start..start + usize::from(glyph.edges.1)] {
+        match *edge {
+            Edge::Move(dx, dy) => {
+                (cx, cy) = (units_to_fixed(dx), -units_to_fixed(dy));
+            }
+            Edge::Line(dx, dy) => {
+                (cx, cy) = (cx + units_to_fixed(dx), cy - units_to_fixed(dy));
+            }
+            Edge::Quad(qx, qy, dx, dy) => {
+                add(cx + units_to_fixed(qx), cy - units_to_fixed(qy));
+                (cx, cy) = (cx + units_to_fixed(dx), cy - units_to_fixed(dy));
+            }
+        }
+        add(cx, cy);
+    }
+}
+
+/// Adds a cubic Bézier, sampled: its control points lie well outside the ink of
+/// a slur. 64 steps miss an extremum by less than one unit.
+fn add_cubic(ink: &mut Ink, points: [(i32, i32); 4]) {
+    const STEPS: i64 = 64;
+    for step in 0..=STEPS {
+        let rest = STEPS - step;
+        let weights = [
+            rest * rest * rest,
+            3 * rest * rest * step,
+            3 * rest * step * step,
+            step * step * step,
+        ];
+        let (mut x, mut y) = (0i64, 0i64);
+        for (point, weight) in points.iter().zip(weights) {
+            x += i64::from(point.0) * weight;
+            y += i64::from(point.1) * weight;
+        }
+        let x = outward(x, STEPS * STEPS * STEPS);
+        let y = outward(y, STEPS * STEPS * STEPS);
+        ink.span(x, y);
+    }
+}
+
+fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
+    match item.geometry {
+        Geometry::Rect { x, y, w, h } => {
+            // SVG draws nothing for an empty rectangle.
+            if w > 0 && h > 0 {
+                ink.span((x, x + w), (y, y + h));
+            }
+        }
+        Geometry::Beam {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+        } => {
+            for (x, y) in [(x1, y1), (x2, y2), (x1, y1 + width), (x2, y2 + width)] {
+                ink.point(x, y);
+            }
+        }
+        Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
+            add_glyph(ink, glyph, (x, y), (mag, mag));
+        }
+        Geometry::Scaled {
+            glyph,
+            x,
+            y,
+            sx,
+            sy,
+        } => add_glyph(ink, glyph, (x, y), (sx, sy)),
+        Geometry::Curve(path) => {
+            add_cubic(ink, [path.start, path.c1, path.c2, path.end]);
+            add_cubic(ink, [path.end, path.back2, path.back1, path.start]);
+        }
+        Geometry::Text {
+            codepoint,
+            x,
+            y,
+            size,
+            bold,
+            italic,
+        } => {
+            // A viewer may slant `<text>`; the outlines stay upright. A third
+            // of the height covers an oblique of up to 18 degrees.
+            let slanted = italic && !options.text_outlines;
+            let mut add = |(px, py): (i32, i32)| {
+                ink.point(x + px, y + py);
+                if slanted {
+                    ink.point(x + px - py / 3, y + py);
+                }
+            };
+            for edge in text_edges(codepoint, size, bold) {
+                match edge {
+                    Edge32::Move(point) | Edge32::Line(point) => add(point),
+                    Edge32::Quad(control, point) => {
+                        add(control);
+                        add(point);
+                    }
+                }
+            }
+            // A `<text>` character missing from the subset is still drawn by
+            // the viewer: reserve the em box of its layout advance.
+            if !options.text_outlines
+                && text_glyph(codepoint, bold).is_none()
+                && !is_blank(codepoint)
+            {
+                ink.span((x, x + size / 2), (y - size, y + size / 4));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +452,101 @@ mod tests {
 
     fn text(codepoint: char, x: i32, bold: bool) -> DisplayItem {
         DisplayItem::text(ItemKind::Lyrics, codepoint as u16, x, 4000, 2048, bold)
+    }
+
+    /// Every point of the `d` data of the paths, placed by their transform.
+    fn path_points(svg: &str) -> Vec<(f64, f64)> {
+        let numbers = |text: &str| -> Vec<f64> {
+            text.split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.'))
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        };
+        let mut points = Vec::new();
+        for element in svg.split("<path ").skip(1) {
+            let element = element.split("/>").next().unwrap();
+            let data = element.split(" d=\"").nth(1).unwrap();
+            let mut place = [0.0, 0.0, 1.0, 1.0];
+            if let Some(transform) = element.split("translate(").nth(1) {
+                let (translate, rest) = transform.split_once(')').unwrap();
+                place[..2].copy_from_slice(&numbers(translate));
+                if let Some(scale) = rest.split('"').next().unwrap().split("scale(").nth(1) {
+                    let scale = numbers(scale);
+                    place[2] = scale[0];
+                    place[3] = *scale.last().unwrap();
+                }
+            }
+            for pair in numbers(data).chunks(2) {
+                points.push((place[0] + pair[0] * place[2], place[1] + pair[1] * place[3]));
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn system_box_holds_all_ink_and_skips_the_title() {
+        let mut list = DisplayList::new(0);
+        list.push(DisplayItem::text(
+            ItemKind::Text,
+            'T' as u16,
+            500,
+            4000,
+            2048,
+            true,
+        ));
+        list.set_system(0);
+        list.push(DisplayItem::rect(
+            ItemKind::StaffLine,
+            2000,
+            9950,
+            8000,
+            100,
+        ));
+        let head = scoretk_smufl::glyph_index("noteheadBlack").unwrap();
+        list.push(DisplayItem::path_mag(
+            ItemKind::Notehead,
+            head,
+            1000,
+            9000,
+            512,
+        ));
+        list.push(DisplayItem::curve(
+            ItemKind::Slur,
+            scoretk_engrave::display::CurvePath {
+                start: (3000, 12000),
+                end: (9000, 12000),
+                c1: (4000, 16000),
+                c2: (8000, 16000),
+                back1: (4000, 15600),
+                back2: (8000, 15600),
+            },
+        ));
+        // A system with nothing to see gives no drawing.
+        list.set_system(1);
+        list.push(text(' ', 500, false));
+        let options = SvgOptions {
+            text_outlines: true,
+            background: false,
+        };
+        let drawings = render_systems(&list, &PageSpec::default(), &options);
+        assert_eq!(drawings.len(), 1);
+        let drawing = &drawings[0];
+        assert_eq!(drawing.staff_top, Some(10000));
+        assert!(drawing.svg.contains(" data-staff-top=\"10000\""));
+        assert!(!drawing.svg.contains("translate(500,"), "title kept");
+        let right = drawing.x + drawing.width;
+        let bottom = drawing.y + drawing.height;
+        assert_eq!(right, 10000);
+        assert!(drawing.x >= 990 && drawing.x <= 1000, "{}", drawing.x);
+        // The curve peaks at y = 15000, far above its control points' 16000.
+        assert_eq!(bottom, 15000);
+        let glyphs = drawing.svg.split("<path class=\"Slur\"").next().unwrap();
+        let points = path_points(glyphs);
+        assert!(!points.is_empty());
+        for (x, y) in points {
+            assert!(x >= f64::from(drawing.x) && x <= f64::from(right), "x {x}");
+            assert!(y >= f64::from(drawing.y) && y <= f64::from(bottom), "y {y}");
+        }
+        assert!(drawing.svg.contains("scale(0.5000)"));
     }
 
     #[test]
