@@ -48,6 +48,98 @@ REST_SHAPE_TOL = 0.25
 # MuseScore draws at the beginning of every staff of a multi-staff system
 # (local x about 0.08 sp), not a measure boundary.
 START_BARLINE_TOL = 0.7
+# Generated Edwin metrics of the scoretk text renderer, read from the
+# repository root (`crates/scoretk-smufl/src/text.rs`, never edited here).
+EDWIN_METRICS = (
+    Path(__file__).resolve().parents[3] / "crates" / "scoretk-smufl" / "src" / "text.rs"
+)
+TEXT_GLYPH = re.compile(
+    r"TextGlyph \{ codepoint: 0x([0-9A-Fa-f]+), advance: (-?\d+), "
+    r"bbox: \[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]"
+)
+
+# codepoint -> (advance, bbox) in font units, for one Edwin style.
+GlyphMetrics = dict[int, tuple[int, tuple[int, int, int, int]]]
+_EDWIN: tuple[GlyphMetrics, GlyphMetrics] | None = None
+
+
+def edwin_metrics() -> tuple[GlyphMetrics, GlyphMetrics]:
+    """(Roman, Bold) Edwin metrics: codepoint -> (advance, bbox in font units).
+
+    Read once, lazily, from the generated `crates/scoretk-smufl/src/text.rs`
+    (em = 1000 font units, y up, bbox = x_min, y_min, x_max, y_max). A missing
+    file or table raises instead of returning an empty result: silently
+    skipping every character would report no lyric ink and hide every
+    collision.
+    """
+    global _EDWIN
+    if _EDWIN is not None:
+        return _EDWIN
+    try:
+        source = EDWIN_METRICS.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"Edwin metrics unreadable: {EDWIN_METRICS}: {error}") from error
+    tables = []
+    for name in ("EDWIN_ROMAN", "EDWIN_BOLD"):
+        match = re.search(
+            rf"pub const {name}: \[TextGlyph; \d+\] = \[(.*?)\n\];", source, re.S
+        )
+        if match is None:
+            raise ValueError(f"Edwin table {name} not found in {EDWIN_METRICS}")
+        table = {
+            int(codepoint, 16): (int(advance), (int(x0), int(y0), int(x1), int(y1)))
+            for codepoint, advance, x0, y0, x1, y1 in TEXT_GLYPH.findall(match.group(1))
+        }
+        if not table:
+            raise ValueError(f"Edwin table {name} is empty in {EDWIN_METRICS}")
+        tables.append(table)
+    _EDWIN = (tables[0], tables[1])
+    return _EDWIN
+
+
+def text_box(
+    element: ET.Element, metrics: tuple[GlyphMetrics, GlyphMetrics]
+) -> tuple[tuple[float, float, float, float] | None, float, list[str]]:
+    """(ink box, baseline, characters missing from the metrics) of a `<text>`.
+
+    `x`/`y` are the pen origin and the baseline, `font-size` the em in SVG
+    units; the metrics are font units of a 1000-unit em with y up, so the
+    bbox y values are subtracted from the baseline. Characters of one run
+    are placed at cumulative advances, spaces included. A codepoint absent
+    from the table is returned (never dropped silently) and advances the pen
+    by half an em, like `text_advance` (`crates/scoretk-smufl/src/lib.rs`).
+    """
+    try:
+        x = float(element.get("x", 0))
+        y = float(element.get("y", 0))
+        size = float(element.get("font-size", 0))
+        weight = float(element.get("font-weight", 400))
+    except ValueError:
+        return None, 0.0, []
+    table = metrics[1] if weight >= 600 else metrics[0]
+    pen = x
+    box = None
+    missing: list[str] = []
+    for character in "".join(element.itertext()):
+        glyph = table.get(ord(character))
+        if glyph is None:
+            missing.append(character)
+            pen += size / 2
+            continue
+        advance, (x0, y0, x1, y1) = glyph
+        left = pen + x0 * size / 1000
+        right = pen + x1 * size / 1000
+        top = y - y1 * size / 1000
+        bottom = y - y0 * size / 1000
+        if box is None:
+            box = (left, top, right, bottom)
+        else:
+            box = (
+                min(box[0], left), min(box[1], top),
+                max(box[2], right), max(box[3], bottom),
+            )
+        pen += advance * size / 1000
+    return box, y, missing
 
 
 def pairs(text: str) -> list[tuple[float, float]]:
@@ -391,16 +483,39 @@ def parse_svg(path: Path) -> dict:
         and min(ay1, by1) - max(ay0, by0) > 0.2 * spatium
         and abs((ax0 + ax1) - (bx0 + bx1)) > 0.05 * spatium
     )
-    # Lyrics are paths in both SVGs; their bounding box is used to detect
-    # collisions with a staff's five-line band (the user-visible defect of
-    # step 2). Elements that fail to parse are not silently dropped: the
-    # element-level matcher below still counts every expected element.
+    # Lyrics and instrument names: MuseScore writes paths (one per syllable
+    # or name), scoretk one `<text>` per character. Their bounding box is
+    # used to detect collisions with a staff's five-line band (the
+    # user-visible defect of step 2); a `<text>` carries no outline, so its
+    # box comes from the Edwin metrics. Elements that fail to parse are not
+    # silently dropped: the element-level matcher below still counts every
+    # expected element.
     result["lyric_boxes"] = []
     result["lyric_baselines"] = []
     result["instrument_name_boxes"] = []
+    result["missing_text_chars"] = []
+    metrics = None
     for element in elements:
         class_name = element.get("class", "")
-        if class_name not in ("Lyrics", "InstrumentName") or element.tag != SVG + "path":
+        if class_name not in ("Lyrics", "InstrumentName"):
+            continue
+        if element.tag == SVG + "text":
+            if metrics is None:
+                metrics = edwin_metrics()
+            box, baseline, missing = text_box(element, metrics)
+            result["missing_text_chars"].extend(missing)
+            if box is None:
+                continue
+            target = (
+                result["lyric_boxes"]
+                if class_name == "Lyrics"
+                else result["instrument_name_boxes"]
+            )
+            target.append(box)
+            if class_name == "Lyrics":
+                result["lyric_baselines"].append(baseline)
+            continue
+        if element.tag != SVG + "path":
             continue
         box = bbox_of_path(element.get("d", ""))
         if box is None:
@@ -776,6 +891,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
     names_ours = 0
     name_clips_ref = 0
     name_clips_ours = 0
+    missing_text_ref: list[str] = []
+    missing_text_ours: list[str] = []
     verse_diff_ref = 0
     verse_diff_ours = 0
     verse_same_ref = 0
@@ -831,6 +948,7 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         nonlocal spread_max_ref, spread_max_ours, spread_bad_ref, spread_bad_ours
         nonlocal spread_total_ref, spread_total_ours
         nonlocal names_ref, names_ours, name_clips_ref, name_clips_ours
+        nonlocal missing_text_ref, missing_text_ours
         nonlocal verse_diff_ref, verse_diff_ours, verse_same_ref, verse_same_ours
         nonlocal note_hits_ref, note_hits_ours
         barline_hits_ref += barline_crossings(ref)
@@ -849,6 +967,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         names_ours += our_names
         name_clips_ref += ref_clips
         name_clips_ours += our_clips
+        missing_text_ref.extend(ref.get("missing_text_chars", []))
+        missing_text_ours.extend(our.get("missing_text_chars", []))
         ref_diff, ref_same = lyric_collision_pairs(ref)
         our_diff, our_same = lyric_collision_pairs(our)
         verse_diff_ref += ref_diff
@@ -934,6 +1054,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         "names_ours": names_ours,
         "name_clips_ref": name_clips_ref,
         "name_clips_ours": name_clips_ours,
+        "missing_text_ref": missing_text_ref,
+        "missing_text_ours": missing_text_ours,
         "verse_diff_ref": verse_diff_ref,
         "verse_diff_ours": verse_diff_ours,
         "verse_same_ref": verse_same_ref,
@@ -1095,6 +1217,7 @@ def main() -> int:
         "spread_bad_ref": 0, "spread_bad_ours": 0,
         "spread_total_ref": 0, "spread_total_ours": 0,
         "names_ref": 0, "names_ours": 0, "name_clips_ref": 0, "name_clips_ours": 0,
+        "missing_text_ref": [], "missing_text_ours": [],
         "verse_diff_ref": 0, "verse_diff_ours": 0,
         "verse_same_ref": 0, "verse_same_ours": 0,
         "note_hits_ref": 0, "note_hits_ours": 0,
@@ -1180,6 +1303,8 @@ def main() -> int:
         totals["names_ours"] += page_values["names_ours"]
         totals["name_clips_ref"] += page_values["name_clips_ref"]
         totals["name_clips_ours"] += page_values["name_clips_ours"]
+        totals["missing_text_ref"].extend(page_values["missing_text_ref"])
+        totals["missing_text_ours"].extend(page_values["missing_text_ours"])
         totals["verse_diff_ref"] += page_values["verse_diff_ref"]
         totals["verse_diff_ours"] += page_values["verse_diff_ours"]
         totals["verse_same_ref"] += page_values["verse_same_ref"]
@@ -1263,9 +1388,9 @@ def main() -> int:
         f" / {totals['staff_gap_ours'] / totals['staff_gap_total'] if totals['staff_gap_total'] else 0.0:.3f} |",
         f"| Overlapping adjacent staves (reference / ours) | "
         f"{totals['overlaps_ref']} / {totals['overlaps_ours']} |",
-        f"| Lyric glyphs drawn (reference / ours) | "
-        f"{totals['lyrics_ref']} / {totals['lyrics_ours']} |",
-        f"| Lyric glyphs overlapping a staff (reference / ours) | "
+        f"| Lyric ink drawn, MuseScore paths (one per syllable) / scoretk "
+        f"characters (reference / ours) | {totals['lyrics_ref']} / {totals['lyrics_ours']} |",
+        f"| Lyric ink boxes overlapping a staff (reference / ours) | "
         f"{totals['lyric_hits_ref']} / {totals['lyric_hits_ours']} |",
         f"| Noteheads crossing a bar line (reference / ours) | "
         f"{totals['barline_hits_ref']} / {totals['barline_hits_ours']} |",
@@ -1274,9 +1399,9 @@ def main() -> int:
         f"| Boundaries with bar-line x spread > 0.05 sp (reference / ours) | "
         f"{totals['spread_bad_ref']}/{totals['spread_total_ref']} / "
         f"{totals['spread_bad_ours']}/{totals['spread_total_ours']} |",
-        f"| Instrument-name glyphs drawn (reference / ours) | "
-        f"{totals['names_ref']} / {totals['names_ours']} |",
-        f"| Instrument-name glyphs left of the page margin (reference / ours) | "
+        f"| Instrument-name ink drawn, MuseScore paths (one per name) / scoretk "
+        f"characters (reference / ours) | {totals['names_ref']} / {totals['names_ours']} |",
+        f"| Instrument-name ink boxes left of the page margin (reference / ours) | "
         f"{totals['name_clips_ref']} / {totals['name_clips_ours']} |",
         f"| Overlapping lyric syllables, different verses (reference / ours) | "
         f"{totals['verse_diff_ref']} / {totals['verse_diff_ours']} |",
@@ -1291,10 +1416,18 @@ def main() -> int:
         f"| Rest mean signed vertical error, sp (matched pairs, positive = ours too low) | "
         f"{rest_error:+.3f} ({totals['rests_matched']} matched) |",
         f"| Unmatched rests (reference + ours) | {totals['rests_unmatched']} |",
-        "",
-        "## Failures",
-        "",
     ]
+    missing = sorted(
+        {character for side in (totals["missing_text_ref"], totals["missing_text_ours"])
+         for character in side}
+    )
+    if missing:
+        lines.append(
+            f"| Text characters missing from the Edwin metrics (reference / ours) | "
+            f"{len(totals['missing_text_ref'])} / {len(totals['missing_text_ours'])} "
+            f"({', '.join(f'U+{ord(character):04X}' for character in missing)}) |"
+        )
+    lines += ["", "## Failures", ""]
     failures = [row for row in rows if "error" in row]
     lines += [f"- `{row['id']}`: {row['error']}" for row in failures] or ["- none"]
     lines.append("")
