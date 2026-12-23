@@ -30,7 +30,7 @@ from pathlib import Path
 
 # compare.py is a script next to this test, not an installed module.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import parse_svg  # noqa: E402
+from compare import compare, exact_bbox_of_path, parse_svg  # noqa: E402
 
 HEADER = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 100">'
@@ -53,27 +53,95 @@ def svg(barlines: list[float]) -> str:
     return f"{HEADER}{STAFF_LINES}{body}</svg>"
 
 
-class ParseSvgTest(unittest.TestCase):
-    def parse(self, content: str) -> dict:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "page.svg"
-            path.write_text(content, encoding="utf-8")
-            return parse_svg(path)
+def rest(x: float, y: float, width: float = 10, height: float = 10) -> str:
+    """A Rest path whose box is (x, y, x + width, y + height), in SVG units."""
+    return (
+        f'<path class="Rest" transform="translate({x},{y})" '
+        f'd="M0,0 L{width},0 L{width},{height} L0,{height} Z" />'
+    )
 
+
+def svg_with_body(body: str) -> str:
+    return f"{HEADER}{STAFF_LINES}{body}</svg>"
+
+
+def parse(content: str) -> dict:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "page.svg"
+        path.write_text(content, encoding="utf-8")
+        return parse_svg(path)
+
+
+def compare_svgs(reference: str, ours: str) -> dict:
+    with tempfile.TemporaryDirectory() as directory:
+        paths = []
+        for name, content in (("ref.svg", reference), ("ours.svg", ours)):
+            path = Path(directory) / name
+            path.write_text(content, encoding="utf-8")
+            paths.append(path)
+        return compare(parse_svg(paths[0]), parse_svg(paths[1]))
+
+
+class ParseSvgTest(unittest.TestCase):
     def test_start_barline_does_not_shift_measure_widths(self) -> None:
         # MuseScore draws a start bar line at the staff's left edge
         # (local x about 0.1 sp here); scoretk does not draw it on
         # ungrouped staves.
-        with_start = self.parse(svg([1, 200, 500, 900]))
-        without_start = self.parse(svg([200, 500, 900]))
+        with_start = parse(svg([1, 200, 500, 900]))
+        without_start = parse(svg([200, 500, 900]))
         self.assertEqual(with_start["measure_widths"], without_start["measure_widths"])
         self.assertEqual(with_start["measure_widths"], [20.0, 30.0, 40.0])
 
     def test_start_barline_still_counts_as_an_element(self) -> None:
-        with_start = self.parse(svg([1, 200, 500, 900]))
-        without_start = self.parse(svg([200, 500, 900]))
+        with_start = parse(svg([1, 200, 500, 900]))
+        without_start = parse(svg([200, 500, 900]))
         self.assertEqual(len(with_start["BarLine"]), 4)
         self.assertEqual(len(without_start["BarLine"]), 3)
+
+
+class ExactBboxTest(unittest.TestCase):
+    def test_quadratic_uses_the_curve_extremum(self) -> None:
+        # The curve peaks at y=10 (t=0.5), not at the control point y=20.
+        self.assertEqual(exact_bbox_of_path("M0,0 Q10,20 20,0"), (0.0, 0.0, 20.0, 10.0))
+
+    def test_cubic_uses_the_curve_extremum(self) -> None:
+        # Both control points sit at y=20 but the curve peaks at y=15.
+        self.assertEqual(
+            exact_bbox_of_path("M0,0 C0,20 20,20 20,0"), (0.0, 0.0, 20.0, 15.0)
+        )
+
+    def test_unsupported_command_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            exact_bbox_of_path("M0,0 l10,10")
+
+
+class RestCompareTest(unittest.TestCase):
+    def test_rest_1_5_sp_too_low_is_out_of_tolerance_and_positive(self) -> None:
+        # The staff is 10 SVG units per space, so 15 units is 1.5 sp.
+        result = compare_svgs(
+            svg_with_body(rest(100, 15)),
+            svg_with_body(rest(100, 30)),
+        )
+        self.assertEqual((result["rests_ref"], result["rests_ours"]), (1, 1))
+        self.assertEqual(result["rests_matched"], 1)
+        self.assertEqual(result["rests_within"], 0)
+        self.assertAlmostEqual(result["rests_error"], 1.5)
+
+    def test_rest_1_5_sp_too_high_is_negative(self) -> None:
+        result = compare_svgs(
+            svg_with_body(rest(100, 30)),
+            svg_with_body(rest(100, 15)),
+        )
+        self.assertEqual(result["rests_within"], 0)
+        self.assertAlmostEqual(result["rests_error"], -1.5)
+
+    def test_different_shapes_are_not_paired(self) -> None:
+        result = compare_svgs(
+            svg_with_body(rest(100, 15, width=10)),
+            svg_with_body(rest(100, 15, width=30)),
+        )
+        self.assertEqual(result["rests_matched"], 0)
+        self.assertEqual(result["rests_unmatched"], 2)
 
 
 if __name__ == "__main__":
