@@ -44,6 +44,21 @@ files and writes SVGs into an unversioned output directory.
      both sides: this is the "notes beyond the barline" defect;
    - overlapping notehead bounding-box pairs (unisons with coincident centres
      are excluded), reported on both sides;
+   - rest glyph positions, reported on their own and never folded into
+     `within_0_1_sp`, so the "Elements compared" line stays comparable with
+     past measurements. Both engines write rests as `<path class="Rest">`:
+     MuseScore with cubic curves and either a `matrix(...)` transform or
+     absolute coordinates, scoretk with quadratic curves and
+     `translate(x,y)`. The exact bounding box of each path (curve extrema,
+     not control points) gives its centre, width and height in staff spaces,
+     localised to its staff system. Rests are matched one to one only between
+     equal shapes (width and height within 0.25 sp), smallest vertical
+     distance first, then horizontal. Multi-measure rests are excluded:
+     MuseScore labels them `MMRest`, scoretk draws them as
+     `<rect class="Rest">`. Reported: rest counts (reference / ours), share
+     within 0.1 sp vertically with `max(reference, ours)` as denominator, mean
+     **signed** vertical error of matched pairs (positive = ours too low) and
+     the unmatched count;
    - measure widths from consecutive bar lines and the per-system measure
      counts (system breaks). Bar lines are grouped by **absolute** y: their
      local y repeats on every system of the page, so grouping by local y
