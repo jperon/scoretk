@@ -11,7 +11,11 @@ files and writes SVGs into an unversioned output directory.
 1. `lots.sh` selects **all** corpus files (`tests/corpus/v3`, `v4`), including
    multi-staff scores, and writes their absolute paths to
    `<out>/lots/corpus.txt`. Since P5 the engraver lays out every visible
-   staff of the main score, so no file is excluded from a metric.
+   staff of the main score, so no file is excluded from a metric. It adds the
+   synthetic scores `signes/signe-*.mscx` (articulations, hairpins, octaves,
+   pedals, trills, ornaments and fingerings, arpeggios, tremolos and
+   glissandos), since the corpus holds too few signs. `compare.py` totals
+   them apart: the corpus figures remain comparable with past measurements.
 2. `refs.sh` exports one SVG per file with `mscore -o`, at most **two in
    parallel** (`xargs -P 2`), under `timeout` with a neutralised
    `LD_LIBRARY_PATH` and `QT_QPA_PLATFORM=offscreen` — as the other oracles
@@ -82,6 +86,8 @@ files and writes SVGs into an unversioned output directory.
      absent from the metrics is counted (and listed in the summary) instead
      of being dropped silently; a missing metrics file or table is an error,
      never an empty result.
+   - signs, one line per class (next section).
+
    `worst.py <out> [count]` dumps the worst element-level differences (20 by
    default), unmatched elements included.
    The P5 figures compare the page count, the number of staff systems on
@@ -92,6 +98,52 @@ files and writes SVGs into an unversioned output directory.
    reporting the share within 0.5 sp, the mean absolute error on matched
    pairs, both mean gaps and the number of overlapping pairs. Failures,
    missing pages and unmatched systems or gaps remain in every denominator.
+
+## Signs
+
+Classes, named as in MuseScore's SVGs: `Articulation`, `Ornament`,
+`Fingering`, `Fermata`, `Arpeggio`, `TremoloSingleChord`, `TremoloTwoChord`,
+`GlissandoSegment`, `HairpinSegment`, `OttavaSegment`, `PedalSegment`,
+`TrillSegment`, `Dynamic`. **scoretk must write the same class names** when it
+draws these signs, otherwise they count as missing. All pages are measured.
+
+The box of an element is exact (curve extrema, whole `transform` list,
+rotations included; `path`, `polyline`, `rect`, `line`, `text`), stroke width
+excluded; an unknown element is reported as a failure of the file's signs.
+
+One sign is often several elements. Those of one class are merged when their
+boxes are closer than the following gap in both axes, and the sign is measured
+by the union of their boxes:
+
+| Class | Gap, sp | What MuseScore writes for one sign |
+| --- | ---: | --- |
+| `Articulation`, `Ornament`, `Fingering`, `Fermata` | never merged | one path (staccato and accent on one note are two signs, portato one) |
+| `Arpeggio` | 0.5 | one path per wiggle, plus the arrow |
+| `TremoloSingleChord` | 0.5 | one path |
+| `TremoloTwoChord` | 0.5 | one path per stroke |
+| `GlissandoSegment` | 0.5 | a line and its text |
+| `OttavaSegment` | 1.0 | number, dashed line, hook (one sign per system) |
+| `PedalSegment` | 1.0 | `Ped` or star glyph, line and hook (one sign per system; a `Ped` and its distant star are two) |
+| `TrillSegment` | 0.5 | one glyph per wiggle (one sign per system) |
+| `Dynamic` | 0.25 | one path |
+| `HairpinSegment` | special | one three-point polyline; the continuation on the next system is two two-point polylines, merged when their x extents agree within 0.1 sp and they are at most 3 sp apart |
+
+Signs are paired one to one, on the same page and the same staff (ordinal on
+the page), nearest centres first. Glyphs must also have the same width and
+height within 0.25 sp; two-chord tremolos and lines (glissando, hairpin,
+ottava, pedal, trill) follow the horizontal spacing and are paired whatever
+their size. Figures: expected (reference), drawn (ours), total =
+`max(expected, drawn)`, matched, within 0.1 sp vertically, within 0.1 sp in
+both axes, unmatched on both sides, mean signed vertical error of the pairs
+(positive = ours too low). x is relative to the left edge of the staff, y to
+its top line. Different system breaks therefore leave signs unmatched.
+
+Colliding signs (reference / ours): signs with an element whose box overlaps a
+notehead, or an element of another sign, by more than 0.2 sp in both axes.
+These are box tests: a slanted line covers more than its ink, and a horizontal
+or vertical line, whose box has no thickness, never collides by itself.
+
+`raw.jsonl` holds the same figures per file (`signs`, or `signs_error`).
 
 ## Usage
 

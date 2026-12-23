@@ -21,6 +21,9 @@
 # visibles de la partition principale ; les fichiers encore en échec sont
 # comptés comme tels dans l'oracle, jamais exclus du dénominateur.
 #
+# S'y ajoutent les partitions synthétiques `signes/signe-*.mscx` : le corpus
+# contient trop peu de signes pour les mesurer. compare.py les totalise à part.
+#
 # Usage : scripts/oracle/engrave/lots.sh <dossier-de-sortie>
 
 set -euo pipefail
@@ -30,7 +33,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 mkdir -p "$OUT/lots"
 : > "$OUT/lots/corpus.txt"
 
-for dir in "$ROOT/tests/corpus/v3" "$ROOT/tests/corpus/v4"; do
+for dir in "$ROOT/tests/corpus/v3" "$ROOT/tests/corpus/v4" \
+    "$ROOT/scripts/oracle/engrave/signes"; do
   [[ -d "$dir" ]] || continue
   for file in "$dir"/*.mscx; do
     [[ -f "$file" ]] || continue

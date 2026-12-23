@@ -4380,3 +4380,14 @@ Not covered: a tuplet broken across two systems (depends on the layout).
 Gregorian rubrics, texts above and signs carry no tick and ignore the measure
 range, since the modern view they are drawn from has no link back to them.
 `write_with_report(score, Format::Svg, …)` does not include these losses.
+
+## 61. Signs in the geometric oracle (oracle-signes, 2026-12-23)
+
+`scripts/oracle/engrave/compare.py` measures the signs class by class
+(articulations, ornaments, fingerings, fermatas, arpeggios, tremolos,
+glissandos, hairpins, ottavas, pedals, trills, dynamics): expected, drawn,
+matched, height and position errors, and collisions with noteheads or other
+signs. The synthetic scores `scripts/oracle/engrave/signes/` feed it and are
+totalled apart from the corpus. **The engraver must write MuseScore's class
+names** (`ItemKind::as_str`) for a new sign to be measured. Grouping and
+pairing rules: the oracle's `README.md`.

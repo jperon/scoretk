@@ -48,6 +48,39 @@ REST_SHAPE_TOL = 0.25
 # MuseScore draws at the beginning of every staff of a multi-staff system
 # (local x about 0.08 sp), not a measure boundary.
 START_BARLINE_TOL = 0.7
+# SVG affine transform (a, b, c, d, e, f): x' = a x + c y + e, y' = b x + d y + f.
+Matrix = tuple[float, float, float, float, float, float]
+IDENTITY: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+TRANSFORM = re.compile(r"(matrix|translate|scale)\s*\(([^)]*)\)")
+FLOAT = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+# Signs measured by class (MuseScore's class names, which scoretk must use
+# too) with the gap, in staff spaces, under which two graphic elements of the
+# class belong to one sign; `None`: every element is a sign of its own.
+# MuseScore writes an arpeggio as one glyph per wiggle plus its arrow, a
+# two-chord tremolo as one path per stroke, a trill as one glyph per wiggle,
+# an ottava or pedal segment as glyph, line and hook, a glissando as line and
+# text. A hairpin is handled apart (see `same_sign`).
+SIGN_CLASSES: dict[str, float | None] = {
+    "Articulation": None,
+    "Ornament": None,
+    "Fingering": None,
+    "Fermata": None,
+    "Arpeggio": 0.5,
+    "TremoloSingleChord": 0.5,
+    "TremoloTwoChord": 0.5,
+    "GlissandoSegment": 0.5,
+    "HairpinSegment": None,
+    "OttavaSegment": 1.0,
+    "PedalSegment": 1.0,
+    "TrillSegment": 0.5,
+    "Dynamic": 0.25,
+}
+# Signs whose width follows the horizontal spacing: pairing them by shape would
+# leave a drawn line unmatched only because the measure has another width.
+STRETCHED_SIGNS = frozenset({
+    "TremoloTwoChord", "GlissandoSegment", "HairpinSegment", "OttavaSegment",
+    "PedalSegment", "TrillSegment",
+})
 # Generated Edwin metrics of the scoretk text renderer, read from the
 # repository root (`crates/scoretk-smufl/src/text.rs`, never edited here).
 EDWIN_METRICS = (
@@ -202,8 +235,18 @@ def cubic_extrema(
     ]
 
 
-def exact_bbox_of_path(data: str) -> tuple[float, float, float, float] | None:
+def apply(matrix: Matrix, x: float, y: float) -> tuple[float, float]:
+    a, b, c, d, e, f = matrix
+    return a * x + c * y + e, b * x + d * y + f
+
+
+def exact_bbox_of_path(
+    data: str, matrix: Matrix = IDENTITY
+) -> tuple[float, float, float, float] | None:
     """Exact bounding box of an SVG path, from curve extrema.
+
+    `matrix` is applied to the control points before the extrema are solved
+    for (a Bézier curve is affine invariant), so rotations stay exact.
 
     Only the absolute commands M, L, Q, C and Z are supported: any other
     command raises ValueError instead of being silently ignored, since
@@ -229,6 +272,10 @@ def exact_bbox_of_path(data: str) -> tuple[float, float, float, float] | None:
         index += 1
         return value
 
+    def point() -> tuple[float, float]:
+        px = number()
+        return apply(matrix, px, number())
+
     def include(px: float, py: float) -> None:
         xs.append(px)
         ys.append(py)
@@ -246,16 +293,16 @@ def exact_bbox_of_path(data: str) -> tuple[float, float, float, float] | None:
         if command is None or command == "Z":
             raise ValueError(f"coordinate without a drawing command in {data!r}")
         if command == "M":
-            x, y = number(), number()
+            x, y = point()
             start_x, start_y = x, y
             include(x, y)
             # Further coordinate pairs after M are implicit L commands.
             command = "L"
         elif command == "L":
-            x, y = number(), number()
+            x, y = point()
             include(x, y)
         elif command == "Q":
-            control_x, control_y, end_x, end_y = number(), number(), number(), number()
+            (control_x, control_y), (end_x, end_y) = point(), point()
             include(end_x, end_y)
             parameters = set(quadratic_extrema(x, control_x, end_x))
             parameters |= set(quadratic_extrema(y, control_y, end_y))
@@ -266,9 +313,9 @@ def exact_bbox_of_path(data: str) -> tuple[float, float, float, float] | None:
                 )
             x, y = end_x, end_y
         else:  # C
-            (control1_x, control1_y, control2_x, control2_y, end_x, end_y) = (
-                number(), number(), number(), number(), number(), number(),
-            )
+            (control1_x, control1_y) = point()
+            (control2_x, control2_y) = point()
+            (end_x, end_y) = point()
             include(end_x, end_y)
             parameters = set(cubic_extrema(x, control1_x, control2_x, end_x))
             parameters |= set(cubic_extrema(y, control1_y, control2_y, end_y))
@@ -845,6 +892,256 @@ def pair_rests(reference: list, ours: list) -> list[tuple[int | None, int | None
     return pairs
 
 
+def matrix_of(element: ET.Element) -> Matrix:
+    """The element's whole transform list, composed left to right.
+
+    Unlike `transform_of`, it keeps rotations (MuseScore arpeggios) and the
+    `translate(x,y) scale(s)` chain of scoretk's small glyphs.
+    """
+    result = IDENTITY
+    for name, arguments in TRANSFORM.findall(element.get("transform", "")):
+        values = [float(value) for value in FLOAT.findall(arguments)]
+        if name == "matrix" and len(values) == 6:
+            step = tuple(values)
+        elif name == "translate" and values:
+            step = (1.0, 0.0, 0.0, 1.0, values[0], values[1] if len(values) > 1 else 0.0)
+        elif name == "scale" and values:
+            step = (values[0], 0.0, 0.0, values[-1], 0.0, 0.0)
+        else:
+            raise ValueError(f"unsupported transform {name}({arguments})")
+        a, b, c, d, e, f = result
+        sa, sb, sc, sd, se, sf = step
+        result = (
+            a * sa + c * sb, b * sa + d * sb,
+            a * sc + c * sd, b * sc + d * sd,
+            a * se + c * sf + e, b * se + d * sf + f,
+        )
+    return result
+
+
+def points_box(points: list[tuple[float, float]]) -> tuple[float, float, float, float] | None:
+    if not points:
+        return None
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def element_box(element: ET.Element) -> tuple[float, float, float, float] | None:
+    """Exact box of a drawn element in page units (stroke width excluded).
+
+    `None` for a container (`<g>`); an unknown graphic element raises, so a
+    sign cannot silently vanish from the counts.
+    """
+    matrix = matrix_of(element)
+    tag = element.tag.removeprefix(SVG)
+    if tag == "g":
+        return None
+    if tag == "path":
+        return exact_bbox_of_path(element.get("d", ""), matrix)
+    if tag in ("polyline", "polygon"):
+        return points_box([apply(matrix, *p) for p in pairs(element.get("points", ""))])
+    if tag == "text":
+        box = text_box(element, edwin_metrics())[0]
+        if box is None:
+            raise ValueError(f"text sign without any known character: {element.text!r}")
+        x0, y0, x1, y1 = box
+    elif tag == "rect":
+        x0, y0 = float(element.get("x", 0)), float(element.get("y", 0))
+        x1 = x0 + float(element.get("width", 0))
+        y1 = y0 + float(element.get("height", 0))
+    elif tag == "line":
+        x0, y0, x1, y1 = (float(element.get(name, 0)) for name in ("x1", "y1", "x2", "y2"))
+    else:
+        raise ValueError(f"unsupported sign element <{tag}>")
+    return points_box([apply(matrix, x, y) for x in (x0, x1) for y in (y0, y1)])
+
+
+def same_sign(name: str, a: tuple, b: tuple, spatium: float) -> bool:
+    """Whether two element boxes of one class are parts of the same sign."""
+    gap_x = (max(a[0], b[0]) - min(a[2], b[2])) / spatium
+    gap_y = (max(a[1], b[1]) - min(a[3], b[3])) / spatium
+    if name == "HairpinSegment":
+        # The continuation of a hairpin on the next system is two lines with
+        # the same x extent; two successive hairpins never share it.
+        return (abs(a[0] - b[0]) <= TOL * spatium
+                and abs(a[2] - b[2]) <= TOL * spatium and gap_y <= 3.0)
+    gap = SIGN_CLASSES[name]
+    return gap is not None and gap_x <= gap and gap_y <= gap
+
+
+def union(boxes: list[tuple]) -> tuple[float, float, float, float]:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def group_boxes(name: str, boxes: list[tuple], spatium: float) -> list[list[tuple]]:
+    """Element boxes that `same_sign` links, directly or through others."""
+    groups: list[list[tuple]] = []
+    for box in boxes:
+        linked = [
+            group for group in groups
+            if any(same_sign(name, box, other, spatium) for other in group)
+        ]
+        merged = [box]
+        for group in linked:
+            merged.extend(group)
+            groups.remove(group)
+        groups.append(merged)
+    return groups
+
+
+def boxes_overlap(a: tuple, b: tuple, margin: float) -> bool:
+    return (min(a[2], b[2]) - max(a[0], b[0]) > margin
+            and min(a[3], b[3]) - max(a[1], b[1]) > margin)
+
+
+def parse_signs(path: Path) -> dict[str, list[dict]]:
+    """Signs of one page, by class.
+
+    Each sign carries the index of its nearest staff, the centre of its box
+    relative to that staff (`x` from its left edge, `y` from its top line) and
+    its size, all in staff spaces.
+    """
+    elements = list(ET.parse(path).getroot().iter())
+    _, _, spatium = staff_geometry(elements)
+    systems = staff_systems(elements, spatium)
+    boxes: dict[str, list[tuple]] = {name: [] for name in SIGN_CLASSES}
+    for element in elements:
+        name = element.get("class", "")
+        if name in boxes and (box := element_box(element)) is not None:
+            boxes[name].append(box)
+    signs = [
+        (name, parts)
+        for name in SIGN_CLASSES
+        for parts in group_boxes(name, boxes[name], spatium)
+    ]
+    heads = [
+        box for element in elements
+        if element.get("class", "") == "Note"
+        and (box := element_box(element)) is not None
+    ]
+    margin = 0.2 * spatium
+    result: dict[str, list[dict]] = {name: [] for name in SIGN_CLASSES}
+    for index, (name, parts) in enumerate(signs):
+        if not systems:
+            raise ValueError(f"signs on a page without a staff: {path.name}")
+        box = union(parts)
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        staff = min(
+            range(len(systems)),
+            key=lambda i: (
+                not systems[i][0] - 3 * spatium <= cx <= systems[i][1] + 3 * spatium,
+                abs(cy - (systems[i][2] + 2 * spatium)),
+            ),
+        )
+        # Part against part: the box of a whole sign (an ottava with its
+        # number and hook) covers much more than its ink.
+        others = heads + [
+            part for i, (_, group) in enumerate(signs) if i != index for part in group
+        ]
+        result[name].append({
+            "staff": staff,
+            "x": (cx - systems[staff][0]) / spatium,
+            "y": (cy - systems[staff][2]) / spatium,
+            "width": (box[2] - box[0]) / spatium,
+            "height": (box[3] - box[1]) / spatium,
+            "hit": any(boxes_overlap(part, other, margin)
+                       for part in parts for other in others),
+        })
+    return result
+
+
+def pair_signs(name: str, reference: list[dict], ours: list[dict]) -> list[tuple[int, int]]:
+    """One-to-one pairs on the same page and staff, nearest centres first.
+
+    Glyph signs must also agree in shape (REST_SHAPE_TOL, as for rests).
+    """
+    candidates = sorted(
+        (math.hypot(a["x"] - b["x"], a["y"] - b["y"]), i, j)
+        for i, a in enumerate(reference)
+        for j, b in enumerate(ours)
+        if (a["page"], a["staff"]) == (b["page"], b["staff"])
+        and (name in STRETCHED_SIGNS
+             or (abs(a["width"] - b["width"]) <= REST_SHAPE_TOL
+                 and abs(a["height"] - b["height"]) <= REST_SHAPE_TOL))
+    )
+    used_left: set[int] = set()
+    used_right: set[int] = set()
+    result = []
+    for _distance, i, j in candidates:
+        if i not in used_left and j not in used_right:
+            used_left.add(i)
+            used_right.add(j)
+            result.append((i, j))
+    return result
+
+
+SIGN_FIGURES = (
+    "expected", "drawn", "total", "matched", "within_y", "within_both",
+    "unmatched", "error_sum", "hits_ref", "hits_ours",
+)
+
+
+def compare_signs(reference: list[Path], ours: list[Path]) -> dict[str, dict]:
+    """Sign figures of a whole score, by class (every page).
+
+    `error_sum` is the sum over matched pairs of the signed vertical error
+    (ours - reference, positive = ours too low).
+    """
+    sides = []
+    for paths in (reference, ours):
+        side: dict[str, list[dict]] = {name: [] for name in SIGN_CLASSES}
+        for number, path in enumerate(paths):
+            for name, signs in parse_signs(path).items():
+                side[name].extend({**sign, "page": number} for sign in signs)
+        sides.append(side)
+    result = {}
+    for name in SIGN_CLASSES:
+        left, right = sides[0][name], sides[1][name]
+        matched = pair_signs(name, left, right)
+        errors = [right[j]["y"] - left[i]["y"] for i, j in matched]
+        result[name] = {
+            "expected": len(left),
+            "drawn": len(right),
+            "total": max(len(left), len(right)),
+            "matched": len(matched),
+            "within_y": sum(abs(error) <= TOL for error in errors),
+            "within_both": sum(
+                abs(left[i]["y"] - right[j]["y"]) <= TOL
+                and abs(left[i]["x"] - right[j]["x"]) <= TOL
+                for i, j in matched
+            ),
+            "unmatched": len(left) + len(right) - 2 * len(matched),
+            "error_sum": sum(errors),
+            "hits_ref": sum(sign["hit"] for sign in left),
+            "hits_ours": sum(sign["hit"] for sign in right),
+        }
+    return result
+
+
+def sign_table(totals: dict[str, dict]) -> list[str]:
+    """Markdown table of the sign figures, one line per class."""
+    lines = [
+        "| Class | Expected | Drawn | Total | Matched | Within 0.1 sp, y "
+        "| Within 0.1 sp, both | Unmatched (reference + ours) "
+        "| Mean signed y error, sp | Colliding signs (reference / ours) |",
+        "| --- " + "| ---: " * 9 + "|",
+    ]
+    overall = {key: sum(totals[name][key] for name in totals) for key in SIGN_FIGURES}
+    for name, values in [*totals.items(), ("All", overall)]:
+        error = (
+            f"{values['error_sum'] / values['matched']:+.3f}" if values["matched"] else "-"
+        )
+        lines.append(
+            f"| {name} | {values['expected']} | {values['drawn']} | {values['total']} "
+            f"| {values['matched']} | {values['within_y']} | {values['within_both']} "
+            f"| {values['unmatched']} | {error} "
+            f"| {values['hits_ref']} / {values['hits_ours']} |"
+        )
+    return lines
+
+
 def page_numbers(path: Path) -> list[int]:
     """Page numbers of `<id>-N.svg` files, in reading order."""
     numbers = []
@@ -1192,13 +1489,9 @@ def compare(reference: dict, ours: dict) -> dict:
     }
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        sys.exit("usage : compare.py <out>")
-    out = Path(sys.argv[1])
-    corpus = (out / "lots/corpus.txt").read_text(encoding="utf-8").splitlines()
-    rows = []
-    totals = {
+def new_totals() -> dict:
+    """Empty accumulators of the file, element, page and rest figures."""
+    return {
         "files": 0, "failures": 0, "total": 0, "within": 0,
         "matched_notes": 0, "vertical": 0.0, "matched_stems": 0,
         "stem": 0.0, "x": 0, "y": 0, "widths": 0, "widths_total": 0,
@@ -1224,106 +1517,80 @@ def main() -> int:
         "rests_ref": 0, "rests_ours": 0, "rests_total": 0, "rests_within": 0,
         "rests_matched": 0, "rests_error": 0.0, "rests_unmatched": 0,
     }
-    for source in corpus:
-        if not source.strip():
-            continue
-        source_path = Path(source)
-        identifier = source_path.stem
-        ref_pages = sorted(
-            (out / "refs").glob(f"{identifier}-*.svg"),
-            key=lambda path: int(path.stem.rsplit("-", 1)[-1]),
-        )
-        our_pages = sorted(
-            (out / "ours").glob(f"{identifier}-*.svg"),
-            key=lambda path: int(path.stem.rsplit("-", 1)[-1]),
-        )
-        ours = out / "ours" / f"{identifier}.svg"
-        row = {"id": identifier}
-        if not ref_pages or not our_pages:
-            row["error"] = "missing SVG" if not ref_pages else "missing ours"
-            rows.append(row)
-            totals["failures"] += 1
-            continue
-        try:
-            row["compare"] = compare(parse_svg(ref_pages[0]), parse_svg(our_pages[0]))
-            row["pages"] = pages(ref_pages, our_pages)
-        except (ET.ParseError, ValueError, OSError) as error:
-            row["error"] = f"{type(error).__name__}: {error}"
-            rows.append(row)
-            totals["failures"] += 1
-            continue
-        values = row["compare"]
-        totals["files"] += 1
-        totals["total"] += values["total"]
-        totals["within"] += values["within_total"]
-        totals["x"] += sum(values["within_x"].values())
-        totals["y"] += sum(values["within_y"].values())
-        totals["matched_notes"] += values["matched_notes"]
-        totals["vertical"] += values["vertical_pitch"] * values["matched_notes"]
-        totals["matched_stems"] += values["matched_stems"]
-        totals["stem"] += values["stem_length"] * values["matched_stems"]
-        totals["widths"] += values["measure_widths_within"]
-        totals["widths_total"] += values["measure_widths_total"]
-        totals["width_error"] += values["measure_width_error"]
-        totals["note_x"] += values["note_x_within"]
-        totals["note_x_error"] += values["note_x_error"]
-        totals["note_x_matched"] += values["note_x_matched"]
-        totals["systems_equal"] += int(values["systems_equal"])
-        page_values = row["pages"]
-        totals["page_count"] += page_values["page_count_equal"]
-        totals["breaks"] += page_values["breaks_equal"]
-        totals["pages_total"] += min(
-            page_values["page_count_ref"], page_values["page_count_ours"]
-        )
-        totals["staff_y"] += page_values["staff_y_within"]
-        totals["staff_y_total"] += page_values["staff_y_total"]
-        totals["staff_y_error"] += page_values["staff_y_error"] * page_values["staff_y_matched"]
-        totals["staff_y_matched"] += page_values["staff_y_matched"]
-        totals["staff_gap"] += page_values["staff_gap_within"]
-        totals["staff_gap_total"] += page_values["staff_gap_total"]
-        totals["staff_gap_error"] += page_values["staff_gap_error"] * page_values["staff_gap_matched"]
-        totals["staff_gap_matched"] += page_values["staff_gap_matched"]
-        totals["staff_gap_ref"] += page_values["staff_gap_ref_mean"] * page_values["staff_gap_total"]
-        totals["staff_gap_ours"] += page_values["staff_gap_ours_mean"] * page_values["staff_gap_total"]
-        totals["overlaps_ref"] += page_values["overlaps_ref"]
-        totals["overlaps_ours"] += page_values["overlaps_ours"]
-        totals["lyrics_ref"] += page_values["lyrics_ref"]
-        totals["lyrics_ours"] += page_values["lyrics_ours"]
-        totals["lyric_hits_ref"] += page_values["lyric_hits_ref"]
-        totals["lyric_hits_ours"] += page_values["lyric_hits_ours"]
-        totals["barline_hits_ref"] += page_values["barline_hits_ref"]
-        totals["barline_hits_ours"] += page_values["barline_hits_ours"]
-        totals["spread_max_ref"] = max(totals["spread_max_ref"], page_values["spread_max_ref"])
-        totals["spread_max_ours"] = max(totals["spread_max_ours"], page_values["spread_max_ours"])
-        totals["spread_bad_ref"] += page_values["spread_bad_ref"]
-        totals["spread_bad_ours"] += page_values["spread_bad_ours"]
-        totals["spread_total_ref"] += page_values["spread_total_ref"]
-        totals["spread_total_ours"] += page_values["spread_total_ours"]
-        totals["names_ref"] += page_values["names_ref"]
-        totals["names_ours"] += page_values["names_ours"]
-        totals["name_clips_ref"] += page_values["name_clips_ref"]
-        totals["name_clips_ours"] += page_values["name_clips_ours"]
-        totals["missing_text_ref"].extend(page_values["missing_text_ref"])
-        totals["missing_text_ours"].extend(page_values["missing_text_ours"])
-        totals["verse_diff_ref"] += page_values["verse_diff_ref"]
-        totals["verse_diff_ours"] += page_values["verse_diff_ours"]
-        totals["verse_same_ref"] += page_values["verse_same_ref"]
-        totals["verse_same_ours"] += page_values["verse_same_ours"]
-        totals["note_hits_ref"] += page_values["note_hits_ref"]
-        totals["note_hits_ours"] += page_values["note_hits_ours"]
-        totals["rests_ref"] += values["rests_ref"]
-        totals["rests_ours"] += values["rests_ours"]
-        totals["rests_total"] += values["rests_total"]
-        totals["rests_within"] += values["rests_within"]
-        totals["rests_matched"] += values["rests_matched"]
-        totals["rests_error"] += values["rests_error"] * values["rests_matched"]
-        totals["rests_unmatched"] += values["rests_unmatched"]
-        rows.append(row)
 
-    (out / "raw.jsonl").write_text(
-        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
-        encoding="utf-8",
+
+def add_file(totals: dict, row: dict) -> None:
+    """Add one measured file (`row["compare"]` and `row["pages"]`)."""
+    values = row["compare"]
+    totals["files"] += 1
+    totals["total"] += values["total"]
+    totals["within"] += values["within_total"]
+    totals["x"] += sum(values["within_x"].values())
+    totals["y"] += sum(values["within_y"].values())
+    totals["matched_notes"] += values["matched_notes"]
+    totals["vertical"] += values["vertical_pitch"] * values["matched_notes"]
+    totals["matched_stems"] += values["matched_stems"]
+    totals["stem"] += values["stem_length"] * values["matched_stems"]
+    totals["widths"] += values["measure_widths_within"]
+    totals["widths_total"] += values["measure_widths_total"]
+    totals["width_error"] += values["measure_width_error"]
+    totals["note_x"] += values["note_x_within"]
+    totals["note_x_error"] += values["note_x_error"]
+    totals["note_x_matched"] += values["note_x_matched"]
+    totals["systems_equal"] += int(values["systems_equal"])
+    page_values = row["pages"]
+    totals["page_count"] += page_values["page_count_equal"]
+    totals["breaks"] += page_values["breaks_equal"]
+    totals["pages_total"] += min(
+        page_values["page_count_ref"], page_values["page_count_ours"]
     )
+    totals["staff_y"] += page_values["staff_y_within"]
+    totals["staff_y_total"] += page_values["staff_y_total"]
+    totals["staff_y_error"] += page_values["staff_y_error"] * page_values["staff_y_matched"]
+    totals["staff_y_matched"] += page_values["staff_y_matched"]
+    totals["staff_gap"] += page_values["staff_gap_within"]
+    totals["staff_gap_total"] += page_values["staff_gap_total"]
+    totals["staff_gap_error"] += page_values["staff_gap_error"] * page_values["staff_gap_matched"]
+    totals["staff_gap_matched"] += page_values["staff_gap_matched"]
+    totals["staff_gap_ref"] += page_values["staff_gap_ref_mean"] * page_values["staff_gap_total"]
+    totals["staff_gap_ours"] += page_values["staff_gap_ours_mean"] * page_values["staff_gap_total"]
+    totals["overlaps_ref"] += page_values["overlaps_ref"]
+    totals["overlaps_ours"] += page_values["overlaps_ours"]
+    totals["lyrics_ref"] += page_values["lyrics_ref"]
+    totals["lyrics_ours"] += page_values["lyrics_ours"]
+    totals["lyric_hits_ref"] += page_values["lyric_hits_ref"]
+    totals["lyric_hits_ours"] += page_values["lyric_hits_ours"]
+    totals["barline_hits_ref"] += page_values["barline_hits_ref"]
+    totals["barline_hits_ours"] += page_values["barline_hits_ours"]
+    totals["spread_max_ref"] = max(totals["spread_max_ref"], page_values["spread_max_ref"])
+    totals["spread_max_ours"] = max(totals["spread_max_ours"], page_values["spread_max_ours"])
+    totals["spread_bad_ref"] += page_values["spread_bad_ref"]
+    totals["spread_bad_ours"] += page_values["spread_bad_ours"]
+    totals["spread_total_ref"] += page_values["spread_total_ref"]
+    totals["spread_total_ours"] += page_values["spread_total_ours"]
+    totals["names_ref"] += page_values["names_ref"]
+    totals["names_ours"] += page_values["names_ours"]
+    totals["name_clips_ref"] += page_values["name_clips_ref"]
+    totals["name_clips_ours"] += page_values["name_clips_ours"]
+    totals["missing_text_ref"].extend(page_values["missing_text_ref"])
+    totals["missing_text_ours"].extend(page_values["missing_text_ours"])
+    totals["verse_diff_ref"] += page_values["verse_diff_ref"]
+    totals["verse_diff_ours"] += page_values["verse_diff_ours"]
+    totals["verse_same_ref"] += page_values["verse_same_ref"]
+    totals["verse_same_ours"] += page_values["verse_same_ours"]
+    totals["note_hits_ref"] += page_values["note_hits_ref"]
+    totals["note_hits_ours"] += page_values["note_hits_ours"]
+    totals["rests_ref"] += values["rests_ref"]
+    totals["rests_ours"] += values["rests_ours"]
+    totals["rests_total"] += values["rests_total"]
+    totals["rests_within"] += values["rests_within"]
+    totals["rests_matched"] += values["rests_matched"]
+    totals["rests_error"] += values["rests_error"] * values["rests_matched"]
+    totals["rests_unmatched"] += values["rests_unmatched"]
+
+
+def summary_lines(totals: dict) -> list[str]:
+    """The metric table of one group of files."""
     share = totals["within"] / totals["total"] if totals["total"] else 0.0
     vertical = totals["vertical"] / totals["matched_notes"] if totals["matched_notes"] else 0.0
     stem = totals["stem"] / totals["matched_stems"] if totals["matched_stems"] else 0.0
@@ -1340,14 +1607,6 @@ def main() -> int:
         if totals["rests_matched"] else 0.0
     )
     lines = [
-        "# Engraving oracle — P1 skeleton",
-        "",
-        "Reference: MuseScore Studio 4.7.4 SVG; tolerance 0.1 staff space.",
-        "Element coordinates are relative to their own staff system: comparing",
-        "absolute y would measure the system distance, not pitch. Horizontal",
-        "spacing is fixed until P2. Unmatched elements and failures count in",
-        "the denominator of `within_0_1_sp`.",
-        "",
         "| Metric | Value |",
         "| --- | ---: |",
         f"| Files measured | {totals['files']} |",
@@ -1427,9 +1686,93 @@ def main() -> int:
             f"{len(totals['missing_text_ref'])} / {len(totals['missing_text_ours'])} "
             f"({', '.join(f'U+{ord(character):04X}' for character in missing)}) |"
         )
+    return lines
+
+
+def numbered_pages(directory: Path, identifier: str) -> list[Path]:
+    return sorted(
+        directory.glob(f"{identifier}-*.svg"),
+        key=lambda path: int(path.stem.rsplit("-", 1)[-1]),
+    )
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        sys.exit("usage : compare.py <out>")
+    out = Path(sys.argv[1])
+    corpus = (out / "lots/corpus.txt").read_text(encoding="utf-8").splitlines()
+    rows = []
+    # The synthetic `signe-*` scores are totalled apart, so that the corpus
+    # figures stay comparable from one measurement to the next.
+    groups = {
+        synthetic: (
+            new_totals(),
+            {name: dict.fromkeys(SIGN_FIGURES, 0) for name in SIGN_CLASSES},
+        )
+        for synthetic in (False, True)
+    }
+    for source in corpus:
+        if not source.strip():
+            continue
+        identifier = Path(source).stem
+        totals, sign_totals = groups[identifier.startswith("signe-")]
+        ref_pages = numbered_pages(out / "refs", identifier)
+        our_pages = numbered_pages(out / "ours", identifier)
+        row = {"id": identifier}
+        rows.append(row)
+        if ref_pages:
+            # Apart from the other figures: a sign the parser cannot read must
+            # not remove the whole file from them. If ours is unreadable, the
+            # expected signs still count.
+            for candidates in (our_pages, []):
+                try:
+                    row["signs"] = compare_signs(ref_pages, candidates)
+                    break
+                except (ET.ParseError, ValueError, OSError) as error:
+                    row["signs_error"] = f"{type(error).__name__}: {error}"
+            for name, values in row.get("signs", {}).items():
+                for key in SIGN_FIGURES:
+                    sign_totals[name][key] += values[key]
+        if not ref_pages or not our_pages:
+            row["error"] = "missing SVG" if not ref_pages else "missing ours"
+            totals["failures"] += 1
+            continue
+        try:
+            row["compare"] = compare(parse_svg(ref_pages[0]), parse_svg(our_pages[0]))
+            row["pages"] = pages(ref_pages, our_pages)
+        except (ET.ParseError, ValueError, OSError) as error:
+            row["error"] = f"{type(error).__name__}: {error}"
+            totals["failures"] += 1
+            continue
+        add_file(totals, row)
+
+    (out / "raw.jsonl").write_text(
+        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    lines = [
+        "# Engraving oracle — P1 skeleton",
+        "",
+        "Reference: MuseScore Studio 4.7.4 SVG; tolerance 0.1 staff space.",
+        "Element coordinates are relative to their own staff system: comparing",
+        "absolute y would measure the system distance, not pitch. Horizontal",
+        "spacing is fixed until P2. Unmatched elements and failures count in",
+        "the denominator of `within_0_1_sp`.",
+        "",
+    ]
+    totals, sign_totals = groups[False]
+    synthetic_totals, synthetic_signs = groups[True]
+    lines += summary_lines(totals)
+    lines += ["", "## Signs, corpus files", "", *sign_table(sign_totals)]
+    if synthetic_totals["files"] + synthetic_totals["failures"]:
+        lines += ["", "## Signs, `signe-*` files", "", *sign_table(synthetic_signs)]
+        lines += ["", "## Other metrics, `signe-*` files", "", *summary_lines(synthetic_totals)]
     lines += ["", "## Failures", ""]
-    failures = [row for row in rows if "error" in row]
-    lines += [f"- `{row['id']}`: {row['error']}" for row in failures] or ["- none"]
+    failures = [
+        f"- `{row['id']}`: {row[key]}"
+        for row in rows for key in ("error", "signs_error") if key in row
+    ]
+    lines += failures or ["- none"]
     lines.append("")
     (out / "resume.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines[:12]))
