@@ -35,8 +35,8 @@ use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, BarLineType, BeamMode, BreathType,
     ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic,
     MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem,
-    SegmentType, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose,
-    TupletId, TupletNumberType, UserOffset,
+    SegmentType, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track,
+    Transpose, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -66,6 +66,12 @@ fn glyph_width(name: &str) -> i32 {
     glyph(name)
         .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
         .unwrap_or(1024)
+}
+
+/// Width reserved for a time signature: the symbol's own width, or that of one
+/// `4` for digits.
+fn time_sig_width(kind: TimeSigType) -> i32 {
+    crate::timesig::symbol_width(kind).unwrap_or_else(|| glyph_width("timeSig4"))
 }
 
 /// Horizontal centre of a SMuFL glyph relative to its origin, in fixed staff
@@ -159,6 +165,8 @@ pub enum AtomKind {
     TimeSig {
         numerator: u8,
         denominator: u8,
+        /// Display type: C and cut C replace the digits.
+        time_type: TimeSigType,
     },
     Chord,
     Rest {
@@ -2958,7 +2966,7 @@ fn compute_staff(
     // at system starts (`with_system_header`) and when they actually change;
     // remembering the value in force suppresses those redundant atoms without
     // hiding a real change.
-    let mut time_in_force: Option<(u8, u8)> = None;
+    let mut time_in_force: Option<(u8, u8, TimeSigType)> = None;
     // Stable identity of every drawn note of this staff, for the tie and slur
     // pass at the end (`curves::attach`).
     let mut note_places: Vec<NotePlace> = Vec::new();
@@ -3197,12 +3205,13 @@ fn compute_staff(
                             AtomKind::TimeSig {
                                 numerator,
                                 denominator,
+                                time_type: time.kind,
                             },
                             0,
                         ));
-                        time_in_force = Some((numerator, denominator));
-                        repeat_anchor = repeat_anchor.max(x + glyph_width("timeSig4"));
-                        x += glyph_width("timeSig4") + time_sig_distance;
+                        time_in_force = Some((numerator, denominator, time.kind));
+                        repeat_anchor = repeat_anchor.max(x + time_sig_width(time.kind));
+                        x += time_sig_width(time.kind) + time_sig_distance;
                     }
                 }
             }
@@ -4673,12 +4682,13 @@ fn compute_staff(
                         let numerator = u8::try_from(time.numerator).unwrap_or(4);
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
                         time_denominator = denominator;
-                        if time_in_force != Some((numerator, denominator)) {
+                        if time_in_force != Some((numerator, denominator, time.kind)) {
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::TimeSig {
                                     numerator,
                                     denominator,
+                                    time_type: time.kind,
                                 },
                                 seg,
                             ));
@@ -4686,10 +4696,10 @@ fn compute_staff(
                             // a system header time signature the gap is
                             // `systemHeaderTimeSigDistance` (2 sp), not the
                             // ordinary `barNoteDistance`.
-                            repeat_anchor = repeat_anchor.max(x + glyph_width("timeSig4"));
-                            x += glyph_width("timeSig4") + time_sig_distance;
+                            repeat_anchor = repeat_anchor.max(x + time_sig_width(time.kind));
+                            x += time_sig_width(time.kind) + time_sig_distance;
                         }
-                        time_in_force = Some((numerator, denominator));
+                        time_in_force = Some((numerator, denominator, time.kind));
                         has_time = true;
                     }
                     // A `SegmentType::Breath` follows the chord/rest it

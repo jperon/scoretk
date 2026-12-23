@@ -1974,9 +1974,12 @@ fn measure_header_end(
             AtomKind::TimeSig {
                 numerator,
                 denominator,
-            } => time_sig_rect(u32::from(numerator))
-                .0
-                .max(time_sig_rect(u32::from(denominator)).0),
+                time_type,
+            } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
+                time_sig_rect(u32::from(numerator))
+                    .0
+                    .max(time_sig_rect(u32::from(denominator)).0)
+            }),
             _ => 0,
         };
         end = end.max(x + width);
@@ -2043,6 +2046,12 @@ fn place_measure(
         } else {
             left + grid.end()
         };
+        // C and cut C need the staff's line count; digits go to `place_event`.
+        if let AtomKind::TimeSig { time_type, .. } = event.kind {
+            if crate::timesig::place_symbol(out, time_type, lines, absolute_x, system_y) {
+                continue;
+            }
+        }
         place_event(
             out,
             event,
@@ -3876,6 +3885,7 @@ fn place_event(
         AtomKind::TimeSig {
             numerator,
             denominator,
+            ..
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = &event.chord {
@@ -7984,6 +7994,7 @@ mod tests {
                 AtomKind::TimeSig {
                     numerator: 12,
                     denominator: 8,
+                    time_type: scoretk_core::model::TimeSigType::Normal,
                 },
             ),
             rest,
@@ -8113,6 +8124,7 @@ mod tests {
                     AtomKind::TimeSig {
                         numerator: 4,
                         denominator: 4,
+                        time_type: scoretk_core::model::TimeSigType::Normal,
                     },
                 ),
                 Atom {

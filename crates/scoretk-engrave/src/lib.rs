@@ -72,6 +72,7 @@ pub mod skyline;
 pub mod spacing;
 pub mod staffs;
 pub mod style;
+mod timesig;
 pub mod tuplet;
 pub mod vertical;
 
