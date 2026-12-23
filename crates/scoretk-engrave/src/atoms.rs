@@ -4951,7 +4951,7 @@ fn compute_staff(
             last_harmony = None;
         }
     }
-    crate::curves::attach(score, staff_index, &mut atoms, &note_places);
+    crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     mark_tuplet_extents(&mut atoms);
     atoms
 }

@@ -1134,18 +1134,20 @@ fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
     anchor + staff_len(value - anchor, mag)
 }
 
-/// // Port of `BeamTremoloLayout::calculateAnchors`
-/// (`beamtremololayout.cpp:591-770`) and `computeDesiredSlant` (`:1094-1156`):
-/// the beam's two ends sit on the default stem tips of the first and last
-/// chords, quantised to quarter spaces; the slant is limited both by the
-/// note interval and by the beam's width in staff spaces. The inner stems
-/// are then extended to the beam line (`beamlayout.cpp:1262-1307`).
-fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: bool) -> BeamPlan {
-    let mut plan = BeamPlan {
-        items: Vec::new(),
-        stems: vec![None; events.len()],
-        beam_ends: vec![None; events.len()],
-    };
+/// A beam `plan_beams` draws: the events of its group, the chords among them
+/// and the direction `Beam::layout1` gives them all.
+pub(crate) struct DrawnBeam {
+    pub(crate) group: Vec<usize>,
+    pub(crate) chords: Vec<usize>,
+    pub(crate) up: bool,
+}
+
+/// The beams of one staff and their directions. Shared by `plan_beams` and by
+/// the curve pass, which needs the final stem of a beamed chord before any
+/// system exists: `BeamLayout::createBeams` runs while the measure is laid out
+/// (`measurelayout.cpp:1041`), before ties and slurs take their direction.
+pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<DrawnBeam> {
+    let mut beams = Vec::new();
     let mut voices = Vec::new();
     for (_, event) in events {
         if !voices.contains(&event.voice) {
@@ -1177,7 +1179,6 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 continue;
             }
             let first = chords[0];
-            let last = chords[chords.len() - 1];
             // // Port of `Beam::layout1` (`beamlayout.cpp:237-238`) calling
             // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`):
             // only the measure of the first element is scanned, only voices
@@ -1238,404 +1239,424 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                     }
                 }
             };
-            // Override every chord of the group with the beam direction
-            // (`beamlayout.cpp:169-199`, `layout1`). `ChordLayout::layoutStem`
-            // then recomputes each stem with that direction
-            // (`chordlayout.cpp:1608-1622`), which `plan.stems` carries.
-            for &index in &chords {
-                if let Some(chord) = &events[index].1.chord {
-                    let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
-                    let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
-                    let length = crate::atoms::stem_length(
-                        &lines,
-                        &heads,
-                        up,
-                        chord.duration,
-                        events[index].1.beams,
-                        true,
-                    );
-                    plan.stems[index] = Some((up, length));
-                }
+            beams.push(DrawnBeam { group, chords, up });
+        }
+    }
+    beams
+}
+
+/// // Port of `BeamTremoloLayout::calculateAnchors`
+/// (`beamtremololayout.cpp:591-770`) and `computeDesiredSlant` (`:1094-1156`):
+/// the beam's two ends sit on the default stem tips of the first and last
+/// chords, quantised to quarter spaces; the slant is limited both by the
+/// note interval and by the beam's width in staff spaces. The inner stems
+/// are then extended to the beam line (`beamlayout.cpp:1262-1307`).
+fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: bool) -> BeamPlan {
+    let mut plan = BeamPlan {
+        items: Vec::new(),
+        stems: vec![None; events.len()],
+        beam_ends: vec![None; events.len()],
+    };
+    for DrawnBeam { group, chords, up } in drawn_beams(events, syllabic_beams) {
+        let first = chords[0];
+        let last = chords[chords.len() - 1];
+        // Override every chord of the group with the beam direction
+        // (`beamlayout.cpp:169-199`, `layout1`). `ChordLayout::layoutStem`
+        // then recomputes each stem with that direction
+        // (`chordlayout.cpp:1608-1622`), which `plan.stems` carries.
+        for &index in &chords {
+            if let Some(chord) = &events[index].1.chord {
+                let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
+                let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
+                let length = crate::atoms::stem_length(
+                    &lines,
+                    &heads,
+                    up,
+                    chord.duration,
+                    events[index].1.beams,
+                    true,
+                );
+                plan.stems[index] = Some((up, length));
             }
-            // // Port of `beamtremololayout.cpp:1368-1375`: the anchor's note
-            // is `downNote()` for an up beam and `upNote()` for a down beam,
-            // i.e. precisely the line `place_chord` starts the stem from.
-            // The old `min`/`max` pairing shifted the far end of a multi-note
-            // chord by the height of the chord.
-            let anchor_line = |index: usize| {
-                let chord = events[index].1.chord.as_ref().unwrap();
-                let lines = chord.notes.iter().map(|note| note.line);
-                if up {
-                    lines.max().unwrap_or(4)
-                } else {
-                    lines.min().unwrap_or(4)
-                }
+        }
+        // // Port of `beamtremololayout.cpp:1368-1375`: the anchor's note
+        // is `downNote()` for an up beam and `upNote()` for a down beam,
+        // i.e. precisely the line `place_chord` starts the stem from.
+        // The old `min`/`max` pairing shifted the far end of a multi-note
+        // chord by the height of the chord.
+        let anchor_line = |index: usize| {
+            let chord = events[index].1.chord.as_ref().unwrap();
+            let lines = chord.notes.iter().map(|note| note.line);
+            if up {
+                lines.max().unwrap_or(4)
+            } else {
+                lines.min().unwrap_or(4)
+            }
+        };
+        let start_line = anchor_line(first);
+        let end_line = anchor_line(last);
+        // The anchor is the stem tip in the group's direction, before
+        // the beam is attached (quarter-space grid). Using the chord's
+        // own direction here made an explicit down beam anchor above
+        // its notes: `Beam::layout1` applies one direction to the whole
+        // group (`beamlayout.cpp:169-199`).
+        let anchor = |index: usize| {
+            let chord = events[index].1.chord.as_ref().unwrap();
+            let note_y = anchor_line(index) * HALF_SP;
+            let stem_len = plan.stems[index].map_or(chord.stem_len, |(_, length)| length);
+            let tip = if up {
+                note_y - stem_len
+            } else {
+                note_y + stem_len
             };
-            let start_line = anchor_line(first);
-            let end_line = anchor_line(last);
-            // The anchor is the stem tip in the group's direction, before
-            // the beam is attached (quarter-space grid). Using the chord's
-            // own direction here made an explicit down beam anchor above
-            // its notes: `Beam::layout1` applies one direction to the whole
-            // group (`beamlayout.cpp:169-199`).
-            let anchor = |index: usize| {
-                let chord = events[index].1.chord.as_ref().unwrap();
-                let note_y = anchor_line(index) * HALF_SP;
-                let stem_len = plan.stems[index].map_or(chord.stem_len, |(_, length)| length);
-                let tip = if up {
-                    note_y - stem_len
-                } else {
-                    note_y + stem_len
-                };
-                round_quarter(tip)
+            round_quarter(tip)
+        };
+        let start_y = anchor(first);
+        let end_y = anchor(last);
+        // // Port of `chordBeamAnchorX` (`beamtremololayout.cpp:1293-1328`):
+        // a beam runs from the stem of its first chord to the stem of its
+        // last one, not from their notehead origins. The old notehead x
+        // left both ends one notehead width (~1.25 sp) short of the stems.
+        let stem_x = |index: usize| {
+            // A beam group may contain a rest (an explicit `<Beam>` can
+            // span one). Rests have no stem or notehead anchor; the slab
+            // still starts at their segment x instead of panicking.
+            let Some(chord) = events[index].1.chord.as_ref() else {
+                return events[index].0;
             };
-            let start_y = anchor(first);
-            let end_y = anchor(last);
-            // // Port of `chordBeamAnchorX` (`beamtremololayout.cpp:1293-1328`):
-            // a beam runs from the stem of its first chord to the stem of its
-            // last one, not from their notehead origins. The old notehead x
-            // left both ends one notehead width (~1.25 sp) short of the stems.
-            let stem_x = |index: usize| {
-                // A beam group may contain a rest (an explicit `<Beam>` can
-                // span one). Rests have no stem or notehead anchor; the slab
-                // still starts at their segment x instead of panicking.
-                let Some(chord) = events[index].1.chord.as_ref() else {
-                    return events[index].0;
-                };
-                let head = chord
-                    .notes
-                    .first()
-                    .map_or("noteheadBlack", |note| note.head);
-                let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
-                if up {
-                    events[index].0 + head_w - STEM_WIDTH / 2
-                } else {
-                    events[index].0 - STEM_WIDTH / 2
-                }
+            let head = chord
+                .notes
+                .first()
+                .map_or("noteheadBlack", |note| note.head);
+            let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
+            if up {
+                events[index].0 + head_w - STEM_WIDTH / 2
+            } else {
+                events[index].0 - STEM_WIDTH / 2
+            }
+        };
+        let x1 = stem_x(first);
+        let x2 = stem_x(last);
+        if x2 <= x1 {
+            continue;
+        }
+        // The beam is drawn: its first and last elements are the outer
+        // limits a slur anchor must clear (`SlurTieLayout::slurPos`,
+        // `slurtielayout.cpp:459-462, 1400-1426`).
+        for &index in &group {
+            plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
+        }
+        let width_sp = (x2 - x1) / SP;
+        // // Port of `getMaxSlope` (`beamtremololayout.cpp:1252-1271`).
+        let max_slope = if width_sp < 3 {
+            1
+        } else if width_sp < 5 {
+            2
+        } else if width_sp < 7 {
+            3
+        } else if width_sp < 10 {
+            4
+        } else if width_sp < 15 {
+            5
+        } else if width_sp < 20 {
+            6
+        } else {
+            7
+        };
+        let interval = (start_line - end_line).abs().min(7) as usize;
+        // // Port of `getSlopeConstraint` (`beamtremololayout.cpp:1157-1178`):
+        // an inner note more extreme than both ends forces a flat beam.
+        // `Beam-CrossM1`'s second group (lines 5,3,4,6) is flat in 4.7.4;
+        // the old heuristic slanted it by 0.25 sp per stem.
+        let all_lines: alloc::vec::Vec<i32> = group
+            .iter()
+            .filter_map(|&index| events[index].1.chord.as_ref())
+            .flat_map(|chord| chord.notes.iter().map(|note| note.line))
+            .collect();
+        let flat = all_lines.iter().copied().min().is_some_and(|line| {
+            if up {
+                line < start_line.min(end_line)
+            } else {
+                line > start_line.max(end_line)
+            }
+        }) || all_lines.iter().copied().max().is_some_and(|line| {
+            if up {
+                line > start_line.max(end_line)
+            } else {
+                line < start_line.min(end_line)
+            }
+        });
+        let slant = if flat {
+            0
+        } else {
+            max_slope.min(MAX_SLOPES[interval]) * if up { 1 } else { -1 }
+        };
+        let start_dictator = if up {
+            start_line < end_line
+        } else {
+            start_line > end_line
+        };
+        let mut dictator = if start_dictator { start_y } else { end_y };
+        let mut pointer = if start_dictator { end_y } else { start_y };
+        let dictator_is_start = start_dictator;
+        let ascending = start_line > end_line;
+        let backwards = (dictator > pointer)
+            != if dictator_is_start {
+                ascending
+            } else {
+                !ascending
             };
-            let x1 = stem_x(first);
-            let x2 = stem_x(last);
-            if x2 <= x1 {
+        if backwards {
+            dictator = pointer - slant * 256;
+        } else {
+            pointer = dictator + slant * 256;
+        }
+        // // Port of `offsetBeamWithAnchorShortening`
+        // (`beamtremololayout.cpp:213-286`): the anchors of a flat beam
+        // are moved one beam width toward the beam when the shortening
+        // rule cannot be satisfied. Measured on `Beam-CrossM1`'s second
+        // group (lines 5,3,4,6): 4.7.4 puts the beam 1.25 sp above the
+        // staff and gives stems 3.5/2.5/3/4 sp; without this step both
+        // were half a beam width short. Applying it to the anchors
+        // themselves keeps the beam and the stems on the same line.
+        if flat {
+            let offset = if up { -BEAM_WIDTH } else { BEAM_WIDTH };
+            dictator += offset;
+            pointer += offset;
+        }
+        // // Port of `BeamTremoloLayout::offsetBeamToRemoveCollisions`
+        // (`beamtremololayout.cpp:102-212`): the beam is anchored on the
+        // first and last chords, so an inner note beyond both of them can
+        // end up *above* an up beam (or below a down beam). Walk the inner
+        // chords and move the beam away until it clears each stem anchor
+        // and that stem reaches `minStemLength`. A flat beam moves both
+        // ends together; a slanted one moves its shorter end first.
+        // Without this pass the stem of the extreme inner note is drawn
+        // backwards, which serialises as a `<rect height="-240">`.
+        let tolerance = if up { -BEAM_WIDTH / 4 } else { BEAM_WIDTH / 4 };
+        for (position, &index) in group.iter().enumerate() {
+            if position == 0 || position + 1 == group.len() {
                 continue;
             }
-            // The beam is drawn: its first and last elements are the outer
-            // limits a slur anchor must clear (`SlurTieLayout::slurPos`,
-            // `slurtielayout.cpp:459-462, 1400-1426`).
-            for &index in &group {
-                plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
-            }
-            let width_sp = (x2 - x1) / SP;
-            // // Port of `getMaxSlope` (`beamtremololayout.cpp:1252-1271`).
-            let max_slope = if width_sp < 3 {
-                1
-            } else if width_sp < 5 {
-                2
-            } else if width_sp < 7 {
-                3
-            } else if width_sp < 10 {
-                4
-            } else if width_sp < 15 {
-                5
-            } else if width_sp < 20 {
-                6
-            } else {
-                7
+            let Some(chord) = events[index].1.chord.as_ref() else {
+                continue;
             };
-            let interval = (start_line - end_line).abs().min(7) as usize;
-            // // Port of `getSlopeConstraint` (`beamtremololayout.cpp:1157-1178`):
-            // an inner note more extreme than both ends forces a flat beam.
-            // `Beam-CrossM1`'s second group (lines 5,3,4,6) is flat in 4.7.4;
-            // the old heuristic slanted it by 0.25 sp per stem.
-            let all_lines: alloc::vec::Vec<i32> = group
-                .iter()
-                .filter_map(|&index| events[index].1.chord.as_ref())
-                .flat_map(|chord| chord.notes.iter().map(|note| note.line))
-                .collect();
-            let flat = all_lines.iter().copied().min().is_some_and(|line| {
+            let head = if up {
+                chord.notes.first()
+            } else {
+                chord.notes.last()
+            }
+            .map_or("noteheadBlack", |note| note.head);
+            let anchor = anchor_line(index) * HALF_SP + stem_anchor_offset(head, up);
+            let anchor_x = stem_x(index);
+            // `sameLineException` (`beamtremololayout.cpp:128-149`): an
+            // inner chord on the same line as its outer neighbour needs
+            // one quarter space less.
+            let pitch_extreme = |index: usize| {
+                let lines = events[group[index]]
+                    .1
+                    .chord
+                    .as_ref()
+                    .map(|chord| chord.notes.iter().map(|note| note.line))
+                    .into_iter()
+                    .flatten();
                 if up {
-                    line < start_line.min(end_line)
+                    lines.min().unwrap_or(4)
                 } else {
-                    line > start_line.max(end_line)
+                    lines.max().unwrap_or(4)
                 }
-            }) || all_lines.iter().copied().max().is_some_and(|line| {
-                if up {
-                    line > start_line.max(end_line)
-                } else {
-                    line < start_line.min(end_line)
-                }
-            });
-            let slant = if flat {
-                0
-            } else {
-                max_slope.min(MAX_SLOPES[interval]) * if up { 1 } else { -1 }
             };
-            let start_dictator = if up {
-                start_line < end_line
-            } else {
-                start_line > end_line
-            };
-            let mut dictator = if start_dictator { start_y } else { end_y };
-            let mut pointer = if start_dictator { end_y } else { start_y };
-            let dictator_is_start = start_dictator;
-            let ascending = start_line > end_line;
-            let backwards = (dictator > pointer)
-                != if dictator_is_start {
-                    ascending
+            let same_line = (position == 1 || position + 2 == group.len())
+                && [0, group.len() - 1]
+                    .iter()
+                    .any(|&outer| pitch_extreme(position) == pitch_extreme(outer));
+            let min_len = MIN_STEM_LENGTHS[usize::from(events[index].1.beams)
+                .saturating_sub(1)
+                .min(MIN_STEM_LENGTHS.len() - 1)]
+                - i32::from(same_line);
+            loop {
+                let start = (if start_dictator { dictator } else { pointer }) + tolerance;
+                let end = (if start_dictator { pointer } else { dictator }) + tolerance;
+                let desired = start
+                    + ((i64::from(end - start) * i64::from(anchor_x - x1) / i64::from(x2 - x1))
+                        as i32);
+                let slope = (dictator - pointer).abs() / 256;
+                let reduction = if flat {
+                    0
+                } else if slope <= 3 {
+                    256
+                } else if slope <= 6 {
+                    512
                 } else {
-                    !ascending
+                    768
                 };
-            if backwards {
-                dictator = pointer - slant * 256;
-            } else {
-                pointer = dictator + slant * 256;
-            }
-            // // Port of `offsetBeamWithAnchorShortening`
-            // (`beamtremololayout.cpp:213-286`): the anchors of a flat beam
-            // are moved one beam width toward the beam when the shortening
-            // rule cannot be satisfied. Measured on `Beam-CrossM1`'s second
-            // group (lines 5,3,4,6): 4.7.4 puts the beam 1.25 sp above the
-            // staff and gives stems 3.5/2.5/3/4 sp; without this step both
-            // were half a beam width short. Applying it to the anchors
-            // themselves keeps the beam and the stems on the same line.
-            if flat {
-                let offset = if up { -BEAM_WIDTH } else { BEAM_WIDTH };
-                dictator += offset;
-                pointer += offset;
-            }
-            // // Port of `BeamTremoloLayout::offsetBeamToRemoveCollisions`
-            // (`beamtremololayout.cpp:102-212`): the beam is anchored on the
-            // first and last chords, so an inner note beyond both of them can
-            // end up *above* an up beam (or below a down beam). Walk the inner
-            // chords and move the beam away until it clears each stem anchor
-            // and that stem reaches `minStemLength`. A flat beam moves both
-            // ends together; a slanted one moves its shorter end first.
-            // Without this pass the stem of the extreme inner note is drawn
-            // backwards, which serialises as a `<rect height="-240">`.
-            let tolerance = if up { -BEAM_WIDTH / 4 } else { BEAM_WIDTH / 4 };
-            for (position, &index) in group.iter().enumerate() {
-                if position == 0 || position + 1 == group.len() {
-                    continue;
-                }
-                let Some(chord) = events[index].1.chord.as_ref() else {
-                    continue;
-                };
-                let head = if up {
-                    chord.notes.first()
+                let clears = if up {
+                    desired <= anchor + reduction
                 } else {
-                    chord.notes.last()
-                }
-                .map_or("noteheadBlack", |note| note.head);
-                let anchor = anchor_line(index) * HALF_SP + stem_anchor_offset(head, up);
-                let anchor_x = stem_x(index);
-                // `sameLineException` (`beamtremololayout.cpp:128-149`): an
-                // inner chord on the same line as its outer neighbour needs
-                // one quarter space less.
-                let pitch_extreme = |index: usize| {
-                    let lines = events[group[index]]
-                        .1
-                        .chord
-                        .as_ref()
-                        .map(|chord| chord.notes.iter().map(|note| note.line))
-                        .into_iter()
-                        .flatten();
-                    if up {
-                        lines.min().unwrap_or(4)
-                    } else {
-                        lines.max().unwrap_or(4)
-                    }
+                    desired >= anchor - reduction
                 };
-                let same_line = (position == 1 || position + 2 == group.len())
-                    && [0, group.len() - 1]
-                        .iter()
-                        .any(|&outer| pitch_extreme(position) == pitch_extreme(outer));
-                let min_len = MIN_STEM_LENGTHS[usize::from(events[index].1.beams)
-                    .saturating_sub(1)
-                    .min(MIN_STEM_LENGTHS.len() - 1)]
-                    - i32::from(same_line);
-                loop {
-                    let start = (if start_dictator { dictator } else { pointer }) + tolerance;
-                    let end = (if start_dictator { pointer } else { dictator }) + tolerance;
-                    let desired = start
-                        + ((i64::from(end - start) * i64::from(anchor_x - x1) / i64::from(x2 - x1))
-                            as i32);
-                    let slope = (dictator - pointer).abs() / 256;
-                    let reduction = if flat {
-                        0
-                    } else if slope <= 3 {
-                        256
-                    } else if slope <= 6 {
-                        512
-                    } else {
-                        768
-                    };
-                    let clears = if up {
-                        desired <= anchor + reduction
-                    } else {
-                        desired >= anchor - reduction
-                    };
-                    let min_stem = (desired - anchor).abs() / 256 + 1;
-                    if clears && min_stem >= min_len {
-                        break;
-                    }
-                    let step = if up { -256 } else { 256 };
-                    if flat || (dictator - pointer).abs() == 256 {
-                        dictator += step;
-                        pointer += step;
-                    } else {
-                        pointer += step;
-                    }
+                let min_stem = (desired - anchor).abs() / 256 + 1;
+                if clears && min_stem >= min_len {
+                    break;
+                }
+                let step = if up { -256 } else { 256 };
+                if flat || (dictator - pointer).abs() == 256 {
+                    dictator += step;
+                    pointer += step;
+                } else {
+                    pointer += step;
                 }
             }
-            // // Port of `setValidBeamPositions` (`beamtremololayout.cpp:446-510`):
-            // snap each beam end to a valid position (line, sitting or hanging)
-            // inside the staff so no end leaves a narrow white wedge against a
-            // staff line. Quantisation operates in quarter spaces, hence the
-            // /256 scaling; the outer staff has 5 lines.
-            let beam_count_d = if start_dictator {
-                i32::from(events[first].1.beams)
+        }
+        // // Port of `setValidBeamPositions` (`beamtremololayout.cpp:446-510`):
+        // snap each beam end to a valid position (line, sitting or hanging)
+        // inside the staff so no end leaves a narrow white wedge against a
+        // staff line. Quantisation operates in quarter spaces, hence the
+        // /256 scaling; the outer staff has 5 lines.
+        let beam_count_d = if start_dictator {
+            i32::from(events[first].1.beams)
+        } else {
+            i32::from(events[last].1.beams)
+        };
+        let beam_count_p = if start_dictator {
+            i32::from(events[last].1.beams)
+        } else {
+            i32::from(events[first].1.beams)
+        };
+        let mut d_q = dictator / 256;
+        let mut p_q = pointer / 256;
+        set_valid_beam_positions(
+            up,
+            slant == 0,
+            ascending,
+            start_dictator,
+            &mut d_q,
+            &mut p_q,
+            beam_count_d.max(1),
+            beam_count_p.max(1),
+            5,
+            3,
+        );
+        dictator = d_q * 256;
+        pointer = p_q * 256;
+        let y1 = if start_dictator { dictator } else { pointer };
+        let y2 = if start_dictator { pointer } else { dictator };
+        let beam_y =
+            |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
+        let max_beams = group
+            .iter()
+            .map(|&index| usize::from(events[index].1.beams))
+            .max()
+            .unwrap_or(0);
+        for level in 0..max_beams {
+            // One beam segment per maximal run of chords carrying this
+            // level; a run of one chord becomes a beamlet
+            // (`createBeamSegments`, beamlayout.cpp:947-1057).
+            // Each run holds (group position, event index).
+            let mut run: Vec<(usize, usize)> = Vec::new();
+            // // Port of `beamlayout.cpp:1218-1248`: level 0 stays on the
+            // stem tips, higher levels move *toward the noteheads* by
+            // `beamDist * level`. Upstream computes
+            // `upValue = up ? -1 : 1` and subtracts
+            // `verticalOffset = beamDist * (level - adjust) * upValue`
+            // from startY/endY; page y grows downward in both engines,
+            // hence `+` for up stems and `-` for down stems.
+            let offset = if up {
+                (level as i32) * BEAM_DIST
             } else {
-                i32::from(events[last].1.beams)
+                -(level as i32) * BEAM_DIST
             };
-            let beam_count_p = if start_dictator {
-                i32::from(events[last].1.beams)
-            } else {
-                i32::from(events[first].1.beams)
-            };
-            let mut d_q = dictator / 256;
-            let mut p_q = pointer / 256;
-            set_valid_beam_positions(
-                up,
-                slant == 0,
-                ascending,
-                start_dictator,
-                &mut d_q,
-                &mut p_q,
-                beam_count_d.max(1),
-                beam_count_p.max(1),
-                5,
-                3,
-            );
-            dictator = d_q * 256;
-            pointer = p_q * 256;
-            let y1 = if start_dictator { dictator } else { pointer };
-            let y2 = if start_dictator { pointer } else { dictator };
-            let beam_y =
-                |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
-            let max_beams = group
-                .iter()
-                .map(|&index| usize::from(events[index].1.beams))
-                .max()
-                .unwrap_or(0);
-            for level in 0..max_beams {
-                // One beam segment per maximal run of chords carrying this
-                // level; a run of one chord becomes a beamlet
-                // (`createBeamSegments`, beamlayout.cpp:947-1057).
-                // Each run holds (group position, event index).
-                let mut run: Vec<(usize, usize)> = Vec::new();
-                // // Port of `beamlayout.cpp:1218-1248`: level 0 stays on the
-                // stem tips, higher levels move *toward the noteheads* by
-                // `beamDist * level`. Upstream computes
-                // `upValue = up ? -1 : 1` and subtracts
-                // `verticalOffset = beamDist * (level - adjust) * upValue`
-                // from startY/endY; page y grows downward in both engines,
-                // hence `+` for up stems and `-` for down stems.
-                let offset = if up {
-                    (level as i32) * BEAM_DIST
-                } else {
-                    -(level as i32) * BEAM_DIST
-                };
-                let flush = |run: &mut Vec<(usize, usize)>, plan: &mut BeamPlan| {
-                    if run.is_empty() {
-                        return;
-                    }
-                    if run.len() == 1 {
-                        // A lone chord at this level gets a beamlet of
-                        // `beamMinLen` (`createBeamletSegment`,
-                        // beamlayout.cpp:1316-1325): it starts at the stem
-                        // and extends backward or forward along the beam's
-                        // slope, on the notehead side of the primary beam.
-                        // `extraBeamAdjust` counts overlapping higher-level
-                        // segments upstream; none exist for level 1 here.
-                        let (position, index) = run[0];
-                        if events[index].1.chord.is_none() {
-                            run.clear();
-                            return;
-                        }
-                        let before = is_beamlet_before(events, &group, position, level as i32);
-                        let stem = stem_x(index);
-                        let (x1, x2) = if before {
-                            (stem - BEAMLET_LEN, stem)
-                        } else {
-                            (stem, stem + BEAMLET_LEN)
-                        };
-                        plan.items.push(DisplayItem::beam(
-                            ItemKind::Beam,
-                            staff_x(events[index].0, x1, mag),
-                            system_y + beam_y(x1) + offset - BEAM_WIDTH / 2,
-                            staff_x(events[index].0, x2, mag),
-                            system_y + beam_y(x2) + offset - BEAM_WIDTH / 2,
-                            BEAM_WIDTH,
-                        ));
+            let flush = |run: &mut Vec<(usize, usize)>, plan: &mut BeamPlan| {
+                if run.is_empty() {
+                    return;
+                }
+                if run.len() == 1 {
+                    // A lone chord at this level gets a beamlet of
+                    // `beamMinLen` (`createBeamletSegment`,
+                    // beamlayout.cpp:1316-1325): it starts at the stem
+                    // and extends backward or forward along the beam's
+                    // slope, on the notehead side of the primary beam.
+                    // `extraBeamAdjust` counts overlapping higher-level
+                    // segments upstream; none exist for level 1 here.
+                    let (position, index) = run[0];
+                    if events[index].1.chord.is_none() {
                         run.clear();
                         return;
                     }
-                    let sx = stem_x(run[0].1);
-                    let ex = stem_x(run.last().unwrap().1);
-                    // // Port of `BeamLayout::createBeamSegment`
-                    // (`beamlayout.cpp:1165-1314`): one slab from the first
-                    // to the last chord of the run, at the level's offset
-                    // computed above.
+                    let before = is_beamlet_before(events, &group, position, level as i32);
+                    let stem = stem_x(index);
+                    let (x1, x2) = if before {
+                        (stem - BEAMLET_LEN, stem)
+                    } else {
+                        (stem, stem + BEAMLET_LEN)
+                    };
                     plan.items.push(DisplayItem::beam(
                         ItemKind::Beam,
-                        staff_x(events[run[0].1].0, sx, mag),
-                        system_y + beam_y(sx) + offset - BEAM_WIDTH / 2,
-                        staff_x(events[run.last().unwrap().1].0, ex, mag),
-                        system_y + beam_y(ex) + offset - BEAM_WIDTH / 2,
+                        staff_x(events[index].0, x1, mag),
+                        system_y + beam_y(x1) + offset - BEAM_WIDTH / 2,
+                        staff_x(events[index].0, x2, mag),
+                        system_y + beam_y(x2) + offset - BEAM_WIDTH / 2,
                         BEAM_WIDTH,
                     ));
-                    // // Port of `beamlayout.cpp:1262-1307`: level 0 calls
-                    // `extendStem(chord, 0.0)`, so every stem stops on the
-                    // primary beam. For level > 0 with `frenchStyleBeams`
-                    // off, `computeStemLengthAdjustmentSteps` returns 0:
-                    // the inner 16th beam must *not* lengthen or shorten the
-                    // stem (the old code overwrote it at every level).
-                    if level == 0 {
-                        for &(_, index) in run.iter() {
-                            if events[index].1.chord.is_some() {
-                                // `place_chord` measures the stem from the same
-                                // anchor line used here; its far end is the
-                                // beam's centre line at the stem's x
-                                // (`tdraw.cpp:920-936` draws the thickness
-                                // symmetrically around it).
-                                let note_y = anchor_line(index) * HALF_SP;
-                                let far_end = beam_y(stem_x(index));
-                                let length = if up {
-                                    (note_y - far_end).max(0)
-                                } else {
-                                    (far_end - note_y).max(0)
-                                };
-                                plan.stems[index] = Some((up, length));
-                            }
-                        }
-                    }
                     run.clear();
-                };
-                for (position, &index) in group.iter().enumerate() {
-                    let event = events[index].1;
-                    let (broken16, broken32) = calc_beam_breaks(event, level as i32);
-                    if event.beams as usize > level && !(broken16 || broken32) {
-                        run.push((position, index));
-                    } else {
-                        flush(&mut run, &mut plan);
-                        if event.beams as usize > level && (broken16 || broken32) {
-                            // `createBeamSegments` restarts the run on the
-                            // breaking chord (`beamlayout.cpp:1034-1036`).
-                            run.push((position, index));
+                    return;
+                }
+                let sx = stem_x(run[0].1);
+                let ex = stem_x(run.last().unwrap().1);
+                // // Port of `BeamLayout::createBeamSegment`
+                // (`beamlayout.cpp:1165-1314`): one slab from the first
+                // to the last chord of the run, at the level's offset
+                // computed above.
+                plan.items.push(DisplayItem::beam(
+                    ItemKind::Beam,
+                    staff_x(events[run[0].1].0, sx, mag),
+                    system_y + beam_y(sx) + offset - BEAM_WIDTH / 2,
+                    staff_x(events[run.last().unwrap().1].0, ex, mag),
+                    system_y + beam_y(ex) + offset - BEAM_WIDTH / 2,
+                    BEAM_WIDTH,
+                ));
+                // // Port of `beamlayout.cpp:1262-1307`: level 0 calls
+                // `extendStem(chord, 0.0)`, so every stem stops on the
+                // primary beam. For level > 0 with `frenchStyleBeams`
+                // off, `computeStemLengthAdjustmentSteps` returns 0:
+                // the inner 16th beam must *not* lengthen or shorten the
+                // stem (the old code overwrote it at every level).
+                if level == 0 {
+                    for &(_, index) in run.iter() {
+                        if events[index].1.chord.is_some() {
+                            // `place_chord` measures the stem from the same
+                            // anchor line used here; its far end is the
+                            // beam's centre line at the stem's x
+                            // (`tdraw.cpp:920-936` draws the thickness
+                            // symmetrically around it).
+                            let note_y = anchor_line(index) * HALF_SP;
+                            let far_end = beam_y(stem_x(index));
+                            let length = if up {
+                                (note_y - far_end).max(0)
+                            } else {
+                                (far_end - note_y).max(0)
+                            };
+                            plan.stems[index] = Some((up, length));
                         }
                     }
                 }
-                flush(&mut run, &mut plan);
+                run.clear();
+            };
+            for (position, &index) in group.iter().enumerate() {
+                let event = events[index].1;
+                let (broken16, broken32) = calc_beam_breaks(event, level as i32);
+                if event.beams as usize > level && !(broken16 || broken32) {
+                    run.push((position, index));
+                } else {
+                    flush(&mut run, &mut plan);
+                    if event.beams as usize > level && (broken16 || broken32) {
+                        // `createBeamSegments` restarts the run on the
+                        // breaking chord (`beamlayout.cpp:1034-1036`).
+                        run.push((position, index));
+                    }
+                }
             }
+            flush(&mut run, &mut plan);
         }
     }
     plan
