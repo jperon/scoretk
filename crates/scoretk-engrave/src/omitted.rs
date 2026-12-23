@@ -482,9 +482,14 @@ impl Walk<'_> {
         }
     }
 
-    /// Signs carried by a chord or grace chord. None is drawn.
+    /// Signs carried by a chord or grace chord. Only articulations are drawn,
+    /// and not all of them.
     fn chord_marks(&mut self, chord: &Chord, tick: Fraction, track: Track) {
-        for articulation in chord.articulations.iter().filter(|a| a.visible) {
+        for articulation in chord
+            .articulations
+            .iter()
+            .filter(|a| a.visible && !crate::articulations::draws(&a.kind))
+        {
             let item = articulation_item(&articulation.kind);
             self.lose(Layers::EVENTS, item, tick, track);
         }

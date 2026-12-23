@@ -4463,3 +4463,45 @@ in place of the measure-repeat sign (see section 60).
 2 and the slash-notation exception need visibility/slash flags the atom does
 not carry, and the `measure` flag approximates `Rest::isFullMeasureRest()`
 (it also marks a plain rest whose duration equals the measure).
+
+## 64. Chord articulations (engrave-artic, 2026-12-23)
+
+`crates/scoretk-engrave/src/articulations.rs` ports, from MuseScore 4.7.4,
+`ChordLayout::layoutArticulations` (staccato and tenuto next to the note),
+`layoutArticulations2` (the others, outside the staff, with the accent wedge
+shape and `Autoplace::autoplaceSegmentElement`), `layoutArticulations3` (outer
+signs move away from a slur ending on their chord) and
+`SlurTieLayout::fixArticulations` (a slur end starts beyond the close signs).
+Slurs also arch 0.2 sp over the signs of the chords they cover. On a staff
+with articulations the order is ties, articulations, slurs
+(`systemlayout.cpp:1225-1250`); otherwise curves are drawn in one pass and the
+output is what it was. The signs enter the skylines, so dynamics and lyrics
+clear them. Items are `ItemKind::Articulation`.
+
+Rules worth knowing:
+
+- Direction: forced anchor; else the stem side when a voice 2-4 sounds during
+  the chord; else the head side, except marcatos (above). Bows, harmonics,
+  mutes and snap pizzicato go above (`articulationAnchorOther` = TOP).
+- MuseScore 4.1+ draws accent+staccato, tenuto+accent, tenuto+staccato and
+  marcato+staccato/tenuto as **one** glyph, but the MuseScore reader keeps the
+  two halves in the model. For a source of `mscVersion` 4.10 or later the
+  engraver joins adjacent pairs again (same anchor and direction); older
+  files and other formats keep two signs (`compatutils.cpp:445`).
+
+Limits:
+
+- Two signs that are really separate in a 4.1+ source (possible in the
+  synthetic `signe-articulations`, not from the MuseScore UI) are drawn
+  combined too.
+- Slur ends keep the engraver's 0.5 sp head anchor instead of MuseScore's
+  0.9 sp (`slurtielayout.cpp:570`), so a sign that `layoutArticulations3`
+  moves away from a slur can stop short by about 0.4 sp.
+- Not drawn, and reported by `omitted_elements`: soft accents and spiccato (no
+  Leland glyph), fermatas, breaths and caesuras carried by a chord, unknown
+  symbols.
+- Not ported: `hasArticulationAbove` in slur end adjustment, the slur start
+  moved along a hook, tablature stem rules, `userMag` and the offset of an
+  individual sign.
+- `avoidCollisions` is the engraver's simplified slur pass, so a slur's shape
+  over signs differs from MuseScore's.

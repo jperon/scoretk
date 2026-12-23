@@ -62,6 +62,10 @@ fn score(edit: impl FnOnce(&mut Chord, &mut Note), annotations: Vec<Annotation>)
 fn marked(chord: &mut Chord, note: &mut Note) {
     chord
         .articulations
+        .push(Articulation::new(ArticulationType::Spiccato));
+    // Drawn, so not listed.
+    chord
+        .articulations
         .push(Articulation::new(ArticulationType::Staccato));
     chord.ornaments.push(Ornament::new(OrnamentType::TrillMark));
     chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
@@ -95,7 +99,7 @@ fn one_loss_per_omitted_element() {
         items(&score, &EngraveOptions::default()),
         [
             "arpeggio",
-            "articulation-staccato",
+            "articulation-spiccato",
             "dynamic",
             "fingering",
             "ornament",
