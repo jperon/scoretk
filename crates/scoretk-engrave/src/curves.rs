@@ -1364,6 +1364,14 @@ mod tests {
     }
 
     #[test]
+    fn a_second_voice_slur_alone_goes_below() {
+        // `hasVoices` counts the slur's own voice (`measure.cpp:2373`,
+        // `slurtielayout.cpp:2609-2624`): down stems do not lift it above.
+        let atoms = vec![measure(0, vec![chord(1, 0, 480, false)])];
+        assert!(!slur_direction(&atoms, end(0, 1), end(0, 1)));
+    }
+
+    #[test]
     fn alternating_voices_are_not_polyphony() {
         // `Measure::hasVoices` only looks at voices 2 to 4 under the slur: a
         // second voice sounding after it keeps the stem-majority rule.

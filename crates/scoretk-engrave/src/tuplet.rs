@@ -981,6 +981,42 @@ mod tests {
         atom
     }
 
+    #[test]
+    fn a_rest_tuplet_follows_the_voices_of_the_measure() {
+        // `tupletlayout.cpp:231-241`, `hasVoices(staffIdx)` without interval.
+        let rest = |voice, tick| {
+            let kind = AtomKind::Rest {
+                duration: 5,
+                dots: 0,
+                measure: false,
+            };
+            let mut atom = Atom::at_segment(0, kind, 0);
+            atom.voice = voice;
+            atom.tick = tick;
+            atom.ticks = 160;
+            atom
+        };
+        let tuplet = TupletAtom {
+            id: 0,
+            ratio_num: 3,
+            ratio_den: 2,
+            number_type: TupletNumberType::Number,
+            bracket: None,
+            placement: None,
+            hooks: 1,
+            first: true,
+            last: true,
+        };
+        let up = |atoms: &[Atom]| {
+            let events: Vec<(i32, &Atom)> = atoms.iter().map(|atom| (0, atom)).collect();
+            compute_direction(&tuplet, &[0], &events, &[])
+        };
+        assert!(up(&[rest(0, 0)]));
+        assert!(!up(&[rest(1, 0)]), "second voice alone");
+        // The first voice's own tuplet stays above when voices exist.
+        assert!(up(&[rest(0, 0), rest(1, 960)]));
+    }
+
     /// The witness shape: a beamed 16th triplet. Its number is centred on the
     /// beam and no bracket is needed (`tupletlayout.cpp:229-231`).
     fn beamed_triplet(number_type: TupletNumberType) -> Vec<Atom> {
