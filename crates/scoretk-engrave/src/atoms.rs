@@ -35,8 +35,8 @@ use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, BarLineType, BeamMode, BreathType,
     ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction, GraceType, LyricsSyllabic,
     MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem,
-    SegmentType, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, Track, Transpose,
-    TupletId, TupletNumberType, UserOffset,
+    SegmentType, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track,
+    Transpose, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -66,6 +66,12 @@ fn glyph_width(name: &str) -> i32 {
     glyph(name)
         .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
         .unwrap_or(1024)
+}
+
+/// Width reserved for a time signature: the symbol's own width, or that of one
+/// `4` for digits.
+fn time_sig_width(kind: TimeSigType) -> i32 {
+    crate::timesig::symbol_width(kind).unwrap_or_else(|| glyph_width("timeSig4"))
 }
 
 /// Horizontal centre of a SMuFL glyph relative to its origin, in fixed staff
@@ -159,6 +165,8 @@ pub enum AtomKind {
     TimeSig {
         numerator: u8,
         denominator: u8,
+        /// Display type: C and cut C replace the digits.
+        time_type: TimeSigType,
     },
     Chord,
     Rest {
@@ -1504,15 +1512,58 @@ struct CollisionChord {
     dots: u8,
     duration: u8,
     notes: usize,
+    /// Widest notehead of the chord, as returned by `layoutChords2`
+    /// (`chordlayout.cpp:2316-2426`, `maxWidth`): a whole note is wider than
+    /// a black head, and `maxUpWidth`/`maxDownWidth` use the real width.
+    head_width: i32,
+}
+
+/// Effective notehead type of a duration code, `TDuration::headType`
+/// (`durationtype.cpp:164-199`): long and breve are breve heads, whole (and
+/// the measure rest) a whole head, half a half head, and everything shorter
+/// a quarter head.
+fn duration_head_type(duration: u8) -> NoteHeadType {
+    match duration {
+        0 | 1 => NoteHeadType::Breve,
+        2 => NoteHeadType::Whole,
+        3 => NoteHeadType::Half,
+        _ => NoteHeadType::Quarter,
+    }
+}
+
+/// `chordlayout.cpp:1997-2003` (`shareHeads`): two noteheads may be fused
+/// only when both chords are single-note, carry the same number of dots, both
+/// have a stem (`TDuration::hasStem`, `durationtype.cpp:222-240`) and their
+/// heads are of the same type. A breve or a whole is stemless, and a whole
+/// and a half are different head types even though both are white.
+fn shareable_heads(a: CollisionChord, b: CollisionChord) -> bool {
+    a.notes == 1
+        && b.notes == 1
+        && a.dots == b.dots
+        && has_stem(a.duration)
+        && has_stem(b.duration)
+        && duration_head_type(a.duration) == duration_head_type(b.duration)
+}
+
+/// Widest notehead of one stem direction, as `maxUpWidth`/`maxDownWidth`
+/// (`chordlayout.cpp:1727-1752`): the real width of the widest chord, never
+/// below the nominal black head.
+fn voice_max_width(chords: &[CollisionChord], voice: &[usize]) -> i32 {
+    let nominal = glyph_width("noteheadBlack");
+    voice
+        .iter()
+        .map(|&index| chords[index].head_width.max(nominal))
+        .max()
+        .unwrap_or(nominal)
 }
 
 /// Horizontal offsets of chords that collide with the opposite-stem voice,
 /// ported from `ChordLayout::calculateChordOffsets`
-/// (`chordlayout.cpp:1887-2130`). Unisons with the same head, duration and
-/// dots share one notehead (`shareHeads`); a second shifts the down-stem
-/// chord so that the two stems align; overlapping notes shift the up-stem
-/// chord by a head width plus 0.15 sp, or 0.1 sp when only the up voice is
-/// dotted (`chordlayout.cpp:2112-2113`).
+/// (`chordlayout.cpp:1887-2130`). Unisons whose heads can be shared
+/// (`shareable_heads`, `shareHeads`) keep one notehead; a second shifts the
+/// down-stem chord so that the two stems align; overlapping notes shift the
+/// up-stem chord by a head width plus 0.15 sp, or 0.1 sp when only the up
+/// voice is dotted (`chordlayout.cpp:2112-2113`).
 fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
     let mut offsets = alloc::vec![0; chords.len()];
     let head = glyph_width("noteheadBlack");
@@ -1570,23 +1621,20 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
         // taken whenever branch 1 does not apply (equivalent to assuming
         // `!downGrace || upGrace`, i.e. no grace notes on the down voice).
         let shareable = ups.iter().all(|&up| {
-            downs.iter().all(|&down| {
-                let a = chords[up];
-                let b = chords[down];
-                (a.duration < 4) == (b.duration < 4)
-                    && a.dots == b.dots
-                    && a.notes == 1
-                    && b.notes == 1
-            })
+            downs
+                .iter()
+                .all(|&down| shareable_heads(chords[up], chords[down]))
         });
         if !shareable {
+            let max_up_width = voice_max_width(chords, &ups);
+            let max_down_width = voice_max_width(chords, &downs);
             if up_dots && !down_dots {
                 for &index in &ups {
-                    offsets[index] = head + SP / 10; // 0.1 sp (`chordlayout.cpp:2113`)
+                    offsets[index] = max_down_width + SP / 10; // 0.1 sp (`chordlayout.cpp:2113`)
                 }
             } else {
                 for &index in &downs {
-                    offsets[index] = head + 154; // 0.15 sp (`chordlayout.cpp:2115`)
+                    offsets[index] = max_up_width + 154; // 0.15 sp (`chordlayout.cpp:2115`)
                 }
             }
         }
@@ -1599,7 +1647,13 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
             downs.iter().all(|&down| {
                 let a = chords[up];
                 let b = chords[down];
-                a.duration == b.duration && a.dots == b.dots && a.notes == 1 && b.notes == 1
+                // This branch folds a true unison and a second together:
+                // keep the exact-duration requirement, because the C++ loop
+                // also forces `shareHeads = false` on a second
+                // (`chordlayout.cpp:2007-2017`) while `shareable_heads`
+                // alone would fuse two stemmed durations of the same head
+                // type (a quarter and an eighth).
+                a.duration == b.duration && shareable_heads(a, b)
             })
         });
         if !shareable {
@@ -1618,7 +1672,8 @@ fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
 
 /// Whether this collision group is an exact unison whose noteheads are shared
 /// (`chordlayout.cpp:1946-2004`, `shareHeads`): same pitch height, same
-/// black/white head type, same dots, single notes, opposite stem directions.
+/// effective head type, same dots, single notes with stems, opposite stem
+/// directions.
 fn shared_unison(chords: &[CollisionChord]) -> bool {
     let ups: alloc::vec::Vec<usize> = chords
         .iter()
@@ -1649,11 +1704,9 @@ fn shared_unison(chords: &[CollisionChord]) -> bool {
         return false;
     }
     ups.iter().all(|&up| {
-        downs.iter().all(|&down| {
-            let a = chords[up];
-            let b = chords[down];
-            (a.duration < 4) == (b.duration < 4) && a.dots == b.dots && a.notes == 1 && b.notes == 1
-        })
+        downs
+            .iter()
+            .all(|&down| shareable_heads(chords[up], chords[down]))
     })
 }
 
@@ -2915,7 +2968,7 @@ fn compute_staff(
     // at system starts (`with_system_header`) and when they actually change;
     // remembering the value in force suppresses those redundant atoms without
     // hiding a real change.
-    let mut time_in_force: Option<(u8, u8)> = None;
+    let mut time_in_force: Option<(u8, u8, TimeSigType)> = None;
     // Stable identity of every drawn note of this staff, for the tie and slur
     // pass at the end (`curves::attach`).
     let mut note_places: Vec<NotePlace> = Vec::new();
@@ -3154,12 +3207,13 @@ fn compute_staff(
                             AtomKind::TimeSig {
                                 numerator,
                                 denominator,
+                                time_type: time.kind,
                             },
                             0,
                         ));
-                        time_in_force = Some((numerator, denominator));
-                        repeat_anchor = repeat_anchor.max(x + glyph_width("timeSig4"));
-                        x += glyph_width("timeSig4") + time_sig_distance;
+                        time_in_force = Some((numerator, denominator, time.kind));
+                        repeat_anchor = repeat_anchor.max(x + time_sig_width(time.kind));
+                        x += time_sig_width(time.kind) + time_sig_distance;
                     }
                 }
             }
@@ -3348,6 +3402,9 @@ fn compute_staff(
         // generated on this measure must draw; a later change in the measure
         // (or at an MMRest end) updates the running clef, not this one.
         let clef_at_start = clef;
+        // Whether a bar line (the measure's start or a mid-measure one) is
+        // what the next grace notes of this staff face.
+        let mut follows_bar_line = true;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let prev_stem_up = last_stem_up;
             let prev_beamed = last_beamed;
@@ -3598,6 +3655,7 @@ fn compute_staff(
                             bar_note_distance
                         };
                         x += increment;
+                        follows_bar_line = true;
                     }
                 }
                 continue;
@@ -3712,6 +3770,7 @@ fn compute_staff(
                     // a fixed 1.5 sp per empty tick inflated every gap
                     // (Douce nuit).
                     x += natural_width;
+                    follows_bar_line = false;
                     continue;
                 }
                 let text_widths = if TEXT_WIDTH_SPACING {
@@ -3925,12 +3984,11 @@ fn compute_staff(
                     }
                     match &cr.kind {
                         ChordRestKind::Chord(chord) => {
-                            // // Port of `ChordLayout::layoutChords1`
-                            // (`chordlayout.cpp:631-645`): grace notes before
-                            // the main note are stacked to its left, one
-                            // `minNoteDistance` apart, at `graceNoteMag` 0.7.
-                            // They share the main note's segment and do not
-                            // advance its x.
+                            // Grace notes share the main note's segment.
+                            // Those before it are placed, and their room
+                            // reserved, by `crate::grace::place` once every
+                            // voice of the segment is known. Those after it
+                            // keep this provisional stacking to the left.
                             let head_w = glyph_width("noteheadBlack");
                             let grace_w = head_w * 7 / 10;
                             let mut grace_x = x - head_w - MIN_NOTE_DISTANCE - grace_w;
@@ -3970,7 +4028,23 @@ fn compute_staff(
                                     let heads: Vec<&str> =
                                         notes.iter().map(|note| note.head).collect();
                                     let g_duration = duration_code(grace.duration.kind);
-                                    let g_up = stem_up(&lines, StemDirection::Auto, false, track);
+                                    // // Port of `ChordLayout::computeUp`
+                                    // (`chordlayout.cpp:1584-1595`): a grace
+                                    // note points up unless voices share
+                                    // the staff.
+                                    let main_len =
+                                        duration_ticks(duration, cr.duration.dots).max(1);
+                                    let multi_voice =
+                                        voice_spans.iter().any(|&(voice, start, end)| {
+                                            voice != track && start < tick + main_len && tick < end
+                                        });
+                                    let g_up = match grace.chord.engraving.stem {
+                                        StemDirection::Up => true,
+                                        StemDirection::Down => false,
+                                        StemDirection::Auto => {
+                                            !multi_voice || track.is_multiple_of(2)
+                                        }
+                                    };
                                     record_note_places(
                                         &mut note_places,
                                         &grace.chord,
@@ -4267,6 +4341,15 @@ fn compute_staff(
                         }
                         let low = chord.notes.iter().map(|note| note.line).max().unwrap_or(4);
                         let high = chord.notes.iter().map(|note| note.line).min().unwrap_or(4);
+                        // `layoutChords2` returns the widest head of the chord
+                        // (`chordlayout.cpp:2316-2426`), used by
+                        // `maxUpWidth`/`maxDownWidth` (`:1727-1752`).
+                        let head_width = chord
+                            .notes
+                            .iter()
+                            .map(|note| glyph_width(note.head))
+                            .max()
+                            .unwrap_or_else(|| glyph_width("noteheadBlack"));
                         colliding.push((
                             index,
                             CollisionChord {
@@ -4276,6 +4359,7 @@ fn compute_staff(
                                 dots: chord.dots,
                                 duration: chord.duration,
                                 notes: chord.notes.len(),
+                                head_width,
                             },
                         ));
                     }
@@ -4329,6 +4413,47 @@ fn compute_staff(
                 } else {
                     0
                 };
+                // // Port of `TLayout::layoutGraceNotesGroup`: the group is
+                // part of the segment shape, so the segment moves right until
+                // the leftmost grace note clears what precedes it.
+                let graces = crate::grace::place(&mut events[segment_start..], x, |voice| {
+                    beamed_for_segment
+                        .get(voice as usize)
+                        .is_some_and(|flags| flags[segment_number])
+                });
+                for grace in &graces {
+                    if follows_bar_line {
+                        // Without grace notes the first note sits
+                        // `bar_note_distance` after the barrier.
+                        min_deficit = min_deficit.max(
+                            grace.bar_padding(bar_note_distance) + grace.extent - bar_note_distance,
+                        );
+                    }
+                    for (last_track, last_segment, last_x, last_ink, last_rest, last_lines) in
+                        &last_cr_shapes
+                    {
+                        let kerns = *last_track != grace.voice
+                            && !*last_rest
+                            && !grace.lines.iter().any(|line| {
+                                last_lines
+                                    .iter()
+                                    .any(|previous| (line - previous).abs() <= 2)
+                            });
+                        if kerns {
+                            continue;
+                        }
+                        let needed = last_ink + grace.previous_padding(*last_rest) + grace.extent;
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
+                }
                 if min_deficit > 0 {
                     if let Some(base) = segment_bases.last_mut() {
                         apply_segment_reserve(
@@ -4552,6 +4677,7 @@ fn compute_staff(
                     *minimum = (*minimum).max(shape_offset);
                 }
                 x += final_width + shape_offset;
+                follows_bar_line = false;
                 continue;
             }
 
@@ -4629,12 +4755,13 @@ fn compute_staff(
                         let numerator = u8::try_from(time.numerator).unwrap_or(4);
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
                         time_denominator = denominator;
-                        if time_in_force != Some((numerator, denominator)) {
+                        if time_in_force != Some((numerator, denominator, time.kind)) {
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::TimeSig {
                                     numerator,
                                     denominator,
+                                    time_type: time.kind,
                                 },
                                 seg,
                             ));
@@ -4642,10 +4769,10 @@ fn compute_staff(
                             // a system header time signature the gap is
                             // `systemHeaderTimeSigDistance` (2 sp), not the
                             // ordinary `barNoteDistance`.
-                            repeat_anchor = repeat_anchor.max(x + glyph_width("timeSig4"));
-                            x += glyph_width("timeSig4") + time_sig_distance;
+                            repeat_anchor = repeat_anchor.max(x + time_sig_width(time.kind));
+                            x += time_sig_width(time.kind) + time_sig_distance;
                         }
-                        time_in_force = Some((numerator, denominator));
+                        time_in_force = Some((numerator, denominator, time.kind));
                         has_time = true;
                     }
                     // A `SegmentType::Breath` follows the chord/rest it
@@ -6383,6 +6510,7 @@ mod tests {
             dots,
             duration: 4,
             notes: 1,
+            head_width: head,
         };
         // A shared unison keeps one notehead x (same value, same head type,
         // no differing dots): `chordlayout.cpp:1946-2004` (`shareHeads`).
@@ -6392,6 +6520,7 @@ mod tests {
         // chord shifts (`chordlayout.cpp:2114-2117`).
         let mut diff_value = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
         diff_value[1].duration = 3;
+        diff_value[1].head_width = glyph_width("noteheadHalf");
         assert_ne!(voice_collision_offsets(&diff_value), alloc::vec![0, 0]);
         // Differing dots do not fuse (`chordlayout.cpp:2112-2117`).
         let diff_dots = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
@@ -6440,6 +6569,14 @@ mod tests {
 
     #[test]
     fn shared_heads_unison_rules() {
+        // Widest head of a chord, as `layoutChords2` returns it
+        // (`chordlayout.cpp:2316-2426`): a whole is wider than a black head.
+        let head_width = |duration| match duration_head_type(duration) {
+            NoteHeadType::Breve => glyph_width("noteheadDoubleWhole"),
+            NoteHeadType::Whole => glyph_width("noteheadWhole"),
+            NoteHeadType::Half => glyph_width("noteheadHalf"),
+            _ => glyph_width("noteheadBlack"),
+        };
         let chord = |_voice, up, line, dots, duration| CollisionChord {
             up,
             low: line,
@@ -6447,16 +6584,85 @@ mod tests {
             dots,
             duration,
             notes: 1,
+            head_width: head_width(duration),
         };
-        // Black (quarter) + black (eighth): shared head -> both x unchanged.
+        // Black heads of the same type share one head, whatever the exact
+        // value: quarter + eighth (`TDuration::headType` is HEAD_QUARTER for
+        // both, `durationtype.cpp:164-199`).
         let noire_croche = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 5)];
+        assert!(shared_unison(&noire_croche));
         assert_eq!(voice_collision_offsets(&noire_croche), alloc::vec![0, 0]);
-        // White (half) + black (quarter): not shared -> offset preserved.
-        let blanche_noire = [chord(0, true, 4, 0, 3), chord(1, false, 4, 0, 4)];
-        assert_ne!(voice_collision_offsets(&blanche_noire), alloc::vec![0, 0]);
+        // Two half notes and two quarters keep their shared head.
+        let blanches = [chord(0, true, 4, 0, 3), chord(1, false, 4, 0, 3)];
+        assert!(shared_unison(&blanches));
+        assert_eq!(voice_collision_offsets(&blanches), alloc::vec![0, 0]);
+        let noires = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 4)];
+        assert!(shared_unison(&noires));
+        assert_eq!(voice_collision_offsets(&noires), alloc::vec![0, 0]);
+        // Two whole notes are stemless: `shareHeads` refuses
+        // (`chordlayout.cpp:1997-2003`) and the down voice moves by the real
+        // whole-note width plus 0.15 sp (`:2114-2115`).
+        let rondes = [chord(0, true, 4, 0, 2), chord(1, false, 4, 0, 2)];
+        assert!(!shared_unison(&rondes));
+        assert_eq!(
+            voice_collision_offsets(&rondes),
+            alloc::vec![0, glyph_width("noteheadWhole") + 154]
+        );
+        // A whole and a half are both white but of different head types:
+        // no sharing either.
+        let ronde_blanche = [chord(0, true, 4, 0, 2), chord(1, false, 4, 0, 3)];
+        assert!(!shared_unison(&ronde_blanche));
+        assert_eq!(
+            voice_collision_offsets(&ronde_blanche),
+            alloc::vec![0, glyph_width("noteheadWhole") + 154]
+        );
         // Differing dots: not shared -> offset preserved.
         let diff_dots = [chord(0, true, 4, 0, 4), chord(1, false, 4, 1, 4)];
+        assert!(!shared_unison(&diff_dots));
         assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
+    }
+
+    #[test]
+    fn whole_note_unison_between_voices_keeps_two_heads() {
+        // End to end through `compute_staff`: two whole notes in two voices at
+        // the same tick must not be fused into one head, and the down voice
+        // is shifted by the whole-note width plus 0.15 sp.
+        use scoretk_core::model::{
+            Chord, ChordRest, Duration, DurationType, Measure, Note, Part, Segment, SegmentItem,
+            SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("S", "S"));
+        let staff = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+        for voice in 0..2 {
+            let note = score.add_note(Note::new(60, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut cr = ChordRest::chord(Duration::new(DurationType::Whole));
+            cr.kind = ChordRestKind::Chord(chord);
+            segment.set_element(Track::new(staff, voice), SegmentItem::ChordRest(cr));
+        }
+        measure.add_segment(segment);
+        score.add_measure(measure);
+        let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let chords: Vec<_> = atoms[0]
+            .events
+            .iter()
+            .filter_map(|event| event.chord.as_ref().map(|chord| (event.x, chord)))
+            .collect();
+        assert_eq!(chords.len(), 2);
+        assert!(
+            chords.iter().all(|(_, chord)| !chord.shared_head),
+            "both whole-note heads are visible"
+        );
+        assert_eq!(
+            chords[1].0 - chords[0].0,
+            glyph_width("noteheadWhole") + 154,
+            "the down voice clears the whole-note head plus 0.15 sp"
+        );
     }
 
     #[test]

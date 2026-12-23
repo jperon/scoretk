@@ -29,6 +29,7 @@ Usage: python3 -I scripts/oracle/engrave/compare.py <out>
 from __future__ import annotations
 
 import json
+import math
 import re
 import statistics
 import sys
@@ -37,11 +38,108 @@ from pathlib import Path
 
 SVG = "{http://www.w3.org/2000/svg}"
 NUMBERS = re.compile(r"-?\d+(?:\.\d+)?")
+PATH_TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 TOL = 0.1
+# Two rest glyphs are the same kind of rest when their bounding boxes agree
+# this closely in width and height: the two engines use different fonts, so
+# the same rest is never identical to the last decimal.
+REST_SHAPE_TOL = 0.25
 # A bar line this close to the staff lines' left edge is the start bar line
 # MuseScore draws at the beginning of every staff of a multi-staff system
 # (local x about 0.08 sp), not a measure boundary.
 START_BARLINE_TOL = 0.7
+# Generated Edwin metrics of the scoretk text renderer, read from the
+# repository root (`crates/scoretk-smufl/src/text.rs`, never edited here).
+EDWIN_METRICS = (
+    Path(__file__).resolve().parents[3] / "crates" / "scoretk-smufl" / "src" / "text.rs"
+)
+TEXT_GLYPH = re.compile(
+    r"TextGlyph \{ codepoint: 0x([0-9A-Fa-f]+), advance: (-?\d+), "
+    r"bbox: \[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]"
+)
+
+# codepoint -> (advance, bbox) in font units, for one Edwin style.
+GlyphMetrics = dict[int, tuple[int, tuple[int, int, int, int]]]
+_EDWIN: tuple[GlyphMetrics, GlyphMetrics] | None = None
+
+
+def edwin_metrics() -> tuple[GlyphMetrics, GlyphMetrics]:
+    """(Roman, Bold) Edwin metrics: codepoint -> (advance, bbox in font units).
+
+    Read once, lazily, from the generated `crates/scoretk-smufl/src/text.rs`
+    (em = 1000 font units, y up, bbox = x_min, y_min, x_max, y_max). A missing
+    file or table raises instead of returning an empty result: silently
+    skipping every character would report no lyric ink and hide every
+    collision.
+    """
+    global _EDWIN
+    if _EDWIN is not None:
+        return _EDWIN
+    try:
+        source = EDWIN_METRICS.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"Edwin metrics unreadable: {EDWIN_METRICS}: {error}") from error
+    tables = []
+    for name in ("EDWIN_ROMAN", "EDWIN_BOLD"):
+        match = re.search(
+            rf"pub const {name}: \[TextGlyph; \d+\] = \[(.*?)\n\];", source, re.S
+        )
+        if match is None:
+            raise ValueError(f"Edwin table {name} not found in {EDWIN_METRICS}")
+        table = {
+            int(codepoint, 16): (int(advance), (int(x0), int(y0), int(x1), int(y1)))
+            for codepoint, advance, x0, y0, x1, y1 in TEXT_GLYPH.findall(match.group(1))
+        }
+        if not table:
+            raise ValueError(f"Edwin table {name} is empty in {EDWIN_METRICS}")
+        tables.append(table)
+    _EDWIN = (tables[0], tables[1])
+    return _EDWIN
+
+
+def text_box(
+    element: ET.Element, metrics: tuple[GlyphMetrics, GlyphMetrics]
+) -> tuple[tuple[float, float, float, float] | None, float, list[str]]:
+    """(ink box, baseline, characters missing from the metrics) of a `<text>`.
+
+    `x`/`y` are the pen origin and the baseline, `font-size` the em in SVG
+    units; the metrics are font units of a 1000-unit em with y up, so the
+    bbox y values are subtracted from the baseline. Characters of one run
+    are placed at cumulative advances, spaces included. A codepoint absent
+    from the table is returned (never dropped silently) and advances the pen
+    by half an em, like `text_advance` (`crates/scoretk-smufl/src/lib.rs`).
+    """
+    try:
+        x = float(element.get("x", 0))
+        y = float(element.get("y", 0))
+        size = float(element.get("font-size", 0))
+        weight = float(element.get("font-weight", 400))
+    except ValueError:
+        return None, 0.0, []
+    table = metrics[1] if weight >= 600 else metrics[0]
+    pen = x
+    box = None
+    missing: list[str] = []
+    for character in "".join(element.itertext()):
+        glyph = table.get(ord(character))
+        if glyph is None:
+            missing.append(character)
+            pen += size / 2
+            continue
+        advance, (x0, y0, x1, y1) = glyph
+        left = pen + x0 * size / 1000
+        right = pen + x1 * size / 1000
+        top = y - y1 * size / 1000
+        bottom = y - y0 * size / 1000
+        if box is None:
+            box = (left, top, right, bottom)
+        else:
+            box = (
+                min(box[0], left), min(box[1], top),
+                max(box[2], right), max(box[3], bottom),
+            )
+        pen += advance * size / 1000
+    return box, y, missing
 
 
 def pairs(text: str) -> list[tuple[float, float]]:
@@ -57,6 +155,133 @@ def bbox_of_path(data: str) -> tuple[float, float, float, float] | None:
     xs = [point[0] for point in points]
     ys = [point[1] for point in points]
     return min(xs), min(ys), max(xs), max(ys)
+
+
+def quadratic(value0: float, value1: float, value2: float, t: float) -> float:
+    return (1 - t) ** 2 * value0 + 2 * (1 - t) * t * value1 + t**2 * value2
+
+
+def cubic(value0: float, value1: float, value2: float, value3: float, t: float) -> float:
+    return (
+        (1 - t) ** 3 * value0
+        + 3 * (1 - t) ** 2 * t * value1
+        + 3 * (1 - t) * t**2 * value2
+        + t**3 * value3
+    )
+
+
+def quadratic_extrema(value0: float, value1: float, value2: float) -> list[float]:
+    """Parameters in ]0, 1[ where a quadratic coordinate is extremal."""
+    denominator = value0 - 2 * value1 + value2
+    if denominator == 0:
+        return []
+    t = (value0 - value1) / denominator
+    return [t] if 0 < t < 1 else []
+
+
+def cubic_extrema(
+    value0: float, value1: float, value2: float, value3: float
+) -> list[float]:
+    """Parameters in ]0, 1[ where a cubic coordinate is extremal."""
+    a = -value0 + 3 * value1 - 3 * value2 + value3
+    b = 3 * value0 - 6 * value1 + 3 * value2
+    c = -3 * value0 + 3 * value1
+    if a == 0:
+        if b == 0:
+            return []
+        t = -c / (2 * b)
+        return [t] if 0 < t < 1 else []
+    discriminant = (2 * b) ** 2 - 4 * (3 * a) * c
+    if discriminant < 0:
+        return []
+    root = math.sqrt(discriminant)
+    return [
+        t
+        for t in ((-2 * b - root) / (6 * a), (-2 * b + root) / (6 * a))
+        if 0 < t < 1
+    ]
+
+
+def exact_bbox_of_path(data: str) -> tuple[float, float, float, float] | None:
+    """Exact bounding box of an SVG path, from curve extrema.
+
+    Only the absolute commands M, L, Q, C and Z are supported: any other
+    command raises ValueError instead of being silently ignored, since
+    ignoring it would shrink the box. MuseScore writes cubic curves and
+    scoretk quadratic ones, so the extrema of both are solved for instead of
+    taking their control points, which always lie outside the drawn curve.
+    """
+    tokens = PATH_TOKEN.findall(data)
+    if not tokens:
+        return None
+    index = 0
+    command = None
+    x = y = 0.0
+    start_x = start_y = 0.0
+    xs: list[float] = []
+    ys: list[float] = []
+
+    def number() -> float:
+        nonlocal index
+        if index >= len(tokens) or tokens[index].isalpha():
+            raise ValueError(f"missing coordinate in path data {data!r}")
+        value = float(tokens[index])
+        index += 1
+        return value
+
+    def include(px: float, py: float) -> None:
+        xs.append(px)
+        ys.append(py)
+
+    while index < len(tokens):
+        token = tokens[index]
+        if token.isalpha():
+            command = token
+            index += 1
+            if command not in "MLQCZ":
+                raise ValueError(f"unsupported SVG path command {command!r}")
+            if command == "Z":
+                x, y = start_x, start_y
+            continue
+        if command is None or command == "Z":
+            raise ValueError(f"coordinate without a drawing command in {data!r}")
+        if command == "M":
+            x, y = number(), number()
+            start_x, start_y = x, y
+            include(x, y)
+            # Further coordinate pairs after M are implicit L commands.
+            command = "L"
+        elif command == "L":
+            x, y = number(), number()
+            include(x, y)
+        elif command == "Q":
+            control_x, control_y, end_x, end_y = number(), number(), number(), number()
+            include(end_x, end_y)
+            parameters = set(quadratic_extrema(x, control_x, end_x))
+            parameters |= set(quadratic_extrema(y, control_y, end_y))
+            for t in parameters:
+                include(
+                    quadratic(x, control_x, end_x, t),
+                    quadratic(y, control_y, end_y, t),
+                )
+            x, y = end_x, end_y
+        else:  # C
+            (control1_x, control1_y, control2_x, control2_y, end_x, end_y) = (
+                number(), number(), number(), number(), number(), number(),
+            )
+            include(end_x, end_y)
+            parameters = set(cubic_extrema(x, control1_x, control2_x, end_x))
+            parameters |= set(cubic_extrema(y, control1_y, control2_y, end_y))
+            for t in parameters:
+                include(
+                    cubic(x, control1_x, control2_x, end_x, t),
+                    cubic(y, control1_y, control2_y, end_y, t),
+                )
+            x, y = end_x, end_y
+    if not xs:
+        return None
+    return min(xs), min(ys), max(xs), max(ys)
+
 
 def transform_of(element: ET.Element) -> tuple[float, float, float, float]:
     """(scale_x, scale_y, translate_x, translate_y) of a path transform."""
@@ -206,6 +431,29 @@ def parse_svg(path: Path) -> dict:
                     barline_segments_abs.append((position[0], y0, y1))
     result["stem_lengths"] = lengths
     result["spatium"] = spatium
+    # Rest glyphs: both engines write them as `<path class="Rest">`, with a
+    # `matrix(...)` transform or page coordinates on MuseScore's side and a
+    # `translate(x,y)` on ours. Multi-measure rests are out of scope:
+    # MuseScore labels them `MMRest` and scoretk draws them as
+    # `<rect class="Rest">`, so only Rest paths are collected. The exact box
+    # is needed because MuseScore draws cubics and scoretk quadratics.
+    result["rests"] = []
+    for element in elements:
+        if element.get("class", "") != "Rest" or element.tag != SVG + "path":
+            continue
+        box = exact_bbox_of_path(element.get("d", ""))
+        if box is None:
+            continue
+        sx, sy, tx, ty = transform_of(element)
+        box = (sx * box[0] + tx, sy * box[1] + ty, sx * box[2] + tx, sy * box[3] + ty)
+        local = local_position(
+            (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, systems, spatium
+        )
+        if local is None:
+            continue
+        result["rests"].append(
+            (local[0], local[1], (box[2] - box[0]) * scale, (box[3] - box[1]) * scale)
+        )
     # Absolute notehead boxes and bar-line positions, used by the horizontal
     # collision check: a head (or an accidental/dot attached to it) that
     # crosses the next bar line is counted on both sides of the comparison.
@@ -235,16 +483,39 @@ def parse_svg(path: Path) -> dict:
         and min(ay1, by1) - max(ay0, by0) > 0.2 * spatium
         and abs((ax0 + ax1) - (bx0 + bx1)) > 0.05 * spatium
     )
-    # Lyrics are paths in both SVGs; their bounding box is used to detect
-    # collisions with a staff's five-line band (the user-visible defect of
-    # step 2). Elements that fail to parse are not silently dropped: the
-    # element-level matcher below still counts every expected element.
+    # Lyrics and instrument names: MuseScore writes paths (one per syllable
+    # or name), scoretk one `<text>` per character. Their bounding box is
+    # used to detect collisions with a staff's five-line band (the
+    # user-visible defect of step 2); a `<text>` carries no outline, so its
+    # box comes from the Edwin metrics. Elements that fail to parse are not
+    # silently dropped: the element-level matcher below still counts every
+    # expected element.
     result["lyric_boxes"] = []
     result["lyric_baselines"] = []
     result["instrument_name_boxes"] = []
+    result["missing_text_chars"] = []
+    metrics = None
     for element in elements:
         class_name = element.get("class", "")
-        if class_name not in ("Lyrics", "InstrumentName") or element.tag != SVG + "path":
+        if class_name not in ("Lyrics", "InstrumentName"):
+            continue
+        if element.tag == SVG + "text":
+            if metrics is None:
+                metrics = edwin_metrics()
+            box, baseline, missing = text_box(element, metrics)
+            result["missing_text_chars"].extend(missing)
+            if box is None:
+                continue
+            target = (
+                result["lyric_boxes"]
+                if class_name == "Lyrics"
+                else result["instrument_name_boxes"]
+            )
+            target.append(box)
+            if class_name == "Lyrics":
+                result["lyric_baselines"].append(baseline)
+            continue
+        if element.tag != SVG + "path":
             continue
         box = bbox_of_path(element.get("d", ""))
         if box is None:
@@ -543,6 +814,37 @@ def pair_by_nearest(left: list, right: list, key) -> list[tuple[int | None, int 
     return pairs
 
 
+def pair_rests(reference: list, ours: list) -> list[tuple[int | None, int | None]]:
+    """One-to-one matching of rests of the same shape, by |dy| then |dx|.
+
+    Only rests whose bounding boxes agree within REST_SHAPE_TOL in both width
+    and height are candidates: a whole rest and a quarter rest must not be
+    matched just because they are close. Candidate pairs are taken globally
+    from the smallest vertical distance, ties broken by horizontal distance,
+    so the result does not depend on document order. Surplus rests get a
+    `None` index and count as unmatched instead of being silently dropped.
+    """
+    candidates = sorted(
+        (abs(left[1] - right[1]), abs(left[0] - right[0]), left_index, right_index)
+        for left_index, left in enumerate(reference)
+        for right_index, right in enumerate(ours)
+        if abs(left[2] - right[2]) <= REST_SHAPE_TOL
+        and abs(left[3] - right[3]) <= REST_SHAPE_TOL
+    )
+    used_left: set[int] = set()
+    used_right: set[int] = set()
+    pairs: list[tuple[int | None, int | None]] = []
+    for _dy, _dx, left_index, right_index in candidates:
+        if left_index in used_left or right_index in used_right:
+            continue
+        used_left.add(left_index)
+        used_right.add(right_index)
+        pairs.append((left_index, right_index))
+    pairs += [(index, None) for index in range(len(reference)) if index not in used_left]
+    pairs += [(None, index) for index in range(len(ours)) if index not in used_right]
+    return pairs
+
+
 def page_numbers(path: Path) -> list[int]:
     """Page numbers of `<id>-N.svg` files, in reading order."""
     numbers = []
@@ -589,6 +891,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
     names_ours = 0
     name_clips_ref = 0
     name_clips_ours = 0
+    missing_text_ref: list[str] = []
+    missing_text_ours: list[str] = []
     verse_diff_ref = 0
     verse_diff_ours = 0
     verse_same_ref = 0
@@ -644,6 +948,7 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         nonlocal spread_max_ref, spread_max_ours, spread_bad_ref, spread_bad_ours
         nonlocal spread_total_ref, spread_total_ours
         nonlocal names_ref, names_ours, name_clips_ref, name_clips_ours
+        nonlocal missing_text_ref, missing_text_ours
         nonlocal verse_diff_ref, verse_diff_ours, verse_same_ref, verse_same_ours
         nonlocal note_hits_ref, note_hits_ours
         barline_hits_ref += barline_crossings(ref)
@@ -662,6 +967,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         names_ours += our_names
         name_clips_ref += ref_clips
         name_clips_ours += our_clips
+        missing_text_ref.extend(ref.get("missing_text_chars", []))
+        missing_text_ours.extend(our.get("missing_text_chars", []))
         ref_diff, ref_same = lyric_collision_pairs(ref)
         our_diff, our_same = lyric_collision_pairs(our)
         verse_diff_ref += ref_diff
@@ -747,6 +1054,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         "names_ours": names_ours,
         "name_clips_ref": name_clips_ref,
         "name_clips_ours": name_clips_ours,
+        "missing_text_ref": missing_text_ref,
+        "missing_text_ours": missing_text_ours,
         "verse_diff_ref": verse_diff_ref,
         "verse_diff_ours": verse_diff_ours,
         "verse_same_ref": verse_same_ref,
@@ -830,8 +1139,37 @@ def compare(reference: dict, ours: dict) -> dict:
         abs(left - right) for left, right in zip(ref_widths, our_widths)
     ) + sum(width for width in ref_widths[len(our_widths):]) \
       + sum(width for width in our_widths[len(ref_widths):])
+    # Rests are reported on their own, never folded into `counts`: the
+    # "Elements compared" line must stay comparable with past measurements.
+    # Their matching is restricted to equal shapes, then ordered by vertical
+    # distance, so the signed error (ours - reference, positive = drawn too
+    # low) measures a position defect, not a shape mismatch.
+    rest_pairs = pair_rests(reference["rests"], ours["rests"])
+    matched_rests = [
+        (reference["rests"][left], ours["rests"][right])
+        for left, right in rest_pairs
+        if left is not None and right is not None
+    ]
+    rests_within = sum(
+        abs(ref_rest[1] - our_rest[1]) <= TOL for ref_rest, our_rest in matched_rests
+    )
+    rests_error = (
+        sum(our_rest[1] - ref_rest[1] for ref_rest, our_rest in matched_rests)
+        / len(matched_rests)
+        if matched_rests
+        else 0.0
+    )
     total = sum(counts.values())
     return {
+        "rests_ref": len(reference["rests"]),
+        "rests_ours": len(ours["rests"]),
+        "rests_total": max(len(reference["rests"]), len(ours["rests"])),
+        "rests_within": rests_within,
+        "rests_matched": len(matched_rests),
+        "rests_error": rests_error,
+        "rests_unmatched": sum(
+            left is None or right is None for left, right in rest_pairs
+        ),
         "measure_widths_total": widths_total,
         "measure_widths_within": widths_within,
         "measure_width_error": width_error,
@@ -879,9 +1217,12 @@ def main() -> int:
         "spread_bad_ref": 0, "spread_bad_ours": 0,
         "spread_total_ref": 0, "spread_total_ours": 0,
         "names_ref": 0, "names_ours": 0, "name_clips_ref": 0, "name_clips_ours": 0,
+        "missing_text_ref": [], "missing_text_ours": [],
         "verse_diff_ref": 0, "verse_diff_ours": 0,
         "verse_same_ref": 0, "verse_same_ours": 0,
         "note_hits_ref": 0, "note_hits_ours": 0,
+        "rests_ref": 0, "rests_ours": 0, "rests_total": 0, "rests_within": 0,
+        "rests_matched": 0, "rests_error": 0.0, "rests_unmatched": 0,
     }
     for source in corpus:
         if not source.strip():
@@ -962,12 +1303,21 @@ def main() -> int:
         totals["names_ours"] += page_values["names_ours"]
         totals["name_clips_ref"] += page_values["name_clips_ref"]
         totals["name_clips_ours"] += page_values["name_clips_ours"]
+        totals["missing_text_ref"].extend(page_values["missing_text_ref"])
+        totals["missing_text_ours"].extend(page_values["missing_text_ours"])
         totals["verse_diff_ref"] += page_values["verse_diff_ref"]
         totals["verse_diff_ours"] += page_values["verse_diff_ours"]
         totals["verse_same_ref"] += page_values["verse_same_ref"]
         totals["verse_same_ours"] += page_values["verse_same_ours"]
         totals["note_hits_ref"] += page_values["note_hits_ref"]
         totals["note_hits_ours"] += page_values["note_hits_ours"]
+        totals["rests_ref"] += values["rests_ref"]
+        totals["rests_ours"] += values["rests_ours"]
+        totals["rests_total"] += values["rests_total"]
+        totals["rests_within"] += values["rests_within"]
+        totals["rests_matched"] += values["rests_matched"]
+        totals["rests_error"] += values["rests_error"] * values["rests_matched"]
+        totals["rests_unmatched"] += values["rests_unmatched"]
         rows.append(row)
 
     (out / "raw.jsonl").write_text(
@@ -981,6 +1331,13 @@ def main() -> int:
     share_y = totals["y"] / totals["total"] if totals["total"] else 0.0
     share_widths = (
         totals["widths"] / totals["widths_total"] if totals["widths_total"] else 0.0
+    )
+    rest_share = (
+        totals["rests_within"] / totals["rests_total"] if totals["rests_total"] else 0.0
+    )
+    rest_error = (
+        totals["rests_error"] / totals["rests_matched"]
+        if totals["rests_matched"] else 0.0
     )
     lines = [
         "# Engraving oracle — P1 skeleton",
@@ -1031,9 +1388,9 @@ def main() -> int:
         f" / {totals['staff_gap_ours'] / totals['staff_gap_total'] if totals['staff_gap_total'] else 0.0:.3f} |",
         f"| Overlapping adjacent staves (reference / ours) | "
         f"{totals['overlaps_ref']} / {totals['overlaps_ours']} |",
-        f"| Lyric glyphs drawn (reference / ours) | "
-        f"{totals['lyrics_ref']} / {totals['lyrics_ours']} |",
-        f"| Lyric glyphs overlapping a staff (reference / ours) | "
+        f"| Lyric ink drawn, MuseScore paths (one per syllable) / scoretk "
+        f"characters (reference / ours) | {totals['lyrics_ref']} / {totals['lyrics_ours']} |",
+        f"| Lyric ink boxes overlapping a staff (reference / ours) | "
         f"{totals['lyric_hits_ref']} / {totals['lyric_hits_ours']} |",
         f"| Noteheads crossing a bar line (reference / ours) | "
         f"{totals['barline_hits_ref']} / {totals['barline_hits_ours']} |",
@@ -1042,9 +1399,9 @@ def main() -> int:
         f"| Boundaries with bar-line x spread > 0.05 sp (reference / ours) | "
         f"{totals['spread_bad_ref']}/{totals['spread_total_ref']} / "
         f"{totals['spread_bad_ours']}/{totals['spread_total_ours']} |",
-        f"| Instrument-name glyphs drawn (reference / ours) | "
-        f"{totals['names_ref']} / {totals['names_ours']} |",
-        f"| Instrument-name glyphs left of the page margin (reference / ours) | "
+        f"| Instrument-name ink drawn, MuseScore paths (one per name) / scoretk "
+        f"characters (reference / ours) | {totals['names_ref']} / {totals['names_ours']} |",
+        f"| Instrument-name ink boxes left of the page margin (reference / ours) | "
         f"{totals['name_clips_ref']} / {totals['name_clips_ours']} |",
         f"| Overlapping lyric syllables, different verses (reference / ours) | "
         f"{totals['verse_diff_ref']} / {totals['verse_diff_ours']} |",
@@ -1052,10 +1409,25 @@ def main() -> int:
         f"{totals['verse_same_ref']} / {totals['verse_same_ours']} |",
         f"| Overlapping notehead pairs (reference / ours) | "
         f"{totals['note_hits_ref']} / {totals['note_hits_ours']} |",
-        "",
-        "## Failures",
-        "",
+        f"| Rests expected / drawn (reference / ours) | "
+        f"{totals['rests_ref']} / {totals['rests_ours']} |",
+        f"| Rests within 0.1 sp vertically | "
+        f"{rest_share:.4f} ({totals['rests_within']}/{totals['rests_total']}) |",
+        f"| Rest mean signed vertical error, sp (matched pairs, positive = ours too low) | "
+        f"{rest_error:+.3f} ({totals['rests_matched']} matched) |",
+        f"| Unmatched rests (reference + ours) | {totals['rests_unmatched']} |",
     ]
+    missing = sorted(
+        {character for side in (totals["missing_text_ref"], totals["missing_text_ours"])
+         for character in side}
+    )
+    if missing:
+        lines.append(
+            f"| Text characters missing from the Edwin metrics (reference / ours) | "
+            f"{len(totals['missing_text_ref'])} / {len(totals['missing_text_ours'])} "
+            f"({', '.join(f'U+{ord(character):04X}' for character in missing)}) |"
+        )
+    lines += ["", "## Failures", ""]
     failures = [row for row in rows if "error" in row]
     lines += [f"- `{row['id']}`: {row['error']}" for row in failures] or ["- none"]
     lines.append("")

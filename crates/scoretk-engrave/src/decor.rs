@@ -105,6 +105,30 @@ fn visible_group_positions(
     Some((first, last))
 }
 
+/// Visible extent of a bracket defined on `start` over `span` model staves, or
+/// `None` when the system keeps no symbol for it.
+///
+/// // Port of `createBracket` (`systemlayout.cpp:2398-2408`): a group narrowed
+/// to a single visible staff keeps no symbol, unless it was defined on that
+/// staff alone (`bracketSpan() == span`) or an
+/// `alwaysShow…WhenEmptyStavesAreHidden` style asks for it (both default to
+/// false, `styledef.cpp:541-542`). A choir bracket and a piano brace with one
+/// staff left both disappear in MuseScore.
+fn drawn_bracket(
+    staffs: &[StaffInfo],
+    visible: &[usize],
+    start: usize,
+    span: usize,
+) -> Option<(usize, usize)> {
+    let (first, last) =
+        visible_group_positions(staffs, visible, start, start + span.saturating_sub(1))?;
+    let visible_span = last - first + 1;
+    if visible_span == 1 && span != visible_span {
+        return None;
+    }
+    Some((first, last))
+}
+
 /// Bracket spanning a visible staff position. Unlike [`StaffInfo::bracket_span`]
 /// this also finds a group whose first (carrier) staff is hidden on this
 /// system, which is needed for the vertical spread factor
@@ -323,24 +347,9 @@ pub fn place_brackets(
                 .take(column)
                 .map(|bracket| bracket_width(bracket.kind))
                 .sum();
-            let Some((first, last)) = visible_group_positions(
-                staffs,
-                visible,
-                start,
-                start + bracket.span.saturating_sub(1),
-            ) else {
+            let Some((first, last)) = drawn_bracket(staffs, visible, start, bracket.span) else {
                 continue;
             };
-            // `createBracket` (`systemlayout.cpp:2398-2408`): a group
-            // narrowed to a single visible staff keeps no symbol, unless it
-            // was defined on that staff alone (`bracketSpan() == span`) or an
-            // `alwaysShow…WhenEmptyStavesAreHidden` style asks for it (both
-            // default to false, `styledef.cpp:541-542`). A choir bracket and a
-            // piano brace with one staff left both disappear in MuseScore.
-            let span = last - first + 1;
-            if span == 1 && bracket.span != span {
-                continue;
-            }
             let group_top = y_at(first);
             let group_bottom = y_at(last)
                 + visible
@@ -513,50 +522,69 @@ pub fn place_instrument_names(
     }
 }
 
-/// System-initial bar line spanning a bracketed group of staves
-/// (`barLineSpan`): MuseScore draws one stroke from the top line of the group
-/// to the bottom line instead of one per staff (`tdraw.cpp:752-805`).
+/// System-initial bar line, continuous from the first to the last visible
+/// staff of the system.
+///
+/// // Port of `MeasureLayout::createSystemBeginBarLine`
+/// (`measurelayout.cpp:2843-2884`): with `n` visible staves the line is drawn
+/// when `n > 1` (`startBarlineMultiple`, true by default) or when `n == 1` and
+/// the system has a bracket (`startBarlineSingle` is false by default,
+/// `styledef.cpp:152-153`). Every staff bar line gets `setSpanStaff(true)`, so
+/// one stroke covers the whole visible range whatever `barLineSpan` says.
+/// The interior bar lines still follow the `barLineSpan` groups.
 pub fn place_initial_barline(
     out: &mut DisplayList,
     staffs: &[StaffInfo],
-    groups: &[(usize, usize)],
     visible: &[usize],
     system: &SystemPlan,
     left: i32,
 ) {
-    for &(first, last) in groups {
-        // `nextVisibleSpannedStaff` (`barline.cpp:193-210`): a spanning bar
-        // line follows the visible staves of the group. A fully hidden group
-        // has none and draws nothing.
-        let Some((first, last)) = visible_group_positions(staffs, visible, first, last) else {
+    let count = visible.len();
+    let multiple = count > 1;
+    // `m->system()->brackets().size()` is the brackets actually kept on this
+    // system, so the check shares [`drawn_bracket`] with [`place_brackets`].
+    let single = count == 1 && has_drawn_bracket(staffs, visible);
+    if !multiple && !single {
+        return;
+    }
+    // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) has
+    // no bar line. Clip the spanning stroke to the runs of staves that
+    // actually have lines; ordinary grand staves keep their single stroke.
+    let mut run = None;
+    for position in 0..count {
+        let has_lines = visible
+            .get(position)
+            .and_then(|&index| staffs.get(index))
+            .is_some_and(|staff| staff.lines > 0);
+        if has_lines {
+            if run.is_none() {
+                run = Some(position);
+            }
             continue;
-        };
-        // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) has
-        // no bar line. Clip the spanning stroke to the runs of staves that
-        // actually have lines; ordinary grand staves keep their single stroke.
-        let mut run = None;
-        for position in first..=last {
-            let has_lines = visible
-                .get(position)
-                .and_then(|&index| staffs.get(index))
-                .is_some_and(|staff| staff.lines > 0);
-            if has_lines {
-                if run.is_none() {
-                    run = Some(position);
-                }
-                continue;
-            }
-            if let Some(begin) = run.take() {
-                place_group_barline(out, staffs, visible, system, left, begin, position - 1);
-            }
         }
-        if let Some(begin) = run {
-            place_group_barline(out, staffs, visible, system, left, begin, last);
+        if let Some(begin) = run.take() {
+            place_spanning_barline(out, staffs, visible, system, left, begin, position - 1);
         }
+    }
+    if let Some(begin) = run {
+        place_spanning_barline(out, staffs, visible, system, left, begin, count - 1);
     }
 }
 
-fn place_group_barline(
+/// Whether [`place_brackets`] draws at least one bracket on this system.
+fn has_drawn_bracket(staffs: &[StaffInfo], visible: &[usize]) -> bool {
+    staffs.iter().enumerate().any(|(start, staff)| {
+        staff
+            .brackets
+            .iter()
+            .filter(|bracket| bracket.visible)
+            .any(|bracket| drawn_bracket(staffs, visible, start, bracket.span).is_some())
+    })
+}
+
+/// One stroke from the top line of visible staff position `first` to the
+/// bottom line of `last` (`setSpanStaff(true)`, `tdraw.cpp:752-805`).
+fn place_spanning_barline(
     out: &mut DisplayList,
     staffs: &[StaffInfo],
     visible: &[usize],
@@ -1256,42 +1284,90 @@ mod tests {
     }
 
     #[test]
-    fn a_spanning_bar_line_follows_the_visible_staves_of_its_group() {
-        let staffs = vec![
-            staff(0, 0, 1, true),
-            staff(0, 0, 1, false),
-            staff(1, 0, 1, false),
-        ];
-        let groups = barline_groups(&staffs);
-        let system = condensed_system(&staffs, vec![1, 2]);
+    fn the_initial_bar_line_spans_every_visible_staff_of_the_system() {
+        // `createSystemBeginBarLine` (`measurelayout.cpp:2846-2858`): the
+        // count is the visible staves of the whole system, and every bar line
+        // gets `setSpanStaff(true)`, whatever `barLineSpan` says. Two parts
+        // without a bracket still get one stroke from top to bottom.
+        let mut staffs = vec![staff(0, 0, 1, false), staff(1, 0, 1, false)];
+        for staff in staffs.iter_mut() {
+            staff.brackets.clear();
+        }
+        let system = system(2);
         let mut out = DisplayList::new(0);
-        place_initial_barline(
-            &mut out,
-            &staffs,
-            &groups,
-            &system.visible_staves,
-            &system,
-            20 * SP,
-        );
+        place_initial_barline(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
         assert_eq!(out.count(ItemKind::BarLine), 1);
         let (_, y0, _, y1) = out.items[0].bbox(&out).expect("a bar line box");
         assert_eq!(y0, system.y);
-        assert_eq!(y1, system.y + staffs[1].height());
+        assert_eq!(y1, system.y + 10 * SP + staffs[1].height());
+    }
 
-        let hidden = condensed_system(&staffs, vec![2]);
+    #[test]
+    fn a_single_unbracketed_staff_gets_no_initial_bar_line() {
+        // `startBarlineSingle` is false by default (`styledef.cpp:152`) and
+        // there is no bracket: the `n == 1` branch of
+        // `createSystemBeginBarLine` draws nothing.
+        let mut staffs = vec![staff(0, 0, 1, false)];
+        staffs[0].brackets.clear();
+        let system = system(1);
         let mut out = DisplayList::new(0);
-        place_initial_barline(
-            &mut out,
-            &staffs,
-            &groups,
-            &hidden.visible_staves,
-            &hidden,
-            20 * SP,
-        );
-        assert_eq!(
-            out.count(ItemKind::BarLine),
-            0,
-            "a fully hidden group draws no spanning bar line"
-        );
+        place_initial_barline(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::BarLine), 0);
+    }
+
+    #[test]
+    fn a_single_staff_with_a_drawn_bracket_gets_an_initial_bar_line() {
+        // `m->system()->brackets().size()` (`measurelayout.cpp:2858`): a
+        // bracket defined on the only staff is kept (`bracketSpan() == span`,
+        // `systemlayout.cpp:2398-2408`), so the bar line is drawn.
+        let staffs = vec![staff(0, 0, 1, false)];
+        let system = system(1);
+        let mut out = DisplayList::new(0);
+        place_initial_barline(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::BarLine), 1);
+    }
+
+    #[test]
+    fn a_piano_with_one_hidden_staff_gets_no_initial_bar_line() {
+        // A brace spanning two staves narrowed to one visible staff keeps no
+        // symbol unless it was defined on that staff alone
+        // (`createBracket`, `systemlayout.cpp:2398-2408`), and
+        // `startBarlineSingle` is false: nothing is drawn, from either staff.
+        for visible in [vec![0], vec![1]] {
+            let mut staffs = vec![staff(0, 1, 2, false), staff(0, 0, 1, false)];
+            // The brace belongs to the first staff only; the second one has no
+            // bracket item of its own.
+            staffs[1].brackets.clear();
+            let system = condensed_system(&staffs, visible);
+            let mut out = DisplayList::new(0);
+            place_initial_barline(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+            assert_eq!(out.count(ItemKind::BarLine), 0);
+        }
+    }
+
+    #[test]
+    fn a_zero_line_staff_splits_the_initial_bar_line() {
+        // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) has
+        // no bar line: the spanning stroke is clipped to the runs of staves
+        // that have lines, never drawn twice over the same run.
+        let mut staffs = vec![
+            staff(0, 0, 1, false),
+            staff(1, 0, 1, false),
+            staff(2, 0, 1, false),
+        ];
+        for staff in staffs.iter_mut() {
+            staff.brackets.clear();
+        }
+        staffs[1].lines = 0;
+        let system = system(3);
+        let mut out = DisplayList::new(0);
+        place_initial_barline(&mut out, &staffs, &system.visible_staves, &system, 20 * SP);
+        assert_eq!(out.count(ItemKind::BarLine), 2);
+        let (_, y0, _, y1) = out.items[0].bbox(&out).expect("the upper run");
+        assert_eq!(y0, system.y);
+        assert_eq!(y1, system.y + staffs[0].height());
+        let (_, y0, _, y1) = out.items[1].bbox(&out).expect("the lower run");
+        assert_eq!(y0, system.y + 20 * SP);
+        assert_eq!(y1, system.y + 20 * SP + staffs[2].height());
     }
 }

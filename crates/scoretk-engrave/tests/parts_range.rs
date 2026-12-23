@@ -225,7 +225,8 @@ fn a_measure_range_keeps_the_source_headers_numbers_and_note_ids() {
         event.kind,
         AtomKind::TimeSig {
             numerator: 3,
-            denominator: 4
+            denominator: 4,
+            ..
         }
     )));
 

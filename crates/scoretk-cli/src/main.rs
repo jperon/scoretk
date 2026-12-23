@@ -477,6 +477,7 @@ fn main() -> ExitCode {
     }
 
     if let Some(width) = cli.relayout_width_px {
+        let omitted = omitted_summary(&score, &engrave_options);
         // The score is moved into the engraver: no second read, no copy.
         let mut handle = match scoretk::engrave(score, &engrave_options) {
             Ok(handle) => handle,
@@ -487,6 +488,7 @@ fn main() -> ExitCode {
             return fail(&format!("{input} → nouvelle mise en page : {error}"));
         }
         let output = scoretk::engrave_page_svg(&handle, cli.page.unwrap_or(0));
+        warn_omitted(omitted);
         return match cli.output.as_deref() {
             None | Some("-") => write_stdout(&output),
             Some(path) => write_file(path, &output),
@@ -499,6 +501,7 @@ fn main() -> ExitCode {
             Ok(output) => output,
             Err(error) => return fail(&format!("{input} → layout JSON : {error}")),
         };
+        warn_omitted(omitted_summary(&score, &engrave_options));
         return match cli.output.as_deref() {
             None | Some("-") => write_stdout(&output),
             Some(path) => write_file(path, &output),
@@ -508,7 +511,10 @@ fn main() -> ExitCode {
     let to = to.expect("format de sortie exigé hors --layout-json");
     let output = if to == scoretk::Format::Svg {
         match scoretk::write_svg_with_options(&score, &engrave_options, cli.page.unwrap_or(0)) {
-            Ok(output) => output,
+            Ok(output) => {
+                warn_omitted(omitted_summary(&score, &engrave_options));
+                output
+            }
             Err(error) => return fail(&format!("{input} → {to} : {error}")),
         }
     } else {
@@ -669,6 +675,29 @@ fn write_stdout(output: &[u8]) -> ExitCode {
         ));
     }
     ExitCode::SUCCESS
+}
+
+/// One line listing what the engraving leaves out, most frequent first, or
+/// `None` when everything visible is drawn.
+fn omitted_summary(score: &scoretk::Score, options: &scoretk::EngraveOptions) -> Option<String> {
+    let mut counts = std::collections::BTreeMap::new();
+    for loss in scoretk::omitted_elements(score, options).losses {
+        *counts.entry(loss.item).or_insert(0usize) += 1;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    // Stable sort: equal counts stay in name order.
+    counts.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let list: Vec<String> = counts
+        .iter()
+        .map(|(item, count)| format!("{count} {item}"))
+        .collect();
+    (!list.is_empty()).then(|| format!("éléments non gravés : {}", list.join(", ")))
+}
+
+fn warn_omitted(summary: Option<String>) {
+    if let Some(summary) = summary {
+        eprintln!("scoretk : {summary}");
+    }
 }
 
 fn write_file(path: &str, output: &[u8]) -> ExitCode {

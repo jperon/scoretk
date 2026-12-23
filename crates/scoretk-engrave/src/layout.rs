@@ -43,6 +43,7 @@ use crate::atoms::{
     MelismaEnd, RepeatClass,
 };
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
+use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
 use crate::rests::{plan_rest_merges, plan_rest_offsets};
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
@@ -1177,14 +1178,24 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             }
             let first = chords[0];
             let last = chords[chords.len() - 1];
-            // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`)
-            // only while another voice sounds under this group: a second
-            // voice elsewhere in the system must not force track parity.
-            let group_start = events[group[0]].1.tick;
+            // // Port of `Beam::layout1` (`beamlayout.cpp:237-238`) calling
+            // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`):
+            // only the measure of the first element is scanned, only voices
+            // 1-3 count (the group's own one included, voice 0 never), and
+            // only while they sound under the group. Atom ticks are relative
+            // to their measure; gap and invisible rests have no atom.
+            let first_element = events[group[0]].1;
+            let group_start = first_element.tick;
             let last_group = events[group[group.len() - 1]].1;
-            let group_end = last_group.tick + last_group.ticks;
+            // A beam crossing the barline covers the rest of its first measure.
+            let group_end = if last_group.measure == first_element.measure {
+                last_group.tick + last_group.ticks
+            } else {
+                i32::MAX
+            };
             let multi_voice = events.iter().any(|(_, event)| {
-                event.voice != voice
+                event.measure == first_element.measure
+                    && event.voice != 0
                     && event.tick < group_end
                     && event.tick + event.ticks > group_start
             });
@@ -1975,9 +1986,12 @@ fn measure_header_end(
             AtomKind::TimeSig {
                 numerator,
                 denominator,
-            } => time_sig_rect(u32::from(numerator))
-                .0
-                .max(time_sig_rect(u32::from(denominator)).0),
+                time_type,
+            } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
+                time_sig_rect(u32::from(numerator))
+                    .0
+                    .max(time_sig_rect(u32::from(denominator)).0)
+            }),
             _ => 0,
         };
         end = end.max(x + width);
@@ -2044,6 +2058,12 @@ fn place_measure(
         } else {
             left + grid.end()
         };
+        // C and cut C need the staff's line count; digits go to `place_event`.
+        if let AtomKind::TimeSig { time_type, .. } = event.kind {
+            if crate::timesig::place_symbol(out, time_type, lines, absolute_x, system_y) {
+                continue;
+            }
+        }
         place_event(
             out,
             event,
@@ -3345,34 +3365,25 @@ fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, pag
 /// Ledger lines: // Port of `chordlayout.cpp:1310-1314, 1355-1360, 1394-1419`
 /// — notes outside `[-1, lineBelow+1]` need lines on every even line between
 /// the note and the staff, extended by `ledgerLineLength` on both sides.
-fn place_ledger_lines(out: &mut DisplayList, head_x: i32, head_w: i32, line: i32, y: i32) {
-    if (-1..=9).contains(&line) {
-        return;
-    }
-    if line < 0 {
-        let mut ledger = (line + 1) & !1; // round toward zero to an even line
-        while ledger < 0 {
-            out.push(DisplayItem::rect(
-                ItemKind::LedgerLine,
-                head_x - LEDGER_EXTENSION,
-                y + ledger * HALF_SP - LEDGER_WIDTH / 2,
-                head_w + 2 * LEDGER_EXTENSION,
-                LEDGER_WIDTH,
-            ));
-            ledger += 2;
-        }
-    } else {
-        let mut ledger = line & !1;
-        while ledger > 8 {
-            out.push(DisplayItem::rect(
-                ItemKind::LedgerLine,
-                head_x - LEDGER_EXTENSION,
-                y + ledger * HALF_SP - LEDGER_WIDTH / 2,
-                head_w + 2 * LEDGER_EXTENSION,
-                LEDGER_WIDTH,
-            ));
-            ledger -= 2;
-        }
+fn place_ledger_lines(
+    out: &mut DisplayList,
+    head_x: i32,
+    head_w: i32,
+    line: i32,
+    y: i32,
+    own: i32,
+) {
+    // `chordlayout.cpp` scales the extension by the note's magnitude and
+    // `tlayout.cpp:3708` the thickness by the chord's.
+    let thickness = scaled(LEDGER_WIDTH, own);
+    for ledger in ledger_lines(line) {
+        out.push(DisplayItem::rect(
+            ItemKind::LedgerLine,
+            head_x - scaled(LEDGER_EXTENSION, own),
+            y + ledger * HALF_SP - thickness / 2,
+            scaled(head_w + 2 * LEDGER_EXTENSION, own),
+            thickness,
+        ));
     }
 }
 
@@ -3419,6 +3430,10 @@ fn place_chord(
         }
         mirrored.push(mirror);
     }
+    // A grace chord is reduced as a whole (`grace.rs`): `own` sizes its items,
+    // which `scale_staff` then scales again; `size` scales the x offsets.
+    let own = intrinsic_mag(chord);
+    let size = staff_len(own, mag);
     for (note_index, note) in chord.notes.iter().enumerate() {
         // Notehead, accidental, ledger lines and dots all carry this note's
         // stable identity; the string id is only built by the backends.
@@ -3435,7 +3450,7 @@ fn place_chord(
         // glyph's full bbox width, not the distance from its origin to the
         // right edge: using the latter left adjacent heads overlapping by
         // the glyph's negative left bearing (three pairs in `moonlight`).
-        let mirror_width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), mag);
+        let mirror_width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), size);
         let head_x = if mirrored[note_index] {
             if up {
                 x - mirror_width
@@ -3457,20 +3472,22 @@ fn place_chord(
                 glyph(name)
                     .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
                     .unwrap_or(SP),
-                mag,
+                size,
             );
-            out.glyph(
+            push_glyph(
+                out,
                 ItemKind::Accidental,
                 name,
-                head_x - width - staff_len(ACCIDENTAL_DISTANCE, mag),
+                head_x - width - staff_len(ACCIDENTAL_DISTANCE, size),
                 ny,
+                own,
             );
         }
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
         // left edge of the head, vertically centred on its staff line.
-        out.path(ItemKind::Notehead, note.head, head_x, ny);
-        place_ledger_lines(out, head_x, head_w, note.line, y);
+        push_path(out, ItemKind::Notehead, note.head, head_x, ny, own);
+        place_ledger_lines(out, head_x, head_w, note.line, y, own);
 
         // Dots: // Port of `chordlayout.cpp:2490-2562` (`placeDots`) — a note
         // on a line moves its dot into the adjacent space, up for an up stem.
@@ -3490,10 +3507,10 @@ fn place_chord(
                 let dx = head_x
                     + staff_len(
                         head_w + DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE,
-                        mag,
+                        size,
                     );
                 let dy = y + (note.line + dot_offset) * HALF_SP;
-                out.glyph(ItemKind::Dot, "augmentationDot", dx, dy);
+                push_glyph(out, ItemKind::Dot, "augmentationDot", dx, dy, own);
             }
         }
     }
@@ -3513,7 +3530,11 @@ fn place_chord(
     let stem_len = beam.map_or(chord.stem_len, |(_, length)| length);
     let anchor_line = if up { bottom } else { top };
     let ny = y + anchor_line * HALF_SP;
-    let stem_x = if up {
+    // A grace stem sits where `grace.rs` reserves it; ordinary stems keep
+    // their position, centred on the head's edge.
+    let stem_x = if chord.grace {
+        stem_left(x, head_w, up, size)
+    } else if up {
         x + staff_len(head_w - STEM_WIDTH / 2, mag)
     } else {
         x + staff_len(-STEM_WIDTH / 2, mag)
@@ -3531,11 +3552,7 @@ fn place_chord(
     let anchor_y = stem_anchor_offset(anchor_head.map_or("noteheadBlack", |note| note.head), up);
     // `graceNoteMag` 0.7 scales the head and its stem anchor
     // (`beamlayout.cpp:339-341`, `styledef.cpp:474`).
-    let anchor_y = if chord.grace {
-        anchor_y * 7 / 10
-    } else {
-        anchor_y
-    };
+    let anchor_y = scaled(anchor_y, own);
     // The far end stays at `note ± stemLength`; only the notehead end moves
     // to the anchor (`tlayout.cpp:5198-5201` computes y2 independently).
     let (sy, ey) = if up {
@@ -3549,14 +3566,15 @@ fn place_chord(
         ItemKind::Stem,
         stem_x,
         sy,
-        STEM_WIDTH,
+        // `Stem::lineWidthMag` (`stem.cpp:69-71`).
+        scaled(STEM_WIDTH, own),
         ey - sy,
     ));
     if beam.is_none() {
         if let Some(name) = flag_name(chord.duration, up) {
             let _ = (top, bottom);
             let flag_y = if up { sy } else { ey };
-            out.glyph(ItemKind::Flag, name, stem_x, flag_y);
+            push_glyph(out, ItemKind::Flag, name, stem_x, flag_y, own);
         }
     }
     out.set_note(None);
@@ -3602,6 +3620,7 @@ fn place_event(
         AtomKind::TimeSig {
             numerator,
             denominator,
+            ..
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = &event.chord {
@@ -5184,14 +5203,7 @@ pub fn build_page_with_skylines(
             left,
             system.first == 0 && page == 0,
         );
-        crate::decor::place_initial_barline(
-            &mut out,
-            staffs,
-            &groups,
-            visible,
-            system_for_decor,
-            left,
-        );
+        crate::decor::place_initial_barline(&mut out, staffs, visible, system_for_decor, left);
         // The start-repeat bar line follows the header of the group's first
         // staff; every staff then draws its dots at that same x.
         let mut start_repeat_x = alloc::vec![None; visible.len()];
@@ -7968,6 +7980,7 @@ mod tests {
                 AtomKind::TimeSig {
                     numerator: 12,
                     denominator: 8,
+                    time_type: scoretk_core::model::TimeSigType::Normal,
                 },
             ),
             rest,
@@ -8097,6 +8110,7 @@ mod tests {
                     AtomKind::TimeSig {
                         numerator: 4,
                         denominator: 4,
+                        time_type: scoretk_core::model::TimeSigType::Normal,
                     },
                 ),
                 Atom {
@@ -8555,27 +8569,29 @@ mod tests {
     }
 
     #[test]
-    fn a_beam_follows_its_chord_when_two_voices_do_not_overlap() {
-        // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`,
-        // used at `chordlayout.cpp:1584`) forces track parity only while two
-        // voices sound together. A low chord of a non-overlapping second
-        // voice keeps its automatic up stem in the atoms; the beam must use
-        // that direction too (`beamlayout.cpp:169-199`), otherwise its slab
-        // is anchored above the heads after a parity-forced down direction
-        // and every stem collapses to zero length.
+    fn a_beam_follows_the_voices_of_its_own_measure() {
+        // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`)
+        // never counts voice 0 but does count the group's own voice 1-3: the
+        // first measure keeps its automatic up stems, the second is forced
+        // down. The slab must follow, or the stems collapse to zero length.
         let voice_measure = |voice: u32| {
             let mut measure = atom(8);
             measure.events[0].beams = 1;
             measure.events[0].beam_start = true;
             measure.events[0].voice = voice;
+            measure.events[0].ticks = 240;
             let mut second = measure.events[0].clone();
             second.x = 12 * SP;
+            second.tick = 240;
             second.beam_start = false;
             measure.events.push(second);
             measure.width = 20 * SP;
             measure
         };
-        let atoms = [voice_measure(0), voice_measure(1)];
+        let mut atoms = [voice_measure(0), voice_measure(1)];
+        for event in &mut atoms[1].events {
+            event.measure = 1;
+        }
         let spec = PageSpec {
             printable_width: 1000 * SP,
             ..PageSpec::default()
@@ -8588,16 +8604,79 @@ mod tests {
             .filter(|item| item.kind == ItemKind::Stem)
             .collect();
         assert_eq!(stems.len(), 4);
-        for stem in stems {
+        for (index, stem) in stems.iter().enumerate() {
             let Geometry::Rect { y, h, .. } = stem.geometry else {
                 panic!("stem must be a rectangle");
             };
             assert!(h > 0, "both voices must keep visible stems");
-            assert!(
+            assert_eq!(
                 y < spec.margin_top + 8 * HALF_SP,
-                "up stems start above the head"
+                index < 2,
+                "voice 0 stems up, voice 1 stems down"
             );
         }
+    }
+
+    /// An eighth on `line` for the beam direction tests.
+    fn beam_event(line: i32, voice: u32, measure: usize, tick: i32) -> Atom {
+        let mut event = atom(line).events.remove(0);
+        event.voice = voice;
+        event.measure = measure;
+        event.tick = tick;
+        event.ticks = 240;
+        event.beams = 1;
+        event.beam_mode = BeamMode::Auto;
+        event.beam_start = false;
+        // `atom` always points up; a mismatch would read as a custom stem.
+        let chord = event.chord.as_mut().unwrap();
+        chord.stem_up = crate::atoms::auto_stem_up(&[line]);
+        event
+    }
+
+    /// Stem directions (`true` is up) planned for `events`.
+    fn planned_up(events: &[Atom]) -> Vec<Option<bool>> {
+        let events: Vec<(i32, &Atom)> = events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| (index as i32 * 4 * SP, event))
+            .collect();
+        let plan = plan_beams(&events, 0, 1024, false);
+        plan.stems.iter().map(|stem| stem.map(|s| s.0)).collect()
+    }
+
+    #[test]
+    fn beam_direction_ignores_voices_of_other_measures_and_times() {
+        // High notes: automatically stems down, up when voices force parity.
+        let group = |second: Atom| {
+            let mut first = beam_event(0, 0, 0, 0);
+            first.beam_start = true;
+            [first, beam_event(0, 0, 0, 240), second]
+        };
+        let other_measure = group(beam_event(0, 1, 1, 0));
+        assert_eq!(planned_up(&other_measure)[..2], [Some(false); 2]);
+        let same_time = group(beam_event(0, 1, 0, 0));
+        assert_eq!(planned_up(&same_time)[..2], [Some(true); 2]);
+        let other_time = group(beam_event(0, 1, 0, 480));
+        assert_eq!(planned_up(&other_time)[..2], [Some(false); 2]);
+    }
+
+    #[test]
+    fn a_beam_across_a_barline_only_looks_at_its_first_measure() {
+        // `beamlayout.cpp:237-238` asks the measure of the first element.
+        let group = |voice_measure: usize| {
+            let mut first = beam_event(0, 0, 0, 1680);
+            first.beam_start = true;
+            let mut second = beam_event(0, 0, 1, 0);
+            second.beam_mode = BeamMode::Mid;
+            second.beam_explicit = true;
+            [
+                first,
+                second,
+                beam_event(0, 1, voice_measure, 1680 * (1 - voice_measure as i32)),
+            ]
+        };
+        assert_eq!(planned_up(&group(0))[..2], [Some(true); 2]);
+        assert_eq!(planned_up(&group(1))[..2], [Some(false); 2]);
     }
 
     #[test]
