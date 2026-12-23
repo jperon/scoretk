@@ -4551,5 +4551,16 @@ unison, else the counts of notes and ties on each side, pick each note's side.
 
 - Simple tablature staves and the string comparison of `compareNotesPos`
   (`utils.cpp:922-931`) are not ported.
-- The stem direction read for a tie is the one of the chord pass, before a
-  beam turns it.
+Ties and slurs read `chord->up()` after the beams: `createBeams` runs in
+measure layout (`measurelayout.cpp:1041`) and `layout1` sets the direction of
+every chord of the group (`beamlayout.cpp:230-270`, `:315-328`), before any
+tie or slur direction is computed. `layout::drawn_beams`, shared by
+`plan_beams` and `curves::attach`, gives that direction over the whole staff,
+before systems exist; `ChordAtom::stem_up` itself is unchanged. `isOverBeams`
+(`slurtielayout.cpp:1451`) reads the drawn stem too. On `tests/corpus/{v3,v4}`
+(56 files) this turns 2 of 64 slurs and 2 of 31 ties, all in `moonlight`.
+
+- Only the beams we draw turn stems (groups anchored by a `beam_mode` or a
+  `<Beam>`).
+- A beam crossing a barline that is also a system break is drawn per system by
+  `plan_beams`, while the curves take the direction of the whole group.
