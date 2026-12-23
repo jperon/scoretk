@@ -11570,3 +11570,34 @@ on the first alternative and `discontinue` on the last; it also covers an
 explicit `|.` and a trailing `||`. `read_corpus` keeps 27/56 core and 5/56 full
 parity, the FFI page-0 checksum is unchanged, and the one reader unit test that
 pinned the old `Normal` final segment now expects `End`.
+
+## 69. Nine refused Mutopia sources: one reader bug (2026-12-23)
+
+Nine `.ly` files mentioning `\score`, `\new Staff` or `\new Voice` were still
+refused. Judged by what LilyPond engraves, eight only define variables for a
+parent file and one is a real score lost by the reader. LilyPond 2.27.0 (the
+installed one) was run on each file in a scratch directory: it compiles the
+simple ones without writing any output file, and rejects the old
+`\version "2.16.0"`/`"2.18.0"` syntax of `viola.ly` and the Dvorak files, which
+are therefore judged on their text.
+
+| File | Verdict | Evidence |
+| --- | --- | --- |
+| `canon-5.ly` | justified | only assignments `violinCinqA = \new Voice { … }` … `celloCinqAlto = …` (l. 3–148), no `\score`; LilyPond: success, no output |
+| `bII02.ly` | justified | only `basseII = \context Staff << … >>` (l. 7–49), no `\score`; LilyPond: success, no output |
+| `viola.ly` | justified | `viola = \relative c' { … }` (l. 10) and `violaStaff = \new Staff …` (l. 53–62), no `\score`; 2.27 wants convert-ly for `\version "2.16.0"`, the text has no top-level music |
+| `autumn3a.ly` | justified | `ViolinoPrimoAutumnThree = { … }` (l. 3), `\score` commented out (l. 155–157); LilyPond: success, no output |
+| `spring3d.ly` | justified | `VioloncelloSpringThree = { … }` (l. 4), `\score` commented out (l. 101–103); LilyPond: success, no output |
+| `bwv850b-notes.ly` | justified | only `soprano=`, `alto=`, `tenor =`, `bass =` (l. 28, 65, 96, 145), no `\score`; LilyPond: success, no output |
+| `DvorakSYMPH7M3_musique-Clarinetto_I_II.ly` | justified | only `voiceSgMcClarinettoI = \new Voice { … }`, `quoteScoreSgMc… = …` (l. 28, 343, 655, 667, 679); no `\score`; 2.27 rejects the old syntax |
+| `DvorakSYMPH7M4_musique-Corno_G_III_IV.ly` | justified | only `SgMdCornoIII = …`, `voiceSgMdCornoIIIAIV = \new Voice { … }` (l. 25, 375, 701); no `\score`; 2.27 rejects the old syntax |
+| `DvorakSYMPH7_part_Corno_III.ly` | **bug, fixed** | `\book` with four `\score` (l. 101–226), each `\keepWithTag #'partScore \staffSg…`; `Common/Fonctions.ly` redefines `keepWithTag` in Scheme (`music-filter`, to honour its `\elseTag`), the reader could not evaluate that body and returned no music at all ("no staff to engrave") |
+
+The reader now ignores a Scheme-only redefinition (no `#{ … #}` body, no
+returned parameter) of `\keepWithTag`/`\removeWithTag` and keeps its built-in
+filter, with a warning; the test
+`redefinition_scheme_de_keep_with_tag_garde_le_filtre_integre` covers it. The
+Scheme body itself is still not evaluated (§17), so the `\elseTag` refinement of
+the redefined predicate is not honoured: in movement I of
+`DvorakSYMPH7_part_Corno_III.ly` the `\elseTag #'partScore` alternative is kept
+on top of its `\tag #'partScore` twin.
