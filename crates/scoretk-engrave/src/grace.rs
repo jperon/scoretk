@@ -9,27 +9,32 @@
 // You should have received a copy of the GNU General Public License along with
 // this program. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
 //
-// Portage de `src/engraving/rendering/score/tlayout.cpp`
-// (`TLayout::layoutGraceNotesGroup`), `horizontalspacing.cpp`
+// Portage de `src/engraving/dom/chord.cpp` (`Chord::intrinsicMag`), `stem.cpp`
+// (`Stem::lineWidthMag`), `rendering/score/stemlayout.cpp` (`stemPosX`),
+// `chordlayout.cpp` (`updateLedgerLines`), `tlayout.cpp`
+// (`TLayout::layoutGraceNotesGroup`, `layoutStem`, `layoutLedgerLine`), `horizontalspacing.cpp`
 // (`minHorizontalDistance`, `computePadding`, `computeNotePadding`,
 // `computeKerning`) et `paddingtable.cpp` (MuseScore Studio 4.7.4), modifié
 // (réécrit en Rust) en 2026.
 
-//! Placement of the grace notes written before their main note.
+//! Size of the grace notes and placement of those written before their main
+//! note.
 //!
-//! The geometry is MuseScore's: grace elements are measured at `graceNoteMag`
-//! 0.7. Stem slashes, beams, dots and cross-beam corrections are not part of
-//! the shapes.
+//! The geometry is MuseScore's: a grace chord has the intrinsic magnitude
+//! `graceNoteMag` 0.7, which applies to its heads, accidentals, ledger lines
+//! (length and thickness), dots, stem thickness and hook. Stem slashes,
+//! beams, dots and cross-beam corrections are not part of the shapes.
 
 use alloc::vec::Vec;
 
-use scoretk_smufl::{glyph, units_to_fixed};
+use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind, ChordAtom};
-use crate::style::{ACCIDENTAL_DISTANCE, LEDGER_EXTENSION, SP, STEM_WIDTH};
+use crate::display::{DisplayItem, DisplayList, ItemKind};
+use crate::style::{ACCIDENTAL_DISTANCE, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
 
 /// `graceNoteMag`, in 1/1024 (`styledef.cpp:474`).
-const GRACE_MAG: i32 = 717;
+pub(crate) const GRACE_MAG: i32 = 717;
 /// `graceToMainNoteDist` 0.45 sp (`styledef.cpp:475`).
 const GRACE_TO_MAIN: i32 = 461;
 /// `graceToGraceNoteDist` 0.3 sp (`styledef.cpp:476`).
@@ -105,8 +110,71 @@ impl GraceExtent {
     }
 }
 
-fn scaled(value: i32, mag: i32) -> i32 {
+pub(crate) fn scaled(value: i32, mag: i32) -> i32 {
     value * mag / 1024
+}
+
+/// `Chord::intrinsicMag` (`chord.cpp:2053-2067`), grace part: the factor a
+/// chord applies on top of its staff's magnitude.
+pub(crate) fn intrinsic_mag(chord: &ChordAtom) -> i32 {
+    if chord.grace {
+        GRACE_MAG
+    } else {
+        1024
+    }
+}
+
+/// Left edge of the stem of a chord at `x`, whose head is `head_w` wide at
+/// full size: the stem lies inside the head's width
+/// (`StemLayout::stemPosX`, `TLayout::layoutStem`).
+pub(crate) fn stem_left(x: i32, head_w: i32, up: bool, mag: i32) -> i32 {
+    if up {
+        x + scaled(head_w, mag) - scaled(STEM_WIDTH, mag)
+    } else {
+        x
+    }
+}
+
+/// Even lines, from the note towards the staff, of the ledger lines of a note.
+pub(crate) fn ledger_lines(line: i32) -> impl Iterator<Item = i32> {
+    let (mut next, step) = if line < 0 {
+        ((line + 1) & !1, 2)
+    } else {
+        (line & !1, -2)
+    };
+    core::iter::from_fn(move || {
+        let ledger = next;
+        next += step;
+        (!(0..=8).contains(&ledger)).then_some(ledger)
+    })
+}
+
+/// A notehead outline of intrinsic magnitude `mag`.
+pub(crate) fn push_path(
+    out: &mut DisplayList,
+    kind: ItemKind,
+    name: &str,
+    x: i32,
+    y: i32,
+    mag: i32,
+) {
+    if let Some(index) = glyph_index(name) {
+        out.push(DisplayItem::path_mag(kind, index, x, y, mag));
+    }
+}
+
+/// A glyph of intrinsic magnitude `mag`.
+pub(crate) fn push_glyph(
+    out: &mut DisplayList,
+    kind: ItemKind,
+    name: &str,
+    x: i32,
+    y: i32,
+    mag: i32,
+) {
+    if let Some(index) = glyph_index(name) {
+        out.push(DisplayItem::glyph_mag(kind, index, x, y, mag));
+    }
 }
 
 /// SMuFL bounding box of a glyph at `mag`: `(left, right, top, bottom)`
@@ -132,17 +200,16 @@ fn chord_shapes(chord: &ChordAtom, voice: u32, x: i32, mag: i32, hook: bool, out
             bottom,
         });
     };
-    let head_w = chord.notes.first().map_or(0, |note| {
-        let (left, right, ..) = bbox(note.head, mag);
-        right - left
-    });
+    let head_units = chord
+        .notes
+        .first()
+        .and_then(|note| glyph(note.head))
+        .map_or(SP, |g| units_to_fixed(g.bbox[2]));
     let mut mirrored = false;
     for (index, note) in chord.notes.iter().enumerate() {
         // `layoutChords2`, on the side `place_chord` draws it.
         if index > 0 && note.line - chord.notes[index - 1].line <= 1 {
             mirrored = !mirrored;
-        } else {
-            mirrored = false;
         }
         let (left, right, top, bottom) = bbox(note.head, mag);
         let width = right - left;
@@ -170,20 +237,16 @@ fn chord_shapes(chord: &ChordAtom, voice: u32, x: i32, mag: i32, hook: bool, out
                 y + bottom,
             );
         }
-        if note.line < -1 || note.line > 9 {
-            let extension = scaled(LEDGER_EXTENSION, mag);
-            let ledger = if note.line < 0 {
-                -((-note.line) & !1)
-            } else {
-                note.line & !1
-            };
-            let y = ledger * SP / 2;
+        let extension = scaled(LEDGER_EXTENSION, mag);
+        let thickness = scaled(LEDGER_WIDTH, mag);
+        for ledger in ledger_lines(note.line) {
+            let y = ledger * SP / 2 - thickness / 2;
             push(
                 Kind::Ledger,
                 head_x - extension,
                 head_x + width + extension,
                 y,
-                y,
+                y + thickness,
             );
         }
     }
@@ -193,11 +256,7 @@ fn chord_shapes(chord: &ChordAtom, voice: u32, x: i32, mag: i32, hook: bool, out
     let low = chord.notes.iter().map(|n| n.line).max().unwrap_or(4) * SP / 2;
     let high = chord.notes.iter().map(|n| n.line).min().unwrap_or(4) * SP / 2;
     let stem_w = scaled(STEM_WIDTH, mag);
-    let stem_x = if chord.stem_up {
-        x + head_w - stem_w
-    } else {
-        x
-    };
+    let stem_x = stem_left(x, head_units, chord.stem_up, mag);
     // A grace stem atom already carries its reduced length.
     let tip = if chord.stem_up {
         low - chord.stem_len
@@ -336,8 +395,8 @@ pub(crate) fn place(events: &mut [Atom], x: i32, beamed: impl Fn(u32) -> bool) -
             };
             lines.extend(chord.notes.iter().map(|note| note.line));
             let mut shapes = Vec::new();
-            // Two or more graces are beamed together, without hooks.
-            chord_shapes(chord, voice, 0, GRACE_MAG, indices.len() < 2, &mut shapes);
+            // Grace notes are not beamed here: each draws its own hook.
+            chord_shapes(chord, voice, 0, GRACE_MAG, true, &mut shapes);
             let offset = -distance(&shapes, &group).unwrap_or(0).max(0);
             offsets[slot] = offset;
             group.extend(shapes.into_iter().map(|mut shape| {

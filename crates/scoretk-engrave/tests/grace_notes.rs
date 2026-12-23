@@ -11,7 +11,9 @@
 //! Grace notes written before their main note: placed as MuseScore 4.7.4
 //! does, with their own room after a bar line or the previous note.
 
-use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
+use scoretk_engrave::{
+    DisplayItem, DisplayList, EngraveOptions, Engraver, Geometry, ItemKind, PageSpec, SP,
+};
 
 /// Head of one note: measure, staff, grace flag and origin x.
 #[derive(Debug, Clone, Copy)]
@@ -100,9 +102,11 @@ fn two_grace_notes_are_stacked() {
     let heads = heads(&engrave(r"{ c''1 \grace { d''16 e''16 } c''1 }"));
     assert!(heads[1].grace && heads[2].grace && !heads[3].grace);
     // Grace head 0.91 sp, then `graceToGraceNoteDist` 0.3 sp and
-    // `graceToMainNoteDist` 0.45 sp.
+    // `graceToMainNoteDist` 0.45 sp. Grace notes are not beamed here, so
+    // the last hook is drawn and pushes the main note to `HOOK -> NOTE`
+    // (MuseScore beams the pair: 1.36 sp).
     assert_sp(heads[2].x - heads[1].x, 121);
-    assert_sp(heads[3].x - heads[2].x, 136);
+    assert_sp(heads[3].x - heads[2].x, 192);
 }
 
 #[test]
@@ -147,5 +151,118 @@ fn main_notes_stay_aligned_across_staves() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(main(0), main(1), "{source}");
+    }
+}
+
+/// Items of one kind, split into grace and ordinary ones.
+fn items(list: &DisplayList, grace: bool) -> Vec<&DisplayItem> {
+    list.items
+        .iter()
+        .filter(|item| {
+            item.source
+                .xml_id(&list.sources)
+                .is_some_and(|id| id.contains("-g") == grace)
+        })
+        .collect()
+}
+
+#[test]
+fn grace_chords_are_drawn_at_grace_size() {
+    // A ledger line and a hooked eighth.
+    let source = r"{ cis''1 \grace c'''8 g''1 }";
+    for (small, staff_mag) in [(false, 1024), (true, EngraveOptions::mag_fixed(70))] {
+        let mut score = scoretk_lilypond_import::read_lilypond(source).expect("lecture");
+        score.staves[0].small = small;
+        let list = Engraver::new(&score, PageSpec::default()).unwrap().page(0);
+        let mag = EngraveOptions::mag_fixed(70) * staff_mag / 1024;
+        let grace = items(&list, true);
+        for kind in [
+            ItemKind::Notehead,
+            ItemKind::Stem,
+            ItemKind::Flag,
+            ItemKind::LedgerLine,
+        ] {
+            assert!(grace.iter().any(|item| item.kind == kind), "{kind:?}");
+        }
+        for item in grace {
+            match item.geometry {
+                Geometry::Glyph { mag: m, .. } | Geometry::Path { mag: m, .. } => {
+                    assert!((m - mag).abs() <= 1, "{:?} {m} {mag}", item.kind);
+                }
+                // `stemWidth` 0.1 sp and `ledgerLineWidth` 0.16 sp.
+                Geometry::Rect { w, h, .. } => {
+                    let (thickness, style) = if item.kind == ItemKind::Stem {
+                        (w, 102)
+                    } else {
+                        (h, 164)
+                    };
+                    assert!(
+                        (thickness - style * mag / 1024).abs() <= 1,
+                        "{:?}",
+                        item.kind
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn grace_ink_stays_between_the_bar_line_and_the_main_note() {
+    for source in [
+        r"{ c''1 \grace d''8 g''1 }",
+        r"{ c''1 \grace fis''8 fis''1 }",
+        r"{ c''1 \grace a''8 a''1 }",
+        r"{ c''1 \grace { d''16 e''16 } c''1 }",
+    ] {
+        let list = engrave(source);
+        let boxes = |grace| -> Vec<(i32, i32, i32, i32)> {
+            items(&list, grace)
+                .iter()
+                .filter(|item| {
+                    item.source.measure_ordinal() == Some(1) && item.kind != ItemKind::LedgerLine
+                })
+                .filter_map(|item| item.bbox(&list))
+                .collect()
+        };
+        let (grace, main) = (boxes(true), boxes(false));
+        let bar = bar_before(&list, heads(&list)[1].x);
+        for a in &grace {
+            assert!(a.0 >= bar, "{source}: {a:?} crosses the bar line at {bar}");
+            for b in &main {
+                let overlap = a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
+                assert!(!overlap, "{source}: {a:?} overlaps {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_chords_keep_their_geometry() {
+    let graced = engrave(r"{ \time 2/4 \grace d''8 c''2 cis'''4. e''8 }");
+    let plain = engrave(r"{ \time 2/4 c''2 cis'''4. e''8 }");
+    let second = |list: &DisplayList| {
+        let origin = heads(list)
+            .iter()
+            .find(|head| head.measure == 1)
+            .map(|head| head.x)
+            .unwrap();
+        items(list, false)
+            .iter()
+            .filter(|item| item.source.measure_ordinal() == Some(1))
+            .map(|item| {
+                let (x0, y0, x1, y1) = item.bbox(list).unwrap();
+                (x0 - origin, y0, x1 - origin, y1)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(second(&graced), second(&plain));
+    for item in items(&graced, false) {
+        match item.geometry {
+            Geometry::Glyph { mag, .. } | Geometry::Path { mag, .. } => assert_eq!(mag, 1024),
+            Geometry::Rect { w, .. } if item.kind == ItemKind::Stem => assert_eq!(w, 102),
+            _ => {}
+        }
     }
 }
