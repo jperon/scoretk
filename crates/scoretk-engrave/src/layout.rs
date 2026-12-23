@@ -3410,6 +3410,20 @@ fn stem_anchor_offset(head: &str, up: bool) -> i32 {
     }
 }
 
+/// Which heads of a chord sit on the other side of the stem (seconds),
+/// one flag per note from the top one.
+pub(crate) fn mirrored_heads(chord: &ChordAtom) -> Vec<bool> {
+    let mut mirror = false;
+    let mut mirrored = Vec::new();
+    for (index, note) in chord.notes.iter().enumerate() {
+        if index > 0 && note.line - chord.notes[index - 1].line <= 1 {
+            mirror = !mirror;
+        }
+        mirrored.push(mirror);
+    }
+    mirrored
+}
+
 fn place_chord(
     out: &mut DisplayList,
     chord: &ChordAtom,
@@ -3422,14 +3436,7 @@ fn place_chord(
     // notes on the same or an adjacent line conflict, so the head on the
     // stem side alternates to the opposite side of the stem ("seconds").
     let up = beam.map_or(chord.stem_up, |(up, _)| up);
-    let mut mirror = false;
-    let mut mirrored: alloc::vec::Vec<bool> = alloc::vec::Vec::new();
-    for (index, note) in chord.notes.iter().enumerate() {
-        if index > 0 && note.line - chord.notes[index - 1].line <= 1 {
-            mirror = !mirror;
-        }
-        mirrored.push(mirror);
-    }
+    let mirrored = mirrored_heads(chord);
     // A grace chord is reduced as a whole (`grace.rs`): `own` sizes its items,
     // which `scale_staff` then scales again; `size` scales the x offsets.
     let own = intrinsic_mag(chord);
@@ -5346,18 +5353,50 @@ pub fn build_page_with_skylines(
             // Ties and slurs are chord-level items: they are placed after
             // every measure of the staff, on the same absolute grid as the
             // noteheads they join, and before the skylines so directions and
-            // lyrics clear them.
-            crate::curves::place_system(
-                &mut out,
-                &staff_atoms[system.first..system.first + system.count],
-                &events,
-                &plan.stems,
-                &plan.beam_ends,
-                y,
-                left,
-                left + right,
-                part,
-            );
+            // lyrics clear them. With articulations on the staff, ties come
+            // first and slurs last (`SystemLayout::layoutSystemElements`,
+            // `systemlayout.cpp:1225-1250`).
+            let system_atoms = &staff_atoms[system.first..system.first + system.count];
+            let signed = events
+                .iter()
+                .any(|(_, event)| !event.articulations.is_empty());
+            let curve_passes: &[Option<crate::curves::CurveKind>] = if signed {
+                &[
+                    Some(crate::curves::CurveKind::Tie),
+                    Some(crate::curves::CurveKind::Slur),
+                ]
+            } else {
+                &[None]
+            };
+            for &pass in curve_passes {
+                if pass == Some(crate::curves::CurveKind::Slur) {
+                    crate::articulations::place_system(
+                        &mut out,
+                        &crate::articulations::StaffContext {
+                            atoms: system_atoms,
+                            events: &events,
+                            stems: &plan.stems,
+                            beam_ends: &plan.beam_ends,
+                            y,
+                            lines: i32::from(lines),
+                            mag: staff_mag,
+                            part,
+                        },
+                    );
+                }
+                crate::curves::place_system(
+                    &mut out,
+                    system_atoms,
+                    &events,
+                    &plan.stems,
+                    &plan.beam_ends,
+                    y,
+                    left,
+                    left + right,
+                    part,
+                    pass,
+                );
+            }
             // N-olet numbers and brackets: chord-level items like the curves,
             // placed on the same absolute grid and before the skylines so the
             // directions and lyrics clear them (`TupletLayout::layout`,

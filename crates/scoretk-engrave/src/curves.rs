@@ -352,6 +352,7 @@ pub fn place_system(
     left: i32,
     right: i32,
     part: usize,
+    only: Option<CurveKind>,
 ) {
     let Some(first_atom) = atoms.first() else {
         return;
@@ -412,7 +413,10 @@ pub fn place_system(
             event_index += 1;
         }
     }
-    for curve in &curves {
+    for curve in curves
+        .iter()
+        .filter(|curve| only.is_none_or(|kind| curve.kind == kind))
+    {
         let over_beams = curve.kind == CurveKind::Slur
             && slur_over_beams(atoms, beam_ends, &placed_events, curve, curve.up);
         place_curve(
@@ -1062,6 +1066,7 @@ mod tests {
             0,
             2000,
             0,
+            None,
         );
         out.items
             .iter()
