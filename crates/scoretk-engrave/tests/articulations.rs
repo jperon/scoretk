@@ -71,7 +71,10 @@ fn without_articulation_nothing_changes() {
 
 #[test]
 fn a_slur_starts_beyond_the_staccato() {
-    let page = engrave(r#"\fixed c' { g4-.( a b c') }"#);
+    // All stems up, so the slur shares the staccato's side: with the former
+    // `b c'` (stems down) `isDirectionMixture` puts it above
+    // (`slurtielayout.cpp:2626-2629`).
+    let page = engrave(r#"\fixed c' { g4-.( a a g) }"#);
     let sign = bounds(&page, ItemKind::Articulation)[0];
     let slur = bounds(&page, ItemKind::Slur)[0];
     assert!(

@@ -541,6 +541,9 @@ pub struct Atom {
     /// Duration of this event in the same ticks (`ChordRest::ticks()`), for
     /// the subdivision test above.
     pub ticks: i32,
+    /// `ChordRest::staffMove()`: the staff the chord is drawn on, relative
+    /// to its own.
+    pub staff_move: i8,
     /// `BeamMode` of the event, used to group beamed chords
     /// (`beamlayout.cpp:622-809`, `beamNoContinue`/`beamModeMid`).
     pub beam_mode: BeamMode,
@@ -637,6 +640,7 @@ impl Atom {
             beams: 0,
             tick: 0,
             ticks: 0,
+            staff_move: 0,
             beam_mode: BeamMode::Auto,
             beam_explicit: false,
             beam_start: false,
@@ -864,7 +868,7 @@ fn bottom_line_note(clef: ClefType) -> i32 {
 }
 
 /// Note position in half-space units: top line = 0, bottom line = 8.
-fn note_line(tpc_value: i8, pitch: u8, bottom: i32) -> i32 {
+pub(crate) fn note_line(tpc_value: i8, pitch: u8, bottom: i32) -> i32 {
     8 - (diatonic(tpc_value, pitch) - bottom)
 }
 
@@ -1233,7 +1237,7 @@ impl BeamGroups {
 
 /// Actual duration in MuseScore ticks (480 per quarter, 1920 per whole),
 /// used by `Groups::baseBeamMode` to find the beat subdivision.
-fn duration_ticks(duration: u8, dots: u8) -> i32 {
+pub(crate) fn duration_ticks(duration: u8, dots: u8) -> i32 {
     if duration < 2 {
         return 1920;
     }
@@ -1486,7 +1490,8 @@ pub(crate) fn auto_stem_up(lines: &[i32]) -> bool {
 }
 
 /// // Port of `chordlayout.cpp:1564-1588`: an explicit stem direction wins
-/// when there is no beam (P1 has no beams). With two voices on the staff the
+/// when there is no beam (P1 has no beams). When the staff has voices
+/// (`crate::voices`) the
 /// stems are forced by track parity (`computeUp`: `track() % 2 == 0`);
 /// otherwise the automatic rule applies.
 fn stem_up(lines: &[i32], explicit: StemDirection, multi_voice: bool, track: u32) -> bool {
@@ -2642,10 +2647,9 @@ fn chord_stem_up(
         .filter_map(|nid| score.notes.get(nid.index()))
         .map(|note| note_line(note.tpc, note.pitch, bottom))
         .collect();
-    let chord_len = duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
-    let multi_voice = voice_spans
-        .iter()
-        .any(|&(other, start, end)| other != voice && start < tick + chord_len && tick < end);
+    let chord_len = crate::voices::model_ticks(score, cr, 0);
+    let multi_voice =
+        crate::voices::has_voices(voice_spans.iter().copied(), tick, tick + chord_len);
     stem_up(&lines, chord.engraving.stem, multi_voice, voice)
 }
 
@@ -3221,13 +3225,9 @@ fn compute_staff(
                 }
             }
         }
-        // // Port of `Measure::hasVoices(staffIdx, tick, len)`
-        // (`measure.cpp:2360-2419`, consulted by `chordlayout.cpp:1584`):
-        // MuseScore forces stem directions by track parity only while two
-        // voices actually overlap in time. A measure merely *containing*
-        // two voices that never share a tick does not qualify: the notes
-        // keep their automatic (pitch-based) direction, which is what the
-        // choral staves of a four-part score require.
+        // Spans of the elements `Measure::hasVoices` sees (`crate::voices`),
+        // consulted by `chordlayout.cpp:1584`: stems follow the track parity
+        // only while a voice other than the first sounds.
         let mut voice_spans: alloc::vec::Vec<(u32, i32, i32)> = alloc::vec::Vec::new();
         // `Groups::actualBeamMode` scans the whole measure on the chord's
         // track for its beat subdivision (`groups.cpp:181-192`): the shortest
@@ -3242,9 +3242,11 @@ fn compute_staff(
                 }
                 if let SegmentItem::ChordRest(cr) = item {
                     let voice = track.voice() as u32;
-                    let len =
-                        duration_ticks(duration_code(cr.duration.kind), cr.duration.dots).max(1);
-                    voice_spans.push((voice, start, start + len));
+                    if crate::voices::counts(score, cr) {
+                        let measure_ticks = measure.len.ticks(1920) as i32;
+                        let len = crate::voices::model_ticks(score, cr, measure_ticks);
+                        voice_spans.push((voice, start, start + len));
+                    }
                     if time_denominator == 4 && segment.kind == SegmentType::ChordRest {
                         let beat = (start / 480).max(0) as usize;
                         let beats = match beat_subdivisions
@@ -4033,14 +4035,17 @@ fn compute_staff(
                                     let g_duration = duration_code(grace.duration.kind);
                                     // // Port of `ChordLayout::computeUp`
                                     // (`chordlayout.cpp:1584-1595`): a grace
-                                    // note points up unless voices share
-                                    // the staff.
-                                    let main_len =
-                                        duration_ticks(duration, cr.duration.dots).max(1);
-                                    let multi_voice =
-                                        voice_spans.iter().any(|&(voice, start, end)| {
-                                            voice != track && start < tick + main_len && tick < end
-                                        });
+                                    // note points up unless the staff has
+                                    // voices. Its interval starts on the main
+                                    // chord (`engravingitem.cpp:578-590`) and
+                                    // lasts its own duration.
+                                    let grace_len =
+                                        duration_ticks(g_duration, grace.duration.dots).max(1);
+                                    let multi_voice = crate::voices::has_voices(
+                                        voice_spans.iter().copied(),
+                                        tick,
+                                        tick + grace_len,
+                                    );
                                     let g_up = match grace.chord.engraving.stem {
                                         StemDirection::Up => true,
                                         StemDirection::Down => false,
@@ -4117,10 +4122,12 @@ fn compute_staff(
                             let lines: Vec<i32> = notes.iter().map(|n| n.line).collect();
                             let chord_x = x;
                             let heads: Vec<&str> = notes.iter().map(|n| n.head).collect();
-                            let chord_len = duration_ticks(duration, cr.duration.dots).max(1);
-                            let multi_voice = voice_spans.iter().any(|&(voice, start, end)| {
-                                voice != track && start < tick + chord_len && tick < end
-                            });
+                            let chord_len = crate::voices::model_ticks(score, cr, 0);
+                            let multi_voice = crate::voices::has_voices(
+                                voice_spans.iter().copied(),
+                                tick,
+                                tick + chord_len,
+                            );
                             let up = stem_up(&lines, chord.engraving.stem, multi_voice, track);
                             record_note_places(
                                 &mut note_places,
@@ -4214,6 +4221,7 @@ fn compute_staff(
                                 .map_or(0, |&(_, ticks)| ticks);
                             chord_event.tick = tick;
                             chord_event.ticks = duration_ticks(duration, cr.duration.dots);
+                            chord_event.staff_move = chord.staff_move;
                             if !chord_event.grace {
                                 let beats = beat_subdivisions
                                     .iter()
@@ -4948,7 +4956,7 @@ fn compute_staff(
             last_harmony = None;
         }
     }
-    crate::curves::attach(score, staff_index, &mut atoms, &note_places);
+    crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     mark_tuplet_extents(&mut atoms);
     atoms
 }
@@ -6458,6 +6466,163 @@ mod tests {
             .find(|event| event.voice == 0 && event.chord.is_some())
             .unwrap();
         assert!(chord.chord.as_ref().unwrap().stem_up);
+    }
+
+    /// One 4/4 measure on a treble staff: `items` are `(voice, quarter,
+    /// element)`; `ties` ties the first two notes added.
+    fn voices_score(items: &[(u8, i64, VoiceItem)], tie: bool) -> Score {
+        use scoretk_core::model::{
+            Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, GraceChord,
+            GraceType, Measure, Note, Part, Segment, SegmentItem, SegmentType, Staff, TimeSig,
+            Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("S", "S"));
+        let staff_id = score.add_staff_with(part, Staff::new(part));
+        let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+        let mut seg = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::new(staff_id, 0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        measure.add_segment(seg);
+        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        seg.set_element(
+            Track::new(staff_id, 0),
+            SegmentItem::TimeSig(TimeSig::new(4, 4)),
+        );
+        measure.add_segment(seg);
+        let mut notes = alloc::vec::Vec::new();
+        for &(voice, quarter, item) in items {
+            let mut cr = ChordRest::chord(Duration::quarter());
+            match item {
+                VoiceItem::Note(pitch, tpc, grace) => {
+                    let id = score.add_note(Note::new(pitch, tpc));
+                    notes.push(id);
+                    let mut chord = Chord::default();
+                    chord.notes.push(id);
+                    if grace {
+                        let mut small =
+                            GraceChord::new(GraceType::Acciaccatura, Duration::eighth());
+                        let small_note = score.add_note(Note::new(64, 18));
+                        small.chord_mut().notes.push(small_note);
+                        chord.grace_chords.push(small);
+                    }
+                    cr.kind = ChordRestKind::Chord(chord);
+                }
+                VoiceItem::Rest { visible } => {
+                    cr = ChordRest::rest(Duration::quarter());
+                    if let ChordRestKind::Rest(rest) = &mut cr.kind {
+                        rest.visible = visible;
+                    }
+                }
+            }
+            let mut seg = Segment::new(SegmentType::ChordRest, Fraction::new(quarter, 4), 1);
+            seg.set_element(Track::new(staff_id, voice), SegmentItem::ChordRest(cr));
+            measure.add_segment(seg);
+        }
+        if tie {
+            score.notes[notes[0].index()].tie_forward = Some(notes[1]);
+            score.notes[notes[1].index()].tie_back = Some(notes[0]);
+        }
+        score.add_measure(measure);
+        score
+    }
+
+    #[derive(Clone, Copy)]
+    enum VoiceItem {
+        /// `(pitch, tpc, with a grace note)`.
+        Note(u8, i8, bool),
+        Rest {
+            visible: bool,
+        },
+    }
+
+    /// Stem direction of each chord atom as `(voice, grace, up)`.
+    fn stems(score: &Score) -> alloc::vec::Vec<(u32, bool, bool)> {
+        compute(score)[0][0]
+            .events
+            .iter()
+            .filter_map(|event| {
+                let chord = event.chord.as_ref()?;
+                Some((event.voice, chord.grace, chord.stem_up))
+            })
+            .collect()
+    }
+
+    /// E4 (auto stem up) and F5 (auto stem down) on a treble staff.
+    const LOW: VoiceItem = VoiceItem::Note(64, 18, false);
+    const HIGH: VoiceItem = VoiceItem::Note(77, 13, false);
+
+    #[test]
+    fn a_second_voice_chord_alone_has_voices() {
+        // `measure.cpp:2373` scans from voice 2, the chord's own included,
+        // so parity applies (`chordlayout.cpp:1584-1589`).
+        assert_eq!(
+            stems(&voices_score(&[(1, 0, LOW)], false)),
+            [(1, false, false)]
+        );
+        // Also next to a first voice sounding on another beat.
+        let score = voices_score(&[(0, 0, LOW), (1, 1, LOW)], false);
+        assert_eq!(stems(&score), [(0, false, true), (1, false, false)]);
+    }
+
+    #[test]
+    fn the_spacing_stem_direction_uses_the_same_test() {
+        let score = voices_score(&[(1, 0, LOW)], false);
+        let (track, cr) = score.measures[0]
+            .segments
+            .iter()
+            .flat_map(|segment| segment.iter_elements())
+            .find_map(|(track, item)| match item {
+                scoretk_core::model::SegmentItem::ChordRest(cr) => Some((track, cr)),
+                _ => None,
+            })
+            .unwrap();
+        let ChordRestKind::Chord(chord) = &cr.kind else {
+            panic!("a chord");
+        };
+        let voice = u32::from(track.voice());
+        let spans = [(voice, 0, 480)];
+        let bottom = bottom_line_note(ClefType::G);
+        assert!(!chord_stem_up(chord, cr, &score, bottom, 0, voice, &spans));
+    }
+
+    #[test]
+    fn voices_are_only_those_sounding_and_visible() {
+        // The second voice is absent under the first chord: automatic rule.
+        let score = voices_score(&[(0, 0, HIGH), (1, 1, LOW)], false);
+        assert_eq!(stems(&score)[0], (0, false, false));
+        // An invisible rest does not count (`measure.cpp:2411`).
+        let hidden = VoiceItem::Rest { visible: false };
+        let score = voices_score(&[(0, 0, HIGH), (1, 0, hidden)], false);
+        assert_eq!(stems(&score), [(0, false, false)]);
+        let shown = VoiceItem::Rest { visible: true };
+        let score = voices_score(&[(0, 0, HIGH), (1, 0, shown)], false);
+        assert_eq!(stems(&score), [(0, false, true)]);
+    }
+
+    #[test]
+    fn a_grace_note_follows_the_voices_of_the_staff() {
+        let graced = VoiceItem::Note(64, 18, true);
+        // Second voice alone: grace and main chord both point down.
+        let score = voices_score(&[(1, 0, graced)], false);
+        assert_eq!(stems(&score), [(1, true, false), (1, false, false)]);
+        // First voice alone: the grace note keeps pointing up.
+        let score = voices_score(&[(0, 0, graced)], false);
+        assert_eq!(stems(&score), [(0, true, true), (0, false, true)]);
+    }
+
+    #[test]
+    fn a_tie_with_voices_goes_on_the_stem_side() {
+        // `slurtielayout.cpp:3025-3029`.
+        let tie_up = |voice| {
+            let score = voices_score(&[(voice, 0, LOW), (voice, 1, LOW)], true);
+            compute(&score)[0][0].curves[0].up
+        };
+        assert!(!tie_up(0), "opposite the up stem");
+        assert!(!tie_up(1), "on the down stem of the second voice");
+        assert!(tie_up(2), "on the up stem of the third voice");
     }
 
     #[test]

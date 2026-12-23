@@ -73,12 +73,15 @@ pub mod parts;
 mod rests;
 pub mod screen;
 pub mod skyline;
+mod slur_direction;
 pub mod spacing;
 pub mod staffs;
 pub mod style;
+mod tie_direction;
 mod timesig;
 pub mod tuplet;
 pub mod vertical;
+mod voices;
 
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use breaking::SystemPlan;
