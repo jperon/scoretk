@@ -3752,16 +3752,13 @@ fn place_event(
             // (`RestLayout::updateSymbol` divides `item->pos().y()`).
             let name = crate::rests::rest_glyph(event, rest_y - y);
             let no_ledger = crate::rests::rest_no_ledger_width(event);
-            let width = glyph(name)
-                .map(|glyph| units_to_fixed(glyph.bbox[2] - glyph.bbox[0]))
-                .unwrap_or(SP);
             // // Port of `measurelayout.cpp:1479-1482, 1501-1514`: a
             // full-measure rest is centred in the free space from the right
             // edge of the header to the measure's end, not at its own segment
             // x. In measure 1 the old left bound (segment x minus
             // `barNoteDistance`) sat on the 12/8 time signature.
             let rest_x = if measure {
-                header_end + ((measure_end - header_end - width) / 2).max(0)
+                crate::rests::full_rest_x(header_end, measure_end, name)
             } else {
                 x
             };
@@ -5295,8 +5292,8 @@ pub fn build_page_with_skylines(
                 .get(staff_index)
                 .is_some_and(|staff| staff.merge_matching_rests);
             let skip_rests = plan_rest_merges(&events, &mut offset_voices, merge_matching);
-            let rest_offsets =
-                plan_rest_offsets(&events, y, &offset_voices, &plan.stems, &skip_rests);
+            let mut rest_offsets =
+                plan_rest_offsets(&events, &offset_voices, &plan.stems, &skip_rests);
             for item in &plan.items {
                 out.push(*item);
             }
@@ -5307,6 +5304,18 @@ pub fn build_page_with_skylines(
                 .enumerate()
             {
                 out.set_measure(atom.ordinal, part);
+                if atom.mm_rest_count <= 1 {
+                    crate::rests::plan_full_measure_rest(
+                        &events,
+                        event_offset..event_offset + atom.events.len(),
+                        measure_header_end(atom, &events, event_offset, x),
+                        x + grids[measure].end(),
+                        &offset_voices,
+                        &plan.stems,
+                        &skip_rests,
+                        &mut rest_offsets,
+                    );
+                }
                 place_measure(
                     &mut out,
                     atom,
@@ -6990,6 +6999,43 @@ mod tests {
     }
 
     #[test]
+    fn a_full_measure_rest_clears_the_chords_of_another_voice() {
+        // `RestLayout::checkFullMeasureRestCollisions`
+        // (`restlayout.cpp:582-669`): the rest of voice 1 moves up by whole
+        // lines until 0.75 sp clear of the notes within 4 sp of it.
+        let rest_y = |line| {
+            let mut measure = atom(line);
+            measure.events[0].voice = 1;
+            measure.events[0].ticks = 1920;
+            measure.events.insert(
+                0,
+                Atom {
+                    voice: 0,
+                    tick: 0,
+                    ticks: 1920,
+                    ..Atom::at_segment(
+                        4 * SP,
+                        AtomKind::Rest {
+                            duration: 1,
+                            dots: 0,
+                            measure: true,
+                        },
+                        0,
+                    )
+                },
+            );
+            // A narrow measure: the centred rest is within 4 sp of the chord.
+            measure.width = 8 * SP;
+            let list = page(&[measure], &PageSpec::default(), 0);
+            let item = list.items.iter().find(|item| item.kind == ItemKind::Rest);
+            item.unwrap().origin().1
+        };
+        let (low, high) = (rest_y(8), rest_y(-4));
+        assert!(high < low, "rest under high notes: {high} against {low}");
+        assert_eq!((low - high) % SP, 0, "whole lines only");
+    }
+
+    #[test]
     fn identical_rests_merge_only_with_the_staff_property() {
         // Two voices hold the same dotted half rest. `RestLayout::
         // computeVoiceOffset` (`restlayout.cpp:724-753`) merges them only
@@ -7094,7 +7140,7 @@ mod tests {
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let events = vec![(4 * SP, &rest), (4 * SP, &chord)];
-        let offsets = plan_rest_offsets(&events, 5 * SP, &[true, true], &[None, None], &[]);
+        let offsets = plan_rest_offsets(&events, &[true, true], &[None, None], &[]);
         // Voice 1 of a quarter rest: middle line (2 sp) one line up.
         let (_, rest_shape) = rest_shape(&rest, 5 * SP + 2 * SP - SP + offsets[0]).unwrap();
         let (chord_top, _) = chord_shape(&chord, 5 * SP, None).unwrap();
@@ -7108,7 +7154,7 @@ mod tests {
             "rest and chord must clear each other by 0.35 sp"
         );
         // With one voice only, no collision correction is applied.
-        let offsets = plan_rest_offsets(&events[..1], 5 * SP, &[false], &[None], &[]);
+        let offsets = plan_rest_offsets(&events[..1], &[false], &[None], &[]);
         assert_eq!(offsets, vec![0]);
     }
 
@@ -7154,7 +7200,7 @@ mod tests {
             )
         };
         let events = vec![(4 * SP, &chord), (4 * SP, &rest)];
-        let offsets = plan_rest_offsets(&events, 5 * SP, &[true, true], &[None, None], &[]);
+        let offsets = plan_rest_offsets(&events, &[true, true], &[None, None], &[]);
         // The chord's top head (line 0) sits above the rest: the rest moves up.
         assert!(
             offsets[1] <= -SP,
@@ -7186,7 +7232,7 @@ mod tests {
         let first = rest(0);
         let second = rest(1);
         let events = vec![(4 * SP, &first), (4 * SP, &second)];
-        let offsets = plan_rest_offsets(&events, 5 * SP, &[false, false], &[None, None], &[]);
+        let offsets = plan_rest_offsets(&events, &[false, false], &[None, None], &[]);
         assert_eq!(offsets, vec![-2 * SP, 2 * SP]);
     }
 

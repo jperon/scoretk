@@ -299,7 +299,7 @@ fn intersects(a: i32, b: i32, c: i32, d: i32, min_clearance: i32) -> bool {
 /// under `above`; the smallest gap between horizontally intersecting boxes,
 /// negative when they overlap. `None` stands for the upstream `DBL_MAX` (no
 /// horizontal overlap at all).
-fn vertical_clearance(above: &[InkBox], below: &[InkBox]) -> Option<i32> {
+fn vertical_clearance(above: &[InkBox], below: &[InkBox], min_horizontal: i32) -> Option<i32> {
     let mut distance: Option<i32> = None;
     for lower in below {
         if lower.is_flat() {
@@ -309,7 +309,7 @@ fn vertical_clearance(above: &[InkBox], below: &[InkBox]) -> Option<i32> {
             if upper.is_flat() {
                 continue;
             }
-            if intersects(upper.x0, upper.x1, lower.x0, lower.x1, 0) {
+            if intersects(upper.x0, upper.x1, lower.x0, lower.x1, min_horizontal) {
                 let gap = lower.top - upper.bottom;
                 distance = Some(distance.map_or(gap, |d: i32| d.min(gap)));
             }
@@ -620,9 +620,9 @@ fn resolve_rest_vs_chord(
             let same_segment = rest.measure == chord.measure && rest.segment == chord.segment;
             let clearance_value = if same_segment {
                 if rest_above {
-                    vertical_clearance(&rest_ink, &chord_ink)
+                    vertical_clearance(&rest_ink, &chord_ink, 0)
                 } else {
-                    vertical_clearance(&chord_ink, &rest_ink)
+                    vertical_clearance(&chord_ink, &rest_ink, 0)
                 }
             } else {
                 let Some(limit) =
@@ -711,9 +711,9 @@ fn resolve_rest_vs_rest(
         let second_shape = rest_ink(second_event, events[second].0, second_y);
         let first_above = first_event.voice < second_event.voice;
         let Some(clearance_value) = (if first_above {
-            vertical_clearance(&first_shape, &second_shape)
+            vertical_clearance(&first_shape, &second_shape, 0)
         } else {
-            vertical_clearance(&second_shape, &first_shape)
+            vertical_clearance(&second_shape, &first_shape, 0)
         }) else {
             continue;
         };
@@ -754,11 +754,13 @@ fn resolve_rest_vs_rest(
 /// corrections, indexed like the system's event list.
 pub(crate) fn plan_rest_offsets(
     events: &[(i32, &Atom)],
-    staff_y: i32,
     offset_voices: &[bool],
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
 ) -> Vec<i32> {
+    // Collisions are resolved relative to the staff top, as upstream: the
+    // staff limits and the ledger-line variants depend on it.
+    let staff_y = 0;
     let mut offsets = vec![0; events.len()];
     let mut clearance = vec![RestClearance::default(); events.len()];
     let groups = segment_groups(events);
@@ -814,6 +816,77 @@ pub(crate) fn plan_rest_offsets(
         }
     }
     offsets
+}
+
+/// Left edge of a full-measure rest, centred between the header and the end
+/// of the measure. // Port of `measurelayout.cpp:1479-1482, 1501-1514`.
+pub(crate) fn full_rest_x(header_end: i32, measure_end: i32, name: &str) -> i32 {
+    let width = glyph(name)
+        .map(|glyph| units_to_fixed(glyph.bbox[2] - glyph.bbox[0]))
+        .unwrap_or(SP);
+    header_end + ((measure_end - header_end - width) / 2).max(0)
+}
+
+/// Moves the full-measure rest of one measure, by whole lines, away from the
+/// notes and rests of the other voices; `range` holds the measure's events.
+///
+/// // Port of `RestLayout::checkFullMeasureRestCollisions`
+/// (`restlayout.cpp:582-669`). The measure shape holds the chords and the
+/// other rests only: hooks, ledger lines, clefs and signatures are left out.
+#[allow(clippy::too_many_arguments)] // port: events, measure bounds and state
+pub(crate) fn plan_full_measure_rest(
+    events: &[(i32, &Atom)],
+    range: core::ops::Range<usize>,
+    header_end: i32,
+    measure_end: i32,
+    offset_voices: &[bool],
+    stems: &[Option<(bool, i32)>],
+    skipped: &[bool],
+    offsets: &mut [i32],
+) {
+    let is_full =
+        |index: usize| matches!(events[index].1.kind, AtomKind::Rest { measure: true, .. });
+    let drawn = |index: &usize| !skipped.get(*index).copied().unwrap_or(false);
+    // The first chord/rest segment, searched in voice order.
+    let Some(rest_index) = range
+        .clone()
+        .filter(|&index| is_full(index) && drawn(&index))
+        .min_by_key(|&index| (events[index].1.segment, events[index].1.voice))
+    else {
+        return;
+    };
+    let rest = events[rest_index].1;
+    // `Measure::hasVoices(staffIdx)`.
+    if !has_voices(events, rest_index) {
+        return;
+    }
+    let offset_voice = |index: usize| offset_voices.get(index).copied().unwrap_or(false);
+    let mut measure_ink = Vec::new();
+    for index in range.filter(|index| !is_full(*index) && drawn(index)) {
+        let (x, event) = events[index];
+        if event.chord.is_some() {
+            let stem = stems.get(index).copied().flatten();
+            measure_ink.extend(chord_ink(event, x, 0, stem));
+        } else {
+            let y = rest_base_y(event, 0, offset_voice(index)) + offsets[index];
+            measure_ink.extend(rest_ink(event, x, y));
+        }
+    }
+    let y = rest_base_y(rest, 0, offset_voice(rest_index)) + offsets[rest_index];
+    let x = full_rest_x(header_end, measure_end, rest_glyph(rest, y));
+    let shape = rest_ink(rest, x, y);
+    let align_above = rest.voice == 0;
+    let clearance = if align_above {
+        vertical_clearance(&shape, &measure_ink, 4 * SP)
+    } else {
+        vertical_clearance(&measure_ink, &shape, 4 * SP)
+    };
+    let min_clearance = 3 * SP / 4;
+    let Some(clearance) = clearance.filter(|&clearance| clearance < min_clearance) else {
+        return;
+    };
+    let y_move = (min_clearance - clearance + SP - 1) / SP * SP;
+    offsets[rest_index] += if align_above { -y_move } else { y_move };
 }
 
 /// Matching rests in every voice of a segment are merged into one rest.
@@ -972,5 +1045,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Collisions are resolved in staff coordinates, wherever the staff is on
+    /// the page: a short rest leaving the staff moves by half spaces
+    /// (`restlayout.cpp:250-262`).
+    #[test]
+    fn a_rest_leaving_the_staff_moves_by_half_spaces() {
+        let rest = Atom {
+            ticks: 480,
+            ..Atom::at_segment(
+                4 * SP,
+                AtomKind::Rest {
+                    duration: 4,
+                    dots: 0,
+                    measure: false,
+                },
+                0,
+            )
+        };
+        let mut high = chord(true, false);
+        high.voice = 1;
+        high.x = 4 * SP;
+        high.ticks = 480;
+        if let Some(chord) = high.chord.as_mut() {
+            chord.notes.truncate(1);
+            chord.notes[0].line = -2;
+        }
+        let events = [(4 * SP, &rest), (4 * SP, &high)];
+        let offsets = plan_rest_offsets(&events, &[true, false], &[None, None], &[]);
+        assert_eq!(offsets[0], -9 * HALF_SP);
     }
 }
