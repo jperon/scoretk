@@ -34,7 +34,8 @@ use alloc::vec::Vec;
 
 use scoretk_smufl::{glyph, units_to_fixed};
 
-use crate::atoms::{rest_name, Atom, AtomKind};
+use crate::atoms::{has_stem, rest_name, Atom, AtomKind, NoteAtom};
+use crate::grace::{intrinsic_mag, scaled, stem_left};
 use crate::style::{DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, SP, STEM_WIDTH};
 
 /// Staff lines of the engraved staves. // `StaffType::lines()`: the page only
@@ -381,41 +382,59 @@ fn chord_ink(event: &Atom, x: i32, staff_y: i32, stem: Option<(bool, i32)>) -> V
     let Some(chord) = event.chord.as_ref() else {
         return Vec::new();
     };
-    let mut shape = Vec::new();
-    for note in &chord.notes {
-        let Some(head) = glyph(note.head) else {
-            continue;
+    let mag = intrinsic_mag(chord);
+    let mut shape: Vec<InkBox> = chord
+        .notes
+        .iter()
+        .filter_map(|note| head_box(note, x, staff_y, mag))
+        .collect();
+    // An unbeamed chord keeps its own direction and length, as `place_chord`
+    // draws it; `stem` only carries the beam's override.
+    let (up, length) = stem.unwrap_or((chord.stem_up, chord.stem_len));
+    // `stemLength` runs from the note at the far side of the stem: the bottom
+    // one for an up stem (`StemLayout::stemPos`, `stemlayout.cpp:227-242`).
+    let lines = chord.notes.iter().map(|note| note.line);
+    let (anchor, head) = (
+        if up { lines.max() } else { lines.min() },
+        chord.notes.first().and_then(|note| glyph(note.head)),
+    );
+    if let (true, Some(line), Some(head)) = (has_stem(chord.duration), anchor, head) {
+        let anchor_y = staff_y + line * HALF_SP;
+        let (top, bottom) = if up {
+            (anchor_y - length, anchor_y)
+        } else {
+            (anchor_y, anchor_y + length)
         };
-        let centre = staff_y + note.line * HALF_SP;
+        // Same horizontal position as `place_chord`: an up stem stands on the
+        // right of the head (`StemLayout::stemPosX`, `stemlayout.cpp:187`).
+        let head_w = units_to_fixed(head.bbox[2]);
+        let x0 = if chord.grace {
+            stem_left(x, head_w, up, mag)
+        } else if up {
+            x + head_w - STEM_WIDTH / 2
+        } else {
+            x - STEM_WIDTH / 2
+        };
         shape.push(InkBox {
-            x0: x + units_to_fixed(head.bbox[0]),
-            x1: x + units_to_fixed(head.bbox[2]),
-            top: centre - units_to_fixed(head.bbox[3]),
-            bottom: centre - units_to_fixed(head.bbox[1]),
+            x0,
+            x1: x0 + scaled(STEM_WIDTH, mag),
+            top,
+            bottom,
         });
     }
-    if let Some((up, length)) = stem {
-        let anchor = if up {
-            chord.notes.first().map(|note| note.line)
-        } else {
-            chord.notes.last().map(|note| note.line)
-        };
-        if let Some(line) = anchor {
-            let anchor_y = staff_y + line * HALF_SP;
-            let (top, bottom) = if up {
-                (anchor_y - length, anchor_y)
-            } else {
-                (anchor_y, anchor_y + length)
-            };
-            shape.push(InkBox {
-                x0: x - STEM_WIDTH / 2,
-                x1: x + STEM_WIDTH / 2,
-                top,
-                bottom,
-            });
-        }
-    }
     shape
+}
+
+/// Box of one notehead of a chord at `x`, `mag` reducing a grace head.
+fn head_box(note: &NoteAtom, x: i32, staff_y: i32, mag: i32) -> Option<InkBox> {
+    let head = glyph(note.head)?;
+    let centre = staff_y + note.line * HALF_SP;
+    Some(InkBox {
+        x0: x + scaled(units_to_fixed(head.bbox[0]), mag),
+        x1: x + scaled(units_to_fixed(head.bbox[2]), mag),
+        top: centre - scaled(units_to_fixed(head.bbox[3]), mag),
+        bottom: centre - scaled(units_to_fixed(head.bbox[1]), mag),
+    })
 }
 
 /// Notehead box of `Chord::upNote()`/`downNote()`: for a non-drum staff the
@@ -428,14 +447,7 @@ fn extreme_note_box(event: &Atom, x: i32, staff_y: i32, above: bool) -> Option<I
     } else {
         chord.notes.last()?
     };
-    let head = glyph(note.head)?;
-    let centre = staff_y + note.line * HALF_SP;
-    Some(InkBox {
-        x0: x + units_to_fixed(head.bbox[0]),
-        x1: x + units_to_fixed(head.bbox[2]),
-        top: centre - units_to_fixed(head.bbox[3]),
-        bottom: centre - units_to_fixed(head.bbox[1]),
-    })
+    head_box(note, x, staff_y, intrinsic_mag(chord))
 }
 
 /// Vertical extent of a rest glyph at `centre`, in staff-local coordinates.
@@ -884,8 +896,6 @@ pub(crate) fn plan_rest_merges(
 
 #[cfg(test)]
 mod tests {
-    use super::split_steps;
-
     #[test]
     fn a_blocked_rest_reports_its_move_on_the_other() {
         // `restlayout.cpp:327-345`: the steps are split floor/ceil, capped by
@@ -895,5 +905,72 @@ mod tests {
         assert_eq!(split_steps(2, 0, 1000), (0, 2), "first rest blocked");
         assert_eq!(split_steps(2, 1000, 0), (2, 0), "second rest blocked");
         assert_eq!(split_steps(3, 1000, 1), (2, 1));
+    }
+
+    use super::*;
+    use crate::identity::NoteIdentity;
+
+    fn chord(up: bool, grace: bool) -> Atom {
+        let note = |line| crate::atoms::NoteAtom {
+            line,
+            head: "noteheadBlack",
+            accidental: None,
+            id: NoteIdentity::default(),
+        };
+        Atom {
+            chord: Some(crate::atoms::ChordAtom {
+                duration: 4,
+                dots: 0,
+                grace,
+                stem_up: up,
+                stem_len: 7 * HALF_SP,
+                notes: vec![note(2), note(6)],
+                shared_head: false,
+            }),
+            ..Atom::at_segment(0, AtomKind::Chord, 0)
+        }
+    }
+
+    /// The stem box is where `place_chord` draws the stem: right of the head
+    /// for an up stem, `stem_len` beyond the note at the other end of the
+    /// chord, and present without a beam too.
+    #[test]
+    fn chord_ink_stem_matches_the_drawn_stem() {
+        let (x, y) = (4 * SP, 5 * SP);
+        let head_w = units_to_fixed(glyph("noteheadBlack").unwrap().bbox[2]);
+        for up in [true, false] {
+            for grace in [false, true] {
+                let event = chord(up, grace);
+                let mag = intrinsic_mag(event.chord.as_ref().unwrap());
+                let (left, width) = if grace {
+                    (stem_left(x, head_w, up, mag), scaled(STEM_WIDTH, mag))
+                } else if up {
+                    (x + head_w - STEM_WIDTH / 2, STEM_WIDTH)
+                } else {
+                    (x - STEM_WIDTH / 2, STEM_WIDTH)
+                };
+                for beam in [None, Some((up, 9 * HALF_SP))] {
+                    let length = beam.map_or(7 * HALF_SP, |(_, length)| length);
+                    let (top, bottom) = if up {
+                        (y + 6 * HALF_SP - length, y + 6 * HALF_SP)
+                    } else {
+                        (y + 2 * HALF_SP, y + 2 * HALF_SP + length)
+                    };
+                    let stem = InkBox {
+                        x0: left,
+                        x1: left + width,
+                        top,
+                        bottom,
+                    };
+                    let ink = chord_ink(&event, x, y, beam);
+                    assert!(
+                        ink.contains(&stem),
+                        "up {up} grace {grace} beam {beam:?}: {stem:?} not in {ink:?}"
+                    );
+                    let head = ink[0];
+                    assert_eq!(head.x1 - head.x0 < head_w, grace, "grace heads shrink");
+                }
+            }
+        }
     }
 }
