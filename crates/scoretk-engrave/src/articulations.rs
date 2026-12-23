@@ -214,6 +214,11 @@ impl Symbol {
     }
 }
 
+/// Whether the engraving draws this articulation (`omitted.rs`).
+pub(crate) fn draws(kind: &ArticulationType) -> bool {
+    Symbol::of(kind).is_some()
+}
+
 /// One articulation of a chord as the source gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Source {
@@ -223,7 +228,7 @@ struct Source {
 }
 
 /// The visible signs of a chord, the split halves joined back.
-fn sources(articulations: &[Articulation]) -> Vec<Source> {
+fn sources(articulations: &[Articulation], combined: bool) -> Vec<Source> {
     let mut list: Vec<Source> = Vec::new();
     let mut joinable = false;
     for articulation in articulations.iter().filter(|a| a.visible) {
@@ -236,7 +241,7 @@ fn sources(articulations: &[Articulation]) -> Vec<Source> {
             anchor: articulation.anchor,
             up: articulation.up,
         };
-        if joinable {
+        if combined && joinable {
             if let Some(last) = list.last_mut() {
                 if last.anchor == next.anchor && last.up == next.up {
                     if let Some(joined) = Symbol::join(last.symbol, next.symbol) {
@@ -960,7 +965,7 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
         if event.articulations.is_empty() {
             continue;
         }
-        let list = sources(&event.articulations);
+        let list = sources(&event.articulations, event.combined_articulations);
         if list.is_empty() {
             continue;
         }
@@ -1314,10 +1319,12 @@ mod tests {
         let mut staccato = Articulation::new(ArticulationType::Staccato);
         let accent = Articulation::new(ArticulationType::Accent);
         assert_eq!(
-            sources(&[staccato.clone(), accent.clone()]),
+            sources(&[staccato.clone(), accent.clone()], true),
             [sign(Symbol::AccentStaccato)]
         );
+        // Before 4.1 they stay two signs.
+        assert_eq!(sources(&[staccato.clone(), accent.clone()], false).len(), 2);
         staccato.anchor = ArticulationAnchor::Down;
-        assert_eq!(sources(&[staccato, accent]).len(), 2);
+        assert_eq!(sources(&[staccato, accent], true).len(), 2);
     }
 }
