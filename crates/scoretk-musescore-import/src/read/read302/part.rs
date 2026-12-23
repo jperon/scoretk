@@ -227,7 +227,12 @@ pub(crate) fn read_instrument(reader: &Reader, node: &Node) -> Instrument {
         .child("instrumentId")
         .map(Node::trimmed_text)
         .unwrap_or_default();
+    // MuseScore 4.7.4 `updateInstrumentId` would guess a missing identifier,
+    // yet its own exports of such files treat the part as non vocal
+    // (`testWedge4`, `testHairpinDynamics`): keep it empty.
+    let musescore_id = Some(attribute_id.clone());
     let mut instrument = Instrument {
+        musescore_id,
         id: if musicxml_id.is_empty() {
             // L'identifiant d'attribut n'est un identifiant MusicXML que pour
             // les fichiers qui n'en écrivent pas ; il sert surtout de repli

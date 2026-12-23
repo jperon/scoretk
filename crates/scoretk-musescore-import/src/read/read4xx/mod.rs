@@ -571,6 +571,7 @@ impl Reader {
 
     fn read_instrument(&self, element: &Element) -> Instrument {
         let mut instrument = Instrument {
+            musescore_id: Some(element.attr("id").unwrap_or_default().to_owned()),
             id: element
                 .child("instrumentId")
                 .map(|child| child.text().to_owned())

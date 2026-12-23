@@ -37,6 +37,7 @@ use scoretk_musicxml_export::export_musicxml;
 fn piano(score: &mut Score) -> StaffId {
     let part_id = score.add_part(Part::new("Piano", "Pno."));
     score.part_mut(part_id).instrument = Instrument {
+        musescore_id: None,
         id: "keyboard.piano".to_owned(),
         long_name: "Piano".to_owned(),
         short_name: "Pno.".to_owned(),

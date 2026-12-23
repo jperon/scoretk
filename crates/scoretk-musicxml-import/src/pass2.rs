@@ -230,6 +230,7 @@ pub fn build(root: &Element, analysis: &Analysis) -> Result<Score> {
 /// Instrument du modèle à partir de `part-list`.
 fn instrument(data: &InstrumentData) -> Instrument {
     Instrument {
+        musescore_id: None,
         id: data.sound.clone(),
         long_name: data.name.clone(),
         short_name: String::new(),

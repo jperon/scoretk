@@ -4611,3 +4611,24 @@ Not ported: the beam mode and beam direction of a grace note (the model has
 none), cross-staff grace beams, `calc4BeamsException`, the acciaccatura slash,
 the placement of the grace notes written after their main note (still
 provisional, so their beam follows that stacking).
+
+## 68. Vocal instruments (engrave-vocal, 2026-12-23)
+
+The dynamics of a vocal staff go above it (`dom/engravingitem.cpp`
+`setPlacementBasedOnVoiceAssignment`). Vocal means `Instrument::isVocalInstrument`
+(`dom/instrument.cpp:792`): family `voices` or `voice-groups` of the template
+named by the `id` attribute of `<Instrument>`, not by the MusicXML
+`<instrumentId>`. The readers keep that attribute in `Instrument::musescore_id`
+and the engraver looks it up in `instruments::VOCAL_TEMPLATE_IDS` (generated
+from the 4.7.4 `instruments.xml`). `None` (MusicXML, LilyPond…) keeps the
+`voice*` sound test.
+
+`testWedge4` and `testHairpinDynamics` have no `id` attribute and 4.7.4 places
+their directions below: they are not vocal. Unexplained: the C++ reader calls
+`updateInstrumentId()`, which should deduce `voice` from `voice.vocals`; we
+follow the references. To be settled with `mscore` before relying on it for
+2.x files, whose writer never set the attribute.
+
+Limits: an MSCX round trip writes `instrument.id` as the attribute, so the
+template id is not preserved (export unchanged here); hairpins are still not
+forced above.
