@@ -991,6 +991,11 @@ def group_boxes(name: str, boxes: list[tuple], spatium: float) -> list[list[tupl
     return groups
 
 
+def boxes_overlap(a: tuple, b: tuple, margin: float) -> bool:
+    return (min(a[2], b[2]) - max(a[0], b[0]) > margin
+            and min(a[3], b[3]) - max(a[1], b[1]) > margin)
+
+
 def parse_signs(path: Path) -> dict[str, list[dict]]:
     """Signs of one page, by class.
 
@@ -1011,8 +1016,14 @@ def parse_signs(path: Path) -> dict[str, list[dict]]:
         for name in SIGN_CLASSES
         for parts in group_boxes(name, boxes[name], spatium)
     ]
+    heads = [
+        box for element in elements
+        if element.get("class", "") == "Note"
+        and (box := element_box(element)) is not None
+    ]
+    margin = 0.2 * spatium
     result: dict[str, list[dict]] = {name: [] for name in SIGN_CLASSES}
-    for name, parts in signs:
+    for index, (name, parts) in enumerate(signs):
         if not systems:
             raise ValueError(f"signs on a page without a staff: {path.name}")
         box = union(parts)
@@ -1024,12 +1035,19 @@ def parse_signs(path: Path) -> dict[str, list[dict]]:
                 abs(cy - (systems[i][2] + 2 * spatium)),
             ),
         )
+        # Part against part: the box of a whole sign (an ottava with its
+        # number and hook) covers much more than its ink.
+        others = heads + [
+            part for i, (_, group) in enumerate(signs) if i != index for part in group
+        ]
         result[name].append({
             "staff": staff,
             "x": (cx - systems[staff][0]) / spatium,
             "y": (cy - systems[staff][2]) / spatium,
             "width": (box[2] - box[0]) / spatium,
             "height": (box[3] - box[1]) / spatium,
+            "hit": any(boxes_overlap(part, other, margin)
+                       for part in parts for other in others),
         })
     return result
 
@@ -1061,7 +1079,7 @@ def pair_signs(name: str, reference: list[dict], ours: list[dict]) -> list[tuple
 
 SIGN_FIGURES = (
     "expected", "drawn", "total", "matched", "within_y", "within_both",
-    "unmatched", "error_sum",
+    "unmatched", "error_sum", "hits_ref", "hits_ours",
 )
 
 
@@ -1096,6 +1114,8 @@ def compare_signs(reference: list[Path], ours: list[Path]) -> dict[str, dict]:
             ),
             "unmatched": len(left) + len(right) - 2 * len(matched),
             "error_sum": sum(errors),
+            "hits_ref": sum(sign["hit"] for sign in left),
+            "hits_ours": sum(sign["hit"] for sign in right),
         }
     return result
 
@@ -1105,8 +1125,8 @@ def sign_table(totals: dict[str, dict]) -> list[str]:
     lines = [
         "| Class | Expected | Drawn | Total | Matched | Within 0.1 sp, y "
         "| Within 0.1 sp, both | Unmatched (reference + ours) "
-        "| Mean signed y error, sp |",
-        "| --- " + "| ---: " * 8 + "|",
+        "| Mean signed y error, sp | Colliding signs (reference / ours) |",
+        "| --- " + "| ---: " * 9 + "|",
     ]
     overall = {key: sum(totals[name][key] for name in totals) for key in SIGN_FIGURES}
     for name, values in [*totals.items(), ("All", overall)]:
@@ -1116,7 +1136,8 @@ def sign_table(totals: dict[str, dict]) -> list[str]:
         lines.append(
             f"| {name} | {values['expected']} | {values['drawn']} | {values['total']} "
             f"| {values['matched']} | {values['within_y']} | {values['within_both']} "
-            f"| {values['unmatched']} | {error} |"
+            f"| {values['unmatched']} | {error} "
+            f"| {values['hits_ref']} / {values['hits_ours']} |"
         )
     return lines
 
