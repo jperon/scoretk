@@ -4391,3 +4391,34 @@ signs. The synthetic scores `scripts/oracle/engrave/signes/` feed it and are
 totalled apart from the corpus. **The engraver must write MuseScore's class
 names** (`ItemKind::as_str`) for a new sign to be measured. Grouping and
 pairing rules: the oracle's `README.md`.
+
+## 62. SVG for a host that composes the page (svg-options, 2026-12-23)
+
+SILE's SVG reader ignores `<text>`, so lyrics and titles disappeared.
+`scoretk-render-svg/src/options.rs`:
+
+- `render_page_with(list, spec, &SvgOptions { text_outlines, background })`.
+  `render_page` uses the defaults (`false`, `true`); its output did not change.
+- `text_outlines`: each character is a `<path>` of the Edwin subset
+  (`TEXT_EDGES`), same class, origin and size, scaled as the raster backend
+  does. Italic stays upright (no italic face in the subset). A character
+  missing from the subset draws nothing, as in the raster: white space writes
+  no element, anything else an empty `<path data-missing="U+XXXX">`.
+- `render_systems(list, spec, &options) -> Vec<SystemSvg>`: one drawing per
+  system of the page, `viewBox` cropped to its ink in page coordinates, size in
+  mm at page scale. `x`, `y`, `width`, `height` give the box in the page (also
+  the `viewBox`); `staff_top` (`data-staff-top`) is the centre of the topmost
+  staff line drawn, so a staff without lines is skipped. A system without ink
+  gives nothing.
+- The box is computed from the outlines: slurs and ties are sampled (their
+  control hull is much taller than the ink). With `<text>`, an italic run gets
+  a slant margin, but a viewer using another font than Edwin may overflow.
+
+Title frame: its items are pushed before any placement and carry
+`SourceRef::none()`, which **reads as system 0** (`system_index()` returns
+`Some(0)`, so `render_page` writes them inside the system 0 group).
+`render_systems` drops the leading run of such `ItemKind::Text` items.
+
+Facade: `write_svg_with_render_options`, `engrave_page_svg_with`,
+`engrave_page_system_svgs`. CLI: `docs/agents/scoretk.md` § 4. The wasm and FFI
+contracts are unchanged.

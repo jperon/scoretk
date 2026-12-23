@@ -112,6 +112,8 @@ pub use scoretk_engrave::{
 };
 #[cfg(feature = "lilypond-import")]
 pub use scoretk_lilypond_import::{LyReadOptions, ScoreCandidate, ScoreCandidates};
+#[cfg(feature = "engrave")]
+pub use scoretk_render_svg::{SvgOptions, SystemSvg};
 
 /// Types de la carte des temps, réexportés pour les consommateurs de
 /// [`write_playback`] (wasm, CLI) sans dépendre directement de
@@ -352,6 +354,18 @@ pub fn write_svg_with_options(
     hooks::write_svg_with_options(score, options, page)
 }
 
+/// Comme [`write_svg_with_options`], avec des options de rendu SVG : texte en
+/// contours, fond de page. [`SvgOptions::default`] donne la même sortie.
+#[cfg(feature = "engrave")]
+pub fn write_svg_with_render_options(
+    score: &Score,
+    options: &EngraveOptions,
+    page: usize,
+    render: &SvgOptions,
+) -> Result<Vec<u8>> {
+    hooks::write_svg_with_render_options(score, options, page, render)
+}
+
 /// Prend possession du score et renvoie un handle qui peut être relayouté
 /// à une autre largeur sans relire la source (feature `engrave`).
 #[cfg(feature = "engrave")]
@@ -373,6 +387,23 @@ pub fn write_layout_with_options(
 #[cfg(feature = "engrave")]
 pub fn engrave_page_svg(engraver: &Engraver, page: usize) -> Vec<u8> {
     scoretk_render_svg::render_page(&engraver.page(page), engraver.spec()).into_bytes()
+}
+
+/// Comme [`engrave_page_svg`], avec des options de rendu SVG.
+#[cfg(feature = "engrave")]
+pub fn engrave_page_svg_with(engraver: &Engraver, page: usize, render: &SvgOptions) -> Vec<u8> {
+    scoretk_render_svg::render_page_with(&engraver.page(page), engraver.spec(), render).into_bytes()
+}
+
+/// Un SVG par système d'une page gravée, dans l'ordre, recadré sur son encre
+/// (sans le cadre de titre). Voir [`SystemSvg`].
+#[cfg(feature = "engrave")]
+pub fn engrave_page_system_svgs(
+    engraver: &Engraver,
+    page: usize,
+    render: &SvgOptions,
+) -> Vec<SystemSvg> {
+    scoretk_render_svg::render_systems(&engraver.page(page), engraver.spec(), render)
 }
 
 /// Décrit une page d'un handle déjà gravé en JSON (sans reconstruire la

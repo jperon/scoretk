@@ -52,6 +52,8 @@ use scoretk_core::model::Score;
 use scoretk_engrave::{EngraveOptions, Engraver};
 #[cfg(feature = "lilypond-import")]
 use scoretk_lilypond_import::{LyReadOptions, ScoreCandidates};
+#[cfg(feature = "engrave")]
+use scoretk_render_svg::SvgOptions;
 
 use crate::error::Error;
 use crate::format::Format;
@@ -567,6 +569,22 @@ pub(crate) fn write_svg_with_options(
     let engraver = Engraver::from_score_with_options(score, options)
         .map_err(|error| Error::Engrave(error.to_string()))?;
     Ok(scoretk_render_svg::render_page(&engraver.page(page), engraver.spec()).into_bytes())
+}
+
+/// Grave une page avec des options de gravure et de rendu explicites.
+#[cfg(feature = "engrave")]
+pub(crate) fn write_svg_with_render_options(
+    score: &Score,
+    options: &EngraveOptions,
+    page: usize,
+    render: &SvgOptions,
+) -> Result<Vec<u8>> {
+    let engraver = Engraver::from_score_with_options(score, options)
+        .map_err(|error| Error::Engrave(error.to_string()))?;
+    Ok(
+        scoretk_render_svg::render_page_with(&engraver.page(page), engraver.spec(), render)
+            .into_bytes(),
+    )
 }
 
 /// Grave une page en JSON avec des options explicites.

@@ -34,7 +34,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 // Measuring allocator behind `memory-report` only: the delivered CLI never
 // links dhat (see docs/agents/engraving.md, "Resource budget (Kobo Mini)").
@@ -180,6 +180,20 @@ struct Cli {
     /// Sortie SVG : page à graver, à partir de 0 (par défaut : la première)
     #[arg(long, value_name = "N")]
     page: Option<usize>,
+
+    /// Sortie SVG : écrire les textes en contours `<path>` au lieu de `<text>`
+    /// (lecteurs SVG qui ignorent `<text>`, comme celui de SILE)
+    #[arg(long)]
+    svg_outlines: bool,
+
+    /// Sortie SVG : ne pas peindre le fond blanc
+    #[arg(long)]
+    svg_no_background: bool,
+
+    /// Sortie SVG : un fichier par système (`sortie-1.svg`, `sortie-2.svg`…),
+    /// numérotés sur toutes les pages, recadrés sur leur encre et sans titres
+    #[arg(long, conflicts_with = "page")]
+    svg_systems: bool,
 
     /// Gravure : écrit la description JSON de la page au lieu du SVG
     #[arg(long)]
@@ -336,6 +350,14 @@ fn main() -> ExitCode {
         }
     };
 
+    if (cli.svg_outlines || cli.svg_no_background || cli.svg_systems) && to != Some(Format::Svg) {
+        usage_error("--svg-outlines, --svg-no-background et --svg-systems exigent une sortie SVG");
+    }
+    let render = scoretk::SvgOptions {
+        text_outlines: cli.svg_outlines,
+        background: !cli.svg_no_background,
+    };
+
     // Options d'import MIDI explicites (`MidiOperations`) : la CLI les
     // transmet telles quelles, ce qui permet de reproduire une configuration
     // de référence MuseScore.
@@ -487,8 +509,11 @@ fn main() -> ExitCode {
         if let Err(error) = handle.relayout(&engrave_options) {
             return fail(&format!("{input} → nouvelle mise en page : {error}"));
         }
-        let output = scoretk::engrave_page_svg(&handle, cli.page.unwrap_or(0));
         warn_omitted(omitted);
+        if cli.svg_systems {
+            return write_systems(&handle, &render, cli.output.as_deref());
+        }
+        let output = scoretk::engrave_page_svg_with(&handle, cli.page.unwrap_or(0), &render);
         return match cli.output.as_deref() {
             None | Some("-") => write_stdout(&output),
             Some(path) => write_file(path, &output),
@@ -509,8 +534,22 @@ fn main() -> ExitCode {
     }
 
     let to = to.expect("format de sortie exigé hors --layout-json");
+    if cli.svg_systems {
+        let omitted = omitted_summary(&score, &engrave_options);
+        let handle = match scoretk::engrave(score, &engrave_options) {
+            Ok(handle) => handle,
+            Err(error) => return fail(&format!("{input} → gravure : {error}")),
+        };
+        warn_omitted(omitted);
+        return write_systems(&handle, &render, cli.output.as_deref());
+    }
     let output = if to == scoretk::Format::Svg {
-        match scoretk::write_svg_with_options(&score, &engrave_options, cli.page.unwrap_or(0)) {
+        match scoretk::write_svg_with_render_options(
+            &score,
+            &engrave_options,
+            cli.page.unwrap_or(0),
+            &render,
+        ) {
             Ok(output) => {
                 warn_omitted(omitted_summary(&score, &engrave_options));
                 output
@@ -528,6 +567,55 @@ fn main() -> ExitCode {
         None | Some("-") => write_stdout(&output),
         Some(path) => write_file(path, &output),
     }
+}
+
+/// Erreur d'usage (code 2), au format de `clap`.
+fn usage_error(message: &str) -> ! {
+    Cli::command()
+        .error(clap::error::ErrorKind::ArgumentConflict, message)
+        .exit()
+}
+
+/// `--svg-systems` : un fichier par système, numérotés à partir de 1 sur
+/// toutes les pages ; la sortie standard n'en accepte qu'un.
+fn write_systems(
+    engraver: &scoretk::Engraver,
+    render: &scoretk::SvgOptions,
+    output: Option<&str>,
+) -> ExitCode {
+    let drawings: Vec<_> = (0..engraver.page_count())
+        .flat_map(|page| scoretk::engrave_page_system_svgs(engraver, page, render))
+        .collect();
+    let Some(path) = output.filter(|path| *path != "-") else {
+        return match drawings.as_slice() {
+            [] => ExitCode::SUCCESS,
+            [only] => write_stdout(only.svg.as_bytes()),
+            _ => usage_error(
+                "--svg-systems : plusieurs systèmes, précisez un fichier de sortie avec -o",
+            ),
+        };
+    };
+    for (index, drawing) in drawings.iter().enumerate() {
+        let file = numbered_path(Path::new(path), index + 1);
+        if let Err(error) = std::fs::write(&file, &drawing.svg) {
+            return fail(&format!(
+                "écriture de {} impossible : {error}",
+                file.display()
+            ));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// `dossier/x.svg` → `dossier/x-N.svg`.
+fn numbered_path(path: &Path, number: usize) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_os_string();
+    name.push(format!("-{number}"));
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    path.with_file_name(name)
 }
 
 /// Lit l'entrée : fichier, ou entrée standard pour `-`.

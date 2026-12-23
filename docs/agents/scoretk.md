@@ -232,6 +232,8 @@ scoretk input.ly --ly-score 2 -o out.xml   # lit le candidat d'index 2
 scoretk input.mscx -o output.abc           # MuseScore → ABC
 scoretk input.abc -o output.musicxml       # ABC → MusicXML
 scoretk input.musx -o output.musicxml      # Finale .musx → MusicXML (lecture)
+scoretk input.mscx -o page.svg --svg-outlines --svg-no-background
+scoretk input.mscx -o sys.svg --svg-systems # sys-1.svg, sys-2.svg…
 cat input.mscx | scoretk - --from mscx --to musicxml
 scoretk --list-formats                      # supported formats and directions
 scoretk --version                           # version + licence (GPL-3.0-only)
@@ -251,6 +253,11 @@ scoretk --version                           # version + licence (GPL-3.0-only)
   recommended index, without converting. `--ly-score N` reads that candidate
   instead of the recommendation; an unknown index is a conversion error. Both
   work with the disk resolver for `\include` and with stdin for the list.
+- SVG output only (usage error otherwise): `--svg-outlines` (text as
+  `<path>`), `--svg-no-background`, `--svg-systems` (one cropped file per
+  system of every page, `x-1.svg`, `x-2.svg`…; not with `--page`; standard
+  output only when there is a single system). Details:
+  `docs/agents/engraving.md` § 62.
 
 Exit codes (also in `scoretk --help`):
 
