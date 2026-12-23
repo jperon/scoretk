@@ -4402,8 +4402,21 @@ the final line (`Rest::getSymbol`, `updateSymbol`), and dots use
 `Rest::getDotline` and `symWidthNoLedgerLines + dotNoteDistance`
 (`restlayout.cpp:167-176`).
 
-Not ported: `checkFullMeasureRestCollisions`, `alignRests` and the beam
-branch of `resolveRestVSRest` (rests are never beamed in this model).
+Collisions are resolved in staff coordinates (the staff limits decide the
+half-space moves and the ledger-line variants). The rests of a voice that
+follow each other are then aligned on the outermost one (`alignRests`,
+`computeRestGroups`), and a full-measure rest is moved by whole lines away
+from the other voices (`checkFullMeasureRestCollisions`); its glyph box, not
+its origin, is centred (`measurelayout.cpp:1501-1514`). The measure shape used
+there holds chords and rests only (no hooks, ledger lines, clefs or
+signatures). Not ported: the beam branch of `resolveRestVSRest` (rests are
+never beamed in this model).
+
+Known differences on `voices`, `moonlight` and `layout_elements`: our Leland
+rest glyphs are not the size of the 4.7.4 ones; system breaks differ, so
+`scripts/oracle/engrave/compare.py` mispairs rests of `moonlight`; the two
+extra rests of `layout_elements` are a repeated measure whose content is drawn
+in place of the measure-repeat sign (see section 60).
 `computeVoiceOffset`'s cancellation for an invisible matching rest in voice
 2 and the slash-notation exception need visibility/slash flags the atom does
 not carry, and the `measure` flag approximates `Rest::isFullMeasureRest()`

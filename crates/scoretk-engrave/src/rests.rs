@@ -37,6 +37,7 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::atoms::{has_stem, rest_name, Atom, AtomKind, NoteAtom};
 use crate::grace::{intrinsic_mag, scaled, stem_left};
 use crate::style::{DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, SP, STEM_WIDTH};
+use scoretk_core::model::BeamMode;
 
 /// Staff lines of the engraved staves. // `StaffType::lines()`: the page only
 /// draws five-line staves.
@@ -815,16 +816,130 @@ pub(crate) fn plan_rest_offsets(
             );
         }
     }
+    align_rests(events, offset_voices, skipped, &clearance, &mut offsets);
     offsets
+}
+
+/// Brings the rests of one voice that follow each other to the outermost of
+/// their positions, within the clearance left by the collision pass.
+///
+/// // Port of `RestLayout::alignRests`, `computeRestGroups` and
+/// `computeInterruptionPoints` (`restlayout.cpp:415-575`). Invisible and gap
+/// rests are not in the event list: the tick hole they leave ends the group.
+fn align_rests(
+    events: &[(i32, &Atom)],
+    offset_voices: &[bool],
+    skipped: &[bool],
+    clearance: &[RestClearance],
+    offsets: &mut [i32],
+) {
+    let drawn = |index: usize| !skipped.get(index).copied().unwrap_or(false);
+    let is_rest = |index: usize| matches!(events[index].1.kind, AtomKind::Rest { .. });
+    let mut order: Vec<usize> = (0..events.len())
+        .filter(|&index| {
+            (is_rest(index) || events[index].1.chord.is_some()) && !events[index].1.grace
+        })
+        .collect();
+    order.sort_by_key(|&index| {
+        let event = events[index].1;
+        (event.measure, event.voice, event.tick)
+    });
+    // A merged rest interrupts every voice at its start and end.
+    let mut merged_points = Vec::new();
+    for &index in order.iter().filter(|&&index| !drawn(index)) {
+        let (start, end) = event_span(events[index].1);
+        merged_points.push((events[index].1.measure, start));
+        merged_points.push((events[index].1.measure, end));
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut previous: Option<usize> = None;
+    let mut group_open = false;
+    for &index in &order {
+        let event = events[index].1;
+        let start = i64::from(event.tick);
+        let prior = previous
+            .map(|previous| (previous, events[previous].1))
+            .filter(|(_, prior)| prior.measure == event.measure && prior.voice == event.voice);
+        previous = Some(index);
+        // `interruptHere`: a value longer than an eighth, or a beam start;
+        // never a rest following another rest.
+        let interrupts = match prior {
+            None => true,
+            Some((prior_index, prior)) => {
+                (event_span(prior).1 < start)
+                    || (!(is_rest(index) && is_rest(prior_index))
+                        && (event.ticks > 240 || event.beam_mode == BeamMode::Begin))
+            }
+        };
+        if interrupts || merged_points.contains(&(event.measure, start)) {
+            group_open = false;
+        }
+        if !is_rest(index) || !drawn(index) {
+            continue;
+        }
+        if !group_open {
+            groups.push(Vec::new());
+            group_open = true;
+        }
+        if let Some(group) = groups.last_mut() {
+            group.push(index);
+        }
+    }
+    let has_other_voices = |measure: usize| {
+        order
+            .iter()
+            .any(|&index| events[index].1.measure == measure && events[index].1.voice >= 1)
+    };
+    for group in groups {
+        if group.len() <= 1 || !has_other_voices(events[group[0]].1.measure) {
+            continue;
+        }
+        let upwards = events[group[0]].1.voice == 0;
+        let y = |index: usize, offsets: &[i32]| {
+            rest_base_y(events[index].1, 0, offset_voices[index]) + offsets[index]
+        };
+        let positions = group.iter().map(|&index| y(index, offsets));
+        let Some(outer) = (if upwards {
+            positions.min()
+        } else {
+            positions.max()
+        }) else {
+            continue;
+        };
+        for &index in &group {
+            // Measure rests are left out of the collision pass: no room.
+            let room = if matches!(events[index].1.kind, AtomKind::Rest { measure: true, .. }) {
+                0
+            } else if upwards {
+                clearance[index].above
+            } else {
+                clearance[index].below
+            };
+            let room = (room - 1).max(0) * SP;
+            let required = outer - y(index, offsets);
+            offsets[index] += if required.abs() <= room {
+                required
+            } else if upwards {
+                -room
+            } else {
+                room
+            };
+        }
+    }
 }
 
 /// Left edge of a full-measure rest, centred between the header and the end
 /// of the measure. // Port of `measurelayout.cpp:1479-1482, 1501-1514`.
 pub(crate) fn full_rest_x(header_end: i32, measure_end: i32, name: &str) -> i32 {
-    let width = glyph(name)
-        .map(|glyph| units_to_fixed(glyph.bbox[2] - glyph.bbox[0]))
-        .unwrap_or(SP);
-    header_end + ((measure_end - header_end - width) / 2).max(0)
+    // The left edge of the glyph box is centred, not its origin: the
+    // ledger-line variants start left of it.
+    let (left, width) = glyph(name)
+        .map(|glyph| {
+            let [x0, _, x1, _] = glyph.bbox;
+            (units_to_fixed(x0), units_to_fixed(x1 - x0))
+        })
+        .unwrap_or((0, SP));
+    header_end + ((measure_end - header_end - width) / 2).max(0) - left
 }
 
 /// Moves the full-measure rest of one measure, by whole lines, away from the
@@ -1075,5 +1190,37 @@ mod tests {
         let events = [(4 * SP, &rest), (4 * SP, &high)];
         let offsets = plan_rest_offsets(&events, &[true, false], &[None, None], &[]);
         assert_eq!(offsets[0], -9 * HALF_SP);
+    }
+
+    /// Rests following each other in a voice share the outermost position
+    /// (`RestLayout::alignRests`, `restlayout.cpp:415-447`).
+    #[test]
+    fn consecutive_rests_of_a_voice_are_aligned() {
+        let rest = |duration, tick, ticks| Atom {
+            tick,
+            ticks,
+            voice: 1,
+            ..Atom::at_segment(
+                4 * SP,
+                AtomKind::Rest {
+                    duration,
+                    dots: 0,
+                    measure: false,
+                },
+                0,
+            )
+        };
+        let (quarter, half) = (rest(4, 0, 480), rest(3, 480, 960));
+        let mut low = chord(false, false);
+        low.ticks = 480;
+        if let Some(chord) = low.chord.as_mut() {
+            chord.notes.truncate(1);
+            chord.notes[0].line = 10;
+        }
+        let events = [(4 * SP, &quarter), (8 * SP, &half), (4 * SP, &low)];
+        let offsets = plan_rest_offsets(&events, &[true, true, false], &[None; 3], &[]);
+        let y = |index: usize| rest_base_y(events[index].1, 0, true) + offsets[index];
+        assert!(offsets[0] > 0, "the chord pushes the first rest down");
+        assert_eq!(y(1), y(0));
     }
 }
