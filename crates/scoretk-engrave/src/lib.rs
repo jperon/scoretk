@@ -1911,9 +1911,22 @@ mod tests {
             .map(|item| item.origin())
             .collect();
         assert!(bar_x.len() >= 2, "each staff must end with a bar line");
+        // The system now begins with one continuous bar line
+        // (`createSystemBeginBarLine`, `measurelayout.cpp:2843-2884`), left of
+        // every other bar line; this test compares the final ones.
+        let start_x = bar_x.iter().map(|bar| bar.0).min().unwrap();
+        assert_eq!(
+            bar_x.iter().filter(|bar| bar.0 == start_x).count(),
+            1,
+            "one continuous start bar line: {bar_x:?}"
+        );
         // A final bar line draws a thin stroke and a thick one one
         // `barlineSeparation` apart; both staves draw both at the same x.
-        let mut xs: Vec<i32> = bar_x.iter().map(|bar| bar.0).collect();
+        let mut xs: Vec<i32> = bar_x
+            .iter()
+            .filter(|bar| bar.0 != start_x)
+            .map(|bar| bar.0)
+            .collect();
         xs.sort_unstable();
         assert_eq!(xs.len(), 4, "two strokes on each of two staves: {bar_x:?}");
         assert_eq!(xs[0], xs[1], "thin strokes must share x: {bar_x:?}");

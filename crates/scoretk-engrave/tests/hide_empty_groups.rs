@@ -144,10 +144,12 @@ fn a_narrowed_group_loses_its_brace_like_a_fully_hidden_one() {
     // `systemlayout.cpp:2398-2408`), like the second, entirely hidden group.
     assert_eq!(brace_boxes(&page, 1).len(), 0);
     let system = &engraver.systems()[1];
-    let staff_top = system.y + system.staff_offsets[0];
+    let last_staff_top = system.y + system.staff_offsets[1];
 
-    // The spanning bar line follows the same visible staves: one stroke
-    // across the remaining staff of the first group, none for the hidden one.
+    // The system-initial bar line spans every visible staff, not the groups:
+    // `createSystemBeginBarLine` (`measurelayout.cpp:2846-2858`) counts the
+    // system's visible staves and sets `setSpanStaff(true)` on each bar line,
+    // whatever `barLineSpan` says.
     let barlines = on_system(&page, 1)
         .into_iter()
         .filter(|item| item.kind == ItemKind::BarLine)
@@ -161,7 +163,7 @@ fn a_narrowed_group_loses_its_brace_like_a_fully_hidden_one() {
     let at_start = barlines.iter().filter(|box_| box_.0 == initial.0).count();
     assert_eq!(at_start, 1, "one spanning bar line, not one per group");
     assert!(
-        (initial.3 - (staff_top + SP * 4)).abs() <= SP / 2,
+        (initial.3 - (last_staff_top + SP * 4)).abs() <= SP / 2,
         "the spanning bar line ends on the last visible staff: {initial:?}"
     );
 
