@@ -4485,15 +4485,17 @@ Rules worth knowing:
   mutes and snap pizzicato go above (`articulationAnchorOther` = TOP).
 - MuseScore 4.1+ draws accent+staccato, tenuto+accent, tenuto+staccato and
   marcato+staccato/tenuto as **one** glyph, but the MuseScore reader keeps the
-  two halves in the model. For a source of `mscVersion` 4.10 or later the
-  engraver joins adjacent pairs again (same anchor and direction); older
-  files and other formats keep two signs (`compatutils.cpp:445`).
+  two halves in the model, and older files are split on load
+  (`compatutils.cpp:445`). The engraver joins adjacent pairs (same anchor and
+  direction) only when `metadata.msc_version` is 4.10 or later.
 
 Limits:
 
-- Two signs that are really separate in a 4.1+ source (possible in the
-  synthetic `signe-articulations`, not from the MuseScore UI) are drawn
-  combined too.
+- **The MuseScore reader does not fill `msc_version` from the root
+  `<museScore version>`** (only from a `mscVersion` meta tag, which MuseScore
+  does not normally write). So a real 4.1+ `.mscx`/`.mscz` with a combined
+  symbol is currently drawn as two stacked signs. The gate takes effect once
+  the reader provides the version.
 - Slur ends keep the engraver's 0.5 sp head anchor instead of MuseScore's
   0.9 sp (`slurtielayout.cpp:570`), so a sign that `layoutArticulations3`
   moves away from a slur can stop short by about 0.4 sp.
@@ -4505,3 +4507,20 @@ Limits:
   individual sign.
 - `avoidCollisions` is the engraver's simplified slur pass, so a slur's shape
   over signs differs from MuseScore's.
+
+Measured (`scripts/oracle/engrave`, `Articulation` row):
+
+| Set | Expected | Drawn | Matched | Within 0.1 sp vertically |
+|---|---|---|---|---|
+| corpus, before | 28 | 0 | 0 | 0 |
+| corpus, after | 28 | 28 | 26 | 20 |
+| `signe-*`, before | 50 | 0 | 0 | 0 |
+| `signe-*`, after | 50 | 54 | 48 | 37 |
+
+- The corpus misses come from 3.x scores, which MuseScore draws with
+  Emmentaler (`legacy-style-defaults-v3.mss`) and the engraver with Leland:
+  six tenutos of `timesig-05` are 0.10 sp off (taller dot), and the two
+  accents of `voices` are not paired (glyph 1.80 x 1.01 against 1.45 x 0.94).
+- On `signe-articulations` the oracle pairs by x, which the fixed horizontal
+  spacing crosses. Paired in score order, the differences are the four
+  combined signs (see above) and one accent 0.35 sp off under a slur end.
