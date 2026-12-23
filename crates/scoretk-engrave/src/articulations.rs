@@ -3,7 +3,9 @@
 // Copyright (C) 2026 jperon
 //
 // Port of `src/engraving/rendering/score/chordlayout.cpp`
-// (`layoutArticulations`) and `src/engraving/dom/articulation.cpp` of
+// (`layoutArticulations`, `layoutArticulations2`),
+// `src/engraving/rendering/score/autoplace.cpp`
+// (`autoplaceSegmentElement`) and `src/engraving/dom/articulation.cpp` of
 // MuseScore Studio 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and
 // others, modified (rewritten in Rust) in 2026.
 //
@@ -34,7 +36,7 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
 use crate::atoms::{has_stem, Atom, MeasureAtom};
 use crate::curves::CurveKind;
-use crate::display::{DisplayItem, DisplayList, ItemKind};
+use crate::display::{CurvePath, DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, scaled};
 use crate::layout::mirrored_heads;
 use crate::style::{HALF_SP, SP, STEM_WIDTH};
@@ -49,6 +51,13 @@ const MIN_DISTANCE: i32 = SP * 4 / 10;
 /// `chordlayout.cpp:781-800`).
 const TENUTO_TIE_DISTANCE: i32 = SP * 6 / 10;
 const STACCATO_TIE_DISTANCE: i32 = SP * 4 / 10;
+
+/// The kern of an accent on the staccato under or over it, outside the staff
+/// (`layoutArticulations2`, `chordlayout.cpp:1019`).
+const STACCATO_ACCENT_KERN: i32 = SP * 2 / 10;
+
+/// A box, `(left, top, right, bottom)`.
+type Box4 = (i32, i32, i32, i32);
 
 /// The symbol of an articulation (`SymId` without its `Above`/`Below`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +174,19 @@ impl Symbol {
                 | Self::Stopped
                 | Self::SnapPizzicato
         )
+    }
+
+    /// `Articulation::isStaccato`, combined signs included.
+    fn staccato(self) -> bool {
+        matches!(
+            self,
+            Self::Staccato | Self::AccentStaccato | Self::TenutoStaccato | Self::MarcatoStaccato
+        )
+    }
+
+    /// `Articulation::isAccent`.
+    fn accent(self) -> bool {
+        matches!(self, Self::Accent | Self::AccentStaccato)
     }
 
     /// `AnchorGroup::OTHER` (`articulation.cpp:357-422`), anchored by
@@ -344,6 +366,23 @@ impl Sign {
     fn height(&self) -> i32 {
         self.bottom - self.top
     }
+
+    /// The boxes of the sign's shape (`TLayout::fillArticulationShape`,
+    /// `tlayout.cpp:919-985`): an accent is a wedge, three boxes growing
+    /// towards its tip.
+    fn shape(&self) -> Vec<Box4> {
+        let (x, width, height) = (self.x, self.width, self.height());
+        if self.symbol != Symbol::Accent {
+            return alloc::vec![(x, self.y + self.top, x + width, self.y + self.bottom)];
+        }
+        let (w3, h3) = (width / 3, height / 3);
+        let y = self.y - if self.up { height } else { 0 };
+        alloc::vec![
+            (x, y, x + w3, y + height),
+            (x + w3, y + h3, x + 2 * w3, y + 2 * h3),
+            (x + 2 * w3, y + h3 * 5 / 4, x + width, y + h3 * 7 / 4),
+        ]
+    }
 }
 
 /// Direction of one sign (`layoutArticulations`, `chordlayout.cpp:825-842`).
@@ -500,6 +539,175 @@ fn layout_close(chord: &Chord, sources: &[Source]) -> Vec<Sign> {
     signs
 }
 
+/// Places every sign that does not sit next to the note outside the staff,
+/// after the close ones.
+///
+/// // Port of `ChordLayout::layoutArticulations2`
+/// // (`chordlayout.cpp:1019-1176`).
+fn layout_outer(chord: &Chord, signs: &mut [Sign]) {
+    let head_x = chord.center_x();
+    let stem_x = chord.stem_side_x();
+    let scale = |distance| scaled(distance, chord.own);
+    let staff_height = (chord.lines - 1) * SP;
+    let half_head = chord.up_head().height / 2;
+    let mut chord_top = chord.up_head().line * HALF_SP - half_head;
+    let mut chord_bottom = chord.down_head().line * HALF_SP + half_head;
+    let mut staff_top = -scale(HEAD_DISTANCE);
+    let mut staff_bottom = staff_height + scale(HEAD_DISTANCE);
+    if let Some(stem) = chord.stem {
+        if chord.up {
+            chord_top = stem.end(true);
+        } else {
+            chord_bottom = stem.end(false);
+        }
+    }
+    chord_top -= scale(if chord.up {
+        STEM_DISTANCE
+    } else {
+        HEAD_DISTANCE
+    });
+    chord_bottom += scale(if chord.up {
+        HEAD_DISTANCE
+    } else {
+        STEM_DISTANCE
+    });
+    for sign in signs.iter().filter(|sign| sign.symbol.close_to_note()) {
+        if sign.up {
+            chord_top = sign.y - sign.height() - scale(MIN_DISTANCE);
+        } else {
+            chord_bottom = sign.y + sign.height() + scale(MIN_DISTANCE);
+        }
+    }
+    staff_top = staff_top.min(chord_top);
+    staff_bottom = staff_bottom.max(chord_bottom);
+
+    let mut staccato: Option<(bool, i32)> = None;
+    for sign in signs.iter_mut() {
+        let mut kern = 0;
+        if sign.symbol.staccato() {
+            staccato = Some((sign.up, sign.y));
+        } else {
+            if staccato.is_some_and(|(up, y)| {
+                sign.symbol.accent() && up == sign.up && (y <= 0 || y >= staff_height)
+            }) {
+                kern = STACCATO_ACCENT_KERN;
+            }
+            staccato = None;
+        }
+        if sign.symbol.close_to_note() {
+            continue;
+        }
+        // Above: `!chord->up() || !isBasicArticulation() ? headSideX :
+        // stemSideX`; below the mirror image.
+        let x = if chord.up == sign.up && sign.symbol.basic() {
+            stem_x
+        } else {
+            head_x
+        };
+        sign.x = x - sign.width / 2;
+        if sign.up {
+            sign.y = staff_top + kern;
+            staff_top = sign.y - sign.height() - scale(MIN_DISTANCE);
+        } else {
+            sign.y = staff_bottom - kern;
+            staff_bottom = sign.y + sign.height() + scale(MIN_DISTANCE);
+        }
+    }
+}
+
+/// Moves a sign away from what already occupies its side.
+///
+/// // Port of `Autoplace::autoplaceSegmentElement` (`autoplace.cpp:39-120`)
+/// // with `articulationMinDistance` and no horizontal clearance.
+fn autoplace(sign: &mut Sign, obstacles: &[Box4]) {
+    let mut overlap = i32::MIN;
+    for (x0, y0, x1, y1) in sign.shape() {
+        for &(left, top, right, bottom) in obstacles {
+            if x0 < right && left < x1 {
+                overlap = overlap.max(if sign.up { y1 - top } else { bottom - y0 });
+            }
+        }
+    }
+    if overlap > -MIN_DISTANCE {
+        let shift = overlap + MIN_DISTANCE;
+        sign.y += if sign.up { -shift } else { shift };
+    }
+}
+
+/// The boxes of one item between `left` and `right`, relative to the staff:
+/// slanted beams and curves are cut in slices.
+fn item_boxes(
+    item: &DisplayItem,
+    list: &DisplayList,
+    staff_y: i32,
+    (left, right): (i32, i32),
+    boxes: &mut Vec<Box4>,
+) {
+    let Some((x0, y0, x1, y1)) = item.bbox(list) else {
+        return;
+    };
+    if x1 <= left || right <= x0 {
+        return;
+    }
+    match item.geometry {
+        Geometry::Beam {
+            x1: from,
+            y1: from_y,
+            x2: to,
+            y2: to_y,
+            width,
+        } if to != from => {
+            let at = |x: i32| from_y + (to_y - from_y) * (x - from) / (to - from);
+            let (a, b) = (left.max(x0), right.min(x1));
+            boxes.push((
+                a,
+                at(a).min(at(b)) - staff_y,
+                b,
+                at(a).max(at(b)) + width - staff_y,
+            ));
+        }
+        Geometry::Curve(path) => curve_boxes(path, staff_y, boxes),
+        _ => boxes.push((x0, y0 - staff_y, x1, y1 - staff_y)),
+    }
+}
+
+/// Slices of a filled curve.
+fn curve_boxes(path: CurvePath, staff_y: i32, boxes: &mut Vec<Box4>) {
+    const SLICES: i64 = 16;
+    let point = |c1: (i32, i32), c2: (i32, i32), step: i64| {
+        let (t, u) = (step, SLICES - step);
+        let weights = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+        let mix = |values: [i32; 4]| {
+            let sum: i64 = values
+                .iter()
+                .zip(weights)
+                .map(|(&v, w)| i64::from(v) * w)
+                .sum();
+            (sum / (SLICES * SLICES * SLICES)) as i32
+        };
+        (
+            mix([path.start.0, c1.0, c2.0, path.end.0]),
+            mix([path.start.1, c1.1, c2.1, path.end.1]),
+        )
+    };
+    for step in 0..SLICES {
+        let points = [
+            point(path.c1, path.c2, step),
+            point(path.c1, path.c2, step + 1),
+            point(path.back1, path.back2, step),
+            point(path.back1, path.back2, step + 1),
+        ];
+        let xs = points.map(|p| p.0);
+        let ys = points.map(|p| p.1 - staff_y);
+        boxes.push((
+            xs.into_iter().min().unwrap_or(0),
+            ys.into_iter().min().unwrap_or(0),
+            xs.into_iter().max().unwrap_or(0),
+            ys.into_iter().max().unwrap_or(0),
+        ));
+    }
+}
+
 /// What the page pass knows of one staff on one system.
 pub(crate) struct StaffContext<'a> {
     /// The system's measure atoms of the staff.
@@ -512,6 +720,8 @@ pub(crate) struct StaffContext<'a> {
     pub lines: i32,
     pub mag: i32,
     pub part: usize,
+    /// First item of the staff in the display list.
+    pub staff_start: usize,
 }
 
 /// The chord event a grace note belongs to: itself otherwise.
@@ -623,6 +833,12 @@ fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
 
 /// Draws the articulations of one staff on one system.
 pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) {
+    // What is already drawn on the staff, except what MuseScore keeps out of
+    // the skyline here (staff and bar lines).
+    let staff_items = context.staff_start..out.items.len();
+    // The signs of the other segments are ignored by the autoplacement
+    // (`autoplace.cpp`).
+    let mut placed: Vec<((usize, u16), Box4)> = Vec::new();
     for (index, &(x, event)) in context.events.iter().enumerate() {
         if event.articulations.is_empty() {
             continue;
@@ -634,12 +850,39 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) {
         let Some(chord) = geometry(context, index) else {
             continue;
         };
+        let mut signs = layout_close(&chord, &list);
+        layout_outer(&chord, &mut signs);
+        let segment = (event.measure, event.segment);
+        let absolute = |(x0, y0, x1, y1): Box4| (x + x0, y0, x + x1, y1);
+        for sign in signs.iter().filter(|sign| sign.symbol.close_to_note()) {
+            placed.extend(sign.shape().into_iter().map(|b| (segment, absolute(b))));
+        }
+        for sign in signs.iter_mut().filter(|sign| !sign.symbol.close_to_note()) {
+            let span = (x + sign.x, x + sign.x + sign.width);
+            let mut obstacles = Vec::new();
+            for item in &out.items[staff_items.clone()] {
+                if !matches!(
+                    item.kind,
+                    ItemKind::StaffLine | ItemKind::BarLine | ItemKind::Text
+                ) {
+                    item_boxes(item, out, context.y, span, &mut obstacles);
+                }
+            }
+            obstacles.extend(
+                placed
+                    .iter()
+                    .filter(|(at, _)| *at == segment)
+                    .map(|&(_, b)| b),
+            );
+            let mut shifted = *sign;
+            shifted.x += x;
+            autoplace(&mut shifted, &obstacles);
+            sign.y = shifted.y;
+            placed.extend(sign.shape().into_iter().map(|b| (segment, absolute(b))));
+        }
         out.set_measure(event.measure, context.part);
         out.set_note(Some(event.id));
-        for sign in layout_close(&chord, &list) {
-            if !sign.symbol.close_to_note() {
-                continue;
-            }
+        for sign in &signs {
             if let Some(glyph) = glyph_index(sign.symbol.glyph(sign.up)) {
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::Articulation,
@@ -821,6 +1064,75 @@ mod tests {
         let full = close(&chord(&[6], true), Symbol::Staccato);
         assert!(small.width < full.width);
         assert!(near(center(small), center(full)));
+    }
+
+    fn outer(chord: &Chord, symbols: &[Symbol]) -> Vec<Sign> {
+        let sources: Vec<Source> = symbols.iter().map(|&s| sign(s)).collect();
+        let mut signs = layout_close(chord, &sources);
+        layout_outer(chord, &mut signs);
+        signs
+    }
+
+    #[test]
+    fn an_accent_goes_outside_the_staff() {
+        // `staffBotY = staffHeight + propertyDistanceHead`: F4 (line 7),
+        // stem up, accent below; F5 (line 0), stem down, above.
+        let below = outer(&chord(&[7], true), &[Symbol::Accent])[0];
+        assert!(!below.up);
+        assert_eq!(below.y, 4 * SP + HEAD_DISTANCE);
+        let above = outer(&chord(&[2], false), &[Symbol::Accent])[0];
+        assert!(above.up);
+        assert_eq!(above.y, -HEAD_DISTANCE);
+        // On the top line the head's edge rules.
+        let top = outer(&chord(&[0], false), &[Symbol::Accent])[0];
+        assert_eq!(top.y, -HALF_SP - HEAD_DISTANCE);
+        // Below a note under the staff, the head's edge rules.
+        let low = outer(&chord(&[11], true), &[Symbol::Accent])[0];
+        assert_eq!(low.y, 11 * HALF_SP + HALF_SP + HEAD_DISTANCE);
+    }
+
+    #[test]
+    fn on_the_stem_side_the_stem_tip_is_cleared() {
+        // `chordTopY = stem top - propertyDistanceStem` for a marcato, which
+        // goes above even on a stem-up chord, centred between stem and head.
+        let chord = chord(&[1], true);
+        let marcato = outer(&chord, &[Symbol::Marcato])[0];
+        assert_eq!(marcato.y, HALF_SP - 7 * HALF_SP - STEM_DISTANCE);
+        assert_eq!(marcato.x, chord.stem_side_x() - marcato.width / 2);
+        // A bow is not a basic articulation: centred on the head.
+        let bow = outer(&chord, &[Symbol::UpBow])[0];
+        assert_eq!(bow.x, chord.center_x() - bow.width / 2);
+    }
+
+    #[test]
+    fn a_second_outer_sign_stacks_beyond_the_first() {
+        // `staffTopY = a.y - a.height - minDist`.
+        let signs = outer(&chord(&[2], false), &[Symbol::Marcato, Symbol::UpBow]);
+        assert_eq!(signs[1].y, signs[0].y - signs[0].height() - MIN_DISTANCE);
+    }
+
+    #[test]
+    fn an_accent_outside_the_staff_kerns_on_the_staccato() {
+        // A staccato below A3 (line 11), then an accent: `stacAccentKern`
+        // 0.2 sp after the close sign's `minDist`.
+        let signs = outer(&chord(&[11], true), &[Symbol::Staccato, Symbol::Accent]);
+        let below = signs[0].y + signs[0].height() + MIN_DISTANCE;
+        assert_eq!(signs[1].y, below - STACCATO_ACCENT_KERN);
+        // Inside the staff there is no kern.
+        let signs = outer(&chord(&[5], true), &[Symbol::Staccato, Symbol::Accent]);
+        assert_eq!(signs[1].y, 4 * SP + HEAD_DISTANCE);
+    }
+
+    #[test]
+    fn autoplace_keeps_the_minimal_distance_to_what_is_there() {
+        let mut marcato = outer(&chord(&[2], false), &[Symbol::Marcato])[0];
+        let (y, x) = (marcato.y, marcato.x);
+        autoplace(&mut marcato, &[(x, -900, x + 100, 0)]);
+        assert_eq!(marcato.y, -900 - MIN_DISTANCE);
+        // Clear of it horizontally, nothing moves.
+        marcato.y = y;
+        autoplace(&mut marcato, &[(x - 500, -900, x, 0)]);
+        assert_eq!(marcato.y, y);
     }
 
     #[test]

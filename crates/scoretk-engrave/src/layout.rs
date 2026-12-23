@@ -5381,6 +5381,7 @@ pub fn build_page_with_skylines(
                             lines: i32::from(lines),
                             mag: staff_mag,
                             part,
+                            staff_start,
                         },
                     );
                 }
