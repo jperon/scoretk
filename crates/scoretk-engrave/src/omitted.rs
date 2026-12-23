@@ -631,7 +631,18 @@ impl Walk<'_> {
                     self.lose(Layers::METRIC, "volta", start, track);
                     continue;
                 }
-                SpannerType::Hairpin(_) => (Layers::EVENTS, "hairpin"),
+                // Wedges are drawn; the line forms need `TextLineBase`.
+                SpannerType::Hairpin(_) => {
+                    let line = spanner.hairpin.as_ref().is_some_and(|hairpin| {
+                        hairpin.line
+                            || !hairpin.begin_text.is_empty()
+                            || !hairpin.end_text.is_empty()
+                    });
+                    if !line {
+                        continue;
+                    }
+                    (Layers::EVENTS, "hairpin")
+                }
                 SpannerType::Ottava(_) => (Layers::EVENTS, "ottava"),
                 SpannerType::Pedal => (Layers::EVENTS, "pedal"),
                 SpannerType::TextLine => (Layers::EVENTS, "text-line"),
