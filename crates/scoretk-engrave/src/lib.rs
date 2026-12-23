@@ -77,6 +77,7 @@ mod rests;
 pub mod screen;
 pub mod skyline;
 mod slur_direction;
+mod snapping;
 pub mod spacing;
 pub mod staffs;
 pub mod style;

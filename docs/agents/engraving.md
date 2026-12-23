@@ -4606,8 +4606,7 @@ Not done:
 
 - Line forms (`line`, `begin_text`, `end_text`) need `TextLineBase`; they stay
   in `omitted_elements`.
-- Common alignment of dynamics and hairpins (`alignmentlayout.cpp`) and
-  centring between the staves of a piano (`systemlayout.cpp:3024-3130`).
+- Centring between the staves of a piano (`systemlayout.cpp:3024-3130`).
 - The model has no hairpin style values (3.x legacy defaults: `hairpinPosBelow`
   3.5 sp, height 1.2 sp), segment offsets, `voiceAssignment` or snapping flags.
   An explicit "below" cannot be told from the default. The 2.x and 3.x readers
@@ -4615,6 +4614,9 @@ Not done:
 
 Known differences:
 
+- A chain takes its outermost member, so a dynamic autoplaced too low drags its
+  hairpins with it: the `mf` of `hairpin_dynamic_inside` is 0.6 sp lower than
+  in MuseScore, which the alignment now passes on to the wedge.
 - The skyline follows the curve of a slur or a tie as MuseScore does
   (`curve_shape.rs`, port of `SlurTieLayout::fillShape`: 20 to 50 boxes along
   the middle curve, at least `2 · midThickness` thick in the middle). Our slurs
