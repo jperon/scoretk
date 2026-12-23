@@ -33,6 +33,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{NoteId, Placement, Score, SpannerNotation, SpannerType, Tick};
 
+use crate::articulations::EventSigns;
 use crate::atoms::{Atom, MeasureAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
@@ -336,13 +337,28 @@ struct Anchor {
     stem: Option<(i32, i32)>,
 }
 
+/// `articulationClearance` of `SlurTieLayout::avoidCollisions`
+/// (`slurtielayout.cpp:1294`).
+const ARTICULATION_CLEARANCE: i32 = SP / 5;
+/// `slurTipInwardAdjust` of `fixArticulations` (`slurtielayout.cpp:852`).
+const SLUR_TIP_INSET: i32 = SP / 10;
+
+/// A slur drawn on the system and the events it ends on.
+pub(crate) struct PlacedSlur {
+    /// Its item in the display list.
+    pub item: usize,
+    pub start: Option<usize>,
+    pub end: Option<usize>,
+    pub up: bool,
+}
+
 /// Draws the part of every curve that belongs to one system of one staff.
 ///
 /// `atoms` is the system's slice of the staff atoms, `grids` its shared
 /// horizontal grids, `events` the placed events (absolute x), `y` the top line
 /// of the staff and `left`/`right` the system's horizontal bounds.
 #[allow(clippy::too_many_arguments)]
-pub fn place_system(
+pub(crate) fn place_system(
     out: &mut DisplayList,
     atoms: &[MeasureAtom],
     events: &[(i32, &Atom)],
@@ -353,9 +369,11 @@ pub fn place_system(
     right: i32,
     part: usize,
     only: Option<CurveKind>,
-) {
+    signs: &[EventSigns],
+) -> Vec<PlacedSlur> {
+    let mut slurs = Vec::new();
     let Some(first_atom) = atoms.first() else {
-        return;
+        return slurs;
     };
     let first_measure = first_atom.ordinal;
     let last_measure = atoms.last().map_or(first_measure, |atom| atom.ordinal);
@@ -368,7 +386,7 @@ pub fn place_system(
         }
     }
     if curves.is_empty() {
-        return;
+        return slurs;
     }
     let mut placed_notes: Vec<(NoteIdentity, PlacedNote)> = Vec::new();
     let mut placed_events: Vec<PlacedEvent> = Vec::new();
@@ -419,7 +437,7 @@ pub fn place_system(
     {
         let over_beams = curve.kind == CurveKind::Slur
             && slur_over_beams(atoms, beam_ends, &placed_events, curve, curve.up);
-        place_curve(
+        slurs.extend(place_curve(
             out,
             curve,
             first_measure,
@@ -431,8 +449,10 @@ pub fn place_system(
             over_beams,
             &placed_notes,
             &placed_events,
-        );
+            signs,
+        ));
     }
+    slurs
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -448,12 +468,13 @@ fn place_curve(
     over_beams: bool,
     placed_notes: &[(NoteIdentity, PlacedNote)],
     placed_events: &[PlacedEvent],
-) {
+    signs: &[EventSigns],
+) -> Option<PlacedSlur> {
     let inside = |measure: usize| measure >= first_measure && measure <= last_measure;
     let start_inside = inside(curve.start.measure);
     let end_inside = inside(curve.end.measure);
     if !start_inside && !end_inside && curve.kind == CurveKind::Tie {
-        return;
+        return None;
     }
     let edge = |measure: usize| {
         if measure < first_measure {
@@ -498,15 +519,15 @@ fn place_curve(
         CurveKind::Slur if curve.up => -HALF_SP,
         CurveKind::Slur => HALF_SP,
     };
-    let start_y = start
+    let mut start_y = start
         .stem
         .map_or(staff_y + start.line * HALF_SP + head_offset, |point| {
             point.1
         });
-    let end_y = end
+    let mut end_y = end
         .stem
         .map_or(staff_y + end.line * HALF_SP + head_offset, |point| point.1);
-    let start_x = start.stem.map_or_else(
+    let mut start_x = start.stem.map_or_else(
         || {
             if start.inside {
                 start.x + head_right(start.head)
@@ -516,7 +537,7 @@ fn place_curve(
         },
         |point| point.0,
     );
-    let end_x = end.stem.map_or_else(
+    let mut end_x = end.stem.map_or_else(
         || {
             if end.inside {
                 end.x + head_left(end.head)
@@ -526,8 +547,22 @@ fn place_curve(
         },
         |point| point.0,
     );
+    // The chords carrying the two ends of a slur, for the articulations.
+    let event_of = |curve_end: CurveEnd, inside: bool| {
+        (inside && curve.kind == CurveKind::Slur)
+            .then(|| find_event(placed_events, curve_end).map(|event| event.index))
+            .flatten()
+    };
+    let start_event = event_of(curve.start, start.inside);
+    let end_event = event_of(curve.end, end.inside);
+    if let Some(chord) = start_event.and_then(|index| signs.get(index)) {
+        chord.anchor(curve.up, SLUR_TIP_INSET, &mut start_x, &mut start_y);
+    }
+    if let Some(chord) = end_event.and_then(|index| signs.get(index)) {
+        chord.anchor(curve.up, -SLUR_TIP_INSET, &mut end_x, &mut end_y);
+    }
     if end_x - start_x < SP / 4 {
-        return;
+        return None;
     }
     let mut extra = 0;
     let mut outline = shape(
@@ -542,6 +577,14 @@ fn place_curve(
     // `slurtielayout.cpp:2883`): raise the slur above the notes it crosses,
     // one shoulder step at a time instead of a full shape optimisation.
     if curve.kind == CurveKind::Slur {
+        // The signs of the chords under the slur, not of its own ends
+        // (`avoidCollisions`, `slurtielayout.cpp:1238-1243`).
+        let boxes: Vec<(i32, i32, i32, i32)> = signs
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| Some(index) != start_event && Some(index) != end_event)
+            .flat_map(|(_, chord)| chord.boxes())
+            .collect();
         for _ in 0..3 {
             let raise = slur_clearance(
                 &outline,
@@ -551,6 +594,7 @@ fn place_curve(
                 start_x,
                 end_x,
                 staff_y,
+                &boxes,
             );
             if raise <= 0 {
                 break;
@@ -568,6 +612,7 @@ fn place_curve(
     }
     out.set_measure(curve.start.measure.clamp(first_measure, last_measure), part);
     out.set_note(None);
+    let item = out.items.len();
     out.push(DisplayItem::curve(
         match curve.kind {
             CurveKind::Tie => ItemKind::Tie,
@@ -575,6 +620,12 @@ fn place_curve(
         },
         outline,
     ));
+    (curve.kind == CurveKind::Slur).then_some(PlacedSlur {
+        item,
+        start: start_event,
+        end: end_event,
+        up: curve.up,
+    })
 }
 
 /// `SlurTieLayout::isOverBeams` (`slurtielayout.cpp:1430-1476`): true when
@@ -620,6 +671,7 @@ fn slur_over_beams(
 
 /// How much the slur shoulder must rise to clear the notes, stems and beams
 /// under it.
+#[allow(clippy::too_many_arguments)] // the obstacles of one curve
 fn slur_clearance(
     path: &CurvePath,
     up: bool,
@@ -628,6 +680,7 @@ fn slur_clearance(
     start_x: i32,
     end_x: i32,
     staff_y: i32,
+    signs: &[(i32, i32, i32, i32)],
 ) -> i32 {
     let midpoint = |a: (i32, i32), b: (i32, i32)| ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
     // Central cubic controls: the mean of the two thickened edges.
@@ -635,7 +688,7 @@ fn slur_clearance(
     let c2 = midpoint(path.c2, path.back2);
     let margin = SP / 2;
     let mut raise = 0;
-    let mut check = |x: i32, top: i32, bottom: i32| {
+    let mut check = |x: i32, top: i32, bottom: i32, margin: i32| {
         if x <= start_x + SP / 2 || x >= end_x - SP / 2 {
             return;
         }
@@ -651,7 +704,7 @@ fn slur_clearance(
     };
     for (_, note) in notes {
         let line_y = staff_y + note.line * HALF_SP;
-        check(note.x, line_y - HALF_SP, line_y + HALF_SP);
+        check(note.x, line_y - HALF_SP, line_y + HALF_SP, margin);
     }
     for event in events {
         let Some(top_line) = event.notes.iter().map(|note| note.1).min() else {
@@ -667,6 +720,7 @@ fn slur_clearance(
             event.x,
             staff_y + top_line * HALF_SP - HALF_SP,
             staff_y + bottom_line * HALF_SP + HALF_SP,
+            margin,
         );
         // `slurPos` keeps the slur off the stems it crosses; a beamed stem
         // ends on the beam's centre line, and the margin covers its half
@@ -679,7 +733,12 @@ fn slur_clearance(
         }
         let anchor_line = if stem_up { bottom_line } else { top_line };
         let tip = staff_y + anchor_line * HALF_SP + if stem_up { -stem_len } else { stem_len };
-        check(stem_x(event, stem_up), tip, tip);
+        check(stem_x(event, stem_up), tip, tip, margin);
+    }
+    for &(left, top, right, bottom) in signs {
+        for x in [left, (left + right) / 2, right] {
+            check(x, top, bottom, ARTICULATION_CLEARANCE);
+        }
     }
     raise.max(0)
 }
@@ -1067,6 +1126,7 @@ mod tests {
             2000,
             0,
             None,
+            &[],
         );
         out.items
             .iter()

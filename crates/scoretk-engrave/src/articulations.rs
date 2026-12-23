@@ -5,7 +5,9 @@
 // Port of `src/engraving/rendering/score/chordlayout.cpp`
 // (`layoutArticulations`, `layoutArticulations2`),
 // `src/engraving/rendering/score/autoplace.cpp`
-// (`autoplaceSegmentElement`) and `src/engraving/dom/articulation.cpp` of
+// (`autoplaceSegmentElement`), `slurtielayout.cpp` (`fixArticulations`),
+// `chordlayout.cpp` (`layoutArticulations3`) and
+// `src/engraving/dom/articulation.cpp` of
 // MuseScore Studio 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and
 // others, modified (rewritten in Rust) in 2026.
 //
@@ -35,7 +37,7 @@ use scoretk_core::model::{Articulation, ArticulationAnchor, ArticulationType};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
 use crate::atoms::{has_stem, Atom, MeasureAtom};
-use crate::curves::CurveKind;
+use crate::curves::{CurveKind, PlacedSlur};
 use crate::display::{CurvePath, DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, scaled};
 use crate::layout::mirrored_heads;
@@ -708,6 +710,120 @@ fn curve_boxes(path: CurvePath, staff_y: i32, boxes: &mut Vec<Box4>) {
     }
 }
 
+/// The signs of one event, for the slurs that end on it or pass over it.
+/// Coordinates are those of the display list.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EventSigns {
+    chord_up: bool,
+    signs: Vec<PlacedSign>,
+}
+
+#[derive(Clone, Debug)]
+struct PlacedSign {
+    item: usize,
+    close: bool,
+    up: bool,
+    /// Horizontal centre, origin and height (`x() + width() / 2`, `y()`,
+    /// `height()`).
+    center: i32,
+    y: i32,
+    height: i32,
+    boxes: Vec<Box4>,
+}
+
+impl EventSigns {
+    pub(crate) fn boxes(&self) -> impl Iterator<Item = Box4> + '_ {
+        self.signs
+            .iter()
+            .flat_map(|sign| sign.boxes.iter().copied())
+    }
+
+    /// Moves a slur end past the signs next to the note on the slur's side of
+    /// the chord.
+    ///
+    /// // Port of `SlurTieLayout::fixArticulations`
+    /// // (`slurtielayout.cpp:852-890`); `inset` is `slurTipInwardAdjust`,
+    /// // signed by the end.
+    pub(crate) fn anchor(&self, slur_up: bool, inset: i32, x: &mut i32, y: &mut i32) {
+        let stem_side = self.chord_up == slur_up;
+        let direction = if slur_up { -1 } else { 1 };
+        for sign in &self.signs {
+            if !sign.close || (sign.up == self.chord_up) != stem_side {
+                continue;
+            }
+            *x = sign.center + inset;
+            let limit = sign.y + direction * (sign.height / 2 + HALF_SP);
+            *y = if sign.up {
+                (*y).min(limit)
+            } else {
+                (*y).max(limit)
+            };
+        }
+    }
+}
+
+/// How far the signs of a chord end have to move for a slur: negative is up.
+/// `None` when they are clear of it.
+///
+/// // Port of the distance of `ChordLayout::layoutArticulations3`
+/// // (`chordlayout.cpp:1184-1240`).
+fn slur_shift(boxes: &[Box4], sign_up: bool, slur: &[Box4], slur_up: bool) -> Option<i32> {
+    let mut clearance = i32::MAX;
+    let mut overlap = 0;
+    for &(x0, y0, x1, y1) in boxes {
+        for &(left, top, right, bottom) in slur {
+            if x0 >= right || left >= x1 {
+                continue;
+            }
+            clearance = clearance.min(if sign_up { top - y1 } else { y0 - bottom });
+            overlap = overlap.max(if slur_up { y1 - top } else { bottom - y0 });
+        }
+    }
+    (clearance < MIN_DISTANCE).then(|| {
+        let distance = MIN_DISTANCE + overlap;
+        if slur_up {
+            -distance
+        } else {
+            distance
+        }
+    })
+}
+
+/// Moves the outer signs of a slur's end chords away from it, each one
+/// carrying the signs listed after it.
+pub(crate) fn clear_slurs(out: &mut DisplayList, signs: &[EventSigns], slurs: &[PlacedSlur]) {
+    let mut signs = signs.to_vec();
+    for slur in slurs {
+        let Geometry::Curve(path) = out.items[slur.item].geometry else {
+            continue;
+        };
+        let mut curve = Vec::new();
+        curve_boxes(path, 0, &mut curve);
+        for index in [slur.start, slur.end].into_iter().flatten() {
+            let Some(event) = signs.get_mut(index) else {
+                continue;
+            };
+            for first in 0..event.signs.len() {
+                let sign = &event.signs[first];
+                if sign.close {
+                    continue;
+                }
+                let Some(shift) = slur_shift(&sign.boxes, sign.up, &curve, slur.up) else {
+                    continue;
+                };
+                for sign in &mut event.signs[first..] {
+                    out.items[sign.item].translate_y(shift);
+                    sign.y += shift;
+                    for b in &mut sign.boxes {
+                        b.1 += shift;
+                        b.3 += shift;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What the page pass knows of one staff on one system.
 pub(crate) struct StaffContext<'a> {
     /// The system's measure atoms of the staff.
@@ -832,7 +948,8 @@ fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
 }
 
 /// Draws the articulations of one staff on one system.
-pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) {
+pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec<EventSigns> {
+    let mut events = alloc::vec![EventSigns::default(); context.events.len()];
     // What is already drawn on the staff, except what MuseScore keeps out of
     // the skyline here (staff and bar lines).
     let staff_items = context.staff_start..out.items.len();
@@ -882,8 +999,22 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) {
         }
         out.set_measure(event.measure, context.part);
         out.set_note(Some(event.id));
+        events[index].chord_up = chord.up;
         for sign in &signs {
             if let Some(glyph) = glyph_index(sign.symbol.glyph(sign.up)) {
+                events[index].signs.push(PlacedSign {
+                    item: out.items.len(),
+                    close: sign.symbol.close_to_note(),
+                    up: sign.up,
+                    center: x + sign.x + sign.width / 2,
+                    y: context.y + sign.y,
+                    height: sign.height(),
+                    boxes: sign
+                        .shape()
+                        .into_iter()
+                        .map(|(x0, y0, x1, y1)| (x + x0, context.y + y0, x + x1, context.y + y1))
+                        .collect(),
+                });
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::Articulation,
                     glyph,
@@ -895,6 +1026,7 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) {
         }
         out.set_note(None);
     }
+    events
 }
 
 #[cfg(test)]
@@ -1133,6 +1265,48 @@ mod tests {
         marcato.y = y;
         autoplace(&mut marcato, &[(x - 500, -900, x, 0)]);
         assert_eq!(marcato.y, y);
+    }
+
+    fn signs_below(close: bool) -> EventSigns {
+        EventSigns {
+            chord_up: true,
+            signs: alloc::vec![PlacedSign {
+                item: 0,
+                close,
+                up: false,
+                center: 600,
+                y: 4000,
+                height: 320,
+                boxes: alloc::vec![(440, 4000, 760, 4320)],
+            }],
+        }
+    }
+
+    #[test]
+    fn a_slur_on_the_head_side_starts_beyond_the_staccato() {
+        // `a.y + a.height / 2 * __up + 0.5 sp * __up`, x on the sign's centre
+        // moved 0.1 sp inwards (`fixArticulations`).
+        let (mut x, mut y) = (1200, 3000);
+        signs_below(true).anchor(false, 102, &mut x, &mut y);
+        assert_eq!((x, y), (702, 4000 + 160 + HALF_SP));
+        // A slur on the stem side ignores a sign next to the head.
+        let (mut x, mut y) = (1200, 3000);
+        signs_below(true).anchor(true, 102, &mut x, &mut y);
+        assert_eq!((x, y), (1200, 3000));
+    }
+
+    #[test]
+    fn an_outer_sign_leaves_the_slur_its_minimal_distance() {
+        // `minDist + max(sShape.minVerticalDistance(aShape), 0)`.
+        let sign = [(0, 1000, 500, 1500)];
+        let inner = [(0, 400, 500, 500)];
+        assert_eq!(slur_shift(&sign, false, &inner, false), None);
+        let across = [(0, 800, 500, 1200)];
+        assert_eq!(
+            slur_shift(&sign, false, &across, false),
+            Some(MIN_DISTANCE + 200)
+        );
+        assert_eq!(slur_shift(&sign, true, &[(600, 0, 700, 9000)], true), None);
     }
 
     #[test]

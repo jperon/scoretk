@@ -5360,33 +5360,9 @@ pub fn build_page_with_skylines(
             let signed = events
                 .iter()
                 .any(|(_, event)| !event.articulations.is_empty());
-            let curve_passes: &[Option<crate::curves::CurveKind>] = if signed {
-                &[
-                    Some(crate::curves::CurveKind::Tie),
-                    Some(crate::curves::CurveKind::Slur),
-                ]
-            } else {
-                &[None]
-            };
-            for &pass in curve_passes {
-                if pass == Some(crate::curves::CurveKind::Slur) {
-                    crate::articulations::place_system(
-                        &mut out,
-                        &crate::articulations::StaffContext {
-                            atoms: system_atoms,
-                            events: &events,
-                            stems: &plan.stems,
-                            beam_ends: &plan.beam_ends,
-                            y,
-                            lines: i32::from(lines),
-                            mag: staff_mag,
-                            part,
-                            staff_start,
-                        },
-                    );
-                }
+            let draw_curves = |out: &mut DisplayList, only, signs: &[_]| {
                 crate::curves::place_system(
-                    &mut out,
+                    out,
                     system_atoms,
                     &events,
                     &plan.stems,
@@ -5395,13 +5371,31 @@ pub fn build_page_with_skylines(
                     left,
                     left + right,
                     part,
-                    pass,
+                    only,
+                    signs,
+                )
+            };
+            if signed {
+                draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
+                let signs = crate::articulations::place_system(
+                    &mut out,
+                    &crate::articulations::StaffContext {
+                        atoms: system_atoms,
+                        events: &events,
+                        stems: &plan.stems,
+                        beam_ends: &plan.beam_ends,
+                        y,
+                        lines: i32::from(lines),
+                        mag: staff_mag,
+                        part,
+                        staff_start,
+                    },
                 );
+                let slurs = draw_curves(&mut out, Some(crate::curves::CurveKind::Slur), &signs);
+                crate::articulations::clear_slurs(&mut out, &signs, &slurs);
+            } else {
+                draw_curves(&mut out, None, &[]);
             }
-            // N-olet numbers and brackets: chord-level items like the curves,
-            // placed on the same absolute grid and before the skylines so the
-            // directions and lyrics clear them (`TupletLayout::layout`,
-            // `tupletlayout.cpp:41-92`).
             crate::tuplet::place_system(
                 &mut out,
                 &events,
