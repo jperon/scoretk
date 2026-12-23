@@ -30,23 +30,39 @@ mkdir -p "$OUT/refs" "$OUT/progress"
 
 if [[ -n "${MSCORE:-}" ]]; then
   BIN="$MSCORE"
-  USE_NIX=0
 else
-  USE_NIX=1
-  BIN=mscore
+  # Resolve mscore once: spawning `nix shell` for every file is slow.
+  if ! BIN=$(nix shell nixpkgs#musescore -c sh -c 'command -v mscore') \
+      || [[ -z $BIN ]]; then
+    echo "erreur : mscore introuvable via nix shell nixpkgs#musescore" >&2
+    exit 1
+  fi
 fi
 
 version() {
   env -u LD_LIBRARY_PATH QT_QPA_PLATFORM=offscreen "$@" --version 2>/dev/null | head -1
 }
 
-if [[ $USE_NIX -eq 1 ]]; then
-  echo "MuseScore : $(version nix shell nixpkgs#musescore -c "$BIN")"
-else
-  echo "MuseScore : $(version "$BIN")"
-fi
+echo "MuseScore : $(version "$BIN")"
 
-export BIN OUT USE_NIX
+export BIN OUT
+
+# Pure-bash replacement for `compgen -G`, which the non-interactive bash of
+# the Nix shell does not provide: require at least one non-empty
+# `$id-<number>.svg`. An id that is a prefix of another one (e.g. `clef` for
+# `clef-1`) must not be satisfied by that other file.
+has_ref() {
+  local id=$1 file base number
+  for file in "$OUT/refs/$id"-*.svg; do
+    [[ -s $file ]] || continue
+    base=${file##*/}
+    number=${base#${id}-}
+    number=${number%.svg}
+    [[ $number =~ ^[0-9]+$ ]] && return 0
+  done
+  return 1
+}
+export -f has_ref
 
 convert_one() {
   local src=$1 id dest
@@ -56,15 +72,9 @@ convert_one() {
     echo "SKIP $id" >> "$OUT/progress/refs.txt"
     return 0
   fi
-  local -a cmd
-  if [[ $USE_NIX -eq 1 ]]; then
-    cmd=(nix shell nixpkgs#musescore -c "$BIN")
-  else
-    cmd=("$BIN")
-  fi
   if timeout 240 env -u LD_LIBRARY_PATH QT_QPA_PLATFORM=offscreen \
-      "${cmd[@]}" -o "$dest" "$src" >/dev/null 2>&1 \
-      && compgen -G "$OUT/refs/$id-*.svg" >/dev/null; then
+      "$BIN" -o "$dest" "$src" >/dev/null 2>&1 \
+      && has_ref "$id"; then
     echo "OK $id" >> "$OUT/progress/refs.txt"
   else
     rm -f "$dest"
@@ -74,6 +84,7 @@ convert_one() {
 export -f convert_one
 
 cat "$OUT/lots/corpus.txt" | xargs -P "$PARALLEL" -d '\n' -I{} bash -c 'convert_one "$1"' _ {}
-printf 'références : %s OK, %s échecs\n' \
+printf 'références : %s OK, %s échecs, %s SKIP\n' \
   "$(grep -c '^OK' "$OUT/progress/refs.txt" || true)" \
-  "$(grep -c '^FAIL' "$OUT/progress/refs.txt" || true)"
+  "$(grep -c '^FAIL' "$OUT/progress/refs.txt" || true)" \
+  "$(grep -c '^SKIP' "$OUT/progress/refs.txt" || true)"
