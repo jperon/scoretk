@@ -4615,8 +4615,13 @@ Not done:
 
 Known differences:
 
-- The skyline holds the control-point box of a slur, not its curve, so a
-  hairpin under a deep slur sits several spatia too low (`moonlight`).
+- The skyline follows the curve of a slur or a tie as MuseScore does
+  (`curve_shape.rs`, port of `SlurTieLayout::fillShape`: 20 to 50 boxes along
+  the middle curve, at least `2 · midThickness` thick in the middle). Our slurs
+  are still deeper than MuseScore's on `moonlight`, so a hairpin under one
+  stays lower than in the reference. The signs-versus-slur pass
+  (`articulations.rs::curve_boxes`) keeps its own cut of both edges in 16
+  slices, not this shape.
 - 3.x scores whose instrument has no `id` attribute are not vocal for
   MuseScore, while the engraver's vocal test is true: dynamics and hairpins go
   above (`testWedge4`, `testHairpinDynamics`).

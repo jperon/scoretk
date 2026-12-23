@@ -1166,7 +1166,7 @@ fn mid_thickness(length: i32) -> i32 {
     (b * length + c) / span
 }
 
-fn isqrt(value: u64) -> u64 {
+pub(crate) fn isqrt(value: u64) -> u64 {
     if value < 2 {
         return value;
     }

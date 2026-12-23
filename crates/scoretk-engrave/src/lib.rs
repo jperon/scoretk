@@ -59,6 +59,7 @@ pub mod atoms;
 pub mod breaking;
 mod clef;
 mod credits;
+mod curve_shape;
 pub mod curves;
 pub mod decor;
 pub mod display;
