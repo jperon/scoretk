@@ -227,9 +227,8 @@ pub(crate) fn read_instrument(reader: &Reader, node: &Node) -> Instrument {
         .child("instrumentId")
         .map(Node::trimmed_text)
         .unwrap_or_default();
-    // MuseScore 4.7.4 `updateInstrumentId` would guess a missing identifier,
-    // yet its own exports of such files treat the part as non vocal
-    // (`testWedge4`, `testHairpinDynamics`): keep it empty.
+    // The raw attribute: the deduction of a missing identifier from
+    // `<instrumentId>` (`Instrument::updateInstrumentId`) is not ported.
     let musescore_id = Some(attribute_id.clone());
     let mut instrument = Instrument {
         musescore_id,

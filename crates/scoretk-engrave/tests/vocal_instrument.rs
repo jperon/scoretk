@@ -125,3 +125,31 @@ fn musicxml_voice_sound_stays_vocal() {
     assert_eq!(score.parts[0].instrument.id, "voice.vocals");
     assert_eq!(vocal_mask(&score), 1);
 }
+
+/// MuseScore 4.7.4 fixes the direction of the dynamics of a file older than
+/// 4.40 when reading it: the vocal rule does not apply to them (measured with
+/// `mscore`, changing only the file version).
+#[test]
+fn vocal_rule_starts_with_file_version_440() {
+    for (version, placement, above) in [
+        ("3.01", "", false),
+        ("4.20", "", false),
+        ("4.40", "", true),
+        // An explicit placement of an old file is kept.
+        ("3.01", "<placement>above</placement>", true),
+        ("4.20", "<placement>above</placement>", true),
+    ] {
+        let xml = SOPRANO_4X
+            .replace("4.60", version)
+            .replace(r#"id="soprano""#, r#"id="voice""#)
+            .replace("<Dynamic>", &format!("<Dynamic>{placement}"));
+        let score = read_mscx(xml.as_bytes()).expect("read");
+        assert_eq!(vocal_mask(&score), 1);
+        let (dynamic, top) = first_dynamic_and_staff(&score);
+        assert_eq!(
+            dynamic < top,
+            above,
+            "version {version} {placement}: y={dynamic} top={top}"
+        );
+    }
+}

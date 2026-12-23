@@ -4675,12 +4675,17 @@ and the engraver looks it up in `instruments::VOCAL_TEMPLATE_IDS` (generated
 from the 4.7.4 `instruments.xml`). `None` (MusicXML, LilyPond…) keeps the
 `voice*` sound test.
 
-`testWedge4` and `testHairpinDynamics` have no `id` attribute and 4.7.4 places
-their directions below: they are not vocal. Unexplained: the C++ reader calls
-`updateInstrumentId()`, which should deduce `voice` from `voice.vocals`; we
-follow the references. To be settled with `mscore` before relying on it for
-2.x files, whose writer never set the attribute.
+The rule only holds for files of version 4.40 or later: MuseScore 4.7.4 fixes
+the direction of the dynamics and hairpins of an older file when reading it, so
+`read_score` clears `dynamics_above_vocal_staves` below 4.40, whatever the style
+says; an explicit `<placement>` is kept. Measured with `mscore` 4.7.4 (the C++
+line doing it was not found): `testHairpinDynamics` (3.x) keeps 11 directions
+below with no `id`, `voice`, `soprano` or `piano`, and gets 11 above with
+`voice` and the version set to 4.60; `copypaste_parts` with `voice` behaves as a
+flute in 4.00-4.20 (3 above, 5 below) and as vocal in 4.40-4.60 (6 above, 2
+below); a resaved 3.5 file has `<direction>down</direction>` on the dynamic.
 
-Limits: an MSCX round trip writes `instrument.id` as the attribute, so the
-template id is not preserved (export unchanged here); hairpins are still not
-forced above.
+Not ported: `Instrument::updateInstrumentId`, which deduces a missing `id` from
+`<instrumentId>`; a 4.40+ file without the attribute is taken as not vocal
+(unmeasured). Limit: an MSCX round trip writes `instrument.id` as the attribute,
+so the template id is not preserved (export unchanged here).
