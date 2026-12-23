@@ -26,14 +26,19 @@
 //! atoms like the curves of [`crate::curves`]: [`attach`] stores each hairpin
 //! of a staff in the measures it spans, [`place_system`] draws it on a system.
 //! Hairpins drawn as a line with a text (`cresc.`) are not handled.
+//!
+//! A dynamic or an expression at either end makes room for itself
+//! (`manageHairpinSnapping`, `tlayout.cpp:3043-3109`). The model keeps no
+//! voice for a direction, so any one of the staff on the same side counts.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use scoretk_core::model::{Placement, Score, SegmentType, SpannerType, Tick};
 
 use crate::atoms::MeasureAtom;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::layout::{shared_segment_x, staff_len, SharedMeasure};
+use crate::layout::{shared_segment_x, staff_len, PageSpec, SharedMeasure};
 use crate::skyline::Skyline;
 use crate::style::{SP, STAFF_HEIGHT, THIN_BARLINE_WIDTH};
 
@@ -46,6 +51,32 @@ const HALF_HEIGHT: i32 = SP * 115 / 200;
 const LINE_WIDTH: i32 = SP * 12 / 100;
 /// `hairpinMinDistance` (`styledef.cpp:1962`, 0.7 sp).
 const MIN_DISTANCE: i32 = SP * 7 / 10;
+
+/// `autoplaceHairpinDynamicsDistance` (`styledef.cpp:754`, 0.5 sp).
+const DYNAMICS_DISTANCE: i32 = SP / 2;
+
+/// A dynamic or an expression drawn on the system.
+pub(crate) struct Attached {
+    /// Measure ordinal and source segment of the annotation.
+    pub at: (usize, u16),
+    pub below: bool,
+    /// `false` for an expression.
+    pub dynamic: bool,
+    /// Its display items.
+    pub items: Range<usize>,
+}
+
+impl Attached {
+    /// Left and right edges of the drawn annotation.
+    fn edges(&self, out: &DisplayList) -> Option<(i32, i32)> {
+        out.items[self.items.clone()]
+            .iter()
+            .filter_map(|item| item.bbox(out))
+            .fold(None, |edges, (x0, _, x1, _)| {
+                Some(edges.map_or((x0, x1), |(l, r): (i32, i32)| (l.min(x0), r.max(x1))))
+            })
+    }
+}
 
 /// A position of the score, in atom coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +97,10 @@ pub struct HairpinAtom {
     pub above: bool,
     pub start: HairpinAnchor,
     pub end: HairpinAnchor,
+    /// Segments whose dynamic or expression the hairpin snaps to
+    /// (`findStartDynamicOrExpression`, `findEndDynamicOrExpression`).
+    pub snap_start: Option<(usize, u16)>,
+    pub snap_end: Option<(usize, u16)>,
 }
 
 /// Resolves the hairpins of one staff.
@@ -94,6 +129,10 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             above: detail.is_some_and(|h| h.placement == Placement::Above),
             start,
             end,
+            snap_start: segment_at(score, spanner.start.tick),
+            snap_end: (spanner.end.tick != spanner.start.tick)
+                .then(|| segment_at(score, spanner.end.tick))
+                .flatten(),
         };
         id += 1;
         for atom in atoms.iter_mut() {
@@ -125,6 +164,14 @@ fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
         })
 }
 
+/// The chord/rest segment exactly at `tick`, where annotations sit.
+fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
+    let anchor = start_anchor(score, tick)?;
+    let segment = anchor.segment?;
+    (score.measures[anchor.measure].segments[usize::from(segment)].tick == tick)
+        .then_some((anchor.measure, segment))
+}
+
 /// `Hairpin::linePos(Grip::END)` (`hairpin.cpp`): a hairpin ending on a
 /// measure boundary ends on the bar line before it.
 fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
@@ -151,6 +198,7 @@ pub(crate) struct HairpinPage<'a> {
     /// (`styledef.cpp:758`).
     pub vocal_above: bool,
     pub staff_mag: i32,
+    pub spec: &'a PageSpec,
 }
 
 impl HairpinPage<'_> {
@@ -180,8 +228,14 @@ impl HairpinPage<'_> {
 
 /// Draws the hairpins of one staff of a system. `skyline` holds the ink of
 /// the staff without the dynamics, which hairpins ignore
-/// (`Autoplace::itemsShouldIgnoreEachOther`).
-pub(crate) fn place_system(out: &mut DisplayList, page: &HairpinPage<'_>, skyline: &Skyline) {
+/// (`Autoplace::itemsShouldIgnoreEachOther`), and without the expressions of
+/// `attached`, ignored only by the hairpin snapped to them.
+pub(crate) fn place_system(
+    out: &mut DisplayList,
+    page: &HairpinPage<'_>,
+    skyline: &Skyline,
+    attached: &[Attached],
+) {
     let mut hairpins: Vec<HairpinAtom> = Vec::new();
     for atom in page.atoms {
         for hairpin in &atom.hairpins {
@@ -195,9 +249,44 @@ pub(crate) fn place_system(out: &mut DisplayList, page: &HairpinPage<'_>, skylin
         let (Some(x), Some(end)) = (page.x(hairpin.start), page.end_x(hairpin.end)) else {
             continue;
         };
+        let above = hairpin.above || page.vocal_above;
+        // `manageHairpinSnapping`: an expression wins over a dynamic at the
+        // start, a dynamic over an expression at the end.
+        let snapped = |at: Option<(usize, u16)>, dynamic: bool| {
+            attached
+                .iter()
+                .filter(|a| Some(a.at) == at && a.below != above)
+                .max_by_key(|a| a.dynamic == dynamic)
+        };
+        let before = snapped(hairpin.snap_start, false);
+        let after = snapped(hairpin.snap_end, true);
+        let distance = staff_len(DYNAMICS_DISTANCE, page.staff_mag);
+        let (mut x, mut end) = (x, end);
+        if let Some((_, right)) = before.and_then(|a| a.edges(out)) {
+            x = x.max(right + distance);
+        }
+        if let Some((left, _)) = after.and_then(|a| a.edges(out)) {
+            // Shortened to make room, or extended across a gap over 3 sp.
+            let limit = left - distance;
+            if limit < end || limit - end > staff_len(3 * SP, page.staff_mag) {
+                end = limit;
+            }
+        }
         // `layoutHairpinSegment`: never shorter than one spatium.
         let end = end.max(x + staff_len(SP, page.staff_mag));
-        let above = hairpin.above || page.vocal_above;
+        let mut skyline = skyline.clone();
+        for a in attached.iter().filter(|a| !a.dynamic) {
+            let is = |other: Option<&Attached>| other.is_some_and(|o| o.items == a.items);
+            if !is(before) && !is(after) {
+                skyline.merge(crate::layout::skyline_from_items(
+                    &out.items[a.items.clone()],
+                    out,
+                    page.y,
+                    page.spec,
+                    true,
+                ));
+            }
+        }
         let line = if above {
             -OFFSET
         } else {

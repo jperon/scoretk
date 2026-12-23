@@ -39,8 +39,8 @@ use scoretk_smufl::{
 };
 
 use crate::atoms::{
-    flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, LyricAtom, MeasureAtom,
-    MelismaEnd, RepeatClass,
+    flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, FreeTextStyle, LyricAtom,
+    MeasureAtom, MelismaEnd, RepeatClass,
 };
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
@@ -3799,7 +3799,7 @@ fn place_event(
 /// The measure number, brackets, instrument names and initial bar line are
 /// attributed to the first staff of the system (`systemlayout.cpp:1285,
 /// :1900-1940`); title-frame credits are not part of any staff skyline.
-fn skyline_from_items(
+pub(crate) fn skyline_from_items(
     items: &[DisplayItem],
     list: &DisplayList,
     staff_y: i32,
@@ -4451,12 +4451,14 @@ fn place_directions(
             && part < 64
             && (spec.vocal_parts_mask & (1u64 << part)) != 0,
         staff_mag,
+        spec,
     };
+    let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     // The end of the list is a step of its own, for a system without tempo.
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
         if at == hairpins_at {
             let start = out.items.len();
-            crate::hairpins::place_system(out, &hairpin_page, &hairpin_base);
+            crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
             base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
         }
         let Some(&(measure, index)) = entry else {
@@ -5112,7 +5114,22 @@ fn place_directions(
             }
         }
         let shape = skyline_from_items(&out.items[start..], out, y, spec, true);
-        if !matches!(direction.kind, DirectionKind::Dynamic { .. }) {
+        let dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
+        let expression = matches!(
+            direction.kind,
+            DirectionKind::StaffText {
+                style: FreeTextStyle::Expression,
+                ..
+            }
+        );
+        if dynamic || expression {
+            attached.push(crate::hairpins::Attached {
+                at: (atom.ordinal, direction.segment),
+                below,
+                dynamic,
+                items: start..out.items.len(),
+            });
+        } else {
             hairpin_base.merge(shape.clone());
         }
         base.merge(shape);

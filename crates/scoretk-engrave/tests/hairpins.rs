@@ -24,9 +24,9 @@
 //! its SVG export of `hairpin_simple.mscx`, as each test says.
 
 use scoretk_core::model::{
-    Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Hairpin, HairpinType,
-    Measure, Note, Part, Placement, Score, Segment, SegmentItem, SegmentType, Spanner,
-    SpannerAnchor, SpannerType, Staff, Track,
+    Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Dynamic, Fraction,
+    Hairpin, HairpinType, Key, KeySig, Measure, Note, Part, Placement, Score, Segment, SegmentItem,
+    SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, Track,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -278,4 +278,65 @@ fn an_invisible_hairpin_is_not_drawn() {
 fn a_score_without_hairpin_has_no_hairpin_item() {
     let page = engrave(&score(2, 67));
     assert!(strokes(&page).is_empty());
+}
+
+/// Adds a dynamic on quarter `quarter` (below the staff).
+fn dynamic(score: &mut Score, quarter: i64) {
+    let measure = &mut score.measures[(quarter / 4) as usize];
+    let segment = measure
+        .segments
+        .iter_mut()
+        .find(|s| s.kind == SegmentType::ChordRest && s.tick == Fraction::new(quarter, 4))
+        .expect("segment");
+    segment.add_annotation(Track::from_raw(0), Annotation::Dynamic(Dynamic::new("mf")));
+}
+
+/// Horizontal extent of the only dynamic.
+fn dynamic_edges(list: &DisplayList) -> (i32, i32) {
+    let b = list
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::Dynamic)
+        .and_then(|item| item.bbox(list))
+        .expect("dynamic");
+    (b.0, b.2)
+}
+
+/// `manageHairpinSnapping` (`tlayout.cpp`): the start moves half a spatium
+/// (`styledef.cpp:754`) right of the dynamic, the end stays.
+#[test]
+fn a_dynamic_at_the_start_pushes_the_start() {
+    let mut score = score(2, 67);
+    dynamic(&mut score, 0);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3);
+    let page = engrave(&score);
+    let line = strokes(&page)[0];
+    near(line.x1, dynamic_edges(&page).1 + SP / 2);
+    near(line.x2, heads(&page)[3] - SP);
+}
+
+/// Same function: the end stops half a spatium before the dynamic, as in the
+/// 4.7.4 SVG of `hairpin_simple` (end 1.21 sp before the note under `f`).
+#[test]
+fn a_dynamic_at_the_end_pulls_the_end() {
+    let mut score = score(2, 67);
+    dynamic(&mut score, 3);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 3);
+    let page = engrave(&score);
+    near(strokes(&page)[0].x2, dynamic_edges(&page).0 - SP / 2);
+}
+
+/// Same function: a gap of more than 3 sp is filled up to the dynamic. A new
+/// key of five sharps after the bar line opens that gap.
+#[test]
+fn a_far_dynamic_extends_the_end() {
+    let mut score = score(2, 67);
+    let start = Fraction::new(1, 1);
+    let mut key = Segment::new(SegmentType::KeySig, start, 1);
+    key.set_element(Track::from_raw(0), SegmentItem::KeySig(KeySig::new(Key::B)));
+    score.measures[1].segments.insert(0, key);
+    dynamic(&mut score, 4);
+    hairpin(&mut score, HairpinType::Crescendo, 0, 4);
+    let page = engrave(&score);
+    near(strokes(&page)[0].x2, dynamic_edges(&page).0 - SP / 2);
 }
