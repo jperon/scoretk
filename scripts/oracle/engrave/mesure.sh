@@ -32,7 +32,19 @@ else
   OUT=${1:?dossier de sortie exigé}
   SCORETK=${2:?binaire scoretk exigé}
   bash "$DIR/lots.sh" "$OUT"
-  bash "$DIR/refs.sh" "$OUT"
-  bash "$DIR/ours.sh" "$OUT" "$SCORETK"
+  # refs.sh and ours.sh are independent: run them at the same time, wait for
+  # both and propagate either failure.
+  bash "$DIR/refs.sh" "$OUT" &
+  refs_pid=$!
+  bash "$DIR/ours.sh" "$OUT" "$SCORETK" &
+  ours_pid=$!
+  refs_status=0
+  ours_status=0
+  wait "$refs_pid" || refs_status=$?
+  wait "$ours_pid" || ours_status=$?
+  if (( refs_status != 0 || ours_status != 0 )); then
+    echo "échec : refs.sh ($refs_status), ours.sh ($ours_status)" >&2
+    exit 1
+  fi
 fi
 python3 -I "$DIR/compare.py" "$OUT"

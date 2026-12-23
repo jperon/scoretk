@@ -73,4 +73,9 @@ scripts/oracle/engrave/mesure.sh "$OUT" /home/jacques/tmp/scoretk/target-eng1/de
 
 `mesure.sh --resume "$OUT"` only reruns `compare.py` on already produced
 SVGs. `MSCORE` can be set to an explicit `mscore` binary, as in
-`scripts/gen-references.sh`.
+`scripts/gen-references.sh`; without it, `refs.sh` resolves `mscore` once
+through `nix shell nixpkgs#musescore` and stops with an error if that lookup
+fails. `refs.sh` reports OK, failures and skipped files (references already
+produced, kept by `--resume`). `mesure.sh` runs `refs.sh` and `ours.sh` at the
+same time (two conversions in parallel in each, `PARALLEL=2`) and fails if
+either of them fails.
