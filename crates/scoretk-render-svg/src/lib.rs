@@ -33,10 +33,13 @@
 
 extern crate alloc;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+mod options;
+
+pub use options::{render_page_with, SvgOptions};
+
+use alloc::collections::BTreeSet;
 use alloc::fmt::Write;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use scoretk_engrave::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use scoretk_engrave::layout::PageSpec;
@@ -105,7 +108,7 @@ fn write_ratio(out: &mut String, value: i32) {
     );
 }
 
-fn write_item(out: &mut String, item: &DisplayItem) {
+fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
     let class = item.kind.as_str();
     match item.geometry {
         Geometry::Rect { x, y, w, h } => {
@@ -143,7 +146,9 @@ fn write_item(out: &mut String, item: &DisplayItem) {
             // which made small lyrics and indications look washed out. One
             // element per glyph keeps the pen positions and widths identical
             // to the display list (no kerning or ligatures are applied).
-            if let Some(character) = char::from_u32(u32::from(codepoint)) {
+            if options.text_outlines {
+                options::write_text_outline(out, class, codepoint, (x, y), size, bold);
+            } else if let Some(character) = char::from_u32(u32::from(codepoint)) {
                 let _ = write!(
                     out,
                     "<text class=\"{class}\" font-family=\"Edwin\" font-size=\"{size}\" \
@@ -240,7 +245,12 @@ fn is_note_level(kind: ItemKind) -> bool {
 /// Writes items in **display-list order**, opening and closing the
 /// system/measure/staff/note group stack around them. Since no item moves,
 /// the painter order (and hence the rasterised pixels) is unchanged.
-fn write_grouped_items(out: &mut String, list: &DisplayList, items: &[&DisplayItem]) {
+fn write_grouped_items(
+    out: &mut String,
+    list: &DisplayList,
+    items: &[&DisplayItem],
+    options: &SvgOptions,
+) {
     let mut measure: Option<(usize, usize)> = None; // (ordinal, part)
     let mut staff: Option<usize> = None;
     let mut note: Option<(String, &'static str)> = None;
@@ -308,7 +318,7 @@ fn write_grouped_items(out: &mut String, list: &DisplayList, items: &[&DisplayIt
                 }
             }
         }
-        write_item(out, item);
+        write_item(out, item, options);
     }
     if note.is_some() {
         out.push_str("</g>");
@@ -325,37 +335,7 @@ fn write_grouped_items(out: &mut String, list: &DisplayList, items: &[&DisplayIt
 /// geometric oracle can extract noteheads, stems and bar lines; groups and
 /// identifiers are added around them without changing any coordinate.
 pub fn render_page(list: &DisplayList, spec: &PageSpec) -> String {
-    let width = spec.printable_width + 2 * spec.margin_left;
-    let height = spec.page_height;
-    let width_mm = PageSpec::fixed_to_mm(width);
-    let height_mm = PageSpec::fixed_to_mm(height);
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    let _ = write!(
-        out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width_mm:.3}mm\" \
-         height=\"{height_mm:.3}mm\" viewBox=\"0 0 {width} {height}\">"
-    );
-    out.push('\n');
-    let _ = write!(
-        out,
-        "<rect class=\"Page\" x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" fill=\"#fff\"/>"
-    );
-    // Group without reordering any item inside a (system, measure, staff)
-    // bucket: the paths/rects and their coordinates stay byte-identical.
-    let mut systems: BTreeMap<usize, Vec<&DisplayItem>> = BTreeMap::new();
-    for item in &list.items {
-        match item.source.system_index() {
-            Some(system) => systems.entry(system).or_default().push(item),
-            None => write_item(&mut out, item),
-        }
-    }
-    for (system, items) in systems {
-        let _ = write!(out, "<g class=\"system\" data-system=\"{system}\">");
-        write_grouped_items(&mut out, list, &items);
-        out.push_str("</g>");
-    }
-    out.push_str("\n</svg>\n");
-    out
+    render_page_with(list, spec, &SvgOptions::default())
 }
 
 /// Renders all pages of an engraver into one SVG string per page.
