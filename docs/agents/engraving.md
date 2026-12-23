@@ -4355,3 +4355,28 @@ still 13 px with `set text 0.45` or `set text 1.00` (the system moves, the
 digit does not change size). The 9 pt constant is the 4.7.4 default;
 `tupletUseSymbols` and reading `tupletFontSize` from the score style remain
 out of scope, as noted in `tuplet.rs`.
+
+## 60. Elements the engraving does not draw (engrave-omitted, 2026-12-23)
+
+`omitted_elements(score, options)` (`scoretk-engrave/src/omitted.rs`) returns a
+`ConversionReport` with one `Loss` per visible sign that is read into the model
+and not drawn, or only drawn approximately (other head glyph, plain bar, missing
+rehearsal frame). Hidden elements, empty texts and excluded staves, parts and
+measures are not listed. It is computed on demand: `Engraver` keeps nothing.
+The facade re-exports it; the CLI prints one summary line on stderr for SVG and
+`--layout-json` outputs.
+
+**When you make the engraver draw something, remove its line in `omitted.rs`**
+(and adjust `tests/omitted.rs`). The `match`es there are exhaustive, so a new
+model variant does not compile until it is classified; a new *field* is not
+caught that way and must be added by hand.
+
+The file mirrors engraver rules that have no shared function: the dynamic glyph
+table, fermata and breath glyphs, head groups, the clefs and bar lines drawn,
+the placement of tempo marks (top staff only), multi-measure-rest folding and
+slur anchoring. Change them together.
+
+Not covered: a tuplet broken across two systems (depends on the layout).
+Gregorian rubrics, texts above and signs carry no tick and ignore the measure
+range, since the modern view they are drawn from has no link back to them.
+`write_with_report(score, Format::Svg, …)` does not include these losses.
