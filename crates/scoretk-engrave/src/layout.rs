@@ -1176,14 +1176,24 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             }
             let first = chords[0];
             let last = chords[chords.len() - 1];
-            // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`)
-            // only while another voice sounds under this group: a second
-            // voice elsewhere in the system must not force track parity.
-            let group_start = events[group[0]].1.tick;
+            // // Port of `Beam::layout1` (`beamlayout.cpp:237-238`) calling
+            // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`):
+            // only the measure of the first element is scanned, only voices
+            // 1-3 count (the group's own one included, voice 0 never), and
+            // only while they sound under the group. Atom ticks are relative
+            // to their measure; gap and invisible rests have no atom.
+            let first_element = events[group[0]].1;
+            let group_start = first_element.tick;
             let last_group = events[group[group.len() - 1]].1;
-            let group_end = last_group.tick + last_group.ticks;
+            // A beam crossing the barline covers the rest of its first measure.
+            let group_end = if last_group.measure == first_element.measure {
+                last_group.tick + last_group.ticks
+            } else {
+                i32::MAX
+            };
             let multi_voice = events.iter().any(|(_, event)| {
-                event.voice != voice
+                event.measure == first_element.measure
+                    && event.voice != 0
                     && event.tick < group_end
                     && event.tick + event.ticks > group_start
             });
@@ -8583,27 +8593,29 @@ mod tests {
     }
 
     #[test]
-    fn a_beam_follows_its_chord_when_two_voices_do_not_overlap() {
-        // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`,
-        // used at `chordlayout.cpp:1584`) forces track parity only while two
-        // voices sound together. A low chord of a non-overlapping second
-        // voice keeps its automatic up stem in the atoms; the beam must use
-        // that direction too (`beamlayout.cpp:169-199`), otherwise its slab
-        // is anchored above the heads after a parity-forced down direction
-        // and every stem collapses to zero length.
+    fn a_beam_follows_the_voices_of_its_own_measure() {
+        // `Measure::hasVoices(staffIdx, tick, len)` (`measure.cpp:2360-2419`)
+        // never counts voice 0 but does count the group's own voice 1-3: the
+        // first measure keeps its automatic up stems, the second is forced
+        // down. The slab must follow, or the stems collapse to zero length.
         let voice_measure = |voice: u32| {
             let mut measure = atom(8);
             measure.events[0].beams = 1;
             measure.events[0].beam_start = true;
             measure.events[0].voice = voice;
+            measure.events[0].ticks = 240;
             let mut second = measure.events[0].clone();
             second.x = 12 * SP;
+            second.tick = 240;
             second.beam_start = false;
             measure.events.push(second);
             measure.width = 20 * SP;
             measure
         };
-        let atoms = [voice_measure(0), voice_measure(1)];
+        let mut atoms = [voice_measure(0), voice_measure(1)];
+        for event in &mut atoms[1].events {
+            event.measure = 1;
+        }
         let spec = PageSpec {
             printable_width: 1000 * SP,
             ..PageSpec::default()
@@ -8616,16 +8628,79 @@ mod tests {
             .filter(|item| item.kind == ItemKind::Stem)
             .collect();
         assert_eq!(stems.len(), 4);
-        for stem in stems {
+        for (index, stem) in stems.iter().enumerate() {
             let Geometry::Rect { y, h, .. } = stem.geometry else {
                 panic!("stem must be a rectangle");
             };
             assert!(h > 0, "both voices must keep visible stems");
-            assert!(
+            assert_eq!(
                 y < spec.margin_top + 8 * HALF_SP,
-                "up stems start above the head"
+                index < 2,
+                "voice 0 stems up, voice 1 stems down"
             );
         }
+    }
+
+    /// An eighth on `line` for the beam direction tests.
+    fn beam_event(line: i32, voice: u32, measure: usize, tick: i32) -> Atom {
+        let mut event = atom(line).events.remove(0);
+        event.voice = voice;
+        event.measure = measure;
+        event.tick = tick;
+        event.ticks = 240;
+        event.beams = 1;
+        event.beam_mode = BeamMode::Auto;
+        event.beam_start = false;
+        // `atom` always points up; a mismatch would read as a custom stem.
+        let chord = event.chord.as_mut().unwrap();
+        chord.stem_up = crate::atoms::auto_stem_up(&[line]);
+        event
+    }
+
+    /// Stem directions (`true` is up) planned for `events`.
+    fn planned_up(events: &[Atom]) -> Vec<Option<bool>> {
+        let events: Vec<(i32, &Atom)> = events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| (index as i32 * 4 * SP, event))
+            .collect();
+        let plan = plan_beams(&events, 0, 1024, false);
+        plan.stems.iter().map(|stem| stem.map(|s| s.0)).collect()
+    }
+
+    #[test]
+    fn beam_direction_ignores_voices_of_other_measures_and_times() {
+        // High notes: automatically stems down, up when voices force parity.
+        let group = |second: Atom| {
+            let mut first = beam_event(0, 0, 0, 0);
+            first.beam_start = true;
+            [first, beam_event(0, 0, 0, 240), second]
+        };
+        let other_measure = group(beam_event(0, 1, 1, 0));
+        assert_eq!(planned_up(&other_measure)[..2], [Some(false); 2]);
+        let same_time = group(beam_event(0, 1, 0, 0));
+        assert_eq!(planned_up(&same_time)[..2], [Some(true); 2]);
+        let other_time = group(beam_event(0, 1, 0, 480));
+        assert_eq!(planned_up(&other_time)[..2], [Some(false); 2]);
+    }
+
+    #[test]
+    fn a_beam_across_a_barline_only_looks_at_its_first_measure() {
+        // `beamlayout.cpp:237-238` asks the measure of the first element.
+        let group = |voice_measure: usize| {
+            let mut first = beam_event(0, 0, 0, 1680);
+            first.beam_start = true;
+            let mut second = beam_event(0, 0, 1, 0);
+            second.beam_mode = BeamMode::Mid;
+            second.beam_explicit = true;
+            [
+                first,
+                second,
+                beam_event(0, 1, voice_measure, 1680 * (1 - voice_measure as i32)),
+            ]
+        };
+        assert_eq!(planned_up(&group(0))[..2], [Some(true); 2]);
+        assert_eq!(planned_up(&group(1))[..2], [Some(false); 2]);
     }
 
     #[test]
