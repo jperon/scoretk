@@ -43,6 +43,7 @@ use crate::atoms::{
     MelismaEnd, RepeatClass,
 };
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
+use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
 use crate::style::*;
@@ -3363,34 +3364,25 @@ fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, pag
 /// Ledger lines: // Port of `chordlayout.cpp:1310-1314, 1355-1360, 1394-1419`
 /// — notes outside `[-1, lineBelow+1]` need lines on every even line between
 /// the note and the staff, extended by `ledgerLineLength` on both sides.
-fn place_ledger_lines(out: &mut DisplayList, head_x: i32, head_w: i32, line: i32, y: i32) {
-    if (-1..=9).contains(&line) {
-        return;
-    }
-    if line < 0 {
-        let mut ledger = (line + 1) & !1; // round toward zero to an even line
-        while ledger < 0 {
-            out.push(DisplayItem::rect(
-                ItemKind::LedgerLine,
-                head_x - LEDGER_EXTENSION,
-                y + ledger * HALF_SP - LEDGER_WIDTH / 2,
-                head_w + 2 * LEDGER_EXTENSION,
-                LEDGER_WIDTH,
-            ));
-            ledger += 2;
-        }
-    } else {
-        let mut ledger = line & !1;
-        while ledger > 8 {
-            out.push(DisplayItem::rect(
-                ItemKind::LedgerLine,
-                head_x - LEDGER_EXTENSION,
-                y + ledger * HALF_SP - LEDGER_WIDTH / 2,
-                head_w + 2 * LEDGER_EXTENSION,
-                LEDGER_WIDTH,
-            ));
-            ledger -= 2;
-        }
+fn place_ledger_lines(
+    out: &mut DisplayList,
+    head_x: i32,
+    head_w: i32,
+    line: i32,
+    y: i32,
+    own: i32,
+) {
+    // `chordlayout.cpp` scales the extension by the note's magnitude and
+    // `tlayout.cpp:3708` the thickness by the chord's.
+    let thickness = scaled(LEDGER_WIDTH, own);
+    for ledger in ledger_lines(line) {
+        out.push(DisplayItem::rect(
+            ItemKind::LedgerLine,
+            head_x - scaled(LEDGER_EXTENSION, own),
+            y + ledger * HALF_SP - thickness / 2,
+            scaled(head_w + 2 * LEDGER_EXTENSION, own),
+            thickness,
+        ));
     }
 }
 
@@ -3437,6 +3429,10 @@ fn place_chord(
         }
         mirrored.push(mirror);
     }
+    // A grace chord is reduced as a whole (`grace.rs`): `own` sizes its items,
+    // which `scale_staff` then scales again; `size` scales the x offsets.
+    let own = intrinsic_mag(chord);
+    let size = staff_len(own, mag);
     for (note_index, note) in chord.notes.iter().enumerate() {
         // Notehead, accidental, ledger lines and dots all carry this note's
         // stable identity; the string id is only built by the backends.
@@ -3453,7 +3449,7 @@ fn place_chord(
         // glyph's full bbox width, not the distance from its origin to the
         // right edge: using the latter left adjacent heads overlapping by
         // the glyph's negative left bearing (three pairs in `moonlight`).
-        let mirror_width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), mag);
+        let mirror_width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), size);
         let head_x = if mirrored[note_index] {
             if up {
                 x - mirror_width
@@ -3475,20 +3471,22 @@ fn place_chord(
                 glyph(name)
                     .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
                     .unwrap_or(SP),
-                mag,
+                size,
             );
-            out.glyph(
+            push_glyph(
+                out,
                 ItemKind::Accidental,
                 name,
-                head_x - width - staff_len(ACCIDENTAL_DISTANCE, mag),
+                head_x - width - staff_len(ACCIDENTAL_DISTANCE, size),
                 ny,
+                own,
             );
         }
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
         // left edge of the head, vertically centred on its staff line.
-        out.path(ItemKind::Notehead, note.head, head_x, ny);
-        place_ledger_lines(out, head_x, head_w, note.line, y);
+        push_path(out, ItemKind::Notehead, note.head, head_x, ny, own);
+        place_ledger_lines(out, head_x, head_w, note.line, y, own);
 
         // Dots: // Port of `chordlayout.cpp:2490-2562` (`placeDots`) — a note
         // on a line moves its dot into the adjacent space, up for an up stem.
@@ -3508,10 +3506,10 @@ fn place_chord(
                 let dx = head_x
                     + staff_len(
                         head_w + DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE,
-                        mag,
+                        size,
                     );
                 let dy = y + (note.line + dot_offset) * HALF_SP;
-                out.glyph(ItemKind::Dot, "augmentationDot", dx, dy);
+                push_glyph(out, ItemKind::Dot, "augmentationDot", dx, dy, own);
             }
         }
     }
@@ -3531,7 +3529,11 @@ fn place_chord(
     let stem_len = beam.map_or(chord.stem_len, |(_, length)| length);
     let anchor_line = if up { bottom } else { top };
     let ny = y + anchor_line * HALF_SP;
-    let stem_x = if up {
+    // A grace stem sits where `grace.rs` reserves it; ordinary stems keep
+    // their position, centred on the head's edge.
+    let stem_x = if chord.grace {
+        stem_left(x, head_w, up, size)
+    } else if up {
         x + staff_len(head_w - STEM_WIDTH / 2, mag)
     } else {
         x + staff_len(-STEM_WIDTH / 2, mag)
@@ -3549,11 +3551,7 @@ fn place_chord(
     let anchor_y = stem_anchor_offset(anchor_head.map_or("noteheadBlack", |note| note.head), up);
     // `graceNoteMag` 0.7 scales the head and its stem anchor
     // (`beamlayout.cpp:339-341`, `styledef.cpp:474`).
-    let anchor_y = if chord.grace {
-        anchor_y * 7 / 10
-    } else {
-        anchor_y
-    };
+    let anchor_y = scaled(anchor_y, own);
     // The far end stays at `note ± stemLength`; only the notehead end moves
     // to the anchor (`tlayout.cpp:5198-5201` computes y2 independently).
     let (sy, ey) = if up {
@@ -3567,14 +3565,15 @@ fn place_chord(
         ItemKind::Stem,
         stem_x,
         sy,
-        STEM_WIDTH,
+        // `Stem::lineWidthMag` (`stem.cpp:69-71`).
+        scaled(STEM_WIDTH, own),
         ey - sy,
     ));
     if beam.is_none() {
         if let Some(name) = flag_name(chord.duration, up) {
             let _ = (top, bottom);
             let flag_y = if up { sy } else { ey };
-            out.glyph(ItemKind::Flag, name, stem_x, flag_y);
+            push_glyph(out, ItemKind::Flag, name, stem_x, flag_y, own);
         }
     }
     out.set_note(None);

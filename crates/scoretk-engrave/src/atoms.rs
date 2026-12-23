@@ -3400,6 +3400,9 @@ fn compute_staff(
         // generated on this measure must draw; a later change in the measure
         // (or at an MMRest end) updates the running clef, not this one.
         let clef_at_start = clef;
+        // Whether a bar line (the measure's start or a mid-measure one) is
+        // what the next grace notes of this staff face.
+        let mut follows_bar_line = true;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let prev_stem_up = last_stem_up;
             let prev_beamed = last_beamed;
@@ -3650,6 +3653,7 @@ fn compute_staff(
                             bar_note_distance
                         };
                         x += increment;
+                        follows_bar_line = true;
                     }
                 }
                 continue;
@@ -3764,6 +3768,7 @@ fn compute_staff(
                     // a fixed 1.5 sp per empty tick inflated every gap
                     // (Douce nuit).
                     x += natural_width;
+                    follows_bar_line = false;
                     continue;
                 }
                 let text_widths = if TEXT_WIDTH_SPACING {
@@ -3977,12 +3982,11 @@ fn compute_staff(
                     }
                     match &cr.kind {
                         ChordRestKind::Chord(chord) => {
-                            // // Port of `ChordLayout::layoutChords1`
-                            // (`chordlayout.cpp:631-645`): grace notes before
-                            // the main note are stacked to its left, one
-                            // `minNoteDistance` apart, at `graceNoteMag` 0.7.
-                            // They share the main note's segment and do not
-                            // advance its x.
+                            // Grace notes share the main note's segment.
+                            // Those before it are placed, and their room
+                            // reserved, by `crate::grace::place` once every
+                            // voice of the segment is known. Those after it
+                            // keep this provisional stacking to the left.
                             let head_w = glyph_width("noteheadBlack");
                             let grace_w = head_w * 7 / 10;
                             let mut grace_x = x - head_w - MIN_NOTE_DISTANCE - grace_w;
@@ -4022,7 +4026,23 @@ fn compute_staff(
                                     let heads: Vec<&str> =
                                         notes.iter().map(|note| note.head).collect();
                                     let g_duration = duration_code(grace.duration.kind);
-                                    let g_up = stem_up(&lines, StemDirection::Auto, false, track);
+                                    // // Port of `ChordLayout::computeUp`
+                                    // (`chordlayout.cpp:1584-1595`): a grace
+                                    // note points up unless voices share
+                                    // the staff.
+                                    let main_len =
+                                        duration_ticks(duration, cr.duration.dots).max(1);
+                                    let multi_voice =
+                                        voice_spans.iter().any(|&(voice, start, end)| {
+                                            voice != track && start < tick + main_len && tick < end
+                                        });
+                                    let g_up = match grace.chord.engraving.stem {
+                                        StemDirection::Up => true,
+                                        StemDirection::Down => false,
+                                        StemDirection::Auto => {
+                                            !multi_voice || track.is_multiple_of(2)
+                                        }
+                                    };
                                     record_note_places(
                                         &mut note_places,
                                         &grace.chord,
@@ -4382,6 +4402,47 @@ fn compute_staff(
                 } else {
                     0
                 };
+                // // Port of `TLayout::layoutGraceNotesGroup`: the group is
+                // part of the segment shape, so the segment moves right until
+                // the leftmost grace note clears what precedes it.
+                let graces = crate::grace::place(&mut events[segment_start..], x, |voice| {
+                    beamed_for_segment
+                        .get(voice as usize)
+                        .is_some_and(|flags| flags[segment_number])
+                });
+                for grace in &graces {
+                    if follows_bar_line {
+                        // Without grace notes the first note sits
+                        // `bar_note_distance` after the barrier.
+                        min_deficit = min_deficit.max(
+                            grace.bar_padding(bar_note_distance) + grace.extent - bar_note_distance,
+                        );
+                    }
+                    for (last_track, last_segment, last_x, last_ink, last_rest, last_lines) in
+                        &last_cr_shapes
+                    {
+                        let kerns = *last_track != grace.voice
+                            && !*last_rest
+                            && !grace.lines.iter().any(|line| {
+                                last_lines
+                                    .iter()
+                                    .any(|previous| (line - previous).abs() <= 2)
+                            });
+                        if kerns {
+                            continue;
+                        }
+                        let needed = last_ink + grace.previous_padding(*last_rest) + grace.extent;
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
+                }
                 if min_deficit > 0 {
                     if let Some(base) = segment_bases.last_mut() {
                         apply_segment_reserve(
@@ -4605,6 +4666,7 @@ fn compute_staff(
                     *minimum = (*minimum).max(shape_offset);
                 }
                 x += final_width + shape_offset;
+                follows_bar_line = false;
                 continue;
             }
 
