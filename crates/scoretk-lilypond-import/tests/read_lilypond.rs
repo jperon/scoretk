@@ -6309,6 +6309,36 @@ mus = {
     assert_eq!(hauteurs_par_accord(&score, piste(1)), vec![vec![84]]);
 }
 
+/// A Scheme-only redefinition of a filter the reader implements natively
+/// must not disable it. Mutopia's `Common/Fonctions.ly` redefines
+/// `keepWithTag` in Scheme to honour its `\elseTag` helper; the reader cannot
+/// evaluate that body, and used to drop the whole music argument, so the
+/// staff disappeared (`DvorakSYMPH7_part_Corno_III.ly`).
+#[test]
+fn redefinition_scheme_de_keep_with_tag_garde_le_filtre_integre() {
+    let source = r#"\version "2.18.0"
+keepWithTag = #(define-music-function (parser location tag music) (symbol? ly:music?)
+   (music-filter
+    (lambda (m) (eq? (ly:music-property m 'tags) '()))
+    music))
+mus = \new Staff { \fixed c' { \tag #'partScore { c4 d } \tag #'other { e4 f } } }
+\score {
+  \keepWithTag #'partScore \mus
+}
+"#;
+    let score = read_lilypond(source).expect("lecture de la redéfinition");
+    let piste = |staff: u32| Track::new(StaffId::from_raw(staff), 0).raw();
+    assert_eq!(
+        score.parts.len(),
+        1,
+        "the staff passed to \\keepWithTag is kept"
+    );
+    assert_eq!(
+        hauteurs_par_accord(&score, piste(0)),
+        vec![vec![60], vec![62]]
+    );
+}
+
 /// Notation Reference §22.2.2, « Using tag groups » : avec `\tagGroup`, un
 /// `\keepWithTag` ne retire que les tags du même groupe que ceux qu'il garde.
 /// Un tag sans groupe (ici `other`) n'est pas touché ; réciproquement garder un
