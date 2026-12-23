@@ -69,6 +69,7 @@ pub mod lyrics_audit;
 pub mod omitted;
 pub mod options;
 pub mod parts;
+mod rests;
 pub mod screen;
 pub mod skyline;
 pub mod spacing;

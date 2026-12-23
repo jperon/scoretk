@@ -1377,9 +1377,11 @@ fn beam_modes_for_voice(
 }
 
 pub fn rest_name(duration: u8) -> &'static str {
+    // // Port of `Rest::getSymbol` (`rest.cpp:246-284`): `V_LONG` is
+    // `restLonga` and `V_BREVE` is `restDoubleWhole`.
     match duration {
-        0 => "restMaxima",
-        1 => "restLonga",
+        0 => "restLonga",
+        1 => "restDoubleWhole",
         2 => "restWhole",
         3 => "restHalf",
         5 => "rest8th",
@@ -4266,7 +4268,16 @@ fn compute_staff(
                                 NoteIdentity::note(ordinal, staff_raw, track as u8, chord_rank, 0);
                             rest.beams = duration.saturating_sub(4);
                             rest.tick = tick;
-                            rest.ticks = duration_ticks(duration, cr.duration.dots);
+                            // // Port of `ChordRest::ticks()` on a measure
+                            // rest: MuseScore sets its duration to the whole
+                            // measure (`Measure::cmdMeasureRest`,
+                            // `measure.cpp:1902-1914`), so it is the measure
+                            // length, not a whole note (in 12/8, 2880).
+                            rest.ticks = if cr.duration.kind == DurationType::Measure {
+                                measure.len.ticks(1920) as i32
+                            } else {
+                                duration_ticks(duration, cr.duration.dots)
+                            };
                             let prev = prev_beam
                                 .iter()
                                 .rev()

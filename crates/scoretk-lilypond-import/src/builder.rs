@@ -949,6 +949,10 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             };
             group_staff_part_ids.push(staff_part_id);
             let mut staff = Staff::new(staff_part_id);
+            // The LilyPond engraving consists a `Merge_rests_engraver`:
+            // matching rests of a segment merge into one glyph
+            // (`RestLayout::computeVoiceOffset`, `restlayout.cpp:724-753`).
+            staff.merge_matching_rests = true;
             staff.muted = staff_block.muted;
             staff.visible = staff_block.visible;
             // Symboles du groupe de tête, puis des groupes imbriqués, dans
@@ -1706,7 +1710,9 @@ fn build_voices(
             0,
             "plus de quatre voix simultanées : voix reportée sur une portée sœur".to_owned(),
         );
-        let extra_staff = score.add_staff_with(part, Staff::new(part));
+        let mut extra = Staff::new(part);
+        extra.merge_matching_rests = true;
+        let extra_staff = score.add_staff_with(part, extra);
         let (voices, lyrics, reste) =
             assign_voice_slots(score, extra_staff, overflow, vec![None; VOICES]);
         if !voices.is_empty() {
@@ -1730,7 +1736,9 @@ fn build_voices(
     // propres, donc une piste MIDI distincte dans la référence
     // (`lily/staff-performer.cc:128-153`, `lily/performance.cc:69-110`).
     for pending in separate {
-        let extra_staff = score.add_staff_with(part, Staff::new(part));
+        let mut extra = Staff::new(part);
+        extra.merge_matching_rests = true;
+        let extra_staff = score.add_staff_with(part, extra);
         let (voices, lyrics, reste) =
             assign_voice_slots(score, extra_staff, vec![pending], vec![None; VOICES]);
         if !voices.is_empty() {

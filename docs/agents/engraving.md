@@ -4422,3 +4422,44 @@ Title frame: its items are pushed before any placement and carry
 Facade: `write_svg_with_render_options`, `engrave_page_svg_with`,
 `engrave_page_system_svgs`. CLI: `docs/agents/scoretk.md` § 4. The wasm and FFI
 contracts are unchanged.
+
+## 63. Rest placement (restlayout port, 2026-12-23)
+
+`crates/scoretk-engrave/src/rests.rs` now owns the vertical placement of
+rests, ported from `RestLayout` (`rendering/score/restlayout.cpp`): the
+natural line is the middle line of a five-line staff and a whole rest (or a
+measure rest shorter than 2/1) moves one line above it, except when the
+voice offset is already +1 (`computeWholeOrBreveRestOffset`); the voice
+offset is decided per rest from `voice() > 0 || Measure::hasVoices` over the
+rest's **own** measure, with tuplet-aware durations and measure identity
+rather than raw ticks (`computeVoiceOffset`, `measure.cpp:2360-2419`);
+matching rests merge only under the staff's `mergeMatchingRests` property,
+and only when every other voice of the segment matches (the LilyPond
+importer sets it on its real staves, standing for `Merge_rests_engraver`);
+collisions follow `resolveRestVSChord`/`resolveRestVSRest`, including chords
+of earlier segments that still overlap, the `verticalClearance` limits and
+whole-line-only moves for whole and half rests. Glyph boxes invert the SMuFL
+bbox (y up) onto the staff (y down), ledger-line variants are re-derived from
+the final line (`Rest::getSymbol`, `updateSymbol`), and dots use
+`Rest::getDotline` and `symWidthNoLedgerLines + dotNoteDistance`
+(`restlayout.cpp:167-176`).
+
+Collisions are resolved in staff coordinates (the staff limits decide the
+half-space moves and the ledger-line variants). The rests of a voice that
+follow each other are then aligned on the outermost one (`alignRests`,
+`computeRestGroups`), and a full-measure rest is moved by whole lines away
+from the other voices (`checkFullMeasureRestCollisions`); its glyph box, not
+its origin, is centred (`measurelayout.cpp:1501-1514`). The measure shape used
+there holds chords and rests only (no hooks, ledger lines, clefs or
+signatures). Not ported: the beam branch of `resolveRestVSRest` (rests are
+never beamed in this model).
+
+Known differences on `voices`, `moonlight` and `layout_elements`: our Leland
+rest glyphs are not the size of the 4.7.4 ones; system breaks differ, so
+`scripts/oracle/engrave/compare.py` mispairs rests of `moonlight`; the two
+extra rests of `layout_elements` are a repeated measure whose content is drawn
+in place of the measure-repeat sign (see section 60).
+`computeVoiceOffset`'s cancellation for an invisible matching rest in voice
+2 and the slash-notation exception need visibility/slash flags the atom does
+not carry, and the `measure` flag approximates `Rest::isFullMeasureRest()`
+(it also marks a plain rest whose duration equals the measure).
