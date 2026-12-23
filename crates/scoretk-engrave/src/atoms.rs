@@ -541,6 +541,9 @@ pub struct Atom {
     /// Duration of this event in the same ticks (`ChordRest::ticks()`), for
     /// the subdivision test above.
     pub ticks: i32,
+    /// `ChordRest::staffMove()`: the staff the chord is drawn on, relative
+    /// to its own.
+    pub staff_move: i8,
     /// `BeamMode` of the event, used to group beamed chords
     /// (`beamlayout.cpp:622-809`, `beamNoContinue`/`beamModeMid`).
     pub beam_mode: BeamMode,
@@ -637,6 +640,7 @@ impl Atom {
             beams: 0,
             tick: 0,
             ticks: 0,
+            staff_move: 0,
             beam_mode: BeamMode::Auto,
             beam_explicit: false,
             beam_start: false,
@@ -4217,6 +4221,7 @@ fn compute_staff(
                                 .map_or(0, |&(_, ticks)| ticks);
                             chord_event.tick = tick;
                             chord_event.ticks = duration_ticks(duration, cr.duration.dots);
+                            chord_event.staff_move = chord.staff_move;
                             if !chord_event.grace {
                                 let beats = beat_subdivisions
                                     .iter()
