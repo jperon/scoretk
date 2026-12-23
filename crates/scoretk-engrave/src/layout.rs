@@ -39,8 +39,8 @@ use scoretk_smufl::{
 };
 
 use crate::atoms::{
-    flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, LyricAtom, MeasureAtom,
-    MelismaEnd, RepeatClass,
+    flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, FreeTextStyle, LyricAtom,
+    MeasureAtom, MelismaEnd, RepeatClass,
 };
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
@@ -1806,7 +1806,7 @@ pub struct SharedMeasure {
 }
 
 impl SharedMeasure {
-    fn end(&self) -> i32 {
+    pub(crate) fn end(&self) -> i32 {
         self.xs.last().copied().unwrap_or(0)
     }
 }
@@ -3837,7 +3837,7 @@ fn place_event(
 /// The measure number, brackets, instrument names and initial bar line are
 /// attributed to the first staff of the system (`systemlayout.cpp:1285,
 /// :1900-1940`); title-frame credits are not part of any staff skyline.
-fn skyline_from_items(
+pub(crate) fn skyline_from_items(
     items: &[DisplayItem],
     list: &DisplayList,
     staff_y: i32,
@@ -3863,6 +3863,18 @@ fn skyline_from_items(
         if item.kind == ItemKind::BarLine
             && matches!(item.geometry, Geometry::Rect { h, .. } if h > STAFF_HEIGHT + SP)
         {
+            continue;
+        }
+        // A slur or a tie enters the skyline with the composite shape of its
+        // curve, not with the box of its control points. The only other
+        // curves, the rings of a niente hairpin tip, keep their box: it lies
+        // inside the box of the hairpin's strokes, which is all
+        // `TLayout::layoutHairpinSegment` gives a skyline.
+        if let (ItemKind::Slur | ItemKind::Tie, Geometry::Curve(path)) = (item.kind, item.geometry)
+        {
+            for (x0, y0, x1, y1) in crate::curve_shape::boxes(path) {
+                skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, 0);
+            }
             continue;
         }
         let Some((x0, y0, x1, y1)) = item.bbox(list) else {
@@ -4463,7 +4475,7 @@ fn place_directions(
     // the tempo's own segment, which `layoutTempoText` reads to place the
     // tempo beside it (`tlayout.cpp:5580-5598`), so that mark is laid out
     // first, in pass 0.
-    order.sort_by_key(|&(measure, index)| {
+    let pass = |&(measure, index): &(usize, usize)| {
         let atom = &atoms[system.first + measure];
         let direction = &atom.directions[index];
         match &direction.kind {
@@ -4478,8 +4490,43 @@ fn place_directions(
             }
             _ => 0,
         }
-    });
-    for (measure, index) in order {
+    };
+    order.sort_by_key(pass);
+    // Hairpins follow the dynamics of the whole system and precede tempo
+    // texts and marks (`systemlayout.cpp:985-1020,1276`). They ignore the
+    // dynamics, so they get their own skyline.
+    let hairpins_at = order.partition_point(|entry| pass(entry) == 0);
+    let mut hairpin_base = base.clone();
+    let hairpin_page = crate::hairpins::HairpinPage {
+        atoms: &atoms[system.first..system.first + system.count],
+        grids,
+        measure_xs: &measure_xs,
+        y,
+        part,
+        vocal_above: spec.dynamics_above_vocal_staves
+            && part < 64
+            && (spec.vocal_parts_mask & (1u64 << part)) != 0,
+        staff_mag,
+        spec,
+        continuation_x: events
+            .iter()
+            .find(|(_, event)| matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }))
+            .map_or(left, |&(first_note, _)| {
+                let header = measure_header_end(&atoms[system.first], events, 0, left);
+                first_note.min(header.max(left) + SP)
+            }),
+    };
+    let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
+    // The end of the list is a step of its own, for a system without tempo.
+    for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
+        if at == hairpins_at {
+            let start = out.items.len();
+            crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
+            base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
+        }
+        let Some(&(measure, index)) = entry else {
+            continue;
+        };
         let atom = &atoms[system.first + measure];
         let measure_x = measure_xs[measure];
         let event_offset = event_offsets[measure];
@@ -5129,7 +5176,26 @@ fn place_directions(
                 }
             }
         }
-        base.merge(skyline_from_items(&out.items[start..], out, y, spec, true));
+        let shape = skyline_from_items(&out.items[start..], out, y, spec, true);
+        let dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
+        let expression = matches!(
+            direction.kind,
+            DirectionKind::StaffText {
+                style: FreeTextStyle::Expression,
+                ..
+            }
+        );
+        if dynamic || expression {
+            attached.push(crate::hairpins::Attached {
+                at: (atom.ordinal, direction.segment),
+                below,
+                dynamic,
+                items: start..out.items.len(),
+            });
+        } else {
+            hairpin_base.merge(shape.clone());
+        }
+        base.merge(shape);
     }
 }
 

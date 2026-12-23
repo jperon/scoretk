@@ -4578,6 +4578,58 @@ now above like the 4.7.4 SVG.
   are ported and unit-tested, unreachable from a document.
 - The drum staff and cross-system `computeUp` calls are not needed.
 
+## 66. Hairpin wedges
+
+`hairpins.rs` ports `TLayout::layoutHairpinSegment`,
+`manageHairpinSnapping`, `layoutSystemSLine` and
+`autoplaceSpannerSegment` (MuseScore 4.7.4). Hairpins are placed per system
+after its dynamics and expressions and before tempo and rehearsal marks, and
+join the staff skyline.
+
+Rules:
+
+- `hairpinPosBelow`/`Above` 1.75 sp, opening 1.15 sp, `hairpinContHeight`
+  0.5 sp at a system break, line 0.12 sp, 0.7 sp from the skyline.
+- The start is the first chord or rest at the start tick, the end one spatium
+  before the end segment (the bar line for a measure boundary).
+- A dynamic or expression at an end tick, on the same side, makes room 0.5 sp
+  wide. The end is pulled onto it, or stretched up to it if the gap exceeds
+  3 sp.
+- Across systems the wedge stops 0.25 sp before the bar line and resumes 1 sp
+  after the header, at most at the first note.
+- `niente` draws a circle of radius 0.3 sp on the pointed end, as four half
+  rings (the display list has no circle). The two strokes of a wedge are two
+  `Beam` items, not MuseScore's joined polyline.
+- A vocal part places hairpins above, with the same test as dynamics.
+
+Not done:
+
+- Line forms (`line`, `begin_text`, `end_text`) need `TextLineBase`; they stay
+  in `omitted_elements`.
+- Common alignment of dynamics and hairpins (`alignmentlayout.cpp`) and
+  centring between the staves of a piano (`systemlayout.cpp:3024-3130`).
+- The model has no hairpin style values (3.x legacy defaults: `hairpinPosBelow`
+  3.5 sp, height 1.2 sp), segment offsets, `voiceAssignment` or snapping flags.
+  An explicit "below" cannot be told from the default. The 2.x and 3.x readers
+  ignore a hairpin's `<visible>`.
+
+Known differences:
+
+- The skyline follows the curve of a slur or a tie as MuseScore does
+  (`curve_shape.rs`, port of `SlurTieLayout::fillShape`: 20 to 50 boxes along
+  the middle curve, at least `2 · midThickness` thick in the middle). Our slurs
+  are still deeper than MuseScore's on `moonlight`, so a hairpin under one
+  stays lower than in the reference. The signs-versus-slur pass
+  (`articulations.rs::curve_boxes`) keeps its own cut of both edges in 16
+  slices, not this shape.
+- 3.x scores whose instrument has no `id` attribute are not vocal for
+  MuseScore, while the engraver's vocal test is true: dynamics and hairpins go
+  above (`testWedge4`, `testHairpinDynamics`).
+- The `n` dynamic is not drawn, so a hairpin does not make room for it
+  (`dynamics_niente`).
+- `scripts/oracle/engrave` counts each stroke as a sign: its hairpin matching
+  and collision columns are not meaningful for this class.
+
 ## 67. Grace note beams (engrave-grace-beams, 2026-12-23)
 
 `crates/scoretk-engrave/src/grace_beams.rs` ports the grace beams of 4.7.4.
