@@ -128,6 +128,63 @@ pub(crate) fn rest_origin(event: &Atom, staff_y: i32, offset_voices: bool) -> i3
     rest_base_y(event, staff_y, offset_voices)
 }
 
+/// Real duration of an event, in MuseScore ticks: `Atom::ticks` is the
+/// nominal `ChordRest::ticks()` and ignores the n-olet ratios, while
+/// `actualTicks()` divides by each tuplet ratio (`durationelement.cpp:84-114`).
+fn actual_ticks(event: &Atom) -> i64 {
+    let mut ticks = i64::from(event.ticks);
+    for tuplet in &event.tuplets {
+        if tuplet.ratio_num > 0 {
+            ticks = ticks * tuplet.ratio_den / tuplet.ratio_num;
+        }
+    }
+    ticks
+}
+
+/// `[start, end)` of an event in its measure, in MuseScore ticks. A measure
+/// rest occupies the whole measure (`ChordRest::ticks()` is the measure
+/// length), so it overlaps every event of that measure.
+fn event_span(event: &Atom) -> (i64, i64) {
+    if matches!(event.kind, AtomKind::Rest { measure: true, .. }) {
+        return (i64::from(event.tick), i64::MAX);
+    }
+    let start = i64::from(event.tick);
+    (start, start + actual_ticks(event))
+}
+
+/// // Port of `Measure::hasVoices` (`measure.cpp:2360-2419`): true when a
+/// chord or rest of voices 2 to 4 of the **same measure** overlaps the rest's
+/// interval. Ticks are measure-relative, so measures are compared by identity,
+/// never by tick alone.
+fn has_voices(events: &[(i32, &Atom)], index: usize) -> bool {
+    let rest = events[index].1;
+    let (start, end) = event_span(rest);
+    events.iter().enumerate().any(|(other, (_, event))| {
+        other != index
+            && event.measure == rest.measure
+            && event.voice >= 1
+            && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+            && {
+                let (other_start, other_end) = event_span(event);
+                other_start < end && start < other_end
+            }
+    })
+}
+
+/// Per-event `RestLayout::computeVoiceOffset` decision (`restlayout.cpp:694-
+/// 765`), before the matching-rest merge: a rest of voice 2 or more, or a rest
+/// whose measure has voices under it, is offset.
+pub(crate) fn plan_voice_offsets(events: &[(i32, &Atom)]) -> Vec<bool> {
+    events
+        .iter()
+        .enumerate()
+        .map(|(index, (_, event))| {
+            matches!(event.kind, AtomKind::Rest { .. })
+                && (event.voice > 0 || has_voices(events, index))
+        })
+        .collect()
+}
+
 /// Glyph drawn at `y`, after the voice and collision moves: the line is
 /// re-derived from the final position (`RestLayout::updateSymbol`,
 /// `restlayout.cpp:784-794`).
@@ -395,27 +452,36 @@ pub(crate) fn plan_rest_merges(
     offset_voices: &mut [bool],
     merge_matching: bool,
 ) -> Vec<bool> {
-    let rest_signature = |event: &Atom| match event.kind {
+    let mut skip = vec![false; events.len()];
+    if !merge_matching {
+        return skip;
+    }
+    // // Port of the merge block of `RestLayout::computeVoiceOffset`
+    // (`restlayout.cpp:724-753`), run per segment: a rest merges only when
+    // *every* other voice present at the segment holds a matching rest; a
+    // chord or a different rest breaks the loop and nothing merges.
+    let match_key = |event: &Atom| match event.kind {
         AtomKind::Rest {
             duration,
             dots,
             measure,
-        } => Some((duration, dots, measure)),
+        } => Some((duration, dots, measure, actual_ticks(event))),
         _ => None,
     };
-    let mut skip = vec![false; events.len()];
-    // Every voice of one segment holds the same rest: superpose them.
-    let mut start = 0;
-    while start < events.len() {
-        let first = events[start].1;
-        let mut end = start + 1;
-        while end < events.len()
-            && events[end].1.measure == first.measure
-            && events[end].1.segment == first.segment
+    let mut groups: Vec<(usize, u16, Vec<usize>)> = Vec::new();
+    for (index, (_, event)) in events.iter().enumerate() {
+        match groups
+            .iter_mut()
+            .find(|group| group.0 == event.measure && group.1 == event.segment)
         {
-            end += 1;
+            Some(group) => group.2.push(index),
+            None => groups.push((event.measure, event.segment, vec![index])),
         }
-        let chord_rests: Vec<usize> = (start..end)
+    }
+    for (_, _, group) in groups {
+        let elements: Vec<usize> = group
+            .iter()
+            .copied()
             .filter(|&index| {
                 matches!(
                     events[index].1.kind,
@@ -423,68 +489,28 @@ pub(crate) fn plan_rest_merges(
                 )
             })
             .collect();
-        let same_x = chord_rests
-            .iter()
-            .all(|&index| (events[index].0 - events[chord_rests[0]].0).abs() <= SP / 4);
-        let mut voices: Vec<u32> = chord_rests
-            .iter()
-            .map(|&index| events[index].1.voice)
-            .collect();
-        voices.sort_unstable();
-        voices.dedup();
-        if chord_rests.len() >= 2 && same_x && voices.len() >= 2 {
-            let signature = rest_signature(events[chord_rests[0]].1);
-            // La fusion automatique (Merge_rests_engraver) ne porte que sur
-            // les silences ordinaires ; les silences de mesure restent gérés
-            // par la propriété mergeMatchingRests (test
-            // merged_and_moved_rests_keep_their_source).
-            let ordinary = signature.is_some_and(|(_, _, measure)| !measure);
-            if ordinary
-                && signature.is_some()
-                && chord_rests
-                    .iter()
-                    .all(|&index| rest_signature(events[index].1) == signature)
-            {
-                let keep = chord_rests
-                    .iter()
-                    .copied()
-                    .min_by_key(|&index| events[index].1.voice)
-                    .unwrap();
-                for &index in &chord_rests {
-                    offset_voices[index] = false;
-                    skip[index] = index != keep;
-                }
-            }
-        }
-        start = end;
-    }
-    if !merge_matching {
-        return skip;
-    }
-    for index in 0..events.len() {
-        if skip[index] {
+        if elements.len() < 2 {
             continue;
         }
-        let Some(rest_sig) = rest_signature(events[index].1) else {
+        let Some(key) = match_key(events[elements[0]].1) else {
             continue;
         };
-        let Some(other) = (0..events.len()).find(|&other| {
-            other != index
-                && !skip[other]
-                && (events[other].0 - events[index].0).abs() <= SP / 4
-                && events[other].1.voice != events[index].1.voice
-                && rest_signature(events[other].1) == Some(rest_sig)
-        }) else {
+        if !elements
+            .iter()
+            .all(|&index| match_key(events[index].1) == Some(key))
+        {
             continue;
-        };
-        offset_voices[index] = false;
-        offset_voices[other] = false;
-        // One rest per segment: keep the lower voice's glyph, which is the
-        // first one MuseScore visits in `measure->el()` track order.
-        if events[index].1.voice > events[other].1.voice {
-            skip[index] = true;
-        } else {
-            skip[other] = true;
+        }
+        // One rest per segment: keep the lower voice's glyph, the first one
+        // MuseScore visits in `measure->el()` track order.
+        let keep = elements
+            .iter()
+            .copied()
+            .min_by_key(|&index| events[index].1.voice)
+            .unwrap();
+        for &index in &elements {
+            offset_voices[index] = false;
+            skip[index] = index != keep;
         }
     }
     skip

@@ -5273,16 +5273,12 @@ pub fn build_page_with_skylines(
                     measure_header_end(&staff_atoms[system.first], &events, 0, left).max(left),
                 );
             }
-            let mut voices = alloc::vec::Vec::new();
-            for (_, event) in &events {
-                if !voices.contains(&event.voice) {
-                    voices.push(event.voice);
-                }
-            }
-            let multi_voice = voices.len() > 1;
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
             let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
-            let mut offset_voices = alloc::vec![multi_voice; events.len()];
+            // `RestLayout::computeVoiceOffset` (`restlayout.cpp:694-765`) is
+            // decided per rest: a second voice elsewhere in the system does
+            // not offset a rest whose own measure is monophonic.
+            let mut offset_voices = crate::rests::plan_voice_offsets(&events);
             let merge_matching = staffs
                 .get(staff_index)
                 .is_some_and(|staff| staff.merge_matching_rests);
@@ -5626,7 +5622,7 @@ mod tests {
 
     use crate::atoms::NoteAtom;
     use crate::identity::NoteIdentity;
-    use crate::rests::{chord_shape, rest_shape};
+    use crate::rests::{chord_shape, plan_voice_offsets, rest_shape};
     use scoretk_core::model::{CreditJustify, CreditStyle, LyricsSyllabic};
 
     fn lyric_atom(syllabic: LyricsSyllabic) -> crate::atoms::LyricAtom {
@@ -6941,7 +6937,9 @@ mod tests {
         // `Staff::shouldMergeMatchingRests()` is set on the private score's
         // choir staves; `RestLayout::computeVoiceOffset`
         // (`restlayout.cpp:724-753`) then cancels the voice offset and draws
-        // one centred rest instead of two stacked ones.
+        // one centred rest instead of two stacked ones. The merge loop breaks
+        // on the first voice that does not match, so one different rest in
+        // the segment prevents every merge.
         let rest = |voice, duration| Atom {
             voice,
             ..Atom::at_segment(
@@ -6964,22 +6962,28 @@ mod tests {
         ];
         let mut offsets = vec![true; events.len()];
         let skip = plan_rest_merges(&events, &mut offsets, true);
-        assert_eq!(skip, vec![false, true, false]);
-        assert!(
-            !offsets[0] && !offsets[1],
-            "the pair loses its voice offset"
-        );
-        assert!(offsets[2], "a different rest keeps its own offset");
+        assert_eq!(skip, vec![false, false, false]);
+        assert_eq!(offsets, vec![true, true, true]);
+        // All three matching: a single glyph, and no voice offset left.
+        let third = rest(2, 1);
+        let events = vec![
+            (4 * SP, &voice_zero),
+            (4 * SP, &voice_one),
+            (4 * SP, &third),
+        ];
+        let mut offsets = vec![true; events.len()];
+        let skip = plan_rest_merges(&events, &mut offsets, true);
+        assert_eq!(skip, vec![false, true, true]);
+        assert_eq!(offsets, vec![false, false, false]);
     }
 
     #[test]
-    fn identical_rests_merge_without_the_staff_property() {
-        // Two voices hold the same dotted half rest. `Rest_collision`
-        // (`lily/rest-collision.cc`) does not shift rests when every voice of
-        // the column is a rest, and `RestLayout::computeVoiceOffset`
-        // (`restlayout.cpp:724-753`) draws one rest instead of the duplicate.
-        // No `<mergeMatchingRests>` property is involved: the LilyPond staff
-        // merely consists a `Merge_rests_engraver`.
+    fn identical_rests_merge_only_with_the_staff_property() {
+        // Two voices hold the same dotted half rest. `RestLayout::
+        // computeVoiceOffset` (`restlayout.cpp:724-753`) merges them only
+        // under `Staff::shouldMergeMatchingRests()` (`<mergeMatchingRests>`,
+        // the `Merge_rests_engraver` of a LilyPond staff): without it both
+        // glyphs stay, each on its voice's side of the middle line.
         let measure = |voices: &[u32]| {
             let mut measure = atom(4);
             measure.events = voices
@@ -7002,27 +7006,17 @@ mod tests {
             measure
         };
         let spec = PageSpec::default();
-        let merged = page(&[measure(&[0, 1])], &spec, 0);
-        assert_eq!(merged.count(ItemKind::Rest), 1, "one glyph for two voices");
-        assert_eq!(
-            merged.count(ItemKind::Dot),
-            1,
-            "its dots are not duplicated"
-        );
-        let single = page(&[measure(&[0])], &spec, 0);
-        let rest_y = |list: &DisplayList| {
-            list.items
-                .iter()
-                .find(|item| item.kind == ItemKind::Rest)
-                .unwrap()
-                .origin()
-                .1
-        };
-        assert_eq!(
-            rest_y(&merged),
-            rest_y(&single),
-            "the merged rest keeps the single-voice (neutral) line"
-        );
+        let unmerged = page(&[measure(&[0, 1])], &spec, 0);
+        assert_eq!(unmerged.count(ItemKind::Rest), 2, "no property: no merge");
+        // With the property, the matching rests superpose on the neutral
+        // line and only one glyph (and one dot) is drawn.
+        let measure = measure(&[0, 1]);
+        let events: Vec<(i32, &Atom)> = measure.events.iter().map(|e| (e.x, e)).collect();
+        let mut offsets = plan_voice_offsets(&events);
+        assert_eq!(offsets, vec![true, true]);
+        let skip = plan_rest_merges(&events, &mut offsets, true);
+        assert_eq!(skip, vec![false, true]);
+        assert_eq!(offsets, vec![false, false]);
     }
 
     #[test]
@@ -7202,6 +7196,7 @@ mod tests {
         dots: u8,
         measure: bool,
         offset_voices: bool,
+        voice: u32,
     ) -> (i32, i32, Option<(i32, i32)>) {
         let event = Atom {
             kind: AtomKind::Rest {
@@ -7209,6 +7204,7 @@ mod tests {
                 dots,
                 measure,
             },
+            voice,
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let mut out = DisplayList::new(0);
@@ -7246,8 +7242,8 @@ mod tests {
         // line of a five-line staff is the middle one (`computeNaturalLine`,
         // `:770-774`), a quarter rest stays there, and a whole rest moves one
         // line up (`computeWholeOrBreveRestOffset`, `:767-782`).
-        let (_, quarter, _) = place_one_rest(4, 0, false, false);
-        let (_, whole, _) = place_one_rest(2, 0, false, false);
+        let (_, quarter, _) = place_one_rest(4, 0, false, false, 0);
+        let (_, whole, _) = place_one_rest(2, 0, false, false, 0);
         assert_eq!(quarter, 5 * SP + 2 * SP);
         assert_eq!(whole, 5 * SP + SP);
     }
@@ -7295,7 +7291,7 @@ mod tests {
         // `Rest::getDotline` (`rest.cpp:339-361`): -1 for a quarter rest, -3
         // for a 32nd; x = `symWidthNoLedgerLines + dotNoteDistance`
         // (`restlayout.cpp:167-176`).
-        let (rest_x, rest_y, dot) = place_one_rest(4, 1, false, false);
+        let (rest_x, rest_y, dot) = place_one_rest(4, 1, false, false, 0);
         let (dot_x, dot_y) = dot.unwrap();
         assert_eq!(dot_y, rest_y - HALF_SP);
         assert_eq!(
@@ -7306,8 +7302,66 @@ mod tests {
                 )
                 + DOT_NOTE_DISTANCE
         );
-        let (_, rest_y, dot) = place_one_rest(7, 1, false, false);
+        let (_, rest_y, dot) = place_one_rest(7, 1, false, false, 0);
         assert_eq!(dot.unwrap().1, rest_y - 3 * HALF_SP);
+    }
+
+    #[test]
+    fn whole_rest_voice_offsets_follow_the_cpp() {
+        // `computeWholeOrBreveRestOffset` (`restlayout.cpp:767-782`): a whole
+        // rest sits one line above the middle line, except when the voice
+        // offset is +1. Voice 1 up: 2 - 1 - 1 = 0; voice 2 down: 2 + 1 = 3.
+        let (_, first, _) = place_one_rest(2, 0, false, true, 0);
+        let (_, second, _) = place_one_rest(2, 0, false, true, 1);
+        assert_eq!(first, 5 * SP);
+        assert_eq!(second, 5 * SP + 3 * SP);
+    }
+
+    #[test]
+    fn rest_voice_offset_follows_its_own_measure() {
+        // `Measure::hasVoices` (`measure.cpp:2360-2419`) only scans the
+        // rest's own measure, and its ticks are measure-relative: a second
+        // voice in another measure of the same system must not offset it.
+        let rest = |voice, measure, tick, ticks| Atom {
+            voice,
+            measure,
+            tick,
+            ticks,
+            ..Atom::at_segment(
+                tick,
+                AtomKind::Rest {
+                    duration: 4,
+                    dots: 0,
+                    measure: false,
+                },
+                0,
+            )
+        };
+        let first = rest(0, 0, 0, 480);
+        let elsewhere = rest(1, 1, 0, 480);
+        let events = vec![(SP, &first), (2 * SP, &elsewhere)];
+        assert_eq!(plan_voice_offsets(&events), vec![false, true]);
+        // A voice-2 event overlapping the same measure does offset it.
+        let overlapping = rest(1, 0, 240, 480);
+        let events = vec![(SP, &first), (2 * SP, &overlapping)];
+        assert_eq!(plan_voice_offsets(&events), vec![true, true]);
+        // N-olet ratio: 480 nominal ticks in a 3:2 triplet last 320; a voice-2
+        // event starting at 320 does not overlap (Atom::ticks ignores it).
+        let mut triplet = rest(0, 0, 0, 480);
+        triplet.tuplets = vec![crate::atoms::TupletAtom {
+            id: 0,
+            ratio_num: 3,
+            ratio_den: 2,
+            number_type: scoretk_core::model::TupletNumberType::Number,
+            bracket: None,
+            placement: None,
+            hooks: 1,
+            first: true,
+            last: true,
+        }];
+        let after = rest(1, 0, 320, 480);
+        let events = vec![(SP, &triplet), (2 * SP, &after)];
+        assert_eq!(plan_voice_offsets(&events), vec![false, true]);
     }
 
     #[test]
