@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+//! `omitted_elements`: what the engraver does not draw is listed, and only that.
+
+use scoretk_core::model::{
+    Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
+    Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Harmony,
+    InstrumentChange, MeasureRepeatMark, NoteHeadGroup, OttavaType, RehearsalFrame, RehearsalMark,
+    RichText, Segment, StaffId, TboxText, TimeSig, TimeSigType, Track, TremoloBar,
+};
+use scoretk_core::model::{
+    Annotation, Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRest,
+    ChordRestKind, Duration, Dynamic, Fingering, Fraction, Measure, Note, Ornament, OrnamentType,
+    Part, Score, SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, Tremolo,
+    TremoloKind,
+};
+use scoretk_engrave::{omitted_elements, EngraveOptions, MeasureRange};
+
+/// Two 4/4 measures on one staff; `edit` fills the chord of the first one.
+fn score(edit: impl FnOnce(&mut Chord, &mut Note), annotations: Vec<Annotation>) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    score.add_staff_with(part, Staff::new(part));
+    let len = Fraction::new(1, 1);
+    let mut edit = Some(edit);
+    let mut annotations = Some(annotations);
+    for index in 0..2 {
+        let tick = Fraction::new(index as i64, 1);
+        let mut chord = Chord::default();
+        let mut note = Note::new(60, 14);
+        if let Some(edit) = edit.take() {
+            edit(&mut chord, &mut note);
+        }
+        chord.notes.push(score.add_note(note));
+        let mut rest = ChordRest::chord(Duration::quarter());
+        rest.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+        segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(rest));
+        for annotation in annotations.take().unwrap_or_default() {
+            segment.add_annotation(Track::from_raw(0), annotation);
+        }
+        let mut measure = Measure::new(index, tick, len);
+        measure.add_segment(segment);
+        score.add_measure(measure);
+    }
+    score
+}
+
+fn marked(chord: &mut Chord, note: &mut Note) {
+    chord
+        .articulations
+        .push(Articulation::new(ArticulationType::Staccato));
+    chord.ornaments.push(Ornament::new(OrnamentType::TrillMark));
+    chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
+    chord.tremolo = Some(Tremolo {
+        kind: TremoloKind::Single,
+        count: 3,
+    });
+    note.fingerings.push(Fingering::new("1"));
+}
+
+fn pedal(score: &mut Score) {
+    let anchor = |tick| SpannerAnchor::new(Fraction::new(tick, 4), Track::from_raw(0));
+    score.add_spanner(Spanner::new(SpannerType::Pedal, anchor(0), anchor(1)));
+}
+
+fn items(score: &Score, options: &EngraveOptions) -> Vec<String> {
+    let mut items: Vec<String> = omitted_elements(score, options)
+        .losses
+        .iter()
+        .map(|loss| loss.item.to_string())
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn one_loss_per_omitted_element() {
+    let mut score = score(marked, vec![Annotation::Dynamic(Dynamic::new("dolce"))]);
+    pedal(&mut score);
+    assert_eq!(
+        items(&score, &EngraveOptions::default()),
+        [
+            "arpeggio",
+            "articulation-staccato",
+            "dynamic",
+            "fingering",
+            "ornament",
+            "pedal",
+            "tremolo",
+        ]
+    );
+    for loss in omitted_elements(&score, &EngraveOptions::default()).losses {
+        assert_eq!(loss.tick, Some(Fraction::new(0, 1)), "{}", loss.item);
+        assert_eq!(loss.track, Some(Track::from_raw(0)), "{}", loss.item);
+    }
+}
+
+#[test]
+fn drawn_elements_are_not_listed() {
+    let score = score(|_, _| {}, vec![Annotation::Dynamic(Dynamic::new("mf"))]);
+    assert!(items(&score, &EngraveOptions::default()).is_empty());
+}
+
+#[test]
+fn hidden_elements_and_empty_texts_are_not_listed() {
+    let mut hidden = Dynamic::new("dolce");
+    hidden.visible = false;
+    let mut score = score(
+        |chord, note| {
+            let mut articulation = Articulation::new(ArticulationType::Staccato);
+            articulation.visible = false;
+            chord.articulations.push(articulation);
+            let mut fingering = Fingering::new("1");
+            fingering.visible = false;
+            note.fingerings.push(fingering);
+        },
+        vec![
+            Annotation::Dynamic(hidden),
+            Annotation::Dynamic(Dynamic::new("")),
+        ],
+    );
+    pedal(&mut score);
+    score.spanners[0].visible = false;
+    assert!(items(&score, &EngraveOptions::default()).is_empty());
+}
+
+#[test]
+fn excluded_measures_parts_and_staves_are_not_listed() {
+    let mut score = score(marked, vec![Annotation::Dynamic(Dynamic::new("dolce"))]);
+    pedal(&mut score);
+    let range = EngraveOptions {
+        measure_range: Some(MeasureRange { start: 1, end: 2 }),
+        ..EngraveOptions::default()
+    };
+    assert!(items(&score, &range).is_empty());
+    let parts = EngraveOptions {
+        exclude_parts: vec![0],
+        ..EngraveOptions::default()
+    };
+    assert!(items(&score, &parts).is_empty());
+    score.staves[0].visible = false;
+    assert!(items(&score, &EngraveOptions::default()).is_empty());
+}
+
+/// The remaining omitted elements, one of each.
+#[test]
+fn every_other_omitted_element_is_listed_once() {
+    let mut circled = RehearsalMark::new("A");
+    circled.frame = RehearsalFrame::Circle;
+    let mut chord_symbol = Harmony::new("C");
+    chord_symbol.fret_diagram = Some(FretDiagram::default());
+    let mut score = score(
+        |chord, note| {
+            chord.chord_line = Some(ChordLineType::Fall);
+            let grace = GraceChord::new(GraceType::Acciaccatura, Duration::quarter());
+            chord.grace_chords.push(grace);
+            note.head_group = NoteHeadGroup::Do;
+            note.parentheses = true;
+            note.ghost = true;
+            let mut accidental = Accidental::new(AccidentalType::TripleSharp);
+            accidental.bracket = true;
+            accidental.parentheses = true;
+            note.accidental = Some(accidental);
+        },
+        vec![
+            Annotation::InstrumentChange(InstrumentChange::new("To Flute")),
+            Annotation::FiguredBass(FiguredBass::default()),
+            Annotation::TremoloBar(TremoloBar::default()),
+            Annotation::Other {
+                kind: "Sticking".to_string(),
+                text: "L".to_string(),
+                placement: Default::default(),
+            },
+            Annotation::Fermata(Fermata::new(FermataType::Curlew)),
+            Annotation::Harmony(chord_symbol),
+            Annotation::RehearsalMark(circled),
+        ],
+    );
+    // A grace chord without a note draws no slash: give it one.
+    let grace_note = score.add_note(Note::new(62, 16));
+    let headers = |kind, item| {
+        let mut segment = Segment::new(kind, Fraction::new(0, 1), 1);
+        segment.set_element(Track::from_raw(0), item);
+        segment
+    };
+    let measure = &mut score.measures[0];
+    let chord_segment = &mut measure.segments[0];
+    if let Some(SegmentItem::ChordRest(cr)) = chord_segment.element_mut(Track::from_raw(0)) {
+        if let ChordRestKind::Chord(chord) = &mut cr.kind {
+            chord.grace_chords[0].chord.notes.push(grace_note);
+        }
+    }
+    let mut time = TimeSig::new(2, 2);
+    time.kind = TimeSigType::CutBach;
+    measure.segments.splice(
+        0..0,
+        [
+            headers(
+                SegmentType::Clef,
+                SegmentItem::Clef(Clef::new(ClefType::Perc)),
+            ),
+            headers(SegmentType::TimeSig, SegmentItem::TimeSig(time)),
+        ],
+    );
+    let breath = Breath {
+        kind: BreathType::Tick,
+        ..Breath::default()
+    };
+    measure.add_segment(headers(SegmentType::Breath, SegmentItem::Breath(breath)));
+    measure.end_bar_line = BarLineType::Dashed;
+    measure.measure_repeat = Some(MeasureRepeatMark {
+        staff: StaffId::from_raw(0),
+        count: 1,
+    });
+    score.measures[1].start_bar_line = BarLineType::Double;
+    score
+        .engraving
+        .tbox_texts
+        .push(TboxText::new(RichText::new("Frame"), 0));
+    let anchor =
+        |measure, track| SpannerAnchor::new(Fraction::new(measure, 1), Track::from_raw(track));
+    for kind in [
+        SpannerType::Ottava(OttavaType::OctaveUp),
+        SpannerType::Pedal,
+        SpannerType::TextLine,
+        SpannerType::Trill,
+        SpannerType::Glissando,
+        SpannerType::Volta,
+        SpannerType::Other("Vibrato".to_string()),
+    ] {
+        score.add_spanner(Spanner::new(kind, anchor(0, 0), anchor(1, 0)));
+    }
+    // No chord in voice 2 to anchor this slur.
+    score.add_spanner(Spanner::new(SpannerType::Slur, anchor(0, 1), anchor(1, 1)));
+    assert_eq!(
+        items(&score, &EngraveOptions::default()),
+        [
+            "accidental",
+            "accidental-bracket",
+            "accidental-parentheses",
+            "annotation",
+            "barline-end",
+            "barline-start",
+            "breath",
+            "chord-line",
+            "clef",
+            "fermata",
+            "figured-bass",
+            "fret-diagram",
+            "ghost-note",
+            "glissando",
+            "grace-slash",
+            "instrument-change",
+            "measure-repeat",
+            "note-head",
+            "note-parentheses",
+            "ottava",
+            "pedal",
+            "rehearsal-frame",
+            "slur",
+            "spanner",
+            "tbox-text",
+            "text-line",
+            "time-sig",
+            "tremolo-bar",
+            "trill",
+            "volta",
+        ]
+    );
+}
