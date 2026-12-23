@@ -4355,3 +4355,31 @@ still 13 px with `set text 0.45` or `set text 1.00` (the system moves, the
 digit does not change size). The 9 pt constant is the 4.7.4 default;
 `tupletUseSymbols` and reading `tupletFontSize` from the score style remain
 out of scope, as noted in `tuplet.rs`.
+
+### 9.24 Rest placement (restlayout port, 2026-12-23)
+
+`crates/scoretk-engrave/src/rests.rs` now owns the vertical placement of
+rests, ported from `RestLayout` (`rendering/score/restlayout.cpp`): the
+natural line is the middle line of a five-line staff and a whole rest (or a
+measure rest shorter than 2/1) moves one line above it, except when the
+voice offset is already +1 (`computeWholeOrBreveRestOffset`); the voice
+offset is decided per rest from `voice() > 0 || Measure::hasVoices` over the
+rest's **own** measure, with tuplet-aware durations and measure identity
+rather than raw ticks (`computeVoiceOffset`, `measure.cpp:2360-2419`);
+matching rests merge only under the staff's `mergeMatchingRests` property,
+and only when every other voice of the segment matches (the LilyPond
+importer sets it on its real staves, standing for `Merge_rests_engraver`);
+collisions follow `resolveRestVSChord`/`resolveRestVSRest`, including chords
+of earlier segments that still overlap, the `verticalClearance` limits and
+whole-line-only moves for whole and half rests. Glyph boxes invert the SMuFL
+bbox (y up) onto the staff (y down), ledger-line variants are re-derived from
+the final line (`Rest::getSymbol`, `updateSymbol`), and dots use
+`Rest::getDotline` and `symWidthNoLedgerLines + dotNoteDistance`
+(`restlayout.cpp:167-176`).
+
+Not ported: `checkFullMeasureRestCollisions`, `alignRests` and the beam
+branch of `resolveRestVSRest` (rests are never beamed in this model).
+`computeVoiceOffset`'s cancellation for an invisible matching rest in voice
+2 and the slash-notation exception need visibility/slash flags the atom does
+not carry, and the `measure` flag approximates `Rest::isFullMeasureRest()`
+(it also marks a plain rest whose duration equals the measure).
