@@ -30,7 +30,12 @@ from pathlib import Path
 
 # compare.py is a script next to this test, not an installed module.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import compare, exact_bbox_of_path, parse_svg  # noqa: E402
+from compare import (  # noqa: E402
+    compare,
+    exact_bbox_of_path,
+    lyric_collision_pairs,
+    parse_svg,
+)
 
 HEADER = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 100">'
@@ -65,6 +70,16 @@ def svg_with_body(body: str) -> str:
     return f"{HEADER}{STAFF_LINES}{body}</svg>"
 
 
+def lyric_text(
+    x: float, y: float, content: str, size: float = 20, weight: int = 400
+) -> str:
+    """A scoretk-style lyric `<text>` run at pen x, baseline y."""
+    return (
+        f'<text class="Lyrics" font-family="Edwin" font-size="{size}" '
+        f'font-weight="{weight}" x="{x}" y="{y}">{content}</text>'
+    )
+
+
 def parse(content: str) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "page.svg"
@@ -97,6 +112,44 @@ class ParseSvgTest(unittest.TestCase):
         without_start = parse(svg([200, 500, 900]))
         self.assertEqual(len(with_start["BarLine"]), 4)
         self.assertEqual(len(without_start["BarLine"]), 3)
+
+
+class TextMetricsTest(unittest.TestCase):
+    def test_one_known_character_box(self) -> None:
+        # Edwin Roman 'A': advance 722, bbox [-8, 0, 731, 736], em 1000.
+        parsed = parse(svg_with_body(lyric_text(100, 50, "A")))
+        self.assertEqual(len(parsed["lyric_boxes"]), 1)
+        for actual, expected in zip(parsed["lyric_boxes"][0], (99.84, 35.28, 114.62, 50.0)):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(parsed["lyric_baselines"], [50.0])
+        self.assertEqual(parsed["missing_text_chars"], [])
+
+    def test_two_characters_accumulate_advances(self) -> None:
+        # 'A' advances 722 font units, so 'B' starts at 100 + 14.44 = 114.44.
+        parsed = parse(svg_with_body(lyric_text(100, 50, "AB")))
+        for actual, expected in zip(parsed["lyric_boxes"][0], (99.84, 35.28, 127.84, 50.0)):
+            self.assertAlmostEqual(actual, expected)
+
+    def test_bold_uses_the_bold_table(self) -> None:
+        # Edwin Bold 'A': advance 759, bbox [-18, 0, 778, 737].
+        parsed = parse(svg_with_body(lyric_text(100, 50, "A", weight=700)))
+        for actual, expected in zip(parsed["lyric_boxes"][0], (99.64, 35.26, 115.56, 50.0)):
+            self.assertAlmostEqual(actual, expected)
+
+    def test_missing_character_is_counted(self) -> None:
+        # Snowman: absent from the generated Edwin subset.
+        parsed = parse(svg_with_body(lyric_text(100, 50, "\u2603")))
+        self.assertEqual(parsed["missing_text_chars"], ["\u2603"])
+        self.assertEqual(parsed["lyric_boxes"], [])
+
+
+class LyricCollisionTest(unittest.TestCase):
+    def test_two_overlapping_syllables(self) -> None:
+        body = lyric_text(100, 50, "A", size=50) + lyric_text(110, 50, "A", size=50)
+        self.assertEqual(lyric_collision_pairs(parse(svg_with_body(body))), (0, 1))
+        # A second verse (baseline 20 units lower) is counted separately.
+        body = lyric_text(100, 50, "A", size=50) + lyric_text(110, 70, "A", size=50)
+        self.assertEqual(lyric_collision_pairs(parse(svg_with_body(body))), (1, 0))
 
 
 class ExactBboxTest(unittest.TestCase):

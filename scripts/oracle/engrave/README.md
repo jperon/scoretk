@@ -69,6 +69,19 @@ files and writes SVGs into an unversioned output directory.
      (scoretk does not draw it on ungrouped staves yet): it is discarded,
      and the staff lines' left edge is the first boundary of every system,
      so the first measure is measured on both sides.
+   - lyrics and instrument names: MuseScore writes them as **paths** (one
+     per syllable or name), scoretk as one **`<text>` per character**. A path
+     is measured by its bounding box; a `<text>` has no outline, so its box
+     comes from the Edwin metrics generated in
+     `crates/scoretk-smufl/src/text.rs` (font units, em 1000, y up), read
+     lazily and once: box = `x + bbox * font-size / 1000`, y values
+     subtracted from the baseline (`y`), bold when `font-weight >= 600`, and
+     the characters of one run placed at cumulative advances (spaces
+     included). **The two counts are not meant to be equal**: MuseScore
+     counts syllables or names, scoretk counts characters. A character
+     absent from the metrics is counted (and listed in the summary) instead
+     of being dropped silently; a missing metrics file or table is an error,
+     never an empty result.
    `worst.py <out> [count]` dumps the worst element-level differences (20 by
    default), unmatched elements included.
    The P5 figures compare the page count, the number of staff systems on
