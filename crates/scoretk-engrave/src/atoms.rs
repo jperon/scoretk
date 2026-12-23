@@ -577,9 +577,6 @@ pub struct Atom {
     pub stem_dir: Option<StemDirection>,
     /// Articulations of the chord (`Chord::articulations()`), in file order.
     pub articulations: Vec<Articulation>,
-    /// The source draws the two halves of a combined articulation as one
-    /// sign (see [`combines_articulations`]).
-    pub combined_articulations: bool,
 }
 
 impl Default for Atom {
@@ -651,7 +648,6 @@ impl Atom {
             tuplets: Vec::new(),
             stem_dir: None,
             articulations: Vec::new(),
-            combined_articulations: false,
         }
     }
 }
@@ -4100,7 +4096,6 @@ fn compute_staff(
                                         lyrics: Vec::new(),
                                         id: grace_id,
                                         articulations: grace.chord.articulations.clone(),
-                                        combined_articulations: combines_articulations(score),
                                         ..Default::default()
                                     });
                                 }
@@ -4204,7 +4199,6 @@ fn compute_staff(
                                     .collect(),
                                 id: event_identity,
                                 articulations: chord.articulations.clone(),
-                                combined_articulations: combines_articulations(score),
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,
@@ -5074,16 +5068,6 @@ pub(crate) fn inject_system_directions(
             }
         }
     }
-}
-
-/// MuseScore 4.1 and later draw accent+staccato and the like as one symbol;
-/// older files are split into two articulations when read
-/// (`CompatUtils`, `compatutils.cpp:445`, `mscVersion < 410`), and other
-/// formats write two signs.
-fn combines_articulations(score: &Score) -> bool {
-    let mut parts = score.metadata.msc_version.split('.');
-    let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
-    matches!((number(), number()), (Some(major), Some(minor)) if (major, minor) >= (4, 10))
 }
 
 pub fn compute(score: &Score) -> Vec<Vec<MeasureAtom>> {

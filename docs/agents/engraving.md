@@ -4485,17 +4485,16 @@ Rules worth knowing:
   mutes and snap pizzicato go above (`articulationAnchorOther` = TOP).
 - MuseScore 4.1+ draws accent+staccato, tenuto+accent, tenuto+staccato and
   marcato+staccato/tenuto as **one** glyph, but the MuseScore reader keeps the
-  two halves in the model, and older files are split on load
-  (`compatutils.cpp:445`). The engraver joins adjacent pairs (same anchor and
-  direction) only when `metadata.msc_version` is 4.10 or later.
+  two halves in the model. For a file of version 4.10 or later the reader
+  sets `Articulation::joined` on the second half, and the engraver draws the
+  pair as one glyph, unless the first half is hidden. Older files are split on
+  load (`compatutils.cpp:166`) and keep two signs. Only `scoretk-engrave`
+  reads the flag.
 
 Limits:
 
-- **The MuseScore reader does not fill `msc_version` from the root
-  `<museScore version>`** (only from a `mscVersion` meta tag, which MuseScore
-  does not normally write). So a real 4.1+ `.mscx`/`.mscz` with a combined
-  symbol is currently drawn as two stacked signs. The gate takes effect once
-  the reader provides the version.
+- The `.mscx` writer writes the two halves as two `<Articulation>` elements,
+  as before: a combined symbol becomes two signs after a MuseScore round trip.
 - Slur ends keep the engraver's 0.5 sp head anchor instead of MuseScore's
   0.9 sp (`slurtielayout.cpp:570`), so a sign that `layoutArticulations3`
   moves away from a slur can stop short by about 0.4 sp.

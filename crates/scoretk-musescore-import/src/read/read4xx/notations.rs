@@ -36,7 +36,7 @@ use scoretk_core::model::{
 };
 
 /// Lit un `<Articulation>` ; une articulation composée en produit plusieurs.
-pub(crate) fn read_articulations(element: &Element) -> Vec<Articulation> {
+pub(crate) fn read_articulations(element: &Element, version: u32) -> Vec<Articulation> {
     let Some(subtype) = element.child("subtype").map(Element::text) else {
         return Vec::new();
     };
@@ -76,12 +76,16 @@ pub(crate) fn read_articulations(element: &Element) -> Vec<Articulation> {
     };
     kinds
         .into_iter()
-        .map(|(kind, _)| Articulation {
+        .enumerate()
+        .map(|(index, (kind, _))| Articulation {
             kind,
             anchor: explicit_anchor,
             visible,
             up,
             play,
+            // Only files older than 4.10 are really split on load
+            // (`CompatUtils`, `compatutils.cpp:166`).
+            joined: index > 0 && version >= 410,
         })
         .collect()
 }

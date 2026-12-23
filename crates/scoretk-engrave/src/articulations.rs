@@ -228,32 +228,30 @@ struct Source {
 }
 
 /// The visible signs of a chord, the split halves joined back.
-fn sources(articulations: &[Articulation], combined: bool) -> Vec<Source> {
+fn sources(articulations: &[Articulation]) -> Vec<Source> {
     let mut list: Vec<Source> = Vec::new();
-    let mut joinable = false;
-    for articulation in articulations.iter().filter(|a| a.visible) {
-        let Some(symbol) = Symbol::of(&articulation.kind) else {
-            joinable = false;
+    // Whether the previous articulation of the chord is the last sign.
+    let mut previous_listed = false;
+    for articulation in articulations {
+        let Some(symbol) = Symbol::of(&articulation.kind).filter(|_| articulation.visible) else {
+            previous_listed = false;
             continue;
         };
-        let next = Source {
-            symbol,
-            anchor: articulation.anchor,
-            up: articulation.up,
-        };
-        if combined && joinable {
+        if articulation.joined && previous_listed {
             if let Some(last) = list.last_mut() {
-                if last.anchor == next.anchor && last.up == next.up {
-                    if let Some(joined) = Symbol::join(last.symbol, next.symbol) {
-                        last.symbol = joined;
-                        joinable = false;
-                        continue;
-                    }
+                if let Some(joined) = Symbol::join(last.symbol, symbol) {
+                    last.symbol = joined;
+                    previous_listed = false;
+                    continue;
                 }
             }
         }
-        list.push(next);
-        joinable = true;
+        list.push(Source {
+            symbol,
+            anchor: articulation.anchor,
+            up: articulation.up,
+        });
+        previous_listed = true;
     }
     list
 }
@@ -965,7 +963,7 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
         if event.articulations.is_empty() {
             continue;
         }
-        let list = sources(&event.articulations, event.combined_articulations);
+        let list = sources(&event.articulations);
         if list.is_empty() {
             continue;
         }
@@ -1317,14 +1315,23 @@ mod tests {
     #[test]
     fn split_halves_are_drawn_as_the_combined_glyph() {
         let mut staccato = Articulation::new(ArticulationType::Staccato);
-        let accent = Articulation::new(ArticulationType::Accent);
+        let mut accent = Articulation::new(ArticulationType::Accent);
+        // Two separate signs stay two signs.
+        assert_eq!(sources(&[staccato.clone(), accent.clone()]).len(), 2);
+        accent.joined = true;
         assert_eq!(
-            sources(&[staccato.clone(), accent.clone()], true),
+            sources(&[staccato.clone(), accent.clone()]),
             [sign(Symbol::AccentStaccato)]
         );
-        // Before 4.1 they stay two signs.
-        assert_eq!(sources(&[staccato.clone(), accent.clone()], false).len(), 2);
-        staccato.anchor = ArticulationAnchor::Down;
-        assert_eq!(sources(&[staccato, accent], true).len(), 2);
+        // A hidden first half leaves the second one alone.
+        staccato.visible = false;
+        assert_eq!(
+            sources(&[staccato, accent.clone()]),
+            sources(&[Articulation::new(ArticulationType::Accent)])
+        );
+        // So does one that is not drawn.
+        let fermata = Articulation::new(ArticulationType::Fermata);
+        let tenuto = Articulation::new(ArticulationType::Tenuto);
+        assert_eq!(sources(&[tenuto, fermata, accent]).len(), 2);
     }
 }
