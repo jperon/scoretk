@@ -40,7 +40,7 @@ device="${SCORETK_FFI_DEVICE:-hibreak.y:5555}"
 adb_bin="${ADB:-adb}"
 remote=/data/local/tmp/scoretk-ffi-smoke
 # FNV-1a of page 0 of v3/voices.mscx at 600x800 (EXPECTED_PAGE0_FNV1A in
-# crates/scoretk-ffi/tests/abi.rs); changed with the chord articulations of page 0.
+# crates/scoretk-ffi/tests/abi.rs); changed with the RestLayout rest placement.
 expected=2e08be4efef3c8ce
 library=target/android/arm64-v8a/libscoretk_ffi.so
 [[ -f "$library" ]] || {

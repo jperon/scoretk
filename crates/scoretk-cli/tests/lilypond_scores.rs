@@ -19,8 +19,9 @@
 //! Fixture réduite de la structure d'`Encantada.ly`, sans copier la partition
 //! de l'utilisateur.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 const SOURCE: &str = r#"
 \version "2.22.2"
@@ -52,9 +53,15 @@ const SOURCE: &str = r#"
 "#;
 
 fn fixture() -> &'static Path {
-    let path = Path::new("/tmp/scoretk-cli-ly-choix.ly");
-    std::fs::write(path, SOURCE).expect("entrée");
-    path
+    // Written once per process: tests run in parallel, and rewriting the file
+    // while another test reads it truncated it.
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let name = format!("scoretk-cli-ly-choix-{}.ly", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, SOURCE).expect("entrée");
+        path
+    })
 }
 
 fn binary() -> Command {
