@@ -3121,10 +3121,14 @@ fn compute_staff(
         };
         position += mm_count;
         let mm_stretch = if mm_count > 1 {
+            let (numerator, denominator) = crate::mmrest_timesig::in_force(
+                &score.measures[..=measure_index],
+                measure.nominal_len,
+            );
             mmrest_stretch(
                 mm_count as u16,
-                measure.nominal_len.numerator(),
-                measure.nominal_len.denominator(),
+                numerator,
+                denominator,
                 style.measure_spacing,
             )
         } else {
