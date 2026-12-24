@@ -98,6 +98,8 @@ pub struct PageSpec {
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
     pub descended_credits: Vec<crate::credits::DescendedCredit>,
+    /// `StyleSettings::credit_bold_runs`.
+    pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
     /// staves of different parts.
     pub staff_distance: i32,
@@ -281,6 +283,7 @@ impl Default for PageSpec {
             display_spatium_mm: 1.75,
             title_frame_height: 0,
             descended_credits: Vec::new(),
+            credit_bold_runs: false,
             staff_distance: 6656,
             akkolade_distance: 6656,
             enable_vertical_spread: true,
@@ -443,6 +446,7 @@ impl PageSpec {
         }
         spec.syllabic_beams = options.syllabic_beams;
         spec.title_frame_height = print.title_frame_height;
+        spec.credit_bold_runs = print.credit_bold_runs;
         spec.ragged_lines = print.ragged_lines;
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
@@ -567,6 +571,7 @@ impl PageSpec {
             dont_hide_staves_in_first_system: style.dont_hide_staves_in_first_system,
             syllabic_beams: true,
             descended_credits: Vec::new(),
+            credit_bold_runs: style.credit_bold_runs,
         }
     }
 
@@ -3426,7 +3431,7 @@ fn plan_lyric_lines(
 fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
         place_text(
-            out, &line.text, line.x, line.y, line.em, false, line.align, 1024,
+            out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
         );
     }
 }

@@ -2241,11 +2241,16 @@ fn write_metadata(score: &mut Score, document: &Document) {
         (CreditStyle::Composer, field("composer")),
         (CreditStyle::Lyricist, field("poet")),
     ];
-    for (style, text) in title_credits {
+    let mut credit_fields = Vec::new();
+    for ((style, text), name) in title_credits
+        .into_iter()
+        .zip(["title", "subtitle", "composer", "poet"])
+    {
         if text.is_empty() {
             continue;
         }
         score.add_credit(Credit::new(RichText::new(text), style));
+        credit_fields.push(name);
     }
 
     // `piece` est gravé par LilyPond dans `scoreTitleMarkup`
@@ -2263,7 +2268,9 @@ fn write_metadata(score: &mut Score, document: &Document) {
             CreditStyle::Title
         };
         score.add_credit(Credit::new(RichText::new(value), style));
+        credit_fields.push(name);
     }
+    crate::title_style::apply(score, header, &credit_fields);
 }
 
 /// Clefs d'en-tête : la première clef de chaque portée devient sa clef par

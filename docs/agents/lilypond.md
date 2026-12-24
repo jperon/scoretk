@@ -11641,3 +11641,15 @@ The reader sets `TimeSig::kind` accordingly (`time_style.rs`).
   time signature, where LilyPond prints C.
 - The exporter writes `\numericTimeSignature` before a numeric 4/4 or 2/2 and
   `\defaultTimeSignature` when a symbol follows.
+
+## 72. Title text sizes (ly-title, 2026-12-24)
+
+`title_style.rs` gives the `\header` texts the sizes of `bookTitleMarkup`
+(`ly/titling-init.ly`): 2.2 staff spaces times `magstep` of 4 for the title, 1
+for subtitle and instrument, -1 for subsubtitle, 0 otherwise, the first three
+levels bold (`scoretk-lilypond-common/src/titling.rs`, also used by the writer
+so it does not write these sizes back). The credits carry the size, a bold
+format and a frame height following `baseline-skip` 3.5; bold is drawn only
+when `StyleSettings::credit_bold_runs` is set. A source fixing any size
+(`scoretk…FontSize`, `\fontsize`, `scoretkCredit…`) keeps the former frame.
+The gap below the frame stays `frameSystemDistance`.
