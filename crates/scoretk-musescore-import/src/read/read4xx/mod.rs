@@ -100,7 +100,7 @@ pub fn read_with_style(mscx: &[u8], version: MscVersion, mss: Option<&[u8]>) -> 
         let style_file = dom::parse(mss)?;
         if let Some(style) = style_file.child("Style") {
             styled = true;
-            style::apply(style, &mut reader.score.engraving.style);
+            style::apply(style, &mut reader.score.engraving.style, version);
         }
     }
     reader.read_score(score_element)?;
@@ -324,7 +324,11 @@ impl Reader {
                 }
                 "Part" => self.read_part(child),
                 "Style" => {
-                    style::apply(child, &mut self.score.engraving.style);
+                    style::apply(
+                        child,
+                        &mut self.score.engraving.style,
+                        crate::container::MscVersion::from_raw(self.version),
+                    );
                     self.create_multi_measure_rests =
                         self.score.engraving.style.create_multi_measure_rests;
                 }
@@ -1052,6 +1056,15 @@ impl Reader {
                 "noOffset" => {
                     if let Some(offset) = child.int() {
                         self.score.measures[model_index].number_offset = offset as i32;
+                    }
+                }
+                // `Measure::setMeasureNumberMode` (`read460/measureread.cpp:122-123`).
+                "measureNumberMode" => {
+                    if let Some(mode) = child.int() {
+                        self.score.measures[model_index].measure_number_mode =
+                            scoretk_core::model::MeasureNumberMode::from_int(
+                                i32::try_from(mode).unwrap_or(0),
+                            );
                     }
                 }
                 // TODO(parité): <stretch>, <measureRepeatCount>, <MMRestRange>,

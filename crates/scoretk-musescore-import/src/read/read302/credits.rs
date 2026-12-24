@@ -37,9 +37,31 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
         if origin.major() <= 2 && style_206::apply(&mut style, child) {
             continue;
         }
-        // Positions are points, written as attributes.
-        match (child.name(), child.attr("y")) {
-            (name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"), Some(y)) => {
+        // Positions are points, written as attributes. Pre-4.4 compatibility
+        // (`engraving/style/style.cpp:461-464`): `measureNumberOffset` was
+        // `measureNumberPosAbove`; a pre-4.4 `measureNumberPosAbove` was a
+        // typo for the MM rest range (not modelled).
+        let name = child.name();
+        if origin.as_u32() < 440 {
+            if name == "measureNumberOffset" {
+                if let Some(y) = child.attr("y") {
+                    style.set_value("measureNumberPosAbove", &format!("0,{y}"));
+                }
+                continue;
+            }
+            if name == "measureNumberPosAbove" {
+                continue;
+            }
+        }
+        match (name, child.attr("y")) {
+            (
+                name @ ("lyricsPosBelow"
+                | "dynamicsPosAbove"
+                | "dynamicsPosBelow"
+                | "measureNumberPosAbove"
+                | "measureNumberPosBelow"),
+                Some(y),
+            ) => {
                 style.set_value(name, &format!("0,{y}"));
             }
             (name, _) => style.set_value(name, &child.text()),

@@ -22,7 +22,9 @@
 use std::fs;
 use std::path::Path;
 
-use scoretk_core::model::{Score, StyleSettings};
+use scoretk_core::model::{
+    AlignH, MeasureNumberMode, MeasureNumberPlacement, Placement, Score, StyleSettings,
+};
 use scoretk_musescore_import::MsczContainer;
 
 const NEW_KEYS: &[&str] = &[
@@ -86,6 +88,17 @@ const NEW_KEYS: &[&str] = &[
     "tempoFontStyle",
     "measureNumberFontSpatiumDependent",
     "measureNumberFontStyle",
+    "showMeasureNumber",
+    "showMeasureNumberOne",
+    "measureNumberInterval",
+    "measureNumberSystem",
+    "measureNumberPlacementMode",
+    "measureNumberHPlacement",
+    "measureNumberVPlacement",
+    "measureNumberAlignToBarline",
+    "measureNumberPosAbove",
+    "measureNumberPosBelow",
+    "measureNumberMinDistance",
     "mmRestShowMeasureNumberRange",
     "mmRestRangeBracketType",
     "mmRestRangeFontStyle",
@@ -215,6 +228,17 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.tempo_font_style = 3;
     style.measure_number_font_spatium_dependent = true;
     style.measure_number_font_style = 0;
+    style.show_measure_number = false;
+    style.show_measure_number_one = true;
+    style.measure_number_interval = 3;
+    style.measure_number_system = false;
+    style.measure_number_placement_mode = MeasureNumberPlacement::OnAllStaves;
+    style.measure_number_h_placement = AlignH::HCenter;
+    style.measure_number_v_placement = Placement::Below;
+    style.measure_number_align_to_barline = false;
+    style.measure_number_pos_above_sp = -1.5;
+    style.measure_number_pos_below_sp = 3.25;
+    style.measure_number_min_distance_sp = 0.75;
     style.mm_rest_show_measure_number_range = true;
     style.mm_rest_range_bracket_type = 1;
     style.mm_rest_range_font_style = 0;
@@ -296,6 +320,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         rehearsal_mark_frame_width_sp,
         rehearsal_mark_min_distance_sp,
         tempo_musical_symbol_size,
+        measure_number_pos_above_sp,
+        measure_number_pos_below_sp,
+        measure_number_min_distance_sp,
     );
     same_eq!(
         avant,
@@ -313,6 +340,14 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         mm_rest_range_font_style,
         rehearsal_mark_font_style,
         dynamics_size,
+        show_measure_number,
+        show_measure_number_one,
+        measure_number_interval,
+        measure_number_system,
+        measure_number_placement_mode,
+        measure_number_h_placement,
+        measure_number_v_placement,
+        measure_number_align_to_barline,
     );
 }
 
@@ -375,4 +410,37 @@ fn barline01_conserve_ses_points_de_dynamique() {
     let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
     let apres = lire(ecrit.as_bytes());
     same_f64!(avant, apres, dynamics_pos_above_sp, dynamics_pos_below_sp);
+}
+
+#[test]
+fn le_mode_de_numero_de_mesure_survit_a_l_aller_retour() {
+    let source = r#"<museScore version="4.70"><Score><Division>480</Division>
+        <Part><Staff id="1"/></Part>
+        <Staff id="1">
+          <Measure><measureNumberMode>1</measureNumberMode><voice><Rest>
+            <durationType>measure</durationType></Rest></voice></Measure>
+          <Measure><measureNumberMode>2</measureNumberMode><voice><Rest>
+            <durationType>measure</durationType></Rest></voice></Measure>
+          <Measure><voice><Rest><durationType>measure</durationType></Rest></voice></Measure>
+        </Staff></Score></museScore>"#;
+    let avant = lire(source.as_bytes());
+    assert_eq!(
+        avant.measures[0].measure_number_mode,
+        MeasureNumberMode::Show
+    );
+    assert_eq!(
+        avant.measures[1].measure_number_mode,
+        MeasureNumberMode::Hide
+    );
+    assert_eq!(
+        avant.measures[2].measure_number_mode,
+        MeasureNumberMode::Auto
+    );
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    assert!(ecrit.contains("<measureNumberMode>1</measureNumberMode>"));
+    assert!(ecrit.contains("<measureNumberMode>2</measureNumberMode>"));
+    let apres = lire(ecrit.as_bytes());
+    for (avant, apres) in avant.measures.iter().zip(apres.measures.iter()) {
+        assert_eq!(avant.measure_number_mode, apres.measure_number_mode);
+    }
 }

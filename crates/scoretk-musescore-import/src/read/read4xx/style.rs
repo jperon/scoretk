@@ -28,21 +28,43 @@
 //! fichier.
 
 use super::dom::Element;
-#[cfg(test)]
 use crate::container::MscVersion;
 use scoretk_core::model::StyleSettings;
 
 /// Applies one `<Style>` element on top of existing settings. MuseScore reads
 /// `score_style.mss` *before* the `.mscx`, whose inline `<Style>` only
 /// overrides the keys it contains (`MscLoader::read`, `rw/mscloader.cpp:86-94`).
-pub(super) fn apply(element: &Element, style: &mut StyleSettings) {
+pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVersion) {
     for child in &element.children {
         // Positions are points, written as `x`/`y` attributes: `MStyle::readProperties`
         // (`engraving/style/style.cpp:151-156`, `P_TYPE::POINT`) reads both
         // attributes. `set_value` accepts the 3.x `x,y` text form and keeps
         // only `y`.
-        match (child.name.as_str(), child.attr("y")) {
-            (name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"), Some(y)) => {
+        let name = child.name.as_str();
+        // Pre-4.4 compatibility (`engraving/style/style.cpp:461-464`):
+        // `measureNumberOffset` was the old name of `measureNumberPosAbove`,
+        // while a pre-4.4 `measureNumberPosAbove` was a typo for
+        // `mmRestRangePosAbove` (not modelled).
+        if version.as_u32() < 440 {
+            if name == "measureNumberOffset" {
+                if let Some(y) = child.attr("y") {
+                    style.set_value("measureNumberPosAbove", &format!("0,{y}"));
+                }
+                continue;
+            }
+            if name == "measureNumberPosAbove" {
+                continue;
+            }
+        }
+        match (name, child.attr("y")) {
+            (
+                name @ ("lyricsPosBelow"
+                | "dynamicsPosAbove"
+                | "dynamicsPosBelow"
+                | "measureNumberPosAbove"
+                | "measureNumberPosBelow"),
+                Some(y),
+            ) => {
                 style.set_value(name, &format!("0,{y}"));
             }
             (name, _) => style.set_value(name, child.text()),
@@ -54,7 +76,7 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings) {
 #[cfg(test)]
 pub(super) fn read(element: &Element, version: MscVersion) -> StyleSettings {
     let mut style = StyleSettings::for_version(version.major());
-    apply(element, &mut style);
+    apply(element, &mut style, version);
     style
 }
 

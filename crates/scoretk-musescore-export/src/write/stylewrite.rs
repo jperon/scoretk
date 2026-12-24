@@ -29,7 +29,7 @@
 //! (`engraving/style/styledef.cpp`). This module only writes the keys that
 //! [`super::staffwrite::write_style`] does not handle.
 
-use scoretk_core::model::StyleSettings;
+use scoretk_core::model::{Placement, StyleSettings};
 
 use crate::text::number;
 use crate::xmlwriter::XmlWriter;
@@ -416,6 +416,76 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         "measureNumberFontStyle",
         style.measure_number_font_style,
         defaults.measure_number_font_style,
+    );
+    // `styledef.cpp:467-471, 1215-1231`.
+    bool_if_changed(
+        xml,
+        "showMeasureNumber",
+        style.show_measure_number,
+        defaults.show_measure_number,
+    );
+    bool_if_changed(
+        xml,
+        "showMeasureNumberOne",
+        style.show_measure_number_one,
+        defaults.show_measure_number_one,
+    );
+    int_if_changed(
+        xml,
+        "measureNumberInterval",
+        style.measure_number_interval,
+        defaults.measure_number_interval,
+    );
+    bool_if_changed(
+        xml,
+        "measureNumberSystem",
+        style.measure_number_system,
+        defaults.measure_number_system,
+    );
+    if style.measure_number_placement_mode != defaults.measure_number_placement_mode {
+        xml.tag(
+            "measureNumberPlacementMode",
+            style.measure_number_placement_mode.xml_name(),
+        );
+    }
+    if style.measure_number_h_placement != defaults.measure_number_h_placement {
+        xml.tag(
+            "measureNumberHPlacement",
+            style.measure_number_h_placement.xml_name(),
+        );
+    }
+    if style.measure_number_v_placement != defaults.measure_number_v_placement {
+        xml.tag(
+            "measureNumberVPlacement",
+            match style.measure_number_v_placement {
+                Placement::Above => "0",
+                Placement::Below => "1",
+            },
+        );
+    }
+    bool_if_changed(
+        xml,
+        "measureNumberAlignToBarline",
+        style.measure_number_align_to_barline,
+        defaults.measure_number_align_to_barline,
+    );
+    point_if_changed(
+        xml,
+        "measureNumberPosAbove",
+        style.measure_number_pos_above_sp,
+        defaults.measure_number_pos_above_sp,
+    );
+    point_if_changed(
+        xml,
+        "measureNumberPosBelow",
+        style.measure_number_pos_below_sp,
+        defaults.measure_number_pos_below_sp,
+    );
+    number_if_changed(
+        xml,
+        "measureNumberMinDistance",
+        style.measure_number_min_distance_sp,
+        defaults.measure_number_min_distance_sp,
     );
     // `styledef.cpp:1250-1251,1256`. `mmRestShowRange` is the legacy alias of
     // `set_value` (`style.rs:691`); styledef.cpp names the key

@@ -166,4 +166,24 @@ mod tests {
         assert!(!style(302).measure_number_font_spatium_dependent);
         assert!(style(301).measure_number_font_spatium_dependent);
     }
+
+    #[test]
+    fn measure_number_rules_match_the_legacy_defaults() {
+        // `legacy-style-defaults-v{1,2,3,302}.mss` write the same
+        // `showMeasureNumber` 1, `showMeasureNumberOne` 0,
+        // `measureNumberInterval` 5, `measureNumberSystem` 1 and
+        // `measureNumberAllStaffs` 0 as the 4.7.4 defaults
+        // (`styledef.cpp:467-471`).
+        for version in [114, 206, 207, 301, 302, 366, 400, 470] {
+            let style = StyleSettings::for_msc_version(version);
+            assert!(style.show_measure_number);
+            assert!(!style.show_measure_number_one);
+            assert_eq!(style.measure_number_interval, 5);
+            assert!(style.measure_number_system);
+            assert_eq!(
+                style.measure_number_placement_mode,
+                super::super::measure_number::MeasureNumberPlacement::AboveSystem
+            );
+        }
+    }
 }
