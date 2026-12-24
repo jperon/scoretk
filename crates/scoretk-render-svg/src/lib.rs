@@ -34,8 +34,10 @@
 extern crate alloc;
 
 mod options;
+mod title;
 
 pub use options::{render_page_with, render_systems, SvgOptions, SystemSvg};
+pub use title::{render_title, TitleSvg};
 
 use alloc::collections::BTreeSet;
 use alloc::fmt::Write;
