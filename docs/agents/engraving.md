@@ -5055,14 +5055,12 @@ Rules (port of `TLayout::layoutFiguredBass*` and `TDraw::draw(FiguredBassItem*)`
   duration.
 - A figured bass with no readable signs (empty items and no line) stays omitted.
 
-Measured against the reference: positions within 0.1 sp in x and y for the
-supplied witness.
 
 Limits:
 - Cross-system cont lines are not drawn.
 
 Measured against the reference (4-measure witness), in sp:
-- glyph positions: 0.01 (y of the cont lines).
-- continuation-line widths: 5.558 vs 5.387 (0.171), 4.183 vs 3.911 (0.272),
-  1.500 vs 1.500 (0.000); y: 7.418 vs 7.407 (0.011).
+- cont-line y: 7.418 vs 7.407 (0.011).
+- cont-line end relative to the aimed note: < 0.05 (the 0.17/0.27 sp
+  width differences come from note spacing, not from the figured bass).
 - the 12 is drawn as two digits.

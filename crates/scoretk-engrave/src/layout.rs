@@ -4453,7 +4453,6 @@ fn place_directions(
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
-    let staff_base = base.clone();
     // The last framed mark, for a tempo on the same segment: MuseScore's
     // reference places that tempo to the right of the mark, on its line
     // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
@@ -4564,6 +4563,7 @@ fn place_directions(
         let atom = &atoms[system.first + measure];
         let direction = &atom.directions[index];
         match &direction.kind {
+            DirectionKind::FiguredBass(_) => -1,
             DirectionKind::Tempo { .. } => 1,
             DirectionKind::RehearsalMark { .. }
                 if !atom.directions.iter().any(|other| {
@@ -4582,6 +4582,7 @@ fn place_directions(
     // dynamics, so they get their own skyline.
     let hairpins_at = order.partition_point(|entry| pass(entry) == 0);
     let mut hairpin_base = base.clone();
+    let mut figured_bass_base = base.clone();
     let hairpin_page = crate::hairpins::HairpinPage {
         atoms: &atoms[system.first..system.first + system.count],
         grids,
@@ -4770,34 +4771,6 @@ fn place_directions(
                 ));
             }
             DirectionKind::FiguredBass(fb) => {
-                let next_suitable = {
-                    let start_tick = events
-                        .iter()
-                        .find(|(xx, a)| *xx >= x && a.segment == direction.segment)
-                        .map(|(_, a)| a.tick)
-                        .unwrap_or(0);
-                    let end_tick = start_tick + fb.ticks.ticks(1920) as i32;
-                    let next_seg = events
-                        .iter()
-                        .find(|(xx, a)| *xx >= x && a.tick >= end_tick)
-                        .map(|(_, a)| a.segment);
-                    next_seg
-                        .and_then(|seg| atom.directions.iter().find(|d| d.segment == seg))
-                        .map(|d| {
-                            if let DirectionKind::FiguredBass(nfb) = &d.kind {
-                                nfb.items.iter().any(|it| {
-                                    it.cont_line != scoretk_core::model::FiguredBassContLine::None
-                                        && it.digit.is_none()
-                                        && it.prefix.is_none()
-                                        && it.suffix.is_none()
-                                        && it.brackets[4] == 0
-                                })
-                            } else {
-                                false
-                            }
-                        })
-                        .unwrap_or(false)
-                };
                 crate::figured_bass::place(
                     out,
                     fb,
@@ -4811,7 +4784,7 @@ fn place_directions(
                     grids,
                     measure_x,
                     staff_mag,
-                    next_suitable,
+                    &atom.directions,
                 );
             }
             DirectionKind::StaffText { text, style } => {
@@ -5277,11 +5250,23 @@ fn place_directions(
             // symbol: autoplacing each label against the previous one
             // stacked "Am" above "Am" above "Am" in Encantada.
             let autoplace_base = if matches!(direction.kind, DirectionKind::FiguredBass(_)) {
-                &staff_base
+                &figured_bass_base
             } else {
                 &base
             };
             moved = autoplace_direction_run(out, start, y, below, autoplace_base, spec);
+            if matches!(direction.kind, DirectionKind::FiguredBass(_)) {
+                let mut i = start;
+                while i < out.items.len() {
+                    let remove = out.items[i].kind == ItemKind::FiguredBass
+                        && matches!(out.items[i].geometry, Geometry::Rect { w: 0, .. });
+                    if remove {
+                        out.items.remove(i);
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
         }
         if matches!(&direction.kind, DirectionKind::RehearsalMark { .. }) {
             if let Some((_, _, _, ref mut baseline)) = last_mark {
@@ -5418,11 +5403,12 @@ fn place_directions(
                 snapped_to,
                 manual: crate::centering::is_moved_by_hand(direction.offset, dynamic, below),
             });
-        } else {
+        } else if !matches!(direction.kind, DirectionKind::FiguredBass(_)) {
             hairpin_base.merge(shape.clone());
         }
         if !matches!(direction.kind, DirectionKind::FiguredBass(_)) {
-            base.merge(shape);
+            base.merge(shape.clone());
+            figured_bass_base.merge(shape);
         }
     }
     snapped_nodes

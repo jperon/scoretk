@@ -27,7 +27,7 @@ use alloc::vec::Vec;
 use scoretk_core::model::{FiguredBass, FiguredBassContLine, FiguredBassItem, FiguredBassModifier};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
-use crate::atoms::Atom;
+use crate::atoms::{Atom, DirectionAtom, DirectionKind};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{notation_text_em, text_em, PageSpec};
 use crate::style::SP;
@@ -226,7 +226,7 @@ pub(crate) fn place(
     grids: &[crate::layout::SharedMeasure],
     measure_x: i32,
     staff_mag: i32,
-    next_suitable: bool,
+    directions: &[DirectionAtom],
 ) {
     let emv = em(spec);
     let mag = (emv / 4).max(1);
@@ -246,8 +246,8 @@ pub(crate) fn place(
         let x1w: i32 = advances.iter().take(x1_marker).sum();
         let x2w: i32 = advances.iter().take(x2_marker).sum();
         let notehead_centre = scoretk_smufl::glyph("noteheadBlack")
-            .map(|g| units_to_fixed(g.bbox[2]) / 2)
-            .unwrap_or(SP / 2);
+            .map(|g| crate::layout::staff_len(units_to_fixed(g.bbox[2]) / 2, staff_mag))
+            .unwrap_or(crate::layout::staff_len(SP / 2, staff_mag));
         let interval_centre = (x1w + x2w) / 2;
         let string_left = notehead_centre - interval_centre;
         // if no glyphs, x=0
@@ -303,16 +303,43 @@ pub(crate) fn place(
                 .map(|(xx, _)| *xx)
                 .max();
             let mut line_end = match last_x {
-                Some(lx) => lx - x + (SP * 3) / 2, // +1.5 sp
+                Some(lx) => lx - x + crate::layout::staff_len((SP * 3) / 2, staff_mag), // +1.5 sp
                 None => 3 * SP,
             };
             let line_start = if text_width > 0 {
-                text_width + SP * 3 / 16
+                text_width + crate::layout::staff_len(SP * 3 / 16, staff_mag)
             } else {
                 0
             };
             let parenth5 = item.brackets[4];
             // extended cont line without closing parenthesis: join contiguous FB
+            let next_suitable = if item.cont_line == FiguredBassContLine::Extended && parenth5 == 0
+            {
+                let end_tick = start_tick + fb.ticks.ticks(1920) as i32;
+                let next_seg = events
+                    .iter()
+                    .find(|(xx, a)| *xx >= x && a.tick >= end_tick)
+                    .map(|(_, a)| a.segment);
+                next_seg
+                    .and_then(|seg| directions.iter().find(|d| d.segment == seg))
+                    .map(|d| {
+                        if let DirectionKind::FiguredBass(nfb) = &d.kind {
+                            nfb.items.get(item_index).is_some_and(|it| {
+                                it.cont_line != FiguredBassContLine::None
+                                    && it.digit.is_none()
+                                    && it.prefix.is_none()
+                                    && it.suffix.is_none()
+                                    && it.brackets[3] == 0
+                                    && (it.brackets[0] == 0) // same rank approximated by index
+                            })
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            };
             if item.cont_line == FiguredBassContLine::Extended && parenth5 == 0 && next_suitable {
                 let next_x = events
                     .iter()
@@ -320,7 +347,8 @@ pub(crate) fn place(
                     .map(|(xx, _)| *xx)
                     .min();
                 if let Some(nx) = next_x {
-                    line_end = nx - x + SP / 8; // +0.125 sp overlap
+                    line_end = nx - x + crate::layout::staff_len(SP / 8, staff_mag);
+                    // +0.125 sp overlap
                 }
             }
             if line_end <= line_start {
@@ -355,5 +383,4 @@ pub(crate) fn place(
             }
         }
     }
-    let _ = staff_mag;
 }
