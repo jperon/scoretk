@@ -117,6 +117,7 @@ pub mod vertical;
 mod vertical_frames;
 mod voices;
 mod volta;
+mod written_pitch;
 
 pub use accidental_glyph::AccidentalBracket;
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};

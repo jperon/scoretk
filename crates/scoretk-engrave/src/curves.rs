@@ -167,7 +167,7 @@ pub fn attach(
                 } else if chord_has_voices(atoms, target.end) {
                     end_up
                 } else {
-                    let (notes, primary) = tie_notes(score, &chords, place.note);
+                    let (notes, primary) = tie_notes(score, staff, &chords, place.note);
                     crate::tie_direction::tie_up(&notes, primary, start_up, end_up)
                 }
             }),
@@ -291,17 +291,26 @@ fn chords_by_note(score: &Score) -> Vec<Option<&Chord>> {
 
 /// Every note of the chord of `id`, hidden ones included, by ascending pitch
 /// like `Chord::notes()`, and the rank of `id` among them.
-fn tie_notes(score: &Score, chords: &[Option<&Chord>], id: NoteId) -> (Vec<TieNote>, usize) {
+pub(crate) fn tie_notes(
+    score: &Score,
+    staff: usize,
+    chords: &[Option<&Chord>],
+    id: NoteId,
+) -> (Vec<TieNote>, usize) {
     let mut ids = chords
         .get(id.index())
         .copied()
         .flatten()
         .map_or_else(|| alloc::vec![id], |chord| chord.notes.clone());
     ids.retain(|id| score.notes.get(id.index()).is_some());
-    // Only the differences between lines matter: any bottom line will do.
+    // Only the differences between lines matter: any bottom line will do, and
+    // the render transposition, which shifts them all, is not needed. The
+    // written spelling is: two concert spellings may not be a second apart.
+    let inverse = crate::written_pitch::staff_inverse(score, staff);
     let line = |id: &NoteId| {
-        let note = &score.notes[id.index()];
-        crate::atoms::note_line(note.tpc, note.pitch, 0)
+        let (spelling, pitch) =
+            crate::written_pitch::written_pitch(&score.notes[id.index()], inverse, None);
+        crate::atoms::note_line(spelling, pitch, 0)
     };
     ids.sort_by_key(|id| (score.notes[id.index()].pitch, line(id)));
     let primary = ids.iter().position(|&other| other == id).unwrap_or(0);
