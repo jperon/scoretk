@@ -3806,20 +3806,12 @@ fn compute_staff(
                     .iter_elements()
                     .filter(|(track, _)| staff_shown(*track))
                     .filter_map(|(_, item)| match item {
-                        SegmentItem::ChordRest(cr) => Some(
-                            if matches!(cr.kind, ChordRestKind::Rest(_))
-                                && matches!(cr.duration.kind, DurationType::Measure)
-                            {
-                                // // Port of `ChordRest::actualTicks`
-                                // (`durationelement.cpp:108-117`): a measure
-                                // rest lasts the whole measure, not a whole
-                                // note (in 12/8 it is 2880 ticks, not 1920).
-                                measure_ticks.max(1)
-                            } else {
-                                duration_ticks(duration_code(cr.duration.kind), cr.duration.dots)
-                                    .max(1)
-                            },
-                        ),
+                        // // Port of `Segment::shortestChordRest`
+                        // (`segment.cpp:2905-2921`): `actualTicks()`, so a
+                        // tuplet member counts for its sounding length.
+                        SegmentItem::ChordRest(cr) => {
+                            Some(crate::voices::model_ticks(score, cr, measure_ticks).max(1))
+                        }
                         _ => None,
                     })
                     .min()
