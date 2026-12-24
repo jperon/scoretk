@@ -4761,8 +4761,10 @@ can be narrower than its print margins), a ceiling of 2000 sp (breaking computes
 pixel sizes to 2^18. A system indent wider than the page leaves empty staff
 lines. Test: `crates/scoretk-engrave/tests/host_page_options.rs`.
 
-Known and left unchanged: with a single pixel dimension, a width is divided by
-the zoom twice, and a height is used as fixed staff spaces, not pixels.
+With a single pixel dimension (fixed in ly-title), that one is converted at the
+pixels per staff space of `for_px` / `for_verovio_px` (zoom included); with
+`for_px` the absent dimension counts as unknown, hence 14 px at zoom 1. The
+other keeps the score's physical page size.
 
 ## 73. LilyPond line justification (ly-justify, 2026-12-24)
 

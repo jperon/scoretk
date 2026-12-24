@@ -60,6 +60,16 @@ pub fn screen_staff_px_at(width_px: u32, height_px: u32, scale: f64) -> i32 {
     ((base as f64 * scale.max(1.0 / base as f64)).round() as i32).max(1)
 }
 
+/// Displayed pixels per staff space of a Verovio page; `scale` is the zoom
+/// ratio (Verovio percent / 40).
+pub(crate) fn verovio_staff_px(scale: f64) -> f64 {
+    let staff_px = crate::options::VEROVIO_STAFF_PX_AT_100
+        * scale.max(1.0 / 40.0)
+        * crate::options::VEROVIO_DEFAULT_SCALE_PERCENT as f64
+        / 100.0;
+    staff_px.max(0.5)
+}
+
 impl PageSpec {
     /// Builds a page geometry for a caller-owned screen buffer.
     ///
@@ -91,12 +101,7 @@ impl PageSpec {
     /// e-ink `screen_staff_px` would give 10–20 px and stack only one system
     /// per page; the zoom is already included in `scale` here.
     pub fn for_verovio_px(width_px: u32, height_px: u32, scale: f64) -> Self {
-        // `scale` here is the zoom ratio (Verovio percent / 40).
-        let staff_px = crate::options::VEROVIO_STAFF_PX_AT_100
-            * scale.max(1.0 / 40.0)
-            * crate::options::VEROVIO_DEFAULT_SCALE_PERCENT as f64
-            / 100.0;
-        Self::for_staff_px(width_px, height_px, staff_px.max(0.5))
+        Self::for_staff_px(width_px, height_px, verovio_staff_px(scale))
     }
 
     /// Common geometry for a page whose staff space is a number of pixels.

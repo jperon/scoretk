@@ -395,33 +395,36 @@ impl PageSpec {
                 }
             },
             (width, height) => {
-                // A single pixel dimension keeps the other one's physical
-                // size; zoom scales the page in fixed staff spaces.
-                let divisor = scale;
+                // A single pixel dimension is turned into staff spaces at the
+                // pixels per staff space of `for_px` / `for_verovio_px`, which
+                // include the zoom; the other one keeps the page's physical
+                // size, whose staff spaces shrink as the zoom grows.
                 let staff_px = match options.page_units {
-                    crate::options::PageUnits::Verovio => {
-                        crate::options::VEROVIO_STAFF_PX_AT_100 * scale
-                    }
+                    crate::options::PageUnits::Verovio => crate::screen::verovio_staff_px(scale),
                     crate::options::PageUnits::Score | crate::options::PageUnits::Screen => {
-                        crate::options::REFERENCE_STAFF_PX as f64 * scale
+                        f64::from(crate::screen::screen_staff_px_at(
+                            width.unwrap_or(0),
+                            height.unwrap_or(0),
+                            scale,
+                        ))
                     }
-                }
-                .max(1.0);
-                let width_sp = width.map_or(print.printable_width + 2 * print.margin_left, |px| {
-                    (px as f64 * SP as f64 / staff_px) as i32
-                });
-                let height_sp =
-                    height.map_or((print.page_height as f64 / divisor) as i32, |px| px as i32);
+                };
+                let to_sp = |px: u32| (f64::from(px) * SP as f64 / staff_px).round() as i32;
+                let zoomed = |sp: i32| (f64::from(sp) / scale) as i32;
+                let width_sp = width.map_or_else(
+                    || zoomed(print.printable_width + 2 * print.margin_left),
+                    to_sp,
+                );
                 Self {
-                    spatium_mm: print.spatium_mm * divisor,
+                    spatium_mm: print.spatium_mm * scale,
                     // The margins alone may exceed a narrow zoomed page.
-                    printable_width: ((width_sp as f64 / divisor) as i32)
-                        .saturating_sub(2 * print.margin_left)
-                        .clamp(
-                            crate::options::MIN_PRINTABLE_WIDTH,
-                            crate::options::MAX_PRINTABLE_WIDTH,
-                        ),
-                    page_height: height_sp.min(crate::options::MAX_PAGE_HEIGHT),
+                    printable_width: width_sp.saturating_sub(2 * print.margin_left).clamp(
+                        crate::options::MIN_PRINTABLE_WIDTH,
+                        crate::options::MAX_PRINTABLE_WIDTH,
+                    ),
+                    page_height: height
+                        .map_or_else(|| zoomed(print.page_height), to_sp)
+                        .min(crate::options::MAX_PAGE_HEIGHT),
                     ..print
                 }
             }
