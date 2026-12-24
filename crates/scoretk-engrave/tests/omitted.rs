@@ -18,8 +18,9 @@
 use scoretk_core::model::{
     Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
     Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType,
-    Harmony, InstrumentChange, MeasureRepeatMark, NoteHeadGroup, OttavaType, RehearsalFrame,
-    RehearsalMark, RichText, Segment, StaffId, TboxText, TimeSig, TimeSigType, Track, TremoloBar,
+    Harmony, InstrumentChange, MeasureRepeatMark, NoteHeadGroup, OttavaType, PedalInfo,
+    RehearsalFrame, RehearsalMark, RichText, Segment, SpannerNotation, StaffId, TboxText, TimeSig,
+    TimeSigType, Track, TremoloBar, Trill, TrillType,
 };
 use scoretk_core::model::{
     Annotation, Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRest,
@@ -76,9 +77,9 @@ fn marked(chord: &mut Chord, note: &mut Note) {
     note.fingerings.push(Fingering::new("1"));
 }
 
-fn pedal(score: &mut Score) {
+fn text_line(score: &mut Score) {
     let anchor = |tick| SpannerAnchor::new(Fraction::new(tick, 4), Track::from_raw(0));
-    score.add_spanner(Spanner::new(SpannerType::Pedal, anchor(0), anchor(1)));
+    score.add_spanner(Spanner::new(SpannerType::TextLine, anchor(0), anchor(1)));
 }
 
 fn items(score: &Score, options: &EngraveOptions) -> Vec<String> {
@@ -94,7 +95,7 @@ fn items(score: &Score, options: &EngraveOptions) -> Vec<String> {
 #[test]
 fn one_loss_per_omitted_element() {
     let mut score = score(marked, vec![Annotation::Dynamic(Dynamic::new("dolce"))]);
-    pedal(&mut score);
+    text_line(&mut score);
     assert_eq!(
         items(&score, &EngraveOptions::default()),
         [
@@ -103,7 +104,7 @@ fn one_loss_per_omitted_element() {
             "dynamic",
             "fingering",
             "ornament",
-            "pedal",
+            "text-line",
             "tremolo",
         ]
     );
@@ -137,7 +138,7 @@ fn hidden_elements_and_empty_texts_are_not_listed() {
             Annotation::Dynamic(Dynamic::new("")),
         ],
     );
-    pedal(&mut score);
+    text_line(&mut score);
     score.spanners[0].visible = false;
     assert!(items(&score, &EngraveOptions::default()).is_empty());
 }
@@ -145,7 +146,7 @@ fn hidden_elements_and_empty_texts_are_not_listed() {
 #[test]
 fn excluded_measures_parts_and_staves_are_not_listed() {
     let mut score = score(marked, vec![Annotation::Dynamic(Dynamic::new("dolce"))]);
-    pedal(&mut score);
+    text_line(&mut score);
     let range = EngraveOptions {
         measure_range: Some(MeasureRange { start: 1, end: 2 }),
         ..EngraveOptions::default()
@@ -239,15 +240,25 @@ fn every_other_omitted_element_is_listed_once() {
         |measure, track| SpannerAnchor::new(Fraction::new(measure, 1), Track::from_raw(track));
     for kind in [
         SpannerType::Ottava(OttavaType::OctaveUp),
-        SpannerType::Pedal,
         SpannerType::TextLine,
-        SpannerType::Trill,
         SpannerType::Glissando,
         SpannerType::Volta,
         SpannerType::Other("Vibrato".to_string()),
     ] {
         score.add_spanner(Spanner::new(kind, anchor(0, 0), anchor(1, 0)));
     }
+    // A pedal and a trill line of the sorts that are not drawn.
+    let mut pedal = Spanner::new(SpannerType::Pedal, anchor(0, 0), anchor(1, 0));
+    pedal.pedal = Some(PedalInfo {
+        begin_text: "sost.".into(),
+        ..PedalInfo::new()
+    });
+    score.add_spanner(pedal);
+    let mut trill = Spanner::new(SpannerType::Trill, anchor(0, 0), anchor(1, 0));
+    trill.notation = Some(SpannerNotation::Trill(Trill::new(
+        TrillType::UpperPrallLine,
+    )));
+    score.add_spanner(trill);
     // No chord in voice 2 to anchor this slur.
     score.add_spanner(Spanner::new(SpannerType::Slur, anchor(0, 1), anchor(1, 1)));
     assert_eq!(
@@ -272,7 +283,6 @@ fn every_other_omitted_element_is_listed_once() {
             "measure-repeat",
             "note-head",
             "note-parentheses",
-            "ottava",
             "pedal",
             "rehearsal-frame",
             "slur",

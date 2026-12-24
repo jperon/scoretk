@@ -572,3 +572,9 @@ fn invisible_and_pure_trill_lines_draw_nothing() {
     trill(&mut pure, Trill::new(TrillType::PureLine), 0, 4, 0);
     assert_eq!(engrave(&pure).items, engrave(&plain).items);
 }
+
+/// The line passes add nothing to a score without lines.
+#[test]
+fn a_score_without_lines_draws_none() {
+    assert_eq!(of_kind(&engrave(&score(2, LOW))).count(), 0);
+}

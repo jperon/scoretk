@@ -187,7 +187,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
                     Some(SpannerNotation::Trill(trill)) => (trill.kind, trill.accidental),
                     _ => (TrillType::TrillLine, None),
                 };
-                if !matches!(kind, TrillType::TrillLine | TrillType::PrallPrallLine) {
+                if !trill_drawn(kind) {
                     continue;
                 }
                 let trill = TrillLine {
@@ -218,6 +218,27 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             }
         }
     }
+}
+
+/// Whether the trill lines of this sort are drawn.
+pub(crate) fn trill_drawn(kind: TrillType) -> bool {
+    matches!(kind, TrillType::TrillLine | TrillType::PrallPrallLine)
+}
+
+/// Whether everything a pedal asks for is drawn: its texts are symbols of the
+/// font subset only, and its ends are no arrows.
+pub(crate) fn pedal_drawn(info: &PedalInfo) -> bool {
+    let symbols_only = |text: &str| {
+        text.split("</sym>").all(|part| {
+            part.is_empty()
+                || part
+                    .strip_prefix("<sym>")
+                    .is_some_and(|name| glyph_index(name).is_some())
+        })
+    };
+    symbols_only(&info.begin_text)
+        && symbols_only(&info.end_text)
+        && ![info.begin_hook, info.end_hook].contains(&HookType::ArrowFilled)
 }
 
 fn pedal_line(info: &PedalInfo, followed: bool) -> PedalLine {
