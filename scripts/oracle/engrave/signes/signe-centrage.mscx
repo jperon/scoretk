@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-License-Identifier: GPL-3.0-only
+
+Copyright (C) 2026 jperon
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License version 3 as published by
+the Free Software Foundation.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see the LICENSE file at the root of this repository or
+<https://www.gnu.org/licenses/gpl-3.0.html>.
+
+Synthetic score of the engraving oracle (original content): dynamics centred between the staves of a piano.
+-->
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1">
+        <StaffType group="pitched">
+          <name>stdNormal</name>
+          </StaffType>
+        <bracket type="1" span="2" col="0" visible="1"/>
+        <barLineSpan>1</barLineSpan>
+        </Staff>
+      <Staff id="2">
+        <StaffType group="pitched">
+          <name>stdNormal</name>
+          </StaffType>
+        <defaultClef>F</defaultClef>
+        </Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <instrumentId>keyboard.piano</instrumentId>
+        <clef staff="2">F</clef>
+        <Channel>
+          <program value="0"/>
+          </Channel>
+        </Instrument>
+      </Part>
+    <Staff id="1">
+      <Measure>
+        <voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Dynamic><subtype>p</subtype></Dynamic><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Dynamic><subtype>mf</subtype></Dynamic><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Dynamic><subtype>p</subtype></Dynamic><Spanner type="HairPin"><HairPin><subtype>0</subtype></HairPin><next><location><fractions>3/4</fractions></location></next></Spanner><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Dynamic><subtype>f</subtype></Dynamic><Spanner type="HairPin"><prev><location><fractions>-3/4</fractions></location></prev></Spanner><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <LayoutBreak><subtype>line</subtype></LayoutBreak><voice><Dynamic><subtype>f</subtype></Dynamic><Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Expression><placement>below</placement><text>dolce</text></Expression><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord></voice>
+        </Measure>
+      </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Chord><durationType>quarter</durationType><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Dynamic><placement>above</placement><subtype>mp</subtype></Dynamic><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note></Chord></voice>
+        </Measure>
+      <Measure>
+        <voice><Dynamic><subtype>p</subtype></Dynamic><Spanner type="HairPin"><HairPin><subtype>0</subtype></HairPin><next><location><fractions>3/4</fractions></location></next></Spanner><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Dynamic><subtype>f</subtype></Dynamic><Spanner type="HairPin"><prev><location><fractions>-3/4</fractions></location></prev></Spanner><Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord></voice>
+        </Measure>
+      </Staff>
+    </Score>
+  </museScore>

@@ -4706,7 +4706,9 @@ Rule:
 
 - The part is a keyboard, organ, keyboard percussion, harp or accordion
   (`Instrument::isNormallyMultiStaveInstrument`), looked up in
-  `instruments::MULTI_STAFF_TEMPLATE_IDS`.
+  `instruments::MULTI_STAFF_TEMPLATE_IDS`. Without a template identifier (the
+  3.x and 4.x readers keep a missing `id` as an empty string), the sound decides
+  (`Instrument::updateInstrumentId`, `dom/instrument.cpp:1246`).
 - The neighbour staff on the element's side is visible and belongs to the same
   part; an element above the first staff or below the last one stays.
 - An element moved by hand stays: its offset differs from the style position
@@ -4721,12 +4723,25 @@ Rule:
 It runs after the staff skylines of `build_page_with_skylines`, so it changes
 neither staff distances nor pagination.
 
-Limits (none of this was compared with a MuseScore rendering):
+Measures against MuseScore 4.7.4 (y of dynamics and hairpins relative to the
+middle of the two staves, since the staff distance may already differ):
 
-- Without a template identifier (MusicXML, LilyPond…), MuseScore's weighted
-  template search is not ported: the part is centred if its sound is in
-  `MULTI_STAFF_SOUND_IDS` or, without sound, if its track name contains
-  "piano" and not "drum". An organ or harp known only by its name is not.
+- `signes/signe-centrage.mscx` (4.60, `id="piano"`): all eight dynamics and
+  both hairpins, the expression too, are within 0.01 sp, including the pair
+  under staff 2 which does not move. Without the centring the elements between
+  the staves are off by up to 2 sp.
+- `moonlight` (3.01, no `id`): nine dynamics, mean error 1.68 -> 0.74 sp;
+  twenty hairpins, 1.35 -> 1.33 sp. What remains comes from earlier
+  differences, which change the space to share: cross-staff notes (`<move>`)
+  are drawn on their own staff (mm. 31 and 59-60, 2.5 to 5 sp), and in
+  mm. 16-18 our slurs go deeper and the staff distance is 14.9 sp against
+  11.9 sp, leaving the hairpins 0.5 to 2.1 sp from MuseScore's.
+
+Limits:
+
+- The weighted template search by name of the MusicXML import is not ported:
+  with neither template identifier nor sound, only a track name containing
+  "piano" and not "drum" is centred.
 - The style `dynamicsHairpinsAutoCenterOnGrandStaff` is not in the model (taken
   as true, its default), nor are `voiceAssignment` and `centerBetweenStaves`
   (defaults assumed).
@@ -4734,3 +4749,5 @@ Limits (none of this was compared with a MuseScore rendering):
 - Mid-score instrument changes are ignored.
 - Bar lines are left out of both staff skylines.
 - Multimeasure rests and whammy bar segments are not centred.
+- The 4.x reader places an `<Expression>` without `<placement>` above (the
+  MuseScore default is below), so such a one is not centred under staff 1.
