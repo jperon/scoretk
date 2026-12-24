@@ -39,8 +39,8 @@
 //!   branches are the ones ported;
 //! - `tupletUseSymbols` (`tupletlayout.cpp:189-197`, default false,
 //!   `styledef.cpp:734`) is ignored: the number is plain Edwin text;
-//! - cross-staff beams are not modelled, so both endpoints of a group are on
-//!   one staff and `isCross` is always false (`tupletlayout.cpp:228`);
+//! - cross-staff tuplets: only `isCross` (`tuplet.cpp:228`) is ported; the
+//!   `outOfStaff` rules of `tupletlayout.cpp:259-268` are not;
 //! - `userP1`/`userP2` offsets (`tupletlayout.cpp:533-534`) are not read.
 
 use alloc::format;
@@ -335,9 +335,9 @@ fn calc_has_bracket(
             })
     };
     let head_side = is_up != (final_up(cr1) || final_up(cr2)); // `:227`
-                                                               // `isCross = c1->vStaffIdx() != c2->vStaffIdx()` (`:228`): both endpoints
-                                                               // are events of this staff in our per-staff pass.
-    let is_cross = false;
+                                                               // `isCross = c1->vStaffIdx() != c2->vStaffIdx()` (`:228`): a moved
+                                                               // chord carries the offset of its destination staff.
+    let is_cross = events[cr1].1.dy != events[cr2].1.dy;
     if tuplet_starts_beam && tuplet_ends_beam && (!head_side || is_cross) {
         return false; // `:229-231`
     }
@@ -426,7 +426,7 @@ fn chord_ink(
     let Some(note) = note else {
         return (events[index].0, 0, events[index].0, 0);
     };
-    let ny = staff_y + note.line * HALF_SP;
+    let ny = staff_y + events[index].1.dy + note.line * HALF_SP;
     let bbox = glyph(note.head).map_or([0, -250, 500, 250], |glyph| glyph.bbox);
     (
         events[index].0 + layout::staff_len(units_to_fixed(bbox[0]), mag),
@@ -515,7 +515,7 @@ fn layout_tuplet(
         } else {
             anchor
         };
-        let ny = staff_y + anchor * HALF_SP;
+        let ny = staff_y + events[index].1.dy + anchor * HALF_SP;
         if up {
             (ny - len, ny)
         } else {
@@ -539,10 +539,18 @@ fn layout_tuplet(
     // `p1 = cr1->pagePos()`, `p2 = cr2->pagePos() + noteHeadWidth` (`:303-309`).
     // Our x is the shared segment grid; a rest's origin is taken as its left
     // edge, and a chord is overridden below.
-    let mut p1 = (events[cr1].0 - note_left, staff_y + v_head);
+    // A tuplet moved as a whole is laid out against the staff it is drawn
+    // on; `chord_ink` and `stem_y` offset each chord themselves.
+    let dy = events[cr1].1.dy;
+    let base_y = if members.iter().all(|&index| events[index].1.dy == dy) {
+        staff_y + dy
+    } else {
+        staff_y
+    };
+    let mut p1 = (events[cr1].0 - note_left, base_y + v_head);
     let mut p2 = (
         events[cr2].0 + scale(head_width) + note_right,
-        staff_y + v_head,
+        base_y + v_head,
     );
     let mut xx1 = p1.0;
     if is_up {
@@ -586,12 +594,12 @@ fn layout_tuplet(
         }
         // `tupletOutOfStaff` (default true, `styledef.cpp:715`): keep the
         // bracket outside the staff (`:371-383`).
-        if p1.1 > staff_y {
-            p1.1 = staff_y;
+        if p1.1 > base_y {
+            p1.1 = base_y;
             l2l = TUPLET_V_STEM_DISTANCE;
         }
-        if p2.1 > staff_y {
-            p2.1 = staff_y;
+        if p2.1 > base_y {
+            p2.1 = base_y;
             l2r = TUPLET_V_STEM_DISTANCE;
         }
         // Slope limit, `:385-393`.
@@ -666,7 +674,7 @@ fn layout_tuplet(
                 p1.1 = p2.1;
             }
         }
-        let staff_bottom = staff_y + (lines - 1).max(0) * SP;
+        let staff_bottom = base_y + (lines - 1).max(0) * SP;
         if staff_bottom > p1.1 {
             p1.1 = staff_bottom;
             l2l = TUPLET_V_STEM_DISTANCE;
@@ -951,6 +959,7 @@ mod tests {
             stem_up: true,
             stem_len: 3584,
             notes: vec![NoteAtom {
+                spelling: (14, 60),
                 line: 4,
                 head: "noteheadBlack",
                 accidental: None,

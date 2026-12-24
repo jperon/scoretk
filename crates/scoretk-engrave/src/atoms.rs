@@ -63,7 +63,7 @@ use crate::style::{
 const STEM_SPACING_CORRECTION: i32 = SP / 4;
 
 /// Width of a SMuFL outline in fixed staff spaces (em = 4 sp).
-fn glyph_width(name: &str) -> i32 {
+pub(crate) fn glyph_width(name: &str) -> i32 {
     glyph(name)
         .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
         .unwrap_or(1024)
@@ -90,6 +90,8 @@ pub struct NoteAtom {
     pub line: i32,
     pub head: &'static str,
     pub accidental: Option<&'static str>,
+    /// Written `(tpc, pitch)`, to redo the accidentals of a moved chord.
+    pub spelling: (i8, u8),
     /// Stable MusicXML identity of the source note (or rest).
     pub id: NoteIdentity,
 }
@@ -545,6 +547,9 @@ pub struct Atom {
     /// `ChordRest::staffMove()`: the staff the chord is drawn on, relative
     /// to its own.
     pub staff_move: i8,
+    /// Vertical offset to the staff a moved chord is drawn on, in the units
+    /// of its own staff; set per system by the page pass (`cross_staff.rs`).
+    pub dy: i32,
     /// `BeamMode` of the event, used to group beamed chords
     /// (`beamlayout.cpp:622-809`, `beamNoContinue`/`beamModeMid`).
     pub beam_mode: BeamMode,
@@ -643,6 +648,7 @@ impl Atom {
             tick: 0,
             ticks: 0,
             staff_move: 0,
+            dy: 0,
             beam_mode: BeamMode::Auto,
             beam_explicit: false,
             beam_start: false,
@@ -846,7 +852,7 @@ fn diatonic(tpc_value: i8, pitch: u8) -> i32 {
 /// `octave_change` — `G8_VB` has `pOff=38` against `G`'s `45` — because the
 /// model stores the concert pitch while the note is engraved at its written
 /// position (`utils.cpp:705-724`, `relStep = pitchOffset(clef) - absStep`).
-fn bottom_line_note(clef: ClefType) -> i32 {
+pub(crate) fn bottom_line_note(clef: ClefType) -> i32 {
     let (reference, line) = match clef {
         ClefType::G
         | ClefType::G8Vb
@@ -992,7 +998,7 @@ fn stem_anchor_units(name: &str, up: bool) -> i16 {
         .unwrap_or(40)
 }
 
-fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
+pub(crate) fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
     match kind {
         AccidentalType::Flat => Some("accidentalFlat"),
         AccidentalType::Natural => Some("accidentalNatural"),
@@ -1515,19 +1521,41 @@ fn stem_up(lines: &[i32], explicit: StemDirection, multi_voice: bool, track: u32
 /// One chord of a segment, reduced to the fields used by the up/down voice
 /// collision rules of `ChordLayout::calculateChordOffsets`.
 #[derive(Clone, Copy, Debug)]
-struct CollisionChord {
-    up: bool,
+pub(crate) struct CollisionChord {
+    pub(crate) up: bool,
     /// Lowest line of an up-stem chord (largest line number).
-    low: i32,
+    pub(crate) low: i32,
     /// Highest line of a down-stem chord (smallest line number).
-    high: i32,
-    dots: u8,
-    duration: u8,
-    notes: usize,
+    pub(crate) high: i32,
+    pub(crate) dots: u8,
+    pub(crate) duration: u8,
+    pub(crate) notes: usize,
     /// Widest notehead of the chord, as returned by `layoutChords2`
     /// (`chordlayout.cpp:2316-2426`, `maxWidth`): a whole note is wider than
     /// a black head, and `maxUpWidth`/`maxDownWidth` use the real width.
-    head_width: i32,
+    pub(crate) head_width: i32,
+}
+
+/// What `layoutChords1` weighs for one chord.
+pub(crate) fn collision_chord(chord: &ChordAtom) -> CollisionChord {
+    let line = |note: &NoteAtom| note.line;
+    CollisionChord {
+        up: chord.stem_up,
+        low: chord.notes.iter().map(line).max().unwrap_or(4),
+        high: chord.notes.iter().map(line).min().unwrap_or(4),
+        dots: chord.dots,
+        duration: chord.duration,
+        notes: chord.notes.len(),
+        // `layoutChords2` returns the widest head of the chord
+        // (`chordlayout.cpp:2316-2426`), used by
+        // `maxUpWidth`/`maxDownWidth` (`:1727-1752`).
+        head_width: chord
+            .notes
+            .iter()
+            .map(|note| glyph_width(note.head))
+            .max()
+            .unwrap_or_else(|| glyph_width("noteheadBlack")),
+    }
 }
 
 /// Effective notehead type of a duration code, `TDuration::headType`
@@ -1576,7 +1604,7 @@ fn voice_max_width(chords: &[CollisionChord], voice: &[usize]) -> i32 {
 /// down-stem chord so that the two stems align; overlapping notes shift the
 /// up-stem chord by a head width plus 0.15 sp, or 0.1 sp when only the up
 /// voice is dotted (`chordlayout.cpp:2112-2113`).
-fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
+pub(crate) fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
     let mut offsets = alloc::vec![0; chords.len()];
     let head = glyph_width("noteheadBlack");
     let ups: alloc::vec::Vec<usize> = chords
@@ -2040,6 +2068,7 @@ fn note_atoms(
             line: note_line(written_tpc, written_pitch, bottom),
             head,
             accidental,
+            spelling: (written_tpc, written_pitch),
             id: note_identity,
         });
     }
@@ -2527,7 +2556,11 @@ pub fn visible_staves_with_options(score: &Score, options: &EngraveOptions) -> V
 /// Readers keep it in a `HeaderClef` segment; `Staff::default_clef` can stay
 /// at its G default when only the first measure declares the clef (a 3.x
 /// piano's second staff is the usual case).
-fn initial_clef(score: &Score, staff_index: usize, measure_index: usize) -> Option<ClefType> {
+pub(crate) fn initial_clef(
+    score: &Score,
+    staff_index: usize,
+    measure_index: usize,
+) -> Option<ClefType> {
     let measure = score.measures.get(measure_index)?;
     measure
         .segments
@@ -2553,13 +2586,13 @@ fn shown_clef(clef: Clef) -> ClefType {
 /// Clef, key and time signature in force just before `measure_index`.
 /// MuseScore writes those attributes again when measures are extracted into a
 /// new score; an engraved range does the same without rewriting the model.
-struct StaffState {
-    clef: Option<ClefType>,
+pub(crate) struct StaffState {
+    pub(crate) clef: Option<ClefType>,
     key_fifths: i8,
     time: Option<TimeSig>,
 }
 
-fn state_before(score: &Score, staff_index: usize, measure_index: usize) -> StaffState {
+pub(crate) fn state_before(score: &Score, staff_index: usize, measure_index: usize) -> StaffState {
     let mut state = StaffState {
         clef: None,
         key_fifths: 0,
@@ -4107,6 +4140,9 @@ fn compute_staff(
                                         beam_start: false,
                                         beam_dir: None,
                                         grace: true,
+                                        // Grace notes follow their chord
+                                        // to its staff.
+                                        staff_move: chord.staff_move,
                                         segment: seg,
                                         lyrics: Vec::new(),
                                         id: grace_id,
@@ -4359,32 +4395,12 @@ fn compute_staff(
                     alloc::vec::Vec::new();
                 for (index, event) in events.iter().enumerate().skip(segment_start) {
                     if let Some(chord) = &event.chord {
-                        if chord.grace {
+                        // A moved chord collides with the voices of the staff
+                        // it is drawn on (`cross_staff::resolve`).
+                        if chord.grace || event.staff_move != 0 {
                             continue;
                         }
-                        let low = chord.notes.iter().map(|note| note.line).max().unwrap_or(4);
-                        let high = chord.notes.iter().map(|note| note.line).min().unwrap_or(4);
-                        // `layoutChords2` returns the widest head of the chord
-                        // (`chordlayout.cpp:2316-2426`), used by
-                        // `maxUpWidth`/`maxDownWidth` (`:1727-1752`).
-                        let head_width = chord
-                            .notes
-                            .iter()
-                            .map(|note| glyph_width(note.head))
-                            .max()
-                            .unwrap_or_else(|| glyph_width("noteheadBlack"));
-                        colliding.push((
-                            index,
-                            CollisionChord {
-                                up: chord.stem_up,
-                                low,
-                                high,
-                                dots: chord.dots,
-                                duration: chord.duration,
-                                notes: chord.notes.len(),
-                                head_width,
-                            },
-                        ));
+                        colliding.push((index, collision_chord(chord)));
                     }
                 }
                 let info: alloc::vec::Vec<_> = colliding.iter().map(|&(_, chord)| chord).collect();
@@ -5371,6 +5387,7 @@ pub fn compute_with_metrics(
             }
         }
     }
+    crate::cross_staff::resolve(score, &staffs, &mut all);
     align_staves(all)
 }
 

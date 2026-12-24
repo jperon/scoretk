@@ -590,16 +590,16 @@ impl PageSpec {
 /// Beam width (0.5 sp, `styledef.cpp:225`) and distance between successive
 /// beams (`beamSpacing = 3`, `beamlayout.cpp:328-331`: 3/4 sp).
 pub(crate) const BEAM_WIDTH: i32 = 512;
-const BEAM_DIST: i32 = 768;
+pub(crate) const BEAM_DIST: i32 = 768;
 /// // Port of style `beamMinLen` = 1.1 sp (`styledef.cpp:258`): the length of
 /// a beamlet, measured from the stem anchor (`beamlayout.cpp:1323-1325`).
-const BEAMLET_LEN: i32 = 1126;
+pub(crate) const BEAMLET_LEN: i32 = 1126;
 /// // Port of `beamtremololayout.cpp:48` (`_maxSlopes`): the maximum slant
 /// in quarter spaces for a given note interval (seconds, thirds, …).
 const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// // Port of `BeamTremoloLayout::minStemLength` (`beamtremololayout.cpp:88-100`):
 /// minimum stem length in quarter spaces, indexed by beam count minus one.
-const MIN_STEM_LENGTHS: [i32; 8] = [11, 13, 15, 18, 21, 24, 27, 30];
+pub(crate) const MIN_STEM_LENGTHS: [i32; 8] = [11, 13, 15, 18, 21, 24, 27, 30];
 
 /// Beam geometry of one system: display items plus a stem override per
 /// event (system-local event index).
@@ -609,6 +609,10 @@ struct BeamPlan {
     /// `Some((stem_up, stem_length))` for a chord whose stem must reach a
     /// beam instead of stopping at the default length.
     stems: Vec<Option<(bool, i32)>>,
+    /// Items drawn for another staff (beams of moved chords).
+    moved: Vec<crate::cross_staff::Moved>,
+    /// What beams between two staves require of the distance between them.
+    floors: Vec<crate::cross_staff::BeamFloor>,
     /// `Some((is_first, is_last))` for an event of a drawn beam group, in
     /// time order: the slur anchor needs the ends of the beam
     /// (`Beam::elements()` in `SlurTieLayout::slurPos`).
@@ -965,7 +969,7 @@ fn beam_mode_mid(mode: BeamMode) -> bool {
 /// corresponding beam levels. Rests with `Mid` never break a level; our
 /// automatic `beam_mode` is already the `Groups` result, so no second
 /// lookup is needed. Tuplets are not part of the reduced atom model.
-fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
+pub(crate) fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
     let mode = event.beam_mode;
     if matches!(event.kind, AtomKind::Rest { .. })
         && matches!(mode, BeamMode::Mid | BeamMode::Begin16 | BeamMode::Begin32)
@@ -1161,7 +1165,7 @@ pub(crate) fn staff_len(value: i32, mag: i32) -> i32 {
 /// offsets *inside* a staff (stem side, flag, dot, accidental, ledger or
 /// beam end) follow the magnitude, never the segment x itself. `mag == 1024`
 /// is exact, so the default output stays byte-identical.
-fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
+pub(crate) fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
     if mag == 1024 {
         return value;
     }
@@ -1180,6 +1184,40 @@ pub(crate) struct DrawnBeam {
 /// the curve pass, which needs the final stem of a beamed chord before any
 /// system exists: `BeamLayout::createBeams` runs while the measure is laid out
 /// (`measurelayout.cpp:1041`), before ties and slurs take their direction.
+/// `getMaxSlope` (`beamtremololayout.cpp:1252-1271`), in quarter spaces, for
+/// a beam `width_sp` staff spaces long.
+pub(crate) fn max_beam_slope(width_sp: i32) -> i32 {
+    match width_sp {
+        ..3 => 1,
+        3..5 => 2,
+        5..7 => 3,
+        7..10 => 4,
+        10..15 => 5,
+        15..20 => 6,
+        _ => 7,
+    }
+}
+
+/// Centre of the stem of a chord at `x`, or `x` for a rest.
+pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool) -> i32 {
+    // A beam group may contain a rest (an explicit `<Beam>` can span one).
+    // Rests have no stem or notehead anchor; the slab still starts at their
+    // segment x.
+    let Some(chord) = event.chord.as_ref() else {
+        return x;
+    };
+    let head = chord
+        .notes
+        .first()
+        .map_or("noteheadBlack", |note| note.head);
+    let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
+    if up {
+        x + head_w - STEM_WIDTH / 2
+    } else {
+        x - STEM_WIDTH / 2
+    }
+}
+
 pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<DrawnBeam> {
     let mut beams = Vec::new();
     let mut voices = Vec::new();
@@ -1234,6 +1272,7 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
                     && event.tick + event.ticks > group_start
             });
             let explicit = events[group[0]].1.beam_dir;
+            let moved = crate::cross_staff::beam_up(events, &chords);
             // // Port of `Beam::layout1` (`beamlayout.cpp:230-270`): an
             // explicit `<Beam><StemDirection>` wins. Otherwise a multi-voice
             // measure forces track parity, and a single-voice group follows
@@ -1244,6 +1283,7 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
             let up = match explicit {
                 Some(StemDirection::Up) => true,
                 Some(StemDirection::Down) => false,
+                _ if moved.is_some() => moved == Some(true),
                 _ if multi_voice => voice.is_multiple_of(2),
                 _ => {
                     // `findChordWithCustomStemDirection`: an explicit chord
@@ -1288,11 +1328,37 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
     let mut plan = BeamPlan {
         items: Vec::new(),
         stems: vec![None; events.len()],
+        moved: Vec::new(),
+        floors: Vec::new(),
         beam_ends: vec![None; events.len()],
     };
     for DrawnBeam { group, chords, up } in drawn_beams(events, syllabic_beams) {
         let first = chords[0];
         let last = chords[chords.len() - 1];
+        if !events[first].1.grace && crate::cross_staff::is_between(events, &chords) {
+            for &index in &group {
+                plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
+            }
+            let items_start = plan.items.len();
+            plan.floors.extend(crate::cross_staff::plan_between(
+                events,
+                &group,
+                &chords,
+                up,
+                system_y,
+                mag,
+                &mut plan.items,
+                &mut plan.stems,
+            ));
+            plan.moved.push(crate::cross_staff::Moved {
+                items: items_start..plan.items.len(),
+                move_by: None,
+            });
+            continue;
+        }
+        // A beam whose chords all moved to one staff is laid out there.
+        let system_y = system_y + events[first].1.dy;
+        let items_start = plan.items.len();
         if events[first].1.grace {
             for &index in &group {
                 plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
@@ -1365,24 +1431,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         // a beam runs from the stem of its first chord to the stem of its
         // last one, not from their notehead origins. The old notehead x
         // left both ends one notehead width (~1.25 sp) short of the stems.
-        let stem_x = |index: usize| {
-            // A beam group may contain a rest (an explicit `<Beam>` can
-            // span one). Rests have no stem or notehead anchor; the slab
-            // still starts at their segment x instead of panicking.
-            let Some(chord) = events[index].1.chord.as_ref() else {
-                return events[index].0;
-            };
-            let head = chord
-                .notes
-                .first()
-                .map_or("noteheadBlack", |note| note.head);
-            let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
-            if up {
-                events[index].0 + head_w - STEM_WIDTH / 2
-            } else {
-                events[index].0 - STEM_WIDTH / 2
-            }
-        };
+        let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up);
         let x1 = stem_x(first);
         let x2 = stem_x(last);
         if x2 <= x1 {
@@ -1395,22 +1444,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
         }
         let width_sp = (x2 - x1) / SP;
-        // // Port of `getMaxSlope` (`beamtremololayout.cpp:1252-1271`).
-        let max_slope = if width_sp < 3 {
-            1
-        } else if width_sp < 5 {
-            2
-        } else if width_sp < 7 {
-            3
-        } else if width_sp < 10 {
-            4
-        } else if width_sp < 15 {
-            5
-        } else if width_sp < 20 {
-            6
-        } else {
-            7
-        };
+        let max_slope = max_beam_slope(width_sp);
         let interval = (start_line - end_line).abs().min(7) as usize;
         // // Port of `getSlopeConstraint` (`beamtremololayout.cpp:1157-1178`):
         // an inner note more extreme than both ends forces a flat beam.
@@ -1705,6 +1739,12 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 }
             }
             flush(&mut run, &mut plan);
+        }
+        if events[first].1.staff_move != 0 {
+            plan.moved.push(crate::cross_staff::Moved {
+                items: items_start..plan.items.len(),
+                move_by: Some(events[first].1.staff_move),
+            });
         }
     }
     plan
@@ -3699,7 +3739,7 @@ fn place_event(
             ..
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
-            if let Some(chord) = &event.chord {
+            if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
                 place_chord(out, chord, x, y, beam, mag);
             }
         }
@@ -5342,6 +5382,7 @@ pub fn build_page_with_skylines(
         // offset pass is needed here.
         let visible = &system.visible_staves;
         let staff_offsets_local = &system.staff_offsets;
+        let mut floors: Vec<(usize, i32)> = Vec::new();
         // Brackets, braces and instrument names read `system.y`: a repeated
         // system must place them at its new top-of-page position too.
         let decor_system = if sy != system.y {
@@ -5359,6 +5400,8 @@ pub fn build_page_with_skylines(
         // Items emitted before the first staff (measure number, brackets,
         // instrument names, initial bar line) belong to that staff's skyline.
         let system_start = out.items.len();
+        // Ink drawn from one staff's atoms that belongs to another skyline.
+        let mut moved = Vec::new();
         let mut staff_starts = Vec::new();
         let mut staff_nodes = Vec::new();
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2082-2127`):
@@ -5434,7 +5477,16 @@ pub fn build_page_with_skylines(
         // each visible staff of the system is laid out in turn, with its own
         // clef/key/time and its own events at the shared segment x positions.
         for (position, &staff_index) in visible.iter().enumerate() {
-            let staff_atoms = &atoms[staff_index];
+            let placed = crate::cross_staff::place_offsets(
+                &atoms[staff_index],
+                staffs,
+                staff_index,
+                position,
+                visible,
+                staff_offsets_local,
+                system,
+            );
+            let staff_atoms: &[MeasureAtom] = placed.as_deref().unwrap_or(&atoms[staff_index]);
             let span = groups
                 .iter()
                 .find(|&&(first, last)| position >= first && position <= last);
@@ -5510,6 +5562,15 @@ pub fn build_page_with_skylines(
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
             let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
+            // Only two staves adjacent on the page constrain each other.
+            for floor in &plan.floors {
+                let index = |offset: i8| staff_index.checked_add_signed(offset.into());
+                if let Some(upper) = visible.windows(2).position(|pair| {
+                    Some(pair[0]) == index(floor.upper) && Some(pair[1]) == index(floor.lower)
+                }) {
+                    floors.push((upper, floor.distance));
+                }
+            }
             // `RestLayout::computeVoiceOffset` (`restlayout.cpp:694-765`) is
             // decided per rest: a second voice elsewhere in the system does
             // not offset a rest whose own measure is monophonic.
@@ -5520,8 +5581,12 @@ pub fn build_page_with_skylines(
             let skip_rests = plan_rest_merges(&events, &mut offset_voices, merge_matching);
             let mut rest_offsets =
                 plan_rest_offsets(&events, &offset_voices, &plan.stems, &skip_rests);
+            let beam_start = out.items.len();
             for item in &plan.items {
                 out.push(*item);
+            }
+            for entry in &plan.moved {
+                moved.push(entry.shifted(beam_start, position, staff_index, visible));
             }
             let mut x = left;
             let mut event_offset = 0;
@@ -5568,6 +5633,34 @@ pub fn build_page_with_skylines(
                 );
                 x += grids[measure].end();
                 event_offset += atom.events.len();
+            }
+            // Moved chords are drawn after their staff's measures, on the
+            // staff they are shown on.
+            let moved_start = out.items.len();
+            for (index, &(event_x, event)) in events.iter().enumerate() {
+                let Some(chord) = event.chord.as_ref().filter(|_| event.dy != 0) else {
+                    continue;
+                };
+                let start = out.items.len();
+                out.set_measure(event.id.measure as usize, part);
+                place_chord(
+                    &mut out,
+                    chord,
+                    event_x,
+                    y + event.dy,
+                    plan.stems.get(index).copied().flatten(),
+                    staff_mag,
+                );
+                moved.push(
+                    crate::cross_staff::Moved {
+                        items: 0..out.items.len() - start,
+                        move_by: Some(event.staff_move),
+                    }
+                    .shifted(start, position, staff_index, visible),
+                );
+            }
+            if out.items.len() > moved_start {
+                out.set_measure(staff_atoms[system.first + system.count - 1].ordinal, part);
             }
             // Ties and slurs are chord-level items: they are placed after
             // every measure of the staff, on the same absolute grid as the
@@ -5632,7 +5725,14 @@ pub fn build_page_with_skylines(
             // lyrics move down through their own autoplace if they need it.
             // Even a system with no direction of its own may need the
             // `chordChanges` label carried over from the previous system.
-            let mut base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
+            let mut base = skyline_from_items(
+                &crate::cross_staff::own_items(&out.items, staff_start..out.items.len(), &moved),
+                &out,
+                y,
+                spec,
+                false,
+            );
+            crate::cross_staff::merge_moved(&mut base, &out, &moved, position, y, spec, false);
             // The measure number is a system-level item drawn before the
             // staves. It must join the first staff's north skyline: the
             // framed rehearsal mark of that staff is autoplaced against it
@@ -5665,7 +5765,14 @@ pub fn build_page_with_skylines(
             // lyrics are attached after the notation and its annotations,
             // so the staff skyline used for autoplace contains both. One
             // offset per verse keeps its syllables on one baseline.
-            let base = skyline_from_items(&out.items[staff_start..], &out, y, spec, false);
+            let mut base = skyline_from_items(
+                &crate::cross_staff::own_items(&out.items, staff_start..out.items.len(), &moved),
+                &out,
+                y,
+                spec,
+                false,
+            );
+            crate::cross_staff::merge_moved(&mut base, &out, &moved, position, y, spec, false);
             let below_offsets = lyric_verse_moves(&events, lyrics_em, y, &base, spec, false);
             let max_verse_above = events
                 .iter()
@@ -5824,8 +5931,22 @@ pub fn build_page_with_skylines(
             let staff_y = sy + staff_offsets_local.get(position).copied().unwrap_or(0);
             // The skyline now includes the verse-aligned lyrics with their
             // `lyricsMinBottomDistance` padding (`lyricslayout.cpp:704-742`).
-            skylines[system_index][position] =
-                skyline_from_items(&out.items[start..end], &out, staff_y, spec, true);
+            skylines[system_index][position] = skyline_from_items(
+                &crate::cross_staff::own_items(&out.items, start..end, &moved),
+                &out,
+                staff_y,
+                spec,
+                true,
+            );
+            crate::cross_staff::merge_moved(
+                &mut skylines[system_index][position],
+                &out,
+                &moved,
+                position,
+                staff_y,
+                spec,
+                true,
+            );
         }
         if let (Some(&first_start), Some(first)) =
             (staff_starts.first(), skylines[system_index].first_mut())
@@ -5833,6 +5954,9 @@ pub fn build_page_with_skylines(
             let decorations =
                 skyline_from_items(&out.items[system_start..first_start], &out, sy, spec, true);
             first.merge(decorations);
+        }
+        for &(position, distance) in &floors {
+            skylines[system_index][position].require_next_staff(distance);
         }
         // After the skylines: centring changes neither the staff distances
         // nor the pagination (`pagelayout.cpp:401`).
@@ -6198,6 +6322,7 @@ mod tests {
                     stem_up: true,
                     stem_len: 3584,
                     notes: vec![NoteAtom {
+                        spelling: (14, 60),
                         line,
                         head: "noteheadBlack",
                         accidental: None,
@@ -6657,6 +6782,7 @@ mod tests {
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
+                    spelling: (14, 60),
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
@@ -6699,6 +6825,7 @@ mod tests {
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
+                    spelling: (14, 60),
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
@@ -7381,6 +7508,7 @@ mod tests {
         // `minRestToChordClearance` (0.35 sp) is met. The organ's two-voice
         // measures put a voice-2 rest on the voice-1 chord otherwise.
         let note = |line| crate::atoms::NoteAtom {
+            spelling: (14, 60),
             line,
             head: "noteheadBlack",
             accidental: None,
@@ -7438,6 +7566,7 @@ mod tests {
         // collision pass. Only its extreme notehead is then used, with no
         // minimum clearance (`restlayout.cpp:242-249`).
         let note = |line| crate::atoms::NoteAtom {
+            spelling: (14, 60),
             line,
             head: "noteheadBlack",
             accidental: None,
@@ -8442,6 +8571,7 @@ mod tests {
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {
+                            spelling: (14, 60),
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
@@ -8513,6 +8643,7 @@ mod tests {
                     stem_up: true,
                     stem_len: 3072,
                     notes: vec![NoteAtom {
+                        spelling: (14, 60),
                         line: 4,
                         head: "noteheadBlack",
                         accidental: Some("accidentalSharp"),

@@ -341,7 +341,12 @@ fn visible_staves(system: &SystemPlan, all: &[Vec<MeasureAtom>], spec: &PageSpec
         return (0..all.len()).collect();
     }
     let kept: Vec<usize> = (0..all.len())
-        .filter(|&index| crate::atoms::staff_has_notes(&all[index], system.first, system.count))
+        .filter(|&index| {
+            crate::atoms::staff_has_notes(&all[index], system.first, system.count)
+                // `systemlayout.cpp:654-660`: a staff that receives moved
+                // chords is not hidden.
+                || crate::cross_staff::receives(all, index, system.first, system.count)
+        })
         .collect();
     if kept.is_empty() {
         // `systemlayout.cpp:737-744`: keep only the first staff, not all.
@@ -821,6 +826,7 @@ mod tests {
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {
+                            spelling: (14, 60),
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,

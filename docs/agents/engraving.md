@@ -4752,6 +4752,80 @@ Limits:
 - The 4.x reader places an `<Expression>` without `<placement>` above (the
   MuseScore default is below), so such a one is not centred under staff 1.
 
+## 71. Cross-staff chords (engrave-cross)
+
+`cross_staff.rs` draws a chord whose `ChordRest::staffMove()` is not zero on
+the staff `staffIdx + staffMove` of its part (`vStaffIdx`). Before, the model
+and the atoms kept the move and the drawing ignored it. The atom stays in the
+list of its own staff, so voices, beams, curves, identifiers and `data-staff`
+are unchanged; a score without `staffMove` engraves byte for byte as before.
+
+Rules:
+
+- Heads take the clef of the destination staff at their tick, its accidental
+  state (`note.cpp`, `updateRelLine`; `chord.cpp`, `cmdUpdateNotes`), its
+  ledger lines and its magnification.
+- Stem direction (`ChordLayout::computeUp`): a chord of a beam drawn on two
+  staves points to the beam (`computeUpBeamCase`,
+  `chordlayout.cpp:1276-1279`); a moved chord otherwise follows the voice and
+  collision rules of the destination staff, and collides with its voices
+  (`layoutChords1`).
+- A move to a missing staff, a hidden one or one of another part is cancelled
+  (the chord stays on its staff). A staff receiving moved chords is not hidden
+  as empty (`systemlayout.cpp`).
+- A beam on two staves (`BeamBase::cross`) is placed once the staves have their
+  final position: primary beam from `calculateAnchorsCross`
+  (`beamtremololayout.cpp:784-1100`), other beams and beamlets from
+  `createBeamSegment` and `createBeamletSegment` (`beamlayout.cpp:1165-1345`).
+  These beams are left out of the skylines, as in MuseScore.
+- The two staves keep room for the stems of such a beam
+  (`minVertSpaceForCrossStaffBeams`, `systemlayout.cpp:2601-2680`), as a floor
+  on the staff distance.
+- The other ink of a moved chord counts in the skyline of the destination
+  staff.
+- A slur with both ends on its own staff ignores the chords moved off it
+  (`Slur::isCrossStaff`, `slur.cpp:535-540`; `slurtielayout.cpp:1198`).
+- A tuplet whose ends are on two staves has no bracket when it holds its whole
+  beam (`Tuplet::calcHasBracket`, `tuplet.cpp:228-231`).
+- Articulations, ties, slurs, grace notes and tuplet numbers follow the chord.
+
+Measures against MuseScore 4.7.4:
+
+- `signes/signe-portees-croisees.mscx` (vertical spread disabled, see below):
+  28 of 28 noteheads, 24 of 28 stems and 2 of 3 beams within 0.1 sp in y,
+  positions taken from the staff top of each system. The other four stems and
+  their beam are 0.25 sp off; the same notes written directly on the lower
+  staff differ by 0.25 sp too, so this comes from the single-staff beam code.
+  Staff distances within a system are identical. The distance between the two
+  systems differs (19 against 12.5 sp), with or without the moves.
+- Three probes with staves pushed apart by a cross-staff beam: staff distances
+  18.0, 18.25 and 18.0 sp, identical to MuseScore.
+- `moonlight`: all 1180 noteheads are on MuseScore's staff and line (read in
+  order over the whole piece, a few chords permuted horizontally), against
+  1064 aligned before. It still has 4 pages for MuseScore's 5, so the
+  page-based metrics of `mesure.sh` barely move and some are slightly lower.
+- The other files of the oracle are byte for byte unchanged.
+
+Limits:
+
+- `computeCrossBeamSpacing` (horizontal correction between up and down stems)
+  is not ported; segment widths are reserved on the staff the chord belongs
+  to, including those of accidentals changed by the move.
+- Respelled accidentals ignore mid-measure key changes and ties; transposed
+  rendering of moved chords is not verified.
+- When a chord moves up, the base skyline of the destination staff, processed
+  before the source, lacks its ink.
+- Beam properties set by the user (`BEAM_CROSS_STAFF_MOVE`, `noSlope`) are not
+  read, the `yMid` correction ignores the slope, the beam floor scales the
+  distance between beams by the staff magnification, and grace note beams on
+  two staves are not handled.
+- The stem direction stored in the atom is not updated for chords of a beam on
+  two staves.
+- Cross-staff tuplets: only the bracket test is ported, not the `outOfStaff`
+  adjustments of `tupletlayout.cpp:259-268`.
+- The vertical spread of the staves differs from MuseScore's independently of
+  cross-staff notation, hence its removal from the witness.
+
 ## 72. Bounds of the host page options (ly-justify, 2026-12-24)
 
 No `page_width_px`, `page_height_px` or `scale` may panic. The music width has a

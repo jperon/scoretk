@@ -409,6 +409,10 @@ pub fn apply_skylines(
                     .min_distance(staff_skylines[position].north(), spec.skyline_clearance)
                     .map(|d| d + spec.min_vertical_distance + top);
                 top = d.map_or(base, |d| base.max(d));
+                // `minVertSpaceForCrossStaffBeams` (`systemlayout.cpp:2576`).
+                if let Some(floor) = staff_skylines[position - 1].next_staff_floor() {
+                    top = top.max(system.staff_offsets[position - 1] + floor);
+                }
                 system.staff_offsets[position] = top;
             }
             let last_position = count.saturating_sub(1);

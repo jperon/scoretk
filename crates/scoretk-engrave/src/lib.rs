@@ -60,6 +60,7 @@ pub mod breaking;
 mod centering;
 mod clef;
 mod credits;
+mod cross_staff;
 mod curve_shape;
 pub mod curves;
 pub mod decor;

@@ -173,6 +173,9 @@ impl SkylineLine {
 pub struct Skyline {
     north: SkylineLine,
     south: SkylineLine,
+    /// Least distance from this staff's top line to the next one's, whatever
+    /// the shapes say (beams between the two staves).
+    next_staff: Option<i32>,
 }
 
 impl Skyline {
@@ -180,6 +183,7 @@ impl Skyline {
         Self {
             north: SkylineLine::new(true),
             south: SkylineLine::new(false),
+            next_staff: None,
         }
     }
 
@@ -205,6 +209,14 @@ impl Skyline {
     pub fn merge(&mut self, other: Skyline) {
         self.north.intervals.extend(other.north.intervals);
         self.south.intervals.extend(other.south.intervals);
+    }
+
+    pub(crate) fn require_next_staff(&mut self, distance: i32) {
+        self.next_staff = self.next_staff.max(Some(distance));
+    }
+
+    pub(crate) fn next_staff_floor(&self) -> Option<i32> {
+        self.next_staff
     }
 
     pub fn north(&self) -> &SkylineLine {
