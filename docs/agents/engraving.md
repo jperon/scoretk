@@ -5032,3 +5032,41 @@ Limits:
 - `ExportMusicXml::pedal`'s `change` type and the import's hooks and stop text
   are not ported.
 - A font size changed in the middle of a line is not drawn.
+
+## 78. Vertical spacing of 1.x–3.x files (legacy-vspace)
+
+Rules (MuseScore 4.7.4):
+
+- A file takes the style defaults of the version that wrote it, then its own
+  `<Style>` wins (`rw/compat/readstyle.cpp`, `legacy-style-defaults-v*.mss`):
+  `StyleSettings::for_msc_version` (`model/style_legacy.rs`). They turn
+  `enableVerticalSpread` off before 4.0. 2.x page layout and `lyricsDistance`
+  are read by `read302/style_206.rs`.
+- `musicalTextFont` "MScore Text" is not ported: the engraver does not embed it
+  and its Leland Text fallback is closer in size than the notation glyph.
+- Without spread, `layoutPage` also justifies the last page
+  (`pagelayout.cpp:227-275`, `:524-613`).
+- `dynamicsPosAbove/Below`: (-3, 4) up to 3.01, (-1.5, 2.5) in 3.02–3.x.
+- `score_style.mss` of a file older than 4.0 is not read further: MuseScore
+  replaces the style at the version tag, which discards it.
+
+Witness (3.01 score, 8 staves a page): gaps between staves of page 1 go from
+about 14 sp (15.2 between systems) to within 0.5 sp of MuseScore, except one
+at 0.9 sp.
+
+Oracle: only the SVGs of 3.01 files change. Staff gaps within 0.5 sp go from
+20/119 to 38/118 (mean error 2.63 to 1.72 sp), staff tops mean error from 5.14
+to 4.43 sp; pages with identical system breaks from 54 to 53 of 60
+(`moonlight`, whose lines now follow the version's horizontal defaults).
+
+Limits:
+
+- Lyrics are FreeSerif there and Edwin here (wider): the third system takes 6
+  measures instead of 7, so 8 systems instead of 7. With `lyricsOddFontSize`
+  lowered to 10 the breaks match and the staff gaps of pages 2–4 are within
+  0.6 sp on pages 2–4, except one at 1.2 sp.
+- The first staff stays 3.4 sp lower: the tempo is stacked above the first
+  dynamic where MuseScore puts it to its left.
+- A `VBox`'s `bottomGap`, spacers and fixed down distances are not modelled.
+- The `.mscx` writer does not write `enableVerticalSpread`,
+  `frameSystemDistance` or `dynamicsPos*`.

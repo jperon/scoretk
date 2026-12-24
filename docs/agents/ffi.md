@@ -197,7 +197,10 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `2e08be4efef3c8ce`; it changed from
+seed. The expected checksum is now `0104b120b9d0508c`; it changed from
+`2e08be4efef3c8ce` with the style defaults of the writing version
+(`v3/voices.mscx` is a 3.01 file, see `engraving.md` § 78; not re-run on a
+device). Before that it was `2e08be4efef3c8ce`, changed from
 `c9212e0ec314b366` with the port of `RestLayout` rest placement (merge
 `99a3e25e`): rests move on page 0 and, the measure rest above the first staff
 now being the topmost ink, the whole system is drawn 27 to 28 px lower
