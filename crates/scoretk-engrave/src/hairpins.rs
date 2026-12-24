@@ -78,6 +78,8 @@ pub(crate) struct Attached {
     pub forte: bool,
     /// The dynamic an expression snapped to, as an index in the same list.
     pub snapped_to: Option<usize>,
+    /// Moved vertically away from its style position.
+    pub manual: bool,
 }
 
 impl Attached {

@@ -102,12 +102,26 @@ pub(crate) fn place_beside(
     }
 }
 
-struct Node {
-    items: Range<usize>,
-    centre: i32,
-    above: bool,
-    before: Option<usize>,
-    after: Option<usize>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NodeKind {
+    Dynamic,
+    Expression,
+    Hairpin,
+}
+
+/// One annotation or hairpin segment of a staff and its snapping links.
+pub(crate) struct Node {
+    pub kind: NodeKind,
+    /// Measure ordinal and source segment; `None` for a hairpin.
+    pub at: Option<(usize, u16)>,
+    pub items: Range<usize>,
+    /// y of the optical centre, before the staff magnification.
+    pub centre: i32,
+    pub above: bool,
+    /// Moved vertically by hand.
+    pub manual: bool,
+    pub before: Option<usize>,
+    pub after: Option<usize>,
 }
 
 /// `LayoutData::connectItemSnappedBefore`: one link per side, the last wins.
@@ -122,7 +136,7 @@ fn connect(nodes: &mut [Node], first: usize, second: usize) {
 
 /// The nodes reached from `from` by its links (`scanConnectedItems`). All of
 /// them are on the system being drawn.
-fn chain(nodes: &[Node], from: usize) -> Vec<usize> {
+pub(crate) fn chain(nodes: &[Node], from: usize) -> Vec<usize> {
     let mut found = vec![from];
     let links: [fn(&Node) -> Option<usize>; 2] = [|n| n.before, |n| n.after];
     for link in links {
@@ -136,11 +150,23 @@ fn chain(nodes: &[Node], from: usize) -> Vec<usize> {
 }
 
 /// `alignItemsWithTheirSnappingChain`: every chain goes to the height of its
-/// member furthest from the staff.
-pub(crate) fn align(out: &mut DisplayList, texts: &[Attached], hairpins: &[DrawnHairpin]) {
+/// member furthest from the staff. Returns the aligned nodes, which the
+/// centring between staves reuses.
+pub(crate) fn align(
+    out: &mut DisplayList,
+    texts: &[Attached],
+    hairpins: &[DrawnHairpin],
+) -> Vec<Node> {
     let mut nodes: Vec<Node> = texts
         .iter()
         .map(|text| Node {
+            kind: if text.dynamic {
+                NodeKind::Dynamic
+            } else {
+                NodeKind::Expression
+            },
+            at: Some(text.at),
+            manual: text.manual,
             items: text.items.clone(),
             centre: text.centre,
             above: !text.below,
@@ -148,6 +174,10 @@ pub(crate) fn align(out: &mut DisplayList, texts: &[Attached], hairpins: &[Drawn
             after: None,
         })
         .chain(hairpins.iter().map(|hairpin| Node {
+            kind: NodeKind::Hairpin,
+            at: None,
+            // The model carries no hairpin offset.
+            manual: false,
             items: hairpin.items.clone(),
             centre: hairpin.centre,
             above: hairpin.above,
@@ -200,4 +230,5 @@ pub(crate) fn align(out: &mut DisplayList, texts: &[Attached], hairpins: &[Drawn
             nodes[at].centre = target;
         }
     }
+    nodes
 }
