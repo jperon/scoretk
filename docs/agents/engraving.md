@@ -5059,11 +5059,10 @@ Measured against the reference: positions within 0.1 sp in x and y for the
 supplied witness.
 
 Limits:
-- Parentheses closing an extended cont line (`parenth5`) are not drawn.
-- Historic styles are not generated.
-- Cont lines are drawn within the system of the figured bass; cross-system
-  cont lines are not drawn.
+- Cross-system cont lines are not drawn.
 
-Measured against the reference (4-measure witness): glyph positions within
-0.1 sp; continuation-line start, end and height within 0.1 sp; the 12 is
-drawn as two digits.
+Measured against the reference (4-measure witness), in sp:
+- glyph positions: 0.01 (y of the cont lines).
+- continuation-line widths: 5.558 vs 5.387 (0.171), 4.183 vs 3.911 (0.272),
+  1.500 vs 1.500 (0.000); y: 7.418 vs 7.407 (0.011).
+- the 12 is drawn as two digits.

@@ -73,20 +73,27 @@ fn figured_bass_omitted_when_empty_items() {
 #[test]
 fn figured_bass_draws_continuation_lines() {
     let page = engrave();
-    let rects: Vec<_> = page
+    let top = staff_top(&page);
+    let mut rects: Vec<_> = page
         .items
         .iter()
         .filter(|item| item.kind == ItemKind::FiguredBass)
         .filter_map(|item| match item.geometry {
-            scoretk_engrave::Geometry::Rect { x, y, w, .. } => Some((x, y, w)),
+            scoretk_engrave::Geometry::Rect { x, y, w, .. } if w > 0 => Some((x, y, w)),
             _ => None,
         })
         .collect();
+    rects.sort_by_key(|r| r.0);
     assert_eq!(rects.len(), 3, "three continuation lines");
-    // All three sit below their item's baseline.
-    for (_, _, w) in &rects {
-        assert!(*w > 0);
+    // Reference y: 7.407 sp below the top line (all three).
+    for (_, y, _) in &rects {
+        assert!((y - top - (7.407 * 1024.0) as i32).abs() <= 102);
     }
+    // Reference widths: 5.387, 3.911 and 1.500 sp.
+    let widths: Vec<f64> = rects.iter().map(|r| r.2 as f64 / 1024.0).collect();
+    assert!((widths[0] - 5.387).abs() <= 0.3);
+    assert!((widths[1] - 3.911).abs() <= 0.3);
+    assert!((widths[2] - 1.500).abs() <= 0.1);
 }
 
 #[test]

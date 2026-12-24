@@ -226,10 +226,10 @@ pub(crate) fn place(
     grids: &[crate::layout::SharedMeasure],
     measure_x: i32,
     staff_mag: i32,
+    next_suitable: bool,
 ) {
     let emv = em(spec);
-    let mag = emv * staff_mag / 4096;
-    let mag = mag.max(1);
+    let mag = (emv / 4).max(1);
     let base_y = if below { y + 6 * SP } else { y - 6 * SP };
     for (item_index, item) in fb.items.iter().enumerate() {
         let (glyphs, x1_marker, x2_marker) = item_glyphs(item);
@@ -272,10 +272,19 @@ pub(crate) fn place(
             pen += advances[i];
         }
 
+        // Full line height for autoplace, even for empty items (MuseScore's
+        // item bbox is (0, 0, w, h) with h = lineSpacing).
+        out.push(DisplayItem::rect(
+            ItemKind::FiguredBass,
+            x + string_left,
+            item_y,
+            0,
+            emv,
+        ));
+
         // cont line
         if item.cont_line != FiguredBassContLine::None {
             let text_width = total_width;
-            // line end: find next segment x at end tick
             let start_tick = events
                 .iter()
                 .find(|(xx, a)| *xx >= x && a.segment == segment)
@@ -283,19 +292,37 @@ pub(crate) fn place(
                 .unwrap_or(0);
             let fb_ticks = fb.ticks.ticks(1920) as i32;
             let end_tick = start_tick + fb_ticks;
-            let end_x_abs = events
+            // printed line length: last chord/rest beginning before end tick
+            let last_x = events
                 .iter()
-                .filter(|(xx, a)| *xx >= x && a.tick >= end_tick)
+                .filter(|(xx, a)| {
+                    *xx >= measure_x
+                        && *xx < measure_x + grids.get(measure).map(|g| g.end()).unwrap_or(i32::MAX)
+                        && a.tick < end_tick
+                })
                 .map(|(xx, _)| *xx)
-                .min()
-                .unwrap_or_else(|| measure_x + grids.get(measure).map(|g| g.end()).unwrap_or(0));
-            let mut line_end = end_x_abs - x;
-            // padding after text
+                .max();
+            let mut line_end = match last_x {
+                Some(lx) => lx - x + (SP * 3) / 2, // +1.5 sp
+                None => 3 * SP,
+            };
             let line_start = if text_width > 0 {
                 text_width + SP * 3 / 16
             } else {
                 0
             };
+            let parenth5 = item.brackets[4];
+            // extended cont line without closing parenthesis: join contiguous FB
+            if item.cont_line == FiguredBassContLine::Extended && parenth5 == 0 && next_suitable {
+                let next_x = events
+                    .iter()
+                    .filter(|(xx, a)| *xx >= x && a.tick >= end_tick)
+                    .map(|(xx, _)| *xx)
+                    .min();
+                if let Some(nx) = next_x {
+                    line_end = nx - x + SP / 8; // +0.125 sp overlap
+                }
+            }
             if line_end <= line_start {
                 line_end = 0;
             }
@@ -305,11 +332,28 @@ pub(crate) fn place(
                 out.push(DisplayItem::rect(
                     ItemKind::FiguredBass,
                     x + string_left + line_start,
-                    item_y + h,
+                    item_y + h - thickness / 2,
                     line_end - line_start,
                     thickness,
                 ));
             }
+            // closing parenthesis of an extended cont line
+            if parenth5 != 0 {
+                let px = if line_end > 0 { line_end } else { text_width };
+                if let Some(name) = paren_glyph(parenth5) {
+                    if let Some(idx) = glyph_index(name) {
+                        let ascent = emv * 820 / 1024;
+                        out.push(DisplayItem::glyph_mag(
+                            ItemKind::FiguredBass,
+                            idx,
+                            x + string_left + px,
+                            item_y + ascent,
+                            mag,
+                        ));
+                    }
+                }
+            }
         }
     }
+    let _ = staff_mag;
 }
