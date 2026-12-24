@@ -57,15 +57,6 @@ use crate::style::{
     SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
 
-/// Optical correction between two successive notes according to stem
-/// directions. LilyPond `lily/note-spacing.cc` `stem_dir_correction`,
-/// controlled by `stem-spacing-correction` (default 0.5): an up stem
-/// followed by a down stem reduces the gap, the reverse enlarges it, by a
-/// quantity proportional to the vertical overlap, capped at about
-/// 0.5 sp * 0.5 = 0.25 sp (hence `SP / 4` here). No correction when both
-/// stems share a beam.
-const STEM_SPACING_CORRECTION: i32 = SP / 4;
-
 /// Width of a SMuFL outline in fixed staff spaces (em = 4 sp).
 pub(crate) fn glyph_width(name: &str) -> i32 {
     glyph(name)
@@ -2695,46 +2686,6 @@ fn has_header_at_start(
     })
 }
 
-/// Computes the measure atoms of the given staff. `range` selects a half-open
-/// slice of `Score::measures`; the atoms keep their source ordinals, numbers
-/// and note identities so they still join the playback time map.
-/// Stem direction of the first chord of a `ChordRest` segment, using the
-/// same rule as the atom pass below (so the spacing correction does not
-/// recompute it a second time).
-#[allow(clippy::too_many_arguments)] // chord context, two transpositions
-fn first_chord_stem_up(
-    segment: &scoretk_core::model::Segment,
-    score: &Score,
-    staff_index: usize,
-    bottom: i32,
-    tick: i32,
-    voice_spans: &[(u32, i32, i32)],
-    inverse: Option<Transpose>,
-    extra: Option<Transpose>,
-) -> Option<bool> {
-    for (track, item) in segment.iter_elements() {
-        if track.staff().index() != staff_index {
-            continue;
-        }
-        if let SegmentItem::ChordRest(cr) = item {
-            if let ChordRestKind::Chord(chord) = &cr.kind {
-                return Some(chord_stem_up(
-                    chord,
-                    cr,
-                    score,
-                    bottom,
-                    tick,
-                    track.voice() as u32,
-                    voice_spans,
-                    inverse,
-                    extra,
-                ));
-            }
-        }
-    }
-    None
-}
-
 /// Stem direction of one chord, using the same rule as the chord event pass
 /// (`stem_up`). The automatic direction depends on the absolute lines, so
 /// they are those of the written notes.
@@ -2976,6 +2927,9 @@ fn syllable_start_ticks(score: &Score, measure: &Measure, staff_index: usize) ->
     own
 }
 
+/// Computes the measure atoms of the given staff. `range` selects a half-open
+/// slice of `Score::measures`; the atoms keep their source ordinals, numbers
+/// and note identities so they still join the playback time map.
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -3535,8 +3489,6 @@ fn compute_staff(
         );
 
         let mut seen_chordrest = false;
-        let mut last_stem_up: Option<bool> = None;
-        let mut last_beamed = false;
         // Last placed shape of each voice on this staff, for
         // `HorizontalSpacing::spaceAgainstPreviousSegments`
         // (`horizontalspacing.cpp:343-417`): `(voice, x, right edge,
@@ -3563,8 +3515,6 @@ fn compute_staff(
             let repeat_skip =
                 repeat_one_bar && segment.kind == SegmentType::ChordRest && repeat_placed;
             if !repeat_skip {
-                let prev_stem_up = last_stem_up;
-                let prev_beamed = last_beamed;
                 if !seen_chordrest
                     && segment.kind == SegmentType::ChordRest
                     && measure.start_bar_line.is_repeat_start()
@@ -3580,38 +3530,6 @@ fn compute_staff(
                 }
                 if segment.kind == SegmentType::ChordRest {
                     seen_chordrest = true;
-                }
-                let is_cr = segment.kind == SegmentType::ChordRest;
-                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
-                let curr_stem_up = if is_cr {
-                    first_chord_stem_up(
-                        segment,
-                        score,
-                        staff_index,
-                        bottom,
-                        tick,
-                        &voice_spans,
-                        inverse,
-                        extra,
-                    )
-                } else {
-                    None
-                };
-                let curr_beamed =
-                    is_cr && (0..4usize).any(|voice| beamed_for_segment[voice][segment_number]);
-                last_stem_up = curr_stem_up;
-                last_beamed = curr_beamed;
-                if is_cr {
-                    if let (Some(prev_up), Some(curr_up)) = (prev_stem_up, curr_stem_up) {
-                        let beamed_pair = prev_beamed && curr_beamed;
-                        if !beamed_pair && prev_up != curr_up {
-                            if prev_up && !curr_up {
-                                x -= STEM_SPACING_CORRECTION;
-                            } else {
-                                x += STEM_SPACING_CORRECTION;
-                            }
-                        }
-                    }
                 }
                 segment_bases.push(x);
                 segment_minima.push(0);
@@ -7418,36 +7336,35 @@ mod tests {
     }
 
     #[test]
-    fn stem_correction_up_to_down_reduces() {
+    fn stem_spacing_up_to_down_matches_same_direction() {
         use scoretk_core::model::{tpc, DurationType};
         let up_down = stem_gap((60, tpc::C), (77, tpc::F), DurationType::Quarter, true);
         let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
-        assert!(
-            up_down < up_up,
-            "up->down should reduce: {up_down} vs {up_up}"
+        assert_eq!(
+            up_down, up_up,
+            "up->down must not carry a stem-direction spacing correction"
         );
     }
 
     #[test]
-    fn stem_correction_down_to_up_enlarges() {
+    fn stem_spacing_down_to_up_matches_same_direction() {
         use scoretk_core::model::{tpc, DurationType};
         let down_up = stem_gap((77, tpc::F), (60, tpc::C), DurationType::Quarter, true);
         let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
-        assert!(
-            down_up > up_up,
-            "down->up should enlarge: {down_up} vs {up_up}"
+        assert_eq!(
+            down_up, up_up,
+            "down->up must not carry a stem-direction spacing correction"
         );
     }
 
     #[test]
-    fn stem_correction_same_direction_unchanged() {
+    fn stem_spacing_same_direction_unchanged() {
         use scoretk_core::model::{tpc, DurationType};
         let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
         let up_down = stem_gap((60, tpc::C), (77, tpc::F), DurationType::Quarter, true);
-        let expected = up_down + STEM_SPACING_CORRECTION;
         assert_eq!(
-            up_up, expected,
-            "same direction must not carry the correction"
+            up_up, up_down,
+            "same direction and opposite direction gaps must be equal"
         );
     }
 

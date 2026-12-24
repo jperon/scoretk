@@ -6245,6 +6245,47 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
 - La transposition est celle de la partie, pas `instrument(tick)` : après un
   changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
 - La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
-  issue de LilyPond) suit maintenant les hampes écrites ; sur
-  `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
+  issue de LilyPond, retirée en §102) suivait les hampes écrites ; sur
+  `hairpin_dynamic_jump` l'écart moyen en x à la référence passait de 1,7 à
   3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.
+
+## 102. Correction d'espacement des hampes opposées retirée (engrave-stem-spacing, 2026-12-24)
+
+**Règle** (MuseScore 4.7.4) : l'espacement horizontal entre deux segments
+`ChordRest` successifs ne dépend pas du sens de leurs hampes.
+`rendering/score/horizontalspacing.cpp` calcule la largeur d'un segment par
+`chordRestSegmentNaturalWidth` (`:730-745`) et `spaceAgainstPreviousSegments`
+(`:343-417`) ne lit que les formes (`minHorizontalDistance`) ; aucun décalage
+n'est ajouté selon `up()`. Dans `rendering/score/chordlayout.cpp`,
+`ChordLayout::computeUp` (`:1536-1606`) ne détermine le sens que par la
+hauteur, la voix, la ligature, le tremolo ou `staffMove` ; l'état du segment
+précédent n'y entre pas. La seule règle dépendant de sens opposés est
+`HorizontalSpacing::computeCrossBeamSpacing`
+(`horizontalspacing.cpp:918-1010`, comparaison `thisCR->up() == nextCR->up()`
+à `:986`, `upDown`/`downUp` à `:989-997`) : elle exige que les deux accords
+appartiennent à la **même ligature** (`nextCR->beam() == beam`, `:983`), donc
+elle ne concerne pas deux accords successifs non ligaturés. Elle reste non
+portée (limite déjà notée au §71).
+
+`crates/scoretk-engrave/src/atoms.rs` ne porte donc plus
+`STEM_SPACING_CORRECTION` (`SP / 4`), ni `first_chord_stem_up`,
+`last_stem_up` et `last_beamed`, qui n'existaient que pour elle. Les trois
+tests voisins de `stem_gap` vérifient désormais que les écarts sont égaux pour
+des hampes de même sens et de sens opposés (deux d'entre eux testaient
+l'ancienne correction en attendant l'inégalité ; ce sont les seuls tests
+modifiés).
+
+**Mesures** (écart moyen |x| des têtes appariées à la référence,
+`scripts/oracle/engrave/compare.py`, largeur 1100 px) :
+
+- `hairpin_dynamic_jump` : 0,1847 sp (1,693 px) → 0,0467 sp (0,428 px) ;
+  têtes à moins de 0,1 sp en x : 3/10 → 9/10 ;
+- `hairpin_dynamic_inside` : 0,0768 sp (0,704 px), inchangé ;
+- `voiceswitching` (croches isolées) : 1,6042 sp (14,702 px) → 1,3456 sp
+  (12,332 px) ;
+- `changevisibility` (12 croches isolées) : 5,0194 sp (46,000 px), inchangé ;
+- `linked-ties` (2 croches isolées) : 2,0535 sp (18,820 px), inchangé.
+
+**Limites** : `computeCrossBeamSpacing` reste non portée (§71) ; les écarts
+des deux derniers témoins viennent d'autres causes d'espacement, que ce
+changement ne touche pas.
