@@ -34,7 +34,7 @@ const TEXT_SIZE_SP: f64 = 2.2;
 /// Applies the LilyPond sizes to the credits built from `\\header`; `fields`
 /// names the field of each credit, in order. A size set by the source (the
 /// private `scoretk…FontSize` fields or `\\fontsize`) leaves the whole frame as
-/// it was.
+/// it was, and a source without a title text keeps the model's styles.
 pub(crate) fn apply(score: &mut Score, header: &HeaderAst, fields: &[&str]) {
     let fixed = [
         "scoretkTitleFontSize",
@@ -44,7 +44,7 @@ pub(crate) fn apply(score: &mut Score, header: &HeaderAst, fields: &[&str]) {
     .iter()
     .any(|name| header.get(name).is_some())
         || !header.font_sizes.is_empty();
-    if fixed {
+    if fixed || fields.is_empty() {
         return;
     }
     let spatium_mm = score.engraving.style.spatium_mm;

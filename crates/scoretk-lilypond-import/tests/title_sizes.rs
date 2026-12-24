@@ -17,6 +17,7 @@
 
 //! Title texts of a `.ly` source take the sizes of `ly/titling-init.ly`.
 
+use scoretk_core::model::StyleSettings;
 use scoretk_lilypond_import::read_lilypond;
 
 const SOURCE: &str =
@@ -63,4 +64,15 @@ fn a_size_fixed_by_the_source_leaves_the_frame_alone() {
     assert_eq!(credit.vbox_height, 10.0);
     assert_eq!(score.engraving.style.title_font_size, 24.0);
     assert!(!score.engraving.style.credit_bold_runs);
+}
+
+#[test]
+fn a_source_without_title_texts_keeps_the_default_styles() {
+    let score = read_lilypond("{ c'1 }\n").expect("source read");
+    let style = &score.engraving.style;
+    assert!(!style.credit_bold_runs);
+    assert_eq!(
+        style.title_font_size,
+        StyleSettings::default().title_font_size
+    );
 }
