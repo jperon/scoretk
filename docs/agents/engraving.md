@@ -5623,3 +5623,59 @@ Tests : `crates/scoretk-engrave/tests/measure_number_style.rs`
 Contrôle rendu : moonlight/timesig-05/voices centrés comme
 `oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
 comme les références 4.7.4.
+
+## 90. Vertical and text frames (engrave-vframe)
+
+`<VBox>` and `<TBox>` are recorded in `Engraving::vertical_frames` (readers
+3.x and 4.x/5.x) and laid out by `scoretk-engrave/src/vertical_frames.rs`.
+`credits` and `tbox_texts` are unchanged: the other formats read those.
+
+Rules and sources (MuseScore 4.7.4, `engraving/`):
+
+- A frame is a system of its own (`systemlayout.cpp:199-204`); the atom
+  before it gets a line break. An `HBox` left alone between two frames is a
+  system without measures, with its page break.
+- Default gaps: `topGap = systemFrameDistance`,
+  `bottomGap = frameSystemDistance` (`dom/box.cpp:51-52`); frame padding 2 sp
+  (`style/styledef.cpp:141-142`).
+- Distances (`systemlayout.cpp:2900-2930`): frame to system
+  `max(bottomGap, minTop + 2 sp)`, system to frame
+  `max(topGap, minBottom + 2 sp)`.
+- Frame to frame: the sum of the two gaps. The .474 C++ reads as a `max`, but
+  the 4.7.4 binary measurably adds them (probes); the binary prevails.
+- Pagination as for systems (`pagelayout.cpp:139-290`), no vertical stretch
+  next to a frame (`pagelayout.cpp:535-541`, `verticalgapdata.cpp:87-93`); the
+  space below a system without measures still stretches.
+- `TBox` height: text height plus margins (`boxlayout.cpp:337-362`); an empty
+  line is one ascent high (`textlayout.cpp:308-310`). Edwin: ascent 737,
+  descent 263, line spacing 1.2025 em. `frameFontSize` is 10 pt since 4.0
+  (`styledef.cpp:1433`), 12 pt in the legacy defaults.
+- Measured, not found in the C++: a tempo or a volta above a system does not
+  push it away from the frame above (`ignored_below_frame`).
+
+Not laid out (title frame of the frameless layout kept, `TBox` reported as
+`tbox-text` where it applies): screen mode (`scorehorizontalviewlayout.cpp:270-299`),
+host page sizes, measure ranges, one system per page, and a lone leading
+`VBox`.
+
+Limits:
+
+- `repeat65`/`repeat66`: MuseScore keeps the first system 2.16 sp lower, a
+  distance that depends on the volta, jump and text line together; no rule
+  derived.
+- `VBox` autosize (3.02 and later), the `<offset>` of a frame text and line
+  wrapping to the frame width are not applied.
+- Before 3.02 MuseScore draws frame texts in FreeSerif; with Edwin the
+  descenders differ by about 0.25 sp.
+- Frameless pages still put their first system above `staffUpperBorder`
+  (unchanged).
+
+Measures (top staff line in sp, MuseScore / ours): `repeat01` 26.81/26.93,
+`repeat06` 27.31/27.43, `repeat07` 26.81/27.06, `repeat11` 26.81/27.08,
+`repeat20` 28.78/28.58, `repeat39` 26.81/26.93, `repeat68` 33.58/33.57,
+`repeat65` 32.66/30.50; `testBreaksPage` 5 pages of 12.67 (both);
+`testTboxWords1` 38.35, 38.35, 38.17 / 38.47, 38.47, 38.17; `keysig_78216`
+12.67, 31.67, 51.59, 90.51 / 12.67, 31.67, 51.44, 90.20.
+
+Tests: `crates/scoretk-engrave/tests/vertical_frames.rs`, and the unit tests of
+`read302/vframe.rs` and `read4xx/vframe.rs`.

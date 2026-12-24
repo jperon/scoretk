@@ -776,8 +776,12 @@ impl Walk<'_> {
         }
     }
 
-    /// Frame texts are not drawn.
+    /// The texts of `TBox` frames are only drawn where the frames are laid out
+    /// (`vertical_frames.rs`).
     fn text_boxes(&mut self) {
+        if crate::vertical_frames::applies(self.score, self.options) {
+            return;
+        }
         let last = self.score.measures.len().saturating_sub(1);
         for text in &self.score.engraving.tbox_texts {
             let index = text.measure.min(last);

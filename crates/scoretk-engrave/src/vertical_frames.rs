@@ -122,6 +122,17 @@ fn units(sp: f64) -> i32 {
     (sp * f64::from(SP) + 0.5) as i32
 }
 
+/// Whether a paged engraving with `options` lays the frames of `score` out.
+/// Host page sizes and measure ranges keep the title frame of the frameless
+/// layout.
+pub(crate) fn applies(score: &Score, options: &EngraveOptions) -> bool {
+    active(score)
+        && options.page_width_px.is_none()
+        && options.page_height_px.is_none()
+        && options.measure_range.is_none()
+        && !options.one_system_per_page
+}
+
 /// Measures the frames of `score` for the print page `spec`. Empty when the
 /// score keeps the title-frame path: screen geometries do so, the continuous
 /// view laying out no `VBox` (`scorehorizontalviewlayout.cpp:270-299`).
@@ -132,12 +143,7 @@ pub(crate) fn prepare(
     staffs: &[StaffInfo],
     options: &EngraveOptions,
 ) -> Vec<FrameBox> {
-    if !active(score)
-        || spec.screen
-        || options.page_width_px.is_some()
-        || options.page_height_px.is_some()
-        || options.one_system_per_page
-    {
+    if spec.screen || !applies(score, options) {
         return Vec::new();
     }
     let Some(staff) = atoms.first() else {
