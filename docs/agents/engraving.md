@@ -6785,6 +6785,85 @@ de la réservation est vérifié synthétiquement : un score 4.x à deux systèm
 qui tient avec 64 unités de marge passe de 1 à 2 pages quand le copyright
 de pied (extension + 1 sp de padding) est activé.
 
+## 106. Largeur de l'armure et marges de l'en-tête (engrave-key-width, 2026-12-24)
+
+Règle (`src/key_layout.rs`, `src/header_layout.rs`) : les signes d'une armure
+sont calculés une seule fois par `key_layout::layout(fifths, previous,
+naturals, clef, distances)` et cette liste de `(glyphe, ligne, x)` sert à
+réserver la place, à mesurer l'en-tête et les rappels et à dessiner. Chaque
+signe suit `keySigAddLayout` (`tlayout.cpp:3367-3397`) : écart
+`keysigAccidentalDistance` 0,3 sp, doublé quand deux signes diffèrent,
+`keysigNaturalDistance` 0,4 sp entre deux bécarres, puis découpe SMuFL
+(`cutOutSW`/`cutOutNW` contre `cutOutNE`/`cutOutSE`, lue comme dans
+`accidentals.rs`). L'ordre bécarres/altérations vient de
+`keySigNaturals`/`keySigShowNaturalsChangingSharpsFlats`
+(`tlayout.cpp:3503-3606`) ; la largeur est le bord droit du dernier glyphe
+(`tlayout.cpp:3599-3606`), sans écart final après l'armure.
+
+Les distances de l'en-tête sont lues dans `StyleSettings` (et `PageSpec` côté
+mise en page) : `barWidth`, `clefLeftMargin`, `keysigLeftMargin`,
+`timesigLeftMargin`, `clefKeyRightMargin`, `clefKeyDistance`,
+`clefTimesigDistance`, `keyTimesigDistance`, `keysigAccidentalDistance`,
+`keysigNaturalDistance`, avec les valeurs des styles hérités 1.x–3.02 dans
+`style_legacy.rs`. Après une barre initiale (`createSystemBeginBarLine`,
+`measurelayout.cpp:2843-2884`) la clef commence à `barWidth +
+clefLeftMargin` ; clef → armure `clefKeyDistance` (0,75), clef → chiffrage
+`clefTimesigDistance` (1,0), armure → chiffrage `keyTimesigDistance` (1,0)
+(`paddingtable.cpp:116-160`). Après le dernier en-tête d'un début de système,
+`needsHeaderSpacingExceptions` (`horizontalspacing.cpp:1346-1362,
+1404-1417`) applique `systemHeaderDistance` 2,5 sp (ou
+`systemHeaderTimeSigDistance` 2,0 après un chiffrage), plancher 1,5 sp ; la
+forme du premier accord/silence (altérations à sa gauche) est prise en compte
+avec les paddings armure → altération 1,6 / clef → altération 0,6 /
+chiffrage → altération 0,8 (`paddingtable.cpp:118,146,153`). Dans un système,
+une armure ou un chiffrage placé au début d'une mesure suit
+`keysigLeftMargin`/`timesigLeftMargin` et les paddings table → suivant
+(armure → note 1,75, → altération 1,6, → clef/chiffrage 1,0 ; chiffrage →
+note 1,35). Le chiffrage reste commun à toutes les portées (la position la
+plus large l'emporte, via le segment partagé) et l'armure d'un en-tête
+généré est alignée sur la plus large clef des portées. Le chiffrage est
+décalé de son roulement gauche (`posX = -shape.left`, `tlayout.cpp:6205`).
+
+Mesures, en espaces depuis le bord gauche du système (origine des glyphes ;
+référence / avant / après) :
+
+| témoin | référence | avant | après |
+| --- | --- | --- | --- |
+| `part-textlines` clef (portée avec armure) | 0,930 | 0,750 | 0,930 |
+| `part-textlines` armure (2 dièses) | 4,240 / 5,336 | 4,209 / 5,484 | 4,239 / 5,335 |
+| `part-textlines` chiffrage | 7,257 | 7,760 | 7,255 |
+| `part-textlines` première note | 13,661 | 14,107 | 13,658 |
+| `moonlight` p.1 s.1 armure (4 dièses) | 4,644 / 5,756 / 6,868 / 7,981 | (fait consigné : fin d'armure basse +0,10 à +0,13) | 4,616 / 5,712 / 6,808 / 7,903 |
+| `moonlight` p.1 s.1 chiffrage | 9,973 | — | 9,879 |
+| `moonlight` p.1 s.2 armure (les deux portées) | 4,645 / 5,757 / 6,869 / 7,981 | — | 4,616 / 5,712 / 6,808 / 7,903 |
+| `copypaste_parts` mesure 3 bécarres, relatifs au 1er signe | 0 / 1,084 / 1,612 / 2,696 | 0 / 0,983 / 1,966 / 2,950 | 0 / 1,084 / 1,612 / 2,696 |
+| `copypaste_parts` mesure 3 bécarres, absolus | 50,369 / 51,453 / 51,981 / 53,065 | 51,390 / 52,373 / 53,356 / 54,340 | 46,046 / 47,130 / 47,658 / 48,742 |
+
+Les positions absolues de `copypaste_parts` restent décalées de plusieurs
+espaces par l'espacement préexistant des mesures (largeur des mesures voisines
+avant justification), pas par l'armure : les écarts entre signes et les
+distances armure → chiffrage → première note sont identiques à la référence
+(à la largeur de glyphe MScore près). Sur `moonlight` (fichier 3.x rendu avec
+la police MScore dont les glyphes sont légèrement plus larges que Leland),
+la fin de l'armure reste à environ −0,08 sp de la référence ; la première
+note des systèmes générés est elle aussi à quelques centièmes (écart de
+largeur de glyphe et de noteheads).
+
+Tests : `key_layout.rs` (dièses/bémols en clef de sol et de fa, bécarres
+seuls, bécarres puis bémols, armure de rappel, changement d'armure en cours de
+système, découpes) ; `header_layout.rs` ; `layout.rs`
+(`header_segments_and_first_note_do_not_overlap` mis à jour avec les
+distances du tableau de padding) ; `tests/start_repeat.rs` (la largeur d'une
+armure n'a plus l'écart final de 0,3 sp : 1 311 au lieu de 1 618 unités après
+un en-tête à armure généré, justifié par `layoutKeySig` sans écart final).
+
+Limites : les armures personnalisées/atonales ne sont pas portées ; dans
+l'exception d'en-tête vers le premier accord, seule l'extension gauche des
+altérations déjà posées est prise en compte (pas les lignes supplémentaires,
+arpèges, grappes de notes) ; les polices MScore des fichiers 3.x ne sont pas
+embarquées (les glyphes restent ceux de Leland) ; les largeurs de barre et de
+crochets gardent les constantes SMuFL existantes.
+
 ## 110. Écran : pas de retrait d'ouverture, et système trop plein sans place
 
 Sur un écran (`PageSpec::screen`), sans nom d'instrument, un premier système

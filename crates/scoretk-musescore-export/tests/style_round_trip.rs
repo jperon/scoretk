@@ -71,6 +71,16 @@ const NEW_KEYS: &[&str] = &[
     "minMeasureWidth",
     "systemHeaderTimeSigDistance",
     "systemHeaderDistance",
+    "barWidth",
+    "clefLeftMargin",
+    "keysigLeftMargin",
+    "timesigLeftMargin",
+    "clefKeyRightMargin",
+    "clefKeyDistance",
+    "clefTimesigDistance",
+    "keyTimesigDistance",
+    "keysigAccidentalDistance",
+    "keysigNaturalDistance",
     "endBarWidth",
     "endBarDistance",
     "minNoteDistance",
@@ -271,6 +281,16 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.min_measure_width_sp = 9.5;
     style.system_header_time_sig_distance_sp = 2.5;
     style.system_header_distance_sp = 2.75;
+    style.bar_width_sp = 0.25;
+    style.clef_left_margin_sp = 0.85;
+    style.keysig_left_margin_sp = 0.55;
+    style.timesig_left_margin_sp = 0.75;
+    style.clef_key_right_margin_sp = 0.9;
+    style.clef_key_distance_sp = 0.85;
+    style.clef_timesig_distance_sp = 1.1;
+    style.key_timesig_distance_sp = 1.2;
+    style.keysig_accidental_distance_sp = 0.35;
+    style.keysig_natural_distance_sp = 0.45;
     style.end_bar_width_sp = 0.6;
     style.end_bar_distance_sp = 0.4;
     style.min_note_distance_sp = 0.4;
@@ -441,6 +461,16 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         min_measure_width_sp,
         system_header_time_sig_distance_sp,
         system_header_distance_sp,
+        bar_width_sp,
+        clef_left_margin_sp,
+        keysig_left_margin_sp,
+        timesig_left_margin_sp,
+        clef_key_right_margin_sp,
+        clef_key_distance_sp,
+        clef_timesig_distance_sp,
+        key_timesig_distance_sp,
+        keysig_accidental_distance_sp,
+        keysig_natural_distance_sp,
         end_bar_width_sp,
         end_bar_distance_sp,
         min_note_distance_sp,
