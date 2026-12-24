@@ -709,6 +709,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
     );
     number_if_changed(
         xml,
+        "rehearsalMarkFrameRound",
+        style.rehearsal_mark_frame_round_sp,
+        defaults.rehearsal_mark_frame_round_sp,
+    );
+    number_if_changed(
+        xml,
         "rehearsalMarkMinDistance",
         style.rehearsal_mark_min_distance_sp,
         defaults.rehearsal_mark_min_distance_sp,

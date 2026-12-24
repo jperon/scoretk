@@ -33,11 +33,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    AccidentalState, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, BreathType,
-    ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering, Fraction,
-    GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType, Ornament,
-    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection,
-    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
+    AccidentalState, AccidentalType, Annotation, Articulation, BarLine, BarLineType, BeamMode,
+    BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
+    Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
+    Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId,
+    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -427,6 +428,10 @@ pub struct DirectionAtom {
     pub x: i32,
     /// Index of the source segment, the shared horizontal alignment key.
     pub segment: u16,
+    /// Tick of the source segment from the measure start, in 1/1920 of a
+    /// whole note (`Segment::rtick()`); `0` is the measure start used by
+    /// `TLayout::layoutRehearsalMark`.
+    pub tick: i32,
     /// Vertical placement, from the annotation or the style default.
     pub placement: Placement,
     /// Index of the source measure.
@@ -632,6 +637,8 @@ impl Default for MeasureAtom {
             events: Vec::new(),
             start_bar: BarCode(0),
             end_bar: BarCode(0),
+            start_bar_span: crate::barline_types::BarSpan::FULL,
+            end_bar_span: crate::barline_types::BarSpan::FULL,
             line_break: false,
             page_break: false,
             section_break: false,
@@ -743,6 +750,9 @@ pub struct MeasureAtom {
     pub events: Vec<Atom>,
     pub start_bar: BarCode,
     pub end_bar: BarCode,
+    /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
+    pub start_bar_span: crate::barline_types::BarSpan,
+    pub end_bar_span: crate::barline_types::BarSpan,
     /// A `<LayoutBreak>` line ends the system after this measure.
     pub line_break: bool,
     /// A `<LayoutBreak>` page ends the page after this measure (and implies
@@ -836,7 +846,7 @@ pub struct MeasureAtom {
     /// source segment index and code. MuseScore draws them at the segment's
     /// x, with the same span as the measure-end bar line
     /// (`MeasureLayout::barLinesSetSpan`, `measurelayout.cpp:1552-1583`).
-    pub mid_bars: Vec<(u16, BarCode)>,
+    pub mid_bars: Vec<(u16, BarCode, crate::barline_types::BarSpan)>,
     /// Ties and slurs spanning this measure, copied to every measure they
     /// cross so a page can draw them without the score.
     pub curves: Vec<Curve>,
@@ -2059,22 +2069,43 @@ pub(crate) fn stem_length_at_least(
 }
 
 pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
-    match kind {
-        BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
-        BarLineType::Double
-        | BarLineType::DoubleShort
-        | BarLineType::Dotted
-        | BarLineType::DoubleDotted
-        | BarLineType::Broken
-        | BarLineType::Dashed => BarCode(2),
-        BarLineType::End => BarCode(3),
-        // A repeat is a heavy/light (or light/heavy) double bar with the dots
-        // on the inside of the repeated passage. Folding it into a plain
-        // double bar loses the repeat sign.
-        BarLineType::StartRepeat => BarCode(4),
-        BarLineType::EndRepeat => BarCode(5),
-        BarLineType::EndStartRepeat => BarCode(6),
+    crate::barline_types::code(kind)
+}
+
+/// First explicit `BarLine` element of `measure` on `staff_index` in a segment
+/// of one of `kinds`, used for its `spanFromOffset`/`spanToOffset`.
+fn bar_element<'a>(
+    measure: &'a Measure,
+    staff_index: usize,
+    kinds: &[SegmentType],
+) -> Option<&'a BarLine> {
+    for segment in measure
+        .segments
+        .iter()
+        .rev()
+        .filter(|segment| kinds.contains(&segment.kind))
+    {
+        for (track, item) in segment.iter_elements() {
+            if let SegmentItem::BarLine(bar) = item {
+                if track.staff().index() == staff_index {
+                    return Some(bar);
+                }
+            }
+        }
     }
+    for segment in measure
+        .segments
+        .iter()
+        .rev()
+        .filter(|segment| kinds.contains(&segment.kind))
+    {
+        for (_, item) in segment.iter_elements() {
+            if let SegmentItem::BarLine(bar) = item {
+                return Some(bar);
+            }
+        }
+    }
+    None
 }
 
 /// End bar line of one source measure as the page draws it: a trailing
@@ -2085,7 +2116,10 @@ pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
 /// (`measurelayout.cpp:243-275`) copies the end bar line segment of the
 /// *last* underlying measure onto the MMRest, while the atom of the rest is
 /// built from the first measure of the group.
-fn measure_end_bar(measure: &Measure) -> BarCode {
+fn measure_end_bar(
+    measure: &Measure,
+    staff_index: usize,
+) -> (BarCode, crate::barline_types::BarSpan) {
     let closing = measure
         .segments
         .iter()
@@ -2103,10 +2137,19 @@ fn measure_end_bar(measure: &Measure) -> BarCode {
                 .iter()
                 .skip(number + 1)
                 .any(|next| next.kind == SegmentType::ChordRest);
-            trailing.then(|| bar_code(bar.kind))
+            trailing.then(|| {
+                (
+                    bar_code(bar.kind),
+                    crate::barline_types::span(bar.kind, Some(bar)),
+                )
+            })
         })
         .next_back();
-    closing.unwrap_or_else(|| bar_code(measure.end_bar_line))
+    closing.unwrap_or_else(|| {
+        let kind = measure.end_bar_line;
+        let bar = bar_element(measure, staff_index, &[SegmentType::EndBarLine]);
+        (bar_code(kind), crate::barline_types::span(kind, bar))
+    })
 }
 
 /// Horizontal extent (in 1/1024 sp) by which a repeat bar's ink reaches to the
@@ -3545,13 +3588,13 @@ fn compute_staff(
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
-        let mut mid_bars: Vec<(u16, BarCode)> = Vec::new();
+        let mut mid_bars: Vec<(u16, BarCode, crate::barline_types::BarSpan)> = Vec::new();
         let mut directions: Vec<DirectionAtom> = Vec::new();
         // A `SegmentType::BarLine` that closes the measure (no following
         // chord/rest) replaces the measure's end bar line instead of being
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
         // MuseScore does not duplicate the two bars.
-        let mut closing_bar: Option<BarCode> = None;
+        let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -3678,8 +3721,88 @@ fn compute_staff(
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
+        let measure_ticks_all = measure.len.ticks(1920) as i32;
+        // Copied content of a one-bar repeat lives on its repeating staff in
+        // the pivot model (`read/measure_repeat.rs:80-102`), whereas MuseScore
+        // has only the `MeasureRepeat` sign on the first segment. Ignore those
+        // copied ChordRest segments in spacing for every staff, otherwise a
+        // rhythmic staff beside a repeat sees them as extra duration boundaries
+        // (`Segment::ticks`, `dom/measure.cpp:3423-3429`).
+        let ghost_flags: Vec<bool> = measure
+            .segments
+            .iter()
+            .map(|segment| {
+                if segment.kind != SegmentType::ChordRest {
+                    return false;
+                }
+                // A segment whose only chord/rest elements are the copied
+                // content of a one-bar repeat staff does not exist in
+                // MuseScore: the repeat sign replaces that content on the
+                // first segment only. Its copied annotations go with it.
+                for annotation in &segment.annotations {
+                    if !crate::measure_repeat::is_one_bar_repeat(
+                        score,
+                        measure_index,
+                        annotation.track.staff().index(),
+                    ) {
+                        return false;
+                    }
+                }
+                let mut copied = false;
+                for (track, item) in segment.iter_elements() {
+                    match item {
+                        SegmentItem::ChordRest(_)
+                            if crate::measure_repeat::is_one_bar_repeat(
+                                score,
+                                measure_index,
+                                track.staff().index(),
+                            ) =>
+                        {
+                            copied = true;
+                        }
+                        _ => return false,
+                    }
+                }
+                copied
+            })
+            .collect();
+        let staff_shown = |track: Track| {
+            score
+                .staves
+                .get(track.staff().index())
+                .is_none_or(|staff| staff.visible)
+        };
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> i32 {
+            segment
+                .iter_elements()
+                .filter(|(track, _)| {
+                    staff_shown(*track)
+                        && !crate::measure_repeat::is_one_bar_repeat(
+                            score,
+                            measure_index,
+                            track.staff().index(),
+                        )
+                })
+                .filter_map(|(_, item)| match item {
+                    SegmentItem::ChordRest(cr) => {
+                        Some(crate::voices::model_ticks(score, cr, measure_ticks_all).max(1))
+                    }
+                    _ => None,
+                })
+                .min()
+                .unwrap_or(measure_ticks_all)
+        };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            if !repeat_one_bar && ghost_flags.get(segment_number).copied().unwrap_or(false) {
+                // Keep the source segment slot aligned with the other staff's
+                // events (their `event.segment` index must not shift) without
+                // consuming any width.
+                segment_bases.push(x);
+                segment_minima.push(0);
+                segment_text_minima.push(0);
+                continue;
+            }
             // A one-bar repeat replaces every copied chord/rest on its staff
             // with one measure-rest-like sign (`measurelayout.cpp:1473-1514`).
             let repeat_skip =
@@ -3811,6 +3934,7 @@ fn compute_staff(
                                 kind,
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: dynamic.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3840,6 +3964,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: tempo.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3870,6 +3995,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: annotation.annotation.placement(),
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3889,6 +4015,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: mark.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3940,6 +4067,7 @@ fn compute_staff(
                             },
                             x,
                             segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: fermata.placement,
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
@@ -3964,6 +4092,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: harmony.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3979,6 +4108,7 @@ fn compute_staff(
                             ),
                             x,
                             segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: annotation.annotation.placement(),
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
@@ -4007,9 +4137,35 @@ fn compute_staff(
             }
             if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
                 repeat_placed = true;
-                let measure_ticks = measure.len.ticks(1920) as i32;
-                let seg_stretch =
-                    crate::spacing::duration_stretch(style.measure_spacing, measure_ticks, 480);
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                // `Segment::ticks()` (`measure.cpp:3423-3429`) and
+                // `computeSegmentDurationStretch` (`horizontalspacing.cpp:
+                // 748-781`): the repeated staff reserves its segment's own
+                // duration to the next active segment and shortest chord/rest,
+                // not the whole measure. The sign itself is centred later by
+                // `MeasureLayout::layoutMeasureElements` and reserves nothing
+                // else (`measurelayout.cpp:1473-1514`).
+                let next_tick = measure
+                    .segments
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && crate::timetick::is_duration_boundary(segment, score)
+                    })
+                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .filter(|&next| next > tick)
+                    .min()
+                    .unwrap_or(measure_ticks_all);
+                let seg_ticks = (next_tick - tick).max(1);
+                let shortest = shortest_in(segment);
+                let seg_stretch = if shortest == seg_ticks {
+                    crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
+                } else {
+                    crate::spacing::duration_stretch(style.measure_spacing, shortest, 480)
+                        * seg_ticks
+                        / shortest
+                };
                 let natural_width = QUARTER_NOTE_SPACE * seg_stretch
                     / ((style.spacing_density * SP as f64) as i32).max(1);
                 events.push(crate::measure_repeat::atom(
@@ -4018,7 +4174,7 @@ fn compute_staff(
                     staff_index,
                     seg,
                     x,
-                    measure_ticks,
+                    measure_ticks_all,
                 ));
                 spring += seg_stretch;
                 x += natural_width;
@@ -4047,10 +4203,13 @@ fn compute_staff(
                         .skip(segment_number + 1)
                         .any(|s| s.kind == SegmentType::ChordRest);
                     if trailing {
-                        closing_bar = Some(bar_code(bar.kind));
+                        closing_bar = Some((
+                            bar_code(bar.kind),
+                            crate::barline_types::span(bar.kind, Some(bar)),
+                        ));
                     } else {
                         let bc = bar_code(bar.kind);
-                        mid_bars.push((seg, bc));
+                        mid_bars.push((seg, bc, crate::barline_types::span(bar.kind, Some(bar))));
                         // A repeat bar is wider than a thin bar: clear its
                         // full right extent, not just `bar_note_distance`.
                         let increment = { crate::barline_width::width(bc) + bar_note_distance };
@@ -4066,16 +4225,6 @@ fn compute_staff(
                 continue;
             }
             let segment_staff = |track: Track| track.staff().index() == staff_index;
-            // // Port of `Segment::shortestChordRest` (`segment.cpp:2905-2921`):
-            // a staff that is not shown is not spaced. The engraver draws the
-            // visible staves only, so a hidden staff's rhythm neither creates a
-            // segment of the system nor drives its width.
-            let staff_shown = |track: Track| {
-                score
-                    .staves
-                    .get(track.staff().index())
-                    .is_none_or(|staff| staff.visible)
-            };
             if segment.kind == SegmentType::ChordRest {
                 // P1: fixed proportional spacing, one x per chord/rest segment
                 // (plan §4, stage 1; P2 replaces this with real springs). All
@@ -4120,11 +4269,15 @@ fn compute_staff(
                 let next_tick = measure
                     .segments
                     .iter()
-                    .filter(|segment| crate::timetick::is_duration_boundary(segment, score))
-                    .map(|segment| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .enumerate()
+                    .filter(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && crate::timetick::is_duration_boundary(segment, score)
+                    })
+                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
                     .filter(|&next| next > tick)
                     .min()
-                    .unwrap_or(measure.len.ticks(1920) as i32);
+                    .unwrap_or(measure_ticks_all);
                 let seg_ticks = (next_tick - tick).max(1);
                 // System-wide shortest across the shown staves, like
                 // `Segment::shortestChordRest()` used by
@@ -4133,21 +4286,11 @@ fn compute_staff(
                 // rest must not widen a segment that carries sixteenths on
                 // another staff. With no chord/rest at all, the measure's
                 // length is the initial value of that function.
-                let measure_ticks = measure.len.ticks(1920) as i32;
-                let shortest = segment
-                    .iter_elements()
-                    .filter(|(track, _)| staff_shown(*track))
-                    .filter_map(|(_, item)| match item {
-                        // // Port of `Segment::shortestChordRest`
-                        // (`segment.cpp:2905-2921`): `actualTicks()`, so a
-                        // tuplet member counts for its sounding length.
-                        SegmentItem::ChordRest(cr) => {
-                            Some(crate::voices::model_ticks(score, cr, measure_ticks).max(1))
-                        }
-                        _ => None,
-                    })
-                    .min()
-                    .unwrap_or(measure_ticks);
+                // // Port of `Segment::shortestChordRest`
+                // (`segment.cpp:2905-2921`): `actualTicks()`, so a tuplet
+                // member counts for its sounding length; copied one-bar repeat
+                // content is replaced by the repeat sign and ignored.
+                let shortest = shortest_in(segment);
                 let slope = style.measure_spacing;
                 // An annotation-only segment has no chord/rest, so
                 // `shortestChordRest()` is the measure duration and the
@@ -4158,13 +4301,17 @@ fn compute_staff(
                 let seg_stretch = if annotation_only {
                     let prev = measure.segments[..segment_number]
                         .iter()
+                        .enumerate()
                         .rev()
-                        .find(|segment| segment.kind == SegmentType::ChordRest);
+                        .find(|(index, segment)| {
+                            !ghost_flags.get(*index).copied().unwrap_or(false)
+                                && segment.kind == SegmentType::ChordRest
+                        })
+                        .map(|(_, segment)| segment);
                     if shortest == seg_ticks {
                         crate::spacing::duration_stretch(slope, seg_ticks, 480)
                     } else if let Some(prev) = prev {
-                        let prev_shortest =
-                            crate::timetick::shortest_chord_rest(score, prev, measure_ticks);
+                        let prev_shortest = shortest_in(prev);
                         let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
                         let prev_has_adjacent = prev_shortest == prev_ticks;
                         if !prev_has_adjacent && prev_shortest < shortest {
@@ -5469,6 +5616,7 @@ fn compute_staff(
                                 kind: DirectionKind::Breath { glyph },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: breath.placement,
                                 measure: ordinal,
                                 offset: None,
@@ -5600,18 +5748,31 @@ fn compute_staff(
         let repeat_start =
             measure.start_bar_line.is_repeat_start() || last.start_bar_line.is_repeat_start();
         let repeat_end = measure.end_bar_line.is_repeat_end() || last.end_bar_line.is_repeat_end();
-        let mut start_bar = bar_code(measure.start_bar_line);
-        let mut end_bar = if mm_count > 1 || mm_rest_one {
-            measure_end_bar(last)
+        let start_kind = measure.start_bar_line;
+        let start_elem = bar_element(
+            measure,
+            staff_index,
+            &[SegmentType::StartRepeatBarLine, SegmentType::BeginBarLine],
+        );
+        let mut start_bar = bar_code(start_kind);
+        let mut start_bar_span = crate::barline_types::span(start_kind, start_elem);
+        let (mut end_bar, mut end_bar_span) = if mm_count > 1 || mm_rest_one {
+            measure_end_bar(last, staff_index)
+        } else if let Some((code, span)) = closing_bar {
+            (code, span)
         } else {
-            closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
+            let kind = measure.end_bar_line;
+            let bar = bar_element(measure, staff_index, &[SegmentType::EndBarLine]);
+            (bar_code(kind), crate::barline_types::span(kind, bar))
         };
         if mm_count > 1 || mm_rest_one {
             if repeat_end && end_bar.0 != 5 && end_bar.0 != 6 {
                 end_bar = BarCode(5);
+                end_bar_span = crate::barline_types::BarSpan::FULL;
             }
             if repeat_start && !matches!(start_bar.0, 4 | 6) {
                 start_bar = BarCode(4);
+                start_bar_span = crate::barline_types::BarSpan::FULL;
             }
         }
         let mut atom = MeasureAtom {
@@ -5625,6 +5786,8 @@ fn compute_staff(
             events,
             start_bar,
             end_bar,
+            start_bar_span,
+            end_bar_span,
             line_break,
             page_break,
             section_break,
@@ -5672,6 +5835,7 @@ fn compute_staff(
         let ends_range = position >= indices.len();
         if ends_range && atom.end_bar.0 == 1 {
             atom.end_bar = BarCode(3);
+            atom.end_bar_span = crate::barline_types::BarSpan::FULL;
         }
         crate::frames::attach(
             score,
@@ -5794,6 +5958,7 @@ pub(crate) fn inject_system_directions(
                 let time = (segment.kind == SegmentType::TimeTick)
                     .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
                     .flatten();
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
                 for annotation in &segment.annotations {
                     let staff = annotation.track().staff();
                     // `visible_staves` holds positions in the engraver's staff
@@ -5826,6 +5991,7 @@ pub(crate) fn inject_system_directions(
                             kind,
                             x,
                             segment: seg,
+                            tick,
                             placement,
                             measure: atom.ordinal,
                             offset: None,
