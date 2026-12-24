@@ -4,8 +4,8 @@
 //
 // Port of `src/engraving/rendering/score/pagelayout.cpp:614-820`
 // (`PageLayout::distributeStaves`),
-// `src/engraving/rendering/score/verticalgapdata.cpp:33-232`
-// (`VerticalGapData`, `VerticalGapDataList`),
+// `src/engraving/rendering/score/verticalgapdata.cpp:35-257`
+// (`VerticalGapData`, `VerticalGapDataList`, see `vertical_gap.rs`),
 // `src/engraving/rendering/score/systemlayout.cpp:2485-2581, 2900-2989`
 // (skyline distances between staves and systems) and
 // `src/engraving/infrastructure/skyline.cpp:198-216` (`Skyline::minDistance`)
@@ -39,81 +39,8 @@ use crate::breaking::SystemPlan;
 use crate::layout::PageSpec;
 use crate::skyline::Skyline;
 use crate::staffs::{staff_gap, StaffInfo};
-use crate::style::STAFF_HEIGHT;
-
-/// One gap above a staff. Values are 1/1024 staff space; factors are also
-/// fixed point (1024 = 1.0), as are the maximum spacings.
-#[derive(Clone, Copy, Debug)]
-struct Gap {
-    /// Distance from the bottom line of the preceding staff to the top line
-    /// of this staff, before spreading.
-    normalised: i32,
-    /// `spreadSystem`, `spreadSquareBracket` or `spreadCurlyBracket`.
-    factor: i32,
-    /// Maximum normalised spacing (`maxSystemSpread`, `maxStaffSpread`,
-    /// `maxAkkoladeDistance`), divided by the factor as in
-    /// `verticalgapdata.cpp:80-84, 114-128`.
-    maximum: i32,
-    /// Space already added, in normalised units.
-    added: i32,
-    /// Last step, to be able to undo it (`verticalgapdata.cpp:180-186`).
-    last_step: i32,
-    /// Space added by the final fill pass, in actual units.
-    fill: i32,
-    fixed: bool,
-}
-
-impl Gap {
-    fn spacing(&self) -> i32 {
-        self.normalised + self.added
-    }
-
-    /// `VerticalGapData::isFixedHeight` (`verticalgapdata.cpp:177-180`): a
-    /// gap at or above its maximum cannot grow. A skyline-forced gap may be
-    /// larger than the nominal maximum; it must not be shrunk back to it.
-    fn is_fixed(&self) -> bool {
-        self.fixed || self.normalised >= self.maximum
-    }
-
-    fn add(&mut self, step: i32) -> i32 {
-        if self.is_fixed() {
-            return 0;
-        }
-        let mut step = step;
-        if self.normalised + self.added + step >= self.maximum {
-            step = self.maximum - self.normalised - self.added;
-        }
-        self.added += step;
-        self.last_step = step;
-        step
-    }
-
-    /// Full distance in staff spaces: the initial spacing is unchanged,
-    /// only the added space is scaled by the stretch factor
-    /// (`verticalgapdata.cpp:143-147`).
-    fn distance(&self) -> i32 {
-        self.normalised + self.added * self.factor / 1024
-    }
-
-    fn sum_factors(gaps: &[Gap]) -> i32 {
-        gaps.iter()
-            .filter(|gap| !gap.is_fixed())
-            .map(|gap| gap.factor)
-            .sum()
-    }
-
-    /// `VerticalGapDataList::smallest(limit)` (`verticalgapdata.cpp:227-241`).
-    fn smallest(gaps: &[Gap], limit: i32) -> i32 {
-        let mut best: Option<i32> = None;
-        for gap in gaps {
-            if gap.is_fixed() || (limit + 1023) / 1024 == (gap.spacing() + 1023) / 1024 {
-                continue;
-            }
-            best = Some(best.map_or(gap.spacing(), |value| value.min(gap.spacing())));
-        }
-        best.unwrap_or(0)
-    }
-}
+use crate::style::{SP as STAFF_SPACE, STAFF_HEIGHT};
+use crate::vertical_gap::{BracketSpacing, Gap};
 
 /// Gaps above the staves of one page, in visual order.
 fn page_gaps(
@@ -123,73 +50,43 @@ fn page_gaps(
     page: usize,
 ) -> Vec<Gap> {
     let mut gaps = Vec::new();
+    let mut brackets = BracketSpacing::default();
     let on_page: Vec<&SystemPlan> = systems
         .iter()
         .filter(|system| system.page == page)
         .collect();
     for (index, system) in on_page.iter().enumerate() {
+        let separated = index > 0
+            && systems
+                .iter()
+                .position(|other| core::ptr::eq(other, *system))
+                .is_some_and(|here| crate::vertical_frames::separated(spec, systems, here));
+        if separated {
+            // `pagelayout.cpp:635-636`: a frame drops the transfer.
+            brackets.frame();
+        }
         // Gaps and brackets follow the visible staves, as in MuseScore's
         // `visibleStaves` loop (`systemlayout.cpp:2472-2483, 2499-2579`).
-        for position in 0..system.staff_offsets.len() {
+        let kinds = brackets.system(staffs, &system.visible_staves, system.staff_offsets.len());
+        for (position, kind) in kinds.into_iter().enumerate() {
             if index == 0 && position == 0 {
                 // `VerticalGapData` for the first staff on a page has
-                // `m_fixedHeight` set (`pagelayout.cpp:629,179`,
-                // `verticalgapdata.cpp:35-39`).
+                // `m_fixedHeight` set (`pagelayout.cpp:666`,
+                // `verticalgapdata.cpp:38-40`).
                 let fixed = if page == 0 && spec.title_frame_height > 0 {
                     spec.frame_system_distance
                 } else {
                     spec.staff_upper_border
                 };
-                gaps.push(Gap {
-                    normalised: fixed,
-                    factor: 1024,
-                    maximum: fixed,
-                    added: 0,
-                    last_step: 0,
-                    fill: 0,
-                    fixed: true,
-                });
+                gaps.push(Gap::fixed(fixed));
                 continue;
             }
-            if position == 0 {
-                let here = systems
-                    .iter()
-                    .position(|other| core::ptr::eq(other, *system));
-                if here.is_some_and(|here| crate::vertical_frames::separated(spec, systems, here)) {
-                    let previous = on_page[index - 1];
-                    let distance = system.y - previous.y - previous.height;
-                    gaps.push(Gap {
-                        normalised: distance,
-                        factor: 1024,
-                        maximum: distance,
-                        added: 0,
-                        last_step: 0,
-                        fill: 0,
-                        fixed: true,
-                    });
-                    continue;
-                }
-            }
-            let bracket = crate::decor::bracket_at(staffs, &system.visible_staves, position);
             // The gap is the *measured* one, after the skyline pass. Spreading
-            // only ever adds space: a skyline-forced distance is never shrunk
-            // back to the nominal style distance (`verticalgapdata.cpp:35-54`).
-            let (normalised, factor, maximum) = if position == 0 {
+            // only ever adds space (`verticalgapdata.cpp:45, 143-146`).
+            let actual = if position == 0 {
                 let previous = on_page[index - 1];
-                (
-                    system.y - previous.y - previous.height,
-                    spec.spread_system,
-                    spec.max_system_spread * 1024 / spec.spread_system.max(1),
-                )
+                system.y - previous.y - previous.height
             } else {
-                let (factor, max_spacing) = match bracket {
-                    Some((1, _)) => (
-                        spec.spread_curly_bracket,
-                        spec.max_akkolade_distance.min(spec.max_staff_spread),
-                    ),
-                    Some((0 | 3, _)) => (spec.spread_square_bracket, spec.max_staff_spread),
-                    _ => (1024, spec.max_staff_spread),
-                };
                 // The gap runs from the previous *visible* staff's bottom
                 // line: a reduced staff is shorter than `STAFF_HEIGHT`, so the
                 // distance between the two top lines would overstate it.
@@ -199,23 +96,16 @@ fn page_gaps(
                     .copied()
                     .and_then(|index| staffs.get(index))
                     .map_or(STAFF_HEIGHT, StaffInfo::height);
-                (
-                    system.staff_offsets[position]
-                        - system.staff_offsets[position - 1]
-                        - previous_height,
-                    factor,
-                    max_spacing * 1024 / factor.max(1),
-                )
+                system.staff_offsets[position]
+                    - system.staff_offsets[position - 1]
+                    - previous_height
             };
-            gaps.push(Gap {
-                normalised,
-                factor,
-                maximum,
-                added: 0,
-                last_step: 0,
-                fill: 0,
-                fixed: false,
-            });
+            if position == 0 && separated {
+                // `addSpaceAroundVBox(false)` (`pagelayout.cpp:686-689`).
+                gaps.push(Gap::fixed(actual));
+                continue;
+            }
+            gaps.push(Gap::staff(actual, position == 0, kind, spec));
         }
     }
     gaps
@@ -224,7 +114,7 @@ fn page_gaps(
 /// Frame entries that `PageLayout::distributeStaves` pushes into `vgdl` on
 /// `page` but that this model does not hold as `Gap`s: one fixed entry per
 /// vertical frame system (`pagelayout.cpp:628-634`; `addSpaceAroundVBox` sets
-/// `m_fixedHeight`, `verticalgapdata.cpp:83-91`), and the leading title frame
+/// `m_fixedHeight`, `verticalgapdata.cpp:87-93`), and the leading title frame
 /// when it is kept as `title_frame_height` instead of a `VerticalFrame`
 /// (`credits.rs`). Screen pages keep their historical layout.
 fn frame_entries(systems: &[SystemPlan], spec: &PageSpec, page: usize) -> usize {
@@ -232,7 +122,7 @@ fn frame_entries(systems: &[SystemPlan], spec: &PageSpec, page: usize) -> usize 
     title + crate::vertical_frames::frames_on_page(spec, systems, page)
 }
 
-/// // Port of `PageLayout::distributeStaves` (`pagelayout.cpp:697-790`):
+/// // Port of `PageLayout::distributeStaves` (`pagelayout.cpp:707-787`):
 /// equalise the smallest gaps first, then spend the remaining page space in
 /// bounded fill steps. `frame_entries` counts the fixed frame entries that
 /// only enter `vgdl.size()` (`pagelayout.cpp:761`).
@@ -240,80 +130,75 @@ fn spread(gaps: &mut [Gap], mut remaining: i32, spec: &PageSpec, frame_entries: 
     if remaining <= 0 || !spec.enable_vertical_spread {
         return;
     }
-    for _ in 0..20 {
-        let smallest = Gap::smallest(gaps, 0);
-        let mut next = Gap::smallest(gaps, smallest);
-        // `pagelayout.cpp:718-720`: a zero smallest or next-smallest ends
-        // the equalisation pass (all gaps already have the same spacing).
-        if smallest == 0 || next == 0 {
+    // One MuseScore layout unit, 1/360 inch, in 1/1024 staff space:
+    // `smallest` compares spacings rounded up to it
+    // (`verticalgapdata.cpp:249`).
+    let unit = ((f64::from(STAFF_SPACE) * 25.4 / 360.0 / spec.spatium_mm) as i32).max(1);
+    // `++pass < maxPasses`, `maxPasses = 20` (`pagelayout.cpp:714-716`).
+    for _ in 1..20 {
+        let Some(smallest) = Gap::smallest(gaps, None, unit) else {
             break;
-        }
+        };
+        // `pagelayout.cpp:718-722`: a zero smallest or next-smallest ends
+        // the equalisation pass.
+        let Some(mut next) = Gap::smallest(gaps, Some(smallest), unit) else {
+            break;
+        };
         let sum = Gap::sum_factors(gaps);
-        if sum == 0 {
+        if smallest == 0 || next == 0 || sum == 0 {
             break;
         }
-        if (next - smallest) * sum / 1024 > remaining {
+        if i64::from(next - smallest) * i64::from(sum) / 1024 > i64::from(remaining) {
             next = smallest + remaining * 1024 / sum;
         }
         let mut added = 0;
         let mut modified: Vec<usize> = Vec::new();
         for (index, gap) in gaps.iter_mut().enumerate() {
-            if gap.is_fixed() || gap.spacing() != smallest {
+            if gap.spacing() != smallest || next < gap.spacing() {
                 continue;
             }
             let step = gap.add(next - gap.spacing());
             if step != 0 {
-                added += step * gap.factor / 1024;
+                added += step * gap.factor() / 1024;
                 modified.push(index);
             }
             if remaining - added <= 0 {
                 break;
             }
         }
+        // `pagelayout.cpp:747-754`: the pass that would fill the page is
+        // undone and left to the fill below.
         if remaining - added <= 0 {
             for index in modified {
-                let gap = &mut gaps[index];
-                gap.added -= gap.last_step;
-                gap.last_step = 0;
+                gaps[index].undo_last_add();
             }
             break;
         }
         remaining -= added;
+        if modified.is_empty() {
+            break;
+        }
     }
 
-    // `pagelayout.cpp:754-787`: leftover space is distributed to all gaps,
+    // `pagelayout.cpp:759-777`: leftover space is distributed to all gaps,
     // capped by `maxPageFillSpread` per `vgdl` entry. A frame is a fixed
     // entry: it adds no stretch factor and receives no space, but counts in
     // `vgdl.size()` (`pagelayout.cpp:761`).
     let entries = gaps.len() + frame_entries;
     remaining = remaining.min(spec.max_page_fill_spread * entries as i32);
-    for _ in 0..20 {
-        if remaining <= 0 {
-            break;
-        }
+    for _ in 1..20 {
         let sum = Gap::sum_factors(gaps);
-        if sum == 0 {
+        if remaining <= 0 || sum == 0 {
             break;
         }
         let step = remaining * 1024 / sum;
         let mut added = 0;
         for gap in gaps.iter_mut() {
-            if gap.is_fixed() {
-                continue;
-            }
-            // `factor` is fixed point (1024 = 1.0): convert the fill already
-            // spent in *actual* units back to staff spaces before comparing
-            // it with `maxPageFillSpread`. The old division by 1024-scaled
-            // factor let a single gap absorb the whole page's free space.
-            let fill_spent = gap.fill * 1024 / gap.factor.max(1);
-            let fill_step = if (step + fill_spent) > spec.max_page_fill_spread {
-                (spec.max_page_fill_spread - fill_spent).max(0)
-            } else {
-                step
-            };
-            let step = gap.add(fill_step);
-            gap.fill += step * gap.factor / 1024;
-            added += step * gap.factor / 1024;
+            let res = gap.add_fill(step, spec.max_page_fill_spread);
+            added += res * gap.factor() / 1024;
+        }
+        if added == 0 {
+            break;
         }
         remaining -= added;
     }
@@ -643,11 +528,9 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
         // above the very first one, which `assign_pages` already applied).
         let top_gap = gaps[gap_index];
         gap_index += 1;
-        if !top_gap.fixed {
+        // Fixed gaps received nothing, so `distance` is the measured one.
+        if gap_index > 1 {
             y += top_gap.distance();
-        } else if gap_index > 1 {
-            // Frames stand above: the distance is kept.
-            y += top_gap.normalised;
         }
         system.y = y;
         system.staff_offsets[0] = 0;

@@ -72,8 +72,11 @@ const HEIGHT: u32 = 800;
 /// engraving batches described in `docs/agents/engraving.md` § 81 to § 110
 /// (header margins, accidental and stem spacing, exact justification, measure
 /// numbers, text sizes); not re-run on a device.
+/// Then `67c85884afa6b280` to the current value with the batches of § 111 to
+/// § 118 (normalised vertical spread gaps included); page 0 checked on the
+/// image, not re-run on a device.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0x67c8_5884_afa6_b280;
+const EXPECTED_PAGE0_FNV1A: u64 = 0x8ebb_d69d_1e0c_a438;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

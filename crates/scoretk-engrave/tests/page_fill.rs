@@ -26,6 +26,7 @@ use scoretk_core::model::{
     VerticalFrame, VerticalFrameKind,
 };
 use scoretk_engrave::{Engraver, PageSpec, SP};
+use scoretk_musescore_import::{read::read_score, MsczContainer};
 
 /// One whole-note measure per system, with a line break after the measures
 /// listed in `breaks`.
@@ -157,4 +158,18 @@ fn a_frame_after_the_last_system_counts_on_its_page() {
     // 4 staff entries + the trailing frame = 5 entries, 6 * 5 = 30 sp for
     // the three gaps.
     assert_gaps(&gaps(&engraver, 0), 18.5, "trailing frame");
+}
+
+// `verticalgapdata.cpp:61-69, 145-148`: the section gap is divided by
+// `spreadSystem` before `maxPageFillSpread` caps it, so it gains up to
+// `maxPageFillSpread * spreadSystem`. MuseScore 4.7.4 reference: 23.5 sp.
+#[test]
+fn the_section_gap_gains_the_fill_cap_times_its_factor() {
+    let bytes = include_bytes!("../../../tests/corpus/v4/testNoteheads2.mscx");
+    let container = MsczContainer::from_bytes(bytes.as_slice()).expect("MSCZ container");
+    let score = read_score(&container).expect("MSCX score");
+    let engraver = Engraver::new(&score, PageSpec::from_score(&score)).expect("engrave");
+    let gaps = gaps(&engraver, 0);
+    assert_eq!(gaps.len(), 1);
+    assert!((gaps[0] - 23.5).abs() <= 0.1, "gap {:.3} sp", gaps[0]);
 }

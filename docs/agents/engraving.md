@@ -7516,3 +7516,38 @@ référence / avant / après) : `testExcludeInvisibleElements` p. 1
 d'une autre tâche) ; `signe-articulations` p. 1 17,5 17,5 / 17,5 17,5 /
 17,5 17,5 ; `barline01` p. 1 sans cadre inchangé. Tests :
 `crates/scoretk-engrave/tests/page_fill.rs`.
+
+### Écart normalisé (complément)
+
+Règle : `VerticalGapData` tient un écart **normalisé**, divisé par le facteur
+d'étirement (`updateFactor`, `verticalgapdata.cpp:61-69` : le plus grand
+facteur gagne). `spacing`, `smallest`, `isFixedHeight` et `addSpacing`
+comparent ces valeurs au maximum ; la distance réelle est la distance mesurée
+plus l'ajout multiplié par le facteur (`:145-148`). Le plafond
+`maxPageFillSpread` porte sur l'ajout normalisé (`:196-205`) : sous un système,
+l'écart peut gagner `maxPageFillSpread × spreadSystem`.
+`testNoteheads2` : 8,5 + 6 × 2,5 = 23,5 sp (référence 23,5 ; avant 19,2).
+
+Porté dans `vertical_gap.rs` (`vertical.rs` garde `distributeStaves`) :
+
+- maximum : `maxStaffSpread` non divisé ; `maxSystemSpread / facteur` pour le
+  premier écart d'un système (`:75-81`) ; `maxAkkoladeDistance / facteur` à
+  l'intérieur d'une accolade (`:117-120`) ;
+- crochets (`pagelayout.cpp:649-684`) : seuls `NORMAL` et `BRACE` comptent
+  (avant, `LINE` comptait), visibles ou non ; l'espace « autour » va à l'entrée
+  d'un crochet et à la portée qui le suit, même à travers une portée masquée ;
+- report au système suivant dès que le système porte un crochet de ce type
+  (`:696-697`), annulé par un cadre (`:635-636`) ;
+- un écart au-dessus de son maximum n'est pas « fixe » (égalité seulement,
+  `verticalgapdata.cpp:177-180`) : il est ramené au maximum dans la valeur
+  normalisée et ne reçoit rien, sans que la distance réelle diminue ;
+- `smallest` arrondit à l'unité de mise en page MuseScore (1/360 pouce), pas
+  au sp ; 19 passes au plus (`pagelayout.cpp:714-716`).
+
+Limites : les `Spacer` ne sont pas portés (`verticalgapdata.cpp:48-57`,
+`pagelayout.cpp:701-703`) ; les crochets portés par une portée exclue de la
+mise en page (partie masquée) sont perdus, car elle n'entre pas dans
+`StaffInfo`. Mesures inchangées : `testExcludeInvisibleElements` 18,5,
+`voiceswitching` 18,5 (réf. 19,1), `signe-articulations` 17,5, `barline01` et
+`moonlight` (mêmes positions qu'avant). Tests : `vertical_gap_tests.rs`,
+`tests/page_fill.rs`.

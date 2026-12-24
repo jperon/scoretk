@@ -130,6 +130,7 @@ mod tremolos;
 pub mod tuplet;
 pub mod vertical;
 mod vertical_frames;
+mod vertical_gap;
 mod voices;
 mod volta;
 mod written_key;
