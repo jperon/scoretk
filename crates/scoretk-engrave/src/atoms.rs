@@ -386,7 +386,12 @@ pub enum DirectionKind {
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
     /// MuseScore style that sets its point size (10, 11 or 10 pt,
     /// `styledef.cpp:1313,1131,1293`), all spatium-dependent.
-    StaffText { text: String, style: FreeTextStyle },
+    StaffText {
+        text: String,
+        style: FreeTextStyle,
+        /// Drawn and measured with the italic face.
+        italic: bool,
+    },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
     /// LilyPond `ChordNames` line: those labels share one baseline instead
@@ -3676,6 +3681,9 @@ fn compute_staff(
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: String::from(text),
+                                    italic: crate::italic_text::drawn_italic(
+                                        &annotation.annotation,
+                                    ),
                                     style,
                                 },
                                 x,

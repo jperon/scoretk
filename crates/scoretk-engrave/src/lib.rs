@@ -80,6 +80,7 @@ mod grace_beams;
 pub mod hairpin_lines;
 pub mod hairpins;
 pub mod identity;
+mod italic_text;
 mod justify;
 pub mod layout;
 pub mod layout_data;

@@ -5977,3 +5977,27 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 `line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
+
+## § 97. Real Edwin italic faces
+
+**Source.** `Edwin-Italic.otf` and `Edwin-BdIta.otf`, tag v4.7.4, OFL 1.1;
+`scripts/gen-edwin-subset.py` emits one `const` table per face into
+`scoretk-smufl/src/text.rs` (same code points, shared edge table).
+
+**Rule.** Text lookup takes `(bold, italic)`: a text drawn in italic is
+measured in italic, and the raster backend and SVG outlines draw that face.
+Italic defaults come from `style/styledef.cpp`: hairpin `:293`, tuplet `:731`,
+dynamics text `:1117`, expression `:1132`, measure number `:1213`, multimeasure
+rest range `:1256`, glissando `:1491`. A segment text is italic when its style
+is Expression or all its non-blank fragments are (`italic_text.rs`), which
+covers `<StaffText><style>expression</style>`.
+
+The cap height turning a top anchor into a baseline stays on the upright face:
+italic digits are a few units taller, which gave neighbouring measure numbers
+different baselines.
+
+**Limits.** Mixed rich text (`<i>` on part of a string) is drawn with the face
+of its element style; file overrides of `expressionFontStyle`, and the italic
+bit of the volta, tempo, rehearsal and staff text styles, are not applied; no
+kerning. `tests/corpus/v4/expression-1.mscx` measure 4 (mixed text) stays
+upright.

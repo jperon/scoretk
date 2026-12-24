@@ -5175,12 +5175,13 @@ fn place_directions(
                     top,
                 });
             }
-            DirectionKind::StaffText { text, style } => {
-                // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
-                // is normal (`styledef.cpp:1316-1319`), as is
-                // `systemTextFontStyle` (`:1294`); `expressionFontStyle`
-                // is italic (`:1132`).
-                let italic = *style == FreeTextStyle::Expression;
+            DirectionKind::StaffText {
+                text,
+                style,
+                italic,
+            } => {
+                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`).
+                let italic = *italic;
                 let staff_text_em = text_font_em(spec, style.font_size(), true);
                 let offset =
                     DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
@@ -5228,7 +5229,7 @@ fn place_directions(
                         line_baseline,
                         staff_text_em,
                         false,
-                        false,
+                        italic,
                         0,
                         staff_mag,
                     );
