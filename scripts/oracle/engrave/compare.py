@@ -423,6 +423,43 @@ def local_position(x: float, y: float, systems: list[tuple[float, float, float]]
     return (x - best[1]) / spatium, (y - best[2]) / spatium
 
 
+def barline_system_keys(
+    segments: list[tuple[float, float, float]],
+    systems: list[tuple[float, float, float]],
+    spatium: float,
+) -> list[int]:
+    """For each bar line stroke, the staff that stands for its system.
+
+    A bar line of a grand staff is one stroke (scoretk) or one stroke a staff,
+    each reaching the next staff (MuseScore): strokes that touch vertically
+    belong together, and the key is the topmost staff they reach. Unjoined
+    staves keep one key each.
+    """
+    runs: list[list[float]] = []
+    for _, y0, y1 in sorted(segments, key=lambda segment: segment[1]):
+        if runs and y0 <= runs[-1][1] + spatium / 2:
+            runs[-1][1] = max(runs[-1][1], y1)
+        else:
+            runs.append([y0, y1])
+
+    def key_of(y: float) -> int:
+        low, high = next(run for run in runs if run[0] <= y <= run[1])
+        reached = [
+            index
+            for index, (_, _, top) in enumerate(systems)
+            if top + 4 * spatium > low and top < high
+        ]
+        if reached:
+            return reached[0]
+        return min(
+            range(len(systems)),
+            key=lambda index: abs(y - (systems[index][2] + 2 * spatium)),
+            default=0,
+        )
+
+    return [key_of(y0) for _, y0, _ in segments]
+
+
 def parse_svg(path: Path) -> dict:
     root = ET.parse(path).getroot()
     elements = list(root.iter())
@@ -605,16 +642,11 @@ def parse_svg(path: Path) -> dict:
     # than 1.5 sp apart are merged at their leftmost stroke (MuseScore draws
     # the thin stroke at the measure's right edge and the thick one after
     # it, `tdraw.cpp:752`).
+    keys = barline_system_keys(barline_segments_abs, systems, spatium)
     by_system: dict[int, list[float]] = {}
-    for absolute_y, local_x, local_y in sorted(raw_barlines):
-        # A bar line of a grand staff spans several staves, so its centre y
-        # is not on a staff: assign it to the nearest staff system instead
-        # of grouping by an absolute y that would create phantom systems.
-        key = min(
-            range(len(systems)),
-            key=lambda index: abs(absolute_y - (systems[index][2] + 2 * spatium)),
-            default=0,
-        ) if systems else 0
+    for key, local_x in sorted(
+        (key, local_x) for key, (_, local_x, _) in zip(keys, raw_barlines)
+    ):
         if local_x <= START_BARLINE_TOL:
             # MuseScore draws a start bar line at the left edge of every
             # staff of a multi-staff system; scoretk does not draw it on
