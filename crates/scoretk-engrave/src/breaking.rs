@@ -323,8 +323,14 @@ fn collect_systems_leading(
         // stays at its natural width. Step 7 justified it unconditionally,
         // a regression from eng2b; `testNoteheads2`'s final system fills
         // more than 0.3 and is still justified.
+        // `curSysWidth` starts at `system->leftMargin()`
+        // (`horizontalspacing.cpp:62-63`, `:79-89`) and
+        // `targetSystemWidth` is the whole `pagePrintableWidth`
+        // (`systemlayout.cpp:136-138`), so the fill ratio includes the
+        // left indent while the measure widths alone are compared against
+        // `printable` above.
         let is_last = first + count >= atoms.len();
-        let fill = width * 1024 / printable.max(1);
+        let fill = (width + indent) * 1024 / spec.printable_width.max(1);
         // A LilyPond source replaces that rule: every system is justified
         // unless ragged, a ragged one only being squeezed when overfull.
         let ragged = spec
@@ -1336,6 +1342,35 @@ mod tests {
         let systems = compute(&atoms, &spec);
         assert_eq!(systems.len(), 1);
         assert_eq!(systems[0].scale, 1024);
+    }
+
+    #[test]
+    fn a_last_system_whose_fill_including_indent_passes_the_limit_is_justified() {
+        // `SystemLayout::shouldBeJustified` compares `curSysWidth` — the
+        // system from its left margin (`horizontalspacing.cpp:62-63`) — with
+        // the entire `pagePrintableWidth` (`systemlayout.cpp:136-138`):
+        // below the limit by measure width alone, the left indent can lift
+        // the fill ratio past it.
+        let spec = PageSpec {
+            printable_width: 100 * SP,
+            first_system_indent: 6 * SP,
+            ..PageSpec::default()
+        };
+        let indent = 6 * SP;
+        let width = 28 * SP;
+        assert!(width * 1024 / (spec.printable_width - indent) < spec.last_system_fill_limit);
+        assert!(
+            (width + indent) * 1024 / spec.printable_width >= spec.last_system_fill_limit,
+            "indent {indent} must push the last system over the limit"
+        );
+        let mut atom = quarter(1280);
+        atom.width = width;
+        let (systems, _) = compute_with_atoms(&[vec![atom]], &spec, &[], false);
+        assert_eq!(systems.len(), 1);
+        assert!(
+            systems[0].scale > 1024,
+            "the last system passes the fill limit once the indent counts"
+        );
     }
 
     #[test]
