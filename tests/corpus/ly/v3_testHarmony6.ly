@@ -30,7 +30,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   c'1 ^\markup { "Cm" } |
   c'1 ^\markup { "i" } |
   c'1 ^\markup { "m" } |

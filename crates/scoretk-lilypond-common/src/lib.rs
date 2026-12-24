@@ -48,6 +48,7 @@ pub mod headers;
 pub mod midi_instruments;
 pub mod noteheads;
 pub mod pitch;
+pub mod titling;
 
 pub use error::{Error, Result};
 

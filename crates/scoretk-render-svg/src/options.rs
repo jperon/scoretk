@@ -166,7 +166,7 @@ pub fn render_page_with(list: &DisplayList, spec: &PageSpec, options: &SvgOption
 /// page at page scale, and the background if asked for. `attributes` is added
 /// to the opening tag. The box is converted to millimetres with the page's own
 /// [`PageSpec::fixed_to_mm`], hence its own staff space.
-fn write_header(
+pub(crate) fn write_header(
     out: &mut String,
     spec: &PageSpec,
     (x, y, width, height): (i32, i32, i32, i32),
@@ -278,7 +278,7 @@ pub fn render_systems(list: &DisplayList, spec: &PageSpec, options: &SvgOptions)
 
 /// Number of title-frame items. The engraver pushes them first, before any
 /// placement is set; their empty [`SourceRef`] reads as system 0.
-fn title_frame_len(list: &DisplayList) -> usize {
+pub(crate) fn title_frame_len(list: &DisplayList) -> usize {
     list.items
         .iter()
         .take_while(|item| item.kind == ItemKind::Text && item.source == SourceRef::none())
@@ -287,15 +287,15 @@ fn title_frame_len(list: &DisplayList) -> usize {
 
 /// Bounding box of the points drawn so far.
 #[derive(Clone, Copy)]
-struct Ink {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
+pub(crate) struct Ink {
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) right: i32,
+    pub(crate) bottom: i32,
 }
 
 impl Ink {
-    const EMPTY: Self = Self {
+    pub(crate) const EMPTY: Self = Self {
         left: i32::MAX,
         top: i32::MAX,
         right: i32::MIN,
@@ -373,7 +373,7 @@ fn add_cubic(ink: &mut Ink, points: [(i32, i32); 4]) {
     }
 }
 
-fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
+pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
     match item.geometry {
         Geometry::Rect { x, y, w, h } => {
             // SVG draws nothing for an empty rectangle.

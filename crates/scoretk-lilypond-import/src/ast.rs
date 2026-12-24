@@ -214,6 +214,12 @@ pub(crate) enum Context {
     /// hauteur même si la note liée est déjà terminée (`lily/tie-performer.cc`
     /// l. 166-180).
     TieWaitForNote(bool),
+    /// `TimeSignature.style` overridden (`Some(true)` for numbers) or
+    /// reverted (`None`), in `Score` or in the current staff.
+    TimeSigStyle {
+        score_wide: bool,
+        numbered: Option<bool>,
+    },
     /// `\autoBeamOff` / `\autoBeamOn`, ou `\set [Staff.|Score.]autoBeaming
     /// = ##f/##t` : propriété de contexte lue par `Beam_engraver::set_melisma`
     /// (`lily/beam-engraver.cc:111-116`) pour décider si une ligature

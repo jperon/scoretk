@@ -79,6 +79,8 @@ mod pitch;
 mod playback;
 mod quote;
 pub mod scores;
+mod time_style;
+mod title_style;
 mod warnings;
 
 pub use scores::{ScoreCandidate, ScoreCandidates};

@@ -95,6 +95,8 @@ mod format;
 mod formats;
 mod hooks;
 mod options;
+#[cfg(feature = "engrave")]
+mod title;
 
 #[cfg(feature = "musicxml-export")]
 pub use convert::{convert, convert_with_report, ConvertOptions, OutputFormat};
@@ -113,7 +115,9 @@ pub use scoretk_engrave::{
 #[cfg(feature = "lilypond-import")]
 pub use scoretk_lilypond_import::{LyReadOptions, ScoreCandidate, ScoreCandidates};
 #[cfg(feature = "engrave")]
-pub use scoretk_render_svg::{SvgOptions, SystemSvg};
+pub use scoretk_render_svg::{SvgOptions, SystemSvg, TitleSvg};
+#[cfg(feature = "engrave")]
+pub use title::engrave_title_svg;
 
 /// Types de la carte des temps, réexportés pour les consommateurs de
 /// [`write_playback`] (wasm, CLI) sans dépendre directement de

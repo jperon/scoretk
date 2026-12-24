@@ -4894,8 +4894,10 @@ can be narrower than its print margins), a ceiling of 2000 sp (breaking computes
 pixel sizes to 2^18. A system indent wider than the page leaves empty staff
 lines. Test: `crates/scoretk-engrave/tests/host_page_options.rs`.
 
-Known and left unchanged: with a single pixel dimension, a width is divided by
-the zoom twice, and a height is used as fixed staff spaces, not pixels.
+With a single pixel dimension (fixed in ly-title), that one is converted at the
+pixels per staff space of `for_px` / `for_verovio_px` (zoom included); with
+`for_px` the absent dimension counts as unknown, hence 14 px at zoom 1. The
+other keeps the score's physical page size.
 
 ## 73. LilyPond line justification (ly-justify, 2026-12-24)
 
@@ -4908,3 +4910,15 @@ paths carry it too, but not `indent` nor `line-width`: their geometry is the
 screen's, as for every source. Page width is `printable + 2 * margin_left`, so
 unequal LilyPond margins are not representable. Test:
 `crates/scoretk-engrave/tests/lilypond_line_geometry.rs`.
+
+## 74. LilyPond time signs and title (ly-title, 2026-12-24)
+
+- A `.ly` source follows `TimeSignature.style` (C and cut C by default,
+  `lilypond.md` § 71) and sizes its `\header` texts as `titling-init.ly`
+  (§ 72). Title + composer: ink height 30.2 pt here, 30.6 pt in LilyPond
+  2.27.0 (47.3 pt before). The frame still ends with `frameSystemDistance`
+  (7 sp), farther from the first staff than LilyPond.
+- `PageSpec::credit_bold_runs` draws bold frame lines; only LilyPond sets it.
+- `scoretk::engrave_title_svg` / `scoretk_render_svg::render_title` return the
+  title frame apart from the systems, cropped to the ink of its Edwin outlines
+  (with `<text>`, another font may overflow the box). Not in wasm nor FFI.

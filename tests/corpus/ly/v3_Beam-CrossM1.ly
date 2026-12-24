@@ -27,7 +27,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   r2 r4 r8 g8 |
   a8 b8 a8 c'8 a8 c'8 b8 g8 |
   \break

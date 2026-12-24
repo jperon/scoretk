@@ -24,7 +24,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   c'2 c'2 |
   c'2 ^\markup { "Instrument" } c'2 |
   c'2 c'2 |
@@ -36,7 +36,7 @@ staffOneVoiceOne = \fixed c' {
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   c'2 c'2 |
   c'2 c'2 |
   c'2 c'2 |

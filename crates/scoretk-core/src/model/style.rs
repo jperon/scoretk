@@ -183,6 +183,10 @@ pub struct StyleSettings {
     /// the value of every other source, keeps MuseScore's rule
     /// (`last_system_fill_limit`); `Some` replaces it. Not written to MSCX.
     pub ragged_lines: Option<RaggedLines>,
+    /// Draws a title-frame text in bold when all its runs are. Set by the
+    /// LilyPond reader, whose titling markup is bold; other sources keep the
+    /// regular face. Not written to MSCX.
+    pub credit_bold_runs: bool,
     /// Distance between staves of different parts (`Sid::staffDistance`,
     /// 6.5 sp). // `styledef.cpp:55`.
     pub staff_distance_sp: f64,
@@ -408,6 +412,7 @@ impl StyleSettings {
             first_system_indentation_sp: 5.0,
             last_system_fill_limit: 0.3,
             ragged_lines: None,
+            credit_bold_runs: false,
             // 4.7.4 defaults (`engraving/style/styledef.cpp:52-70,139`).
             staff_distance_sp: 6.5,
             akkolade_distance_sp: 6.5,

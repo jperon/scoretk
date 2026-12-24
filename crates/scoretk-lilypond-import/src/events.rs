@@ -115,6 +115,11 @@ pub(crate) enum MetaEvent {
     MeasurePosition(Fraction),
     /// `\set tieWaitForNote = ##t/#f`.
     TieWaitForNote(bool),
+    /// Style des chiffrages (`time_style`).
+    TimeSigStyle {
+        score_wide: bool,
+        numbered: Option<bool>,
+    },
     /// Liaison portée par un silence d'une alternative non jouée : le
     /// `Tie_performer` du contexte `Voice` la reporte sur les notes des
     /// autres branches (`volta-spec-tie.ly`).
@@ -1147,6 +1152,13 @@ impl<'a> Interpreter<'a> {
                 self.meta(MetaEvent::MeasurePosition(*position));
             }
             Context::TieWaitForNote(on) => self.meta(MetaEvent::TieWaitForNote(*on)),
+            Context::TimeSigStyle {
+                score_wide,
+                numbered,
+            } => self.meta(MetaEvent::TimeSigStyle {
+                score_wide: *score_wide,
+                numbered: *numbered,
+            }),
             // Pas d'événement dans la voix : l'état sert uniquement à décider,
             // au moment où la ligature est lue, si `beamMelismaBusy` serait
             // posé (`lily/beam-engraver.cc:111-116`).

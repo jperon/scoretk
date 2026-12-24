@@ -12,12 +12,12 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   f4---> r4 r2 \bar "|."
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef bass \time 4/4
+  \clef bass \numericTimeSignature \time 4/4
   R1 \bar "|."
 }
 

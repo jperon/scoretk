@@ -138,24 +138,35 @@ impl<'a> Writer<'a> {
         // rendu des titres. Voir `builder.rs::apply_text_styles` à la lecture.
         let style = &self.score.engraving.style;
         let defaults = scoretk_core::model::StyleSettings::default();
-        for (name, value, baseline) in [
+        // Les tailles que le lecteur retrouve seul (`titling-init.ly`) ne
+        // sont pas écrites.
+        let fixes_size = |field: &str, value: f64, baseline: f64| {
+            let step = scoretk_lilypond_common::titling::header_style(field).0;
+            let lilypond =
+                scoretk_lilypond_common::titling::header_text_size_pt(step, style.spatium_mm);
+            (value - baseline).abs() > 1e-9 && (value - lilypond).abs() > 1e-3
+        };
+        for (name, field, value, baseline) in [
             (
                 "scoretkTitleFontSize",
+                "title",
                 style.title_font_size,
                 defaults.title_font_size,
             ),
             (
                 "scoretkComposerFontSize",
+                "composer",
                 style.composer_font_size,
                 defaults.composer_font_size,
             ),
             (
                 "scoretkLyricistFontSize",
+                "poet",
                 style.lyricist_font_size,
                 defaults.lyricist_font_size,
             ),
         ] {
-            if (value - baseline).abs() > 1e-9 {
+            if fixes_size(field, value, baseline) {
                 entries.push((name, format!("{value:.5}")));
             }
         }
@@ -186,7 +197,7 @@ impl<'a> Writer<'a> {
                 "poet" => (style.lyricist_font_size, defaults.lyricist_font_size),
                 _ => continue,
             };
-            if (size - baseline).abs() > 1e-9 {
+            if fixes_size(field, size, baseline) {
                 *value = format!(
                     "\\markup {{ \\fontsize #{} \"{}\" }}",
                     format_args!("{size:.5}"),

@@ -11,7 +11,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \key c \major \time 4/4
+  \clef treble \key c \major \numericTimeSignature \time 4/4
   \set Staff.midiMinimumVolume = #0.385827
   \set Staff.midiMaximumVolume = #0.385827 \tempo 4 = 120 b,4 _\p \< c4 d4
   \set Staff.midiMinimumVolume = #0.755906

@@ -52,6 +52,7 @@ pub(crate) struct CreditLine {
     pub em: i32,
     /// 0 = left, 1 = centre, 2 = right (same convention as `place_text`).
     pub align: u8,
+    pub bold: bool,
 }
 
 /// One bottom-aligned credit that had to be moved below a top-aligned one.
@@ -95,6 +96,7 @@ struct Block {
     /// Distance from the block's top to its bottom.
     height: i32,
     bottom_aligned: bool,
+    bold: bool,
 }
 
 impl Block {
@@ -110,13 +112,13 @@ impl Block {
     fn line_x_range(&self, line: &str, spec: &PageSpec) -> (i32, i32) {
         let centre = spec.margin_left + spec.printable_width / 2;
         let right = spec.margin_left + spec.printable_width;
-        let width = text_run_width(line, self.em, false);
+        let width = text_run_width(line, self.em, self.bold);
         let pen = match self.align {
             1 => centre - width / 2,
             2 => right - width,
             _ => spec.margin_left,
         };
-        let (ink_left, ink_right) = text_ink_bounds(line, self.em, false);
+        let (ink_left, ink_right) = text_ink_bounds(line, self.em, self.bold);
         (pen + ink_left, pen + ink_right)
     }
 
@@ -149,11 +151,15 @@ fn justify_align(justify: CreditJustify) -> u8 {
 /// Also used by the staff-text placement to keep a long annotation inside
 /// the page (`layout.rs`).
 pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
+    wrap_line_weighted(line, em, max_width, false)
+}
+
+fn wrap_line_weighted(line: &str, em: i32, max_width: i32, bold: bool) -> Vec<String> {
     let line = line.trim_end();
     if line.trim().is_empty() {
         return Vec::new();
     }
-    if max_width <= 0 || text_run_width(line, em, false) <= max_width {
+    if max_width <= 0 || text_run_width(line, em, bold) <= max_width {
         return alloc::vec![line.to_string()];
     }
     let mut out = Vec::new();
@@ -167,14 +173,14 @@ pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
             candidate.push_str(word);
             candidate
         };
-        if text_run_width(&candidate, em, false) <= max_width {
+        if text_run_width(&candidate, em, bold) <= max_width {
             current = candidate;
             continue;
         }
         if !current.is_empty() {
             out.push(core::mem::take(&mut current));
         }
-        if text_run_width(word, em, false) <= max_width {
+        if text_run_width(word, em, bold) <= max_width {
             current = word.to_string();
             continue;
         }
@@ -184,7 +190,7 @@ pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
         for character in word.chars() {
             let mut candidate = chunk.clone();
             candidate.push(character);
-            if !chunk.is_empty() && text_run_width(&candidate, em, false) > max_width {
+            if !chunk.is_empty() && text_run_width(&candidate, em, bold) > max_width {
                 out.push(core::mem::take(&mut chunk));
             }
             chunk.push(character);
@@ -209,9 +215,15 @@ fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Bloc
     if em <= 0 {
         return None;
     }
+    let bold = spec.credit_bold_runs
+        && credit
+            .text
+            .fragments()
+            .iter()
+            .all(|fragment| fragment.format.bold);
     let mut lines = Vec::new();
     for line in text.split('\n') {
-        lines.extend(wrap_line(line, em, spec.printable_width));
+        lines.extend(wrap_line_weighted(line, em, spec.printable_width, bold));
     }
     if lines.is_empty() {
         return None;
@@ -230,6 +242,7 @@ fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Bloc
         top,
         height,
         bottom_aligned: credit.valign == scoretk_core::model::CreditValign::Bottom,
+        bold,
     })
 }
 
@@ -428,6 +441,7 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
                 },
                 y: block.top + index as i32 * line_height,
                 em: block.em,
+                bold: block.bold,
                 align: block.align,
             });
         }

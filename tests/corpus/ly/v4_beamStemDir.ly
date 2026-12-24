@@ -12,7 +12,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   \once \stemDown c'8 \once \stemDown c'8 \once \stemDown c'8
   \once \stemDown c'8 r2 |
   g8 g8 g8 g8 r2 |
@@ -49,7 +49,7 @@ staffOneVoiceOne = \fixed c' {
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef bass \time 4/4
+  \clef bass \numericTimeSignature \time 4/4
   R1 |
   R1 |
   R1 |

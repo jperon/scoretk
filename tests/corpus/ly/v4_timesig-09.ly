@@ -12,7 +12,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   \repeat tremolo 4 { g8 e'8 } |
   \repeat tremolo 4 { g8 e'8 } |
   \repeat tremolo 4 { g8 e'8 } |

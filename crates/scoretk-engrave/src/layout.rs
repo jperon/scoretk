@@ -98,6 +98,8 @@ pub struct PageSpec {
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
     pub descended_credits: Vec<crate::credits::DescendedCredit>,
+    /// `StyleSettings::credit_bold_runs`.
+    pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
     /// staves of different parts.
     pub staff_distance: i32,
@@ -281,6 +283,7 @@ impl Default for PageSpec {
             display_spatium_mm: 1.75,
             title_frame_height: 0,
             descended_credits: Vec::new(),
+            credit_bold_runs: false,
             staff_distance: 6656,
             akkolade_distance: 6656,
             enable_vertical_spread: true,
@@ -392,33 +395,36 @@ impl PageSpec {
                 }
             },
             (width, height) => {
-                // A single pixel dimension keeps the other one's physical
-                // size; zoom scales the page in fixed staff spaces.
-                let divisor = scale;
+                // A single pixel dimension is turned into staff spaces at the
+                // pixels per staff space of `for_px` / `for_verovio_px`, which
+                // include the zoom; the other one keeps the page's physical
+                // size, whose staff spaces shrink as the zoom grows.
                 let staff_px = match options.page_units {
-                    crate::options::PageUnits::Verovio => {
-                        crate::options::VEROVIO_STAFF_PX_AT_100 * scale
-                    }
+                    crate::options::PageUnits::Verovio => crate::screen::verovio_staff_px(scale),
                     crate::options::PageUnits::Score | crate::options::PageUnits::Screen => {
-                        crate::options::REFERENCE_STAFF_PX as f64 * scale
+                        f64::from(crate::screen::screen_staff_px_at(
+                            width.unwrap_or(0),
+                            height.unwrap_or(0),
+                            scale,
+                        ))
                     }
-                }
-                .max(1.0);
-                let width_sp = width.map_or(print.printable_width + 2 * print.margin_left, |px| {
-                    (px as f64 * SP as f64 / staff_px) as i32
-                });
-                let height_sp =
-                    height.map_or((print.page_height as f64 / divisor) as i32, |px| px as i32);
+                };
+                let to_sp = |px: u32| (f64::from(px) * SP as f64 / staff_px).round() as i32;
+                let zoomed = |sp: i32| (f64::from(sp) / scale) as i32;
+                let width_sp = width.map_or_else(
+                    || zoomed(print.printable_width + 2 * print.margin_left),
+                    to_sp,
+                );
                 Self {
-                    spatium_mm: print.spatium_mm * divisor,
+                    spatium_mm: print.spatium_mm * scale,
                     // The margins alone may exceed a narrow zoomed page.
-                    printable_width: ((width_sp as f64 / divisor) as i32)
-                        .saturating_sub(2 * print.margin_left)
-                        .clamp(
-                            crate::options::MIN_PRINTABLE_WIDTH,
-                            crate::options::MAX_PRINTABLE_WIDTH,
-                        ),
-                    page_height: height_sp.min(crate::options::MAX_PAGE_HEIGHT),
+                    printable_width: width_sp.saturating_sub(2 * print.margin_left).clamp(
+                        crate::options::MIN_PRINTABLE_WIDTH,
+                        crate::options::MAX_PRINTABLE_WIDTH,
+                    ),
+                    page_height: height
+                        .map_or_else(|| zoomed(print.page_height), to_sp)
+                        .min(crate::options::MAX_PAGE_HEIGHT),
                     ..print
                 }
             }
@@ -443,6 +449,7 @@ impl PageSpec {
         }
         spec.syllabic_beams = options.syllabic_beams;
         spec.title_frame_height = print.title_frame_height;
+        spec.credit_bold_runs = print.credit_bold_runs;
         spec.ragged_lines = print.ragged_lines;
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
@@ -567,6 +574,7 @@ impl PageSpec {
             dont_hide_staves_in_first_system: style.dont_hide_staves_in_first_system,
             syllabic_beams: true,
             descended_credits: Vec::new(),
+            credit_bold_runs: style.credit_bold_runs,
         }
     }
 
@@ -3466,7 +3474,7 @@ fn plan_lyric_lines(
 fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
         place_text(
-            out, &line.text, line.x, line.y, line.em, false, line.align, 1024,
+            out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
         );
     }
 }

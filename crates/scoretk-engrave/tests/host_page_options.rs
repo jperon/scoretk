@@ -130,3 +130,38 @@ fn no_host_page_option_panics() {
         }
     }
 }
+
+#[test]
+fn a_single_pixel_dimension_converts_like_the_two_dimension_page() {
+    let score = score();
+    let print = PageSpec::from_score(&score);
+    let full_width = print.printable_width + 2 * print.margin_left;
+    // (units, pixels per staff space at zoom 1)
+    for (page_units, unit_px) in [(PageUnits::Score, 14.0), (PageUnits::Verovio, 7.2)] {
+        for zoom in [1.0, 2.0] {
+            let spec = |page_width_px, page_height_px| {
+                PageSpec::from_score_with_options(
+                    &score,
+                    &EngraveOptions {
+                        page_width_px,
+                        page_height_px,
+                        page_units,
+                        scale: zoom,
+                        ..EngraveOptions::default()
+                    },
+                )
+            };
+            let sp = |px: f64| (px * f64::from(SP) / (unit_px * zoom)).round() as i32;
+            let zoomed = |fixed: i32| (f64::from(fixed) / zoom) as i32;
+            let wide = spec(Some(1400), None);
+            assert_eq!(wide.printable_width + 2 * wide.margin_left, sp(1400.0));
+            assert_eq!(wide.page_height, zoomed(print.page_height));
+            let tall = spec(None, Some(560));
+            assert_eq!(tall.page_height, sp(560.0));
+            assert_eq!(
+                tall.printable_width + 2 * tall.margin_left,
+                zoomed(full_width)
+            );
+        }
+    }
+}

@@ -48,6 +48,23 @@ use crate::scores::{self, ScoreCandidate, ScoreCandidates};
 use crate::warnings::Warnings;
 use scoretk_lilypond_common::clefs;
 
+/// For a `TimeSignature.style` property path, whether it applies to the whole
+/// score (`Timing`, `Score`) or to the current staff (`Staff`). `None` for any
+/// other path, including an unqualified one: it would set the property in
+/// `Voice`, which has no time signature.
+fn time_signature_style_scope(path: &[String]) -> Option<bool> {
+    match path {
+        [context, grob, property] if grob == "TimeSignature" && property == "style" => {
+            match context.as_str() {
+                "Timing" | "Score" => Some(true),
+                "Staff" => Some(false),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Analyseur d'une source LilyPond.
 pub(crate) struct Parser<'a> {
     /// Jetons de la source.
@@ -4999,6 +5016,14 @@ impl<'a> Parser<'a> {
                 }
             }
             "override" => self.parse_override(false),
+            "numericTimeSignature" => context(Context::TimeSigStyle {
+                score_wide: true,
+                numbered: Some(true),
+            }),
+            "defaultTimeSignature" => context(Context::TimeSigStyle {
+                score_wide: true,
+                numbered: None,
+            }),
             "revert" => {
                 let path = self.skip_property_path();
                 if path.iter().any(|part| part == "TupletNumber") {
@@ -5008,7 +5033,13 @@ impl<'a> Parser<'a> {
                     self.position += 1;
                     self.skip_scheme_value();
                 }
-                Music::Empty
+                match time_signature_style_scope(&path) {
+                    Some(score_wide) => context(Context::TimeSigStyle {
+                        score_wide,
+                        numbered: None,
+                    }),
+                    None => Music::Empty,
+                }
             }
             "tweak" => {
                 self.parse_tweak();
@@ -5980,6 +6011,28 @@ impl<'a> Parser<'a> {
     /// `\override` et `\once \override`.
     fn parse_override(&mut self, once: bool) -> Music {
         let path = self.skip_property_path();
+        if let Some(score_wide) = time_signature_style_scope(&path) {
+            if self.eat_punct('=') {
+                let value = match self.peek() {
+                    Some(token) if token.is_scheme() => token.text.clone(),
+                    _ => String::new(),
+                };
+                self.skip_scheme_value();
+                let numbered = match value.trim_start_matches(['#', '\'', ' ']).trim() {
+                    "numbered" => true,
+                    "()" | "C" | "default" => false,
+                    _ => return Music::Empty,
+                };
+                if once {
+                    return Music::Empty;
+                }
+                return Music::Context(Context::TimeSigStyle {
+                    score_wide,
+                    numbered: Some(numbered),
+                });
+            }
+            return Music::Empty;
+        }
         if path.iter().any(|part| part == "Rest") && path.iter().any(|part| part == "transparent") {
             // `\once \override Rest.transparent = ##t` : silence invisible.
             self.eat_punct('=');

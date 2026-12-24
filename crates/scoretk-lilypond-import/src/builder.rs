@@ -54,6 +54,7 @@ use crate::events::{
     InterpretedVoice, MetaEvent, RepeatSection, StaffTarget, VoiceEvent,
 };
 use crate::pitch::{Language, OctaveState};
+use crate::time_style::TimeStyles;
 use crate::warnings::Warnings;
 use crate::Interpreter;
 
@@ -2240,11 +2241,16 @@ fn write_metadata(score: &mut Score, document: &Document) {
         (CreditStyle::Composer, field("composer")),
         (CreditStyle::Lyricist, field("poet")),
     ];
-    for (style, text) in title_credits {
+    let mut credit_fields = Vec::new();
+    for ((style, text), name) in title_credits
+        .into_iter()
+        .zip(["title", "subtitle", "composer", "poet"])
+    {
         if text.is_empty() {
             continue;
         }
         score.add_credit(Credit::new(RichText::new(text), style));
+        credit_fields.push(name);
     }
 
     // `piece` est gravé par LilyPond dans `scoreTitleMarkup`
@@ -2262,7 +2268,9 @@ fn write_metadata(score: &mut Score, document: &Document) {
             CreditStyle::Title
         };
         score.add_credit(Credit::new(RichText::new(value), style));
+        credit_fields.push(name);
     }
+    crate::title_style::apply(score, header, &credit_fields);
 }
 
 /// Clefs d'en-tête : la première clef de chaque portée devient sa clef par
@@ -2866,6 +2874,7 @@ fn place_measures(
             names.entry(name).or_default().push(index);
         }
     }
+    let mut time_styles = TimeStyles::default();
     for (staff_index, staff) in staves.iter().enumerate() {
         for voice_index in 0..staff.voices.len() {
             // Un seul avertissement par nom inconnu et par voix, daté du
@@ -2917,6 +2926,15 @@ fn place_measures(
                         );
                     }
                     EventKind::Meta(meta) => {
+                        if let MetaEvent::TimeSigStyle {
+                            score_wide,
+                            numbered,
+                        } = meta
+                        {
+                            let track = staff.voices[voice_index].track;
+                            let scope = (!score_wide).then(|| track.staff().index());
+                            time_styles.record(event.tick, scope, *numbered);
+                        }
                         place_meta(
                             score,
                             slots,
@@ -2930,6 +2948,7 @@ fn place_measures(
             }
         }
     }
+    time_styles.apply(score);
 }
 
 /// Portée cible d'un `\change`, ou `None` si le nom est inconnu (les notes
@@ -3677,6 +3696,7 @@ fn place_meta(
         | MetaEvent::MeasureLength(_)
         | MetaEvent::MeasurePosition(_)
         | MetaEvent::TieWaitForNote(_)
+        | MetaEvent::TimeSigStyle { .. }
         | MetaEvent::Cadenza(_)
         | MetaEvent::Transposition(_) => {}
     }

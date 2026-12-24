@@ -29,7 +29,7 @@
 
 staffOneVoiceOne = \fixed c' {
   \voiceOne
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   r2 g2 \< |
   r2 \! g2 \bar "|."
 }
