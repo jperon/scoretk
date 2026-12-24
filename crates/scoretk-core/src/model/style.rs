@@ -148,8 +148,58 @@ pub struct StyleSettings {
     /// Taille de police du style « instrument_excerpt ».
     pub instrument_excerpt_font_size: f64,
     /// Taille de police du pied de page (`footerFontSize`), utilisée pour le
-    /// crédit `rights` du copyright.
+    /// crédit `rights` du copyright et pour le texte de pied de page
+    /// (`styledef.cpp:1564`).
     pub footer_font_size: f64,
+    /// Page headers, footers, copyright and page-number styles
+    /// (`styledef.cpp:464-466,593-611,1547-1611`).
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:464-466,593-611,
+    // 1547-1611` and `engraving/rw/compat/compatutils.cpp:773-818`.
+    pub show_header: bool,
+    pub header_first_page: bool,
+    pub header_odd_even: bool,
+    pub even_header_l: String,
+    pub even_header_c: String,
+    pub even_header_r: String,
+    pub odd_header_l: String,
+    pub odd_header_c: String,
+    pub odd_header_r: String,
+    pub header_font_size: f64,
+    pub header_font_style: u8,
+    pub header_line_spacing: f64,
+    pub header_font_spatium_dependent: bool,
+    pub header_offset_x_mm: f64,
+    pub header_offset_y_mm: f64,
+    pub show_footer: bool,
+    pub footer_first_page: bool,
+    pub footer_odd_even: bool,
+    pub even_footer_l: String,
+    pub even_footer_c: String,
+    pub even_footer_r: String,
+    pub odd_footer_l: String,
+    pub odd_footer_c: String,
+    pub odd_footer_r: String,
+    pub footer_font_style: u8,
+    pub footer_line_spacing: f64,
+    pub footer_font_spatium_dependent: bool,
+    pub footer_offset_x_mm: f64,
+    pub footer_offset_y_mm: f64,
+    pub copyright_font_size: f64,
+    pub copyright_font_style: u8,
+    pub copyright_line_spacing: f64,
+    pub copyright_font_spatium_dependent: bool,
+    pub copyright_offset_x_mm: f64,
+    pub copyright_offset_y_mm: f64,
+    pub page_number_font_size: f64,
+    pub page_number_font_style: u8,
+    pub page_number_line_spacing: f64,
+    pub page_number_font_spatium_dependent: bool,
+    pub page_number_offset_x_mm: f64,
+    pub page_number_offset_y_mm: f64,
+    pub show_page_number: bool,
+    pub show_page_number_one: bool,
+    pub page_number_odd_even: bool,
+    pub staff_header_footer_padding_sp: f64,
     /// `y` of `dynamicsPosAbove`, from the top line.
     pub dynamics_pos_above_sp: f64,
     /// `y` of `dynamicsPosBelow`, from the bottom line.
@@ -251,6 +301,36 @@ pub struct StyleSettings {
     /// Edge-to-edge gap between the thick bar-line stroke and the thin one
     /// (`Sid::endBarDistance`, 0.37 sp).
     pub end_bar_distance_sp: f64,
+    /// Width of a thin bar line (`Sid::barWidth`, 0.18 sp; 0.16 in the
+    /// 1.x–3.01 legacy defaults, `legacy-style-defaults-v{1,2,3}.mss:69`).
+    pub bar_width_sp: f64,
+    /// Left margin of a header clef (`Sid::clefLeftMargin`, 0.75 sp,
+    /// `styledef.cpp:174`).
+    pub clef_left_margin_sp: f64,
+    /// Left margin of a key signature (`Sid::keysigLeftMargin`, 0.5 sp,
+    /// `styledef.cpp:175`).
+    pub keysig_left_margin_sp: f64,
+    /// Left margin of a time signature (`Sid::timesigLeftMargin`, 0.63 sp,
+    /// `styledef.cpp:178`).
+    pub timesig_left_margin_sp: f64,
+    /// Clef → note/rest padding (`Sid::clefKeyRightMargin`, 0.8 sp,
+    /// `styledef.cpp:180`, `paddingtable.cpp:116-120`), not clef → key.
+    pub clef_key_right_margin_sp: f64,
+    /// Clef → key-signature padding (`Sid::clefKeyDistance`, 0.75 sp,
+    /// `styledef.cpp:181`, `paddingtable.cpp:124`).
+    pub clef_key_distance_sp: f64,
+    /// Clef → time-signature padding (`Sid::clefTimesigDistance`, 1.0 sp,
+    /// `styledef.cpp:182`, `paddingtable.cpp:125`).
+    pub clef_timesig_distance_sp: f64,
+    /// Key signature → time-signature padding (`Sid::keyTimesigDistance`,
+    /// 1.0 sp, `styledef.cpp:183`, `paddingtable.cpp:147`).
+    pub key_timesig_distance_sp: f64,
+    /// Gap between two key-signature accidentals (`Sid::keysigAccidentalDistance`,
+    /// 0.3 sp; doubled when the signs differ, `tlayout.cpp:3367-3397`).
+    pub keysig_accidental_distance_sp: f64,
+    /// Gap between two cancellation naturals (`Sid::keysigNaturalDistance`,
+    /// 0.4 sp, `tlayout.cpp:3372-3374`).
+    pub keysig_natural_distance_sp: f64,
     /// Printable width in inches (`pagePrintableWidth`, 180 mm by default;
     /// 190 mm with the legacy margins). The pages of some corpus files
     /// override it independently of the margins.
@@ -532,7 +612,78 @@ impl StyleSettings {
             // (`styledef.cpp:1433`).
             frame_font_size: if legacy { 12.0 } else { 10.0 },
             instrument_excerpt_font_size: 18.0,
-            footer_font_size: 8.0,
+            // `styledef.cpp:1564`: 9 pt in 4.x; legacy v1-v3 files use 8 pt.
+            footer_font_size: if legacy { 8.0 } else { 9.0 },
+            // `styledef.cpp:464-466,593-611,1547-1611`.
+            show_header: !legacy,
+            header_first_page: false,
+            header_odd_even: true,
+            even_header_l: if legacy {
+                String::new()
+            } else {
+                "$p".to_owned()
+            },
+            even_header_c: String::new(),
+            even_header_r: String::new(),
+            odd_header_l: String::new(),
+            odd_header_c: String::new(),
+            odd_header_r: if legacy {
+                String::new()
+            } else {
+                "$p".to_owned()
+            },
+            header_font_size: if legacy { 8.0 } else { 9.0 },
+            header_font_style: 0,
+            header_line_spacing: 1.0,
+            header_font_spatium_dependent: false,
+            header_offset_x_mm: 0.0,
+            header_offset_y_mm: 0.0,
+            show_footer: true,
+            footer_first_page: true,
+            footer_odd_even: true,
+            even_footer_l: if legacy {
+                "$p".to_owned()
+            } else {
+                String::new()
+            },
+            even_footer_c: if legacy {
+                "$:copyright:".to_owned()
+            } else {
+                "$C".to_owned()
+            },
+            even_footer_r: String::new(),
+            odd_footer_l: String::new(),
+            odd_footer_c: if legacy {
+                "$:copyright:".to_owned()
+            } else {
+                "$C".to_owned()
+            },
+            odd_footer_r: if legacy {
+                "$p".to_owned()
+            } else {
+                String::new()
+            },
+            footer_font_style: 0,
+            footer_line_spacing: 1.0,
+            footer_font_spatium_dependent: false,
+            footer_offset_x_mm: 0.0,
+            footer_offset_y_mm: if legacy { 5.0 } else { 0.0 },
+            copyright_font_size: if legacy { 8.0 } else { 9.0 },
+            copyright_font_style: 0,
+            copyright_line_spacing: 1.0,
+            copyright_font_spatium_dependent: false,
+            copyright_offset_x_mm: 0.0,
+            copyright_offset_y_mm: if legacy { 5.0 } else { 0.0 },
+            page_number_font_size: if legacy { 8.0 } else { 11.0 },
+            page_number_font_style: if legacy { 0 } else { 1 },
+            page_number_line_spacing: 1.0,
+            page_number_font_spatium_dependent: false,
+            page_number_offset_x_mm: 0.0,
+            page_number_offset_y_mm: if legacy { 5.0 } else { 0.0 },
+            show_page_number: true,
+            show_page_number_one: false,
+            page_number_odd_even: true,
+            staff_header_footer_padding_sp: 1.0,
             dynamics_pos_above_sp: -1.0,
             dynamics_pos_below_sp: 2.0,
             hairpin_positions: HairpinPositions::default(),
@@ -570,6 +721,17 @@ impl StyleSettings {
             system_header_distance_sp: 2.5,
             end_bar_width_sp: 0.55,
             end_bar_distance_sp: 0.37,
+            // `styledef.cpp:144,174-175,178-183,253-254`.
+            bar_width_sp: 0.18,
+            clef_left_margin_sp: 0.75,
+            keysig_left_margin_sp: 0.5,
+            timesig_left_margin_sp: 0.63,
+            clef_key_right_margin_sp: 0.8,
+            clef_key_distance_sp: 0.75,
+            clef_timesig_distance_sp: 1.0,
+            key_timesig_distance_sp: 1.0,
+            keysig_accidental_distance_sp: 0.3,
+            keysig_natural_distance_sp: 0.4,
             page_printable_width_in: if legacy { 190.0 / 25.4 } else { 180.0 / 25.4 },
             enable_indentation_on_first_system: !legacy,
             first_system_indentation_sp: 5.0,
@@ -725,7 +887,8 @@ impl StyleSettings {
             "instrumentExcerptFontSize" => {
                 Self::set_number(&mut self.instrument_excerpt_font_size, value);
             }
-            "footerFontSize" => Self::set_number(&mut self.footer_font_size, value),
+            // Page headers/footers (`style_header_footer.rs`).
+            _ if self.set_header_footer_value(name, value) => {}
             "hairpinHeight" => Self::set_positive(&mut self.hairpin_height_sp, value),
             "dynamicsSize" => {
                 if let Ok(v) = value.trim().parse::<f64>() {
@@ -794,6 +957,24 @@ impl StyleSettings {
             }
             "endBarWidth" => Self::set_positive(&mut self.end_bar_width_sp, value),
             "endBarDistance" => Self::set_positive(&mut self.end_bar_distance_sp, value),
+            "barWidth" => Self::set_positive(&mut self.bar_width_sp, value),
+            "clefLeftMargin" => Self::set_positive(&mut self.clef_left_margin_sp, value),
+            "keysigLeftMargin" => Self::set_positive(&mut self.keysig_left_margin_sp, value),
+            "timesigLeftMargin" => Self::set_positive(&mut self.timesig_left_margin_sp, value),
+            "clefKeyRightMargin" => {
+                Self::set_positive(&mut self.clef_key_right_margin_sp, value);
+            }
+            "clefKeyDistance" => Self::set_positive(&mut self.clef_key_distance_sp, value),
+            "clefTimesigDistance" => {
+                Self::set_positive(&mut self.clef_timesig_distance_sp, value);
+            }
+            "keyTimesigDistance" => Self::set_positive(&mut self.key_timesig_distance_sp, value),
+            "keysigAccidentalDistance" => {
+                Self::set_positive(&mut self.keysig_accidental_distance_sp, value);
+            }
+            "keysigNaturalDistance" => {
+                Self::set_positive(&mut self.keysig_natural_distance_sp, value);
+            }
             "staffDistance" => Self::set_positive(&mut self.staff_distance_sp, value),
             "akkoladeDistance" => Self::set_positive(&mut self.akkolade_distance_sp, value),
             "minSystemDistance" => Self::set_positive(&mut self.min_system_distance_sp, value),

@@ -30,8 +30,6 @@
 
 use scoretk_core::model::{KeySigNatural, StyleSettings};
 
-use crate::style::KEYSIG_ACCIDENTAL_DISTANCE;
-
 /// Ready-to-draw naturals before or after a new key signature.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyNaturals {
@@ -50,6 +48,7 @@ impl KeyNaturals {
     };
 
     /// Number of natural glyphs to draw.
+    #[cfg(test)]
     pub(crate) const fn count(self) -> u8 {
         self.bits.count_ones() as u8
     }
@@ -115,34 +114,6 @@ pub(crate) fn key_accidentals(key: i8) -> u8 {
         0
     } else {
         (1u8 << count) - 1
-    }
-}
-
-/// Width of the key-signature glyph run (new accidentals and naturals) in
-/// fixed staff spaces, using the same spacing as the old accidentals only
-/// run (`keysigAccidentalDistance`).
-pub(crate) fn key_width(next: i8, naturals: KeyNaturals) -> i32 {
-    let mut glyphs = 0i32;
-    let mut ink = 0i32;
-    let accidentals = next.unsigned_abs().min(7) as i32;
-    if accidentals > 0 {
-        let name = if next > 0 {
-            "accidentalSharp"
-        } else {
-            "accidentalFlat"
-        };
-        glyphs += accidentals;
-        ink += accidentals * crate::atoms::glyph_width(name);
-    }
-    let natural_count = i32::from(naturals.count());
-    if natural_count > 0 {
-        glyphs += natural_count;
-        ink += natural_count * crate::atoms::glyph_width("accidentalNatural");
-    }
-    if glyphs == 0 {
-        0
-    } else {
-        ink + (glyphs - 1) * KEYSIG_ACCIDENTAL_DISTANCE
     }
 }
 

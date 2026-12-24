@@ -116,6 +116,14 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
                 let y = child.attr("y").unwrap_or("0");
                 style.set_value("voltaOffset", &format!("{x},{y}"));
             }
+            (
+                name @ ("headerOffset" | "footerOffset" | "copyrightOffset" | "pageNumberOffset"),
+                _,
+            ) => {
+                let x = child.attr("x").unwrap_or("0");
+                let y = child.attr("y").unwrap_or("0");
+                style.set_value(name, &format!("{x},{y}"));
+            }
             (name, _) => style.set_value(name, child.text()),
         }
     }
@@ -131,6 +139,11 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
             }
             None => {}
         }
+    }
+    // `rw/compat/compatutils.cpp:180-181`: pre-4.4 scores map the
+    // copyright/page-number text styles from the header/footer styles.
+    if raw_version < 440 {
+        style.map_header_footer_styles();
     }
 }
 

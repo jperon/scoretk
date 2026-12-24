@@ -114,6 +114,14 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
                 let y = child.attr("y").unwrap_or("0");
                 style.set_value("voltaOffset", &format!("{x},{y}"));
             }
+            (
+                name @ ("headerOffset" | "footerOffset" | "copyrightOffset" | "pageNumberOffset"),
+                _,
+            ) => {
+                let x = child.attr("x").unwrap_or("0");
+                let y = child.attr("y").unwrap_or("0");
+                style.set_value(name, &format!("{x},{y}"));
+            }
             (name, _) => style.set_value(name, &child.text()),
         }
     }
@@ -129,6 +137,9 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
             style.measure_number_h_placement = explicit_h.unwrap_or(AlignH::Left);
         }
     }
+    // `rw/compat/compatutils.cpp:180-181` and `read114.cpp:3105-3108`.
+    style.map_header_footer_styles();
+    style.apply_legacy_page_number_rules(version);
     style
 }
 

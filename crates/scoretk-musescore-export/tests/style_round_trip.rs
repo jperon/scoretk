@@ -71,6 +71,16 @@ const NEW_KEYS: &[&str] = &[
     "minMeasureWidth",
     "systemHeaderTimeSigDistance",
     "systemHeaderDistance",
+    "barWidth",
+    "clefLeftMargin",
+    "keysigLeftMargin",
+    "timesigLeftMargin",
+    "clefKeyRightMargin",
+    "clefKeyDistance",
+    "clefTimesigDistance",
+    "keyTimesigDistance",
+    "keysigAccidentalDistance",
+    "keysigNaturalDistance",
     "endBarWidth",
     "endBarDistance",
     "minNoteDistance",
@@ -137,6 +147,47 @@ const NEW_KEYS: &[&str] = &[
     "voltaAlignStartBeforeKeySig",
     "voltaAlignEndLeftOfBarline",
     "voltaMinDistance",
+    "showPageNumber",
+    "showPageNumberOne",
+    "pageNumberOddEven",
+    "showHeader",
+    "headerFirstPage",
+    "headerOddEven",
+    "evenHeaderL",
+    "evenHeaderC",
+    "evenHeaderR",
+    "oddHeaderL",
+    "oddHeaderC",
+    "oddHeaderR",
+    "showFooter",
+    "footerFirstPage",
+    "footerOddEven",
+    "evenFooterL",
+    "evenFooterC",
+    "evenFooterR",
+    "oddFooterL",
+    "oddFooterC",
+    "oddFooterR",
+    "headerFontSize",
+    "headerFontStyle",
+    "headerLineSpacing",
+    "headerFontSpatiumDependent",
+    "headerOffset",
+    "footerFontStyle",
+    "footerLineSpacing",
+    "footerFontSpatiumDependent",
+    "footerOffset",
+    "copyrightFontSize",
+    "copyrightFontStyle",
+    "copyrightLineSpacing",
+    "copyrightFontSpatiumDependent",
+    "copyrightOffset",
+    "pageNumberFontSize",
+    "pageNumberFontStyle",
+    "pageNumberLineSpacing",
+    "pageNumberFontSpatiumDependent",
+    "pageNumberOffset",
+    "staffHeaderFooterPadding",
 ];
 
 fn lire(mscx: &[u8]) -> Score {
@@ -231,6 +282,16 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.min_measure_width_sp = 9.5;
     style.system_header_time_sig_distance_sp = 2.5;
     style.system_header_distance_sp = 2.75;
+    style.bar_width_sp = 0.25;
+    style.clef_left_margin_sp = 0.85;
+    style.keysig_left_margin_sp = 0.55;
+    style.timesig_left_margin_sp = 0.75;
+    style.clef_key_right_margin_sp = 0.9;
+    style.clef_key_distance_sp = 0.85;
+    style.clef_timesig_distance_sp = 1.1;
+    style.key_timesig_distance_sp = 1.2;
+    style.keysig_accidental_distance_sp = 0.35;
+    style.keysig_natural_distance_sp = 0.45;
     style.end_bar_width_sp = 0.6;
     style.end_bar_distance_sp = 0.4;
     style.min_note_distance_sp = 0.4;
@@ -301,6 +362,52 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.volta_min_distance_sp = 0.8;
     style.keysig_naturals = KeySigNatural::After;
     style.keysig_show_naturals_changing_sharps_flats = false;
+    style.show_page_number = false;
+    style.show_page_number_one = true;
+    style.page_number_odd_even = false;
+    style.show_header = false;
+    style.header_first_page = true;
+    style.header_odd_even = false;
+    style.even_header_l = "$P".to_owned();
+    style.even_header_c = "centre".to_owned();
+    style.even_header_r = "$c".to_owned();
+    style.odd_header_l = "$:workTitle:".to_owned();
+    style.odd_header_c = "$D".to_owned();
+    style.odd_header_r = "$n".to_owned();
+    style.show_footer = false;
+    style.footer_first_page = false;
+    style.footer_odd_even = false;
+    style.even_footer_l = "gauche".to_owned();
+    style.even_footer_c = "$C".to_owned();
+    style.even_footer_r = "$N".to_owned();
+    style.odd_footer_l = "$$".to_owned();
+    style.odd_footer_c = "droite".to_owned();
+    style.odd_footer_r = "$p".to_owned();
+    style.header_font_size = 10.0;
+    style.header_font_style = 3;
+    style.header_line_spacing = 1.2;
+    style.header_font_spatium_dependent = true;
+    style.header_offset_x_mm = 0.5;
+    style.header_offset_y_mm = 1.5;
+    style.footer_font_size = 10.5;
+    style.footer_font_style = 2;
+    style.footer_line_spacing = 1.3;
+    style.footer_font_spatium_dependent = true;
+    style.footer_offset_x_mm = 0.7;
+    style.footer_offset_y_mm = 2.5;
+    style.copyright_font_size = 8.5;
+    style.copyright_font_style = 3;
+    style.copyright_line_spacing = 1.1;
+    style.copyright_font_spatium_dependent = true;
+    style.copyright_offset_x_mm = 0.25;
+    style.copyright_offset_y_mm = 3.0;
+    style.page_number_font_size = 12.0;
+    style.page_number_font_style = 0;
+    style.page_number_line_spacing = 1.05;
+    style.page_number_font_spatium_dependent = true;
+    style.page_number_offset_x_mm = 0.1;
+    style.page_number_offset_y_mm = 2.0;
+    style.staff_header_footer_padding_sp = 1.5;
 }
 
 #[test]
@@ -356,6 +463,16 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         min_measure_width_sp,
         system_header_time_sig_distance_sp,
         system_header_distance_sp,
+        bar_width_sp,
+        clef_left_margin_sp,
+        keysig_left_margin_sp,
+        timesig_left_margin_sp,
+        clef_key_right_margin_sp,
+        clef_key_distance_sp,
+        clef_timesig_distance_sp,
+        key_timesig_distance_sp,
+        keysig_accidental_distance_sp,
+        keysig_natural_distance_sp,
         end_bar_width_sp,
         end_bar_distance_sp,
         min_note_distance_sp,
@@ -396,6 +513,23 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         measure_number_pos_above_sp,
         measure_number_pos_below_sp,
         measure_number_min_distance_sp,
+        header_font_size,
+        header_line_spacing,
+        header_offset_x_mm,
+        header_offset_y_mm,
+        footer_font_size,
+        footer_line_spacing,
+        footer_offset_x_mm,
+        footer_offset_y_mm,
+        copyright_font_size,
+        copyright_line_spacing,
+        copyright_offset_x_mm,
+        copyright_offset_y_mm,
+        page_number_font_size,
+        page_number_line_spacing,
+        page_number_offset_x_mm,
+        page_number_offset_y_mm,
+        staff_header_footer_padding_sp,
     );
     same_eq!(
         avant,
@@ -428,6 +562,35 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         measure_number_h_placement,
         measure_number_v_placement,
         measure_number_align_to_barline,
+        show_page_number,
+        show_page_number_one,
+        page_number_odd_even,
+        show_header,
+        header_first_page,
+        header_odd_even,
+        even_header_l,
+        even_header_c,
+        even_header_r,
+        odd_header_l,
+        odd_header_c,
+        odd_header_r,
+        show_footer,
+        footer_first_page,
+        footer_odd_even,
+        even_footer_l,
+        even_footer_c,
+        even_footer_r,
+        odd_footer_l,
+        odd_footer_c,
+        odd_footer_r,
+        header_font_style,
+        header_font_spatium_dependent,
+        footer_font_style,
+        footer_font_spatium_dependent,
+        copyright_font_style,
+        copyright_font_spatium_dependent,
+        page_number_font_style,
+        page_number_font_spatium_dependent,
     );
 }
 

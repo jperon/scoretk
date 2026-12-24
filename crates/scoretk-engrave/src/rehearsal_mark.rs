@@ -52,6 +52,7 @@ pub(crate) fn anchor_x(
     event_offset: usize,
     measure_x: i32,
     is_system_first: bool,
+    style: &crate::header_layout::HeaderStyle,
 ) -> Option<i32> {
     // `TLayout::layoutRehearsalMark` (`tlayout.cpp:4445-4448`): only the
     // first segment of a measure (`s->rtick().isZero()`) moves.
@@ -81,7 +82,7 @@ pub(crate) fn anchor_x(
             let x = events
                 .get(event_offset + index)
                 .map_or(measure_x + event.x, |entry| entry.0);
-            let width = crate::open_ends::header_element_width(event);
+            let width = crate::header_layout::element_width(event, style);
             header = Some((x, width));
         }
     }

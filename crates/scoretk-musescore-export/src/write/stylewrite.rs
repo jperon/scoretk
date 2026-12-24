@@ -301,7 +301,62 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.system_header_time_sig_distance_sp,
         defaults.system_header_time_sig_distance_sp,
     );
-    // `styledef.cpp:147,149,185`.
+    // `styledef.cpp:144,147,149,174-183,185,253-254`.
+    number_if_changed(xml, "barWidth", style.bar_width_sp, defaults.bar_width_sp);
+    number_if_changed(
+        xml,
+        "clefLeftMargin",
+        style.clef_left_margin_sp,
+        defaults.clef_left_margin_sp,
+    );
+    number_if_changed(
+        xml,
+        "keysigLeftMargin",
+        style.keysig_left_margin_sp,
+        defaults.keysig_left_margin_sp,
+    );
+    number_if_changed(
+        xml,
+        "timesigLeftMargin",
+        style.timesig_left_margin_sp,
+        defaults.timesig_left_margin_sp,
+    );
+    number_if_changed(
+        xml,
+        "clefKeyRightMargin",
+        style.clef_key_right_margin_sp,
+        defaults.clef_key_right_margin_sp,
+    );
+    number_if_changed(
+        xml,
+        "clefKeyDistance",
+        style.clef_key_distance_sp,
+        defaults.clef_key_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "clefTimesigDistance",
+        style.clef_timesig_distance_sp,
+        defaults.clef_timesig_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "keyTimesigDistance",
+        style.key_timesig_distance_sp,
+        defaults.key_timesig_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "keysigAccidentalDistance",
+        style.keysig_accidental_distance_sp,
+        defaults.keysig_accidental_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "keysigNaturalDistance",
+        style.keysig_natural_distance_sp,
+        defaults.keysig_natural_distance_sp,
+    );
     number_if_changed(
         xml,
         "endBarWidth",
@@ -727,6 +782,9 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.volta_min_distance_sp,
         defaults.volta_min_distance_sp,
     );
+
+    // Header/footer/copyright/page-number styles (`style_header_footer.rs`).
+    super::style_header_footer::write_header_footer_properties(xml, style);
 
     // `musicalTextFont` (`styledef.cpp:591`) is not written: see the function
     // documentation.

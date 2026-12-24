@@ -26,6 +26,7 @@
 
 use alloc::vec::Vec;
 
+use crate::header_layout::HeaderStyle;
 use crate::layout::PageSpec;
 use crate::MeasureAtom;
 
@@ -206,7 +207,9 @@ fn collect_systems_leading(
                     || atoms[first + count - 1].page_break
                     || atoms[first + count - 1].section_break)
                 && !ignore_encoded_breaks;
-            let frame = if frame_taken == first + count {
+            let frame = if frame_taken == first + count
+                || (count == 0 && first_system && spec.drops_opening_indent(staffs))
+            {
                 0
             } else {
                 atom.frame_before
@@ -343,7 +346,15 @@ fn collect_systems_leading(
         // (`systemlayout.cpp:414-417`). Systems that already fit keep their
         // natural or justified width.
         let overfull = width > printable;
-        let (scale, min_scale) = if justify && span_total > 0 && available > 0 {
+        // Headers and fixed parts alone may fill the page: such a system is
+        // squeezed to the maximum like any other overfull one, not left at
+        // its natural width. A multi-measure rest keeps its width.
+        let no_room = overfull
+            && available == 0
+            && !atoms[first..first + count]
+                .iter()
+                .any(|atom| atom.mm_rest_count > 1 || atom.mm_rest_one);
+        let (scale, min_scale) = if justify && span_total > 0 && (available > 0 || no_room) {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
             // shape widths. Solving it against the measured natural segment
@@ -393,6 +404,7 @@ fn collect_systems_leading(
                     // part of the minimum (`MeasureAtom::segment_text_minima`)
                     // never gives, so two syllables or two chord names never
                     // touch; the system overflows the page instead.
+                    // `available < minimum_sum` here, so the latter is positive.
                     let min_scale = (available * 1024 / minimum_sum).max(0);
                     (0, min_scale)
                 }
@@ -490,8 +502,14 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
-    // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`.
-    let bottom = spec.page_height - spec.margin_bottom;
+    if spec.header_footer.is_some() && spec.title_frame_height == 0 {
+        // `pagelayout.cpp:186-203`: a page's first system clears the header
+        // extension and padding.
+        y += spec.header_extra(0);
+    }
+    // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`, less the
+    // footer extension and padding (`:258-272`).
+    let mut bottom = spec.page_bottom(page);
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     for (index, system) in systems.iter_mut().enumerate() {
         let mut distance = if system.y == 0 && system.first == 0 {
@@ -514,10 +532,18 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
             && system.first > 0
         {
             page += 1;
-            // // Port of `pagelayout.cpp:179`: the first system of a page
-            // starts below `staffUpperBorder`, and no system distance is
-            // added above it.
-            y = spec.margin_top + spec.staff_upper_border;
+            bottom = spec.page_bottom(page);
+            // // Port of `pagelayout.cpp:179,196-201`: the first system of a
+            // page starts below `staffUpperBorder`, and no system distance is
+            // added above it. A header adds its extension and padding to the
+            // top ink (`:199-201`).
+            let top = if spec.header_footer.is_some() {
+                spec.staff_upper_border
+                    .max(system.min_top + spec.header_extra(page))
+            } else {
+                spec.staff_upper_border
+            };
+            y = spec.margin_top + top;
             distance = 0;
         }
         y += distance;
@@ -545,32 +571,48 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     // `pagelayout.cpp:139,264`: the page ends at its bottom margin, and the
     // fit test reserves `max(minBottom, staffLowerBorder)` below the incoming
     // system (`:262`).
-    let bottom = spec.page_height - spec.margin_bottom;
     if !spec.vertical_frames.is_empty() {
         crate::vertical_frames::arrange(systems, spec, &gaps);
         return;
     }
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
+    let mut bottom = spec.page_bottom(page);
     // Keep the first system where the skyline pass put it: the distance below
     // the title frame already includes the top staff's north skyline
     // (`systemlayout.cpp:2906-2913`). Without a frame, the top margin is the
     // floor and the north skyline can still push the system down
-    // (`pagelayout.cpp:196-201`).
-    let mut y = systems[0].y.max(spec.margin_top + systems[0].min_top);
+    // (`pagelayout.cpp:196-201`). A header adds its extension and padding
+    // (`:199-201`).
+    let mut y = systems[0].y.max(
+        spec.margin_top
+            + systems[0].min_top
+            + if spec.header_footer.is_some() {
+                spec.header_extra(0)
+            } else {
+                0
+            },
+    );
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
             let extent = system.height + system.min_bottom.max(spec.staff_lower_border);
             if forced[index - 1] || y + gap + extent >= bottom {
                 page += 1;
+                bottom = spec.page_bottom(page);
                 // A page starts at its top border: the system distance only
                 // separates systems that share a page. // Port of
                 // `PageLayout::collectPage` (`pagelayout.cpp:196-201`):
                 // `distance = max(staffUpperBorder, curSystem->minTop())`,
                 // where `minTop()` is the highest ink above the top staff
                 // (`dom/system.cpp:909-918`).
-                y = spec.margin_top + spec.staff_upper_border.max(system.min_top);
+                let top = if spec.header_footer.is_some() {
+                    spec.staff_upper_border
+                        .max(system.min_top + spec.header_extra(page))
+                } else {
+                    spec.staff_upper_border.max(system.min_top)
+                };
+                y = spec.margin_top + top;
                 gap = 0;
             }
             y += gap;
@@ -666,8 +708,33 @@ fn align_headers(all: &mut [Vec<MeasureAtom>], first: usize) {
         .map(|atoms| atoms[first].header_width)
         .max()
         .unwrap_or(0);
+    // The KeySig segment is shared by every staff: its x is the largest
+    // clef → key position over all staves (`HorizontalSpacing::
+    // minHorizontalDistance(HeaderClef, KeySig)`,
+    // `horizontalspacing.cpp:1294-1342`, `paddingtable.cpp:124`). A staff
+    // with a wider clef (bass vs treble) therefore still draws its key at
+    // the same x as the others.
+    let common_key_x = all
+        .iter()
+        .filter_map(|atoms| {
+            atoms[first].events.iter().find_map(|event| {
+                (event.segment == u16::MAX
+                    && matches!(event.kind, crate::atoms::AtomKind::KeySig { .. }))
+                .then_some(event.x)
+            })
+        })
+        .max();
     for atoms in all.iter_mut() {
         let atom = &mut atoms[first];
+        if let Some(common_key_x) = common_key_x {
+            for event in &mut atom.events {
+                if event.segment == u16::MAX
+                    && matches!(event.kind, crate::atoms::AtomKind::KeySig { .. })
+                {
+                    event.x = common_key_x;
+                }
+            }
+        }
         let delta = common - atom.header_width;
         if delta == 0 {
             continue;
@@ -698,16 +765,26 @@ pub fn compute_with_atoms(
     // header-width plus the start-repeat bar line position
     // (`horizontalspacing.cpp:1348-1362`).
     let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
+    let header_style = HeaderStyle::from_page(spec);
+    let all_visible: Vec<usize> = (0..all.len()).collect();
+    let default_begin_bar = crate::decor::initial_barline_drawn(staffs, &all_visible);
     let headers: Vec<i32> = (0..all[0].len())
         .map(|measure| {
-            crate::start_repeat::opening_width(all, measure, start_repeat_style).unwrap_or_else(
-                || {
-                    all.iter()
-                        .map(|atoms| atoms[measure].system_header_width())
-                        .max()
-                        .unwrap_or(0)
-                },
+            crate::start_repeat::opening_width(
+                all,
+                measure,
+                start_repeat_style,
+                &header_style,
+                default_begin_bar,
             )
+            .unwrap_or_else(|| {
+                all.iter()
+                    .map(|atoms| {
+                        atoms[measure].system_header_width(&header_style, default_begin_bar)
+                    })
+                    .max()
+                    .unwrap_or(0)
+            })
         })
         .collect();
     // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:153-225`):
@@ -724,22 +801,27 @@ pub fn compute_with_atoms(
         ignore_encoded_breaks,
         &mut leads,
     );
+    let system_visible: Vec<Vec<usize>> = systems
+        .iter()
+        .map(|system| visible_staves(system, all, spec))
+        .collect();
     let mut augmented = all.to_vec();
     for atoms in &mut augmented {
         for (atom, &lead) in atoms.iter_mut().zip(&leads) {
             atom.frame_lead = lead;
         }
     }
-    for system in &systems {
+    for (system_index, system) in systems.iter().enumerate() {
         // Clef and key again after a frame standing inside the system
         // (`systemlayout.cpp:210-215`).
+        let begin_bar = crate::decor::initial_barline_drawn(staffs, &system_visible[system_index]);
         for measure in system.first + 1..system.first + system.count {
             if leads[measure] == 0 || !all[0][measure].frame_header {
                 continue;
             }
             for (staff, atoms) in augmented.iter_mut().enumerate() {
                 if let Some(source) = all.get(staff) {
-                    atoms[measure] = source[measure].with_system_header();
+                    atoms[measure] = source[measure].with_system_header(&header_style, begin_bar);
                     atoms[measure].frame_lead = leads[measure];
                 }
             }
@@ -759,7 +841,7 @@ pub fn compute_with_atoms(
                     if let Some(segment) = start_key {
                         crate::system_header::drop_start_key(&mut source, segment);
                     }
-                    atoms[system.first] = source.with_system_header();
+                    atoms[system.first] = source.with_system_header(&header_style, begin_bar);
                     atoms[system.first].frame_lead = leads[system.first];
                 }
             }
@@ -924,11 +1006,11 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
     if overlap == 0 || canonical.len() == 1 && canonical[0].count == 0 {
         return canonical;
     }
-    let bottom = spec.page_height - spec.margin_bottom;
     let mut ranges = alloc::vec![canonical[0].clone()];
     let first = canonical[0].first;
     let mut previous: Vec<usize> = (first..first + canonical[0].count).collect();
     for page in 1.. {
+        let bottom = spec.page_bottom(page);
         let last = *previous.last().expect("a page always draws a system");
         let next = last + 1;
         if next >= systems.len() {
@@ -943,7 +1025,12 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
         // `max(staffUpperBorder, minTop())`. A one-system page repeats
         // nothing, so `drawn` can be empty.
         let top = drawn.first().map_or(0, |&system| systems[system].min_top);
-        let mut y = spec.margin_top + spec.staff_upper_border.max(top);
+        let top = if spec.header_footer.is_some() {
+            spec.staff_upper_border.max(top + spec.header_extra(page))
+        } else {
+            spec.staff_upper_border.max(top)
+        };
+        let mut y = spec.margin_top + top;
         for (index, &system) in drawn.iter().enumerate() {
             if index > 0 {
                 y += drawn_system_gap(systems, spec, drawn[index - 1], system);

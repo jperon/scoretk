@@ -83,9 +83,12 @@ mod grace_beams;
 pub mod hairpin_lines;
 pub mod hairpin_text;
 pub mod hairpins;
+pub mod header_footer;
+mod header_layout;
 pub mod identity;
 mod italic_text;
 mod justify;
+mod key_layout;
 mod key_naturals;
 pub mod layout;
 pub mod layout_data;
@@ -294,11 +297,21 @@ impl Engraver {
             spec.title_frame_height = 0;
             spec.descended_credits = Vec::new();
         }
+        // Page headers/footers are a page-mode feature
+        // (`headerfooterlayout.cpp:39-42`): screen and horizontal modes keep
+        // the previous output. The option is off by default.
+        if options.header_footer && !spec.screen && !options.one_system_per_page {
+            spec.header_footer = Some(header_footer::HeaderFooter::from_score(score));
+        }
         // Visibility and the resulting system heights are decided once in
         // `breaking::compute_with_atoms`, before pages are assigned; the
         // skylines below can only widen them.
         let (mut systems, mut atoms) =
             breaking::compute_with_atoms(&atoms, &spec, &staffs, options.ignore_encoded_breaks);
+        if spec.header_footer.is_some() {
+            let pages = breaking::page_count(&systems);
+            spec.set_header_footer_total_pages(pages);
+        }
         // After breaking, a rebuilt system-start atom must keep the
         // system-object directions of a hidden source staff
         // (`styledef.cpp:1155`, systemFlag): inject them per system so a
@@ -328,6 +341,16 @@ impl Engraver {
             vertical_frames::set_min_tops(&mut systems, &spec, &skylines, &canonical_pages);
         }
         breaking::repaginate(&mut systems, &spec);
+        if spec.header_footer.is_some() {
+            for _ in 0..3 {
+                let pages = breaking::page_count(&systems);
+                if spec.header_footer_total_pages() == pages {
+                    break;
+                }
+                spec.set_header_footer_total_pages(pages);
+                breaking::repaginate(&mut systems, &spec);
+            }
+        }
         vertical::distribute_all(&mut systems, &staffs, &spec);
         if options.one_system_per_page {
             breaking::one_system_per_page(&mut systems, &spec);

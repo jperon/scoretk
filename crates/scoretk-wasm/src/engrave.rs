@@ -209,6 +209,9 @@ fn engrave_options(
     if let Some(hide) = boolean(value, "hideEmptyStaves") {
         options.hide_empty_staves = hide;
     }
+    if let Some(draw) = boolean(value, "headerFooter") {
+        options.header_footer = draw;
+    }
     if let Some(hide) = condense(value) {
         // Verovio's `condense: "auto"` skips empty staves except on the first
         // system; `condenseFirstPage` is not meaningful in our layout.
