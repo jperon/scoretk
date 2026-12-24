@@ -5164,6 +5164,9 @@ Limits:
 - A figured bass on a tick without a chord or rest on its staff takes its
   duration from that tick, but only the staff's own segments are searched for
   the end of the line.
+- The engraver draws the expanded content of a measure repeat instead of the
+  repeat sign, so its figured bass is drawn too and may widen the staff
+  distance where MuseScore does not (`layout_elements`).
 - The note spacing of a small staff is not MuseScore's, so only positions
   relative to the notes agree there.
 
