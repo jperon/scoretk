@@ -792,6 +792,22 @@ impl EventSigns {
             .flat_map(|sign| sign.boxes.iter().copied())
     }
 
+    /// The display-list item ranges of the placed signs of this event.
+    pub(crate) fn item_ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.signs
+            .iter()
+            .map(|sign| (sign.item, sign.item + sign.items))
+    }
+
+    /// `SlurTieLayout::hasArticulationAbove` (`slurtielayout.cpp:1364-1385`)
+    /// for the drawn signs: an articulation not close to the note, or an
+    /// ornament, on the slur's side.
+    pub(crate) fn has_articulation_above(&self, slur_up: bool) -> bool {
+        self.signs
+            .iter()
+            .any(|sign| !sign.close && sign.up == slur_up)
+    }
+
     /// Moves a slur end past the signs next to the note on the slur's side of
     /// the chord.
     ///

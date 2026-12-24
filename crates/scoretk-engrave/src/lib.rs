@@ -92,6 +92,7 @@ pub mod parts;
 mod rests;
 pub mod screen;
 pub mod skyline;
+mod slur_collisions;
 mod slur_direction;
 mod snapping;
 pub mod spacing;

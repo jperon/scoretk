@@ -480,9 +480,6 @@ struct Anchor {
     stem: Option<(i32, i32)>,
 }
 
-/// `articulationClearance` of `SlurTieLayout::avoidCollisions`
-/// (`slurtielayout.cpp:1294`).
-const ARTICULATION_CLEARANCE: i32 = SP / 5;
 /// `slurTipInwardAdjust` of `fixArticulations` (`slurtielayout.cpp:852`).
 const SLUR_TIP_INSET: i32 = SP / 10;
 
@@ -513,6 +510,8 @@ pub(crate) fn place_system(
     part: usize,
     only: Option<CurveKind>,
     signs: &[EventSigns],
+    staff_index: usize,
+    lines: i32,
 ) -> Vec<PlacedSlur> {
     let mut slurs = Vec::new();
     let Some(first_atom) = atoms.first() else {
@@ -594,7 +593,10 @@ pub(crate) fn place_system(
             over_beams,
             &placed_notes,
             &placed_events,
+            events,
             signs,
+            staff_index,
+            lines,
         ));
     }
     slurs
@@ -613,7 +615,10 @@ fn place_curve(
     over_beams: bool,
     placed_notes: &[(NoteIdentity, PlacedNote)],
     placed_events: &[PlacedEvent],
+    events: &[(i32, &Atom)],
     signs: &[EventSigns],
+    staff_index: usize,
+    lines: i32,
 ) -> Option<PlacedSlur> {
     let inside = |measure: usize| measure >= first_measure && measure <= last_measure;
     let start_inside = inside(curve.start.measure);
@@ -661,10 +666,13 @@ fn place_curve(
     }
     // Slur ends sit on the noteheads themselves, on the curve's side; a tie
     // stays level with the head centres.
+    // `slurPos` (`slurtielayout.cpp:520-525, 568-572, 704-706`): a slur on the
+    // head side anchors 0.9 sp above/below the notehead centre; a tie stays
+    // level with the head centres.
     let head_offset = match curve.kind {
         CurveKind::Tie => 0,
-        CurveKind::Slur if curve.up => -HALF_SP,
-        CurveKind::Slur => HALF_SP,
+        CurveKind::Slur if curve.up => -9 * SP / 10,
+        CurveKind::Slur => 9 * SP / 10,
     };
     let mut start_y = start.stem.map_or(
         staff_y + start.dy + start.line * HALF_SP + head_offset,
@@ -674,10 +682,18 @@ fn place_curve(
         staff_y + end.dy + end.line * HALF_SP + head_offset,
         |point| point.1,
     );
+    // `slurPos` (`slurtielayout.cpp:568, 704`): the head-side anchor is the
+    // notehead centre, `hw * .5 + bboxXShift` (`Note::bboxXShift`,
+    // `dom/note.cpp:1102-1106`), not its outer edge. Ties keep their edges.
+    let head_mid = |head: &str| (head_right(head) + head_left(head)) / 2;
     let mut start_x = start.stem.map_or_else(
         || {
             if start.inside {
-                start.x + head_right(start.head)
+                start.x
+                    + match curve.kind {
+                        CurveKind::Slur => head_mid(start.head),
+                        CurveKind::Tie => head_right(start.head),
+                    }
             } else {
                 start.x
             }
@@ -687,7 +703,11 @@ fn place_curve(
     let mut end_x = end.stem.map_or_else(
         || {
             if end.inside {
-                end.x + head_left(end.head)
+                end.x
+                    + match curve.kind {
+                        CurveKind::Slur => head_mid(end.head),
+                        CurveKind::Tie => head_left(end.head),
+                    }
             } else {
                 end.x
             }
@@ -711,55 +731,40 @@ fn place_curve(
     if end_x - start_x < SP / 4 {
         return None;
     }
-    let mut extra = 0;
-    let mut outline = shape(
+    let outline = shape(
         curve.kind,
         (start_x, start_y),
         (end_x, end_y),
         curve.up,
-        extra,
+        0,
         over_beams,
     );
-    // Simple collision pass (`SlurTieLayout::avoidCollisions`,
-    // `slurtielayout.cpp:2883`): raise the slur above the notes it crosses,
-    // one shoulder step at a time instead of a full shape optimisation.
+    let mut outline = outline;
+    // `SlurTieLayout::avoidCollisions` + the slur branch of `computeBezier`
+    // (`slurtielayout.cpp:933-1125, 2723-2863`).
     if curve.kind == CurveKind::Slur {
-        // The signs of the chords under the slur, not of its own ends
-        // (`avoidCollisions`, `slurtielayout.cpp:1238-1243`).
-        let boxes: Vec<(i32, i32, i32, i32)> = signs
-            .iter()
-            .enumerate()
-            .filter(|&(index, _)| Some(index) != start_event && Some(index) != end_event)
-            .flat_map(|(_, chord)| chord.boxes())
-            .collect();
         // `Slur::isCrossStaff` (`slur.cpp:535-540`): a slur with both ends
         // on its own staff ignores the chords moved off it
         // (`slurtielayout.cpp:1198`).
         let cross_staff = start.dy != 0 || end.dy != 0;
-        for _ in 0..3 {
-            let raise = slur_clearance(
-                &outline,
-                curve.up,
-                placed_notes,
-                placed_events,
-                start_x,
-                end_x,
-                staff_y,
-                &boxes,
-                cross_staff,
-            );
-            if raise <= 0 {
-                break;
-            }
-            extra += raise;
-            outline = shape(
-                curve.kind,
-                (start_x, start_y),
-                (end_x, end_y),
-                curve.up,
-                extra,
-                over_beams,
-            );
+        if let Some(path) = crate::slur_collisions::resolve(
+            &out.items,
+            out,
+            events,
+            signs,
+            staff_index,
+            staff_y,
+            lines,
+            first_measure,
+            curve,
+            (start_x, start_y),
+            (end_x, end_y),
+            start_inside,
+            end_inside,
+            cross_staff,
+            over_beams,
+        ) {
+            outline = path;
         }
     }
     out.set_measure(curve.start.measure.clamp(first_measure, last_measure), part);
@@ -827,88 +832,6 @@ fn drawn_up(placed_events: &[PlacedEvent], index: usize) -> Option<bool> {
     event.stem.map(|(up, _)| up)
 }
 
-/// How much the slur shoulder must rise to clear the notes, stems and beams
-/// under it.
-#[allow(clippy::too_many_arguments)] // the obstacles of one curve
-fn slur_clearance(
-    path: &CurvePath,
-    up: bool,
-    notes: &[(NoteIdentity, PlacedNote)],
-    events: &[PlacedEvent],
-    start_x: i32,
-    end_x: i32,
-    staff_y: i32,
-    signs: &[(i32, i32, i32, i32)],
-    cross_staff: bool,
-) -> i32 {
-    let midpoint = |a: (i32, i32), b: (i32, i32)| ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
-    // Central cubic controls: the mean of the two thickened edges.
-    let c1 = midpoint(path.c1, path.back1);
-    let c2 = midpoint(path.c2, path.back2);
-    let margin = SP / 2;
-    let mut raise = 0;
-    let mut check = |x: i32, top: i32, bottom: i32, margin: i32| {
-        if x <= start_x + SP / 2 || x >= end_x - SP / 2 {
-            return;
-        }
-        let Some(y) = cubic_y_at(path.start, c1, c2, path.end, x) else {
-            return;
-        };
-        let needed = if up {
-            y - (top - margin)
-        } else {
-            (bottom + margin) - y
-        };
-        raise = raise.max(needed);
-    };
-    for (_, note) in notes {
-        if note.dy != 0 && !cross_staff {
-            continue;
-        }
-        let line_y = staff_y + note.dy + note.line * HALF_SP;
-        check(note.x, line_y - HALF_SP, line_y + HALF_SP, margin);
-    }
-    for event in events {
-        if event.dy != 0 && !cross_staff {
-            continue;
-        }
-        let Some(top_line) = event.notes.iter().map(|note| note.1).min() else {
-            continue;
-        };
-        let bottom_line = event
-            .notes
-            .iter()
-            .map(|note| note.1)
-            .max()
-            .unwrap_or(top_line);
-        check(
-            event.x,
-            staff_y + event.dy + top_line * HALF_SP - HALF_SP,
-            staff_y + event.dy + bottom_line * HALF_SP + HALF_SP,
-            margin,
-        );
-        // `slurPos` keeps the slur off the stems it crosses; a beamed stem
-        // ends on the beam's centre line, and the margin covers its half
-        // width (`beamWidth` 0.5 sp).
-        let Some((stem_up, stem_len)) = event.stem else {
-            continue;
-        };
-        if stem_up != up {
-            continue;
-        }
-        let anchor_line = if stem_up { bottom_line } else { top_line };
-        let tip =
-            staff_y + event.dy + anchor_line * HALF_SP + if stem_up { -stem_len } else { stem_len };
-        check(stem_x(event, stem_up), tip, tip, margin);
-    }
-    for &(left, top, right, bottom) in signs {
-        for x in [left, (left + right) / 2, right] {
-            check(x, top, bottom, ARTICULATION_CLEARANCE);
-        }
-    }
-    raise.max(0)
-}
-
 /// Horizontal centre of a chord's stem, as `place_chord` draws it
 /// (`tlayout.cpp:5180-5187`, `StemLayout::stemPos`).
 fn stem_x(event: &PlacedEvent, stem_up: bool) -> i32 {
@@ -921,6 +844,7 @@ fn stem_x(event: &PlacedEvent, stem_up: bool) -> i32 {
 }
 
 /// y of a cubic at the parameter whose x is closest to `target`.
+#[cfg(test)]
 fn cubic_y_at(
     p0: (i32, i32),
     p1: (i32, i32),
@@ -1181,7 +1105,7 @@ fn shoulder_width(kind: CurveKind, length: i32) -> i32 {
 /// Port of `SlurTieLayout::computeMidThickness` (`slurtielayout.cpp:3176-
 /// 3204`) with the 4.7.4 style widths: normal thickness `midWidth -
 /// endWidth`, tapering linearly to `0.15 sp - endWidth` below 4 sp.
-fn mid_thickness(length: i32) -> i32 {
+pub(crate) fn mid_thickness(length: i32) -> i32 {
     let normal = MID_WIDTH - END_WIDTH;
     let minimum = 3 * SP / 20 - END_WIDTH;
     if length >= SHORT_TIE_LIMIT {
@@ -1298,6 +1222,8 @@ mod tests {
             0,
             None,
             &[],
+            0,
+            5,
         );
         out.items
             .iter()
@@ -1405,9 +1331,17 @@ mod tests {
         let mut m = measure(0, Vec::new());
         m.curves.push(slur(0, 2, true));
         let path = slur_path(m, &[a, b], &[Some((false, 3072)), Some((false, 3072))], &[]);
-        assert_eq!(path.start.1, 1000 + 2 * HALF_SP - HALF_SP);
-        assert_eq!(path.start.0, 100 + head_right("noteheadBlack"));
-        assert_eq!(path.end.1, 1000 + 2 * HALF_SP - HALF_SP);
+        // `slurPos` anchors 0.9 sp above the head centre and `adjustEndPoints`
+        // snaps an endpoint closer than `staffLineMargin` to a staff line
+        // (`slurtielayout.cpp:568-572, 888-931`).
+        let margin = 0.175 + 0.5 * (crate::style::STAFF_LINE_WIDTH as f64 / SP as f64);
+        let snapped = 1000 - (margin * f64::from(SP)).round() as i32;
+        assert_eq!(path.start.1, snapped);
+        assert_eq!(
+            path.start.0,
+            100 + (head_right("noteheadBlack") + head_left("noteheadBlack")) / 2
+        );
+        assert_eq!(path.end.1, snapped);
     }
 
     #[test]
@@ -1435,8 +1369,10 @@ mod tests {
             stem,
         )
         .expect("curve over the middle stem");
-        // The three fixed-point iterations leave at most a small residual.
-        assert!(y <= tip - HALF_SP + SP / 8, "slur at {y}, stem tip {tip}");
+        // `addMinClearanceToShapes` pads a stem by `itemClearance` 0.1 sp
+        // (`slurtielayout.cpp:1295, 1305-1307`); the centre line also sits
+        // half the slur thickness above its lower edge.
+        assert!(y <= tip - SP / 4, "slur at {y}, stem tip {tip}");
     }
 
     fn measure(ordinal: usize, events: Vec<Atom>) -> MeasureAtom {
