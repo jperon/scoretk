@@ -96,6 +96,8 @@ pub enum ItemKind {
     Ornament,
     /// Fingering of a note, as Edwin text (`TDraw::draw(Fingering*)`).
     Fingering,
+    /// Figured bass, as MScoreBC glyphs (`TDraw::draw(FiguredBassItem*)`).
+    FiguredBass,
     /// N-olet: its number as Edwin text and/or its bracket
     /// (`TDraw::draw(const Tuplet*)`, `tdraw.cpp:3263-3300`).
     Tuplet,
@@ -144,6 +146,7 @@ impl ItemKind {
             Self::Articulation => "Articulation",
             Self::Ornament => "Ornament",
             Self::Fingering => "Fingering",
+            Self::FiguredBass => "FiguredBass",
             Self::Tuplet => "Tuplet",
             Self::Hairpin => "HairpinSegment",
             Self::Ottava => "OttavaSegment",

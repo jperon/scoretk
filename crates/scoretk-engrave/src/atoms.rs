@@ -33,9 +33,9 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
-    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, Fingering,
-    Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament, Placement,
-    RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
+    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
+    Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament,
+    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
     StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
     TupletNumberType, UserOffset,
 };
@@ -366,6 +366,8 @@ pub enum DirectionKind {
         glyph: &'static str,
         anchor: FermataAnchor,
     },
+    /// Figured bass (`Annotation::FiguredBass`), drawn as MScoreBC glyphs.
+    FiguredBass(FiguredBass),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
     /// MuseScore style that sets its point size (10, 11 or 10 pt,
@@ -3673,6 +3675,16 @@ fn compute_staff(
                                 offset: direction_offset(annotation.offset),
                             });
                         }
+                    }
+                    Annotation::FiguredBass(fb) => {
+                        directions.push(DirectionAtom {
+                            kind: DirectionKind::FiguredBass(fb.clone()),
+                            x,
+                            segment: seg,
+                            placement: annotation.annotation.placement(),
+                            measure: ordinal,
+                            offset: direction_offset(annotation.offset),
+                        });
                     }
                     _ => {}
                 }

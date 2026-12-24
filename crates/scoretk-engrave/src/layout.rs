@@ -4768,6 +4768,22 @@ fn place_directions(
                     staff_mag,
                 ));
             }
+            DirectionKind::FiguredBass(fb) => {
+                crate::figured_bass::place(
+                    out,
+                    fb,
+                    x,
+                    y,
+                    below,
+                    spec,
+                    events,
+                    direction.segment,
+                    measure,
+                    grids,
+                    measure_x,
+                    staff_mag,
+                );
+            }
             DirectionKind::StaffText { text, style } => {
                 // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
                 // is normal (`styledef.cpp:1316-1319`).

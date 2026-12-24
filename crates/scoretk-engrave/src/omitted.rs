@@ -444,7 +444,13 @@ impl Walk<'_> {
                 };
                 (fermata.visible && (!glyph || folded)).then_some("fermata")
             }
-            Annotation::FiguredBass(_) => Some("figured-bass"),
+            Annotation::FiguredBass(fb) => {
+                if crate::figured_bass::draws(fb) {
+                    None
+                } else {
+                    Some("figured-bass")
+                }
+            }
             Annotation::TremoloBar(_) => Some("tremolo-bar"),
             Annotation::Other { .. } => Some("annotation"),
         };

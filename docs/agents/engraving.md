@@ -5032,3 +5032,34 @@ Limits:
 - `ExportMusicXml::pedal`'s `change` type and the import's hooks and stop text
   are not ported.
 - A font size changed in the middle of a line is not drawn.
+
+## 79. Figured bass
+
+Figured bass (`Annotation::FiguredBass`) is drawn in the bundled MScoreBC
+font (OFL 1.1), generated under the `fb.` prefix in `crates/scoretk-smufl/src/glyphs.rs`.
+
+Rules (port of `TLayout::layoutFiguredBass*` and `TDraw::draw(FiguredBassItem*)`):
+
+- The chain of signs for one item is: parenthesis 1, prefix, parenthesis 2,
+  digit (combined with a cross/backslash/slash when the digit is below 10 and
+  there is no parenthesis 3), parenthesis 3, non-combining suffix, parenthesis 4.
+- The `[x1, x2]` interval (the digit alone, or the prefix when there is no
+  digit) is centred on `noteheadBlack/2` relative to the segment x.
+- Items stack vertically with an interline of exactly 1 em; the baseline sits
+  820/1024 em below the top of each line.
+- Vertical base position is 6 sp below the top line (or above, when
+  `place_above`); final placement goes through `Autoplace::autoplaceSegmentElement`
+  against the staff silhouette.
+- A continuation line is drawn for `cont_line != None`, from the text width
+  (plus 0.1875 sp when there is text) to the segment at the end of the
+  duration.
+- A figured bass with no readable signs (empty items and no line) stays omitted.
+
+Measured against the reference: positions within 0.1 sp in x and y for the
+supplied witness.
+
+Limits:
+- Contination-line end parentheses (`parenth5`) and extended cont lines across
+  systems are not drawn.
+- Historic styles are not generated.
+- Cont line length is approximated to the next segment's x.
