@@ -227,7 +227,11 @@ pub(crate) fn read_instrument(reader: &Reader, node: &Node) -> Instrument {
         .child("instrumentId")
         .map(Node::trimmed_text)
         .unwrap_or_default();
+    // The raw attribute: the deduction of a missing identifier from
+    // `<instrumentId>` (`Instrument::updateInstrumentId`) is not ported.
+    let musescore_id = Some(attribute_id.clone());
     let mut instrument = Instrument {
+        musescore_id,
         id: if musicxml_id.is_empty() {
             // L'identifiant d'attribut n'est un identifiant MusicXML que pour
             // les fichiers qui n'en écrivent pas ; il sert surtout de repli

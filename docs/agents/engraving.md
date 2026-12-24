@@ -4665,3 +4665,29 @@ Not ported: the beam mode and beam direction of a grace note (the model has
 none), cross-staff grace beams, `calc4BeamsException`, the acciaccatura slash,
 the placement of the grace notes written after their main note (still
 provisional, so their beam follows that stacking).
+
+## 68. Vocal instruments (engrave-vocal, 2026-12-23)
+
+The dynamics of a vocal staff go above it (`dom/engravingitem.cpp`
+`setPlacementBasedOnVoiceAssignment`). Vocal means `Instrument::isVocalInstrument`
+(`dom/instrument.cpp:792`): family `voices` or `voice-groups` of the template
+named by the `id` attribute of `<Instrument>`, not by the MusicXML
+`<instrumentId>`. The readers keep that attribute in `Instrument::musescore_id`
+and the engraver looks it up in `instruments::VOCAL_TEMPLATE_IDS` (generated
+from the 4.7.4 `instruments.xml`). `None` (MusicXML, LilyPond…) keeps the
+`voice*` sound test.
+
+The rule only holds for files of version 4.40 or later: MuseScore 4.7.4 fixes
+the direction of the dynamics and hairpins of an older file when reading it, so
+`read_score` clears `dynamics_above_vocal_staves` below 4.40, whatever the style
+says; an explicit `<placement>` is kept. Measured with `mscore` 4.7.4 (the C++
+line doing it was not found): `testHairpinDynamics` (3.x) keeps 11 directions
+below with no `id`, `voice`, `soprano` or `piano`, and gets 11 above with
+`voice` and the version set to 4.60; `copypaste_parts` with `voice` behaves as a
+flute in 4.00-4.20 (3 above, 5 below) and as vocal in 4.40-4.60 (6 above, 2
+below); a resaved 3.5 file has `<direction>down</direction>` on the dynamic.
+
+Not ported: `Instrument::updateInstrumentId`, which deduces a missing `id` from
+`<instrumentId>`; a 4.40+ file without the attribute is taken as not vocal
+(unmeasured). The MSCX writer puts `musescore_id` back in the `id` attribute, so
+the template id survives a round trip.

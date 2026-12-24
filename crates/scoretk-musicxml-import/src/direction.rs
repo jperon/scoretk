@@ -1058,6 +1058,7 @@ fn read_instrument_change(
         return;
     };
     let mut instrument = Instrument {
+        musescore_id: None,
         id: data.sound.clone(),
         long_name: data.name.clone(),
         short_name: String::new(),
