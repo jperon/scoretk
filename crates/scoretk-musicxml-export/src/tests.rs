@@ -595,7 +595,7 @@ fn defaults_de_page_et_credits_positionnes() {
     ));
     assert!(xml.contains(
         "<credit-words default-x=\"600.17\" default-y=\"85.71\" justify=\"center\" \
-         valign=\"bottom\" font-size=\"8\">© 2026</credit-words>"
+         valign=\"bottom\" font-size=\"9\">© 2026</credit-words>"
     ));
 }
 
@@ -2156,7 +2156,7 @@ fn credits_et_metadonnees_de_page_de_titre() {
     assert!(xml.contains("<credit-type>rights</credit-type>"));
     assert!(xml.contains(
         "<credit-words default-x=\"600.17\" default-y=\"85.71\" justify=\"center\" \
-         valign=\"bottom\" font-size=\"8\">© 2026</credit-words>"
+         valign=\"bottom\" font-size=\"9\">© 2026</credit-words>"
     ));
 }
 

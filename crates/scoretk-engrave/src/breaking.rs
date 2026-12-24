@@ -490,8 +490,14 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
-    // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`.
-    let bottom = spec.page_height - spec.margin_bottom;
+    if spec.header_footer.is_some() && spec.title_frame_height == 0 {
+        // `pagelayout.cpp:186-203`: a page's first system clears the header
+        // extension and padding.
+        y += spec.header_extra(0);
+    }
+    // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`, less the
+    // footer extension and padding (`:258-272`).
+    let mut bottom = spec.page_bottom(page);
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     for (index, system) in systems.iter_mut().enumerate() {
         let mut distance = if system.y == 0 && system.first == 0 {
@@ -514,10 +520,18 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
             && system.first > 0
         {
             page += 1;
-            // // Port of `pagelayout.cpp:179`: the first system of a page
-            // starts below `staffUpperBorder`, and no system distance is
-            // added above it.
-            y = spec.margin_top + spec.staff_upper_border;
+            bottom = spec.page_bottom(page);
+            // // Port of `pagelayout.cpp:179,196-201`: the first system of a
+            // page starts below `staffUpperBorder`, and no system distance is
+            // added above it. A header adds its extension and padding to the
+            // top ink (`:199-201`).
+            let top = if spec.header_footer.is_some() {
+                spec.staff_upper_border
+                    .max(system.min_top + spec.header_extra(page))
+            } else {
+                spec.staff_upper_border
+            };
+            y = spec.margin_top + top;
             distance = 0;
         }
         y += distance;
@@ -545,32 +559,48 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     // `pagelayout.cpp:139,264`: the page ends at its bottom margin, and the
     // fit test reserves `max(minBottom, staffLowerBorder)` below the incoming
     // system (`:262`).
-    let bottom = spec.page_height - spec.margin_bottom;
     if !spec.vertical_frames.is_empty() {
         crate::vertical_frames::arrange(systems, spec, &gaps);
         return;
     }
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
+    let mut bottom = spec.page_bottom(page);
     // Keep the first system where the skyline pass put it: the distance below
     // the title frame already includes the top staff's north skyline
     // (`systemlayout.cpp:2906-2913`). Without a frame, the top margin is the
     // floor and the north skyline can still push the system down
-    // (`pagelayout.cpp:196-201`).
-    let mut y = systems[0].y.max(spec.margin_top + systems[0].min_top);
+    // (`pagelayout.cpp:196-201`). A header adds its extension and padding
+    // (`:199-201`).
+    let mut y = systems[0].y.max(
+        spec.margin_top
+            + systems[0].min_top
+            + if spec.header_footer.is_some() {
+                spec.header_extra(0)
+            } else {
+                0
+            },
+    );
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
             let extent = system.height + system.min_bottom.max(spec.staff_lower_border);
             if forced[index - 1] || y + gap + extent >= bottom {
                 page += 1;
+                bottom = spec.page_bottom(page);
                 // A page starts at its top border: the system distance only
                 // separates systems that share a page. // Port of
                 // `PageLayout::collectPage` (`pagelayout.cpp:196-201`):
                 // `distance = max(staffUpperBorder, curSystem->minTop())`,
                 // where `minTop()` is the highest ink above the top staff
                 // (`dom/system.cpp:909-918`).
-                y = spec.margin_top + spec.staff_upper_border.max(system.min_top);
+                let top = if spec.header_footer.is_some() {
+                    spec.staff_upper_border
+                        .max(system.min_top + spec.header_extra(page))
+                } else {
+                    spec.staff_upper_border.max(system.min_top)
+                };
+                y = spec.margin_top + top;
                 gap = 0;
             }
             y += gap;
@@ -924,11 +954,11 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
     if overlap == 0 || canonical.len() == 1 && canonical[0].count == 0 {
         return canonical;
     }
-    let bottom = spec.page_height - spec.margin_bottom;
     let mut ranges = alloc::vec![canonical[0].clone()];
     let first = canonical[0].first;
     let mut previous: Vec<usize> = (first..first + canonical[0].count).collect();
     for page in 1.. {
+        let bottom = spec.page_bottom(page);
         let last = *previous.last().expect("a page always draws a system");
         let next = last + 1;
         if next >= systems.len() {
@@ -943,7 +973,12 @@ pub fn page_ranges(systems: &[SystemPlan], spec: &PageSpec, overlap: usize) -> V
         // `max(staffUpperBorder, minTop())`. A one-system page repeats
         // nothing, so `drawn` can be empty.
         let top = drawn.first().map_or(0, |&system| systems[system].min_top);
-        let mut y = spec.margin_top + spec.staff_upper_border.max(top);
+        let top = if spec.header_footer.is_some() {
+            spec.staff_upper_border.max(top + spec.header_extra(page))
+        } else {
+            spec.staff_upper_border.max(top)
+        };
+        let mut y = spec.margin_top + top;
         for (index, &system) in drawn.iter().enumerate() {
             if index > 0 {
                 y += drawn_system_gap(systems, spec, drawn[index - 1], system);
