@@ -197,7 +197,7 @@ fn is_break_type(annotation: &Annotation) -> bool {
 }
 
 /// `MeasureLayout::validMMRestMeasure` (`measurelayout.cpp:580-641`).
-fn valid_mmrest_measure(score: &Score, index: usize) -> bool {
+pub fn valid_mmrest_measure(score: &Score, index: usize) -> bool {
     let measure = &score.measures[index];
     if measure.is_irregular() || measure.measure_repeat.is_some() {
         return false;

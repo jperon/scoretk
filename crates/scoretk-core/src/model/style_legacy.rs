@@ -46,6 +46,8 @@ const UP_TO_301: &[(&str, &str)] = &[
     // `v302.mss:132` has the 4.x 0.175 sp.
     ("bracketedAccidentalPadding", "0"),
     ("barAccidentalDistance", "0.3"),
+    ("endBarWidth", "0.5"),
+    ("endBarDistance", "0.73"),
     ("noteBarDistance", "1"),
     ("dotNoteDistance", "0.35"),
     ("dotDotDistance", "0.5"),
@@ -78,6 +80,7 @@ const V1: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v2.mss` (1.15–2.06), over [`UP_TO_301`].
 const V2: &[(&str, &str)] = &[
     ("barNoteDistance", "1.2"),
+    ("endBarDistance", "0.63"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.25"),
 ];
@@ -114,6 +117,7 @@ const V302: &[(&str, &str)] = &[
     ("footerFontSize", "9"),
     ("hairpinHeight", "1.15"),
     ("barNoteDistance", "1.3"),
+    ("endBarDistance", "0.7"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.2"),
     ("measureNumberFontSpatiumDependent", "0"),
@@ -172,6 +176,13 @@ mod tests {
         assert_eq!(style(206).bar_note_distance_sp, 1.2);
         assert_eq!(style(301).bar_note_distance_sp, 1.0);
         assert_eq!(style(302).bar_note_distance_sp, 1.3);
+        assert_eq!(style(301).end_bar_width_sp, 0.5);
+        assert_eq!(style(301).end_bar_distance_sp, 0.73);
+        assert_eq!(style(206).end_bar_distance_sp, 0.63);
+        assert_eq!(style(302).end_bar_width_sp, 0.55);
+        assert_eq!(style(302).end_bar_distance_sp, 0.7);
+        assert_eq!(style(400).end_bar_distance_sp, 0.37);
+        assert_eq!(style(301).system_header_distance_sp, 2.5);
         assert_eq!(style(301).title_font_size, 24.0);
         assert_eq!(style(302).title_font_size, 22.0);
         for version in [114, 206, 301] {
@@ -188,6 +199,14 @@ mod tests {
         assert_eq!(style(301).volta_offset_y_sp, 1.9);
         assert_eq!(style(302).volta_hook_sp, 2.2);
         assert_eq!(style(302).volta_line_width_sp, 0.11);
+        // The legacy files leave the open-line margins unset, so the 4.7.4
+        // defaults (`styledef.cpp:576-578`) apply to every generation.
+        for version in [114, 206, 207, 301, 302, 366, 400, 470] {
+            let style = style(version);
+            assert_eq!(style.header_to_line_start_distance_sp, 1.0);
+            assert_eq!(style.line_end_to_barline_distance_sp, 0.25);
+            assert_eq!(style.barline_to_line_start_distance_sp, 0.65);
+        }
         // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
         // and the 4.x defaults write 0.175.
         assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);
