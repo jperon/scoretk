@@ -140,8 +140,14 @@ pub(crate) fn read_tbox(node: &Node, measure_index: usize, below: bool) -> Optio
         if below {
             tbox.placement = scoretk_core::model::Placement::Below;
         }
-        // Style « Frame » de MuseScore 3.x : 12 points.
-        tbox.font_size = Some(12.0);
+        // Style « Frame » de MuseScore 3.x : 12 points (`<size>` explicite lu
+        // comme dans `TRead::readProperties(TextBase*)`).
+        tbox.font_size = Some(
+            text_node
+                .child("size")
+                .and_then(|size| size.trimmed_text().parse().ok())
+                .unwrap_or(12.0),
+        );
         if let Some(offset) = text_node.child("offset") {
             if offset
                 .attr("y")

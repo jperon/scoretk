@@ -98,6 +98,7 @@ mod rests;
 pub mod screen;
 mod side_shapes;
 pub mod skyline;
+mod slur_collisions;
 mod slur_direction;
 mod snapping;
 pub mod spacing;

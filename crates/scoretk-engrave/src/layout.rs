@@ -6084,6 +6084,8 @@ pub fn build_page_with_skylines(
                     part,
                     only,
                     signs,
+                    staff_index,
+                    i32::from(lines),
                 )
             };
             // The bars of a tremolo, part of the chord shape too.

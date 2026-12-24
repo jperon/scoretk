@@ -105,11 +105,14 @@ elements that the reader re-reads to reconstruct that same model:
   reconstructed, `&quot;` entities preserved, `<sym>` restored), tempos,
   rehearsal marks, instrument changes, chord symbols (`harmonyType`, degrees),
   figured bass, vibrato bars;
-- **frames**: credits (`<VBox>` per page, height, style, alignment), `TBox`
-  texts (above or below the measure, font size). The reader's `page_count`
-  includes every page break, but the writer subtracts the breaks carried by
-  measures before emitting padding `<VBox>` frames, so an explicit
-  `<subtype>page</subtype>` is not duplicated.
+- **frames**: when `Engraving::vertical_frames` is non-empty, the writer emits
+  one `<VBox>` per `Vertical` frame (height, gaps, margins, breaks, all its
+  credits) and one `<TBox>` per `Text` frame, in order before each measure and
+  for trailing frames; frame-carried page breaks, section breaks, credits and
+  `TBox` texts are not written a second time. Credits that no frame covers
+  (LilyPond, MusicXML, ABC…) keep the legacy `<VBox>` per credit path, and
+  when `vertical_frames` is empty the output is unchanged. When frames carry
+  the page breaks, the trailing `<VBox>` page padding accounts for them.
 
 Positions are written as exact fractions (`<location><fractions>`), which
 avoids any loss on n-tuplets (3, 5, 7…), unlike an integer `<tick>`.
@@ -1247,3 +1250,43 @@ Les deux tests réduits ont été écrits avant le correctif et constatés en
 style `.mscx` natif et le texte des `<metaTag>` est conservé tel quel par
 MuseScore. Le rapport complet est dans `docs/agents/model-modularisation.md`
 §11.9.
+
+## 9. Vertical and text frames
+
+`crates/scoretk-musescore-export/src/write/vframewrite.rs` writes
+`Engraving::vertical_frames` once the model has been read from `.mscx`:
+
+- a `Vertical` frame becomes one `<VBox>` whose box properties follow
+  `TWrite::writeProperties(const Box*)` (`engraving/rw/write/twrite.cpp:852-868`):
+  `height` (forced for a `VBox`, `:858`), `topGap`, `bottomGap`, `leftMargin`,
+  `rightMargin`, `topMargin`, `bottomMargin`; defaults are omitted
+  (`rw/xmlwriter.cpp:101-146`, `dom/box.cpp:248-271`), the `TBox` height default
+  is `1_sp` (`dom/box.cpp:1052-1060`);
+- `LayoutBreak` children follow the same box, `<=` one per break, with
+  `startWithMeasureOne=0` when the following measure keeps its numbering
+  (`rw/write/twrite.cpp:2194-2206`, `dom/property.cpp:137,459`);
+- every credit of the frame's `first_credit..first_credit + credit_count` is
+  written as a `<Text>` child (`style`, `size`, combined `align` names from
+  `types/typesconv.cpp:661-701`, `text`; `rw/write/twrite.cpp:1320-1351`);
+- a `Text` frame becomes one `<TBox>` carrying its `FrameText`s, with
+  `offset y=1` when its paired `TboxText` is below the previous measure
+  without a page break, `style=frame`, optional `size` and `align`;
+- `TBox` frames and their `tbox_texts`, frame credits and `credits`, and frame
+  breaks and `section_break_before` / `page_break` are paired so nothing is
+  written twice; uncovered credits and text frames keep the legacy path.
+
+Reader fixes needed for the round trip: a `TBox` without `<height>` now starts
+at its C++ default `1_sp` in both readers (it previously inherited the `VBox`
+default `10_sp`); the 3.x reader defaults `Frame` text size to 12 pt in
+`FrameText` too (it already did for `TboxText`) and reads an explicit
+`<size>` in `TboxText`.
+
+Limits (data the reader does not keep, not needed by the MusicXML export or
+the engraver): `boxAutoSize`, `sizeIsSpatiumDependent`,
+`paddingToNotationAbove/Below`, `eid`, `excludeFromParts`, text `family` and
+`bold`/`italic` attributes, `LayoutBreak` pause / `startWithLongNames` /
+`firstSystemIndentation` / `showCourtesy`, and the child order between
+`LayoutBreak` and `Text` inside a frame. The full `Score` round trip of a 3.x
+file with frames (`testTboxWords1.mscx`) still differs outside the frames
+because of pre-existing losses (staff-text offsets, legacy hairpin positions);
+the frame, credit and `tbox_texts` lists themselves round-trip identically.
