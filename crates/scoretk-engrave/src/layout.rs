@@ -8644,6 +8644,8 @@ mod tests {
             number_type: scoretk_core::model::TupletNumberType::Number,
             bracket: None,
             placement: None,
+            user_p1: Default::default(),
+            user_p2: Default::default(),
             hooks: 1,
             first: true,
             last: true,

@@ -128,7 +128,9 @@ pub(crate) fn place_system(
             }
         }
     }
-    for (id, members) in groups {
+    // Inner n-olets first (`layoutTupletAndNestedTuplets`,
+    // `tupletlayout.cpp:94-109`): the outer bracket then sees them.
+    for (id, members) in crate::tuplet_autoplace::order_groups(groups, events) {
         let first = members[0];
         let last = *members.last().unwrap();
         let entry = |index: usize| {
@@ -729,6 +731,9 @@ fn layout_tuplet(
         };
         p2.0 = events[cr2].0 + scale(width) + note_right;
     }
+    // `tupletlayout.cpp:533-534`: user offsets added before `l2l`/`l2r` and
+    // before the number and slope follow from p1/p2.
+    crate::tuplet_autoplace::apply_user_points(&mut p1, &mut p2, tuplet.user_p1, tuplet.user_p2);
     // `:537-543`: away from the staff by the head/stem distance. The parent
     // offset (`mp`) and `staffOffsetY` are already folded into our page
     // coordinates and staff magnitude.
@@ -985,6 +990,8 @@ mod tests {
                     number_type,
                     bracket: None,
                     placement: None,
+                    user_p1: Default::default(),
+                    user_p2: Default::default(),
                     hooks: 1,
                     first,
                     last,
@@ -1016,6 +1023,8 @@ mod tests {
             number_type: TupletNumberType::Number,
             bracket: None,
             placement: None,
+            user_p1: Default::default(),
+            user_p2: Default::default(),
             hooks: 1,
             first: true,
             last: true,

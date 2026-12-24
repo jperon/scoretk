@@ -126,6 +126,7 @@ mod timesig;
 mod timetick;
 mod tremolos;
 pub mod tuplet;
+mod tuplet_autoplace;
 pub mod vertical;
 mod vertical_frames;
 mod voices;
