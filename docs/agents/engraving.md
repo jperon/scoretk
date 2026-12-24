@@ -6128,3 +6128,29 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 `line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
+
+## 99. Hauteur écrite des instruments transpositeurs (engrave-written-tpc)
+
+**Règle** (`dom/note.cpp`, 4.7.4) : en hauteur écrite, la ligne vient de
+`absStep(tpc(), epitch())` (`:2140`), où `tpc()` est `tpc2` (`:825-828`) et
+`epitch()` la hauteur moins l'intervalle chromatique de l'instrument
+(`:1606-1610`, `:2618-2621`). Le graveur prenait le tpc de concert avec la
+hauteur écrite. `written_pitch.rs` est désormais le seul lieu de cette règle :
+têtes (`note_atoms`), sens de hampe de la passe d'espacement
+(`chord_stem_up`), lignes de l'espacement et des liaisons de tenue.
+`transpose_semitones` s'applique à la note écrite. Un `tpc_transposed`
+invalide retombe sur `tpc`, comme l'export MusicXML.
+
+**Limites constatées**
+
+- L'armure gravée reste `concert_key` : sur une portée transpositrice lue d'un
+  `.mscx` 3.x (`testMultiInstrumentPart3`, référence à 3 bémols), l'armure
+  écrite manque. Avant la 4.10 le lecteur 4.x range la valeur écrite dans
+  `concert_key` (`part-textlines`), d'où un rendu juste : corriger les deux
+  ensemble.
+- La transposition est celle de la partie, pas `instrument(tick)` : après un
+  changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
+- La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
+  issue de LilyPond) suit maintenant les hampes écrites ; sur
+  `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
+  3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.

@@ -114,6 +114,7 @@ pub mod vertical;
 mod vertical_frames;
 mod voices;
 mod volta;
+mod written_pitch;
 
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use breaking::SystemPlan;
