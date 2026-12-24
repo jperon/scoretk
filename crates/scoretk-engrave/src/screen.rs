@@ -141,6 +141,7 @@ impl PageSpec {
             // left room for a single system per page.
             staff_upper_border: 0,
             staff_lower_border: 0,
+            screen: true,
             ..Self::default()
         }
     }

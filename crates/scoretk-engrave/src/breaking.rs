@@ -67,6 +67,10 @@ pub struct SystemPlan {
     /// exhausted, MuseScore shrinks every chord/rest segment itself
     /// (`segment.setWidth(w * widthReduction)`), fixed segments excluded.
     pub min_scale: i32,
+    /// Width the measures of a justified system add up to, to the unit
+    /// (`crate::justify`); `None` for a system left at its natural width or
+    /// overflowing.
+    pub justify_to: Option<i32>,
     /// Distance of the system's top staff line from the page top.
     pub y: i32,
     /// Page that holds this system (0-based).
@@ -111,6 +115,26 @@ pub struct SystemPlan {
     pub visible_staves: Vec<usize>,
 }
 
+/// [`collect_systems_leading`] for atoms without horizontal frames.
+#[cfg(test)]
+fn collect_systems(
+    atoms: &[MeasureAtom],
+    headers: &[i32],
+    spec: &PageSpec,
+    staffs: &[crate::staffs::StaffInfo],
+    ignore_encoded_breaks: bool,
+) -> Vec<SystemPlan> {
+    let mut leads = alloc::vec![0; atoms.len()];
+    collect_systems_leading(
+        atoms,
+        headers,
+        spec,
+        staffs,
+        ignore_encoded_breaks,
+        &mut leads,
+    )
+}
+
 /// // Port of `SystemLayout::collectSystem` (`:206-225`): append measures
 /// until the system's natural width exceeds the printable width, or a line
 /// break ends it. At least one measure is kept even if it is too wide.
@@ -130,15 +154,19 @@ pub struct SystemPlan {
 /// others. Deciding the header together with the break avoids the
 /// oscillation of a fixed-point pass: a header that pushes a measure to the
 /// next system must not stay on the measure it left behind.
-fn collect_systems(
+fn collect_systems_leading(
     atoms: &[MeasureAtom],
     headers: &[i32],
     spec: &PageSpec,
     staffs: &[crate::staffs::StaffInfo],
     ignore_encoded_breaks: bool,
+    leads: &mut [i32],
 ) -> Vec<SystemPlan> {
     let mut systems = Vec::new();
     let mut first = 0;
+    // Index of a measure whose leading frame already stayed at the end of the
+    // previous system.
+    let mut frame_taken = usize::MAX;
     while first < atoms.len() {
         // `collectSystem` (`systemlayout.cpp:109-122`) sets `firstSystem` for
         // the system it is about to build from the preceding measure's
@@ -169,6 +197,29 @@ fn collect_systems(
                 Some(opening) if count == 0 => opening,
                 _ => &atoms[first + count],
             };
+            // A frame is a measure base of its own (`collectSystem`,
+            // `systemlayout.cpp:165-206`): in front of the next measure it
+            // stays in this system if it fits, even when that measure does
+            // not; after a break it opens the next system.
+            let previous_break = count > 0
+                && (atoms[first + count - 1].line_break
+                    || atoms[first + count - 1].page_break
+                    || atoms[first + count - 1].section_break)
+                && !ignore_encoded_breaks;
+            let frame = if frame_taken == first + count {
+                0
+            } else {
+                atom.frame_before
+            };
+            if count > 0 && frame > 0 {
+                if previous_break || width + frame > printable {
+                    break;
+                }
+                width += frame;
+                fixed_extra += frame;
+                frame_taken = first + count;
+            }
+            let inside = count > 0 && frame > 0;
             // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:
             // 153-225`): append measures until the measured width reaches
             // the printable width. The former 3/5 discount for multi-staff
@@ -190,17 +241,25 @@ fn collect_systems(
                     0
                 }
             } else {
-                -atom.header_width
+                // The measure after a frame draws clef and key again
+                // (`systemlayout.cpp:210-215`, `addSystemHeader`).
+                if inside && atom.frame_header {
+                    headers.get(first + count).copied().unwrap_or(0) - atom.header_width
+                } else {
+                    -atom.header_width
+                }
             };
+            // A leading frame is part of the system it opens.
+            let lead = if count == 0 { frame } else { 0 };
             // The end bar line is a rigid part of the measure; a start repeat
             // here takes over the previous measure's plain one.
             let mut bar = crate::barline_width::width(atom.end_bar);
-            if count > 0 {
+            if count > 0 && !inside {
                 let previous = atoms[first + count - 1].end_bar;
                 bar -= crate::barline_width::width(previous)
                     - crate::barline_width::end_width(previous, atom.start_bar);
             }
-            let break_width = atom.width + bar + header;
+            let break_width = lead + atom.width + bar + header + atom.frame_after;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -222,7 +281,8 @@ fn collect_systems(
             let tail = crate::courtesy::system_end_extra(atom);
             let over = width + break_width + tail > printable;
             let (fixed, minimum, spring) = crate::layout::stretch_budget(atom);
-            let proj_fixed_extra = fixed_extra + (fixed + header).max(0) + bar;
+            let proj_fixed_extra =
+                fixed_extra + (fixed + header).max(0) + bar + lead + atom.frame_after;
             let proj_minimum_sum = minimum_sum + minimum;
             let proj_stretch_sum = stretch_sum + spring;
             let proj_available = printable - proj_fixed_extra - proj_minimum_sum - tail;
@@ -234,6 +294,9 @@ fn collect_systems(
             if count > 0 && (encoded_break || (over && !squeezable)) {
                 break;
             }
+            // Recorded for `shared_measures`; a frame left at the end of the
+            // previous system takes no room here.
+            leads[first + count] = if count == 0 { lead } else { frame };
             fixed_extra = proj_fixed_extra;
             minimum_sum = proj_minimum_sum;
             stretch_sum = proj_stretch_sum;
@@ -340,7 +403,26 @@ fn collect_systems(
             (1024, 1024)
         };
         let scale = if ragged { scale.min(1024) } else { scale };
+        // The force reaches the target width, except where a floor stops it
+        // (`SQUEEZE_FLOOR`, a spring already at zero, a ragged cap).
+        let reaches_target = justify
+            && span_total > 0
+            && available > 0
+            && min_scale == 1024
+            && if available >= span_total {
+                !ragged
+            } else {
+                scale < 1024 && available >= minimum_sum
+            };
         systems.push(SystemPlan {
+            // A trailing frame takes its room after the last measure.
+            justify_to: reaches_target.then(|| {
+                let trailing: i32 = atoms[first..first + count]
+                    .iter()
+                    .map(|atom| atom.frame_after)
+                    .sum();
+                printable - trailing
+            }),
             first,
             count,
             first_system,
@@ -401,6 +483,9 @@ fn visible_staves(system: &SystemPlan, all: &[Vec<MeasureAtom>], spec: &PageSpec
 /// (`systemlayout.cpp:2900-2991`: 8.5 sp for one staff with no spacers) and
 /// a page break once the next system would cross the bottom margin.
 fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
+    if !spec.vertical_frames.is_empty() {
+        return crate::vertical_frames::arrange(systems, spec, &[]);
+    }
     let mut page = 0;
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
@@ -461,6 +546,10 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     // fit test reserves `max(minBottom, staffLowerBorder)` below the incoming
     // system (`:262`).
     let bottom = spec.page_height - spec.margin_bottom;
+    if !spec.vertical_frames.is_empty() {
+        crate::vertical_frames::arrange(systems, spec, &gaps);
+        return;
+    }
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
     // Keep the first system where the skyline pass put it: the distance below
@@ -619,15 +708,36 @@ pub fn compute_with_atoms(
     // that measure opens the system being measured. No fixed-point pass is
     // needed: the decision is made while the system is built, so a measure
     // that is pushed to the next system cannot leave its header behind.
-    let mut systems = collect_systems(
+    let mut leads = alloc::vec![0; all[0].len()];
+    let mut systems = collect_systems_leading(
         &merged_score(all),
         &headers,
         spec,
         staffs,
         ignore_encoded_breaks,
+        &mut leads,
     );
     let mut augmented = all.to_vec();
+    for atoms in &mut augmented {
+        for (atom, &lead) in atoms.iter_mut().zip(&leads) {
+            atom.frame_lead = lead;
+        }
+    }
     for system in &systems {
+        // Clef and key again after a frame standing inside the system
+        // (`systemlayout.cpp:210-215`).
+        for measure in system.first + 1..system.first + system.count {
+            if leads[measure] == 0 || !all[0][measure].frame_header {
+                continue;
+            }
+            for (staff, atoms) in augmented.iter_mut().enumerate() {
+                if let Some(source) = all.get(staff) {
+                    atoms[measure] = source[measure].with_system_header();
+                    atoms[measure].frame_lead = leads[measure];
+                }
+            }
+            align_headers(&mut augmented, measure);
+        }
         if system.first > 0 && system.first < all[0].len() {
             // Each staff keeps its own clef/key header, built from its
             // own default clef and key (`measurelayout.cpp:2530-2660`).
@@ -642,6 +752,7 @@ pub fn compute_with_atoms(
                         crate::system_header::drop_start_key(&mut source, segment);
                     }
                     atoms[system.first] = source.with_system_header();
+                    atoms[system.first].frame_lead = leads[system.first];
                 }
             }
             align_headers(&mut augmented, system.first);
@@ -893,6 +1004,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
                         shared_head: false,
@@ -1225,6 +1337,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height,
@@ -1255,6 +1368,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height,
@@ -1301,6 +1415,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height: 4 * SP,
@@ -1331,6 +1446,7 @@ mod tests {
             first_system: first == 0,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -1381,6 +1497,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height: 4 * SP,
@@ -1434,6 +1551,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height: 4 * SP,
@@ -1467,6 +1585,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height,
@@ -1658,6 +1777,7 @@ mod option_tests {
             first_system: index == 0,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y: 100 * index as i32,
             page: 0,
             height: 4 * SP,

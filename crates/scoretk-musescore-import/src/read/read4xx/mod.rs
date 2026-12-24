@@ -42,6 +42,7 @@
 mod dom;
 mod figures;
 mod fret;
+mod hbox;
 mod names;
 mod notations;
 mod nuances;
@@ -50,6 +51,7 @@ mod pedals;
 mod repeats;
 mod style;
 mod textlines;
+mod vframe;
 
 use dom::Element;
 
@@ -100,7 +102,7 @@ pub fn read_with_style(mscx: &[u8], version: MscVersion, mss: Option<&[u8]>) -> 
         let style_file = dom::parse(mss)?;
         if let Some(style) = style_file.child("Style") {
             styled = true;
-            style::apply(style, &mut reader.score.engraving.style);
+            style::apply(style, &mut reader.score.engraving.style, version);
         }
     }
     reader.read_score(score_element)?;
@@ -324,7 +326,11 @@ impl Reader {
                 }
                 "Part" => self.read_part(child),
                 "Style" => {
-                    style::apply(child, &mut self.score.engraving.style);
+                    style::apply(
+                        child,
+                        &mut self.score.engraving.style,
+                        crate::container::MscVersion::from_raw(self.version),
+                    );
                     self.create_multi_measure_rests =
                         self.score.engraving.style.create_multi_measure_rests;
                 }
@@ -730,7 +736,10 @@ impl Reader {
         let mut section_break = false;
         let mut section_keeps_numbering = false;
         let mut section_pause: Option<f64> = None;
+        let mut vertical_frame = false;
         for child in &element.children {
+            let after_vertical_frame = vertical_frame;
+            vertical_frame = matches!(child.name.as_str(), "VBox" | "TBox" | "FBox");
             match child.name.as_str() {
                 "Measure" => {
                     // Une mesure de multi-repos est un marqueur de mise en
@@ -784,10 +793,19 @@ impl Reader {
                         section_pause = Self::section_break_pause(child);
                     }
                     if staff_index == 0 {
+                        let mut frame = vframe::read_frame(child, measure_index);
+                        frame.first_credit = self.score.engraving.credits.len();
                         self.read_vbox(child, page);
+                        frame.credit_count =
+                            self.score.engraving.credits.len() - frame.first_credit;
+                        self.score.engraving.vertical_frames.push(frame);
                     }
                 }
                 "TBox" => {
+                    if staff_index == 0 {
+                        let frame = vframe::read_frame(child, measure_index);
+                        self.score.engraving.vertical_frames.push(frame);
+                    }
                     if Self::has_section_break(child) {
                         section_break = true;
                         section_keeps_numbering = !Self::section_break_starts_at_one(child);
@@ -810,6 +828,11 @@ impl Reader {
                     }
                 }
                 "HBox" | "FBox" => {
+                    if child.name == "HBox" && staff_index == 0 {
+                        let mut frame = hbox::read_hbox(child, measure_index);
+                        frame.after_vertical_frame = after_vertical_frame;
+                        self.score.engraving.horizontal_frames.push(frame);
+                    }
                     if Self::has_section_break(child) {
                         section_break = true;
                         section_keeps_numbering = !Self::section_break_starts_at_one(child);
@@ -1052,6 +1075,15 @@ impl Reader {
                 "noOffset" => {
                     if let Some(offset) = child.int() {
                         self.score.measures[model_index].number_offset = offset as i32;
+                    }
+                }
+                // `Measure::setMeasureNumberMode` (`read460/measureread.cpp:122-123`).
+                "measureNumberMode" => {
+                    if let Some(mode) = child.int() {
+                        self.score.measures[model_index].measure_number_mode =
+                            scoretk_core::model::MeasureNumberMode::from_int(
+                                i32::try_from(mode).unwrap_or(0),
+                            );
                     }
                 }
                 // TODO(parité): <stretch>, <measureRepeatCount>, <MMRestRange>,

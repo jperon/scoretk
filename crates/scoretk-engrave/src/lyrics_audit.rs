@@ -73,6 +73,7 @@ pub fn collisions(
                 .enumerate()
             {
                 let grid = &grids[offset];
+                measure_x += grid.lead;
                 for event in &atom.events {
                     let x = shared_event_x(event, grid, measure_x);
                     for lyric in &event.lyrics {

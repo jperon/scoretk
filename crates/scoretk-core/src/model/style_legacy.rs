@@ -40,6 +40,7 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("enableVerticalSpread", "0"),
     ("dynamicsPosAbove", "0,-3"),
     ("dynamicsPosBelow", "0,4"),
+    ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),
@@ -50,10 +51,14 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("rehearsalMarkFrameWidth", "0.2"),
     ("lyricsOddFontSize", "11"),
     ("measureNumberFontStyle", "0"),
+    ("measureNumberAlign", "center,baseline"),
     ("lyricsMinBottomDistance", "2"),
     ("lyricsDashYposRatio", "0.67"),
     ("lyricsDashLineThickness", "0.15"),
     ("lyricsMelismaPad", "0.1"),
+    ("voltaHook", "1.9"),
+    ("voltaLineWidth", "0.1"),
+    ("voltaOffset", "0.5,1.9"),
 ];
 
 /// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
@@ -165,5 +170,51 @@ mod tests {
         assert_eq!(style(302).title_font_size, 22.0);
         assert!(!style(302).measure_number_font_spatium_dependent);
         assert!(style(301).measure_number_font_spatium_dependent);
+        assert_eq!(style(301).volta_hook_sp, 1.9);
+        assert_eq!(style(301).volta_line_width_sp, 0.1);
+        assert_eq!(style(301).volta_offset_x_sp, 0.5);
+        assert_eq!(style(301).volta_offset_y_sp, 1.9);
+        assert_eq!(style(302).volta_hook_sp, 2.2);
+        assert_eq!(style(302).volta_line_width_sp, 0.11);
+    }
+
+    #[test]
+    fn measure_number_rules_match_the_legacy_defaults() {
+        // `legacy-style-defaults-v{1,2,3,302}.mss` write the same
+        // `showMeasureNumber` 1, `showMeasureNumberOne` 0,
+        // `measureNumberInterval` 5, `measureNumberSystem` 1 and
+        // `measureNumberAllStaffs` 0 as the 4.7.4 defaults
+        // (`styledef.cpp:467-471`). Horizontal placement follows
+        // `measureNumberAlign`: `center,baseline` in v1/v2/v3
+        // (`v1.mss:272`, `v2.mss:272`, `v3.mss:669`) becomes `HCENTER`
+        // through the pre-4.60 compatibility (`style/style.cpp:656-664`),
+        // while v302 (`:755`) and v450 (`:957`) use `left,baseline`.
+        for version in [114, 206, 207, 301] {
+            let style = StyleSettings::for_msc_version(version);
+            assert_eq!(
+                style.measure_number_h_placement,
+                super::super::measure_number::AlignH::HCenter,
+                "version {version}"
+            );
+        }
+        for version in [302, 366, 400, 470] {
+            let style = StyleSettings::for_msc_version(version);
+            assert_eq!(
+                style.measure_number_h_placement,
+                super::super::measure_number::AlignH::Left,
+                "version {version}"
+            );
+        }
+        for version in [114, 206, 207, 301, 302, 366, 400, 470] {
+            let style = StyleSettings::for_msc_version(version);
+            assert!(style.show_measure_number);
+            assert!(!style.show_measure_number_one);
+            assert_eq!(style.measure_number_interval, 5);
+            assert!(style.measure_number_system);
+            assert_eq!(
+                style.measure_number_placement_mode,
+                super::super::measure_number::MeasureNumberPlacement::AboveSystem
+            );
+        }
     }
 }

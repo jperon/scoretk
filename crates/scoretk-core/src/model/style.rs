@@ -35,6 +35,7 @@
 //! `getTenthsFromInches`.
 
 use super::annotation::Placement;
+use super::measure_number::{AlignH, MeasureNumberPlacement};
 use super::text::CreditStyle;
 
 /// Nombre de dixièmes par spatium (`Constants::TENTHS`).
@@ -241,6 +242,9 @@ pub struct StyleSettings {
     pub staff_upper_border_sp: f64,
     pub staff_lower_border_sp: f64,
     pub frame_system_distance_sp: f64,
+    /// `systemFrameDistance`: the default gap above a vertical frame
+    /// (`styledef.cpp:139`, `box.cpp:51`).
+    pub system_frame_distance_sp: f64,
     /// Gap between an instrument name and the staff (`Sid::instrumentNameOffset`).
     pub instrument_name_offset_sp: f64,
     /// Font sizes of the long and short instrument names
@@ -297,6 +301,27 @@ pub struct StyleSettings {
     /// `Sid::measureNumberFontStyle` (`styledef.cpp:1214`), a `FontStyle`
     /// mask: 2 is italic (`types.h`). Default is italic in 4.7.4.
     pub measure_number_font_style: u8,
+    /// Measure-number display rules (`styledef.cpp:467-471`):
+    /// `showMeasureNumber` (true), `showMeasureNumberOne` (false),
+    /// `measureNumberInterval` (5), `measureNumberSystem` (true) and
+    /// `measureNumberPlacementMode` (`ABOVE_SYSTEM`).
+    pub show_measure_number: bool,
+    pub show_measure_number_one: bool,
+    pub measure_number_interval: i32,
+    pub measure_number_system: bool,
+    pub measure_number_placement_mode: MeasureNumberPlacement,
+    /// `measureNumberHPlacement` (`styledef.cpp:1219`, default `LEFT`).
+    pub measure_number_h_placement: AlignH,
+    /// `measureNumberVPlacement` (`styledef.cpp:1218`, default `ABOVE`).
+    pub measure_number_v_placement: Placement,
+    /// `measureNumberAlignToBarline` (`styledef.cpp:1231`, default true).
+    pub measure_number_align_to_barline: bool,
+    /// `measureNumberPosAbove` (`styledef.cpp:1215`, y = -2 sp) and
+    /// `measureNumberPosBelow` (`:1216`, y = 2 sp).
+    pub measure_number_pos_above_sp: f64,
+    pub measure_number_pos_below_sp: f64,
+    /// `measureNumberMinDistance` (`styledef.cpp:1220`, 0.5 sp).
+    pub measure_number_min_distance_sp: f64,
     /// Offset of the first lyric line below the bottom staff line
     /// (`Sid::lyricsPosBelow`, 3 sp). // `styledef.cpp:75`.
     pub lyrics_pos_below_sp: f64,
@@ -361,10 +386,27 @@ pub struct StyleSettings {
     /// `Sid::mmRestRangeFontStyle` (`styledef.cpp:1256`), a `FontStyle` mask:
     /// 2 is italic (`types.h`).
     pub mm_rest_range_font_style: u8,
+    /// Volta bracket style (`styledef.cpp:613-636,1972`): position above
+    /// the staff, hook height, line width, label font and offset, alignment
+    /// flags and autoplace clearance.
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:613-636,1972`.
+    pub volta_pos_above_sp: f64,
+    pub volta_hook_sp: f64,
+    pub volta_line_width_sp: f64,
+    pub volta_font_size: f64,
+    pub volta_font_style: u8,
+    pub volta_offset_x_sp: f64,
+    pub volta_offset_y_sp: f64,
+    pub volta_align_start_before_key_sig: bool,
+    pub volta_align_end_left_of_barline: bool,
+    pub volta_min_distance_sp: f64,
     /// Horizontal padding values used by `HorizontalSpacing::computePadding`
     /// and the padding table (`paddingtable.cpp:55-64, 94-104, 215-216`).
     pub min_note_distance_sp: f64,
     pub accidental_note_distance_sp: f64,
+    /// Between two stacked accidentals (`Sid::accidentalDistance`,
+    /// `styledef.cpp:243`).
+    pub accidental_distance_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
 }
@@ -405,7 +447,9 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
-            frame_font_size: 12.0,
+            // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
+            // (`styledef.cpp:1433`).
+            frame_font_size: if legacy { 12.0 } else { 10.0 },
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
             dynamics_pos_above_sp: -1.0,
@@ -460,6 +504,7 @@ impl StyleSettings {
             staff_upper_border_sp: 7.0,
             staff_lower_border_sp: 7.0,
             frame_system_distance_sp: 7.0,
+            system_frame_distance_sp: 7.0,
             instrument_name_offset_sp: 1.0,
             long_instrument_font_size: 10.0,
             short_instrument_font_size: 10.0,
@@ -486,6 +531,19 @@ impl StyleSettings {
             measure_number_font_spatium_dependent: legacy,
             // `styledef.cpp:1214` (4.7.4): italic.
             measure_number_font_style: 2,
+            // `styledef.cpp:467-471, 1215-1219, 1231`.
+            show_measure_number: true,
+            show_measure_number_one: false,
+            measure_number_interval: 5,
+            measure_number_system: true,
+            measure_number_placement_mode: MeasureNumberPlacement::AboveSystem,
+            measure_number_h_placement: AlignH::Left,
+            measure_number_v_placement: Placement::Above,
+            measure_number_align_to_barline: true,
+            measure_number_pos_above_sp: -2.0,
+            measure_number_pos_below_sp: 2.0,
+            // `styledef.cpp:1220`.
+            measure_number_min_distance_sp: 0.5,
             lyrics_pos_below_sp: 3.0,
             lyrics_min_top_distance_sp: 1.0,
             lyrics_min_bottom_distance_sp: 1.5,
@@ -507,10 +565,22 @@ impl StyleSettings {
             mm_rest_show_measure_number_range: false,
             mm_rest_range_bracket_type: 0,
             mm_rest_range_font_style: 2,
+            // `styledef.cpp:613-636,1972` (4.7.4 defaults).
+            volta_pos_above_sp: -3.0,
+            volta_hook_sp: 2.2,
+            volta_line_width_sp: 0.11,
+            volta_font_size: 11.0,
+            volta_font_style: 1,
+            volta_offset_x_sp: 0.6,
+            volta_offset_y_sp: 2.2,
+            volta_align_start_before_key_sig: false,
+            volta_align_end_left_of_barline: false,
+            volta_min_distance_sp: 1.0,
             spacing_density: 1.0,
             measure_spacing: 1.5,
             min_note_distance_sp: 0.35,
             accidental_note_distance_sp: 0.25,
+            accidental_distance_sp: 0.25,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
         }
@@ -620,6 +690,7 @@ impl StyleSettings {
             }
             "staffUpperBorder" => Self::set_positive(&mut self.staff_upper_border_sp, value),
             "staffLowerBorder" => Self::set_positive(&mut self.staff_lower_border_sp, value),
+            "systemFrameDistance" => Self::set_number(&mut self.system_frame_distance_sp, value),
             "frameSystemDistance" => Self::set_positive(&mut self.frame_system_distance_sp, value),
             "instrumentNameOffset" => {
                 Self::set_positive(&mut self.instrument_name_offset_sp, value);
@@ -676,6 +747,82 @@ impl StyleSettings {
                 if let Ok(style) = value.parse::<u8>() {
                     self.measure_number_font_style = style;
                 }
+            }
+            // Measure-number rules (`styledef.cpp:467-471, 1215-1231`).
+            "showMeasureNumber" => self.show_measure_number = flag(value),
+            "showMeasureNumberOne" => self.show_measure_number_one = flag(value),
+            "measureNumberInterval" => {
+                if let Ok(interval) = value.parse::<i32>() {
+                    if interval > 0 {
+                        self.measure_number_interval = interval;
+                    }
+                }
+            }
+            "measureNumberSystem" => self.measure_number_system = flag(value),
+            "measureNumberPlacementMode" => {
+                if let Some(mode) = MeasureNumberPlacement::from_xml(value) {
+                    self.measure_number_placement_mode = mode;
+                }
+            }
+            // Pre-4.6 compatibility (`style/style.cpp:620-622`): the old
+            // boolean selected ON_ALL_STAVES or ABOVE_SYSTEM.
+            "measureNumberAllStaves" | "measureNumberAllStaffs" => {
+                self.measure_number_placement_mode = if flag(value) {
+                    MeasureNumberPlacement::OnAllStaves
+                } else {
+                    MeasureNumberPlacement::AboveSystem
+                };
+            }
+            "measureNumberHPlacement" => {
+                if let Some((align, legacy)) = AlignH::from_style_value(value) {
+                    self.measure_number_h_placement = align;
+                    // `style/style.cpp:609-612`: before 4.6 a non-left
+                    // placement came from the legacy PlacementH and meant
+                    // "centred on the measure", so align-to-barline was off.
+                    if legacy && align != AlignH::Left {
+                        self.measure_number_align_to_barline = false;
+                    }
+                }
+            }
+            "measureNumberVPlacement" => {
+                Self::set_placement(&mut self.measure_number_v_placement, value);
+            }
+            "measureNumberAlignToBarline" => {
+                self.measure_number_align_to_barline = flag(value);
+            }
+            // Pre-4.4 typo: `measureNumberOffset` is the old name of
+            // `measureNumberPosAbove` (`style/style.cpp:461-462`). The
+            // readers remap it before calling `set_value`; accepting it here
+            // too keeps direct style strings working.
+            "measureNumberPosAbove" | "measureNumberOffset" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.measure_number_pos_above_sp, y);
+                } else {
+                    Self::set_signed(&mut self.measure_number_pos_above_sp, value);
+                }
+            }
+            "measureNumberPosBelow" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.measure_number_pos_below_sp, y);
+                } else {
+                    Self::set_signed(&mut self.measure_number_pos_below_sp, value);
+                }
+            }
+            // `measureNumberAlign` (`styledef.cpp:1221`). Only files before
+            // 4.60 convert its horizontal value to `measureNumberHPlacement`
+            // (`style/style.cpp:656-664`); the readers gate that conversion.
+            // This generic setter is used by the legacy defaults table.
+            "measureNumberAlign" => {
+                if let Some(align) = AlignH::from_align_value(value) {
+                    match align {
+                        AlignH::HCenter => self.measure_number_h_placement = AlignH::HCenter,
+                        AlignH::Left => self.measure_number_h_placement = AlignH::Left,
+                        _ => {}
+                    }
+                }
+            }
+            "measureNumberMinDistance" => {
+                Self::set_number(&mut self.measure_number_min_distance_sp, value);
             }
             // Points too: `x,y`, only `y` kept.
             "dynamicsPosAbove" => {
@@ -734,9 +881,40 @@ impl StyleSettings {
                     self.mm_rest_range_font_style = style;
                 }
             }
+            // Volta bracket style (`styledef.cpp:613-636,1972`).
+            "voltaPosAbove" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.volta_pos_above_sp, y);
+                }
+            }
+            "voltaHook" => Self::set_positive(&mut self.volta_hook_sp, value),
+            "voltaLineWidth" => Self::set_positive(&mut self.volta_line_width_sp, value),
+            "voltaFontSize" => Self::set_positive(&mut self.volta_font_size, value),
+            "voltaFontStyle" => {
+                if let Ok(style) = value.parse::<u8>() {
+                    self.volta_font_style = style;
+                }
+            }
+            "voltaOffset" => {
+                let mut parts = value.split(',');
+                if let (Some(x), Some(y)) = (parts.next(), parts.next()) {
+                    Self::set_signed(&mut self.volta_offset_x_sp, x);
+                    Self::set_number(&mut self.volta_offset_y_sp, y);
+                }
+            }
+            "voltaAlignStartBeforeKeySig" => {
+                self.volta_align_start_before_key_sig = flag(value);
+            }
+            "voltaAlignEndLeftOfBarline" => {
+                self.volta_align_end_left_of_barline = flag(value);
+            }
+            "voltaMinDistance" => Self::set_positive(&mut self.volta_min_distance_sp, value),
             "spacingDensity" => Self::set_positive(&mut self.spacing_density, value),
             "measureSpacing" => Self::set_positive(&mut self.measure_spacing, value),
             "minNoteDistance" => Self::set_number(&mut self.min_note_distance_sp, value),
+            "accidentalDistance" => {
+                Self::set_number(&mut self.accidental_distance_sp, value);
+            }
             "accidentalNoteDistance" => {
                 Self::set_number(&mut self.accidental_note_distance_sp, value);
             }
@@ -1003,6 +1181,41 @@ mod tests {
         assert!((style.mm_rest_number_pos_sp - 1.5).abs() < 1e-9);
         style.set_value("mmRestNumberMaskHBar", "0");
         assert!(!style.mm_rest_number_mask_h_bar);
+    }
+
+    #[test]
+    fn volta_style_is_read_and_keeps_its_legacy_defaults() {
+        let style = StyleSettings::for_version(4);
+        assert_eq!(style.volta_pos_above_sp, -3.0);
+        assert_eq!(style.volta_hook_sp, 2.2);
+        assert_eq!(style.volta_line_width_sp, 0.11);
+        assert_eq!(style.volta_font_size, 11.0);
+        assert_eq!(style.volta_font_style, 1);
+        assert_eq!(style.volta_offset_x_sp, 0.6);
+        assert_eq!(style.volta_offset_y_sp, 2.2);
+        assert!(!style.volta_align_start_before_key_sig);
+        assert!(!style.volta_align_end_left_of_barline);
+        assert_eq!(style.volta_min_distance_sp, 1.0);
+        let mut changed = StyleSettings::for_version(4);
+        changed.set_value("voltaPosAbove", "0,-2.5");
+        changed.set_value("voltaHook", "1.9");
+        changed.set_value("voltaLineWidth", "0.1");
+        changed.set_value("voltaFontSize", "12");
+        changed.set_value("voltaFontStyle", "0");
+        changed.set_value("voltaOffset", "0.5,1.9");
+        changed.set_value("voltaAlignStartBeforeKeySig", "1");
+        changed.set_value("voltaAlignEndLeftOfBarline", "1");
+        changed.set_value("voltaMinDistance", "0.7");
+        assert_eq!(changed.volta_pos_above_sp, -2.5);
+        assert_eq!(changed.volta_hook_sp, 1.9);
+        assert_eq!(changed.volta_line_width_sp, 0.1);
+        assert_eq!(changed.volta_font_size, 12.0);
+        assert_eq!(changed.volta_font_style, 0);
+        assert_eq!(changed.volta_offset_x_sp, 0.5);
+        assert_eq!(changed.volta_offset_y_sp, 1.9);
+        assert!(changed.volta_align_start_before_key_sig);
+        assert!(changed.volta_align_end_left_of_barline);
+        assert_eq!(changed.volta_min_distance_sp, 0.7);
     }
 
     #[test]

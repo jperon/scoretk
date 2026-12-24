@@ -28,21 +28,96 @@
 use super::style_206;
 use super::xml::Node;
 use crate::container::MscVersion;
-use scoretk_core::model::{Credit, CreditJustify, CreditStyle, RichText, Score, StyleSettings};
+use scoretk_core::model::{
+    AlignH, Credit, CreditJustify, CreditStyle, RichText, Score, StyleSettings,
+};
 
 /// Lit un `<Style>` 3.x et complète les valeurs par défaut de `version`.
 pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
-    let mut style = StyleSettings::for_msc_version(origin.as_u32());
+    let version = origin.as_u32();
+    let mut style = StyleSettings::for_msc_version(version);
+    let mut align_h: Option<AlignH> = None;
+    let mut explicit_h: Option<AlignH> = None;
     for child in node.children() {
         if origin.major() <= 2 && style_206::apply(&mut style, child) {
             continue;
         }
-        // Positions are points, written as attributes.
-        match (child.name(), child.attr("y")) {
-            (name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"), Some(y)) => {
+        let name = child.name();
+        // `measureNumberAlign` reaches placement only through the pre-4.60
+        // compatibility (`style/style.cpp:656-664`,
+        // `rw/compat/compatutils.cpp:970-983`).
+        if name == "measureNumberAlign" {
+            if version < 460 {
+                align_h = AlignH::from_align_value(&child.text());
+            }
+            continue;
+        }
+        // Before 4.60 `measureNumberPosition` is overwritten from
+        // `measureNumberAlign`; from 4.60 on it does not touch placement.
+        if name == "measureNumberPosition" {
+            continue;
+        }
+        // Pre-4.6 `measureNumberHPlacement` was a `PlacementH` integer and a
+        // non-left value disabled `measureNumberAlignToBarline`
+        // (`style/style.cpp:601-612`).
+        if name == "measureNumberHPlacement" && version < 460 {
+            let align = match child.trimmed_text().parse::<u8>().unwrap_or(0) {
+                0 => AlignH::Left,
+                1 => AlignH::HCenter,
+                _ => AlignH::Right,
+            };
+            style.measure_number_h_placement = align;
+            if align != AlignH::Left {
+                style.measure_number_align_to_barline = false;
+            }
+            explicit_h = Some(align);
+            continue;
+        }
+        // Positions are points, written as attributes. Pre-4.4 compatibility
+        // (`engraving/style/style.cpp:461-464`): `measureNumberOffset` was
+        // `measureNumberPosAbove`; a pre-4.4 `measureNumberPosAbove` was a
+        // typo for the MM rest range (not modelled).
+        if version < 440 {
+            if name == "measureNumberOffset" {
+                if let Some(y) = child.attr("y") {
+                    style.set_value("measureNumberPosAbove", &format!("0,{y}"));
+                }
+                continue;
+            }
+            if name == "measureNumberPosAbove" {
+                continue;
+            }
+        }
+        match (name, child.attr("y")) {
+            (
+                name @ ("lyricsPosBelow"
+                | "dynamicsPosAbove"
+                | "dynamicsPosBelow"
+                | "measureNumberPosAbove"
+                | "measureNumberPosBelow"
+                | "voltaPosAbove"),
+                Some(y),
+            ) => {
                 style.set_value(name, &format!("0,{y}"));
             }
+            ("voltaOffset", _) => {
+                let x = child.attr("x").unwrap_or("0");
+                let y = child.attr("y").unwrap_or("0");
+                style.set_value("voltaOffset", &format!("{x},{y}"));
+            }
             (name, _) => style.set_value(name, &child.text()),
+        }
+    }
+    // Compatibility after every key (`style/style.cpp:656-664`): for the
+    // legacy defaults of v1/v2/v3 (`version <= 301`) `measureNumberAlign` is
+    // `center,baseline`, so an absent/overridden align still centres the
+    // number; from v3.02 on the default align is `left,baseline`.
+    if version < 460 {
+        let align_center = align_h.map_or(version <= 301, |align| align == AlignH::HCenter);
+        if align_center {
+            style.measure_number_h_placement = AlignH::HCenter;
+        } else if align_h.is_some() {
+            style.measure_number_h_placement = explicit_h.unwrap_or(AlignH::Left);
         }
     }
     style
@@ -106,7 +181,7 @@ fn visible(node: &Node) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scoretk_core::model::{CreditJustify, Placement};
+    use scoretk_core::model::{AlignH, CreditJustify, Placement};
 
     #[test]
     fn style_et_lyrics_placement_3x() {
@@ -173,5 +248,33 @@ mod tests {
             read_placement("<Style><lyricsPlacement>above</lyricsPlacement></Style>"),
             Placement::Above
         );
+    }
+    #[test]
+    fn measure_number_align_des_fichiers_3x() {
+        let style = |version: u32, body: &str| {
+            let xml = format!("<Style>{body}</Style>");
+            let node = super::super::xml::parse(&xml).expect("XML");
+            read_style(&node, MscVersion::from_raw(version))
+        };
+        // Legacy v1/v2/v3 defaults are `measureNumberAlign` center,baseline
+        // (`legacy-style-defaults-v3.mss:669`), converted to HPlacement
+        // HCENTER by the pre-4.60 compatibility.
+        let default_301 = style(301, "");
+        assert_eq!(default_301.measure_number_h_placement, AlignH::HCenter);
+        assert!(default_301.measure_number_align_to_barline);
+        let default_302 = style(302, "");
+        assert_eq!(default_302.measure_number_h_placement, AlignH::Left);
+        let left = style(
+            301,
+            "<measureNumberAlign>left,baseline</measureNumberAlign>",
+        );
+        assert_eq!(left.measure_number_h_placement, AlignH::Left);
+        let centered = style(
+            302,
+            "<measureNumberHPlacement>0</measureNumberHPlacement>\
+             <measureNumberAlign>center,baseline</measureNumberAlign>",
+        );
+        assert_eq!(centered.measure_number_h_placement, AlignH::HCenter);
+        assert!(centered.measure_number_align_to_barline);
     }
 }

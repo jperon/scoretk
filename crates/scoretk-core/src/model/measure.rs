@@ -29,6 +29,7 @@
 
 use super::fraction::{Fraction, Tick};
 use super::ids::StaffId;
+use super::measure_number::MeasureNumberMode;
 use super::mmrest::MultiMeasureRests;
 use super::repeat::RepeatMark;
 use super::segment::{BarLineType, Segment, SegmentType};
@@ -74,6 +75,10 @@ pub struct Measure {
     /// `<irregular>1</irregular>` (3.x) ou `@len` (4.x). MuseScore l'exporte
     /// avec `number="0" implicit="yes"`.
     pub exclude_from_numbering: bool,
+    /// Mode d'affichage du numéro de cette mesure (`<measureNumberMode>`):
+    /// AUTO, SHOW ou HIDE (`Measure::measureNumberMode`,
+    /// `engraving/dom/measure.cpp:615-625`).
+    pub measure_number_mode: MeasureNumberMode,
     /// Barre de mesure au début.
     pub start_bar_line: BarLineType,
     /// Barre de mesure à la fin.
@@ -150,6 +155,7 @@ impl Measure {
             nominal_len,
             time_sig_numerator: nominal_len.numerator(),
             exclude_from_numbering: false,
+            measure_number_mode: MeasureNumberMode::Auto,
             start_bar_line: BarLineType::Normal,
             end_bar_line: BarLineType::Normal,
             repeat_count: 0,

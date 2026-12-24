@@ -22,7 +22,9 @@
 use std::fs;
 use std::path::Path;
 
-use scoretk_core::model::{Score, StyleSettings};
+use scoretk_core::model::{
+    AlignH, MeasureNumberMode, MeasureNumberPlacement, Placement, Score, StyleSettings,
+};
 use scoretk_musescore_import::MsczContainer;
 
 const NEW_KEYS: &[&str] = &[
@@ -62,6 +64,7 @@ const NEW_KEYS: &[&str] = &[
     "lyricsDashLineThickness",
     "lyricsDashYposRatio",
     "frameSystemDistance",
+    "systemFrameDistance",
     "minMeasureWidth",
     "systemHeaderTimeSigDistance",
     "minNoteDistance",
@@ -70,6 +73,7 @@ const NEW_KEYS: &[&str] = &[
     "noteBarDistance",
     "spacingDensity",
     "measureSpacing",
+    "accidentalDistance",
     "accidentalNoteDistance",
     "dotNoteDistance",
     "dotDotDistance",
@@ -91,6 +95,17 @@ const NEW_KEYS: &[&str] = &[
     "tempoFontStyle",
     "measureNumberFontSpatiumDependent",
     "measureNumberFontStyle",
+    "showMeasureNumber",
+    "showMeasureNumberOne",
+    "measureNumberInterval",
+    "measureNumberSystem",
+    "measureNumberPlacementMode",
+    "measureNumberHPlacement",
+    "measureNumberVPlacement",
+    "measureNumberAlignToBarline",
+    "measureNumberPosAbove",
+    "measureNumberPosBelow",
+    "measureNumberMinDistance",
     "mmRestShowMeasureNumberRange",
     "mmRestRangeBracketType",
     "mmRestRangeFontStyle",
@@ -101,6 +116,15 @@ const NEW_KEYS: &[&str] = &[
     "rehearsalMarkMinDistance",
     "tempoMusicalSymbolSize",
     "musicalTextFont",
+    "voltaPosAbove",
+    "voltaHook",
+    "voltaLineWidth",
+    "voltaFontSize",
+    "voltaFontStyle",
+    "voltaOffset",
+    "voltaAlignStartBeforeKeySig",
+    "voltaAlignEndLeftOfBarline",
+    "voltaMinDistance",
 ];
 
 fn lire(mscx: &[u8]) -> Score {
@@ -191,6 +215,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.lyrics_dash_line_thickness_sp = 0.12;
     style.lyrics_dash_y_pos_ratio = 0.6;
     style.frame_system_distance_sp = 7.5;
+    style.system_frame_distance_sp = 6.5;
     style.min_measure_width_sp = 9.5;
     style.system_header_time_sig_distance_sp = 2.5;
     style.min_note_distance_sp = 0.4;
@@ -220,6 +245,17 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.tempo_font_style = 3;
     style.measure_number_font_spatium_dependent = true;
     style.measure_number_font_style = 0;
+    style.show_measure_number = false;
+    style.show_measure_number_one = true;
+    style.measure_number_interval = 3;
+    style.measure_number_system = false;
+    style.measure_number_placement_mode = MeasureNumberPlacement::OnAllStaves;
+    style.measure_number_h_placement = AlignH::HCenter;
+    style.measure_number_v_placement = Placement::Below;
+    style.measure_number_align_to_barline = false;
+    style.measure_number_pos_above_sp = -1.5;
+    style.measure_number_pos_below_sp = 3.25;
+    style.measure_number_min_distance_sp = 0.75;
     style.mm_rest_show_measure_number_range = true;
     style.mm_rest_range_bracket_type = 1;
     style.mm_rest_range_font_style = 0;
@@ -230,6 +266,16 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.rehearsal_mark_min_distance_sp = 0.65;
     style.tempo_musical_symbol_size = 18.0;
     style.musical_text_font_is_leland = false;
+    style.volta_pos_above_sp = -2.5;
+    style.volta_hook_sp = 1.9;
+    style.volta_line_width_sp = 0.1;
+    style.volta_font_size = 12.0;
+    style.volta_font_style = 0;
+    style.volta_offset_x_sp = 0.5;
+    style.volta_offset_y_sp = 1.9;
+    style.volta_align_start_before_key_sig = true;
+    style.volta_align_end_left_of_barline = true;
+    style.volta_min_distance_sp = 0.8;
 }
 
 #[test]
@@ -241,6 +287,8 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
     assert!(ecrit.contains("<lyricsPosBelow x=\"0\" y=\"2.5\"/>"));
     assert!(ecrit.contains("<dynamicsPosAbove x=\"0\" y=\"-1.5\"/>"));
     assert!(ecrit.contains("<dynamicsPosBelow x=\"0\" y=\"3.5\"/>"));
+    assert!(ecrit.contains("<voltaPosAbove x=\"0\" y=\"-2.5\"/>"));
+    assert!(ecrit.contains("<voltaOffset x=\"0.5\" y=\"1.9\"/>"));
     // No safe font name can be recovered from the boolean field.
     assert!(!ecrit.contains("musicalTextFont"));
 
@@ -276,6 +324,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         lyrics_dash_line_thickness_sp,
         lyrics_dash_y_pos_ratio,
         frame_system_distance_sp,
+        system_frame_distance_sp,
         min_measure_width_sp,
         system_header_time_sig_distance_sp,
         min_note_distance_sp,
@@ -301,6 +350,16 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         rehearsal_mark_frame_width_sp,
         rehearsal_mark_min_distance_sp,
         tempo_musical_symbol_size,
+        volta_pos_above_sp,
+        volta_hook_sp,
+        volta_line_width_sp,
+        volta_font_size,
+        volta_offset_x_sp,
+        volta_offset_y_sp,
+        volta_min_distance_sp,
+        measure_number_pos_above_sp,
+        measure_number_pos_below_sp,
+        measure_number_min_distance_sp,
     );
     same_eq!(
         avant,
@@ -318,6 +377,17 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         mm_rest_range_font_style,
         rehearsal_mark_font_style,
         dynamics_size,
+        volta_font_style,
+        volta_align_start_before_key_sig,
+        volta_align_end_left_of_barline,
+        show_measure_number,
+        show_measure_number_one,
+        measure_number_interval,
+        measure_number_system,
+        measure_number_placement_mode,
+        measure_number_h_placement,
+        measure_number_v_placement,
+        measure_number_align_to_barline,
     );
 }
 
@@ -402,4 +472,54 @@ fn barline01_conserve_ses_points_de_dynamique() {
     let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
     let apres = lire(ecrit.as_bytes());
     same_f64!(avant, apres, dynamics_pos_above_sp, dynamics_pos_below_sp);
+}
+
+#[test]
+fn le_mode_de_numero_de_mesure_survit_a_l_aller_retour() {
+    let source = r#"<museScore version="4.70"><Score><Division>480</Division>
+        <Part><Staff id="1"/></Part>
+        <Staff id="1">
+          <Measure><measureNumberMode>1</measureNumberMode><voice><Rest>
+            <durationType>measure</durationType></Rest></voice></Measure>
+          <Measure><measureNumberMode>2</measureNumberMode><voice><Rest>
+            <durationType>measure</durationType></Rest></voice></Measure>
+          <Measure><voice><Rest><durationType>measure</durationType></Rest></voice></Measure>
+        </Staff></Score></museScore>"#;
+    let avant = lire(source.as_bytes());
+    assert_eq!(
+        avant.measures[0].measure_number_mode,
+        MeasureNumberMode::Show
+    );
+    assert_eq!(
+        avant.measures[1].measure_number_mode,
+        MeasureNumberMode::Hide
+    );
+    assert_eq!(
+        avant.measures[2].measure_number_mode,
+        MeasureNumberMode::Auto
+    );
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    assert!(ecrit.contains("<measureNumberMode>1</measureNumberMode>"));
+    assert!(ecrit.contains("<measureNumberMode>2</measureNumberMode>"));
+    let apres = lire(ecrit.as_bytes());
+    for (avant, apres) in avant.measures.iter().zip(apres.measures.iter()) {
+        assert_eq!(avant.measure_number_mode, apres.measure_number_mode);
+    }
+}
+
+#[test]
+fn un_fichier_301_relu_puis_ecrit_en_4x_garde_le_numero_centre() {
+    let source = corpus("v3/repeat01.mscx");
+    let avant = lire(&source);
+    assert_eq!(
+        avant.engraving.style.measure_number_h_placement,
+        AlignH::HCenter
+    );
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    assert!(ecrit.contains("<measureNumberHPlacement>center</measureNumberHPlacement>"));
+    let apres = lire(ecrit.as_bytes());
+    assert_eq!(
+        apres.engraving.style.measure_number_h_placement,
+        AlignH::HCenter
+    );
 }

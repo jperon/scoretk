@@ -5448,11 +5448,9 @@ deux systèmes de 5 mesures. Largeurs en sp (nous / référence MuseScore
 
 La mesure qui suit le saut porte maintenant `numbering = 0` (numéro 1),
 comme la référence (`repeat66.ref.musicxml:222`, `<measure number="1">`). Le
-dessin reste limité au premier numéro de système et masque le numéro 0 quand
-`showMeasureNumberOne` est faux (défaut `styledef.cpp:467-471`) ; le style
-`showMeasureNumberOne=1` de `repeat66.mscx` n'est pas conservé dans le
-modèle, donc le « 1 » de ce style n'est pas dessiné ici (limite de rendu,
-hors calcul).
+style `showMeasureNumberOne=1` de `repeat66.mscx` et le choix des mesures
+numérotées sont portés depuis § 87 (les règles de numérotation ci-dessus ne
+changent pas).
 
 Tests : `breaking::tests::a_section_break_ends_the_system`,
 `::a_short_system_ended_by_a_section_is_not_justified`,
@@ -5510,3 +5508,401 @@ Limites :
   (`initial_clef`, antérieur à ce lot) ;
 - la lecture 3.x (`read302`, armure) traite une balise `showCourtesy` comme
   `isCourtesy`, que 4.7.4 ne lit pas ; non modifié.
+
+## 86. Cadres horizontaux (`<HBox>`, engrave-hbox)
+
+Règle (C++ 4.7.4) :
+
+- largeur d'un cadre = `boxWidth + topGap + bottomGap` en spatium de la
+  partition (`box.cpp:71-74`) ; largeur par défaut 5 sp, 0 pour les fichiers
+  2.x (`read206.cpp:3157-3165`) ; il n'est jamais étiré par la justification
+  (`horizontalspacing.cpp:60-135`) ;
+- les portées, rattachées aux mesures, ne sont pas tracées sous le cadre : en
+  tête de système, portées, crochets et barre initiale sont décalés, les noms
+  d'instruments non ;
+- un cadre portant un saut de ligne, de page ou de section clôt le système de
+  la mesure précédente (`systemlayout.cpp:165-263`) ; un cadre sans saut est
+  placé par la coupure comme une mesure ;
+- après un cadre au milieu d'un système : barre initiale
+  (`systemlayout.cpp:2186`) ; en-tête de système (clef, armure) et crochets
+  seulement si `createSystemHeader`, vrai par défaut
+  (`systemlayout.cpp:165-200, 420-442`) ;
+- un cadre qui suit directement un `VBox`/`TBox` n'entre pas dans le système
+  précédent (`systemlayout.cpp:199-204, 308`) ; s'il porte un saut, il n'ajoute
+  aucune largeur, seuls ses sauts sont gardés.
+
+Modèle : `Engraving::horizontal_frames` (`model/frames.rs`), chaque cadre
+donnant l'indice de la mesure qui le suit ; pas de fausse mesure, exports
+MusicXML/MIDI inchangés. Lecture 2.x, 3.x, 4.x ; l'export `.mscx` réécrit les
+cadres. Graveur : `scoretk-engrave/src/frames.rs`.
+
+Mesures (abscisses des portées, référence MuseScore 4.7.4 en largeur 9924) :
+`moonlight` p. 1-2 et `keysig_78216` p. 1 concordent à une unité près ;
+`layout_elements` : le décalage de tête (842) concorde ; `partExclusion` :
+largeur du cadre exacte (414), position 115 unités plus à gauche, écart de
+répartition des mesures présent aussi sans le cadre. Les 102 rendus (pages 1
+et 2) des fichiers du corpus sans `HBox` sont identiques à l'octet à ceux de
+`8acdcd14`.
+
+Limites : les sauts de page portés par un `VBox` ne sont pas appliqués
+(`testBreaksPage` : 3 pages contre 5) ; `sizeSpatiumDependent = 0` ignoré ;
+cadres à l'intérieur d'un silence multimesure ignorés ; un cadre ne forme
+jamais seul un système ; un cadre à saut qui déborde reste dans le système ;
+`FBox` non traité.
+
+Tests : `crates/scoretk-engrave/tests/frames.rs`,
+`crates/scoretk-musescore-export/tests/hbox.rs`.
+
+## 87. Numéros de mesure selon le style (engrave-measure-numbers)
+
+Règles portées de MuseScore 4.7.4 :
+
+- **Style** (`style/styledef.cpp:467-471, 1215-1231`) :
+  `showMeasureNumber` (vrai), `showMeasureNumberOne` (faux),
+  `measureNumberInterval` (5), `measureNumberSystem` (vrai),
+  `measureNumberPlacementMode` (`ABOVE_SYSTEM`, noms XML `above-system`,
+  `below-system`, `on-so-staves`, `on-all-staves`, `types/typesconv.cpp:
+  3382-3397`), `measureNumberHPlacement` (`LEFT`, `AlignH` en 4.6+),
+  `measureNumberVPlacement` (`ABOVE`), `measureNumberAlignToBarline` (vrai),
+  `measureNumberPosAbove` `(0,-2 sp)`, `measureNumberPosBelow` `(0,2 sp)` et
+  `measureNumberMinDistance` (0.5 sp). Lues dans `StyleSettings::set_value`,
+  écrites par `stylewrite.rs`, couvertes par `style_round_trip.rs`. Lecture
+  des clés héritées (`style/style.cpp:461-464, 601-612, 620-622, 656-664`) :
+  `measureNumberOffset` (avant 4.4) = `measureNumberPosAbove`,
+  `measureNumberAllStaves`/`measureNumberAllStaffs` = `ON_ALL_STAVES` ou
+  `ABOVE_SYSTEM`, `measureNumberHPlacement` entier avant 4.6 (0 gauche,
+  1 centre, 2 droite ; non-gauche désactive `alignToBarline`).
+  **Alignement horizontal avant 4.60** : `measureNumberAlign`
+  (`center,baseline` dans v1/v2/v3, `left,baseline` dans v302/v450 et
+  `styledef.cpp:1221`) devient `measureNumberPosition` par
+  `compat::CompatUtils::setPositionStylesFromAlign`
+  (`rw/compat/compatutils.cpp:970-983`) puis, si cette position est
+  `HCENTER`, `measureNumberHPlacement` devient `HCENTER`
+  (`style/style.cpp:656-664`), **après** toutes les clés et sans toucher
+  `measureNumberAlignToBarline`. D'où les défauts hérités HCenter pour les
+  versions qui emploient `legacy-style-defaults-v1/v2/v3` (≤ 3.01) et Left
+  pour v302 et au-delà ; `style_legacy.rs` porte `measureNumberAlign`
+  `center,baseline` dans `UP_TO_301`. À partir de 4.60 `measureNumberAlign`
+  et `measureNumberPosition` n'ont plus d'effet sur le placement. Un fichier
+  3.01 relu puis écrit en 4.x garde `measureNumberHPlacement` centré.
+- **Mode propre à la mesure** (`dom/measure.cpp:615-625`) :
+  `<measureNumberMode>` (0 `AUTO`, 1 `SHOW`, 2 `HIDE`, lu par
+  `read460/measureread.cpp:122-123`, `read400/measurerw.cpp:131-132`, écrit
+  par `write/measurewrite.cpp:70` seulement s'il diffère d'`AUTO`). Le champ
+  `Measure::measure_number_mode` est recopié dans `MeasureAtom` ; le
+  calculateur MusicXML n'en dépend pas.
+- **Sélection** (`Measure::showMeasureNumberInAutoMode`,
+  `dom/measure.cpp:556-599`, `showMeasureNumber`, `:615-625`) :
+  `SHOW` affiche toujours, `HIDE` jamais ; `AUTO` donne faux si
+  `showMeasureNumber` est faux ou si la mesure est irrégulière
+  (`exclude_from_numbering`, `<irregular>`), puis :
+  première mesure de section (`isFirstInSection`) → `showMeasureNumberOne` ;
+  si `measureNumberSystem`, première mesure du système (ou mesure après une
+  mesure irrégulière en tête de système) ; sinon intervalle : toutes si 1,
+  sinon `(no()+1) % interval == (showOne ? 1 : 0)`. Le calcul de
+  `numbering` reste celui de § 84 (saut de section, `noOffset`, mesures
+  exclues) ; rien n'est refait ici. Dans le graveur à atomes,
+  `section_break` d'un atome porte le saut de la mesure suivante, et
+  `MeasureAtom::measure_number_mode` porte le mode.
+  Limite de représentation : un extrait d'un seul atome non numéroté
+  (`numbering != 0`) est traité comme appartenant à un système ultérieur (les
+  tests historiques du graveur passent un atome isolé), et la suppression
+  `prevMeasure->irregular() && prevMeasure->isFirstInSection() && interval != 1`
+  n'est appliquée que hors `measureNumberSystem` pour conserver le défaut
+  « numéro en tête de chaque système sauf la mesure 1 » (un anacrouse en tête
+  de partition ne fait pas disparaître le numéro du système suivant).
+- **Portée porteuse** (`MeasureLayout::layoutMeasureNumber`,
+  `rendering/score/measurelayout.cpp:1323-1353` et
+  `Staff::shouldShowMeasureNumbers`, `dom/staff.cpp:235-253`,
+  `MeasureNumber::isSystemObjectBelowBottomStaff`, `dom/measurenumber.cpp:
+  62-66`) : `ABOVE_SYSTEM` pose le numéro sur la première portée visible,
+  `BELOW_SYSTEM` sur la dernière visible, en dessous,
+  `ON_SYSTEM_OBJECT_STAVES` comme `ABOVE_SYSTEM` (le drapeau par portée
+  `m_showMeasureNumbers` n'est pas dans le modèle), `ON_ALL_STAVES` sur chaque
+  portée visible avec `measureNumberVPlacement` (au-dessus ou au-dessous).
+- **Position** (`MeasureNumberLayout::layoutMeasureNumber`,
+  `rendering/score/measurenumberlayout.cpp:33-154`) : ancrage horizontal
+  `LEFT`/`HCENTER`/`RIGHT` sur l'origine de la mesure quand
+  `alignToBarline` est vrai (la barre de début explicite n'étant pas un
+  segment de l'atome, on prend le repli C++ `setPosX(0)`), sinon gauche =
+  début du premier accord/silence (après l'en-tête de système), centre =
+  milieu de `getMeasureStartEndPos`, droite = fin de la zone avant la barre.
+  Verticalement : au-dessus, ancre calée pour que le défaut historique
+  (`measureNumberPosAbove` = -2 sp → haut d'encre à `staff_y - 3 sp`, soit une
+  base ~1.82 sp au lieu de -2 sp dans la référence) reste **identique**, les
+  autres valeurs décalant de `posAbove - (-2 sp)` ; au-dessous,
+  `staff_top + staff_height + posBelow`, plus 2 sp sur une portée à une ligne.
+  Le test `measureNumberHPlacement=1`/`center` avec
+  `alignToBarline=false` et le test `(on-all-staves, v=1)` confrontés à
+  MuseScore 4.7.4 donnent les mêmes abscisses/oronnées à 0.1 sp près.
+- **Limites** : `refBarlineSegment` (barre de début de mesure) et
+  `checkBarlineCollisions` ne sont pas modélisés (pas d'atome de barre de
+  début) ; `Autoplace::autoplaceMeasureElement` (collision verticale avec la
+  notation et les voltes, `measureNumberMinDistance`) n'est pas porté : la
+  référence de `repeat66`/`repeat65` relève de 0.72 sp le dernier numéro de
+  système qui chevauche une volte ; notre numéro reste à la position par
+  défaut. `measureNumberMinDistance` est lu/écrit mais inutilisé.
+
+Mesures sur les témoins (page 0, coordonnées en espaces par rapport au bord
+de portée ; nous vs MuseScore 4.7.4) :
+
+| Fichier | Numéros (nous / réf.) | Abscisses des débuts de mesure (nous / réf.) |
+| --- | --- | --- |
+| `v4/repeat66.mscx` | 10 / 10 (`1..5` par système) | 1er système 0, 23.69, 42.78, 59.98, 78.89 / 0.01, 23.71, 42.64, 59.86, 77.07 |
+| `v4/repeat65.mscx` | 5 / 5 (`1..5`) | 0, 23.69, 42.78, 59.98, 78.89 / 0.01, 23.71, 42.64, 59.86, 77.07 |
+| `v3/repeat01.mscx` | 6 / 6 (`1..6`) | 0, 22.82, 40.78, 58.56, 74.63, 90.71 / -0.22, 23.37, 40.43, 57.37, 74.42, 90.24 |
+
+Écarts restants : largeurs cumulées de mesures déjà connues (§ 84, ~0.1 à
+1.8 sp sur le 5e numéro), base verticale par défaut à -1.82 sp au lieu de
+-2 sp (calage historique conservé), autoplace des collisions non porté.
+
+Tests : `crates/scoretk-engrave/tests/measure_number_style.rs`
+(`default_draws_each_system_start_except_measure_one`,
+`interval_one_without_system_numbers_every_measure`,
+`interval_five_without_system_numbers_every_fifth_measure`,
+`show_measure_number_zero_hides_automatic_numbers_only`,
+`show_measure_number_one_prints_the_first_measure`,
+`measure_mode_show_and_hide_override_the_style`),
+`style_legacy.rs::measure_number_rules_match_the_legacy_defaults`,
+`read4xx::style::tests::measure_number_align_before_460_centres_the_placement`,
+`read302::credits::tests::measure_number_align_des_fichiers_3x`,
+`style_round_trip.rs::le_mode_de_numero_de_mesure_survit_a_l_aller_retour` et
+`style_round_trip.rs::un_fichier_301_relu_puis_ecrit_en_4x_garde_le_numero_centre`.
+Contrôle rendu : moonlight/timesig-05/voices centrés comme
+`oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
+comme les références 4.7.4.
+
+## 88. Volta brackets
+
+Port of MuseScore 4.7.4 `Volta::linePos` (`dom/volta.cpp:343-422`),
+`TLayout::layoutVoltaSegment`, `layoutTextLineBaseSegment`,
+`layoutSystemSLine`, `voltaMidEndSegmentStartX` (`tlayout.cpp:6498-6525,
+6676-6780, 5735-5975`), `SystemLayout::layoutVoltas` (`systemlayout.cpp:952-983`)
+and `Autoplace::autoplaceSpannerSegment` (`autoplace.cpp:202-272`) in
+`crates/scoretk-engrave/src/volta.rs` (`attach`, `place_system`). `layout.rs`
+only calls `volta::place_system`.
+
+Rules:
+
+- A volta is a system decoration attached once, on the top visible staff, in
+  every measure it spans. Each system draws one segment: `SINGLE`, `BEGIN`,
+  `END` or `MIDDLE`. Consecutive voltas of one staff whose end/start ticks
+  meet share the outermost y (`AlignmentLayout::alignItemsGroup`), after
+  individual autoplace.
+- Horizontal ends follow `Volta::linePos`: a start on a bar line after the
+  previous measure is the bar's right edge minus half `voltaLineWidth`;
+  after an end-repeat bar the start is its right edge (minus `endBarWidth`
+  when `voltaAlignEndLeftOfBarline` is set); at a system start without a
+  repeat it is the first chord/rest segment minus `barNoteDistance` plus half
+  a line width; a start on a repeat sign at a system start is the bar left
+  edge plus half a line width; `voltaAlignStartBeforeKeySig` moves a
+  non-bar-line start to the key-signature segment plus its first symbol's
+  `cutOutNW`. An end on a normal bar is its left edge plus half a line width,
+  on an end-repeat bar adds the repeat-dot width and
+  `repeatBarlineDotSeparation`; at a system end it stops half a line width
+  before the bar right edge. A segment continuing on the next system stops at
+  `endingXForOpenEndedLines` (last bar line left edge minus
+  `lineEndToBarlineDistance`). `voltaMidEndSegmentStartX` starts continuation
+  segments after the first measure's repeat/key header or one spatium after
+  its last header segment.
+- The line axis starts at `voltaPosAbove` (0,-3 sp) and autoplaces against
+  the staff horizon with `voltaMinDistance` (1 sp). Voltas are laid out before
+  rehearsal marks and tempo texts (`systemlayout.cpp:1328-1337`), so those are
+  left out of the volta skyline. Hooks point down by `voltaHook` (2.2 sp, 1.9
+  sp in 1.x–3.x), the line is `voltaLineWidth` (0.11 sp, 0.1 sp legacy); the
+  begin hook exists only on `SINGLE`/`BEGIN` segments, the end hook only on
+  `SINGLE`/`END` when closed.
+- `layout.rs` splits the direction pass into `DirectionPhase::BeforeVolta`
+  (dynamics, text, harmony, figured bass, hairpins, lines) and
+  `DirectionPhase::AfterVolta` (rehearsal marks and tempo texts, after
+  `volta::place_system`). The second pass builds its skyline from the items
+  already drawn, voltas and lyrics included, so a tempo or rehearsal mark
+  autoplaces above the bracket (`repeat68`: tempo fully above the volta; test
+  `repeat68_tempo_clears_the_volta_bracket`). Repeat markers/jumps (`D.C.`,
+  `Segno`) follow the voltas too (`systemlayout.cpp:1360`). On a system without
+  a volta `DirectionPhase::All` keeps the previous single pass, byte for byte
+  (`moonlight` unchanged); on lower staves of a system whose top staff carries
+  a volta the same single pass is kept, the voltas living only on the top
+  staff's skyline.
+- The label is bold (`voltaFontStyle` bit 0), `voltaFontSize` 11 pt, left
+  aligned at `voltaOffset.x` (0.6 sp, 0.5 legacy), baseline at
+  `voltaOffset.y` (2.2 sp, 1.9 legacy) below the axis; it is drawn only on the
+  segment where the volta starts.
+- Style keys: `voltaPosAbove`, `voltaHook`, `voltaLineWidth`,
+  `voltaFontSize`, `voltaFontStyle`, `voltaOffset` (x and y),
+  `voltaAlignStartBeforeKeySig`, `voltaAlignEndLeftOfBarline`,
+  `voltaMinDistance`; read/written in `scoretk-core/src/model/style.rs`,
+  `scoretk-musescore-import/src/read/read4xx/style.rs`,
+  `scoretk-musescore-import/src/read/read302/credits.rs`,
+  `scoretk-musescore-export/src/write/stylewrite.rs` and the
+  `style_round_trip` test. Legacy 1.x–3.x defaults (`voltaHook` 1.9,
+  `voltaLineWidth` 0.1, `voltaOffset` 0.5,1.9) are in `style_legacy.rs`.
+
+Measured against the 4.7.4 SVG references, relative to our own bar lines:
+
+| File | Left offset | Right offset | Hook | Line | Axis vs reference |
+| --- | --- | --- | --- | --- | --- |
+| `repeat06` | half line width | -0.05 sp at repeat / -0.04 sp normal | 1.9 sp | 0.1 sp | -5.901 vs -6.016 sp |
+| `repeat66` | half line width | -0.035 sp repeat / -0.055 sp system end | 2.2 sp | 0.11 sp | -6.230 vs -7.071 sp |
+| `repeat68` | -1.195 sp from first note (ref -1.099) | bar right - half line width | 2.2 sp | 0.11 sp | -3.702 vs -3.711 sp |
+
+The measure numbers now join the horizon (dev merge), lifting the axes from
+-3 sp to the values above. `repeat06` is within 0.115 sp; `repeat66` still
+differs by 0.84 sp because in the reference the `3x` TextLine (`TextLineSegment`,
+not drawn here) pushes measure number 5 up, and the aligned volta group follows
+the higher axis. In `repeat66` the `D.C.` jump sits above the second bracket
+with the same clearance as the reference (0.53 sp against 0.56 sp).
+`voltaAlignStartBeforeKeySig` accounts for the first key-signature glyph
+without cancellations; it is covered by the style round trip but not by a
+visible witness.
+
+Limits: invisible spanners are not drawn, an empty label still draws its
+bracket (without text), below-placement voltas are not modelled (`Volta` is
+always above), dashed/dotted volta lines are not implemented, and the `3x`
+TextLine horizon in `repeat66` is missing until the TextLine port lands. Files
+without a volta keep their byte-identical render.
+
+## 89. Beam direction before voice collisions
+
+Why measures 4-6 of `moonlight` did not fit on one system: measure 5 was
+2.57 sp wider than in MuseScore 4.7.4 (39.45 against 36.89, natural width).
+Neither minimum widths nor polyrhythm: the whole chord of voice 1 was shifted
+by head + 0.15 sp against the beamed triplet of voice 2, taken as down-stem
+by voice parity although its `<Beam>` says `up`.
+
+Rule: a beamed chord takes its beam's direction (`computeUp`,
+`chordlayout.cpp:1564-1599`; `computeUpBeamCase`, `:1276-1285`;
+`beamlayout.cpp:247-248`), and beams are built (`measurelayout.cpp:1041`)
+before `layoutChords1` (`:1070`) compares the voices. Code:
+`scoretk-engrave/src/beam_up.rs`, read by the atom stage. Test:
+`scoretk-engrave/tests/beam_up.rs`.
+
+Measures (oracle, 56 files): page 1 of `moonlight` breaks as MuseScore does
+(1-2, 3, 4-6, 7, 8-10, 11); measure width mean error 2.100 → 1.728 sp, within
+0.1 sp 148 → 150 of 365; pages with identical breaks 59/62 before and after.
+
+Exposed by the change (the spurious shift hid them):
+
+- No horizontal room is reserved for accidentals: in `moonlight` they are
+  drawn on the bar line, and measures 6, 11, 12, 24, 25 are now 0.5-1.5 sp
+  narrower than MuseScore's. So page 2 takes measure 25 on the system of
+  23-24, which MuseScore does not: one page goes from identical breaks to
+  different (page 1 goes the other way). Not ported
+  (`accidentalslayout.cpp`).
+- A shifted head widens its segment by the whole offset, even before a head
+  that does not collide with it: measures 63 and 65 are 1.2 sp wider than
+  before (3.0 sp off MuseScore).
+
+Limits: only a written beam direction, within one measure; a beam without one
+keeps the per-chord direction, and cross-measure beams are not resolved.
+
+## 90. Vertical and text frames (engrave-vframe)
+
+`<VBox>` and `<TBox>` are recorded in `Engraving::vertical_frames` (readers
+3.x and 4.x/5.x) and laid out by `scoretk-engrave/src/vertical_frames.rs`.
+`credits` and `tbox_texts` are unchanged: the other formats read those.
+
+Rules and sources (MuseScore 4.7.4, `engraving/`):
+
+- A frame is a system of its own (`systemlayout.cpp:199-204`); the atom
+  before it gets a line break. An `HBox` left alone between two frames is a
+  system without measures, with its page break.
+- Default gaps: `topGap = systemFrameDistance`,
+  `bottomGap = frameSystemDistance` (`dom/box.cpp:51-52`); frame padding 2 sp
+  (`style/styledef.cpp:141-142`).
+- Distances (`systemlayout.cpp:2900-2930`): frame to system
+  `max(bottomGap, minTop + 2 sp)`, system to frame
+  `max(topGap, minBottom + 2 sp)`.
+- Frame to frame: the sum of the two gaps. The .474 C++ reads as a `max`, but
+  the 4.7.4 binary measurably adds them (probes); the binary prevails.
+- Pagination as for systems (`pagelayout.cpp:139-290`), no vertical stretch
+  next to a frame (`pagelayout.cpp:535-541`, `verticalgapdata.cpp:87-93`); the
+  space below a system without measures still stretches.
+- `TBox` height: text height plus margins (`boxlayout.cpp:337-362`); an empty
+  line is one ascent high (`textlayout.cpp:308-310`). Edwin: ascent 737,
+  descent 263, line spacing 1.2025 em. `frameFontSize` is 10 pt since 4.0
+  (`styledef.cpp:1433`), 12 pt in the legacy defaults.
+- Measured, not found in the C++: a tempo or a volta above a system does not
+  push it away from the frame above (`ignored_below_frame`).
+
+Not laid out (title frame of the frameless layout kept, `TBox` reported as
+`tbox-text` where it applies): screen mode (`scorehorizontalviewlayout.cpp:270-299`),
+host page sizes, measure ranges, one system per page, and a lone leading
+`VBox`.
+
+Limits:
+
+- `repeat65`/`repeat66`: MuseScore keeps the first system 2.16 sp lower, a
+  distance that depends on the volta, jump and text line together; no rule
+  derived.
+- `VBox` autosize (3.02 and later), the `<offset>` of a frame text and line
+  wrapping to the frame width are not applied.
+- Before 3.02 MuseScore draws frame texts in FreeSerif; with Edwin the
+  descenders differ by about 0.25 sp.
+- Frameless pages still put their first system above `staffUpperBorder`
+  (unchanged).
+
+Measures (top staff line in sp, MuseScore / ours): `repeat01` 26.81/26.93,
+`repeat06` 27.31/27.43, `repeat07` 26.81/27.06, `repeat11` 26.81/27.08,
+`repeat20` 28.78/28.58, `repeat39` 26.81/26.93, `repeat68` 33.58/33.57,
+`repeat65` 32.66/30.50; `testBreaksPage` 5 pages of 12.67 (both);
+`testTboxWords1` 38.35, 38.35, 38.17 / 38.47, 38.47, 38.17; `keysig_78216`
+12.67, 31.67, 51.59, 90.51 / 12.67, 31.67, 51.44, 90.20.
+
+Tests: `crates/scoretk-engrave/tests/vertical_frames.rs`, and the unit tests of
+`read302/vframe.rs` and `read4xx/vframe.rs`.
+
+## 93. Accidental stacking and spacing (engrave-accidentals)
+
+Rule, in two parts (MuseScore 4.7.4):
+
+- Stacking (`src/accidentals.rs`, `rendering/score/accidentalslayout.cpp`): the
+  accidentals of all chords of one tick on a staff are ordered and stacked into
+  columns, kerning on the SMuFL cut-outs. `accidentalDistance` is read from the
+  style (0.25 sp, 0.22 in legacy defaults).
+- Spacing (`src/side_shapes.rs`, `horizontalspacing.cpp:1216-1283`,
+  `paddingtable.cpp:57-152, 246`): accidentals are on the left side of their
+  segment and count only against what precedes at the same height (0.1 sp
+  vertical clearance). Their width is no longer added to the right of the head.
+  A measure opening on a sign puts its left edge `barAccidentalDistance` after
+  the bar line (`horizontalspacing.cpp:1185-1215`). A head offset by a voice
+  collision widens its own shape instead of the whole segment. Minimum and drawn
+  widths go through the same atoms.
+
+Measures on `moonlight` (sp): page 1 system widths are all within 0.3 of the
+reference; page 2 measures 1-10 within 0.5 (they were up to 1.5 off). Witness
+oracle (3 files), before stacking/after spacing: measure widths within 0.1 sp
+5/27 → 7/27, mean error 1.108 → 1.071 sp, note x mean error 1.022 → 0.981 sp.
+The staff-gap figures of `compare.py` moved (2.1 → 6.4 sp) although the staff
+tops are identical outside page 2: it groups systems by their right end rounded
+to 0.1 sp, and ours vary by up to 0.1 sp from one system to another.
+
+Remaining gaps and limits:
+
+- Measure 25 of `moonlight` still shares the system of 23-24: the three natural
+  widths sum to about 119.9 sp for 121.5 printable, so MuseScore's are larger.
+  Cause not identified.
+- Measures 38, 63 and 65 are still 2.3-2.5 sp too wide: the excess is around
+  their mid-measure clef change, not their accidentals or offset head.
+- Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
+  `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
+  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
+  stacking offsets; clef, key and time signature → accidental paddings.
+- Approximations: stem length taken as 3.5 sp and rests at their default line
+  in the shapes. Chords moved to another staff take no part in the spacing.
+  Offset heads on the left side are not compared by height.
+
+### Exact width of justified systems
+
+`justifySystem` (`horizontalspacing.cpp:185-212`) shares
+`targetSystemWidth - curSysWidth` among the springs in floating point
+(`stretchSegmentsToWidth`, `:1087-1111`): every justified system ends at the
+same x. Here the truncated scale and the per-segment truncation lost up to
+120/1024 sp, different from one system to the next, which split the systems
+`compare.py` groups by their right end (the staff-gap jump noted above).
+`src/justify.rs` now hands out the remainder from running totals, up to
+`SystemPlan::justify_to` (printable width less trailing frames); systems left
+natural or overflowing are unchanged. On the six pages of `moonlight` every
+staff ends at x + width = 130984 (before: 130861 to 130981). The springs
+keep their proportional stretch: MuseScore's pre-tension ordering is still not
+ported.
