@@ -313,7 +313,7 @@ pub struct NoteSource {
 /// Note d'un accord.
 ///
 /// Correspond à `Note` dans `engraving/dom/note.h`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     /// Hauteur MIDI (0-127).
     pub pitch: u8,
