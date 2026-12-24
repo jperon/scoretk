@@ -223,6 +223,7 @@ fn visual_start_anchor(
         return Some(HairpinAnchor {
             measure: atom.ordinal,
             segment: Some(u16::try_from(segment).ok()?),
+            time: None,
         });
     }
     None
@@ -248,6 +249,7 @@ fn visual_end_anchor(
         return Some(HairpinAnchor {
             measure: atom.ordinal,
             segment: None,
+            time: None,
         });
     }
     visual_start_anchor(score, atoms, tick)

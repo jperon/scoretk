@@ -110,6 +110,7 @@ mod system_header;
 mod text_lines;
 mod tie_direction;
 mod timesig;
+mod timetick;
 mod tremolos;
 pub mod tuplet;
 pub mod vertical;

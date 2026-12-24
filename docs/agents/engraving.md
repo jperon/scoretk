@@ -6222,3 +6222,86 @@ Limites :
 - témoin : le texte de portée de style « Expression » n'est pas converti en
   expression à la lecture, le soufflet ne s'y accroche donc pas (MuseScore
   place « mf » après lui).
+
+## 104. Annotations à un instant sans note (engrave-timetick-annotations)
+
+`crates/scoretk-engrave/src/timetick.rs` ; tests `tests/timetick.rs`.
+
+Constat : `tests/corpus/v3/timesig-05.mscx`, mesure 10 (ordinal 9), blanche
+pointée au temps 1 et accord `G7` à `<location><fractions>-1/4</fractions>`
+(tick 1/2, soit les 2/3 de la mesure 3/4), sans note ni silence à ce tick.
+Le lecteur est juste (`<offset>2</offset>` en MusicXML) ; la perte venait de
+`atoms.rs` : le segment `ChordRest` vide portant `G7` existait dans la grille,
+mais le filtre `next_tick` ne regardait que les segments avec un accord/silence,
+si bien que le segment du début courait jusqu'à la fin de mesure et que la base
+de `G7` valait la fin de mesure (le symbole se dessinait sur la barre).
+
+Règle portée du C++ 4.7.4 (`timetick.rs`) :
+
+- **Segment `ChordRest` vide portant des annotations** (ce que créent les
+  lecteurs 3.x/4.x à `<location>` avant une annotation) : c'est un segment
+  actif pour MuseScore (`Measure::computeTicks`,
+  `dom/measure.cpp:3423-3429` ; `Segment::isActive`, `dom/segment.h:135` ;
+  `Segment::allElementsInvisible` renvoie toujours faux pour un `ChordRest`,
+  `dom/segment.cpp:1360-1368`). `HorizontalSpacing` le garde
+  (`horizontalspacing.cpp:262-331`) et lui donne une durée : il coupe la durée
+  du segment précédent, ce qui distribue la largeur de la mesure par ticks
+  (pas de changement de largeur totale) ; un tel segment sans élément est un
+  ressort (`shared_measures`, `stretch_budget`) et sa largeur suit
+  `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`, y compris
+  la branche « polyrythmie » `prevShortestCR < shortestCR` avec
+  `Segment::shortestChordRest`, `dom/segment.cpp:2905-2922`).
+- **Segment `TimeTick`** (Capella/Finale, `capella-import/src/convert.rs:952`,
+  `finale-import/src/reader.rs:1024`) : non actif (`dom/segment.h:135`),
+  `HorizontalSpacing::ignoreSegmentForSpacing` l'ignore
+  (`horizontalspacing.cpp:328-331`) ; `MeasureLayout::layoutTimeTickAnchors`
+  (`measurelayout.cpp:3038-3082`) le place dans le segment `ChordRest` de
+  référence : `ref.x + width * (relativeTick / refSegDuration)`, `width` étant
+  `nextSeg.x - ref.x` (prochain `ChordRest` actif, sinon barline, sinon la
+  largeur du segment de référence). `SharedMeasure::xs` ayant déjà subi la
+  justification, `timetick::shared_x` applique la même fraction aux `xs`
+  justifiés (`reference` et `next`).
+- **Soufflets et lignes** : `Spanner::startSegment`/`endSegment`
+  (`dom/spanner.cpp:1073-1124`) crée un `TimeTick` à un tick sans
+  `ChordRest` ; `start_anchor`/`end_anchor` de `hairpins.rs` calculent donc un
+  `Anchor` pour un tick situé dans une durée (et `HairpinPage::x` passe par
+  `timetick::shared_x`). Les mêmes ancres servent aux ottavas, pédales et
+  trilles (`lines.rs`), et aux directions (`DirectionAtom::time` dans
+  `layout.rs`).
+
+Câblage : `MeasureAtom::timing` (`SegmentTiming`: indices des `TimeTick` et des
+`ChordRest` à annotations seuls), `DirectionAtom::time`, `HairpinAnchor::time`,
+`start_anchor` (`hairpins.rs`), `shared_measures`/`stretch_budget`
+(`layout.rs`), `inject_system_directions` (`atoms.rs`). Les segments sans
+annotation gardent exactement leur ancienne règle : une mesure sans annotation
+n'a ni `time_ticks` ni `annotation_chords` et sa largeur ne change pas.
+
+Tests (`tests/timetick.rs`, 4 tests) : accord `G7` au milieu d'une blanche
+pointée en 3/4 (X = 2/3 du segment, largeur égale à la mesure sans
+annotation) ; nuance `mf` au milieu d'une ronde (X = milieu, largeur égale) ;
+`TimeTick` + nuance au milieu d'une ronde (même X dessiné que le segment
+`ChordRest` vide) ; soufflet `1/2 -> 3/4` dans une ronde (deux ancres
+temporelles, trait dans la mesure). Vérifiés : `cargo test -p
+scoretk-engrave --lib` (331), `timetick` (4), `hairpins` (23), `lines` (22),
+`justification` (1), `text_lines` (5), `directions_dynamics` (6),
+`squeeze_system` (4).
+
+Témoin `timesig-05` face à `timesig-05-1.svg` (rendu 1100 px, 9,24 px/sp,
+écart d'encre mesuré entre les symboles `C` et `G7`) : avant 25,44 sp contre
+16,78 sp dans la référence (+8,66 sp) ; après 17,00 sp (+0,22 sp). Les
+positions de barres de la mesure 10 sont identiques avant/après (x SVG 45410
+et 72680) : aucune largeur de mesure n'a changé.
+
+Corpus : seuls deux fichiers `.mscx` v3/v4 ont une annotation précédée d'un
+`<location>` (`layout_elements.mscx` et `timesig-05.mscx`) ; aucun fichier du
+corpus ne porte `<timeTick>`. `layout_elements` : le `RehearsalMark` B de la
+mesure 7 (au milieu d'un silence) passe de la fin de mesure à 0,844 de la
+mesure, contre 0,838 dans la référence ; l'accord (`Harmony`) de la mesure 8
+passe aussi dans la mesure (0,37 contre 0,235 dans la référence, écart dû au
+modèle importé de cette mesure multi-portées qui mélange les segments des
+deux portées, hors de ce correctif).
+
+Limites : `text_lines.rs` choisit encore le premier `ChordRest` à partir du
+tick (pas d'ancre `TimeTick` pour les lignes de texte) ; les ancres
+temporelles de `timetick.rs` résolvent le tick dans les segments du modèle, pas
+pour un éventuel `TimeTick` virtuel d'un tick situé après le dernier segment.

@@ -447,6 +447,10 @@ pub struct DirectionAtom {
     /// it) and is part of the shape measured by autoplace
     /// (`dom/textbase.cpp:2970`, `autoplace.cpp:76-120`).
     pub offset: Option<(i32, i32)>,
+    /// Position inside a chord/rest span when the annotation hangs on a
+    /// `TimeTick` segment (`MeasureLayout::layoutTimeTickAnchors`,
+    /// `measurelayout.cpp:3038-3082`).
+    pub time: Option<crate::timetick::Anchor>,
 }
 
 /// Converts a model offset in staff spaces to fixed units of a staff space.
@@ -659,6 +663,7 @@ impl Default for MeasureAtom {
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
             segment_text_minima: Vec::new(),
+            timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
             repeat_marks: Vec::new(),
             directions: Vec::new(),
@@ -801,6 +806,9 @@ pub struct MeasureAtom {
     /// system (`SystemPlan::min_scale`) may shrink the note demand but never
     /// this one, so two syllables or two chord names can never touch.
     pub segment_text_minima: Vec<i32>,
+    /// Timing of segments anchored at an instant without a chord/rest
+    /// (`crate::timetick`); empty for an ordinary measure.
+    pub timing: crate::timetick::SegmentTiming,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
     /// Key change at the measure start: a system header takes it over (see
@@ -3436,6 +3444,8 @@ fn compute_staff(
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
         let mut segment_minima = Vec::with_capacity(measure.segments.len());
         let mut segment_text_minima = Vec::with_capacity(measure.segments.len());
+        let mut timing = crate::timetick::SegmentTiming::default();
+        let boundaries = crate::timetick::measure_boundaries(score, measure);
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
@@ -3631,6 +3641,14 @@ fn compute_staff(
             // shared x and it belongs to the staff of its track
             // (`engraving/dom/segment.h`, `horizontalspacing.cpp:262-327`).
             // Invisible annotations are not drawn (`ExportMusicXml::canWrite`).
+            // A TimeTick segment carries no width (`Segment::isActive`,
+            // `dom/segment.h:135`); `MeasureLayout::layoutTimeTickAnchors`
+            // (`measurelayout.cpp:3038-3082`) places its items inside the
+            // reference chord/rest segment's span.
+            let time_anchor = (segment.kind == SegmentType::TimeTick)
+                .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
+                .flatten();
+            let directions_before = directions.len();
             for annotation in &segment.annotations {
                 if annotation.track().staff().index() != staff_index
                     || !annotation.annotation.visible()
@@ -3672,6 +3690,7 @@ fn compute_staff(
                                 placement: dynamic.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3700,6 +3719,7 @@ fn compute_staff(
                                 placement: tempo.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3726,6 +3746,7 @@ fn compute_staff(
                                 placement: annotation.annotation.placement(),
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3744,6 +3765,7 @@ fn compute_staff(
                                 placement: mark.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3794,6 +3816,7 @@ fn compute_staff(
                             placement: fermata.placement,
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
+                            time: None,
                         });
                     }
                     // MuseScore draws a Harmony through `TLayout::layoutHarmony`
@@ -3817,6 +3840,7 @@ fn compute_staff(
                                 placement: harmony.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3831,10 +3855,28 @@ fn compute_staff(
                             placement: annotation.annotation.placement(),
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
+                            time: None,
                         });
                     }
                     _ => {}
                 }
+            }
+            if let Some(anchor) = time_anchor {
+                let reference_base = segment_bases
+                    .get(usize::from(anchor.reference))
+                    .copied()
+                    .unwrap_or(x);
+                let time_x = crate::timetick::interpolated_x(reference_base, x, &anchor);
+                for direction in &mut directions[directions_before..] {
+                    direction.time = Some(anchor);
+                    direction.x = time_x;
+                }
+                timing.time_ticks.push(seg);
+                continue;
+            }
+            if segment.kind == SegmentType::TimeTick {
+                timing.time_ticks.push(seg);
+                continue;
             }
             if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
                 repeat_placed = true;
@@ -3918,8 +3960,17 @@ fn compute_staff(
                 let has_shown_chord_rest = segment.iter_elements().any(|(track, item)| {
                     staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
                 });
+                // An annotation-only `ChordRest` segment is active in
+                // MuseScore: `Segment::allElementsInvisible` is always false
+                // for a ChordRest segment (`dom/segment.cpp:1360-1368`), so
+                // `HorizontalSpacing` keeps it and gives it a duration spring
+                // (`horizontalspacing.cpp:262-331`). A segment with neither a
+                // shown chord/rest nor an annotation keeps its old behaviour.
                 if !has_shown_chord_rest {
-                    continue;
+                    if segment.annotations.is_empty() {
+                        continue;
+                    }
+                    timing.annotation_chords.push(seg);
                 }
                 // // Port of `computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:748-781`): one stretch per
@@ -3937,12 +3988,7 @@ fn compute_staff(
                 let next_tick = measure
                     .segments
                     .iter()
-                    .filter(|segment| segment.kind == SegmentType::ChordRest)
-                    .filter(|segment| {
-                        segment.iter_elements().any(|(track, item)| {
-                            staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
-                        })
-                    })
+                    .filter(|segment| crate::timetick::is_duration_boundary(segment, score))
                     .map(|segment| (segment.tick - measure.start_tick).ticks(1920) as i32)
                     .filter(|&next| next > tick)
                     .min()
@@ -3971,7 +4017,36 @@ fn compute_staff(
                     .min()
                     .unwrap_or(measure_ticks);
                 let slope = style.measure_spacing;
-                let seg_stretch = if shortest == seg_ticks {
+                // An annotation-only segment has no chord/rest, so
+                // `shortestChordRest()` is the measure duration and the
+                // polyrhythm branch of `computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:748-781`) compares the previous
+                // chord/rest. An ordinary segment keeps its existing rule.
+                let annotation_only = !has_shown_chord_rest;
+                let seg_stretch = if annotation_only {
+                    let prev = measure.segments[..segment_number]
+                        .iter()
+                        .rev()
+                        .find(|segment| segment.kind == SegmentType::ChordRest);
+                    if shortest == seg_ticks {
+                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
+                    } else if let Some(prev) = prev {
+                        let prev_shortest =
+                            crate::timetick::shortest_chord_rest(score, prev, measure_ticks);
+                        let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
+                        let prev_has_adjacent = prev_shortest == prev_ticks;
+                        if !prev_has_adjacent && prev_shortest < shortest {
+                            crate::spacing::duration_stretch(slope, prev_shortest, 480) * seg_ticks
+                                / prev_shortest
+                        } else {
+                            crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                                / shortest
+                        }
+                    } else {
+                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                            / shortest
+                    }
+                } else if shortest == seg_ticks {
                     crate::spacing::duration_stretch(slope, seg_ticks, 480)
                 } else {
                     crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
@@ -5181,6 +5256,7 @@ fn compute_staff(
                                 placement: breath.placement,
                                 measure: ordinal,
                                 offset: None,
+                                time: None,
                             });
                         }
                     }
@@ -5340,6 +5416,7 @@ fn compute_staff(
             segment_bases,
             segment_minima,
             segment_text_minima,
+            timing,
             header_width: 0,
             repeat_marks: Vec::new(),
             directions,
@@ -5484,9 +5561,13 @@ pub(crate) fn inject_system_directions(
             let Some(measure) = score.measures.get(atom.ordinal) else {
                 continue;
             };
+            let boundaries = crate::timetick::measure_boundaries(score, measure);
             for (number, segment) in measure.segments.iter().enumerate() {
                 let seg = number as u16;
                 let x = atom.segment_bases.get(number).copied().unwrap_or(0);
+                let time = (segment.kind == SegmentType::TimeTick)
+                    .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
+                    .flatten();
                 for annotation in &segment.annotations {
                     let staff = annotation.track().staff();
                     // `visible_staves` holds positions in the engraver's staff
@@ -5522,6 +5603,7 @@ pub(crate) fn inject_system_directions(
                             placement,
                             measure: atom.ordinal,
                             offset: None,
+                            time,
                         });
                     }
                 }

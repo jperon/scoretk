@@ -103,6 +103,11 @@ pub struct HairpinAnchor {
     pub measure: usize,
     /// Source segment index; `None` for the bar line closing the measure.
     pub segment: Option<u16>,
+    /// Position inside a chord/rest span when the anchor falls at an instant
+    /// without segment (`Spanner::startSegment`/`endSegment`,
+    /// `dom/spanner.cpp:1065-1130`, and
+    /// `MeasureLayout::layoutTimeTickAnchors`, `measurelayout.cpp:3038-3082`).
+    pub time: Option<crate::timetick::Anchor>,
 }
 
 /// One hairpin, stored in every measure it spans.
@@ -191,25 +196,68 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
     }
 }
 
-/// First chord/rest segment at or after `tick` (`Score::tick2rightSegment`).
+/// Chord/rest or time-tick anchor for a spanner end at `tick`.
+///
+/// Port of `Spanner::startSegment` (`dom/spanner.cpp:1073-1095`): an active
+/// chord/rest segment at the tick, else a `TimeTick` segment there (or one
+/// created for the tick), else the first chord/rest segment after it.
 pub(crate) fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
-    score
-        .measures
-        .iter()
-        .enumerate()
-        .find_map(|(ordinal, measure)| {
-            if tick >= measure.end_tick() {
-                return None;
-            }
-            let segment = measure
+    for (ordinal, measure) in score.measures.iter().enumerate() {
+        if tick < measure.start_tick || tick >= measure.end_tick() {
+            continue;
+        }
+        let boundaries = crate::timetick::measure_boundaries(score, measure);
+        if let Some((index, segment)) =
+            measure
                 .segments
                 .iter()
-                .position(|s| s.kind == SegmentType::ChordRest && s.tick >= tick)?;
-            Some(HairpinAnchor {
+                .enumerate()
+                .find(|(index, segment)| {
+                    segment.tick == tick
+                        && match segment.kind {
+                            SegmentType::ChordRest => {
+                                boundaries.get(*index).copied().unwrap_or(false)
+                            }
+                            SegmentType::TimeTick => true,
+                            _ => false,
+                        }
+                })
+        {
+            let time = (segment.kind == SegmentType::TimeTick)
+                .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, tick))
+                .flatten();
+            return Some(HairpinAnchor {
                 measure: ordinal,
-                segment: Some(segment as u16),
+                segment: u16::try_from(index).ok(),
+                time,
+            });
+        }
+        if let Some(anchor) = crate::timetick::anchor_at_tick(measure, &boundaries, tick) {
+            return Some(HairpinAnchor {
+                measure: ordinal,
+                segment: Some(anchor.reference),
+                time: Some(anchor),
+            });
+        }
+        if let Some(index) = measure
+            .segments
+            .iter()
+            .enumerate()
+            .find(|(index, segment)| {
+                boundaries.get(*index).copied().unwrap_or(false)
+                    && segment.kind == SegmentType::ChordRest
+                    && segment.tick >= tick
             })
-        })
+            .map(|(index, _)| index)
+        {
+            return Some(HairpinAnchor {
+                measure: ordinal,
+                segment: u16::try_from(index).ok(),
+                time: None,
+            });
+        }
+    }
+    None
 }
 
 /// The last chord/rest segment before `tick`.
@@ -227,6 +275,7 @@ pub(crate) fn segment_before(score: &Score, tick: Tick) -> Option<HairpinAnchor>
             Some(HairpinAnchor {
                 measure: ordinal,
                 segment: Some(segment as u16),
+                time: None,
             })
         })
 }
@@ -246,6 +295,7 @@ pub(crate) fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
         return Some(HairpinAnchor {
             measure: ordinal,
             segment: None,
+            time: None,
         });
     }
     start_anchor(score, tick)
@@ -303,6 +353,9 @@ impl HairpinPage<'_> {
             .position(|atom| atom.ordinal == anchor.measure)?;
         let left = self.measure_xs[measure];
         let grid = &self.grids[measure];
+        if let Some(time) = anchor.time {
+            return Some(crate::timetick::shared_x(grid, &time, left));
+        }
         Some(match anchor.segment {
             Some(segment) => {
                 let base = grid.bases.get(usize::from(segment)).copied().unwrap_or(0);

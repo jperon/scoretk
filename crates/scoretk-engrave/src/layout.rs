@@ -2063,14 +2063,7 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32, i32) {
     for (segment, &base) in bases.iter().enumerate() {
         let next = bases.get(segment + 1).copied().unwrap_or(atom.width);
         let span = next - base;
-        let is_spring = atom.events.iter().any(|event| {
-            usize::from(event.segment) == segment
-                && !event.grace
-                && matches!(
-                    event.kind,
-                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                )
-        });
+        let is_spring = crate::timetick::is_spring(atom, segment);
         if is_spring {
             // The lyric and note demands are already part of this span
             // (`max(note width, lyric demand)`, `horizontalspacing.cpp:
@@ -2179,16 +2172,9 @@ pub fn shared_measures(
                 // scales only the duration spring beyond it: the syllables'
                 // minimum distance is never reduced.
                 let span = next - base;
-                let spring = staves.iter().any(|atom| {
-                    atom.events.iter().any(|event| {
-                        usize::from(event.segment) == segment
-                            && !event.grace
-                            && matches!(
-                                event.kind,
-                                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                            )
-                    })
-                });
+                let spring = staves
+                    .iter()
+                    .any(|atom| crate::timetick::is_spring(atom, segment));
                 if spring {
                     // What a spring keeps and the share it takes of the rest
                     // (`crate::justify`); a compressed one keeps its minimum.
@@ -5123,7 +5109,10 @@ fn place_directions(
         let mut drawn_baseline: Option<i32> = None;
         // A figured bass takes room by its line boxes, not by its ink.
         let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-        let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
+        let x = match direction.time {
+            Some(anchor) => crate::timetick::shared_x(&grids[measure], &anchor, measure_x),
+            None => shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x),
+        };
         match &direction.kind {
             DirectionKind::Dynamic {
                 glyph: glyph_opt,
