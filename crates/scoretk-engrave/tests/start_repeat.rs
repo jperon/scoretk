@@ -32,19 +32,19 @@ use scoretk_engrave::style::{
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
 fn header(measure: &mut Measure, key: Option<Key>, with_time: bool) {
-    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    let mut clef = Segment::new(SegmentType::HeaderClef, measure.start_tick, 1);
     clef.set_element(
         Track::from_raw(0),
         SegmentItem::Clef(Clef::new(ClefType::G)),
     );
     measure.add_segment(clef);
     if let Some(key) = key {
-        let mut seg = Segment::new(SegmentType::KeySig, Fraction::ZERO, 1);
+        let mut seg = Segment::new(SegmentType::KeySig, measure.start_tick, 1);
         seg.set_element(Track::from_raw(0), SegmentItem::KeySig(KeySig::new(key)));
         measure.add_segment(seg);
     }
     if with_time {
-        let mut seg = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+        let mut seg = Segment::new(SegmentType::TimeSig, measure.start_tick, 1);
         seg.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
         measure.add_segment(seg);
     }
@@ -64,7 +64,7 @@ fn note_measure(
     chord.notes.push(note);
     let mut cr = ChordRest::chord(Duration::whole());
     cr.kind = ChordRestKind::Chord(chord);
-    let mut seg = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    let mut seg = Segment::new(SegmentType::ChordRest, measure.start_tick, 1);
     seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
     measure.add_segment(seg);
     if start_repeat {
