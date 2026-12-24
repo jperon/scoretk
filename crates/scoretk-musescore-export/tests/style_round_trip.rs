@@ -59,6 +59,7 @@ const NEW_KEYS: &[&str] = &[
     "lyricsDashLineThickness",
     "lyricsDashYposRatio",
     "frameSystemDistance",
+    "systemFrameDistance",
     "minMeasureWidth",
     "systemHeaderTimeSigDistance",
     "minNoteDistance",
@@ -199,6 +200,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.lyrics_dash_line_thickness_sp = 0.12;
     style.lyrics_dash_y_pos_ratio = 0.6;
     style.frame_system_distance_sp = 7.5;
+    style.system_frame_distance_sp = 6.5;
     style.min_measure_width_sp = 9.5;
     style.system_header_time_sig_distance_sp = 2.5;
     style.min_note_distance_sp = 0.4;
@@ -295,6 +297,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         lyrics_dash_line_thickness_sp,
         lyrics_dash_y_pos_ratio,
         frame_system_distance_sp,
+        system_frame_distance_sp,
         min_measure_width_sp,
         system_header_time_sig_distance_sp,
         min_note_distance_sp,
