@@ -4707,3 +4707,15 @@ lines. Test: `crates/scoretk-engrave/tests/host_page_options.rs`.
 
 Known and left unchanged: with a single pixel dimension, a width is divided by
 the zoom twice, and a height is used as fixed staff spaces, not pixels.
+
+## 70. LilyPond line justification (ly-justify, 2026-12-24)
+
+`StyleSettings::ragged_lines` (`PageSpec::ragged_lines`) is `Some` only for a
+LilyPond source and then replaces `shouldBeJustified` /
+`lastSystemFillLimit`: every system, the last one included, is justified unless
+`RaggedLines::is_ragged`; a ragged system is only squeezed when overfull. Note
+spacing stays MuseScore's. `None` (all other sources) is unchanged. The screen
+paths carry it too, but not `indent` nor `line-width`: their geometry is the
+screen's, as for every source. Page width is `printable + 2 * margin_left`, so
+unequal LilyPond margins are not representable. Test:
+`crates/scoretk-engrave/tests/lilypond_line_geometry.rs`.

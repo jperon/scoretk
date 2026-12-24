@@ -31,7 +31,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RehearsalFrame, Score, StemDirection,
+    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RaggedLines, RehearsalFrame, Score,
+    StemDirection,
 };
 use scoretk_smufl::{
     anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, text_symbol,
@@ -76,6 +77,10 @@ pub struct PageSpec {
     pub max_system_distance: i32,
     /// // Port of `styledef.cpp:279` (`lastSystemFillLimit` 0.3).
     pub last_system_fill_limit: i32,
+    /// LilyPond justification of the source
+    /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
+    /// `None` keeps `last_system_fill_limit`.
+    pub ragged_lines: Option<RaggedLines>,
     /// // Port of `styledef.cpp:540` (`firstSystemIndentationValue` 5 sp):
     /// the left indent of the first system when the score opens with a
     /// vertical frame (title, subtitle, composer).
@@ -267,6 +272,7 @@ impl Default for PageSpec {
             min_system_spread: 8704,   // styledef.cpp:66 (8.5 sp)
             max_system_distance: 15 * SP,
             last_system_fill_limit: 307,
+            ragged_lines: None,
             first_system_indent: 0,
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
@@ -433,6 +439,7 @@ impl PageSpec {
         }
         spec.syllabic_beams = options.syllabic_beams;
         spec.title_frame_height = print.title_frame_height;
+        spec.ragged_lines = print.ragged_lines;
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
             .clamp(0.0, 1.0);
@@ -454,6 +461,7 @@ impl PageSpec {
             margin_bottom: to_fixed(bottom),
             page_height: to_fixed(style.page_height_in * 25.4),
             last_system_fill_limit: (style.last_system_fill_limit * 1024.0) as i32,
+            ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
             first_system_indent: if style.enable_indentation_on_first_system {

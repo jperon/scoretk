@@ -43,6 +43,29 @@ use super::text::CreditStyle;
 /// avec quatre espaces par dixième : un spatium vaut donc 10 dixièmes.
 pub const TENTHS: u32 = 40;
 
+/// Which systems LilyPond leaves at their natural width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RaggedLines {
+    /// `ragged-right`; `None` when not written.
+    pub right: Option<bool>,
+    /// `ragged-last`; `None` when not written.
+    pub last: Option<bool>,
+}
+
+impl RaggedLines {
+    /// Whether a system stays at its natural width. `first` and `last` say
+    /// where it stands in the score. Unwritten, `ragged-right` is true for a
+    /// score of a single system only, unless `ragged-last` is written false
+    /// (LilyPond 2.27).
+    #[must_use]
+    pub fn is_ragged(self, first: bool, last: bool) -> bool {
+        let right = self
+            .right
+            .unwrap_or(first && last && self.last != Some(false));
+        right || (last && self.last == Some(true))
+    }
+}
+
 /// Réglages globaux d'une partition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleSettings {
@@ -156,6 +179,10 @@ pub struct StyleSettings {
     /// Fill below which the last system is not justified
     /// (`Sid::lastSystemFillLimit`, 0.3).
     pub last_system_fill_limit: f64,
+    /// LilyPond line justification (`ragged-right`, `ragged-last`). `None`,
+    /// the value of every other source, keeps MuseScore's rule
+    /// (`last_system_fill_limit`); `Some` replaces it. Not written to MSCX.
+    pub ragged_lines: Option<RaggedLines>,
     /// Distance between staves of different parts (`Sid::staffDistance`,
     /// 6.5 sp). // `styledef.cpp:55`.
     pub staff_distance_sp: f64,
@@ -380,6 +407,7 @@ impl StyleSettings {
             enable_indentation_on_first_system: !legacy,
             first_system_indentation_sp: 5.0,
             last_system_fill_limit: 0.3,
+            ragged_lines: None,
             // 4.7.4 defaults (`engraving/style/styledef.cpp:52-70,139`).
             staff_distance_sp: 6.5,
             akkolade_distance_sp: 6.5,

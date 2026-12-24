@@ -220,7 +220,13 @@ fn collect_systems(
         // more than 0.3 and is still justified.
         let is_last = first + count >= atoms.len();
         let fill = width * 1024 / printable.max(1);
-        let justify = !(is_last && fill < spec.last_system_fill_limit);
+        // A LilyPond source replaces that rule: every system is justified
+        // unless ragged, a ragged one only being squeezed when overfull.
+        let ragged = spec
+            .ragged_lines
+            .is_some_and(|lines| lines.is_ragged(first == 0, is_last));
+        let justify =
+            spec.ragged_lines.is_some() || !(is_last && fill < spec.last_system_fill_limit);
         // The last fixed segment of the final system is the generated end
         // barline (`endBarWidth` + `endBarDistance`), not a spring
         // (`horizontalspacing.cpp:1135-1152`).
@@ -297,6 +303,7 @@ fn collect_systems(
         } else {
             (1024, 1024)
         };
+        let scale = if ragged { scale.min(1024) } else { scale };
         systems.push(SystemPlan {
             first,
             count,

@@ -11601,3 +11601,24 @@ Scheme body itself is still not evaluated (§17), so the `\elseTag` refinement o
 the redefined predicate is not honoured: in movement I of
 `DvorakSYMPH7_part_Corno_III.ly` the `\elseTag #'partScore` alternative is kept
 on top of its `\tag #'partScore` twin.
+
+## 70. Line geometry: `\paper` and `\layout` (ly-justify, 2026-12-24)
+
+`src/line_geometry.rs` reads `line-width`, `indent`, `ragged-right`,
+`ragged-last`, `paper-width`, `left-margin`, `right-margin` and
+`check-consistency` (literal values only; units `\mm \cm \in \pt \bp`, a bare
+number is mm). `\layout` wins over `\paper`, the `\score`'s own `\layout` over
+a global one. Sources: `scm/lily/define-paper-variables.scm` (margin
+deduction, defaults of 15 mm), and measurements on LilyPond 2.27 output:
+
+- `line-width` alone centres the lines; with one margin the other follows; with
+  both and an inconsistent sum, or a negative deduced margin, the three take
+  their defaults (unless `check-consistency = ##f`);
+- a `line-width` of `\layout` leaves the `\paper` margins;
+- unwritten `ragged-right` is true for a single-system score only, and an
+  explicit `ragged-last = ##f` justifies that single system.
+
+`indent` is applied only when written (LilyPond's 15 mm default is not).
+`system-count`, `\omit` and `\remove` in these blocks, and unread values, are
+reported as warnings and ignored. `\paper` heights and top/bottom margins still
+only understand millimetres.

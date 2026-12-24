@@ -42,6 +42,7 @@ use crate::ast::{
     VoiceBlock,
 };
 use crate::lexer::{self, Kind, Token};
+use crate::line_geometry::{read_block, LineSettings};
 use crate::pitch::{self, Language};
 use crate::scores::{self, ScoreCandidate, ScoreCandidates};
 use crate::warnings::Warnings;
@@ -87,6 +88,8 @@ pub(crate) struct Parser<'a> {
     /// `\tempo` of the current score's `\midi` block: the playback tempo
     /// until the music sets one (`tempoWholesPerMinute`).
     midi_tempo: Option<Music>,
+    /// Line geometry of the current score's `\layout`.
+    score_lines: LineSettings,
     /// Le bloc `\midi` déplace `Staff_performer` de `Staff` vers `Voice` :
     /// chaque voix a alors sa propre piste (`bwv869b.ly`).
     midi_voices_as_staves: bool,
@@ -276,6 +279,8 @@ struct Partition {
     line: u32,
     /// Colonne du premier jeton.
     column: u32,
+    /// Line geometry of this score's `\layout`.
+    lines: LineSettings,
 }
 
 /// Puts `tempo` (a `\tempo` read from a `\midi` block), hidden, at the
@@ -494,6 +499,7 @@ pub(crate) fn parse_with_score(
         current_book: None,
         midi_transposition: None,
         midi_tempo: None,
+        score_lines: LineSettings::default(),
         midi_voices_as_staves: false,
         staff_size: None,
         last_markup_fontsize: None,
@@ -596,6 +602,17 @@ impl<'a> Parser<'a> {
             (Some(first), Some(second))
                 if first.is_punct('>') && second.is_punct('>') && second.column == first.column + 1
         )
+    }
+
+    /// Reads the line geometry of the block from `start` to the current
+    /// position, and reports what it ignores.
+    fn line_settings(&mut self, start: usize) -> LineSettings {
+        let end = self.position.min(self.tokens.len());
+        let (settings, ignored) = read_block(&self.tokens[start.min(end)..end]);
+        for (line, column, message) in ignored {
+            self.warnings.push(line, column, message);
+        }
+        settings
     }
 
     /// Avertissement à la position courante.
@@ -774,6 +791,7 @@ impl<'a> Parser<'a> {
             let partition = self.partitions.swap_remove(engraved);
             document.playback_unfold_repeats |= partition.unfold_repeats;
             document.playback_articulate = partition.articulate;
+            document.score_lines = partition.lines;
             document.score = Some(partition.score);
         }
         document
@@ -827,7 +845,9 @@ impl<'a> Parser<'a> {
             }
             Kind::Command if token.text == "paper" => {
                 self.position += 1;
+                let start = self.position;
                 let paper = self.parse_header();
+                document.paper_lines.merge(self.line_settings(start));
                 document.paper.entries.extend(paper.entries);
             }
             Kind::Command if token.text == "addQuote" => {
@@ -866,6 +886,7 @@ impl<'a> Parser<'a> {
                     midi_tempo: self.midi_tempo.take(),
                     line: token.line,
                     column: token.column,
+                    lines: std::mem::take(&mut self.score_lines),
                 });
             }
             Kind::Command if token.text == "book" || token.text == "bookpart" => {
@@ -923,6 +944,11 @@ impl<'a> Parser<'a> {
                     // comme `\layout` ou `\paper` est un réglage, pas de la
                     // musique : il doit être sauté.
                     self.skip_command_arguments(&token.text, true);
+                    if token.text == "layout" {
+                        document
+                            .layout_lines
+                            .merge(self.line_settings(debut_arguments));
+                    }
                     if token.text == "layout" && self.timing_translator_deplacé(debut_arguments) {
                         self.staff_local_timing = true;
                     }
@@ -1066,6 +1092,7 @@ impl<'a> Parser<'a> {
             midi_tempo: self.midi_tempo.take(),
             line: token.line,
             column: token.column,
+            lines: LineSettings::default(),
         });
     }
 
@@ -1159,6 +1186,7 @@ impl<'a> Parser<'a> {
         self.pending_score_header = Some(Vec::new());
         self.midi_transposition = None;
         self.midi_tempo = None;
+        self.score_lines = LineSettings::default();
         self.midi_voices_as_staves = false;
         // `\unfoldRepeats` est propre au score courant
         // (`scm/music-functions.scm`) : un second `\score` qui déplie ses
@@ -1259,6 +1287,10 @@ impl<'a> Parser<'a> {
             self.position += 1;
             let start = self.position;
             self.skip_braced();
+            if layout {
+                let lines = self.line_settings(start);
+                self.score_lines.merge(lines);
+            }
             if midi {
                 self.midi_transposition = self.find_midi_transposition(start);
                 self.midi_tempo = self.find_midi_tempo(start);
@@ -3224,6 +3256,7 @@ impl<'a> Parser<'a> {
                 midi_tempo: self.midi_tempo.take(),
                 line: token.line,
                 column: token.column,
+                lines: std::mem::take(&mut self.score_lines),
             });
             self.variables.insert(name, Music::Empty);
             return;
@@ -10190,6 +10223,7 @@ mod tests {
             current_book: None,
             midi_transposition: None,
             midi_tempo: None,
+            score_lines: LineSettings::default(),
             midi_voices_as_staves: false,
             playback_articulate: false,
             playback_unfold_repeats: false,
@@ -10262,6 +10296,7 @@ mod tests {
                 current_book: None,
                 midi_transposition: None,
                 midi_tempo: None,
+                score_lines: LineSettings::default(),
                 midi_voices_as_staves: false,
                 playback_articulate: false,
                 playback_unfold_repeats: false,
