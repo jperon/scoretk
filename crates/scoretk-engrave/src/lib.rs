@@ -68,6 +68,7 @@ pub mod decor;
 mod direction_offset;
 pub mod display;
 mod dynamic_text;
+mod figured_bass;
 mod fingerings;
 mod glissandos;
 mod grace;

@@ -769,6 +769,104 @@ def main():
                                      t_adv, t_selected, prefix="text.")
         text_count = len(text_records)
         records.extend(text_records)
+    # Police MScoreBC (figured bass), TrueType glyf, em 1024 -> 1000.
+    fb_count = 0
+    mscorebc_dir = os.path.join(os.path.dirname(font_dir), "mscorebc")
+    ttf_path = os.path.join(mscorebc_dir, "mscore-BC.ttf")
+    xml_path = os.path.join(mscorebc_dir, "fonts_figuredbass.xml")
+    if os.path.exists(ttf_path) and os.path.exists(xml_path):
+        import importlib.util
+        import xml.etree.ElementTree as ET
+        spec = importlib.util.spec_from_file_location(
+            "read_ttf", os.path.join(os.path.dirname(os.path.abspath(__file__)), "read-ttf.py")
+        )
+        RT = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(RT)
+
+        buf = open(ttf_path, "rb").read()
+        scale = 1000.0 / RT.upem(buf)
+        cmap = RT.cmap(buf)
+
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+        font = root.find(".//font")
+
+        def char_cp(elem):
+            return ord(elem.text.strip()) if elem.text and elem.text.strip() else None
+
+        # mapping from xml tag to fb glyph name
+        mapping = []
+        # accidentals
+        for tag, name in [
+            ("doubleflat", "fb.doubleflat"),
+            ("flat", "fb.flat"),
+            ("natural", "fb.natural"),
+            ("sharp", "fb.sharp"),
+            ("doublesharp", "fb.doublesharp"),
+            ("cross", "fb.cross"),
+            ("backslash", "fb.backslash"),
+            ("slash", "fb.slash"),
+        ]:
+            el = font.find(tag)
+            if el is not None:
+                cp = char_cp(el)
+                if cp is not None:
+                    mapping.append((name, cp))
+        # parentheses
+        po = font.find("parenthesisRoundOpen")
+        pc = font.find("parenthesisRoundClosed")
+        bo = font.find("parenthesisSquareOpen")
+        bc = font.find("parenthesisSquareClosed")
+        if po is not None and char_cp(po) is not None:
+            mapping.append(("fb.paren.left", char_cp(po)))
+        if pc is not None and char_cp(pc) is not None:
+            mapping.append(("fb.paren.right", char_cp(pc)))
+        if bo is not None and char_cp(bo) is not None:
+            mapping.append(("fb.bracket.left", char_cp(bo)))
+        if bc is not None and char_cp(bc) is not None:
+            mapping.append(("fb.bracket.right", char_cp(bc)))
+
+        # digits modern style: simple, crossed, backslashed, slashed
+        for digit in font.findall("digit"):
+            v = digit.get("value")
+            for kind, suffix in [("simple", ""), ("crossed", ".crossed"),
+                                 ("backslashed", ".backslashed"), ("slashed", ".slashed")]:
+                el = digit.find(kind)
+                if el is not None:
+                    cp = char_cp(el)
+                    if cp is not None:
+                        name = "fb.digit.%s%s" % (v, suffix)
+                        mapping.append((name, cp))
+
+        for name, cp in mapping:
+            gid = cmap.get(cp)
+            if gid is None:
+                continue
+            parsed = RT.parse_glyph(buf, gid)
+            if not isinstance(parsed, tuple) or len(parsed) != 4:
+                continue
+            kind, contours, advance, bbox = parsed
+            if kind != "simple":
+                continue
+            edges = RT.contours_to_edges(contours, scale)
+            adv = int(round(advance * scale))
+            bx0, by0, bx1, by1 = bbox
+            bbox_scaled = (
+                int(round(bx0 * scale)),
+                int(round(by0 * scale)),
+                int(round(bx1 * scale)),
+                int(round(by1 * scale)),
+            )
+            records.append({
+                "name": name,
+                "codepoint": cp,
+                "advance": adv,
+                "bbox": bbox_scaled,
+                "edges": edges,
+                "anchors": [],
+            })
+            fb_count += 1
+
     records.sort(key=lambda record: record["name"])
     subset = format_records(records)
 
