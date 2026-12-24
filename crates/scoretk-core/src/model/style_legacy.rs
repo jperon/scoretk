@@ -40,6 +40,7 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("enableVerticalSpread", "0"),
     ("dynamicsPosAbove", "0,-3"),
     ("dynamicsPosBelow", "0,4"),
+    ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),
@@ -55,6 +56,9 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("lyricsDashYposRatio", "0.67"),
     ("lyricsDashLineThickness", "0.15"),
     ("lyricsMelismaPad", "0.1"),
+    ("voltaHook", "1.9"),
+    ("voltaLineWidth", "0.1"),
+    ("voltaOffset", "0.5,1.9"),
 ];
 
 /// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
@@ -166,6 +170,12 @@ mod tests {
         assert_eq!(style(302).title_font_size, 22.0);
         assert!(!style(302).measure_number_font_spatium_dependent);
         assert!(style(301).measure_number_font_spatium_dependent);
+        assert_eq!(style(301).volta_hook_sp, 1.9);
+        assert_eq!(style(301).volta_line_width_sp, 0.1);
+        assert_eq!(style(301).volta_offset_x_sp, 0.5);
+        assert_eq!(style(301).volta_offset_y_sp, 1.9);
+        assert_eq!(style(302).volta_hook_sp, 2.2);
+        assert_eq!(style(302).volta_line_width_sp, 0.11);
     }
 
     #[test]

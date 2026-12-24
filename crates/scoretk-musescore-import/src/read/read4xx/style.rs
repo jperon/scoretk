@@ -96,10 +96,16 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
                 | "dynamicsPosAbove"
                 | "dynamicsPosBelow"
                 | "measureNumberPosAbove"
-                | "measureNumberPosBelow"),
+                | "measureNumberPosBelow"
+                | "voltaPosAbove"),
                 Some(y),
             ) => {
                 style.set_value(name, &format!("0,{y}"));
+            }
+            ("voltaOffset", _) => {
+                let x = child.attr("x").unwrap_or("0");
+                let y = child.attr("y").unwrap_or("0");
+                style.set_value("voltaOffset", &format!("{x},{y}"));
             }
             (name, _) => style.set_value(name, child.text()),
         }
@@ -161,6 +167,8 @@ mod tests {
               <lyricsPosBelow x=\"0\" y=\"2.5\"/>\
               <dynamicsPosAbove x=\"0\" y=\"-2\"/>\
               <dynamicsPosBelow x=\"0\" y=\"3.5\"/>\
+              <voltaPosAbove x=\"0\" y=\"-2.5\"/>\
+              <voltaOffset x=\"0.5\" y=\"1.9\"/>\
             </Style></Score>",
         )
         .expect("XML");
@@ -171,6 +179,9 @@ mod tests {
         assert!((style.lyrics_pos_below_sp - 2.5).abs() < 1e-9);
         assert!((style.dynamics_pos_above_sp - -2.0).abs() < 1e-9);
         assert!((style.dynamics_pos_below_sp - 3.5).abs() < 1e-9);
+        assert!((style.volta_pos_above_sp - -2.5).abs() < 1e-9);
+        assert!((style.volta_offset_x_sp - 0.5).abs() < 1e-9);
+        assert!((style.volta_offset_y_sp - 1.9).abs() < 1e-9);
     }
 
     #[test]

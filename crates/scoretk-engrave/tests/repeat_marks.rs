@@ -866,10 +866,13 @@ fn a_volta_continuing_on_the_next_system_has_no_second_label() {
     let list = engraver.page(0);
     let (lines, hooks) = volta_geometry(&list);
     assert_eq!(lines.len(), 2, "one bracket per system: {lines:?}");
+    // `TLayout::layoutTextLineBaseSegment` (`tlayout.cpp:5917-5940`): the
+    // begin hook belongs to SINGLE/BEGIN segments only, so the continuation
+    // on the second system has the closing hook but no left hook.
     assert_eq!(
         hooks.len(),
-        3,
-        "a left hook on each system and the closing hook on the last one"
+        2,
+        "an opening hook on the first system and the closing hook on the last one"
     );
     let mut baselines: Vec<i32> = items_of_kind(&list, "Volta")
         .into_iter()

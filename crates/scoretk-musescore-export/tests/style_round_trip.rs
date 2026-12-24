@@ -68,6 +68,7 @@ const NEW_KEYS: &[&str] = &[
     "noteBarDistance",
     "spacingDensity",
     "measureSpacing",
+    "accidentalDistance",
     "accidentalNoteDistance",
     "dotNoteDistance",
     "dotDotDistance",
@@ -110,6 +111,15 @@ const NEW_KEYS: &[&str] = &[
     "rehearsalMarkMinDistance",
     "tempoMusicalSymbolSize",
     "musicalTextFont",
+    "voltaPosAbove",
+    "voltaHook",
+    "voltaLineWidth",
+    "voltaFontSize",
+    "voltaFontStyle",
+    "voltaOffset",
+    "voltaAlignStartBeforeKeySig",
+    "voltaAlignEndLeftOfBarline",
+    "voltaMinDistance",
 ];
 
 fn lire(mscx: &[u8]) -> Score {
@@ -251,6 +261,16 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.rehearsal_mark_min_distance_sp = 0.65;
     style.tempo_musical_symbol_size = 18.0;
     style.musical_text_font_is_leland = false;
+    style.volta_pos_above_sp = -2.5;
+    style.volta_hook_sp = 1.9;
+    style.volta_line_width_sp = 0.1;
+    style.volta_font_size = 12.0;
+    style.volta_font_style = 0;
+    style.volta_offset_x_sp = 0.5;
+    style.volta_offset_y_sp = 1.9;
+    style.volta_align_start_before_key_sig = true;
+    style.volta_align_end_left_of_barline = true;
+    style.volta_min_distance_sp = 0.8;
 }
 
 #[test]
@@ -262,6 +282,8 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
     assert!(ecrit.contains("<lyricsPosBelow x=\"0\" y=\"2.5\"/>"));
     assert!(ecrit.contains("<dynamicsPosAbove x=\"0\" y=\"-1.5\"/>"));
     assert!(ecrit.contains("<dynamicsPosBelow x=\"0\" y=\"3.5\"/>"));
+    assert!(ecrit.contains("<voltaPosAbove x=\"0\" y=\"-2.5\"/>"));
+    assert!(ecrit.contains("<voltaOffset x=\"0.5\" y=\"1.9\"/>"));
     // No safe font name can be recovered from the boolean field.
     assert!(!ecrit.contains("musicalTextFont"));
 
@@ -323,6 +345,13 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         rehearsal_mark_frame_width_sp,
         rehearsal_mark_min_distance_sp,
         tempo_musical_symbol_size,
+        volta_pos_above_sp,
+        volta_hook_sp,
+        volta_line_width_sp,
+        volta_font_size,
+        volta_offset_x_sp,
+        volta_offset_y_sp,
+        volta_min_distance_sp,
         measure_number_pos_above_sp,
         measure_number_pos_below_sp,
         measure_number_min_distance_sp,
@@ -343,6 +372,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         mm_rest_range_font_style,
         rehearsal_mark_font_style,
         dynamics_size,
+        volta_font_style,
+        volta_align_start_before_key_sig,
+        volta_align_end_left_of_barline,
         show_measure_number,
         show_measure_number_one,
         measure_number_interval,

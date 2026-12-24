@@ -5624,6 +5624,96 @@ Contrôle rendu : moonlight/timesig-05/voices centrés comme
 `oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
 comme les références 4.7.4.
 
+## 88. Volta brackets
+
+Port of MuseScore 4.7.4 `Volta::linePos` (`dom/volta.cpp:343-422`),
+`TLayout::layoutVoltaSegment`, `layoutTextLineBaseSegment`,
+`layoutSystemSLine`, `voltaMidEndSegmentStartX` (`tlayout.cpp:6498-6525,
+6676-6780, 5735-5975`), `SystemLayout::layoutVoltas` (`systemlayout.cpp:952-983`)
+and `Autoplace::autoplaceSpannerSegment` (`autoplace.cpp:202-272`) in
+`crates/scoretk-engrave/src/volta.rs` (`attach`, `place_system`). `layout.rs`
+only calls `volta::place_system`.
+
+Rules:
+
+- A volta is a system decoration attached once, on the top visible staff, in
+  every measure it spans. Each system draws one segment: `SINGLE`, `BEGIN`,
+  `END` or `MIDDLE`. Consecutive voltas of one staff whose end/start ticks
+  meet share the outermost y (`AlignmentLayout::alignItemsGroup`), after
+  individual autoplace.
+- Horizontal ends follow `Volta::linePos`: a start on a bar line after the
+  previous measure is the bar's right edge minus half `voltaLineWidth`;
+  after an end-repeat bar the start is its right edge (minus `endBarWidth`
+  when `voltaAlignEndLeftOfBarline` is set); at a system start without a
+  repeat it is the first chord/rest segment minus `barNoteDistance` plus half
+  a line width; a start on a repeat sign at a system start is the bar left
+  edge plus half a line width; `voltaAlignStartBeforeKeySig` moves a
+  non-bar-line start to the key-signature segment plus its first symbol's
+  `cutOutNW`. An end on a normal bar is its left edge plus half a line width,
+  on an end-repeat bar adds the repeat-dot width and
+  `repeatBarlineDotSeparation`; at a system end it stops half a line width
+  before the bar right edge. A segment continuing on the next system stops at
+  `endingXForOpenEndedLines` (last bar line left edge minus
+  `lineEndToBarlineDistance`). `voltaMidEndSegmentStartX` starts continuation
+  segments after the first measure's repeat/key header or one spatium after
+  its last header segment.
+- The line axis starts at `voltaPosAbove` (0,-3 sp) and autoplaces against
+  the staff horizon with `voltaMinDistance` (1 sp). Voltas are laid out before
+  rehearsal marks and tempo texts (`systemlayout.cpp:1328-1337`), so those are
+  left out of the volta skyline. Hooks point down by `voltaHook` (2.2 sp, 1.9
+  sp in 1.x–3.x), the line is `voltaLineWidth` (0.11 sp, 0.1 sp legacy); the
+  begin hook exists only on `SINGLE`/`BEGIN` segments, the end hook only on
+  `SINGLE`/`END` when closed.
+- `layout.rs` splits the direction pass into `DirectionPhase::BeforeVolta`
+  (dynamics, text, harmony, figured bass, hairpins, lines) and
+  `DirectionPhase::AfterVolta` (rehearsal marks and tempo texts, after
+  `volta::place_system`). The second pass builds its skyline from the items
+  already drawn, voltas and lyrics included, so a tempo or rehearsal mark
+  autoplaces above the bracket (`repeat68`: tempo fully above the volta; test
+  `repeat68_tempo_clears_the_volta_bracket`). Repeat markers/jumps (`D.C.`,
+  `Segno`) follow the voltas too (`systemlayout.cpp:1360`). On a system without
+  a volta `DirectionPhase::All` keeps the previous single pass, byte for byte
+  (`moonlight` unchanged); on lower staves of a system whose top staff carries
+  a volta the same single pass is kept, the voltas living only on the top
+  staff's skyline.
+- The label is bold (`voltaFontStyle` bit 0), `voltaFontSize` 11 pt, left
+  aligned at `voltaOffset.x` (0.6 sp, 0.5 legacy), baseline at
+  `voltaOffset.y` (2.2 sp, 1.9 legacy) below the axis; it is drawn only on the
+  segment where the volta starts.
+- Style keys: `voltaPosAbove`, `voltaHook`, `voltaLineWidth`,
+  `voltaFontSize`, `voltaFontStyle`, `voltaOffset` (x and y),
+  `voltaAlignStartBeforeKeySig`, `voltaAlignEndLeftOfBarline`,
+  `voltaMinDistance`; read/written in `scoretk-core/src/model/style.rs`,
+  `scoretk-musescore-import/src/read/read4xx/style.rs`,
+  `scoretk-musescore-import/src/read/read302/credits.rs`,
+  `scoretk-musescore-export/src/write/stylewrite.rs` and the
+  `style_round_trip` test. Legacy 1.x–3.x defaults (`voltaHook` 1.9,
+  `voltaLineWidth` 0.1, `voltaOffset` 0.5,1.9) are in `style_legacy.rs`.
+
+Measured against the 4.7.4 SVG references, relative to our own bar lines:
+
+| File | Left offset | Right offset | Hook | Line | Axis vs reference |
+| --- | --- | --- | --- | --- | --- |
+| `repeat06` | half line width | -0.05 sp at repeat / -0.04 sp normal | 1.9 sp | 0.1 sp | -5.901 vs -6.016 sp |
+| `repeat66` | half line width | -0.035 sp repeat / -0.055 sp system end | 2.2 sp | 0.11 sp | -6.230 vs -7.071 sp |
+| `repeat68` | -1.195 sp from first note (ref -1.099) | bar right - half line width | 2.2 sp | 0.11 sp | -3.702 vs -3.711 sp |
+
+The measure numbers now join the horizon (dev merge), lifting the axes from
+-3 sp to the values above. `repeat06` is within 0.115 sp; `repeat66` still
+differs by 0.84 sp because in the reference the `3x` TextLine (`TextLineSegment`,
+not drawn here) pushes measure number 5 up, and the aligned volta group follows
+the higher axis. In `repeat66` the `D.C.` jump sits above the second bracket
+with the same clearance as the reference (0.53 sp against 0.56 sp).
+`voltaAlignStartBeforeKeySig` accounts for the first key-signature glyph
+without cancellations; it is covered by the style round trip but not by a
+visible witness.
+
+Limits: invisible spanners are not drawn, an empty label still draws its
+bracket (without text), below-placement voltas are not modelled (`Volta` is
+always above), dashed/dotted volta lines are not implemented, and the `3x`
+TextLine horizon in `repeat66` is missing until the TextLine port lands. Files
+without a volta keep their byte-identical render.
+
 ## 89. Beam direction before voice collisions
 
 Why measures 4-6 of `moonlight` did not fit on one system: measure 5 was
@@ -5713,3 +5803,58 @@ Measures (top staff line in sp, MuseScore / ours): `repeat01` 26.81/26.93,
 
 Tests: `crates/scoretk-engrave/tests/vertical_frames.rs`, and the unit tests of
 `read302/vframe.rs` and `read4xx/vframe.rs`.
+
+## 93. Accidental stacking and spacing (engrave-accidentals)
+
+Rule, in two parts (MuseScore 4.7.4):
+
+- Stacking (`src/accidentals.rs`, `rendering/score/accidentalslayout.cpp`): the
+  accidentals of all chords of one tick on a staff are ordered and stacked into
+  columns, kerning on the SMuFL cut-outs. `accidentalDistance` is read from the
+  style (0.25 sp, 0.22 in legacy defaults).
+- Spacing (`src/side_shapes.rs`, `horizontalspacing.cpp:1216-1283`,
+  `paddingtable.cpp:57-152, 246`): accidentals are on the left side of their
+  segment and count only against what precedes at the same height (0.1 sp
+  vertical clearance). Their width is no longer added to the right of the head.
+  A measure opening on a sign puts its left edge `barAccidentalDistance` after
+  the bar line (`horizontalspacing.cpp:1185-1215`). A head offset by a voice
+  collision widens its own shape instead of the whole segment. Minimum and drawn
+  widths go through the same atoms.
+
+Measures on `moonlight` (sp): page 1 system widths are all within 0.3 of the
+reference; page 2 measures 1-10 within 0.5 (they were up to 1.5 off). Witness
+oracle (3 files), before stacking/after spacing: measure widths within 0.1 sp
+5/27 → 7/27, mean error 1.108 → 1.071 sp, note x mean error 1.022 → 0.981 sp.
+The staff-gap figures of `compare.py` moved (2.1 → 6.4 sp) although the staff
+tops are identical outside page 2: it groups systems by their right end rounded
+to 0.1 sp, and ours vary by up to 0.1 sp from one system to another.
+
+Remaining gaps and limits:
+
+- Measure 25 of `moonlight` still shares the system of 23-24: the three natural
+  widths sum to about 119.9 sp for 121.5 printable, so MuseScore's are larger.
+  Cause not identified.
+- Measures 38, 63 and 65 are still 2.3-2.5 sp too wide: the excess is around
+  their mid-measure clef change, not their accidentals or offset head.
+- Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
+  `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
+  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
+  stacking offsets; clef, key and time signature → accidental paddings.
+- Approximations: stem length taken as 3.5 sp and rests at their default line
+  in the shapes. Chords moved to another staff take no part in the spacing.
+  Offset heads on the left side are not compared by height.
+
+### Exact width of justified systems
+
+`justifySystem` (`horizontalspacing.cpp:185-212`) shares
+`targetSystemWidth - curSysWidth` among the springs in floating point
+(`stretchSegmentsToWidth`, `:1087-1111`): every justified system ends at the
+same x. Here the truncated scale and the per-segment truncation lost up to
+120/1024 sp, different from one system to the next, which split the systems
+`compare.py` groups by their right end (the staff-gap jump noted above).
+`src/justify.rs` now hands out the remainder from running totals, up to
+`SystemPlan::justify_to` (printable width less trailing frames); systems left
+natural or overflowing are unchanged. On the six pages of `moonlight` every
+staff ends at x + width = 130984 (before: 130861 to 130981). The springs
+keep their proportional stretch: MuseScore's pre-tension ordering is still not
+ported.

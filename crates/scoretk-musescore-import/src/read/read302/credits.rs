@@ -94,10 +94,16 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
                 | "dynamicsPosAbove"
                 | "dynamicsPosBelow"
                 | "measureNumberPosAbove"
-                | "measureNumberPosBelow"),
+                | "measureNumberPosBelow"
+                | "voltaPosAbove"),
                 Some(y),
             ) => {
                 style.set_value(name, &format!("0,{y}"));
+            }
+            ("voltaOffset", _) => {
+                let x = child.attr("x").unwrap_or("0");
+                let y = child.attr("y").unwrap_or("0");
+                style.set_value("voltaOffset", &format!("{x},{y}"));
             }
             (name, _) => style.set_value(name, &child.text()),
         }
