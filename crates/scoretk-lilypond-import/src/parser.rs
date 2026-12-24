@@ -3265,6 +3265,22 @@ impl<'a> Parser<'a> {
             if let Some(function) = music_function_definition(&text) {
                 self.position += 1;
                 self.variables.remove(&name);
+                // A Scheme-only redefinition (no `#{ … #}` body, no returned
+                // parameter) of a command the reader implements natively must
+                // not disable it: Mutopia's `Common/Fonctions.ly` redefines
+                // `keepWithTag` in Scheme to honour its `\elseTag` helper, and
+                // without evaluation the whole music argument disappeared
+                // (`DvorakSYMPH7_part_Corno_III.ly`).
+                if function.body.is_none()
+                    && function.returns.is_none()
+                    && matches!(name.as_str(), "keepWithTag" | "removeWithTag")
+                {
+                    self.warn(format!(
+                        "redéfinition Scheme de \\{name} ignorée : filtre intégré conservé"
+                    ));
+                    self.music_functions.remove(&name);
+                    return;
+                }
                 self.music_functions.insert(name, function);
                 return;
             }

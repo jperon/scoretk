@@ -4399,6 +4399,10 @@ SILE's SVG reader ignores `<text>`, so lyrics and titles disappeared.
 
 - `render_page_with(list, spec, &SvgOptions { text_outlines, background })`.
   `render_page` uses the defaults (`false`, `true`); its output did not change.
+- The `width`/`height` millimetres come from `PageSpec::display_spatium_mm`
+  (the score's spatium on the print page, so the paper keeps its size at any
+  staff size; screen and pixel pages keep the scale they had), not from
+  `spatium_mm`, which follows the zoom.
 - `text_outlines`: each character is a `<path>` of the Edwin subset
   (`TEXT_EDGES`), same class, origin and size, scaled as the raster backend
   does. Italic stays upright (no italic face in the subset). A character
@@ -4688,8 +4692,8 @@ below); a resaved 3.5 file has `<direction>down</direction>` on the dynamic.
 
 Not ported: `Instrument::updateInstrumentId`, which deduces a missing `id` from
 `<instrumentId>`; a 4.40+ file without the attribute is taken as not vocal
-(unmeasured). Limit: an MSCX round trip writes `instrument.id` as the attribute,
-so the template id is not preserved (export unchanged here).
+(unmeasured). The MSCX writer puts `musescore_id` back in the `id` attribute, so
+the template id survives a round trip.
 
 ## 69. Centring between staves (engrave-center)
 

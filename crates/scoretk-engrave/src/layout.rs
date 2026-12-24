@@ -82,6 +82,10 @@ pub struct PageSpec {
     pub first_system_indent: i32,
     /// Spatium in millimetres, to convert point font sizes into staff spaces.
     pub spatium_mm: f64,
+    /// Millimetres of one staff space on the page as output (SVG `width` and
+    /// `height`). The score's spatium on the print page. Screen and pixel
+    /// pages keep their own: unlike `spatium_mm`, it follows no zoom.
+    pub display_spatium_mm: f64,
     /// Height of the first-page VBox plus `frameSystemDistance` (7 sp),
     /// added above the first system. Zero when the score has no title frame.
     pub title_frame_height: i32,
@@ -268,6 +272,7 @@ impl Default for PageSpec {
             last_system_fill_limit: 307,
             first_system_indent: 0,
             spatium_mm: 1.75,
+            display_spatium_mm: 1.75,
             title_frame_height: 0,
             descended_credits: Vec::new(),
             staff_distance: 6656,
@@ -450,6 +455,7 @@ impl PageSpec {
                 0
             },
             spatium_mm: spatium,
+            display_spatium_mm: spatium,
             staff_distance: (style.staff_distance_sp * SP as f64) as i32,
             akkolade_distance: (style.akkolade_distance_sp * SP as f64) as i32,
             min_system_distance: (style.min_system_distance_sp * SP as f64) as i32,
@@ -545,19 +551,20 @@ impl PageSpec {
         }
     }
 
-    /// Converts a fixed staff-space coordinate to millimetres (spatium 1.75 mm).
-    pub fn fixed_to_mm(fixed: i32) -> f64 {
-        (fixed as f64) * 1.75 / SP as f64
+    /// Converts a fixed staff-space coordinate to millimetres at this page's
+    /// own spatium (`display_spatium_mm`).
+    pub fn fixed_to_mm(&self, fixed: i32) -> f64 {
+        (fixed as f64) * self.display_spatium_mm / SP as f64
     }
 
     /// Page width in millimetres.
     pub fn page_width_mm(&self) -> f64 {
-        Self::fixed_to_mm(self.printable_width + 2 * self.margin_left)
+        self.fixed_to_mm(self.printable_width + 2 * self.margin_left)
     }
 
     /// Page height in millimetres.
     pub fn page_height_mm(&self) -> f64 {
-        Self::fixed_to_mm(self.page_height)
+        self.fixed_to_mm(self.page_height)
     }
 }
 

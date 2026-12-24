@@ -75,11 +75,13 @@ The model stores only what the MusicXML export needs; the writer produces the
 elements that the reader re-reads to reconstruct that same model:
 
 - **score**: `<Division>`, complete `<Style>` (page format, margins,
-  `lyricsPlacement`, font sizes, `hairpinHeight`, empty staves), `<metaTag>`
+  `lyricsPlacement`, font sizes, `hairpinHeight`, empty staves,
+  `dynamicsHairpinsAboveForVocalStaves` when false), `<metaTag>`
   (all fields, even empty: an empty `<metaTag name="platform">` is not the
   same as "absent");
 - **parts and staves**: `<Part>` (names, `<Instrument>` with transposition,
-  program, MIDI channel, volume, pan, MIDI articulations), `<Staff>`
+  program, MIDI channel, volume, pan, MIDI articulations; the `id` attribute
+  is the template id `musescore_id`, else the MusicXML id), `<Staff>`
   declarations (lines, `barLineSpan`, default clef, brackets);
 - **measures**: `len` of irregular measures, `<startRepeat>`/`<endRepeat>`,
   `<multiMeasureRest>` (layout measure after the one that opens the group),
