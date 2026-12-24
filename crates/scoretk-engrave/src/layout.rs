@@ -2273,24 +2273,29 @@ pub fn shared_measures(
                     .iter()
                     .any(|atom| crate::timetick::is_spring(atom, segment));
                 if spring {
-                    // What a spring keeps and the share it takes of the rest
-                    // (`crate::justify`); a compressed one keeps its minimum.
-                    let floor = if system.scale < 1024 {
+                    // The spring of this segment (`crate::justify`).
+                    let largest = |table: fn(&MeasureAtom) -> &Vec<i32>| {
                         staves
                             .iter()
-                            .filter_map(|atom| atom.segment_minima.get(segment))
+                            .filter_map(|atom| table(atom).get(segment))
                             .copied()
                             .max()
                             .unwrap_or(0)
-                            .clamp(0, span)
+                    };
+                    let stretch = largest(|atom| &atom.segment_stretch);
+                    // Without a stretch table, only a squeezed span has a
+                    // minimum to keep.
+                    let minimum = if stretch > 0 || system.scale < 1024 {
+                        largest(|atom| &atom.segment_minima).clamp(0, span)
                     } else {
                         0
                     };
                     springs.push(crate::justify::Spring {
                         measure: measure - system.first,
                         segment,
-                        floor,
-                        weight: span - floor,
+                        natural: span,
+                        minimum,
+                        stretch,
                     });
                 }
                 let advance = if !spring {

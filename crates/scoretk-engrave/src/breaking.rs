@@ -682,6 +682,15 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
                     .unwrap_or(0)
             })
             .collect();
+        merged.segment_stretch = (0..merged.segment_bases.len())
+            .map(|index| {
+                all.iter()
+                    .filter_map(|atoms| atoms[measure].segment_stretch.get(index))
+                    .copied()
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
         merged.segment_text_minima = (0..merged.segment_bases.len())
             .map(|index| {
                 all.iter()

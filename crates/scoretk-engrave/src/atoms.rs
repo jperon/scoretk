@@ -671,6 +671,7 @@ impl Default for MeasureAtom {
             mm_rest_one: false,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
+            segment_stretch: Vec::new(),
             segment_text_minima: Vec::new(),
             timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
@@ -820,6 +821,10 @@ pub struct MeasureAtom {
     /// spring, which a squeezed system may reduce; a span is never reduced
     /// below this value. Zero for a span with no recorded demand.
     pub segment_minima: Vec<i32>,
+    /// Duration stretch of each segment (`Segment::stretch`,
+    /// `horizontalspacing.cpp:730-738`), parallel to `segment_bases`: the
+    /// spring of `justifySystem` (`:185-212`). Zero where unknown.
+    pub segment_stretch: Vec<i32>,
     /// The part of `segment_minima` that comes from text: lyric and
     /// chord-symbol distances. The second compression level of an overfull
     /// system (`SystemPlan::min_scale`) may shrink the note demand but never
@@ -3607,6 +3612,7 @@ fn compute_staff(
             .rposition(|segment| segment.kind == SegmentType::ChordRest);
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
         let mut segment_minima = Vec::with_capacity(measure.segments.len());
+        let mut segment_stretch = Vec::with_capacity(measure.segments.len());
         let mut segment_text_minima = Vec::with_capacity(measure.segments.len());
         let mut timing = crate::timetick::SegmentTiming::default();
         let boundaries = crate::timetick::measure_boundaries(score, measure);
@@ -3842,6 +3848,7 @@ fn compute_staff(
                 // consuming any width.
                 segment_bases.push(x);
                 segment_minima.push(0);
+                segment_stretch.push(0);
                 segment_text_minima.push(0);
                 continue;
             }
@@ -3930,6 +3937,7 @@ fn compute_staff(
                 }
                 segment_bases.push(x);
                 segment_minima.push(0);
+                segment_stretch.push(0);
                 segment_text_minima.push(0);
             }
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
@@ -4242,6 +4250,9 @@ fn compute_staff(
                         * seg_ticks
                         / shortest
                 };
+                if let Some(last) = segment_stretch.last_mut() {
+                    *last = seg_stretch;
+                }
                 let natural_width = QUARTER_NOTE_SPACE * seg_stretch
                     / ((style.spacing_density * SP as f64) as i32).max(1);
                 events.push(crate::measure_repeat::atom(
@@ -4407,6 +4418,15 @@ fn compute_staff(
                 } else {
                     crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
                 };
+                // `segment->setStretch` (`horizontalspacing.cpp:730-738`);
+                // MMRest segments take their own stretch (`:750-752`).
+                if let Some(last) = segment_stretch.last_mut() {
+                    *last = if mm_stretch > 0 {
+                        mm_stretch
+                    } else {
+                        seg_stretch
+                    };
+                }
                 // // Port of `chordRestSegmentNaturalWidth`
                 // (`horizontalspacing.cpp:730-745`): `3.5 sp * stretch /
                 // spacingDensity`, bounded below by the notehead, accidental,
@@ -5769,6 +5789,7 @@ fn compute_staff(
             let seg = u16::try_from(segment_bases.len()).unwrap_or(u16::MAX);
             segment_bases.push(x);
             segment_minima.push(0);
+            segment_stretch.push(seg_stretch);
             segment_text_minima.push(0);
             events.push(crate::measure_repeat::atom(
                 measure,
@@ -5791,6 +5812,7 @@ fn compute_staff(
             // line stays after it.
             let base = x;
             segment_bases.push(base);
+            segment_stretch.resize(segment_bases.len(), 0);
             let seg = u16::try_from(segment_bases.len() - 1).unwrap_or(u16::MAX);
             if new_clef != clef {
                 let name = clef_name(new_clef);
@@ -5899,6 +5921,7 @@ fn compute_staff(
             mm_rest_one,
             segment_bases,
             segment_minima,
+            segment_stretch,
             segment_text_minima,
             timing,
             header_width: 0,
