@@ -54,7 +54,7 @@ const HALF_CONT_HEIGHT: i32 = SP / 4;
 /// Radius of the `niente` circle: half of 0.6 sp (`tlayout.cpp:2942-2944`).
 const TIP_RADIUS: i32 = SP * 3 / 10;
 /// `lineEndToBarlineDistance` (`styledef.cpp:577`, 0.25 sp).
-const LINE_END_DISTANCE: i32 = SP / 4;
+pub(crate) const LINE_END_DISTANCE: i32 = SP / 4;
 /// `hairpinLineWidth` (0.12 sp).
 const LINE_WIDTH: i32 = SP * 12 / 100;
 /// `hairpinMinDistance` (`styledef.cpp:1962`, 0.7 sp).

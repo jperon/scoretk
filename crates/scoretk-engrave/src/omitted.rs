@@ -684,8 +684,10 @@ impl Walk<'_> {
                     }
                 }
                 SpannerType::Glissando => {
+                    // One ending on another staff is not drawn.
                     if matches!(&spanner.notation,
                         Some(SpannerNotation::Glissando(glissando)) if !glissando.visible)
+                        || spanner.end.track.staff() == track.staff()
                     {
                         continue;
                     }

@@ -248,7 +248,6 @@ fn every_other_omitted_element_is_listed_once() {
     for kind in [
         SpannerType::Ottava(OttavaType::OctaveUp),
         SpannerType::TextLine,
-        SpannerType::Glissando,
         SpannerType::Volta,
         SpannerType::Other("Vibrato".to_string()),
     ] {
@@ -284,7 +283,6 @@ fn every_other_omitted_element_is_listed_once() {
             "figured-bass",
             "fret-diagram",
             "ghost-note",
-            "glissando",
             "grace-slash",
             "instrument-change",
             "measure-repeat",
@@ -302,6 +300,23 @@ fn every_other_omitted_element_is_listed_once() {
             "volta",
         ]
     );
+}
+
+#[test]
+fn only_a_glissando_across_staves_is_listed() {
+    let anchor = |tick, track| SpannerAnchor::new(Fraction::new(tick, 4), Track::from_raw(track));
+    let listed = |end_track| {
+        let mut score = score(|_, _| {}, Vec::new());
+        score.add_spanner(Spanner::new(
+            SpannerType::Glissando,
+            anchor(0, 0),
+            anchor(1, end_track),
+        ));
+        items(&score, &EngraveOptions::default())
+    };
+    assert!(listed(0).is_empty());
+    // Track 4 is the first voice of the second staff.
+    assert_eq!(listed(4), ["glissando"]);
 }
 
 #[test]

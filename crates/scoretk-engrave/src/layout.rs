@@ -2903,6 +2903,17 @@ pub(crate) fn text_cap_height(text: &str, em: i32, bold: bool) -> i32 {
         .unwrap_or(em * 3 / 4)
 }
 
+/// Depth of the lowest ink of a text run under its baseline.
+pub(crate) fn text_descent(text: &str, em: i32) -> i32 {
+    text.chars()
+        .filter_map(|character| u16::try_from(character).ok())
+        .filter_map(|codepoint| text_glyph(codepoint, false))
+        .map(|glyph| -i32::from(glyph.bbox[1]) * em / i32::from(UPEM))
+        .max()
+        .unwrap_or(0)
+        .max(0)
+}
+
 /// Vertical distance between two lyric verses. MuseScore's
 /// `TextBase::lineSpacing()` is the font metric's line spacing in staff
 /// spaces, not one spatium: `LyricsLayout::setDefaultPositions` multiplies it
@@ -5488,6 +5499,8 @@ pub fn build_page_with_skylines(
         .collect();
     let (staff_y, _) = crate::staffs::system_geometry(staffs, spec);
     let lyrics_em = lyric_em(spec);
+    // Glissandos are drawn once every system they cross is laid out.
+    let mut glissandos = Vec::new();
     for (system_index, system) in drawn.iter().enumerate() {
         let sy = range.ys.get(system_index).copied().unwrap_or(system.y);
         // Visibility is decided once per system in `breaking`: MuseScore's
@@ -6029,6 +6042,27 @@ pub fn build_page_with_skylines(
                 y,
                 staffs.get(staff_index).map_or(1024, |staff| staff.mag),
             );
+            let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, left);
+            let first_note = events
+                .iter()
+                .find(|(_, event)| matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }))
+                .map_or(left, |&(x, _)| x.min(header_end.max(left) + SP));
+            crate::glissandos::collect(
+                &out,
+                &crate::glissandos::StaffLines {
+                    atoms: &staff_atoms[system.first..system.first + system.count],
+                    events: &events,
+                    items: staff_start..out.items.len(),
+                    staff: info.map_or(staff_index, |info| info.index),
+                    part,
+                    system: system_index,
+                    y,
+                    mag: staff_mag,
+                    open_end: end_x - THIN_BARLINE_WIDTH / 2 - crate::hairpins::LINE_END_DISTANCE,
+                    continuation: first_note,
+                },
+                &mut glissandos,
+            );
             // `plan_lyric_lines` stamps each dash with its syllable's measure;
             // restore the staff's last measure for the end bar line.
             out.set_measure(staff_atoms[system.first + system.count - 1].ordinal, part);
@@ -6121,6 +6155,8 @@ pub fn build_page_with_skylines(
             .collect();
         crate::centering::center_between_staves(&mut out, spec, centring);
     }
+    let glissando_em = text_font_em(spec, crate::glissandos::FONT_SIZE, true);
+    crate::glissandos::place(&mut out, &glissandos, glissando_em);
     (out, skylines)
 }
 

@@ -67,6 +67,7 @@ pub mod curves;
 pub mod decor;
 pub mod display;
 mod fingerings;
+mod glissandos;
 mod grace;
 mod grace_beams;
 pub mod hairpins;

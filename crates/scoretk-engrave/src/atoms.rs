@@ -641,6 +641,7 @@ impl Default for MeasureAtom {
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            glissandos: Vec::new(),
         }
     }
 }
@@ -772,6 +773,8 @@ pub struct MeasureAtom {
     pub hairpins: Vec<HairpinAtom>,
     /// Ottavas, pedals and trills spanning this measure.
     pub lines: Vec<LineAtom>,
+    /// Glissandos starting or ending in this measure (`crate::glissandos`).
+    pub glissandos: Vec<crate::glissandos::GlissandoAtom>,
 }
 
 impl MeasureAtom {
@@ -5060,6 +5063,7 @@ fn compute_staff(
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            glissandos: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final
@@ -5100,6 +5104,7 @@ fn compute_staff(
     crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     crate::hairpins::attach(score, staff_index, &mut atoms);
     crate::lines::attach(score, staff_index, &mut atoms);
+    crate::glissandos::attach(score, staff_index, &mut atoms);
     mark_tuplet_extents(&mut atoms);
     atoms
 }

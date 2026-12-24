@@ -113,6 +113,7 @@ pub enum ItemKind {
     TremoloSingleChord,
     /// One stroke of a tremolo between two chords.
     TremoloTwoChord,
+    GlissandoSegment,
 }
 
 impl ItemKind {
@@ -158,6 +159,7 @@ impl ItemKind {
             Self::Arpeggio => "Arpeggio",
             Self::TremoloSingleChord => "TremoloSingleChord",
             Self::TremoloTwoChord => "TremoloTwoChord",
+            Self::GlissandoSegment => "GlissandoSegment",
         }
     }
 }
