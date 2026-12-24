@@ -504,8 +504,17 @@ fn distribute_without_spread(
         .windows(2)
         .map(|pair| systems[pair[1]].y - systems[pair[0]].y)
         .collect();
-    let heights: alloc::vec::Vec<i32> =
+    let mut heights: alloc::vec::Vec<i32> =
         on_page.iter().map(|&index| systems[index].height).collect();
+    // `pagelayout.cpp:535-541`: no stretch next to a frame.
+    let mut fixed = alloc::vec![false; distances.len()];
+    for (index, pair) in on_page.windows(2).enumerate() {
+        match crate::vertical_frames::gap_above(spec, systems, pair[1]) {
+            Some(Some(bottom)) => heights[index] = bottom - systems[pair[0]].y,
+            Some(None) => fixed[index] = true,
+            None => {}
+        }
+    }
     let last = *on_page.last().unwrap();
     // `pagelayout.cpp:139,257-264`: the page ends at its bottom margin and
     // the last system reserves `max(minBottom, staffLowerBorder)`.
@@ -528,8 +537,7 @@ fn distribute_without_spread(
     }
     // `pagelayout.cpp:564`: shortest bottom-to-top gap first.
     let mut order: alloc::vec::Vec<usize> = (0..distances.len()).collect();
-    // `pagelayout.cpp:535-541`: no stretch next to a frame.
-    order.retain(|&index| !crate::vertical_frames::separated(spec, systems, on_page[index + 1]));
+    order.retain(|&index| !fixed[index]);
     if order.is_empty() {
         return;
     }

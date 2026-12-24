@@ -263,7 +263,7 @@ impl Engraver {
         // first system has to stay clear of their final boxes, so publish
         // them on the spec for the skyline pass.
         spec.descended_credits = credits::layout_credits(&credits, &spec, 0).descended;
-        spec.vertical_frames = vertical_frames::prepare(score, &spec, &atoms, options);
+        spec.vertical_frames = vertical_frames::prepare(score, &spec, &atoms, &staffs, options);
         let mut credits = credits;
         if !spec.vertical_frames.is_empty() {
             // Every frame is placed on its own: nothing is left to the title

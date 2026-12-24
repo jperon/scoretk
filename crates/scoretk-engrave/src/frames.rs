@@ -66,7 +66,11 @@ pub(crate) fn attach(score: &Score, atom: &mut MeasureAtom, first: usize, next: 
             if !(closes && frame.after_vertical_frame) {
                 atom.frame_after += width;
             }
-            atom.page_break |= frame.page_break;
+            // Placed on its own after the frames, the box carries its page
+            // break itself.
+            let alone =
+                closes && frame.after_vertical_frame && crate::vertical_frames::active(score);
+            atom.page_break |= frame.page_break && !alone;
             atom.line_break |= frame.line_break || frame.page_break;
         }
     }

@@ -40,6 +40,7 @@ use crate::display::{DisplayList, ItemKind};
 use crate::layout::{text_cap_height, text_descent, PageSpec};
 use crate::options::EngraveOptions;
 use crate::skyline::Skyline;
+use crate::staffs::StaffInfo;
 use crate::style::SP;
 
 /// `paddingToNotationAbove` and `paddingToNotationBelow`
@@ -77,6 +78,9 @@ pub struct FrameBox {
     top_gap: i32,
     bottom_gap: i32,
     page_break: bool,
+    /// A horizontal frame alone between two frames: a system without
+    /// measures, which takes room and breaks but shows nothing.
+    empty: bool,
     credits: Vec<Credit>,
     lines: Vec<FrameLine>,
 }
@@ -96,7 +100,7 @@ pub(crate) fn active(score: &Score) -> bool {
     match frames.as_slice() {
         [] => false,
         [only] if only.kind == VerticalFrameKind::Vertical && only.measure == 0 => false,
-        _ => frames.iter().all(|frame| frame.measure == 0),
+        _ => true,
     }
 }
 
@@ -125,6 +129,7 @@ pub(crate) fn prepare(
     score: &Score,
     spec: &PageSpec,
     atoms: &[Vec<MeasureAtom>],
+    staffs: &[StaffInfo],
     options: &EngraveOptions,
 ) -> Vec<FrameBox> {
     if !active(score)
@@ -140,7 +145,13 @@ pub(crate) fn prepare(
     };
     let style = &score.engraving.style;
     let mm = |value: f64| units(value / spec.spatium_mm.max(0.1));
-    score
+    let atom_before = |measure: usize| {
+        staff
+            .iter()
+            .position(|atom| atom.ordinal >= measure)
+            .unwrap_or(staff.len())
+    };
+    let mut frames: Vec<FrameBox> = score
         .engraving
         .vertical_frames
         .iter()
@@ -192,21 +203,42 @@ pub(crate) fn prepare(
                 ),
                 VerticalFrameKind::Vertical => (units(frame.height * scale), Vec::new()),
             };
-            let atom = staff
-                .iter()
-                .position(|atom| atom.ordinal >= frame.measure)
-                .unwrap_or(staff.len());
             FrameBox {
-                atom,
+                atom: atom_before(frame.measure),
                 height,
                 top_gap,
                 bottom_gap,
                 page_break: frame.page_break,
+                empty: false,
                 credits,
                 lines,
             }
         })
-        .collect()
+        .collect();
+    // A `HBox` that ends its system right after a vertical frame stands alone
+    // (`collectSystem` ends a system on a `VBox`, `systemlayout.cpp:199-204`).
+    let height = crate::staffs::system_geometry(staffs, spec).1;
+    for frame in &score.engraving.horizontal_frames {
+        if !(frame.after_vertical_frame && frame.ends_system() && frame.measure > 0) {
+            continue;
+        }
+        let atom = atom_before(frame.measure);
+        let at = frames.partition_point(|other| other.atom <= atom);
+        frames.insert(
+            at,
+            FrameBox {
+                atom,
+                height,
+                top_gap: 0,
+                bottom_gap: 0,
+                page_break: frame.page_break,
+                empty: true,
+                credits: Vec::new(),
+                lines: Vec::new(),
+            },
+        );
+    }
+    frames
 }
 
 /// Lays out the text of a `TBox` and returns the height of its bounding box,
@@ -320,6 +352,15 @@ impl Cursor {
     /// sources take the larger one. A first frame stands at the top margin
     /// (`pagelayout.cpp:181-184`).
     fn frame(&mut self, spec: &PageSpec, frame: &FrameBox) -> i32 {
+        if frame.empty {
+            let ink = Ink {
+                height: frame.height,
+                min_top: 0,
+                min_bottom: 0,
+                page_break: frame.page_break,
+            };
+            return self.system(spec, ink, spec.min_system_distance);
+        }
         let distance = self.previous.map(|previous| match previous {
             Previous::Frame(gap) => gap + frame.top_gap,
             Previous::System(min_bottom) => frame.top_gap.max(min_bottom + PADDING_TO_NOTATION),
@@ -341,19 +382,19 @@ impl Cursor {
         y
     }
 
-    /// Places a system, `gap` below a preceding system.
-    fn system(&mut self, spec: &PageSpec, system: &mut SystemPlan, gap: i32) {
+    /// Places a system, `gap` below a preceding system, and returns its y.
+    fn system(&mut self, spec: &PageSpec, ink: Ink, gap: i32) -> i32 {
         // `pagelayout.cpp:186-201`.
-        let first = spec.staff_upper_border.max(system.min_top);
+        let first = spec.staff_upper_border.max(ink.min_top);
         let distance = self.previous.map(|previous| match previous {
-            Previous::Frame(gap) => gap.max(system.min_top + PADDING_TO_NOTATION),
+            Previous::Frame(gap) => gap.max(ink.min_top + PADDING_TO_NOTATION),
             Previous::System(_) => gap,
         });
-        let clearance = system.min_bottom.max(spec.staff_lower_border);
+        let clearance = ink.min_bottom.max(spec.staff_lower_border);
         let end = spec.page_height - spec.margin_bottom;
         let y = match distance {
             Some(distance)
-                if !self.forced && self.bottom + distance + system.height + clearance < end =>
+                if !self.forced && self.bottom + distance + ink.height + clearance < end =>
             {
                 self.bottom + distance
             }
@@ -363,12 +404,43 @@ impl Cursor {
             }
             None => spec.margin_top + first,
         };
-        system.y = y;
-        system.page = self.page;
-        self.bottom = y + system.height;
-        self.previous = Some(Previous::System(system.min_bottom));
-        self.forced = system.page_break;
+        self.bottom = y + ink.height;
+        self.previous = Some(Previous::System(ink.min_bottom));
+        self.forced = ink.page_break;
+        y
     }
+}
+
+/// What the pagination needs to know of a system.
+#[derive(Clone, Copy)]
+struct Ink {
+    height: i32,
+    min_top: i32,
+    min_bottom: i32,
+    page_break: bool,
+}
+
+/// For the gap above the system `index`: `None` when no frame stands there,
+/// `Some(None)` when its height is fixed, `Some(Some(y))` when the space below
+/// `y`, the bottom of a system without measures, can still be stretched.
+pub(crate) fn gap_above(
+    spec: &PageSpec,
+    systems: &[SystemPlan],
+    index: usize,
+) -> Option<Option<i32>> {
+    if !separated(spec, systems, index) {
+        return None;
+    }
+    let mut cursor = index.checked_sub(1).map_or_else(Cursor::start, |previous| {
+        Cursor::after_system(&systems[previous])
+    });
+    let mut stretched = None;
+    for frame in frames_before(spec, systems, index) {
+        let frame = &spec.vertical_frames[frame];
+        cursor.frame(spec, frame);
+        stretched = frame.empty.then_some(cursor.bottom);
+    }
+    Some(stretched)
 }
 
 /// The items that do not push a system away from the frame above it.
@@ -417,7 +489,14 @@ pub(crate) fn arrange(systems: &mut [SystemPlan], spec: &PageSpec, gaps: &[i32])
             .checked_sub(1)
             .and_then(|previous| gaps.get(previous).copied())
             .unwrap_or(spec.min_system_distance);
-        cursor.system(spec, system, gap);
+        let ink = Ink {
+            height: system.height,
+            min_top: system.min_top,
+            min_bottom: system.min_bottom,
+            page_break: system.page_break,
+        };
+        system.y = cursor.system(spec, ink, gap);
+        system.page = cursor.page;
     }
     for frame in spec.vertical_frames.iter().skip(next) {
         cursor.frame(spec, frame);
