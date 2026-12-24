@@ -9877,7 +9877,7 @@ mod tests {
             };
             assert!(h > 0, "both voices must keep visible stems");
             assert_eq!(
-                y < spec.margin_top + 8 * HALF_SP,
+                y < spec.margin_top + spec.staff_upper_border + 8 * HALF_SP,
                 index < 2,
                 "voice 0 stems up, voice 1 stems down"
             );
@@ -9956,7 +9956,7 @@ mod tests {
             .find(|item| item.kind == ItemKind::Notehead)
             .unwrap();
         let (_, y) = head.origin();
-        assert_eq!(y, spec.margin_top + 8 * HALF_SP);
+        assert_eq!(y, spec.margin_top + spec.staff_upper_border + 8 * HALF_SP);
     }
 
     #[test]

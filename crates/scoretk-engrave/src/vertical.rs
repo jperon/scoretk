@@ -1195,7 +1195,7 @@ mod tests {
         let spec = PageSpec {
             margin_top: 8 * SP,
             margin_bottom: 8 * SP,
-            page_height: 58 * SP,
+            page_height: 65 * SP,
             min_system_distance: 8 * SP,
             min_system_spread: 8 * SP,
             enable_vertical_spread: false,
@@ -1209,7 +1209,7 @@ mod tests {
                 scale: 1024,
                 min_scale: 1024,
                 justify_to: None,
-                y: spec.margin_top,
+                y: spec.margin_top + spec.staff_upper_border,
                 page: 0,
                 height: 4 * SP,
                 min_bottom: 0,
