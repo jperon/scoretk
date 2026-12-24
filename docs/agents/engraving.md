@@ -4908,3 +4908,65 @@ paths carry it too, but not `indent` nor `line-width`: their geometry is the
 screen's, as for every source. Page width is `printable + 2 * margin_left`, so
 unequal LilyPond margins are not representable. Test:
 `crates/scoretk-engrave/tests/lilypond_line_geometry.rs`.
+
+## 75. Chord ornaments and fingerings (engrave-ornaments, 2026-12-24)
+
+Paths below are under `.474/src/engraving/`. Code: `ornaments.rs` (glyphs and
+accidentals, placed in the stack of `articulations.rs`) and `fingerings.rs`;
+classes `Ornament` and `Fingering`.
+
+Ornament rules:
+
+- An ornament is an articulation: same stack (`chordlayout.cpp:781-1176`),
+  listed after the chord's articulations. Automatic side: the chord's with
+  several voices, else above except in voices 2 and 4 (`:825-842`).
+- Accidentals at 60 %, 0.35 sp above and below the sign
+  (`tlayout.cpp:4180-4214`); they are in the sign's shape, not its height.
+- The staff lines are in the skyline (`systemlayout.cpp:1617`): a sign with an
+  accidental below is pushed off them.
+
+Fingering rules:
+
+- Edwin 8 pt at the staff's spatium, not the chord's magnitude
+  (`chordlayout.cpp:3058`); the ink box is centred on the position
+  (`textlayout.cpp:60-135`).
+- Every fingering is laid out as the chord-relative `FINGERING` style
+  (`dom/fingering.cpp`): x = chord + half the notehead's right edge, also for a
+  mirrored head.
+- Side: the explicit placement; else the chord's with several voices; else below
+  on the last staff of a part with several staves, above elsewhere
+  (`Fingering::calculatePlacement`).
+- `tight` (several voices, one note, no beam): 1.5 sp from the note, 0.8 sp
+  against the stem, no skyline (`tlayout.cpp:2239-2393`).
+- Otherwise: a quarter of its height off the staff's skyline, and at least
+  `fingeringMinDistance` 0.5 sp (`styledef.cpp:1961`) off staff and head, or
+  off the stem tip of a beamed chord.
+- After the articulations, before tuplets and slurs; dynamics and other
+  directions come later and avoid them (`systemlayout.cpp:1225-1250`). Notes
+  from the bottom one, those placed below taken backwards, grace notes first;
+  each fingering enters the skyline of the next
+  (`chordlayout.cpp:3028-3065`).
+
+Measured (`scripts/oracle/engrave`, y error against the 4.7.4 SVG): on
+`signe-ornements` the 12 ornaments and 16 fingerings are all within 0.02 sp,
+compared in staff order (the tool's nearest-position pairing is misled by the
+different measure widths). Corpus: `testExcludeInvisibleElements` within 0.02
+sp. Residuals: `voices` +4.67 sp (the `<offset>` of its fingerings is not
+read), `changevisibility` second sign +0.48 sp (the cue note of a trill is not
+drawn), `layout_elements` 0.05-0.13 sp (3.x style: FreeSerif, drawn in Edwin;
+its `RepeatMeasure` is expanded, so three more fingerings). No new collision;
+the witness's mean staff error goes from 4.63 to 4.44 sp.
+
+Limits:
+
+- The model keeps articulations and ornaments apart: their order in the file is
+  lost.
+- The model has no fingering text style (LH/RH guitar, string number, circled
+  digits, italics) nor offset.
+- A fingering with markup (`<sym>`, `<font>`) is not drawn and stays in
+  `omitted`; the MSCX reader keeps only the element's own text.
+- Cross-beam fingerings are not laid out again (`pagelayout.cpp:500`); slurs
+  and tuplets do not avoid fingerings.
+- Not drawn: ornaments without a Leland glyph here (prall variants, slides),
+  the cue note of an ornament, brackets of its accidentals. `<anchor>` of
+  `<Ornament>` is not read.
