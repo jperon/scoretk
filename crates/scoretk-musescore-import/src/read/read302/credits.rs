@@ -25,15 +25,25 @@
 //! et de `TRead::read(Text*)` pour les `Text` d'un `VBox`, que
 //! `ExportMusicXml::credits` exporte en `<credit>`.
 
+use super::style_206;
 use super::xml::Node;
 use crate::container::MscVersion;
 use scoretk_core::model::{Credit, CreditJustify, CreditStyle, RichText, Score, StyleSettings};
 
 /// Lit un `<Style>` 3.x et complète les valeurs par défaut de `version`.
-pub(crate) fn read_style(node: &Node, version: MscVersion) -> StyleSettings {
-    let mut style = StyleSettings::for_version(version.major());
+pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
+    let mut style = StyleSettings::for_msc_version(origin.as_u32());
     for child in node.children() {
-        style.set_value(child.name(), &child.text());
+        if origin.major() <= 2 && style_206::apply(&mut style, child) {
+            continue;
+        }
+        // `lyricsPosBelow` is a point, written as attributes.
+        match (child.name(), child.attr("y")) {
+            ("lyricsPosBelow", Some(y)) => {
+                style.set_value("lyricsPosBelow", &format!("0,{y}"));
+            }
+            (name, _) => style.set_value(name, &child.text()),
+        }
     }
     style
 }

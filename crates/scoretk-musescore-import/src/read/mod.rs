@@ -274,4 +274,55 @@ mod tests {
         assert!((score.engraving.style.spatium_mm - 2.0).abs() < 1e-9);
         assert!(!score.engraving.style.enable_vertical_spread);
     }
+
+    fn style_of(version: &str, style: &str) -> scoretk_core::model::StyleSettings {
+        let xml = format!(
+            r#"<museScore version="{version}"><Score><Style>{style}</Style><Division>480</Division></Score></museScore>"#
+        );
+        let container = MsczContainer::from_bytes(xml.as_bytes()).expect("conteneur .mscx nu");
+        read_score(&container).expect("score").engraving.style
+    }
+
+    #[test]
+    fn legacy_files_take_the_defaults_of_their_version() {
+        for version in ["2.06", "3.01", "3.02"] {
+            assert!(!style_of(version, "").enable_vertical_spread, "{version}");
+        }
+        assert!(style_of("4.00", "").enable_vertical_spread);
+        assert_eq!(style_of("2.06", "").bar_note_distance_sp, 1.2);
+        assert_eq!(style_of("3.01", "").bar_note_distance_sp, 1.0);
+        assert_eq!(style_of("3.02", "").bar_note_distance_sp, 1.3);
+    }
+
+    #[test]
+    fn a_value_of_the_file_wins_over_the_version_default() {
+        let style = style_of(
+            "3.01",
+            r#"<enableVerticalSpread>1</enableVerticalSpread><lyricsPosBelow x="0" y="2.5"/>"#,
+        );
+        assert!(style.enable_vertical_spread);
+        assert_eq!(style.lyrics_pos_below_sp, 2.5);
+    }
+
+    #[test]
+    fn style_elements_of_2x() {
+        let style = style_of(
+            "2.06",
+            "<lyricsDistance>2.5</lyricsDistance>\
+             <lyricsMinBottomDistance>4</lyricsMinBottomDistance>\
+             <page-layout><page-height>1584</page-height><page-width>1224</page-width>\
+             <page-margins type=\"both\"><left-margin>72</left-margin>\
+             <right-margin>36</right-margin><top-margin>144</top-margin>\
+             <bottom-margin>288</bottom-margin></page-margins></page-layout>",
+        );
+        assert_eq!(style.lyrics_pos_below_sp, 2.5);
+        assert_eq!(style.lyrics_min_bottom_distance_sp, 2.0);
+        assert_eq!(style.page_width_in, 8.5);
+        assert_eq!(style.page_height_in, 11.0);
+        assert_eq!(style.page_odd_left_margin_in, 0.5);
+        assert_eq!(style.page_even_right_margin_in, 0.25);
+        assert_eq!(style.page_odd_top_margin_in, 1.0);
+        assert_eq!(style.page_odd_bottom_margin_in, 2.0);
+        assert_eq!(style.page_printable_width_in, 7.75);
+    }
 }

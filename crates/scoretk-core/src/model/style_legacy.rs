@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Portage de `engraving/data/styles/legacy-style-defaults-v{1,2,3,302}.mss` et
+// `ReadStyleHook::styleDefaultByMscVersion` (`engraving/rw/compat/readstyle.cpp`)
+// de MuseScore Studio 4.7.4, Copyright (C) MuseScore Limited and others,
+// modifié (réécrit en Rust) en 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Style defaults of files written before MuseScore 4.
+//!
+//! MuseScore loads them before reading the `<Style>` of the file, whose
+//! values then win. Only the values the model carries and that differ from
+//! [`StyleSettings::for_version`]`(3)` in at least one of the four files are
+//! listed.
+
+use super::StyleSettings;
+
+/// Values shared by the 1.x, 2.x and 3.00–3.01 files.
+const UP_TO_301: &[(&str, &str)] = &[
+    ("Spatium", "1.76389"),
+    ("pagePrintableWidth", "7.4826"),
+    ("enableVerticalSpread", "0"),
+    ("accidentalNoteDistance", "0.22"),
+    ("barAccidentalDistance", "0.3"),
+    ("noteBarDistance", "1"),
+    ("dotNoteDistance", "0.35"),
+    ("dotDotDistance", "0.5"),
+    ("longInstrumentFontSize", "12"),
+    ("shortInstrumentFontSize", "12"),
+    ("rehearsalMarkFrameWidth", "0.2"),
+    ("lyricsOddFontSize", "11"),
+    ("measureNumberFontStyle", "0"),
+    ("musicalTextFont", "MScore Text"),
+    ("lyricsMinBottomDistance", "2"),
+    ("lyricsDashYposRatio", "0.67"),
+    ("lyricsDashLineThickness", "0.15"),
+    ("lyricsMelismaPad", "0.1"),
+];
+
+/// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
+const V1: &[(&str, &str)] = &[
+    ("barNoteDistance", "1.2"),
+    ("minMeasureWidth", "4"),
+    ("minNoteDistance", "0.4"),
+    ("frameSystemDistance", "1"),
+    ("lyricsDashForce", "0"),
+];
+
+/// `legacy-style-defaults-v2.mss` (1.15–2.06), over [`UP_TO_301`].
+const V2: &[(&str, &str)] = &[
+    ("barNoteDistance", "1.2"),
+    ("minMeasureWidth", "5"),
+    ("minNoteDistance", "0.25"),
+];
+
+/// `legacy-style-defaults-v3.mss` (2.07–3.01), over [`UP_TO_301`].
+const V3: &[(&str, &str)] = &[
+    ("barNoteDistance", "1"),
+    ("minMeasureWidth", "5"),
+    ("minNoteDistance", "0.25"),
+];
+
+/// `legacy-style-defaults-v302.mss` (3.02–3.x).
+const V302: &[(&str, &str)] = &[
+    ("Spatium", "1.74978"),
+    ("pageWidth", "8.26772"),
+    ("pageHeight", "11.6929"),
+    ("pagePrintableWidth", "7.08661"),
+    ("pageEvenLeftMargin", "0.590551"),
+    ("pageOddLeftMargin", "0.590551"),
+    ("pageEvenRightMargin", "0.590551"),
+    ("pageOddRightMargin", "0.590551"),
+    ("pageEvenTopMargin", "0.590551"),
+    ("pageOddTopMargin", "0.590551"),
+    ("pageEvenBottomMargin", "0.590551"),
+    ("pageOddBottomMargin", "0.590551"),
+    ("enableIndentationOnFirstSystem", "1"),
+    ("enableVerticalSpread", "0"),
+    ("titleFontSize", "22"),
+    ("composerFontSize", "10"),
+    ("lyricistFontSize", "10"),
+    ("frameFontSize", "10"),
+    ("footerFontSize", "9"),
+    ("hairpinHeight", "1.15"),
+    ("barNoteDistance", "1.3"),
+    ("minMeasureWidth", "5"),
+    ("minNoteDistance", "0.2"),
+    ("measureNumberFontSpatiumDependent", "0"),
+    ("lyricsMinBottomDistance", "2"),
+    ("lyricsMinDistance", "0.25"),
+    ("lyricsDashYposRatio", "0.6"),
+    ("lyricsDashMaxLength", "0.8"),
+    ("lyricsDashLineThickness", "0.15"),
+    ("lyricsMelismaPad", "0.1"),
+];
+
+impl StyleSettings {
+    /// The defaults of the MuseScore version that wrote a file, here
+    /// `<museScore version>` without its dot (`301` for 3.01). From 4.00 on
+    /// these are the current ones. The hairpin positions are chosen apart,
+    /// by [`super::HairpinPositions::for_msc_version`].
+    pub fn for_msc_version(version: u32) -> Self {
+        let major = version / 100;
+        if major >= 4 {
+            return Self::for_version(major);
+        }
+        let layers: &[&[(&str, &str)]] = match version {
+            0..=114 => &[UP_TO_301, V1],
+            115..=206 => &[UP_TO_301, V2],
+            207..=301 => &[UP_TO_301, V3],
+            _ => &[V302],
+        };
+        let mut style = Self::for_version(3);
+        for (name, value) in layers.iter().flat_map(|layer| layer.iter()) {
+            style.set_value(name, value);
+        }
+        style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_files_do_not_spread_vertically() {
+        for version in [114, 206, 207, 301, 302, 366] {
+            assert!(!StyleSettings::for_msc_version(version).enable_vertical_spread);
+        }
+        for version in [400, 450] {
+            assert!(StyleSettings::for_msc_version(version).enable_vertical_spread);
+        }
+    }
+
+    #[test]
+    fn each_generation_has_its_own_defaults() {
+        let style = StyleSettings::for_msc_version;
+        assert_eq!(style(114).frame_system_distance_sp, 1.0);
+        assert_eq!(style(206).frame_system_distance_sp, 7.0);
+        assert_eq!(style(206).bar_note_distance_sp, 1.2);
+        assert_eq!(style(301).bar_note_distance_sp, 1.0);
+        assert_eq!(style(302).bar_note_distance_sp, 1.3);
+        assert_eq!(style(301).title_font_size, 24.0);
+        assert_eq!(style(302).title_font_size, 22.0);
+        assert!(!style(302).measure_number_font_spatium_dependent);
+        assert!(style(301).measure_number_font_spatium_dependent);
+    }
+}
