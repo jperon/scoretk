@@ -183,7 +183,9 @@ fn every_other_omitted_element_is_listed_once() {
             note.head_group = NoteHeadGroup::Do;
             note.parentheses = true;
             note.ghost = true;
-            let mut accidental = Accidental::new(AccidentalType::TripleSharp);
+            // A raw unknown type is the only accidental kind still omitted;
+            // composite, triple and bracketed signs are drawn.
+            let mut accidental = Accidental::new(AccidentalType::Other(99));
             accidental.bracket = true;
             accidental.parentheses = true;
             note.accidental = Some(accidental);
