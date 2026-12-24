@@ -24,11 +24,12 @@
 //! `autoplace.cpp`), as each test says.
 
 use scoretk_core::model::{
-    Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note, OttavaType,
-    Part, Score, Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff,
-    Track,
+    Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, HookType, Measure, Note,
+    OttavaType, Part, PedalInfo, Score, Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor,
+    SpannerType, Staff, Track,
 };
 use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec};
+use scoretk_smufl::{glyph, units_to_fixed};
 
 const SP: i32 = 1024;
 /// `ottavaLineWidth` 0.11 sp.
@@ -112,7 +113,7 @@ fn staff_top(list: &DisplayList) -> i32 {
 fn of_kind(list: &DisplayList) -> impl Iterator<Item = &DisplayItem> {
     list.items
         .iter()
-        .filter(|item| item.kind == ItemKind::Ottava)
+        .filter(|item| matches!(item.kind, ItemKind::Ottava | ItemKind::Pedal))
 }
 
 /// Dashes as `(x1, x2, centre y from the top line)`.
@@ -299,5 +300,164 @@ fn an_invisible_ottava_is_not_drawn() {
     let plain = score(1, LOW);
     let mut hidden = plain.clone();
     ottava(&mut hidden, OttavaType::OctaveUp, 0, 4).visible = false;
+    assert_eq!(engrave(&hidden).items, engrave(&plain).items);
+}
+
+const PED: &str = "<sym>keyboardPedalPed</sym>";
+const UP: &str = "<sym>keyboardPedalUp</sym>";
+/// `pedalPosBelow` 2.5 sp from the bottom line.
+const BELOW: i32 = 13 * SP / 2;
+const HOOK: i32 = SP * 12 / 10;
+
+/// Adds a pedal from quarter `from` to quarter `to`.
+fn pedal(score: &mut Score, info: PedalInfo, from: i64, to: i64) {
+    let track = Track::from_raw(0);
+    let mut spanner = Spanner::new(
+        SpannerType::Pedal,
+        SpannerAnchor::new(Fraction::new(from, 4), track),
+        SpannerAnchor::new(Fraction::new(to, 4), track),
+    );
+    spanner.pedal = Some(info);
+    score.add_spanner(spanner);
+}
+
+fn signs() -> PedalInfo {
+    PedalInfo {
+        line_visible: false,
+        begin_text: PED.into(),
+        end_text: UP.into(),
+        ..PedalInfo::new()
+    }
+}
+
+fn bracket(hook: HookType) -> PedalInfo {
+    PedalInfo {
+        begin_hook: hook,
+        end_hook: hook,
+        ..PedalInfo::new()
+    }
+}
+
+/// Baseline of the `Ped` sign on a free staff: its top clears the bottom line
+/// by `pedalMinDistance` 0.7 sp.
+fn sign_axis() -> i32 {
+    let top = units_to_fixed(glyph("keyboardPedalPed").unwrap().bbox[3]);
+    4 * SP + STAFF_INK + DISTANCE + top
+}
+
+/// Left edge of the final bar line, the x of its segment.
+fn bar_line(list: &DisplayList) -> i32 {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| item.bbox(list))
+        .map(|b| b.0)
+        .min()
+        .unwrap()
+}
+
+/// Ends of the slanted strokes as `(x1, x2)`.
+fn slants(list: &DisplayList) -> Vec<(i32, i32)> {
+    of_kind(list)
+        .filter_map(|item| match item.geometry {
+            Geometry::Beam { x1, y1, x2, y2, .. } if y1 != y2 => Some((x1, x2)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `Pedal::linePos`: the sign starts 0.5 sp before the note, the end text
+/// ends 0.75 sp before the bar line; `lineVisible` false draws no stroke.
+#[test]
+fn a_pedal_draws_its_sign_and_star() {
+    let mut score = score(1, HIGH);
+    pedal(&mut score, signs(), 0, 4);
+    let page = engrave(&score);
+    let symbols = symbols(&page);
+    assert_eq!(symbols[0].0, "keyboardPedalPed");
+    assert_eq!(symbols[1].0, "keyboardPedalUp");
+    near(symbols[0].1, heads(&page)[0].0 - SP / 2);
+    near(symbols[1].3, bar_line(&page) - 3 * SP / 4);
+    let bottom = units_to_fixed(glyph("keyboardPedalPed").unwrap().bbox[1]);
+    near(symbols[0].4, sign_axis() - bottom);
+    assert!(dashes(&page).is_empty() && hooks(&page).is_empty());
+}
+
+/// `pedalHookHeight` 1.2 sp up to the staff, solid line at `pedalPosBelow`,
+/// from the note plus half the line width.
+#[test]
+fn a_pedal_line_has_its_hooks() {
+    let mut score = score(1, HIGH);
+    pedal(&mut score, bracket(HookType::Hook90), 0, 4);
+    let page = engrave(&score);
+    let hooks = hooks(&page);
+    assert_eq!(hooks.len(), 2);
+    near(hooks[0].0, heads(&page)[0].0 + WIDTH / 2);
+    near(hooks[1].0, bar_line(&page) - 3 * SP / 4);
+    near(hooks[0].1, BELOW - HOOK);
+    near(hooks[0].2, BELOW + WIDTH / 2);
+    let line = dashes(&page);
+    assert_eq!(line.len(), 1);
+    near(line[0].2, BELOW);
+    near(line[0].0, hooks[0].0 - WIDTH / 2);
+    near(line[0].1, hooks[1].0 + WIDTH / 2);
+}
+
+/// `Pedal::linePos` with a following pedal: 45 degree hooks meet at the
+/// middle of the note, else the first line stops 1.25 sp before it.
+#[test]
+fn a_pedal_chains_with_the_next_one() {
+    let mut slanted = score(1, HIGH);
+    // `from_mcsx(2)`, `HOOK_45` in the file.
+    pedal(&mut slanted, bracket(HookType::Hook90T), 0, 2);
+    pedal(&mut slanted, bracket(HookType::Hook90T), 2, 4);
+    let page = engrave(&slanted);
+    let slants = slants(&page);
+    assert_eq!(slants.len(), 4, "{slants:?}");
+    let head = heads(&page)[2];
+    near(slants[1].1, (head.0 + head.2) / 2);
+    near(slants[2].1, slants[1].1);
+
+    let mut straight = score(1, HIGH);
+    pedal(&mut straight, bracket(HookType::Hook90), 0, 2);
+    pedal(&mut straight, bracket(HookType::Hook90), 2, 4);
+    let page = engrave(&straight);
+    near(hooks(&page)[1].0, heads(&page)[2].0 - 5 * SP / 4);
+}
+
+/// `pedalContinueText`: the following system repeats "(Ped)".
+#[test]
+fn a_broken_pedal_repeats_its_sign_in_parentheses() {
+    let mut score = score(2, HIGH);
+    score.measures[0].line_break = true;
+    pedal(&mut score, signs(), 0, 8);
+    let names: Vec<_> = symbols(&engrave(&score)).iter().map(|s| s.0).collect();
+    assert_eq!(
+        names,
+        [
+            "keyboardPedalPed",
+            "keyboardPedalParensLeft",
+            "keyboardPedalPed",
+            "keyboardPedalParensRight",
+            "keyboardPedalUp",
+        ]
+    );
+}
+
+/// `SystemLayout::processLines` with `align`: all take the lowest place.
+#[test]
+fn the_pedals_of_a_system_are_aligned() {
+    let mut score = score(1, HIGH);
+    pedal(&mut score, signs(), 0, 2);
+    pedal(&mut score, bracket(HookType::Hook90), 2, 4);
+    near(dashes(&engrave(&score))[0].2, sign_axis());
+}
+
+#[test]
+fn an_invisible_pedal_is_not_drawn() {
+    let plain = score(1, HIGH);
+    let mut hidden = plain.clone();
+    pedal(&mut hidden, signs(), 0, 4);
+    hidden.spanners[0].visible = false;
     assert_eq!(engrave(&hidden).items, engrave(&plain).items);
 }

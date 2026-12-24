@@ -98,6 +98,8 @@ pub enum ItemKind {
     Hairpin,
     /// One glyph or stroke of an ottava (`TDraw::draw(OttavaSegment*)`).
     Ottava,
+    /// One symbol or stroke of a pedal (`TDraw::draw(PedalSegment*)`).
+    Pedal,
 }
 
 impl ItemKind {
@@ -136,6 +138,7 @@ impl ItemKind {
             Self::Tuplet => "Tuplet",
             Self::Hairpin => "HairpinSegment",
             Self::Ottava => "OttavaSegment",
+            Self::Pedal => "PedalSegment",
         }
     }
 }

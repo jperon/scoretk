@@ -212,7 +212,7 @@ fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
 
 /// `Hairpin::linePos(Grip::END)` (`hairpin.cpp`): a hairpin ending on a
 /// measure boundary ends on the bar line before it.
-fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
+pub(crate) fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
     if let Some(ordinal) = score.measures.iter().position(|m| m.end_tick() == tick) {
         return Some(HairpinAnchor {
             measure: ordinal,

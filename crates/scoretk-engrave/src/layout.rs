@@ -4557,7 +4557,7 @@ fn place_directions(
                     true,
                 ));
             }
-            // Ottavas follow the hairpins of the whole system
+            // Ottavas and pedals follow the hairpins of the whole system
             // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294`).
             let lines = crate::lines::place_system(out, &hairpin_page, &base, staff_start);
             base.merge(skyline_from_items(&out.items[lines], out, y, spec, true));

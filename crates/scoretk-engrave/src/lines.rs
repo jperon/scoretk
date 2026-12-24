@@ -5,8 +5,9 @@
 // Port of `src/engraving/rendering/score/tlayout.cpp`
 // (`layoutTextLineBaseSegment`, `layoutSystemSLine`), of
 // `src/engraving/rendering/score/tdraw.cpp` (`drawTextLineBaseSegment`), of
-// `src/engraving/rendering/score/autoplace.cpp` (`autoplaceSpannerSegment`)
-// and of `src/engraving/dom/ottava.cpp` (`Ottava::linePos`) of MuseScore
+// `src/engraving/rendering/score/autoplace.cpp` (`autoplaceSpannerSegment`),
+// of `src/engraving/rendering/score/systemlayout.cpp` (`processLines`) and of
+// `src/engraving/dom/ottava.cpp` and `pedal.cpp` (`linePos`) of MuseScore
 // Studio 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and others,
 // modified (rewritten in Rust) in 2026.
 //
@@ -23,20 +24,23 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Ottava lines: [`attach`] stores each one of a staff in the measures it
+//! Ottava and pedal lines: [`attach`] stores each one of a staff in the measures it
 //! spans, as [`crate::hairpins`] does, and [`place_system`] draws the part
 //! on a system. The split between systems and the anchors are those of the
 //! hairpins (`SLine` in MuseScore).
+//!
+//! Pedal texts are drawn from their `<sym>` symbols only; arrow line ends are
+//! not drawn.
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::{OttavaType, Score, SpannerType};
-use scoretk_smufl::{glyph, glyph_index, units_to_fixed, Glyph};
+use scoretk_core::model::{HookType, OttavaType, PedalInfo, Placement, Score, SpannerType};
+use scoretk_smufl::{glyph, glyph_index, units_to_fixed, Glyph, GLYPHS};
 
 use crate::atoms::MeasureAtom;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::hairpins::{segment_before, start_anchor, HairpinAnchor, HairpinPage};
-use crate::layout::staff_len;
+use crate::hairpins::{end_anchor, segment_before, start_anchor, HairpinAnchor, HairpinPage};
+use crate::layout::{skyline_from_items, staff_len};
 use crate::skyline::Skyline;
 use crate::style::{SP, STAFF_HEIGHT};
 
@@ -56,33 +60,115 @@ const TEXT_GAP: i32 = SP / 2;
 /// `ottavaMinDistance` (0.7 sp, `styledef.cpp:1964`).
 const OTTAVA_MIN_DISTANCE: i32 = SP * 7 / 10;
 
-/// One ottava, stored in every measure it spans.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `pedalPosAbove` -1 sp from the top line, `pedalPosBelow` 2.5 sp from the
+/// bottom one (`styledef.cpp:317-318`).
+const PEDAL_ABOVE: i32 = -SP;
+const PEDAL_BELOW: i32 = STAFF_HEIGHT + SP * 5 / 2;
+/// `pedalHookHeight` (1.2 sp, `styledef.cpp:323`).
+const PEDAL_HOOK: i32 = SP * 12 / 10;
+/// `pedalMinDistance` (0.7 sp, `styledef.cpp:1966`).
+const PEDAL_MIN_DISTANCE: i32 = SP * 7 / 10;
+/// `pedalContinueText` (`styledef.cpp:341-342`): the symbols of "(Ped)".
+const PEDAL_CONTINUE: [&str; 3] = [
+    "keyboardPedalParensLeft",
+    "keyboardPedalPed",
+    "keyboardPedalParensRight",
+];
+
+/// One ottava or pedal, stored in every measure it spans.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineAtom {
     /// Unique within one staff.
     pub id: u32,
-    pub kind: OttavaType,
+    pub kind: LineKind,
     pub start: HairpinAnchor,
-    /// The last chord/rest segment before the end of the line.
+    /// Ottava: the last chord/rest segment before the end. Pedal: the end
+    /// segment, or the bar line before it.
     pub end: HairpinAnchor,
     /// The first chord/rest segment from the end of the line on.
     pub next: Option<HairpinAnchor>,
 }
 
-/// Resolves the ottavas of one staff.
+/// What sort of line a [`LineAtom`] is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Ottava(OttavaType),
+    Pedal(PedalLine),
+}
+
+/// The drawing properties of a pedal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PedalLine {
+    pub above: bool,
+    pub line_visible: bool,
+    /// Glyphs of the text at the start, on the following systems and at the
+    /// end.
+    pub begin: Vec<u16>,
+    pub continued: Vec<u16>,
+    pub finish: Vec<u16>,
+    /// The start text is the `Ped` sign alone.
+    pub sign: bool,
+    pub begin_hook: Hook,
+    pub end_hook: Hook,
+    /// Another pedal of the staff starts where this one ends.
+    pub followed: bool,
+}
+
+/// `HookType` of `textlinebase.h`. The model's variants are read from the
+/// `.mscx` number, which in 4.7.4 is 1 for a 90 degree hook, 2 for a 45
+/// degree one and 3 for a T.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hook {
+    None,
+    Straight,
+    Slanted,
+    Tee,
+}
+
+impl From<HookType> for Hook {
+    fn from(hook: HookType) -> Self {
+        match hook {
+            HookType::Hook90 => Self::Straight,
+            HookType::Hook90T => Self::Slanted,
+            HookType::Arrow => Self::Tee,
+            HookType::None | HookType::ArrowFilled => Self::None,
+        }
+    }
+}
+
+/// The glyphs of the `<sym>` elements of a line text.
+fn text_symbols(text: &str) -> Vec<u16> {
+    text.split("<sym>")
+        .skip(1)
+        .filter_map(|part| glyph_index(part.split_once("</sym>")?.0))
+        .collect()
+}
+
+/// Resolves the ottavas and pedals of one staff.
 pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
     let mut id = 0;
     for spanner in &score.spanners {
-        let SpannerType::Ottava(kind) = spanner.kind else {
-            continue;
-        };
         if !spanner.visible || spanner.start.track.staff().index() != staff {
             continue;
         }
-        let Some(start) = start_anchor(score, spanner.start.tick) else {
-            continue;
+        let tick = spanner.end.tick;
+        let (kind, end) = match spanner.kind {
+            SpannerType::Ottava(kind) => (LineKind::Ottava(kind), segment_before(score, tick)),
+            SpannerType::Pedal => {
+                let info = spanner.pedal.clone().unwrap_or_else(PedalInfo::new);
+                let followed = score.spanners.iter().any(|other| {
+                    other.kind == SpannerType::Pedal
+                        && other.start.track.staff().index() == staff
+                        && other.start.tick == tick
+                });
+                (
+                    LineKind::Pedal(pedal_line(&info, followed)),
+                    end_anchor(score, tick),
+                )
+            }
+            _ => continue,
         };
-        let Some(end) = segment_before(score, spanner.end.tick) else {
+        let (Some(start), Some(end)) = (start_anchor(score, spanner.start.tick), end) else {
             continue;
         };
         let line = LineAtom {
@@ -90,14 +176,38 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             kind,
             start,
             end,
-            next: start_anchor(score, spanner.end.tick),
+            next: start_anchor(score, tick),
         };
         id += 1;
         for atom in atoms.iter_mut() {
             if atom.ordinal >= start.measure && atom.ordinal <= end.measure {
-                atom.lines.push(line);
+                atom.lines.push(line.clone());
             }
         }
+    }
+}
+
+fn pedal_line(info: &PedalInfo, followed: bool) -> PedalLine {
+    let sign = info.begin_text == "<sym>keyboardPedalPed</sym>";
+    PedalLine {
+        above: info.placement == Placement::Above,
+        line_visible: info.line_visible,
+        begin: text_symbols(&info.begin_text),
+        // The model keeps no `continueText`: a pedal with the sign takes the
+        // style's one, another none (as a file without a sign reads).
+        continued: if sign {
+            PEDAL_CONTINUE
+                .iter()
+                .filter_map(|name| glyph_index(name))
+                .collect()
+        } else {
+            Vec::new()
+        },
+        finish: text_symbols(&info.end_text),
+        sign,
+        begin_hook: info.begin_hook.into(),
+        end_hook: info.end_hook.into(),
+        followed,
     }
 }
 
@@ -108,13 +218,16 @@ type Box4 = (i32, i32, i32, i32);
 /// and moved to its place by [`autoplace`].
 struct Segment {
     measure: usize,
+    /// y of the line axis from the top line of the staff.
+    axis: i32,
     items: Vec<DisplayItem>,
     boxes: Vec<Box4>,
 }
 
-/// Draws the ottavas of one staff of a system. `skyline` holds the ink of the
-/// staff; `staff_start` is the index of the staff's first display item.
-/// Returns the range of the items drawn.
+/// Draws the ottavas then the pedals of one staff of a system (the order of
+/// `SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294-1295`).
+/// `skyline` holds the ink of the staff; `staff_start` is the index of the
+/// staff's first display item. Returns the range of the items drawn.
 pub(crate) fn place_system(
     out: &mut DisplayList,
     page: &HairpinPage<'_>,
@@ -122,41 +235,276 @@ pub(crate) fn place_system(
     staff_start: usize,
 ) -> core::ops::Range<usize> {
     let first_drawn = out.items.len();
-    let mut lines: Vec<LineAtom> = Vec::new();
+    let mut lines: Vec<&LineAtom> = Vec::new();
     for atom in page.atoms {
         for line in &atom.lines {
             if !lines.iter().any(|l| l.id == line.id) {
-                lines.push(*line);
+                lines.push(line);
             }
         }
     }
+    if lines.is_empty() {
+        return first_drawn..first_drawn;
+    }
     lines.sort_by_key(|l| l.id);
-    let staff_end = out.items.len();
     // `SystemLayout::processLines`: the segments are autoplaced one by one,
     // then all of them enter the skyline.
     let mut segments = Vec::new();
-    for line in lines {
-        if let Some(segment) = ottava(out, page, &line, staff_start..staff_end) {
-            segments.push(segment);
-        }
-    }
-    for segment in segments {
-        let above = matches!(segment.0, OttavaType::OctaveUp | OttavaType::FifteenthUp);
-        let segment = segment.1;
+    for line in &lines {
+        let LineKind::Ottava(kind) = line.kind else {
+            continue;
+        };
+        let Some(mut segment) = ottava(out, page, line, kind, staff_start..first_drawn) else {
+            continue;
+        };
+        let above = matches!(kind, OttavaType::OctaveUp | OttavaType::FifteenthUp);
         let offset = if above {
             -OTTAVA_OFFSET
         } else {
             STAFF_HEIGHT + OTTAVA_OFFSET
         };
-        let axis = autoplace(skyline, &segment.boxes, offset, above, OTTAVA_MIN_DISTANCE);
-        out.set_measure(segment.measure, page.part);
-        out.set_note(None);
-        for mut item in segment.items {
-            item.translate_y(page.y + axis);
-            out.push(item);
-        }
+        segment.axis = autoplace(skyline, &segment.boxes, offset, above, OTTAVA_MIN_DISTANCE);
+        segments.push(segment);
+    }
+    for segment in segments {
+        emit(out, page, segment);
+    }
+    let mut skyline = skyline.clone();
+    skyline.merge(skyline_from_items(
+        &out.items[first_drawn..],
+        out,
+        page.y,
+        page.spec,
+        true,
+    ));
+    // The pedals of one side are then aligned (`processLines` with `align`):
+    // all take the greatest y.
+    let mut sides = [None::<i32>; 2];
+    let mut pedals = Vec::new();
+    for line in &lines {
+        let LineKind::Pedal(pedal) = &line.kind else {
+            continue;
+        };
+        let Some(mut segment) = pedal_segment(page, line, pedal) else {
+            continue;
+        };
+        let offset = if pedal.above {
+            PEDAL_ABOVE
+        } else {
+            PEDAL_BELOW
+        };
+        segment.axis = autoplace(
+            &skyline,
+            &segment.boxes,
+            offset,
+            pedal.above,
+            PEDAL_MIN_DISTANCE,
+        );
+        let side = &mut sides[usize::from(pedal.above)];
+        *side = Some(side.map_or(segment.axis, |y| y.max(segment.axis)));
+        pedals.push((pedal.above, segment));
+    }
+    for (above, mut segment) in pedals {
+        segment.axis = sides[usize::from(above)].unwrap_or(segment.axis);
+        emit(out, page, segment);
     }
     first_drawn..out.items.len()
+}
+
+fn emit(out: &mut DisplayList, page: &HairpinPage<'_>, segment: Segment) {
+    out.set_measure(segment.measure, page.part);
+    out.set_note(None);
+    for mut item in segment.items {
+        item.translate_y(page.y + segment.axis);
+        out.push(item);
+    }
+}
+
+/// Appends the symbols of a line text from `x`, on the baseline `y`; returns
+/// its width.
+fn push_text(
+    segment: &mut Segment,
+    kind: ItemKind,
+    symbols: &[u16],
+    x: i32,
+    y: i32,
+    mag: i32,
+) -> i32 {
+    let mut pen = 0;
+    for &index in symbols {
+        let symbol = &GLYPHS[usize::from(index)];
+        let [left, bottom, right, top] = symbol.bbox.map(units_to_fixed);
+        let at = x + staff_len(pen, mag);
+        segment.items.push(DisplayItem::glyph(kind, index, at, y));
+        segment.boxes.push((
+            at + staff_len(left, mag),
+            y - top,
+            at + staff_len(right, mag),
+            y - bottom,
+        ));
+        pen += units_to_fixed(symbol.advance);
+    }
+    staff_len(text_width(symbols), mag)
+}
+
+/// Width of a run of symbols: the advances, and the ink of the last one.
+fn text_width(symbols: &[u16]) -> i32 {
+    let Some((&last, first)) = symbols.split_last() else {
+        return 0;
+    };
+    first
+        .iter()
+        .map(|&index| units_to_fixed(GLYPHS[usize::from(index)].advance))
+        .sum::<i32>()
+        + units_to_fixed(GLYPHS[usize::from(last)].bbox[2])
+}
+
+/// The segment of a pedal on this system (`Pedal::linePos`,
+/// `layoutTextLineBaseSegment` and `layoutPedalSegment`). Its axis is the
+/// baseline of its texts.
+fn pedal_segment(page: &HairpinPage<'_>, line: &LineAtom, pedal: &PedalLine) -> Option<Segment> {
+    let (first, last) = (page.atoms.first()?, page.atoms.last()?);
+    let begins = line.start.measure >= first.ordinal;
+    let ends = line.end.measure <= last.ordinal;
+    let mag = page.staff_mag;
+    let sp = staff_len(SP, mag);
+    let width = staff_len(LINE_WIDTH, mag);
+    let half_head = glyph("noteheadBlack").map_or(SP / 2, |head| {
+        units_to_fixed(head.bbox[2] - head.bbox[0]) / 2
+    });
+    let x = if begins {
+        let x = page.x(line.start)?;
+        if pedal.sign {
+            x - sp / 2
+        } else {
+            match pedal.begin_hook {
+                Hook::Straight | Hook::Tee => x + width / 2,
+                Hook::Slanted => x + staff_len(half_head, mag),
+                Hook::None => x,
+            }
+        }
+    } else {
+        page.continuation_x
+    };
+    let end = if !ends {
+        page.open_end_x()
+    } else if pedal.followed && pedal.end_hook == Hook::Slanted {
+        page.x(line.end)? + staff_len(half_head, mag)
+    } else {
+        // Before a following pedal, further from a note than from a bar line.
+        let back = if pedal.followed && line.end.segment.is_some() {
+            5 * sp / 4
+        } else {
+            3 * sp / 4
+        };
+        page.x(line.end)? - back
+    };
+    let text = if begins {
+        &pedal.begin
+    } else {
+        &pedal.continued
+    };
+    let finish: &[u16] = if ends { &pedal.finish } else { &[] };
+    let mut segment = Segment {
+        measure: if begins {
+            line.start.measure
+        } else {
+            first.ordinal
+        },
+        axis: 0,
+        items: Vec::new(),
+        boxes: Vec::new(),
+    };
+    let text_length = push_text(&mut segment, ItemKind::Pedal, text, x, 0, mag);
+    let gap = staff_len(TEXT_GAP, mag);
+    let mut to = end;
+    if !finish.is_empty() {
+        let at = (end - staff_len(text_width(finish), mag)).max(x + text_length);
+        push_text(&mut segment, ItemKind::Pedal, finish, at, 0, mag);
+        to = at - gap;
+    }
+    if !pedal.line_visible {
+        return Some(segment);
+    }
+    let mut from = if text.is_empty() {
+        x
+    } else {
+        x + text_length + gap
+    };
+    let slant = staff_len(PEDAL_HOOK * 2 / 5, mag);
+    let begin_hook = if begins { pedal.begin_hook } else { Hook::None };
+    let end_hook = if ends { pedal.end_hook } else { Hook::None };
+    if begin_hook == Hook::Slanted {
+        from += slant;
+    }
+    if end_hook == Hook::Slanted {
+        to -= slant;
+    }
+    if !text.is_empty() && from > to {
+        return Some(segment);
+    }
+    // `alignBaseLine`: a line beside a text is half its width higher.
+    let y = if text.is_empty() && finish.is_empty() {
+        0
+    } else {
+        -LINE_WIDTH / 2
+    };
+    // Hooks go towards the staff.
+    let height = if pedal.above { PEDAL_HOOK } else { -PEDAL_HOOK };
+    let (mut line_from, mut line_to) = (from, to);
+    for (hook, x, side) in [(begin_hook, from, -1), (end_hook, to, 1)] {
+        let (top, bottom) = match hook {
+            Hook::None => continue,
+            Hook::Straight if height > 0 => (y - LINE_WIDTH / 2, y + height),
+            Hook::Straight => (y + height, y + LINE_WIDTH / 2),
+            Hook::Tee => (y - PEDAL_HOOK, y + PEDAL_HOOK),
+            Hook::Slanted => {
+                // A beam has a vertical thickness: that of the slope.
+                let thickness = LINE_WIDTH * 2693 / 1000;
+                let tip = x + side * slant;
+                segment.items.push(DisplayItem::beam(
+                    ItemKind::Pedal,
+                    x,
+                    y - thickness / 2,
+                    tip,
+                    y + height - thickness / 2,
+                    thickness,
+                ));
+                segment
+                    .boxes
+                    .push((x.min(tip), y.min(y + height), x.max(tip), y.max(y + height)));
+                continue;
+            }
+        };
+        segment.items.push(DisplayItem::rect(
+            ItemKind::Pedal,
+            x - width / 2,
+            top,
+            LINE_WIDTH,
+            bottom - top,
+        ));
+        segment
+            .boxes
+            .push((x - width / 2, top, x + width / 2, bottom));
+        // The corner of the miter join.
+        if side < 0 {
+            line_from = x - width / 2;
+        } else {
+            line_to = x + width / 2;
+        }
+    }
+    segment.items.push(DisplayItem::beam(
+        ItemKind::Pedal,
+        line_from,
+        y - LINE_WIDTH / 2,
+        line_to,
+        y - LINE_WIDTH / 2,
+        LINE_WIDTH,
+    ));
+    segment
+        .boxes
+        .push((line_from, y - LINE_WIDTH / 2, line_to, y + LINE_WIDTH / 2));
+    Some(segment)
 }
 
 /// `Autoplace::autoplaceSpannerSegment`: the axis of a segment at its style
@@ -183,8 +531,9 @@ fn ottava(
     out: &DisplayList,
     page: &HairpinPage<'_>,
     line: &LineAtom,
+    kind: OttavaType,
     staff: core::ops::Range<usize>,
-) -> Option<(OttavaType, Segment)> {
+) -> Option<Segment> {
     let (first, last) = (page.atoms.first()?, page.atoms.last()?);
     let begins = line.start.measure >= first.ordinal;
     let ends = line.end.measure <= last.ordinal;
@@ -216,8 +565,8 @@ fn ottava(
     } else {
         page.open_end_x()
     };
-    let above = matches!(line.kind, OttavaType::OctaveUp | OttavaType::FifteenthUp);
-    let name = match line.kind {
+    let above = matches!(kind, OttavaType::OctaveUp | OttavaType::FifteenthUp);
+    let name = match kind {
         OttavaType::OctaveUp | OttavaType::OctaveDown => "ottava",
         OttavaType::FifteenthUp | OttavaType::FifteenthDown => "quindicesima",
     };
@@ -236,6 +585,7 @@ fn ottava(
         } else {
             first.ordinal
         },
+        axis: 0,
         items: Vec::new(),
         boxes: Vec::new(),
     };
@@ -285,7 +635,7 @@ fn ottava(
                 .push((end - width / 2, y0, end + width / 2, y1));
         }
     }
-    Some((line.kind, segment))
+    Some(segment)
 }
 
 /// `distributedDashPattern` (`tdraw.cpp`): as many dashes of [`DASH`] line

@@ -749,7 +749,7 @@ pub struct MeasureAtom {
     pub curves: Vec<Curve>,
     /// Hairpins spanning this measure, like `curves`.
     pub hairpins: Vec<HairpinAtom>,
-    /// Ottavas spanning this measure.
+    /// Ottavas and pedals spanning this measure.
     pub lines: Vec<LineAtom>,
 }
 

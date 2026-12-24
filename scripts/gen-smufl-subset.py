@@ -69,8 +69,10 @@ EXPLICIT = frozenset((
     "stringsDownBowTurned", "brassMuteOpen", "brassMuteClosed",
     "pluckedSnapPizzicatoAbove", "pluckedSnapPizzicatoBelow",
     "stringsHarmonic",
-    # Line symbols (ottava).
+    # Line symbols (ottava, pedal).
     "ottava", "quindicesima",
+    "keyboardPedalPed", "keyboardPedalUp",
+    "keyboardPedalParensLeft", "keyboardPedalParensRight",
 ))
 
 
