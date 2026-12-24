@@ -48,6 +48,14 @@ pub struct SystemPlan {
     pub first: usize,
     /// Number of measure atoms in the system.
     pub count: usize,
+    /// True when this system opens the score or follows a section break.
+    /// // Port of `LayoutContext::firstSystem()` (`layoutcontext.h:293`,
+    /// `systemlayout.cpp:113,122`): `firstSystem()` stays true for the first
+    /// system of the score and is set again on the system after a measure
+    /// carrying a section break. Long names, the first-system indentation
+    /// and `dontHideStavesInFirstSystem` follow it (`systemlayout.cpp:115,
+    /// :119,:133,:385,:2115`).
+    pub first_system: bool,
     /// Stretch applied to the duration spring of chord/rest segments; 1024
     /// means natural width. Below 1024 only when the system had to be
     /// compressed (`squeezeSystemToFit`, see `min_scale`).
@@ -132,10 +140,17 @@ fn collect_systems(
     let mut systems = Vec::new();
     let mut first = 0;
     while first < atoms.len() {
+        // `collectSystem` (`systemlayout.cpp:109-122`) sets `firstSystem` for
+        // the system it is about to build from the preceding measure's
+        // `sectionBreak()` (the first system starts with the context default
+        // `true`, `layoutcontext.h:293`). Encoded breaks ignored by the
+        // caller (Verovio `breaks: "auto"`) do not open a section.
+        let first_system = first == 0 || (atoms[first - 1].section_break && !ignore_encoded_breaks);
         // The same left indent the page pass uses: instrument names and
         // brackets shorten the printable width of every system
-        // (`systemlayout.cpp:2082-2127`).
-        let indent = crate::decor::system_left_indent(spec, staffs, first == 0);
+        // (`systemlayout.cpp:2082-2127`), with the first-system indentation
+        // applied when `firstSystem()` is true (`:115-117, :2115`).
+        let indent = crate::decor::system_left_indent(spec, staffs, first_system);
         let printable = spec.printable_width - indent;
         let mut count = 0;
         let mut width = 0;
@@ -180,7 +195,9 @@ fn collect_systems(
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
             let encoded_break = count > 0
-                && (atoms[first + count - 1].line_break || atoms[first + count - 1].page_break)
+                && (atoms[first + count - 1].line_break
+                    || atoms[first + count - 1].page_break
+                    || atoms[first + count - 1].section_break)
                 && !ignore_encoded_breaks;
             // Squeezability: only the LAST measure of the piece may join the
             // previous system by slight compression (deliberate departure from
@@ -208,7 +225,10 @@ fn collect_systems(
             stretch_sum = proj_stretch_sum;
             width += break_width;
             count += 1;
-            if (atom.line_break || atom.page_break) && !ignore_encoded_breaks {
+            // `collectSystem` (`systemlayout.cpp:252-262`): `lineBreak =
+            // pageBreak || lineBreak || sectionBreak`.
+            if (atom.line_break || atom.page_break || atom.section_break) && !ignore_encoded_breaks
+            {
                 break;
             }
         }
@@ -227,8 +247,13 @@ fn collect_systems(
         let ragged = spec
             .ragged_lines
             .is_some_and(|lines| lines.is_ragged(first == 0, is_last));
-        let justify =
-            spec.ragged_lines.is_some() || !(is_last && fill < spec.last_system_fill_limit);
+        // `shouldBeJustified` (`systemlayout.cpp:459-489`): below
+        // `lastSystemFillLimit`, a system whose last measure carries a
+        // section break is not justified even when a measure follows it
+        // (`:469-471`: `if (lm && lm->sectionBreak()) lastMb = nullptr;`).
+        let ends_section = atoms[first + count - 1].section_break && !ignore_encoded_breaks;
+        let justify = spec.ragged_lines.is_some()
+            || !((is_last || ends_section) && fill < spec.last_system_fill_limit);
         let available = (printable - fixed_extra).max(0);
         let span_total = minimum_sum + stretch_sum;
         // A system is overfull when its measure grid passes the printable
@@ -301,6 +326,7 @@ fn collect_systems(
         systems.push(SystemPlan {
             first,
             count,
+            first_system,
             scale,
             min_scale,
             y: 0,
@@ -331,7 +357,10 @@ fn visible_staves(system: &SystemPlan, all: &[Vec<MeasureAtom>], spec: &PageSpec
     if !spec.hide_empty_staves {
         return (0..all.len()).collect();
     }
-    if spec.dont_hide_staves_in_first_system && system.first == 0 {
+    // `hideEmptyStaves(system, ctx, ctx.state().firstSystem())`
+    // (`systemlayout.cpp:385`, `globalHideIfEmpty` at `:690-691`): the
+    // exemption applies to the first system of every section.
+    if spec.dont_hide_staves_in_first_system && system.first_system {
         return (0..all.len()).collect();
     }
     let kept: Vec<usize> = (0..all.len())
@@ -507,6 +536,7 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.end_bar.0 = merged.end_bar.0.max(atom.end_bar.0);
         merged.line_break |= atom.line_break;
         merged.page_break |= atom.page_break;
+        merged.section_break |= atom.section_break;
         merged.header_width = merged.header_width.max(atom.header_width);
     }
     merged
@@ -1076,6 +1106,76 @@ mod tests {
     }
 
     #[test]
+    fn a_section_break_ends_the_system() {
+        // `SystemLayout::collectSystem` (`systemlayout.cpp:252-262`):
+        // `lineBreak = pageBreak || lineBreak || sectionBreak`. The model
+        // stores the break as `section_break_before` on the measure that
+        // follows, so the atom ending before it carries `section_break`.
+        let spec = PageSpec::default();
+        let mut atoms: Vec<_> = (0..4).map(|_| quarter(1280)).collect();
+        atoms[1].section_break = true;
+        let systems = collect_systems(&atoms, &[], &spec, &[], false);
+        assert_eq!(systems.len(), 2);
+        assert_eq!(systems[0].count, 2);
+        assert_eq!(systems[1].count, 2);
+        assert!(systems[0].first_system);
+        assert!(systems[1].first_system, "the next system opens a section");
+    }
+
+    #[test]
+    fn a_short_system_ended_by_a_section_is_not_justified() {
+        // `shouldBeJustified` (`systemlayout.cpp:459-489`): below
+        // `lastSystemFillLimit`, a system whose last measure carries a
+        // section break is not justified even though a measure follows
+        // (`:469-471`). A system of the same width followed by a line break
+        // is justified.
+        let spec = PageSpec::default();
+        let short = || {
+            let mut atom = quarter(1280);
+            atom.width = 20 * 1024;
+            atom
+        };
+        let mut by_section = vec![short(), quarter(1280)];
+        by_section[0].section_break = true;
+        let systems = collect_systems(&by_section, &[], &spec, &[], false);
+        assert_eq!(systems.len(), 2);
+        assert_eq!(
+            systems[0].scale, 1024,
+            "a section break refuses justification of a short system"
+        );
+
+        let mut by_line = vec![short(), quarter(1280)];
+        by_line[0].line_break = true;
+        let systems = collect_systems(&by_line, &[], &spec, &[], false);
+        assert_eq!(systems.len(), 2);
+        assert!(
+            systems[0].scale > 1024,
+            "a short system followed by a plain line break is justified"
+        );
+    }
+
+    #[test]
+    fn ignored_encoded_breaks_ignore_the_section_break() {
+        // Verovio's `breaks: "auto"` discards encoded breaks, section breaks
+        // included; the measures stay on one system and no section restarts.
+        let spec = PageSpec::default();
+        let atoms: Vec<_> = (0..2)
+            .map(|index| {
+                let mut atom = quarter(1280);
+                atom.section_break = index == 0;
+                atom
+            })
+            .collect();
+        let kept = collect_systems(&atoms, &[], &spec, &[], false);
+        assert_eq!(kept.len(), 2);
+        assert!(kept[1].first_system);
+        let ignored = collect_systems(&atoms, &[], &spec, &[], true);
+        assert_eq!(ignored.len(), 1);
+        assert_eq!(ignored[0].count, 2);
+        assert!(ignored[0].first_system);
+    }
+
+    #[test]
     fn page_breaks_use_the_measured_system_heights() {
         // `pagelayout.cpp:248-265`: a tall system can force a page break
         // even when the nominal `minSystemDistance` would still fit.
@@ -1083,6 +1183,7 @@ mod tests {
         let system = |y: i32, height: i32| SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1112,6 +1213,7 @@ mod tests {
         let mk = |y: i32, height: i32, min_top: i32| SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1157,6 +1259,7 @@ mod tests {
         let system = |y: i32, min_bottom: i32| SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1186,6 +1289,7 @@ mod tests {
         let mk = |first: usize, min_bottom: i32| SystemPlan {
             first,
             count: 1,
+            first_system: first == 0,
             scale: 1024,
             min_scale: 1024,
             y: 0,
@@ -1235,6 +1339,7 @@ mod tests {
         let system = |y: i32| SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1287,6 +1392,7 @@ mod tests {
         let system = |y: i32, min_bottom: i32| SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1319,6 +1425,7 @@ mod tests {
         let system = |y: i32, height: i32| SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1509,6 +1616,7 @@ mod option_tests {
         SystemPlan {
             first: index,
             count: 1,
+            first_system: index == 0,
             scale: 1024,
             min_scale: 1024,
             y: 100 * index as i32,

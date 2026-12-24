@@ -662,6 +662,7 @@ mod tests {
         SystemPlan {
             first,
             count: 1,
+            first_system: first == 0,
             scale: 1024,
             min_scale: 1024,
             y: 8 * SP,
@@ -679,6 +680,7 @@ mod tests {
         SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y,
@@ -1161,6 +1163,7 @@ mod tests {
             .map(|first| SystemPlan {
                 first,
                 count: 1,
+                first_system: first == 0,
                 scale: 1024,
                 min_scale: 1024,
                 y: spec.margin_top,

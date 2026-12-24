@@ -5363,3 +5363,52 @@ Limites / ce qui reste faux :
   un `y` absent et que 0 remplace désormais `rehearsalMarkPosAbove` (-2 sp),
   le repère quitte la ligne du tempo. Le test fixe maintenant `y=-2` (valeur
   du style) pour isoler le décalage x ; les valeurs attendues sont inchangées.
+
+## 84. Saut de section : fin de système et premier système (engrave-section)
+
+Règles portées de MuseScore 4.7.4 :
+
+- `collectSystem` (`rendering/score/systemlayout.cpp:252-262`) :
+  `lineBreak = pageBreak || lineBreak || sectionBreak`. Le modèle stocke le
+  saut sur la mesure qui suit (`Measure::section_break_before`) ; l'atome de
+  la mesure couverte (ou du dernier sous-mesure d'un MMRest,
+  `measurelayout.cpp:277`) porte donc `section_break` vrai quand la mesure
+  suivante a `section_break_before`. `ignore_encoded_breaks` ignore aussi la
+  section, comme les sauts de ligne/page.
+- `shouldBeJustified` (`systemlayout.cpp:459-489`, surtout `:469-471`) :
+  sous `lastSystemFillLimit`, un système dont la dernière mesure porte un
+  saut de section n'est pas justifié même si une mesure suit.
+- « Premier système » : `LayoutContext::firstSystem()` (`layoutcontext.h:293`)
+  est posé à chaque `collectSystem` depuis le `sectionBreak()` de la mesure
+  précédente (`systemlayout.cpp:113,122`) ; il pilote les noms longs et le
+  retrait (`:115-119, :133, :169, :398, :2115`), et l'exemption
+  `dontHideStavesInFirstSystem` (`:385`, `:690-691`). `SystemPlan::first_system`
+  porte cette information. Les propriétés du `LayoutBreak` valent `true` par
+  défaut (`dom/layoutbreak.cpp:60-64` appelle `resetProperty`, puis
+  `propertyDefault` renvoie `true` pour `startWithLongNames` et
+  `firstSystemIndentation`, `:203-216`) ; le modèle ne les conserve pas par
+  saut : on prend ces défauts, limite à lever si les fichiers en portent.
+- Restent sur « début de la partition » : le cadre de titre et le premier
+  système de page (`pagelayout.cpp:170-173` utilise le système précédent de la
+  page, pas `firstSystem()`), et le `ragged` LilyPond (`breaking.rs`, reste
+  `first == 0`).
+
+Contrôle `tests/corpus/v4/repeat66.mscx` (saut de section sur la 5e mesure) :
+deux systèmes de 5 mesures. Largeurs en sp (nous / référence MuseScore
+4.7.4) :
+
+| Système | Largeurs nous | Largeurs référence |
+| --- | --- | --- |
+| 1 | 23.69 18.91 17.20 17.99 18.12 | 24.0 18.7 17.2 18.0 18.1 |
+| 2 | 21.72 19.40 17.69 18.48 18.61 | 22.2 19.2 17.7 18.4 18.6 |
+
+Écart signalé, non corrigé : la mesure qui suit le saut porte le numéro 6
+dans notre SVG, contre 1 dans la référence (`repeat66.ref.musicxml:222`,
+`<measure number="1">` ; numérotation relancée au saut de section dans
+MuseScore). `atoms.rs` calcule encore `numbering` séquentiellement sans
+réinitialiser sur `section_break_before`.
+
+Tests : `breaking::tests::a_section_break_ends_the_system`,
+`::a_short_system_ended_by_a_section_is_not_justified`,
+`::ignored_encoded_breaks_ignore_the_section_break`, et
+`tests::a_system_after_a_section_break_uses_long_instrument_names` (lib.rs).

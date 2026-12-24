@@ -637,6 +637,7 @@ impl Default for MeasureAtom {
             end_bar: BarCode(0),
             line_break: false,
             page_break: false,
+            section_break: false,
             clef_name: "gClef",
             clef: ClefType::G,
             key_fifths: 0,
@@ -729,6 +730,13 @@ pub struct MeasureAtom {
     /// A `<LayoutBreak>` page ends the page after this measure (and implies
     /// `line_break`).
     pub page_break: bool,
+    /// A `<LayoutBreak>` section ends the system after this measure and opens
+    /// a new section (`layoutbreak.cpp`: the break belongs to the measure
+    /// before; the model stores it as `section_break_before` on the next
+    /// measure). // Port of `MeasureBase::sectionBreak()`
+    /// (`systemlayout.cpp:113,252`), copied onto an MMRest from its last
+    /// underlying measure (`measurelayout.cpp:277`).
+    pub section_break: bool,
     /// Clef in force at this measure, repeated as a system header when the
     /// measure opens a system (`measurelayout.cpp:2530-2590`, `genClef`).
     pub clef_name: &'static str,
@@ -3113,6 +3121,15 @@ fn compute_staff(
         if page_break {
             line_break = true;
         }
+        // `MeasureBase::sectionBreak()` is a break at the end of the measure;
+        // the pivot model records it as `section_break_before` on the measure
+        // that follows. Like `createMMRest` (`measurelayout.cpp:277`), an
+        // MMRest keeps the break of its last underlying measure, so a section
+        // after the folded group belongs to the measure following that last
+        // one.
+        let section_break = indices
+            .get(position + mm_count)
+            .is_some_and(|&next| score.measures[next].section_break_before);
         // `MeasureLayout::createMMRest` (`measurelayout.cpp:277-301`): a clef
         // at the end of the last underlying measure is copied onto the MMRest
         // end, where it is drawn and stays in force.
@@ -5077,6 +5094,7 @@ fn compute_staff(
             end_bar,
             line_break,
             page_break,
+            section_break,
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             key_fifths,
@@ -5122,7 +5140,7 @@ fn compute_staff(
         // same: clearing the pair state here dropped the distance between the
         // last syllable of one encoded break and the first of the next, even
         // though both were engraved on the same system ("Tiensbon").
-        if line_break && !ignore_encoded_breaks {
+        if (line_break || section_break) && !ignore_encoded_breaks {
             system_x = 0;
             prev_lyrics.clear();
             last_text = [(0, 0); 3];

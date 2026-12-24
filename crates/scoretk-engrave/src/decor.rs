@@ -242,10 +242,13 @@ fn bracket_width(kind: i8) -> i32 {
 /// Left indent of a system from the printable margin. // Port of
 /// `SystemLayout::layoutSystem` (`systemlayout.cpp:2082-2127`): the widest
 /// instrument name plus `instrumentNameOffset` (scaled for the font size),
-/// plus the brackets, and at least `firstSystemIndentationValue` on the first
-/// system. Reserving this space keeps long names inside the page; before the
-/// port they were drawn at `margin_left - bracket - offset`, with their left
-/// edge outside the printable area.
+/// plus the brackets, and at least `firstSystemIndentationValue` when
+/// `first_system` is true. `first_system` is `LayoutContext::firstSystem()`
+/// (`systemlayout.cpp:115-117, :169, :2115-2118`): true for the first system
+/// of the score and of every section, so a section restarts the indentation.
+/// Reserving this space keeps long names inside the page; before the port
+/// they were drawn at `margin_left - bracket - offset`, with their left edge
+/// outside the printable area.
 pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: bool) -> i32 {
     if !instrument_names_visible(staffs) {
         return if first_system {
@@ -414,8 +417,10 @@ pub fn place_brackets(
 }
 
 /// Instrument names are drawn to the left of the first staff of each part;
-/// the first system shows the long name, later systems the short one
-/// (`systemlayout.cpp:2748-2805`, `setInstrumentNames` at `:2812-2865`).
+/// a first system (`firstSystem()`, `systemlayout.cpp:109-133`: start of the
+/// score or after a section break) shows the long name, other systems the
+/// short one (`systemlayout.cpp:2748-2805`, `setInstrumentNames` at
+/// `:2812-2865`).
 /// A name holding several lines is one text block: `longInstrumentAlign` is
 /// `Align(RIGHT, VCENTER)` (`styledef.cpp:1070`), so the block is centred on
 /// the part's staff range and every line is right-aligned at the same x.
@@ -643,6 +648,7 @@ mod tests {
         SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y: 9 * SP,
@@ -949,6 +955,7 @@ mod tests {
             SystemPlan {
                 first: 0,
                 count: 1,
+                first_system: true,
                 scale: 1024,
                 min_scale: 1024,
                 y: 9 * SP,

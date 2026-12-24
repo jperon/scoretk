@@ -5672,8 +5672,10 @@ pub fn build_page_with_skylines(
         let mut staff_nodes = Vec::new();
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2082-2127`):
         // the system's left margin reserves the instrument name and bracket
-        // widths; the first system also honours `firstSystemIndentationValue`.
-        let indent = crate::decor::system_left_indent(spec, staffs, system.first == 0);
+        // widths; a first system (`ctx.state().firstSystem()`, `:169, :398`:
+        // start of the score or of a section) also honours
+        // `firstSystemIndentationValue` (`:2115-2118`).
+        let indent = crate::decor::system_left_indent(spec, staffs, system.first_system);
         let left = spec.margin_left + indent;
         // Instrument names may be wider than a very narrow page.
         let staff_width = (spec.printable_width - indent).max(0);
@@ -5726,6 +5728,11 @@ pub fn build_page_with_skylines(
         // is condensed still belongs to the group of the remaining staves.
         let groups = crate::decor::barline_groups(staffs);
         crate::decor::place_brackets(&mut out, staffs, visible, system_for_decor, left);
+        // `longNames` (`systemlayout.cpp:133`) is `firstSystem() ?
+        // startWithLongNames() : subsSysLongName`; our model takes the
+        // `LayoutBreak` defaults `startWithLongNames = true` and
+        // `firstSystemIndentation = true` (`layoutbreak.cpp:207-212`)
+        // because it does not keep the per-break flags.
         crate::decor::place_instrument_names(
             &mut out,
             spec,
@@ -5733,7 +5740,7 @@ pub fn build_page_with_skylines(
             visible,
             system_for_decor,
             left,
-            system.first == 0 && page == 0,
+            system.first_system,
         );
         crate::decor::place_initial_barline(&mut out, staffs, visible, system_for_decor, left);
         // The start-repeat bar line follows the header of the group's first
@@ -7221,6 +7228,7 @@ mod tests {
         let system = crate::breaking::SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 1024,
             min_scale: 1024,
             y: 0,
@@ -7251,6 +7259,7 @@ mod tests {
         let system = crate::breaking::SystemPlan {
             first: 0,
             count: 2,
+            first_system: true,
             scale: 2048,
             min_scale: 1024,
             y: 0,
@@ -7282,6 +7291,7 @@ mod tests {
         let system = crate::breaking::SystemPlan {
             first: 0,
             count: 1,
+            first_system: true,
             scale: 512,
             min_scale: 1024,
             y: 0,

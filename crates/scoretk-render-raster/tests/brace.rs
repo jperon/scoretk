@@ -60,6 +60,7 @@ fn a_brace_fills_the_height_of_its_group_at_every_display_scale() {
     let system = SystemPlan {
         first: 0,
         count: 1,
+        first_system: true,
         scale: 1024,
         min_scale: 1024,
         y,
