@@ -94,6 +94,8 @@ pub enum ItemKind {
     /// Chord ornament symbol (`TDraw::draw(Ornament*)`); its accidentals
     /// are `Accidental` items.
     Ornament,
+    /// Fingering of a note, as Edwin text (`TDraw::draw(Fingering*)`).
+    Fingering,
     /// N-olet: its number as Edwin text and/or its bracket
     /// (`TDraw::draw(const Tuplet*)`, `tdraw.cpp:3263-3300`).
     Tuplet,
@@ -141,6 +143,7 @@ impl ItemKind {
             Self::Slur => "Slur",
             Self::Articulation => "Articulation",
             Self::Ornament => "Ornament",
+            Self::Fingering => "Fingering",
             Self::Tuplet => "Tuplet",
             Self::Hairpin => "HairpinSegment",
             Self::Ottava => "OttavaSegment",

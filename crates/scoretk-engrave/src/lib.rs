@@ -65,6 +65,7 @@ mod curve_shape;
 pub mod curves;
 pub mod decor;
 pub mod display;
+mod fingerings;
 mod grace;
 mod grace_beams;
 pub mod hairpins;

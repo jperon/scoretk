@@ -287,21 +287,21 @@ fn sources(articulations: &[Articulation], ornaments: &[Ornament]) -> Vec<Source
 
 /// One notehead of the chord.
 #[derive(Clone, Copy, Debug)]
-struct Head {
-    line: i32,
+pub(crate) struct Head {
+    pub(crate) line: i32,
     /// Left edge, relative to the chord's x.
-    x: i32,
-    width: i32,
-    height: i32,
+    pub(crate) x: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Stem {
-    width: i32,
+pub(crate) struct Stem {
+    pub(crate) width: i32,
     /// The free end of the stem.
-    tip: i32,
+    pub(crate) tip: i32,
     /// Top and bottom of the flag at that end.
-    hook: Option<(i32, i32)>,
+    pub(crate) hook: Option<(i32, i32)>,
 }
 
 impl Stem {
@@ -318,31 +318,31 @@ impl Stem {
 
 /// What the layout of one chord's articulations reads.
 #[derive(Clone, Debug)]
-struct Chord {
+pub(crate) struct Chord {
     /// Top head first.
-    heads: Vec<Head>,
-    up: bool,
-    stem: Option<Stem>,
-    beamed: bool,
+    pub(crate) heads: Vec<Head>,
+    pub(crate) up: bool,
+    pub(crate) stem: Option<Stem>,
+    pub(crate) beamed: bool,
     /// `Measure::hasVoices` over the chord's duration.
-    has_voices: bool,
+    pub(crate) has_voices: bool,
     /// A tie leaves room above / below (`leaveSpaceForTie`).
-    tie_above: bool,
-    tie_below: bool,
+    pub(crate) tie_above: bool,
+    pub(crate) tie_below: bool,
     /// Staff lines.
-    lines: i32,
+    pub(crate) lines: i32,
     /// `Chord::intrinsicMag`.
-    own: i32,
+    pub(crate) own: i32,
     /// Second or fourth voice.
-    odd_voice: bool,
+    pub(crate) odd_voice: bool,
 }
 
 impl Chord {
-    fn up_head(&self) -> Head {
+    pub(crate) fn up_head(&self) -> Head {
         self.heads[0]
     }
 
-    fn down_head(&self) -> Head {
+    pub(crate) fn down_head(&self) -> Head {
         self.heads[self.heads.len() - 1]
     }
 
@@ -690,7 +690,7 @@ fn autoplace(sign: &mut Sign, obstacles: &[Box4]) {
 
 /// The boxes of one item between `left` and `right`, relative to the staff:
 /// slanted beams and curves are cut in slices.
-fn item_boxes(
+pub(crate) fn item_boxes(
     item: &DisplayItem,
     list: &DisplayList,
     staff_y: i32,
@@ -941,7 +941,7 @@ fn tie_on(context: &StaffContext, note: crate::identity::NoteIdentity, up: bool)
 }
 
 /// The geometry of one chord event, as `place_chord` draws it.
-fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
+pub(crate) fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
     let (_, event) = context.events[index];
     let atom = event.chord.as_ref()?;
     let top_note = atom.notes.first()?;
