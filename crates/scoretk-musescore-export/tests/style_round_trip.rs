@@ -15,14 +15,9 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Round trip of the `<Style>` keys written by `write_style_properties`.
-//!
-//! The point properties (`lyricsPosBelow`, `dynamicsPosAbove`,
-//! `dynamicsPosBelow`) are written as `<key x="0" y="…"/>` like
-//! `MStyle::save` (`rw/xmlwriter.cpp:168-171`), but `read4xx::style::apply`
-//! (`read4xx/style.rs:38-41`) only passes `child.text()` to `set_value`, so it
-//! does not read those attributes yet. The tests below assert the written form
-//! and keep the exact round-trip assertion as an ignored test.
+//! Round trip of the `<Style>` keys written by `write_style_properties`,
+//! including the point properties written as `<key x="0" y="…"/>` and read
+//! from their `x`/`y` attributes.
 
 use std::fs;
 use std::path::Path;
@@ -322,8 +317,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
 }
 
 #[test]
-#[ignore = "read4xx::style::apply only reads child.text(), not PointF attributes (read4xx/style.rs:38-41)"]
-fn les_points_de_style_survivent_a_l_aller_retour_si_le_lecteur_les_lit() {
+fn les_points_de_style_survivent_a_l_aller_retour() {
     let mut avant = partition_4x();
     avant.engraving.style.lyrics_pos_below_sp = 2.5;
     avant.engraving.style.dynamics_pos_above_sp = -1.5;
@@ -375,8 +369,7 @@ fn barline01_conserve_ses_valeurs_de_style() {
 }
 
 #[test]
-#[ignore = "read4xx::style::apply only reads child.text(), not PointF attributes (read4xx/style.rs:38-41)"]
-fn barline01_conserve_ses_points_de_dynamique_si_le_lecteur_les_lit() {
+fn barline01_conserve_ses_points_de_dynamique() {
     let source = corpus("v3/barline01.mscx");
     let avant = lire(&source);
     let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");

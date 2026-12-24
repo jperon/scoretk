@@ -127,9 +127,10 @@ the version written, `4.70` (`write/writer.rs:37`, `container.rs:99`), and the
 `:725-727`. Tag names follow `engraving/style/styledef.cpp`; the alias
 `mmRestShowRange` is written as `mmRestShowMeasureNumberRange`. The three point
 keys (`lyricsPosBelow`, `dynamicsPosAbove`, `dynamicsPosBelow`) use
-`<key x="0" y="…"/>` (`rw/xmlwriter.cpp:168-171`), matching `MStyle::save`; the
-4.x reader currently passes only `child.text()` to `set_value`
-(`read4xx/style.rs:38-41`), so they are written but not re-read yet.
+`<key x="0" y="…"/>` (`rw/xmlwriter.cpp:168-171`), matching `MStyle::save`;
+the 4.x reader reads those attributes into `set_value` as `"0,y"`
+(`read4xx/style.rs`, `MStyle::readProperties` at
+`engraving/style/style.cpp:151-156`).
 
 Not written: `musicalTextFont` (only `musical_text_font_is_leland` survives, so
 no safe font name can be recovered), aliases whose canonical name is already
