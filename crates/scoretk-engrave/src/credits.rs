@@ -39,7 +39,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{Credit, CreditJustify, CreditStyle};
 
-use crate::layout::{text_em, text_ink_bounds, text_run_width, PageSpec};
+use crate::layout::{text_cap_height, text_em, text_ink_bounds, text_run_width, PageSpec};
 use crate::style::SP;
 
 /// One drawn line of a credit, in page coordinates (1/1024 staff space).
@@ -86,8 +86,16 @@ pub(crate) fn frame_text_em(spec: &PageSpec, font_size: f64) -> i32 {
         as i32
 }
 
+/// One wrapped line of a block, `y` below the block's top.
+struct BlockLine {
+    text: String,
+    em: i32,
+    y: i32,
+}
+
 struct Block {
-    lines: Vec<String>,
+    lines: Vec<BlockLine>,
+    /// Largest em of the lines.
     em: i32,
     align: u8,
     /// Desired top for a top-aligned block.
@@ -98,25 +106,21 @@ struct Block {
 }
 
 impl Block {
-    fn line_height(&self) -> i32 {
-        self.em
-    }
-
     /// Horizontal ink interval of one line, at the page's margins.
     ///
     /// Alignment is based on the advance width (as `place_text` does), but
     /// the collision test uses the glyph ink bounds so two runs whose
     /// advances only touch do not overlap on the page.
-    fn line_x_range(&self, line: &str, spec: &PageSpec) -> (i32, i32) {
+    fn line_x_range(&self, line: &BlockLine, spec: &PageSpec) -> (i32, i32) {
         let centre = spec.margin_left + spec.printable_width / 2;
         let right = spec.margin_left + spec.printable_width;
-        let width = text_run_width(line, self.em, false);
+        let width = text_run_width(&line.text, line.em, false);
         let pen = match self.align {
             1 => centre - width / 2,
             2 => right - width,
             _ => spec.margin_left,
         };
-        let (ink_left, ink_right) = text_ink_bounds(line, self.em, false);
+        let (ink_left, ink_right) = text_ink_bounds(&line.text, line.em, false);
         (pen + ink_left, pen + ink_right)
     }
 
@@ -200,23 +204,57 @@ pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
     out
 }
 
-fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Block> {
-    let text = credit.text.plain();
-    let size = credit
+/// The logical lines of a credit with the point size of each.
+///
+/// MuseScore sizes every fragment on its own (`TextLayout::layoutTextBlock`);
+/// here a line takes the size in effect at its start, so a change in the
+/// middle of a line is not drawn.
+fn sized_lines(credit: &Credit) -> Vec<(String, f64)> {
+    let base = credit
         .font_size
         .unwrap_or_else(|| credit.style.default_font_size());
-    let em = frame_text_em(spec, size);
-    if em <= 0 {
-        return None;
+    let mut lines: Vec<(String, Option<f64>)> = alloc::vec![(String::new(), None)];
+    for fragment in credit.text.fragments() {
+        let size = fragment.format.font_size.unwrap_or(base);
+        for (index, part) in fragment.text.split('\n').enumerate() {
+            if index > 0 {
+                lines.push((String::new(), None));
+            }
+            if let Some((text, line_size)) = lines.last_mut() {
+                if !part.is_empty() {
+                    line_size.get_or_insert(size);
+                    text.push_str(part);
+                }
+            }
+        }
     }
-    let mut lines = Vec::new();
-    for line in text.split('\n') {
-        lines.extend(wrap_line(line, em, spec.printable_width));
+    lines
+        .into_iter()
+        .map(|(text, size)| (text, size.unwrap_or(base)))
+        .collect()
+}
+
+fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Block> {
+    let mut lines: Vec<BlockLine> = Vec::new();
+    for (line, size) in sized_lines(credit) {
+        let em = frame_text_em(spec, size);
+        if em <= 0 {
+            continue;
+        }
+        for text in wrap_line(&line, em, spec.printable_width) {
+            // Baselines are one em of the lower line apart
+            // (`layoutBaseTextBase1`, `y += t.lineSpacing()`); the run is
+            // placed by its top, hence the difference of cap heights.
+            let y = lines.last().map_or(0, |previous| {
+                previous.y + em + text_cap_height("M", previous.em, false)
+                    - text_cap_height("M", em, false)
+            });
+            lines.push(BlockLine { text, em, y });
+        }
     }
-    if lines.is_empty() {
-        return None;
-    }
-    let height = lines.len() as i32 * em;
+    let last = lines.last()?;
+    let height = last.y + last.em;
+    let em = lines.iter().map(|line| line.em).max()?;
     let top = match credit.style {
         CreditStyle::Title => spec.margin_top,
         CreditStyle::Subtitle => subtitle_top,
@@ -244,12 +282,8 @@ fn build_blocks(credits: &[Credit], spec: &PageSpec, page: usize) -> Vec<Block> 
         .iter()
         .find(|credit| matches!(credit.style, CreditStyle::Title))
         .map(|credit| {
-            frame_text_em(
-                spec,
-                credit
-                    .font_size
-                    .unwrap_or_else(|| credit.style.default_font_size()),
-            )
+            let size = sized_lines(credit).first().map_or(0.0, |line| line.1);
+            frame_text_em(spec, size)
         })
         .unwrap_or(SP * 4);
     let subtitle_top = spec.margin_top + title_em + SP / 2;
@@ -402,12 +436,12 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
                     block.top += shift;
                 }
                 for block in blocks.iter().filter(|block| !is_top_aligned(block)) {
-                    for (index, text) in block.lines.iter().enumerate() {
-                        let (x0, x1) = block.line_x_range(text, spec);
+                    for line in &block.lines {
+                        let (x0, x1) = block.line_x_range(line, spec);
                         descended.push(DescendedCredit {
                             x0,
                             x1,
-                            bottom: block.top + (index as i32 + 1) * block.em,
+                            bottom: block.top + line.y + line.em,
                         });
                     }
                 }
@@ -417,17 +451,16 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
 
     let mut lines = Vec::new();
     for block in &blocks {
-        let line_height = block.line_height();
-        for (index, text) in block.lines.iter().enumerate() {
+        for line in &block.lines {
             lines.push(CreditLine {
-                text: text.clone(),
+                text: line.text.clone(),
                 x: match block.align {
                     1 => spec.margin_left + spec.printable_width / 2,
                     2 => spec.margin_left + spec.printable_width,
                     _ => spec.margin_left,
                 },
-                y: block.top + index as i32 * line_height,
-                em: block.em,
+                y: block.top + line.y,
+                em: line.em,
                 align: block.align,
             });
         }
@@ -552,6 +585,38 @@ mod tests {
         let mut credit = Credit::new(RichText::new(text), style);
         credit.page = 1;
         credit
+    }
+
+    #[test]
+    fn every_line_of_a_title_has_its_own_size() {
+        // `<font size>` holds until the next one (`TextBase::createBlocks`)
+        // and `layoutBaseTextBase1` advances by each line's own spacing.
+        let spec = spec_with_vbox();
+        let title = page_credit(
+            "<font size=\"26\"/>Ave\n<font size=\"16\"/>Byrd\nvoices",
+            CreditStyle::Title,
+        );
+        let lines = layout_credits(&[title], &spec, 0).lines;
+        let big = frame_text_em(&spec, 26.0);
+        let small = frame_text_em(&spec, 16.0);
+        let ems: Vec<i32> = lines.iter().map(|line| line.em).collect();
+        assert_eq!(ems, [big, small, small]);
+        let baseline = |line: &CreditLine| line.y + text_cap_height("M", line.em, false);
+        assert_eq!(baseline(&lines[1]) - baseline(&lines[0]), small);
+        assert_eq!(baseline(&lines[2]) - baseline(&lines[1]), small);
+    }
+
+    #[test]
+    fn a_size_changed_within_a_line_waits_for_the_next() {
+        let spec = spec_with_vbox();
+        let title = page_credit("Ave <font size=\"16\"/>Verum\nCorpus", CreditStyle::Title);
+        let lines = layout_credits(&[title], &spec, 0).lines;
+        let ems: Vec<i32> = lines.iter().map(|line| line.em).collect();
+        let default = CreditStyle::Title.default_font_size();
+        assert_eq!(
+            ems,
+            [frame_text_em(&spec, default), frame_text_em(&spec, 16.0)]
+        );
     }
 
     #[test]
