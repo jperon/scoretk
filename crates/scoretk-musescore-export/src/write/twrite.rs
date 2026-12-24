@@ -508,6 +508,10 @@ fn write_key_sig(xml: &mut XmlWriter, key_sig: &KeySig) {
     if key_sig.mode != KeyMode::Unknown {
         xml.tag("mode", names::key_mode(key_sig.mode));
     }
+    // `twrite.cpp:2176` (`Pid::SHOW_COURTESY`).
+    if !key_sig.show_courtesy {
+        xml.tag("showCourtesySig", "0");
+    }
     if key_sig.courtesy {
         xml.tag("isCourtesy", "1");
     }
@@ -532,6 +536,10 @@ fn write_time_sig(xml: &mut XmlWriter, time_sig: &TimeSig) {
         xml.tag("stretchN", &time_sig.stretch.numerator().to_string());
         xml.tag("stretchD", &time_sig.stretch.denominator().to_string());
     }
+    // `twrite.cpp:3237` (`Pid::SHOW_COURTESY`).
+    if !time_sig.show_courtesy {
+        xml.tag("showCourtesySig", "0");
+    }
     if time_sig.courtesy {
         xml.tag("isCourtesy", "1");
     }
@@ -555,6 +563,10 @@ pub(crate) fn write_clef(xml: &mut XmlWriter, clef: &Clef, header: bool) {
     }
     xml.tag("concertClefType", names::clef_type(clef.concert));
     xml.tag("transposingClefType", names::clef_type(clef.transposed));
+    // `twrite.cpp:1255-1257`.
+    if !clef.show_courtesy {
+        xml.tag("showCourtesyClef", "0");
+    }
     xml.end_element();
 }
 

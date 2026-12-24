@@ -5461,6 +5461,73 @@ Tests : `breaking::tests::a_section_break_ends_the_system`,
 `layout::tests::negative_measure_number_is_drawn_with_its_sign`, et
 `tests::a_system_after_a_section_break_uses_long_instrument_names` (lib.rs).
 
+## 85. Signes de rappel en fin de système, armure non redoublée
+
+Règles portées (MuseScore 4.7.4, `src/engraving/`) :
+
+- **En-tête** (`measurelayout.cpp:2597-2685`, `addHeaderKeySig`) : l'armure
+  placée au début de la mesure qui ouvre un système *devient* celle de
+  l'en-tête, elle n'est plus redessinée dans la mesure (`system_header.rs`).
+  La métrique n'est pas générée en en-tête, donc pas de doublement pour elle.
+- **Rappel d'armure et de métrique** (`measurelayout.cpp:1591-1749`,
+  `2774-2810`, module `courtesy.rs`) : après la barre de la dernière mesure du
+  système, armure puis métrique de la mesure suivante. Conditions :
+  `genCourtesyKeysig` / `genCourtesyTimesig`, `showCourtesy` du signe
+  (`<showCourtesySig>`), pas de saut de section (`LayoutBreak::showCourtesy`
+  faux par défaut, `layoutbreak.cpp:55`), une mesure suivante. Barre double
+  selon `keySigCourtesyBarlineMode` (défaut : double avant un rappel) et
+  `timeSigCourtesyBarlineMode` (défaut : simple), seulement à la place d'une
+  barre simple. Marge finale `systemTrailerRightMargin` 0,5 sp
+  (`styledef.cpp:188`).
+- **Bécarres** (`tlayout.cpp:3503-3606`, `key_naturals.rs`) : affichés si
+  `keySigNaturals != NONE` ou si la nouvelle armure est do majeur / la mineur
+  (`t1 == 0`), et si l'ancienne armure n'est pas vide et que les deux armures
+  gardent le même signe ou que `keySigShowNaturalsChangingSharpsFlats` est
+  vrai. Ce sont les altérations de l'ancienne armure moins celles déjà
+  employées par la nouvelle du même signe (`key2accidentals`). Ordre : avant
+  la nouvelle armure si `BEFORE` ou changement de signe, après si `AFTER` et
+  même signe. La règle vaut pour l'armure de mesure, l'en-tête et le rappel ;
+  l'en-tête ne dessine des bécarres que si aucun rappel ne les a annoncés
+  (`prevTrailerCourtesy`). `keySigNaturals` vaut NONE par défaut
+  (`styledef.cpp:711`, enum `types.h:1013-1017`),
+  `keySigShowNaturalsChangingSharpsFlats` vrai (`styledef.cpp:712`) ; les
+  fichiers 1.x reçoivent BEFORE (`legacy-style-defaults-v1.mss:418`), les
+  suivants NONE. Dessin et largeurs (mesure, en-tête, rappel) passent par
+  `key_naturals::Rule::plan` et `key_naturals::key_width`.
+  Témoins : `voices` mesure 7 (un dièse vers trois bémols) ne dessine plus que
+  trois bémols comme la référence ; `copypaste_parts` mesure 3 garde ses
+  quatre bécarres ; `keysig_78216` aucun bécarre ; `layout_elements` garde
+  son rappel d'armure.
+- **Clefs** (`segmentlayout.cpp:42-48`, `clef.cpp:110-117`) : tout changement
+  de clef est à `smallClefMag` 0,8 ; la clef de fin de système est retirée
+  sans `genCourtesyClef` / `<showCourtesyClef>`, et toujours après la dernière
+  mesure ou avant un saut de section (`setClefSegVisibility`,
+  `measurelayout.cpp:1751-1809`).
+
+La largeur du rappel (ou la place rendue par une clef retirée) entre dans le
+choix de la coupure pour la seule mesure candidate à terminer le système
+(`systemlayout.cpp:176-190, 225-240, 400-408`).
+
+`keysig_78216` n'a aucun rappel en référence : les sauts de section sont portés
+par les `<HBox>` qui suivent, et `Measure::sectionBreakElement()`
+(`dom/measure.cpp:2082-2095`) les inclut.
+
+Limites :
+
+- une métrique identique à celle en vigueur n'est pas regravée par le
+  graveur, donc pas rappelée non plus ;
+- une clef placée au tick 0 de la mesure suivante (et non à la fin de la
+  précédente) n'est pas traitée comme rappel (`clefSeg` de repli,
+  `measurelayout.cpp:1762-1764`) ;
+- `clef-1` : MuseScore dessine la clef d'en-tête puis la petite clef placée au
+  tick 0 ; nous ne dessinons que la seconde, en en-tête et en grand
+  (`initial_clef`, antérieur à ce lot) ;
+- la lecture 3.x (`read302`, armure) traite une balise `showCourtesy` comme
+  `isCourtesy`, que 4.7.4 ne lit pas ; non modifié ;
+- les armures personnalisées (`KeySig::isCustom`, `tlayout.cpp:3494-3600`)
+  ne sont pas portées par le graveur ; seuls les bécarres des armures
+  tonales suivent la règle.
+
 ## 86. Cadres horizontaux (`<HBox>`, engrave-hbox)
 
 Règle (C++ 4.7.4) :
@@ -5979,3 +6046,57 @@ ported.
   `moonlight-3.svg` (mesure 35, premier `accidentalNaturalSharp` visible, même
   empilement) et à un fichier d'essai parenthèses/crochets rendu par `mscore`
   4.7.4.
+
+## 96. Lignes des clefs de fa 3e, fa 5e et sol 1re (engrave-clef-lines)
+
+`ClefInfo::clefTable` (`engraving/dom/clef.cpp:50-91`) porte, pour chaque
+`ClefType`, la ligne du glyphe (`line`), `pOff` et les quatorze lignes d'armure
+(`lines`). `src/clef.rs` réunit maintenant ces trois colonnes dans `ClefInfo`,
+une entrée par variante du modèle (`G8Vb`, `G15Ma`, `F8Vb`, `FBaritone`,
+`FSubbass`, etc. ont leur propre `p_off`), et `atoms.rs::bottom_line_note` en
+dérive `p_off - 15` : `pOff` est le degré diatonique de la ligne du haut dans
+la numérotation `absStep` de MuseScore (do4 = 35, `utils.cpp:685-724`), notre
+`diatonic` cote do0 = 0 (do4 = 28), et la ligne du bas est 8 demi-temps plus
+bas, donc `p_off - 7 - 8`. Il n'y a plus de seconde table de références par
+famille.
+
+Auparavant `bottom_line_note` groupait `FBaritone` et `FSubbass` avec `F`
+(pOff 33) et `G1` avec `G` (pOff 45) : la clef était dessinée sur la bonne
+ligne (`origin_line`), mais les notes étaient posées comme en clef de fa 4e
+(ou sol 2e). Témoin `tests/corpus/v3/layout_elements.mscx`, mesure 7 (ordinal 6),
+clef `F3` : le do2 (pitch 48) était en 3e interligne (ligne 5, 2,5 sp sous la
+ligne du haut) et passe au premier interligne au-dessus de la ligne du bas
+(ligne 7, 3,5 sp) ; dans `layout_elements-1.svg` de MuseScore 4.7.4 la tête est
+à y = 4543,39 pour une ligne du haut à 4284,77 et un espace de 73,89, soit
+258,62 / 73,89 = 3,5 sp. Les clefs d'ut, G, F et leurs variantes d'octave
+gardent exactement leurs `pOff` précédents (31 à 59 dans la table). Percussion,
+tablature et `Invalid` gardent pOff 45 (toujours la ligne du bas mi4) et les
+lignes d'armure G ; `origin_line` centre toujours leur glyphe sur la ligne 3
+(`tlayout.cpp:1705-1717`).
+
+Tests (`crates/scoretk-engrave/tests/clef_lines.rs`) : les 25 variantes de
+`ClefType` sont vérifiées contre les `pOff` du C++ (un do4 gravé donne la ligne
+`pOff - 35`) ; la mesure 7 de `layout_elements` est vérifiée dans les atomes
+(`do` à la ligne 7) et dans la liste d'affichage (centre de la tête à 3,5 sp
+sous la ligne du haut à un 1/1024 sp près de l'arrondi d'empreinte).
+`clef_octave.rs` reste vert.
+
+Vérifié sans changement : `rests.rs` place les silences sur la ligne médiane
+de la portée (`natural_line`), sans dépendre de la clef ; `grace.rs` reçoit les
+lignes déjà calculées par `atoms.rs` avec le `bottom` courant (changement de
+clef en cours de mesure compris) ; `cross_staff.rs` passe par
+`bottom_line_note(clef_at(...))` et donc par la table corrigée ; les rappels de
+clef (en-tête de système, fin de mesure à mesure multiple, changement en cours
+de mesure) recalculent tous `bottom` par `bottom_line_note` ; les ottavas
+(`lines.rs`) et le mode écran (`screen.rs`, marges en espaces) ne supposent
+aucune ligne de clef.
+
+Limites : le modèle ne porte pas les variantes exotiques de `clefTable`
+(`G8_VB_O`, `C_19C`, `C4_8VB`, …) ; `Invalid` n'a pas de ligne C++ et garde le
+repli historique sur la ligne G. Hors périmètre, `scoretk-musicxml-export/src/
+stems.rs:303-326` garde une copie de `pOff` (valeurs justes, dont G1 47, `F_B`
+35, `F_C` 31). Exporteurs vérifiés sur un fichier à clef G1, F3 puis F5 :
+MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écrit
+`line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
+numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
+conformes à leurs tables.

@@ -164,7 +164,7 @@ pub use spanner::{
     TextLineInfo, TextLineStyle,
 };
 pub use stable_ids::{stable_grace_note_id, stable_measure_id, stable_note_id};
-pub use style::{HairpinPositions, RaggedLines, StyleSettings, TENTHS};
+pub use style::{HairpinPositions, KeySigNatural, RaggedLines, StyleSettings, TENTHS};
 pub use text::{
     symbol_character, Credit, CreditJustify, CreditStyle, CreditValign, RichText, TboxText,
     TextFormat, TextFragment, DEFAULT_TEXT_FONT, DEFAULT_TEXT_SIZE, MUSICAL_TEXT_FONT,

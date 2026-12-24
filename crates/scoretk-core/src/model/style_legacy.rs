@@ -67,6 +67,7 @@ const UP_TO_301: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
 const V1: &[(&str, &str)] = &[
     ("barNoteDistance", "1.2"),
+    ("keySigNaturals", "1"),
     ("minMeasureWidth", "4"),
     ("minNoteDistance", "0.4"),
     ("frameSystemDistance", "1"),
@@ -150,6 +151,7 @@ impl StyleSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::KeySigNatural;
 
     #[test]
     fn legacy_files_do_not_spread_vertically() {
@@ -183,6 +185,18 @@ mod tests {
         // and the 4.x defaults write 0.175.
         assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);
         assert_eq!(style(302).bracketed_accidental_padding_sp, 0.175);
+        // `legacy-style-defaults-v1.mss:418` writes 1 (BEFORE); v2, v3 and
+        // v302 write 0 (NONE). `keySigShowNaturalsChangingSharpsFlats` is
+        // absent there and keeps its true default (`styledef.cpp:712`).
+        assert_eq!(style(114).keysig_naturals, KeySigNatural::Before);
+        for version in [206, 207, 301, 302, 400, 470] {
+            let style = style(version);
+            assert_eq!(style.keysig_naturals, KeySigNatural::None, "{version}");
+            assert!(
+                style.keysig_show_naturals_changing_sharps_flats,
+                "{version}"
+            );
+        }
     }
 
     #[test]

@@ -864,6 +864,9 @@ pub fn inventory(score: &Score) -> LayerInventory {
                 | "dont_hide_staves_in_first_system"
                 | "concert_pitch"
                 | "create_multi_measure_rests"
+                | "gen_courtesy_timesig"
+                | "gen_courtesy_keysig"
+                | "gen_courtesy_clef"
                 | "page_count"
                 | "min_empty_measures"
         );
@@ -1005,6 +1008,21 @@ pub fn inventory(score: &Score) -> LayerInventory {
             "create_multi_measure_rests",
             style.create_multi_measure_rests,
             default.create_multi_measure_rests,
+        ),
+        (
+            "gen_courtesy_timesig",
+            style.gen_courtesy_timesig,
+            default.gen_courtesy_timesig,
+        ),
+        (
+            "gen_courtesy_keysig",
+            style.gen_courtesy_keysig,
+            default.gen_courtesy_keysig,
+        ),
+        (
+            "gen_courtesy_clef",
+            style.gen_courtesy_clef,
+            default.gen_courtesy_clef,
         ),
     ] {
         if value != baseline {

@@ -2260,10 +2260,11 @@ pub fn shared_measures(
                 .max()
                 .unwrap_or(0);
             let end_bar = staves.iter().map(|atom| atom.end_bar.0).max().unwrap_or(0);
+            // Courtesy signs stand after the bar line, inside the measure.
             let bar = crate::barline_width::end_width(
                 crate::atoms::BarCode(end_bar),
                 crate::atoms::BarCode(next_start),
-            );
+            ) + trailer_width(&staves);
             let lead = staves.iter().map(|atom| atom.frame_lead).max().unwrap_or(0);
             SharedMeasure {
                 bases,
@@ -2331,20 +2332,21 @@ pub(crate) fn measure_header_end(
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
         let width = match event.kind {
-            AtomKind::Clef { name, .. } => glyph(name)
-                .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                .unwrap_or(SP),
-            AtomKind::KeySig { fifths, .. } => {
-                let accidental = if fifths > 0 {
-                    "accidentalSharp"
+            AtomKind::Clef { name, small, .. } => {
+                let width = glyph(name)
+                    .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
+                    .unwrap_or(SP);
+                width * crate::courtesy::clef_mag(small) / 1024
+            }
+            AtomKind::KeySig {
+                fifths, naturals, ..
+            } => {
+                let width = crate::key_naturals::key_width(fifths, naturals);
+                if width > 0 {
+                    width + KEYSIG_ACCIDENTAL_DISTANCE
                 } else {
-                    "accidentalFlat"
-                };
-                fifths.unsigned_abs().min(7) as i32
-                    * (glyph(accidental)
-                        .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                        .unwrap_or(SP)
-                        + KEYSIG_ACCIDENTAL_DISTANCE)
+                    0
+                }
             }
             AtomKind::TimeSig {
                 numerator,
@@ -2470,8 +2472,10 @@ fn place_measure(
     // double lines are separated by `barlineSeparation` (SMuFL).
     // // Port of `horizontalspacing.cpp:1148-1152`: a measure ends at the
     // last segment's right edge, shared by all staves of the system.
-    let bar_x = left + grid.end();
+    let trailer_width = atom.trailer.map_or(0, |trailer| trailer.width);
+    let bar_x = left + grid.end() - trailer_width;
     if lines > 0 {
+        place_trailer(out, atom, lines, bar_x, system_y);
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
@@ -2627,6 +2631,7 @@ fn place_key_sig(
     out: &mut DisplayList,
     fifths: i8,
     prev_fifths: i8,
+    naturals: crate::key_naturals::KeyNaturals,
     clef: ClefType,
     x: i32,
     y: i32,
@@ -2634,48 +2639,51 @@ fn place_key_sig(
     let lines = crate::clef::key_signature_lines(clef);
     let sharp_line = |index: usize| i32::from(lines[index.min(6)]);
     let flat_line = |index: usize| i32::from(lines[7 + index.min(6)]);
-    let mut gx = x;
-    // // Port of `KeySig::layout` / `measurelayout.cpp:2597-2660`: when the
-    // key changes, naturals cancel the accidentals that are no longer in
-    // force before the new ones are drawn. `copypaste_parts` measure 3 goes
-    // from four sharps back to C, so four naturals are required.
-    let cancel_sharps = if prev_fifths > 0 {
-        (prev_fifths - fifths.max(0)).clamp(0, 7) as usize
-    } else {
-        0
+    // // Port of `tlayout.cpp:3503-3606` (`TLayout::layoutKeySig`): the
+    // naturals come from the previous key (`t2 > 0 ? sharp : flat` lines),
+    // before or after the new accidentals according to the style, and only
+    // those not already used by the new key. `copypaste_parts` measure 3
+    // goes from four sharps back to C: four naturals.
+    let draw_naturals = |out: &mut DisplayList, mut gx: i32| -> i32 {
+        for index in 0..7 {
+            if naturals.bits & (1 << index) != 0 {
+                let line = if prev_fifths > 0 {
+                    sharp_line(index)
+                } else {
+                    flat_line(index)
+                };
+                let width = cancel_glyph(out, line, gx, y);
+                gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
+            }
+        }
+        gx
     };
-    for index in (fifths.max(0) as usize)..(fifths.max(0) as usize + cancel_sharps) {
-        let width = cancel_glyph(out, sharp_line(index), gx, y);
-        gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
-    }
-    let cancel_flats = if prev_fifths < 0 {
-        (fifths.min(0) - prev_fifths).clamp(0, 7) as usize
-    } else {
-        0
+    let draw_accidentals = |out: &mut DisplayList, mut gx: i32| -> i32 {
+        let count = fifths.unsigned_abs().min(7) as usize;
+        for index in 0..count {
+            let (line, name) = if fifths > 0 {
+                (sharp_line(index), "accidentalSharp")
+            } else {
+                (flat_line(index), "accidentalFlat")
+            };
+            out.glyph(ItemKind::Accidental, name, gx, y + line * HALF_SP);
+            // // Port of `styledef.cpp:241` (`keysigAccidentalDistance` 0.3 sp):
+            // one SMuFL glyph width plus a fixed gap between accidentals.
+            let width = glyph(name)
+                .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
+                .unwrap_or(SP);
+            gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
+        }
+        gx
     };
-    for index in (fifths.min(0).unsigned_abs() as usize)
-        ..(fifths.min(0).unsigned_abs() as usize + cancel_flats)
-    {
-        let width = cancel_glyph(out, flat_line(index), gx, y);
-        gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
-    }
-    let count = fifths.unsigned_abs().min(7) as usize;
-    for index in 0..count {
-        let (line, name) = if fifths > 0 {
-            (sharp_line(index), "accidentalSharp")
-        } else {
-            (flat_line(index), "accidentalFlat")
-        };
-        out.glyph(ItemKind::Accidental, name, gx, y + line * HALF_SP);
-        // // Port of `styledef.cpp:241` (`keysigAccidentalDistance` 0.3 sp):
-        // one SMuFL glyph width plus a fixed gap between accidentals.
-        let width = glyph(name)
-            .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-            .unwrap_or(SP);
-        gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
+    if naturals.before {
+        let gx = draw_naturals(out, x);
+        let _ = draw_accidentals(out, gx);
+    } else {
+        let gx = draw_accidentals(out, x);
+        let _ = draw_naturals(out, gx);
     }
 }
-
 fn cancel_glyph(out: &mut DisplayList, line: i32, x: i32, y: i32) -> i32 {
     let name = "accidentalNatural";
     out.glyph(ItemKind::Accidental, name, x, y + line * HALF_SP);
@@ -2742,6 +2750,52 @@ fn time_sig_rect(value: u32) -> (i32, i32) {
         height = height.max(units_to_fixed(item.bbox[3] - item.bbox[1]));
     }
     (width, height)
+}
+
+/// Room the courtesy signs of a measure take, on any staff.
+fn trailer_width(staves: &[&MeasureAtom]) -> i32 {
+    staves
+        .iter()
+        .filter_map(|atom| atom.trailer.map(|trailer| trailer.width))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Ink width of a time signature, symbol or digits.
+pub(crate) fn time_sig_ink_width(time: crate::courtesy::StartTime) -> i32 {
+    crate::timesig::symbol_width(time.time_type).unwrap_or_else(|| {
+        time_sig_rect(u32::from(time.numerator))
+            .0
+            .max(time_sig_rect(u32::from(time.denominator)).0)
+    })
+}
+
+/// Courtesy key and time signatures, `left` being the right edge of the bar
+/// line (see `courtesy`).
+fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32, y: i32) {
+    let Some(trailer) = atom.trailer else {
+        return;
+    };
+    out.set_note(None);
+    if let Some(key) = trailer.key {
+        // Courtesy key naturals follow the same rule as any other key
+        // (`keySigNaturals`, `tlayout.cpp:3503-3606`, `layoutKeySig`).
+        place_key_sig(
+            out,
+            key.fifths,
+            key.prev_fifths,
+            key.naturals,
+            key.clef,
+            left + crate::style::KEYSIG_LEFT_MARGIN,
+            y,
+        );
+    }
+    if let Some(time) = trailer.time {
+        let x = left + trailer.time_x;
+        if !crate::timesig::place_symbol(out, time.time_type, lines, x, y) {
+            place_time_sig(out, time.numerator, time.denominator, x, y);
+        }
+    }
 }
 
 /// // Port of `TLayout::layoutTimeSig` (`tlayout.cpp:6044-6185`) and
@@ -4005,22 +4059,26 @@ fn place_event(
     mag: i32,
 ) {
     match event.kind {
-        AtomKind::Clef { name, clef } => {
+        AtomKind::Clef { name, clef, small } => {
             // // Port of `tlayout.cpp:1694-1727`: the table's line fixes the
             // glyph origin; `lineDist` is 1.0 on our five-line staff, so the
             // offset from the top line is `(5 - line) * spatium`.
-            out.glyph(
-                ItemKind::Clef,
-                name,
-                x,
-                y + crate::clef::origin_offset(clef, SP),
-            );
+            if let Some(index) = scoretk_smufl::glyph_index(name) {
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::Clef,
+                    index,
+                    x,
+                    y + crate::clef::origin_offset(clef, SP),
+                    crate::courtesy::clef_mag(small),
+                ));
+            }
         }
         AtomKind::KeySig {
             fifths,
             prev_fifths,
+            naturals,
             clef,
-        } => place_key_sig(out, fifths, prev_fifths, clef, x, y),
+        } => place_key_sig(out, fifths, prev_fifths, naturals, clef, x, y),
         AtomKind::TimeSig {
             numerator,
             denominator,
@@ -6374,7 +6432,8 @@ pub fn build_page_with_skylines(
                             atom,
                             &grids[measure],
                             mark_x,
-                            mark_x + grids[measure].end(),
+                            mark_x + grids[measure].end()
+                                - atom.trailer.map_or(0, |trailer| trailer.width),
                             y,
                             part,
                             spec,
@@ -9037,6 +9096,7 @@ mod tests {
                 AtomKind::Clef {
                     name: "clefG",
                     clef: ClefType::G,
+                    small: false,
                 },
             ),
             Atom::simple(
@@ -9159,6 +9219,7 @@ mod tests {
                     AtomKind::Clef {
                         name: "gClef",
                         clef: ClefType::G,
+                        small: false,
                     },
                 ),
                 Atom::simple(
@@ -9166,6 +9227,7 @@ mod tests {
                     AtomKind::KeySig {
                         fifths: 4,
                         prev_fifths: 4,
+                        naturals: crate::key_naturals::KeyNaturals::NONE,
                         clef: ClefType::G,
                     },
                 ),
