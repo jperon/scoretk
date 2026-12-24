@@ -66,6 +66,7 @@ mod beam_up;
 pub mod breaking;
 mod centering;
 mod clef;
+mod clef_spacing;
 pub mod courtesy;
 mod credits;
 mod cross_staff;

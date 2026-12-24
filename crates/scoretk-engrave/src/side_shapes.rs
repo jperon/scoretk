@@ -191,6 +191,11 @@ pub(crate) fn accidental_rects(event: &Atom, offset: i32, bracket_padding: i32) 
         .collect()
 }
 
+/// The right edge of `parts`, from their segment.
+pub(crate) fn rightmost(parts: &[Part]) -> Option<i32> {
+    parts.iter().map(|part| part.right).max()
+}
+
 /// The least distance from the segment of `previous` to the one of `current`,
 /// if any two of their boxes are level. Accidentals kern: boxes at different
 /// heights ignore each other (`computeKerning`,

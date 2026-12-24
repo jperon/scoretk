@@ -5648,6 +5648,43 @@ fn compute_staff(
                                     *base = clef_x;
                                 }
                             }
+                            let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
+                            let next =
+                                next_element_after(score, measure, segment_number, staff_index);
+                            let gap = header_layout::after_clef_gap(next, &header_style);
+                            // Inside the measure the clef is right aligned:
+                            // it shares the room of the previous chord.
+                            let mid = if segment.tick > measure.start_tick
+                                && segment.tick < measure.end_tick()
+                            {
+                                crate::clef_spacing::mid_measure(
+                                    x,
+                                    last_parts
+                                        .iter()
+                                        .map(|last| (last.1, last.2, last.3.as_slice())),
+                                    width,
+                                    gap,
+                                )
+                            } else {
+                                None
+                            };
+                            let clef_x = mid.map_or(clef_x, |mid| {
+                                // The segment itself has no width: its glyph
+                                // hangs before the next chord's x.
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = mid.next_x;
+                                }
+                                let (from, needed) = mid.minimum;
+                                reserve_minimum(
+                                    &mut segment_minima,
+                                    &segment_bases,
+                                    mid.next_x,
+                                    from,
+                                    seg,
+                                    needed,
+                                );
+                                mid.clef_x
+                            });
                             events.push(Atom::at_segment(
                                 clef_x,
                                 AtomKind::Clef {
@@ -5657,10 +5694,7 @@ fn compute_staff(
                                 },
                                 seg,
                             ));
-                            let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
-                            let next =
-                                next_element_after(score, measure, segment_number, staff_index);
-                            x = clef_x + width + header_layout::after_clef_gap(next, &header_style);
+                            x = clef_x + width + gap;
                             repeat_anchor = repeat_anchor.max(clef_x + width);
                             // The clef now ends the header: the chord follows
                             // it, not the signature before it.
