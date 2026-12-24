@@ -1092,6 +1092,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
         };

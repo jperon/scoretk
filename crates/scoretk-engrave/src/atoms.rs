@@ -43,6 +43,7 @@ use scoretk_core::model::{
 use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
+use crate::accidental_glyph::AccidentalBracket;
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
 use crate::identity::{NoteIdentity, NoteSourceRange};
@@ -93,6 +94,9 @@ pub struct NoteAtom {
     pub line: i32,
     pub head: &'static str,
     pub accidental: Option<&'static str>,
+    /// Left and right parenthesis or square bracket around the sign
+    /// (`TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:521-618`).
+    pub accidental_bracket: AccidentalBracket,
     /// The sign's origin from the chord's x, once stacked with the other
     /// accidentals of the staff at that tick (`crate::accidentals`).
     pub accidental_x: Option<i32>,
@@ -1068,7 +1072,11 @@ pub(crate) fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
         AccidentalType::Sharp => Some("accidentalSharp"),
         AccidentalType::DoubleFlat => Some("accidentalDoubleFlat"),
         AccidentalType::DoubleSharp => Some("accidentalDoubleSharp"),
-        _ => None,
+        AccidentalType::NaturalFlat => Some("accidentalNaturalFlat"),
+        AccidentalType::NaturalSharp => Some("accidentalNaturalSharp"),
+        AccidentalType::TripleFlat => Some("accidentalTripleFlat"),
+        AccidentalType::TripleSharp => Some("accidentalTripleSharp"),
+        AccidentalType::None | AccidentalType::Other(_) => None,
     }
 }
 
@@ -2107,17 +2115,28 @@ fn note_atoms(
         // `transposition_interval`) while the pitch moves chromatically.
         let (written_tpc, written_pitch) =
             crate::written_pitch::written_pitch(note, inverse, extra);
-        let accidental = match (extra, accidentals.as_deref_mut()) {
+        let (accidental, accidental_bracket) = match (extra, accidentals.as_deref_mut()) {
             // The correct accidental is the one MuseScore would print for the
             // transposed spelling: a sign only when the key in force (or an
             // earlier sign of the measure) does not already give that pitch.
-            (Some(_), Some(state)) => state
-                .check(written_tpc, written_pitch)
-                .and_then(accidental_name),
-            _ => note
-                .accidental
-                .filter(|a| a.visible)
-                .and_then(|a| accidental_name(a.kind)),
+            (Some(_), Some(state)) => (
+                state
+                    .check(written_tpc, written_pitch)
+                    .and_then(accidental_name),
+                AccidentalBracket::None,
+            ),
+            _ => match note.accidental.filter(|a| a.visible) {
+                Some(a) => {
+                    let name = accidental_name(a.kind);
+                    let bracket = if name.is_some() {
+                        AccidentalBracket::of(&a)
+                    } else {
+                        AccidentalBracket::None
+                    };
+                    (name, bracket)
+                }
+                None => (None, AccidentalBracket::None),
+            },
         };
         // The exporter's `n{index}` is the rank in `Chord::notes` (model
         // order), not the line-sorted position in this atom.
@@ -2131,6 +2150,7 @@ fn note_atoms(
             line: note_line(written_tpc, written_pitch, bottom),
             head,
             accidental,
+            accidental_bracket,
             accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
@@ -3013,6 +3033,7 @@ fn compute_staff(
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
+    let bracketed_accidental_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
@@ -4676,11 +4697,16 @@ fn compute_staff(
                 // // Port of `TLayout::layoutGraceNotesGroup`: the group is
                 // part of the segment shape, so the segment moves right until
                 // the leftmost grace note clears what precedes it.
-                let graces = crate::grace::place(&mut events[segment_start..], x, |voice| {
-                    beamed_for_segment
-                        .get(voice as usize)
-                        .is_some_and(|flags| flags[segment_number])
-                });
+                let graces = crate::grace::place(
+                    &mut events[segment_start..],
+                    x,
+                    bracketed_accidental_padding,
+                    |voice| {
+                        beamed_for_segment
+                            .get(voice as usize)
+                            .is_some_and(|flags| flags[segment_number])
+                    },
+                );
                 for grace in &graces {
                     if follows_bar_line {
                         // Without grace notes the first note sits
@@ -4719,7 +4745,7 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent = crate::arpeggios::extent(event)?;
+                        let extent = crate::arpeggios::extent(event, bracketed_accidental_padding)?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -4766,7 +4792,13 @@ fn compute_staff(
                 let lefts: Vec<_> = events[segment_start..]
                     .iter()
                     .filter(|event| !event.grace && event.staff_move == 0)
-                    .flat_map(|event| crate::side_shapes::accidental_rects(event, event.x - x))
+                    .flat_map(|event| {
+                        crate::side_shapes::accidental_rects(
+                            event,
+                            event.x - x,
+                            bracketed_accidental_padding,
+                        )
+                    })
                     .collect();
                 for (_, last_segment, last_x, parts) in &last_parts {
                     let Some(needed) = crate::side_shapes::distance(parts, &lefts) else {

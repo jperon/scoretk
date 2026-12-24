@@ -575,27 +575,32 @@ impl Walk<'_> {
             if self.options.transpose_semitones != 0 {
                 return;
             }
+            // Composite and triple signs (`dom/accidental.cpp:53-63`) and the
+            // parentheses/brackets laid out by `TLayout::layoutAccidental`
+            // (`rendering/score/tlayout.cpp:521-618`) are drawn. An unknown
+            // raw `Other` type still has no glyph, and its brackets cannot be
+            // drawn without the sign.
             let glyph = match accidental.kind {
                 AccidentalType::None
                 | AccidentalType::Flat
                 | AccidentalType::Natural
                 | AccidentalType::Sharp
                 | AccidentalType::DoubleFlat
-                | AccidentalType::DoubleSharp => true,
-                AccidentalType::NaturalFlat
+                | AccidentalType::DoubleSharp
+                | AccidentalType::NaturalFlat
                 | AccidentalType::NaturalSharp
                 | AccidentalType::TripleFlat
-                | AccidentalType::TripleSharp
-                | AccidentalType::Other(_) => false,
+                | AccidentalType::TripleSharp => true,
+                AccidentalType::Other(_) => false,
             };
             if !glyph {
                 self.lose(Layers::ENGRAVING, "accidental", tick, track);
-            }
-            if accidental.bracket {
-                self.lose(Layers::ENGRAVING, "accidental-bracket", tick, track);
-            }
-            if accidental.parentheses {
-                self.lose(Layers::ENGRAVING, "accidental-parentheses", tick, track);
+                if accidental.bracket {
+                    self.lose(Layers::ENGRAVING, "accidental-bracket", tick, track);
+                }
+                if accidental.parentheses {
+                    self.lose(Layers::ENGRAVING, "accidental-parentheses", tick, track);
+                }
             }
         }
     }
@@ -654,14 +659,14 @@ impl Walk<'_> {
                     self.lose(Layers::METRIC, "volta", start, track);
                     continue;
                 }
-                // Wedges and text lines are drawn; a wedge with a text and
-                // a text with markup are not.
+                // Wedges, their texts and text lines are drawn; markup which
+                // is not understood is not.
                 SpannerType::Hairpin(_) => {
                     let omitted = spanner.hairpin.as_ref().is_some_and(|hairpin| {
                         if hairpin.line {
                             !crate::hairpin_lines::HairpinLine::drawable(hairpin)
                         } else {
-                            !hairpin.begin_text.is_empty() || !hairpin.end_text.is_empty()
+                            !crate::hairpin_text::HairpinText::drawable(hairpin)
                         }
                     });
                     if !omitted {
