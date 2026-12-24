@@ -2188,9 +2188,12 @@ fn measure_header_end(
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
         let width = match event.kind {
-            AtomKind::Clef { name, .. } => glyph(name)
-                .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                .unwrap_or(SP),
+            AtomKind::Clef { name, small, .. } => {
+                let width = glyph(name)
+                    .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
+                    .unwrap_or(SP);
+                width * crate::courtesy::clef_mag(small) / 1024
+            }
             AtomKind::KeySig { fifths, .. } => {
                 let accidental = if fifths > 0 {
                     "accidentalSharp"
@@ -3902,16 +3905,19 @@ fn place_event(
     mag: i32,
 ) {
     match event.kind {
-        AtomKind::Clef { name, clef } => {
+        AtomKind::Clef { name, clef, small } => {
             // // Port of `tlayout.cpp:1694-1727`: the table's line fixes the
             // glyph origin; `lineDist` is 1.0 on our five-line staff, so the
             // offset from the top line is `(5 - line) * spatium`.
-            out.glyph(
-                ItemKind::Clef,
-                name,
-                x,
-                y + crate::clef::origin_offset(clef, SP),
-            );
+            if let Some(index) = scoretk_smufl::glyph_index(name) {
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::Clef,
+                    index,
+                    x,
+                    y + crate::clef::origin_offset(clef, SP),
+                    crate::courtesy::clef_mag(small),
+                ));
+            }
         }
         AtomKind::KeySig {
             fifths,
@@ -8902,6 +8908,7 @@ mod tests {
                 AtomKind::Clef {
                     name: "clefG",
                     clef: ClefType::G,
+                    small: false,
                 },
             ),
             Atom::simple(
@@ -9024,6 +9031,7 @@ mod tests {
                     AtomKind::Clef {
                         name: "gClef",
                         clef: ClefType::G,
+                        small: false,
                     },
                 ),
                 Atom::simple(

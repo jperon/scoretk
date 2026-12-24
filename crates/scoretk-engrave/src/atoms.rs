@@ -28,7 +28,7 @@
 //! borrows the `Score`. This is stage 1 of the plan (§4) with fixed
 //! proportional spacing: the real `HorizontalSpacing` springs arrive in P2.
 
-use crate::courtesy::{StartKey, StartTime, Trailer};
+use crate::courtesy::{EndClef, HiddenClef, StartKey, StartTime, Trailer, SMALL_CLEF_MAG};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -157,6 +157,8 @@ pub enum AtomKind {
         /// Clef type in force, selecting the staff line of the glyph origin
         /// (`tlayout.cpp:1694-1724`, `ClefInfo::line`).
         clef: ClefType,
+        /// A clef change, drawn at `smallClefMag`.
+        small: bool,
     },
     KeySig {
         fifths: i8,
@@ -649,6 +651,8 @@ impl Default for MeasureAtom {
             start_key: None,
             start_time: None,
             trailer: None,
+            end_clef: None,
+            hidden_clef: None,
             header_naturals: None,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
@@ -791,6 +795,10 @@ pub struct MeasureAtom {
     pub start_time: Option<StartTime>,
     /// Courtesy signs after the bar line, when this measure ends a system.
     pub trailer: Option<Trailer>,
+    /// Clef change at the measure end, drawn before its bar line.
+    pub end_clef: Option<EndClef>,
+    /// Trailing clef to remove if this measure ends a system.
+    pub hidden_clef: Option<HiddenClef>,
     /// Previous key a system header cancels with naturals.
     pub header_naturals: Option<i8>,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
@@ -862,6 +870,7 @@ impl MeasureAtom {
             AtomKind::Clef {
                 name: self.clef_name,
                 clef: self.clef,
+                small: false,
             },
         ));
         if self.key_fifths != 0 || self.header_naturals.is_some() {
@@ -3318,7 +3327,15 @@ fn compute_staff(
             // where the key signature segment can start.
             let name = clef_name(clef);
             let clef_x = CLEF_LEFT_MARGIN;
-            events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, 0));
+            events.push(Atom::at_segment(
+                clef_x,
+                AtomKind::Clef {
+                    name,
+                    clef,
+                    small: false,
+                },
+                0,
+            ));
             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
             has_clef = true;
@@ -3555,6 +3572,7 @@ fn compute_staff(
         let clef_at_start = clef;
         let mut start_key = None;
         let mut start_time = None;
+        let mut end_clef = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
@@ -4980,11 +4998,22 @@ fn compute_staff(
                             let clef_x = x + CLEF_LEFT_MARGIN;
                             events.push(Atom::at_segment(
                                 clef_x,
-                                AtomKind::Clef { name, clef: shown },
+                                AtomKind::Clef {
+                                    name,
+                                    clef: shown,
+                                    small: true,
+                                },
                                 seg,
                             ));
-                            x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
-                            repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
+                            let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
+                            x = clef_x + width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                            repeat_anchor = repeat_anchor.max(clef_x + width);
+                            if segment.tick == measure.end_tick() {
+                                end_clef = Some(EndClef {
+                                    segment: seg,
+                                    show_courtesy: new_clef.show_courtesy,
+                                });
+                            }
                         }
                         clef = shown;
                         bottom = bottom_line_note(clef);
@@ -5181,10 +5210,18 @@ fn compute_staff(
                     AtomKind::Clef {
                         name,
                         clef: new_clef,
+                        small: true,
                     },
                     seg,
                 ));
-                x = base + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                x = base
+                    + glyph_width(name) * SMALL_CLEF_MAG / 1024
+                    + CLEF_KEY_RIGHT_MARGIN
+                    + SP / 10;
+                end_clef = Some(EndClef {
+                    segment: seg,
+                    show_courtesy: true,
+                });
             }
             clef = new_clef;
             bottom = bottom_line_note(clef);
@@ -5222,7 +5259,9 @@ fn compute_staff(
             clef: clef_at_start,
             start_key,
             start_time,
+            end_clef,
             trailer: None,
+            hidden_clef: None,
             header_naturals: None,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,

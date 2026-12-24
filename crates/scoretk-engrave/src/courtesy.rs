@@ -2,8 +2,9 @@
 //
 // Copyright (C) 2026 jperon
 //
-// Portage de `engraving/rendering/score/measurelayout.cpp:1591-1749,
-// 1811-2040, 2774-2810` et `engraving/rendering/score/tlayout.cpp` (naturals
+// Portage de `engraving/rendering/score/measurelayout.cpp:1591-1809,
+// 1811-2040, 2774-2810`, `engraving/rendering/score/segmentlayout.cpp:42-48`,
+// `engraving/dom/clef.cpp:110-117` et `engraving/rendering/score/tlayout.cpp` (naturals
 // of `layoutKeySig`) de MuseScore Studio, Copyright (C) MuseScore Limited and
 // others, modifié (réécrit en Rust) en 2026.
 //
@@ -20,7 +21,7 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Courtesy key and time signatures at the end of a system.
+//! Courtesy signs at the end of a system.
 //!
 //! When a signature changes on the measure that opens a system, the last
 //! measure of the previous one announces it after its bar line. [`prepare`]
@@ -32,7 +33,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{ClefType, StyleSettings, TimeSigType};
 
-use crate::atoms::{BarCode, MeasureAtom};
+use crate::atoms::{AtomKind, BarCode, MeasureAtom};
 use crate::style::{
     KEYSIG_ACCIDENTAL_DISTANCE, KEYSIG_LEFT_MARGIN, KEY_TIME_DISTANCE, SYSTEM_TRAILER_RIGHT_MARGIN,
     TIMESIG_LEFT_MARGIN,
@@ -74,6 +75,102 @@ pub struct Trailer {
     pub double_bar: bool,
 }
 
+/// `smallClefMag` (`styledef.cpp:478`), 0.8: every clef of a `Clef` segment
+/// is small (`segmentlayout.cpp:42-48`, `clef.cpp:110-117`).
+pub(crate) const SMALL_CLEF_MAG: i32 = 819;
+
+pub(crate) fn clef_mag(small: bool) -> i32 {
+    if small {
+        SMALL_CLEF_MAG
+    } else {
+        1024
+    }
+}
+
+/// Clef change standing at a measure end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndClef {
+    pub segment: u16,
+    /// `Clef::showCourtesy` (`Pid::SHOW_COURTESY`).
+    pub show_courtesy: bool,
+}
+
+/// Trailing clef a measure loses if it ends a system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HiddenClef {
+    pub segment: u16,
+    /// No staff keeps anything there: the segment gives its room back.
+    pub close_room: bool,
+}
+
+fn drop_clef(atom: &mut MeasureAtom, hidden: HiddenClef) {
+    atom.events.retain(|event| {
+        event.segment != hidden.segment || !matches!(event.kind, AtomKind::Clef { .. })
+    });
+    if hidden.close_room {
+        crate::system_header::close_room(atom, hidden.segment);
+    }
+}
+
+/// `setClefSegVisibility` (`measurelayout.cpp:1751-1809`): after the last
+/// measure and before a section break the trailing clef is never drawn; at the
+/// end of a system only if `genCourtesyClef` and the clef ask for it.
+fn prepare_clefs(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
+    let count = all.first().map_or(0, Vec::len);
+    for measure in 0..count {
+        let Some(segment) = all
+            .iter()
+            .find_map(|staff| staff[measure].end_clef.map(|clef| clef.segment))
+        else {
+            continue;
+        };
+        let always = measure + 1 == count || all[0][measure].section_break;
+        let hidden: Vec<bool> = all
+            .iter()
+            .map(|staff| {
+                staff[measure]
+                    .end_clef
+                    .is_some_and(|clef| always || !(style.gen_courtesy_clef && clef.show_courtesy))
+            })
+            .collect();
+        if !hidden.contains(&true) {
+            continue;
+        }
+        let close_room = all.iter().zip(&hidden).all(|(staff, &hidden)| {
+            staff[measure].events.iter().all(|event| {
+                event.segment != segment || (hidden && matches!(event.kind, AtomKind::Clef { .. }))
+            })
+        });
+        for (staff, hidden) in all.iter_mut().zip(hidden) {
+            if hidden || close_room {
+                let clef = HiddenClef {
+                    segment,
+                    close_room,
+                };
+                if always {
+                    drop_clef(&mut staff[measure], clef);
+                } else {
+                    staff[measure].hidden_clef = Some(clef);
+                }
+            }
+        }
+    }
+}
+
+/// Room the hidden trailing clef gives back.
+fn hidden_clef_room(atom: &MeasureAtom) -> i32 {
+    let Some(hidden) = atom.hidden_clef.filter(|hidden| hidden.close_room) else {
+        return 0;
+    };
+    let index = usize::from(hidden.segment);
+    let next = atom
+        .segment_bases
+        .get(index + 1)
+        .copied()
+        .unwrap_or(atom.width);
+    atom.segment_bases.get(index).map_or(0, |base| next - base)
+}
+
 /// Width of `count` accidentals of one kind.
 pub(crate) fn accidentals_width(name: &str, count: i32) -> i32 {
     if count == 0 {
@@ -103,6 +200,7 @@ fn key_width(key: &StartKey) -> i32 {
 /// Records the trailer every measure would need, the double bar lines and the
 /// naturals a system header keeps when nothing announced them.
 pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
+    prepare_clefs(all, style);
     let count = all.first().map_or(0, Vec::len);
     for measure in 0..count.saturating_sub(1) {
         // `sectionBreakHideCourtesy` (`measurelayout.cpp:1598-1601`):
@@ -195,21 +293,27 @@ pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
 pub(crate) fn settle(atom: &mut MeasureAtom, ends_system: bool) {
     if !ends_system {
         atom.trailer = None;
-    } else if atom.trailer.is_some_and(|trailer| trailer.double_bar) && atom.end_bar.0 == 1 {
+        return;
+    }
+    if let Some(hidden) = atom.hidden_clef.take() {
+        drop_clef(atom, hidden);
+    }
+    if atom.trailer.is_some_and(|trailer| trailer.double_bar) && atom.end_bar.0 == 1 {
         atom.end_bar = BarCode(2);
     }
 }
 
 /// Width a measure gains if it ends a system: its trailer and the heavier bar.
 pub(crate) fn system_end_extra(atom: &MeasureAtom) -> i32 {
-    atom.trailer.map_or(0, |trailer| {
+    let extra = atom.trailer.map_or(0, |trailer| {
         let double = if trailer.double_bar && atom.end_bar.0 == 1 {
             crate::barline_width::width(BarCode(2)) - crate::barline_width::width(BarCode(1))
         } else {
             0
         };
         trailer.width + double
-    })
+    });
+    extra - hidden_clef_room(atom)
 }
 
 #[cfg(test)]
@@ -217,7 +321,7 @@ mod tests {
     use super::*;
     use crate::system_header::tests::{broken, keyed_score};
     use scoretk_core::model::{
-        Fraction, Key, Score, Segment, SegmentItem, SegmentType, TimeSig, Track,
+        Clef, ClefType, Fraction, Key, Score, Segment, SegmentItem, SegmentType, TimeSig, Track,
     };
 
     /// Adds a time signature at the start of `measure`.
@@ -228,6 +332,46 @@ mod tests {
         let mut segment = Segment::new(SegmentType::TimeSig, tick, 1);
         segment.set_element(Track::from_raw(0), SegmentItem::TimeSig(time));
         score.measures[measure].add_segment(segment);
+    }
+
+    /// Two measures with a bass clef at the end of the first.
+    fn clef_score(breaks: &[usize], show: bool) -> Score {
+        let mut score = keyed_score(&[Key::C, Key::C], breaks);
+        let mut clef = Clef::new(ClefType::F);
+        clef.show_courtesy = show;
+        let mut segment = Segment::new(SegmentType::Clef, Fraction::new(1, 1), 1);
+        segment.set_element(Track::from_raw(0), SegmentItem::Clef(clef));
+        score.measures[0].add_segment(segment);
+        score
+    }
+
+    fn clefs(atom: &MeasureAtom) -> Vec<bool> {
+        atom.events
+            .iter()
+            .filter_map(|event| match event.kind {
+                AtomKind::Clef { small, .. } => Some(small),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_courtesy_clef_is_small_and_the_header_clef_is_not() {
+        let atoms = broken(&clef_score(&[0], true));
+        assert_eq!(clefs(&atoms[0]), [false, true]);
+        assert_eq!(clefs(&atoms[1]), [false]);
+    }
+
+    #[test]
+    fn a_clef_refusing_its_courtesy_is_hidden_at_the_end_of_a_system_only() {
+        assert_eq!(clefs(&broken(&clef_score(&[0], false))[0]), [false]);
+        assert_eq!(clefs(&broken(&clef_score(&[], false))[0]), [false, true]);
+        let mut score = clef_score(&[0], true);
+        score.engraving.style.gen_courtesy_clef = false;
+        let hidden = broken(&score);
+        assert_eq!(clefs(&hidden[0]), [false]);
+        let shown = broken(&clef_score(&[0], true));
+        assert!(hidden[0].width < shown[0].width);
     }
 
     #[test]

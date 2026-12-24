@@ -33,6 +33,13 @@ use crate::atoms::{AtomKind, MeasureAtom};
 /// had reserved. Every staff of the measure shares the segment grid, so this
 /// applies to staves whose key did not change as well.
 pub(crate) fn drop_start_key(atom: &mut MeasureAtom, segment: u16) {
+    atom.events
+        .retain(|event| event.segment != segment || !matches!(event.kind, AtomKind::KeySig { .. }));
+    close_room(atom, segment);
+}
+
+/// Gives back the room of an emptied segment: what follows moves up.
+pub(crate) fn close_room(atom: &mut MeasureAtom, segment: u16) {
     let index = usize::from(segment);
     let Some(&base) = atom.segment_bases.get(index) else {
         return;
@@ -43,8 +50,6 @@ pub(crate) fn drop_start_key(atom: &mut MeasureAtom, segment: u16) {
         .copied()
         .unwrap_or(atom.width);
     let delta = next - base;
-    atom.events
-        .retain(|event| event.segment != segment || !matches!(event.kind, AtomKind::KeySig { .. }));
     for base in atom.segment_bases.iter_mut().skip(index + 1) {
         *base -= delta;
     }
