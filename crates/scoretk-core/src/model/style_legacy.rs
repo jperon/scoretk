@@ -42,6 +42,9 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("dynamicsPosBelow", "0,4"),
     ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
+    // `legacy-style-defaults-v1.mss:1127`, `v2.mss:1127`, `v3.mss:1127`;
+    // `v302.mss:132` has the 4.x 0.175 sp.
+    ("bracketedAccidentalPadding", "0"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),
     ("dotNoteDistance", "0.35"),

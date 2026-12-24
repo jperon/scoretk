@@ -161,10 +161,13 @@ pub(crate) fn read_ornament(node: &Node) -> Ornament {
             .unwrap_or(Placement::Below);
         let mut value = Accidental::new(kind);
         if let Some(bracket) = accidental.child("bracket").and_then(Node::int_text) {
-            value.bracket = bracket != 0;
+            value.parentheses = bracket == 1;
+            value.bracket = bracket == 2;
         }
         if let Some(parentheses) = accidental.child("parentheses").and_then(Node::int_text) {
-            value.parentheses = parentheses != 0;
+            if parentheses != 0 {
+                value.parentheses = true;
+            }
         }
         ornament.accidentals.push(OrnamentAccidental {
             accidental: value,
@@ -290,10 +293,13 @@ pub(crate) fn read_trill(node: &Node) -> Trill {
         if kind != AccidentalType::None {
             let mut value = Accidental::new(kind);
             if let Some(bracket) = accidental.child("bracket").and_then(Node::int_text) {
-                value.bracket = bracket != 0;
+                value.parentheses = bracket == 1;
+                value.bracket = bracket == 2;
             }
             if let Some(parentheses) = accidental.child("parentheses").and_then(Node::int_text) {
-                value.parentheses = parentheses != 0;
+                if parentheses != 0 {
+                    value.parentheses = true;
+                }
             }
             trill.accidental = Some(value);
         }

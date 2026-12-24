@@ -137,11 +137,16 @@ pub(crate) fn read_ornament(element: &Element) -> Option<scoretk_core::model::Or
             continue;
         };
         let mut value = Accidental::new(kind);
+        // `AccidentalBracket` (`dom/accidental.h:218-223`): 1 parenthesis,
+        // 2 square bracket (`rw/read410/tread.cpp:1742-1746`).
         if let Some(bracket) = accidental.child("bracket").and_then(Element::int) {
-            value.bracket = bracket != 0;
+            value.parentheses = bracket == 1;
+            value.bracket = bracket == 2;
         }
         if let Some(parentheses) = accidental.child("parentheses").and_then(Element::int) {
-            value.parentheses = parentheses != 0;
+            if parentheses != 0 {
+                value.parentheses = true;
+            }
         }
         ornament.accidentals.push(OrnamentAccidental {
             accidental: value,

@@ -78,6 +78,10 @@ pub struct PageSpec {
     pub max_system_distance: i32,
     /// // Port of `styledef.cpp:279` (`lastSystemFillLimit` 0.3).
     pub last_system_fill_limit: i32,
+    /// `Sid::bracketedAccidentalPadding` (`styledef.cpp:245`), in fixed staff
+    /// spaces: gap between an accidental and its parentheses or brackets
+    /// (`TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:576`).
+    pub bracketed_accidental_padding: i32,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -321,6 +325,7 @@ impl Default for PageSpec {
             min_system_spread: 8704,   // styledef.cpp:66 (8.5 sp)
             max_system_distance: 15 * SP,
             last_system_fill_limit: 307,
+            bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -546,6 +551,8 @@ impl PageSpec {
             margin_bottom: to_fixed(bottom),
             page_height: to_fixed(style.page_height_in * 25.4),
             last_system_fill_limit: (style.last_system_fill_limit * 1024.0) as i32,
+            bracketed_accidental_padding: (style.bracketed_accidental_padding_sp * SP as f64)
+                as i32,
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -3814,6 +3821,7 @@ fn place_chord(
     y: i32,
     beam: Option<(bool, i32)>,
     mag: i32,
+    bracketed_accidental_padding: i32,
 ) {
     // // Port of `ChordLayout::layoutChords2` (`chordlayout.cpp:2309-2410`):
     // notes on the same or an adjacent line conflict, so the head on the
@@ -3856,16 +3864,28 @@ fn place_chord(
         // (`crate::accidentals`). A chord that was not stacked puts its sign
         // just before its head.
         if let Some(name) = note.accidental {
+            let accidental_layout = crate::accidental_glyph::layout(
+                name,
+                note.accidental_bracket,
+                bracketed_accidental_padding,
+            );
             let accidental_x = note.accidental_x.map_or_else(
                 || {
-                    let width = glyph(name)
-                        .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-                        .unwrap_or(SP);
+                    let width = accidental_layout.bbox.right - accidental_layout.bbox.left;
                     head_x - staff_len(width, size) - staff_len(ACCIDENTAL_DISTANCE, size)
                 },
                 |offset| x + staff_len(offset, mag),
             );
-            push_glyph(out, ItemKind::Accidental, name, accidental_x, ny, own);
+            for placed in &accidental_layout.glyphs {
+                push_glyph(
+                    out,
+                    ItemKind::Accidental,
+                    placed.name,
+                    accidental_x + staff_len(placed.x, size),
+                    ny,
+                    own,
+                );
+            }
         }
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
@@ -4008,7 +4028,15 @@ fn place_event(
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
-                place_chord(out, chord, x, y, beam, mag);
+                place_chord(
+                    out,
+                    chord,
+                    x,
+                    y,
+                    beam,
+                    mag,
+                    spec.bracketed_accidental_padding,
+                );
             }
         }
         AtomKind::MeasureRepeat => {
@@ -5990,6 +6018,7 @@ pub fn build_page_with_skylines(
                     y + event.dy,
                     plan.stems.get(index).copied().flatten(),
                     staff_mag,
+                    spec.bracketed_accidental_padding,
                 );
                 moved.push(
                     crate::cross_staff::Moved {
@@ -6050,6 +6079,7 @@ pub fn build_page_with_skylines(
                 i32::from(lines),
                 staff_mag,
                 part,
+                spec.bracketed_accidental_padding,
             );
             if signed || fingered {
                 draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
@@ -6838,6 +6868,7 @@ mod tests {
                         line,
                         head: "noteheadBlack",
                         accidental: None,
+                        accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
                     }],
@@ -7299,6 +7330,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
@@ -7343,6 +7375,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
@@ -8064,6 +8097,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
         };
@@ -8123,6 +8157,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
         };
@@ -9156,6 +9191,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
@@ -9229,6 +9265,7 @@ mod tests {
                         line: 4,
                         head: "noteheadBlack",
                         accidental: Some("accidentalSharp"),
+                        accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
                     }],

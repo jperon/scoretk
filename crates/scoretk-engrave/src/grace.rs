@@ -186,8 +186,29 @@ fn bbox(name: &str, mag: i32) -> (i32, i32, i32, i32) {
     })
 }
 
+/// Bounding box of an accidental, brackets and parentheses included, at
+/// `mag`: `(left, right, top, bottom)` around its origin, y downwards.
+fn accidental_bbox(
+    name: &'static str,
+    bracket: crate::accidental_glyph::AccidentalBracket,
+    bracket_padding: i32,
+    mag: i32,
+) -> (i32, i32, i32, i32) {
+    let layout = crate::accidental_glyph::layout(name, bracket, bracket_padding);
+    let rect = layout.bbox.scaled(mag);
+    (rect.left, rect.right, rect.top, rect.bottom)
+}
+
 /// Shapes of a chord whose origin is at `x`, staff top line at y = 0.
-fn chord_shapes(chord: &ChordAtom, voice: u32, x: i32, mag: i32, hook: bool, out: &mut Vec<Shape>) {
+fn chord_shapes(
+    chord: &ChordAtom,
+    voice: u32,
+    x: i32,
+    mag: i32,
+    hook: bool,
+    bracket_padding: i32,
+    out: &mut Vec<Shape>,
+) {
     let grace = chord.grace;
     let mut push = |kind, left, right, top, bottom| {
         out.push(Shape {
@@ -227,15 +248,16 @@ fn chord_shapes(chord: &ChordAtom, voice: u32, x: i32, mag: i32, hook: bool, out
             y + bottom,
         );
         if let Some(name) = note.accidental {
-            let (left, right, top, bottom) = bbox(name, mag);
+            let (left, right, top, bottom) =
+                accidental_bbox(name, note.accidental_bracket, bracket_padding, mag);
             let origin = note.accidental_x.map_or_else(
                 || head_x - scaled(ACCIDENTAL_DISTANCE, mag) - (right - left),
                 |offset| x + offset,
             );
             push(
                 Kind::Accidental,
-                origin,
-                origin + (right - left),
+                origin + left,
+                origin + right,
                 y + top,
                 y + bottom,
             );
@@ -340,7 +362,12 @@ fn is_before_grace(event: &Atom) -> bool {
 /// Moves the before-grace events of one segment to the left of its main
 /// chords and rests, whose segment x is `x`. `beamed` tells whether the main
 /// chord of a voice is beamed, hence has no hook.
-pub(crate) fn place(events: &mut [Atom], x: i32, beamed: impl Fn(u32) -> bool) -> Vec<GraceExtent> {
+pub(crate) fn place(
+    events: &mut [Atom],
+    x: i32,
+    bracket_padding: i32,
+    beamed: impl Fn(u32) -> bool,
+) -> Vec<GraceExtent> {
     let mut extents = Vec::new();
     if !events.iter().any(is_before_grace) {
         return extents;
@@ -355,6 +382,7 @@ pub(crate) fn place(events: &mut [Atom], x: i32, beamed: impl Fn(u32) -> bool) -
                 event.x - x,
                 1024,
                 !beamed(event.voice),
+                bracket_padding,
                 &mut staff,
             ),
             (
@@ -401,7 +429,15 @@ pub(crate) fn place(events: &mut [Atom], x: i32, beamed: impl Fn(u32) -> bool) -
             lines.extend(chord.notes.iter().map(|note| note.line));
             let mut shapes = Vec::new();
             let hook = !beamed.contains(&index);
-            chord_shapes(chord, voice, 0, GRACE_MAG, hook, &mut shapes);
+            chord_shapes(
+                chord,
+                voice,
+                0,
+                GRACE_MAG,
+                hook,
+                bracket_padding,
+                &mut shapes,
+            );
             let offset = -distance(&shapes, &group).unwrap_or(0).max(0);
             offsets[slot] = offset;
             group.extend(shapes.into_iter().map(|mut shape| {

@@ -54,6 +54,7 @@ use core::fmt;
 
 use scoretk_core::model::{Credit, Score};
 
+mod accidental_glyph;
 mod accidentals;
 mod arpeggios;
 mod articulations;
@@ -111,6 +112,7 @@ mod vertical_frames;
 mod voices;
 mod volta;
 
+pub use accidental_glyph::AccidentalBracket;
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use breaking::SystemPlan;
 pub use display::{DisplayItem, DisplayList, Geometry, ItemKind};

@@ -205,11 +205,12 @@ fn write_note(xml: &mut XmlWriter, ctx: &WriteContext<'_>, note: &Note, tick: Ti
         if let Some(subtype) = names::accidental_type(accidental.kind) {
             xml.tag("subtype", &subtype);
         }
+        // `AccidentalBracket` (`dom/accidental.h:218-223`) is written as one
+        // integer: 1 parenthesis, 2 square bracket (`rw/write/twrite.cpp:602`).
         if accidental.bracket {
+            xml.tag("bracket", "2");
+        } else if accidental.parentheses {
             xml.tag("bracket", "1");
-        }
-        if accidental.parentheses {
-            xml.tag("parens", "1");
         }
         if accidental.user {
             // `AccidentalRole::USER` : l'export écrit `cautionary="yes"`.
@@ -422,11 +423,11 @@ fn write_ornament(xml: &mut XmlWriter, ornament: &Ornament) {
         if let Some(subtype) = names::accidental_type(accidental.accidental.kind) {
             xml.tag("subtype", &subtype);
         }
+        // `rw/write/twrite.cpp:602` and `rw/read410/tread.cpp:1742-1746`.
         if accidental.accidental.bracket {
+            xml.tag("bracket", "2");
+        } else if accidental.accidental.parentheses {
             xml.tag("bracket", "1");
-        }
-        if accidental.accidental.parentheses {
-            xml.tag("parentheses", "1");
         }
         xml.tag("placement", placement_name(accidental.placement));
         xml.end_element();
