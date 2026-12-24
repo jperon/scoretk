@@ -973,6 +973,8 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
         let mut signs = layout_close(&chord, &list);
         layout_outer(&chord, &mut signs);
         let segment = (event.measure, event.segment);
+        // The signs follow their chord to the staff it is drawn on.
+        let staff_y = context.y + event.dy;
         let absolute = |(x0, y0, x1, y1): Box4| (x + x0, y0, x + x1, y1);
         for sign in signs.iter().filter(|sign| sign.symbol.close_to_note()) {
             placed.extend(sign.shape().into_iter().map(|b| (segment, absolute(b))));
@@ -985,7 +987,7 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
                     item.kind,
                     ItemKind::StaffLine | ItemKind::BarLine | ItemKind::Text
                 ) {
-                    item_boxes(item, out, context.y, span, &mut obstacles);
+                    item_boxes(item, out, staff_y, span, &mut obstacles);
                 }
             }
             obstacles.extend(
@@ -1010,19 +1012,19 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
                     close: sign.symbol.close_to_note(),
                     up: sign.up,
                     center: x + sign.x + sign.width / 2,
-                    y: context.y + sign.y,
+                    y: staff_y + sign.y,
                     height: sign.height(),
                     boxes: sign
                         .shape()
                         .into_iter()
-                        .map(|(x0, y0, x1, y1)| (x + x0, context.y + y0, x + x1, context.y + y1))
+                        .map(|(x0, y0, x1, y1)| (x + x0, staff_y + y0, x + x1, staff_y + y1))
                         .collect(),
                 });
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::Articulation,
                     glyph,
                     x + sign.x,
-                    context.y + sign.y,
+                    staff_y + sign.y,
                     chord.own,
                 ));
             }

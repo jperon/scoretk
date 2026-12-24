@@ -441,6 +441,8 @@ struct PlacedNote {
     x: i32,
     line: i32,
     head: &'static str,
+    /// Offset of the staff the chord is drawn on (`Atom::dy`).
+    dy: i32,
 }
 
 /// One chord/rest event of a system, indexed like a slur end.
@@ -450,6 +452,7 @@ struct PlacedEvent {
     segment: u16,
     voice: u32,
     x: i32,
+    dy: i32,
     /// `(model note index, line, head)` of every drawn note.
     notes: Vec<(u32, i32, &'static str)>,
     /// Stem as drawn: direction and length, beam included.
@@ -468,6 +471,7 @@ struct Anchor {
     line: i32,
     head: &'static str,
     inside: bool,
+    dy: i32,
     /// Stem-side end already resolved to its page point (`slurPos`),
     /// overriding the notehead anchor.
     stem: Option<(i32, i32)>,
@@ -541,6 +545,7 @@ pub(crate) fn place_system(
                             x,
                             line: note.line,
                             head: note.head,
+                            dy: event.dy,
                         },
                     ));
                     notes.push((note.id.note, note.line, note.head));
@@ -550,6 +555,7 @@ pub(crate) fn place_system(
                     segment: event.segment,
                     voice: event.voice,
                     x,
+                    dy: event.dy,
                     notes,
                     stem: if crate::atoms::has_stem(chord.duration) {
                         stems
@@ -645,8 +651,10 @@ fn place_curve(
     // level with its note; a curve clipped on both sides uses the middle line.
     if !start.inside && end.inside {
         start.line = end.line;
+        start.dy = end.dy;
     } else if start.inside && !end.inside {
         end.line = start.line;
+        end.dy = start.dy;
     }
     // Slur ends sit on the noteheads themselves, on the curve's side; a tie
     // stays level with the head centres.
@@ -655,14 +663,14 @@ fn place_curve(
         CurveKind::Slur if curve.up => -HALF_SP,
         CurveKind::Slur => HALF_SP,
     };
-    let mut start_y = start
-        .stem
-        .map_or(staff_y + start.line * HALF_SP + head_offset, |point| {
-            point.1
-        });
-    let mut end_y = end
-        .stem
-        .map_or(staff_y + end.line * HALF_SP + head_offset, |point| point.1);
+    let mut start_y = start.stem.map_or(
+        staff_y + start.dy + start.line * HALF_SP + head_offset,
+        |point| point.1,
+    );
+    let mut end_y = end.stem.map_or(
+        staff_y + end.dy + end.line * HALF_SP + head_offset,
+        |point| point.1,
+    );
     let mut start_x = start.stem.map_or_else(
         || {
             if start.inside {
@@ -845,7 +853,7 @@ fn slur_clearance(
         raise = raise.max(needed);
     };
     for (_, note) in notes {
-        let line_y = staff_y + note.line * HALF_SP;
+        let line_y = staff_y + note.dy + note.line * HALF_SP;
         check(note.x, line_y - HALF_SP, line_y + HALF_SP, margin);
     }
     for event in events {
@@ -860,8 +868,8 @@ fn slur_clearance(
             .unwrap_or(top_line);
         check(
             event.x,
-            staff_y + top_line * HALF_SP - HALF_SP,
-            staff_y + bottom_line * HALF_SP + HALF_SP,
+            staff_y + event.dy + top_line * HALF_SP - HALF_SP,
+            staff_y + event.dy + bottom_line * HALF_SP + HALF_SP,
             margin,
         );
         // `slurPos` keeps the slur off the stems it crosses; a beamed stem
@@ -874,7 +882,8 @@ fn slur_clearance(
             continue;
         }
         let anchor_line = if stem_up { bottom_line } else { top_line };
-        let tip = staff_y + anchor_line * HALF_SP + if stem_up { -stem_len } else { stem_len };
+        let tip =
+            staff_y + event.dy + anchor_line * HALF_SP + if stem_up { -stem_len } else { stem_len };
         check(stem_x(event, stem_up), tip, tip, margin);
     }
     for &(left, top, right, bottom) in signs {
@@ -948,6 +957,7 @@ fn resolve(
                     x: note.x,
                     line: note.line,
                     head: note.head,
+                    dy: note.dy,
                     inside: true,
                     stem: None,
                 };
@@ -979,6 +989,7 @@ fn resolve(
                             event.notes.iter().map(|note| note.1).min().unwrap_or(line)
                         };
                         let tip = staff_y
+                            + event.dy
                             + anchor_line * HALF_SP
                             + if stem_up { -stem_len } else { stem_len };
                         let stem_x = stem_x(event, stem_up);
@@ -1015,6 +1026,7 @@ fn resolve(
                     x: event.x,
                     line,
                     head,
+                    dy: event.dy,
                     inside: true,
                     stem,
                 };
@@ -1025,6 +1037,7 @@ fn resolve(
         x: edge,
         line: 4,
         head: "noteheadBlack",
+        dy: 0,
         inside: false,
         stem: None,
     }
@@ -1216,6 +1229,7 @@ mod tests {
             notes: lines
                 .iter()
                 .map(|&line| NoteAtom {
+                    spelling: (14, 60),
                     line,
                     head: "noteheadBlack",
                     accidental: None,
@@ -1539,6 +1553,7 @@ mod tests {
         let atoms = [measure(0, vec![chord(0, 0, 240, false), second])];
         let placed: Vec<PlacedEvent> = (0..2)
             .map(|index| PlacedEvent {
+                dy: 0,
                 measure: 0,
                 segment: index as u16,
                 voice: 0,
