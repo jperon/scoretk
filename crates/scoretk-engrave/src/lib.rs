@@ -101,6 +101,7 @@ mod snapping;
 pub mod spacing;
 pub mod staffs;
 pub mod style;
+mod text_lines;
 mod tie_direction;
 mod timesig;
 mod tremolos;

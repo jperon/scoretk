@@ -5858,3 +5858,87 @@ natural or overflowing are unchanged. On the six pages of `moonlight` every
 staff ends at x + width = 130984 (before: 130861 to 130981). The springs
 keep their proportional stretch: MuseScore's pre-tension ordering is still not
 ported.
+
+## 91. Text lines
+
+Port of MuseScore 4.7.4 `TLayout::layoutLine` (`tlayout.cpp:4666-4754`),
+`layoutTextLineSegment` / `layoutTextLineBaseSegment` (`:5643-6036`),
+`TDraw::drawTextLineBaseSegment` (`tdraw.cpp:1769-1900`),
+`SLine::linePos` (`dom/line.cpp:905-950`), `TextLine` (`dom/textline.cpp`),
+`TextLineBase` (`dom/textlinebase.cpp`),
+`CompatUtils::setTextLineTextPositionFromAlign`
+(`rw/compat/compatutils.cpp:986-1000`), the text layout
+(`rendering/score/textlayout.cpp:34-245`),
+`SystemLayout::layoutSystemElements` / `processLines`
+(`systemlayout.cpp:1272-1298, 1822-1910`) and the style `textLine*` /
+`systemTextLine*` (`style/styledef.cpp:771-801, 1448-1464, 1968-1969`) in
+`crates/scoretk-engrave/src/text_lines.rs` (`attach`, `place_system`).
+
+Rules:
+
+- Endpoints follow `SLine::linePos`: the start is the chord/rest segment at
+  the start tick, the end is that segment minus one spatium, or on a measure
+  boundary the end bar line's left edge minus one spatium. A boundary on a
+  folded multi-measure rest maps to the visual measure covering it
+  (`mmrest`). A line split by systems stops at `endingXForOpenEndedLines` on
+  the beginning/middle segments and starts at the first chord/rest x on the
+  continuation segments.
+- `<Segment>` offsets (`offset`, `off2`) are read by read4xx (`TextLine` in
+  `read4xx/textlines.rs`), stored in `TextLineInfo::segment_offsets` and
+  written back by `twrite.rs`; `offset` replaces the styled offset (`(0,-1)`
+  above, `(0,1)` below) and `off2.x` shifts the end (`mmrest`: 0.1064 sp).
+  `<beginTextAlign>`/`<endTextAlign>` are parsed as `horizontal,vertical`
+  (`Align`), default `left,center`; the horizontal alignment is also the text
+  position (`setTextLineTextPositionFromAlign`).
+- Texts are Edwin (10 pt style size, bold/italic from the end font). Tight
+  ink bounds place them: horizontal `left`/`center`/`right`; vertical
+  `center` centres the ink on the axis, `top`/`bottom`/`baseline` follow
+  `layoutBaseTextBase1`. `gapBetweenTextAndLine` is 0.5 sp; the begin text
+  shortens the line by its width (half for centre), the end text starts at
+  `max(end, begin right + gap)` (offset by half its width when centred).
+- The line is `textLineLineWidth` 0.15 sp, hooks `textLineHookHeight`
+  1.5 sp; a straight hook is vertical, a 45 degree hook (`HookType` value 2,
+  mapped to the model's `Hook90T`) is slanted 0.4 of its height, down above
+  and up below. `lineVisible=0` draws only the texts. Solid and distributed
+  dashed/dotted lines use `distributedDashPattern` (dash/gap 4 line widths).
+- Placement: `textLinePosAbove` (0,-1) or `textLinePosBelow` (4 sp + (0,1)
+  below the staff), then autoplace against the staff skyline with
+  `textLineMinDistance` 0.7 sp. The skyline is the staff ink plus trills,
+  dynamics, expressions and hairpins, **without** measure numbers, voltas or
+  tempo marks (MuseScore lays text lines in `allOtherSpanners` before them);
+  files without text lines keep the old path byte for byte.
+- `repeat65`/`repeat66`: `lineVisible=0` with `endText` « 3x » and
+  `endTextAlign center,center`; the text centre sits 1.880 sp left of the
+  repeat bar's thin stroke and 1.486 sp above the staff line.
+- `mmrest`: the text line spans the 3-measure MMRest to the system bar; its
+  end is `bar left - 1 sp + 0.1064 sp`, its axis -3.227 sp from the staff top
+  (0.7 sp above the MMRest number).
+- `part-textlines`: three lines (`Staff/1`, `System`, `Staff/2`) with
+  `endHookType 1`; the line ends 1 sp before the measure bar, the hook hangs
+  1.5 sp down and the axis is -2.255 sp (1.5 hook + 0.7 distance + 0.055
+  staff line).
+
+Measured against the 4.7.4 SVG references, relative to our own bar lines
+(tolerance 0.2 sp): `repeat65`/`repeat66` « 3x » centre -0.004..-0.005 sp
+from the reference offset to the repeat bar, vertical 0.009 sp; `mmrest`
+line end 0.001 sp, axis 0.002 sp, start 0.075 sp; `part-textlines` ends and
+hooks within 0.01 sp of their bars, axis 0.002 sp, text gaps 0.5 sp.
+
+Limits:
+
+- Arrow hooks (`HookType` 4/5) are not drawn and stay in the `omitted`
+  report; the T hook (value 3) is not distinguished from the model's
+  `Arrow`; `diagonal` is not read (no witness draws a visible diagonal).
+- Inline rich-text markup of begin/end texts is flattened to `plain()`;
+  underline/strike and the font family (only Edwin) are ignored. Legacy
+  1.x–3.x `textLineFontSize` 12 pt (10 pt from 3.02) and `textLineTextAlign`
+  are not read from legacy styles.
+- Dotted lines use the same distributed pattern with the tiny dash but are
+  drawn as flat dashes (no round caps); hooks of dashed lines are solid.
+- Text lines are laid out after all dynamics/expression directions of the
+  system (including harmony/staff text, whereas MuseScore lays them later);
+  the carried `chordChanges` label is excluded from their skyline.
+- Existing horizontal spacing differences remain: on `part-textlines` our
+  measures are 0.16 sp wider than the reference, so a start point spanning
+  two measures is 0.37 sp from the reference relative to the *end* bar
+  (0.13 sp relative to its own start bar).

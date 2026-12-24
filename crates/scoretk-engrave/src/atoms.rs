@@ -649,6 +649,7 @@ impl Default for MeasureAtom {
             hairpins: Vec::new(),
             lines: Vec::new(),
             voltas: Vec::new(),
+            text_lines: Vec::new(),
             glissandos: Vec::new(),
         }
     }
@@ -805,6 +806,8 @@ pub struct MeasureAtom {
     pub lines: Vec<LineAtom>,
     /// Volta brackets spanning this measure (`crate::volta`).
     pub voltas: Vec<crate::volta::VoltaAtom>,
+    /// Text lines spanning this measure (`crate::text_lines`).
+    pub text_lines: Vec<crate::text_lines::TextLineAtom>,
     /// Glissandos starting or ending in this measure (`crate::glissandos`).
     pub glissandos: Vec<crate::glissandos::GlissandoAtom>,
 }
@@ -5273,6 +5276,7 @@ fn compute_staff(
             hairpins: Vec::new(),
             lines: Vec::new(),
             voltas: Vec::new(),
+            text_lines: Vec::new(),
             glissandos: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
@@ -5321,6 +5325,7 @@ fn compute_staff(
     crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     crate::hairpins::attach(score, staff_index, &mut atoms);
     crate::lines::attach(score, staff_index, &mut atoms);
+    crate::text_lines::attach(score, staff_index, &mut atoms);
     crate::glissandos::attach(score, staff_index, &mut atoms);
     mark_tuplet_extents(&mut atoms);
     atoms
