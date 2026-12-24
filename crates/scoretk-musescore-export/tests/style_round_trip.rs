@@ -97,6 +97,7 @@ const NEW_KEYS: &[&str] = &[
     "minVerticalDistance",
     "skylineMinHorizontalClearance",
     "dynamicsSize",
+    "expressionFontSize",
     "dynamicsPosAbove",
     "dynamicsPosBelow",
     "longInstrumentFontSize",
@@ -138,6 +139,47 @@ const NEW_KEYS: &[&str] = &[
     "voltaAlignStartBeforeKeySig",
     "voltaAlignEndLeftOfBarline",
     "voltaMinDistance",
+    "showPageNumber",
+    "showPageNumberOne",
+    "pageNumberOddEven",
+    "showHeader",
+    "headerFirstPage",
+    "headerOddEven",
+    "evenHeaderL",
+    "evenHeaderC",
+    "evenHeaderR",
+    "oddHeaderL",
+    "oddHeaderC",
+    "oddHeaderR",
+    "showFooter",
+    "footerFirstPage",
+    "footerOddEven",
+    "evenFooterL",
+    "evenFooterC",
+    "evenFooterR",
+    "oddFooterL",
+    "oddFooterC",
+    "oddFooterR",
+    "headerFontSize",
+    "headerFontStyle",
+    "headerLineSpacing",
+    "headerFontSpatiumDependent",
+    "headerOffset",
+    "footerFontStyle",
+    "footerLineSpacing",
+    "footerFontSpatiumDependent",
+    "footerOffset",
+    "copyrightFontSize",
+    "copyrightFontStyle",
+    "copyrightLineSpacing",
+    "copyrightFontSpatiumDependent",
+    "copyrightOffset",
+    "pageNumberFontSize",
+    "pageNumberFontStyle",
+    "pageNumberLineSpacing",
+    "pageNumberFontSpatiumDependent",
+    "pageNumberOffset",
+    "staffHeaderFooterPadding",
 ];
 
 fn lire(mscx: &[u8]) -> Score {
@@ -259,6 +301,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.min_vertical_distance_sp = 0.6;
     style.skyline_min_horizontal_clearance_sp = 0.3;
     style.dynamics_size = Some(1.25);
+    style.expression_font_size = 13.0;
     style.dynamics_pos_above_sp = -1.5;
     style.dynamics_pos_below_sp = 3.5;
     style.long_instrument_font_size = 11.0;
@@ -303,6 +346,52 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.volta_min_distance_sp = 0.8;
     style.keysig_naturals = KeySigNatural::After;
     style.keysig_show_naturals_changing_sharps_flats = false;
+    style.show_page_number = false;
+    style.show_page_number_one = true;
+    style.page_number_odd_even = false;
+    style.show_header = false;
+    style.header_first_page = true;
+    style.header_odd_even = false;
+    style.even_header_l = "$P".to_owned();
+    style.even_header_c = "centre".to_owned();
+    style.even_header_r = "$c".to_owned();
+    style.odd_header_l = "$:workTitle:".to_owned();
+    style.odd_header_c = "$D".to_owned();
+    style.odd_header_r = "$n".to_owned();
+    style.show_footer = false;
+    style.footer_first_page = false;
+    style.footer_odd_even = false;
+    style.even_footer_l = "gauche".to_owned();
+    style.even_footer_c = "$C".to_owned();
+    style.even_footer_r = "$N".to_owned();
+    style.odd_footer_l = "$$".to_owned();
+    style.odd_footer_c = "droite".to_owned();
+    style.odd_footer_r = "$p".to_owned();
+    style.header_font_size = 10.0;
+    style.header_font_style = 3;
+    style.header_line_spacing = 1.2;
+    style.header_font_spatium_dependent = true;
+    style.header_offset_x_mm = 0.5;
+    style.header_offset_y_mm = 1.5;
+    style.footer_font_size = 10.5;
+    style.footer_font_style = 2;
+    style.footer_line_spacing = 1.3;
+    style.footer_font_spatium_dependent = true;
+    style.footer_offset_x_mm = 0.7;
+    style.footer_offset_y_mm = 2.5;
+    style.copyright_font_size = 8.5;
+    style.copyright_font_style = 3;
+    style.copyright_line_spacing = 1.1;
+    style.copyright_font_spatium_dependent = true;
+    style.copyright_offset_x_mm = 0.25;
+    style.copyright_offset_y_mm = 3.0;
+    style.page_number_font_size = 12.0;
+    style.page_number_font_style = 0;
+    style.page_number_line_spacing = 1.05;
+    style.page_number_font_spatium_dependent = true;
+    style.page_number_offset_x_mm = 0.1;
+    style.page_number_offset_y_mm = 2.0;
+    style.staff_header_footer_padding_sp = 1.5;
 }
 
 #[test]
@@ -403,6 +492,23 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         measure_number_pos_above_sp,
         measure_number_pos_below_sp,
         measure_number_min_distance_sp,
+        header_font_size,
+        header_line_spacing,
+        header_offset_x_mm,
+        header_offset_y_mm,
+        footer_font_size,
+        footer_line_spacing,
+        footer_offset_x_mm,
+        footer_offset_y_mm,
+        copyright_font_size,
+        copyright_line_spacing,
+        copyright_offset_x_mm,
+        copyright_offset_y_mm,
+        page_number_font_size,
+        page_number_line_spacing,
+        page_number_offset_x_mm,
+        page_number_offset_y_mm,
+        staff_header_footer_padding_sp,
     );
     same_eq!(
         avant,
@@ -435,6 +541,35 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         measure_number_h_placement,
         measure_number_v_placement,
         measure_number_align_to_barline,
+        show_page_number,
+        show_page_number_one,
+        page_number_odd_even,
+        show_header,
+        header_first_page,
+        header_odd_even,
+        even_header_l,
+        even_header_c,
+        even_header_r,
+        odd_header_l,
+        odd_header_c,
+        odd_header_r,
+        show_footer,
+        footer_first_page,
+        footer_odd_even,
+        even_footer_l,
+        even_footer_c,
+        even_footer_r,
+        odd_footer_l,
+        odd_footer_c,
+        odd_footer_r,
+        header_font_style,
+        header_font_spatium_dependent,
+        footer_font_style,
+        footer_font_spatium_dependent,
+        copyright_font_style,
+        copyright_font_spatium_dependent,
+        page_number_font_style,
+        page_number_font_spatium_dependent,
     );
 }
 

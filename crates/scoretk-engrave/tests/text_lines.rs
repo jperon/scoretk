@@ -386,3 +386,33 @@ fn a_dashed_below_line_is_dashed_and_below_the_staff() {
         "below, the hook points up towards the staff"
     );
 }
+
+/// The line's italic font, or an italic markup, selects the drawn face
+/// (`textLineFontStyle` normal, `styledef.cpp:1452`).
+#[test]
+fn an_italic_text_line_draws_the_italic_face() {
+    let mut score = witness(include_bytes!(
+        "../../../tests/corpus/v4/part-textlines.mscx"
+    ));
+    let faces = |score: &Score| -> Vec<bool> {
+        engrave(score)
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::TextLine)
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { italic, .. } => Some(italic),
+                _ => None,
+            })
+            .collect()
+    };
+    let upright = faces(&score);
+    assert!(!upright.is_empty() && upright.iter().all(|italic| !italic));
+    for spanner in &mut score.spanners {
+        if let Some(info) = spanner.text_line.as_mut() {
+            info.begin_font.italic = true;
+        }
+    }
+    let italic = faces(&score);
+    assert_eq!(italic.len(), upright.len());
+    assert!(italic.iter().all(|&italic| italic));
+}

@@ -32,10 +32,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{Hairpin, LineFont};
-use scoretk_smufl::{text_glyph, text_symbol, text_symbol_index, units_to_fixed, UPEM};
+use scoretk_smufl::{
+    text_advance, text_glyph, text_symbol, text_symbol_index, units_to_fixed, UPEM,
+};
 
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::dynamic_text::{char_advance, parse_markup, Fragment};
+use crate::dynamic_text::{parse_markup, Fragment};
 use crate::layout::{staff_len, text_font_em, PageSpec};
 use crate::style::SP;
 
@@ -180,7 +182,7 @@ impl Block {
                         (bold, italic) = style;
                     }
                     for codepoint in run.chars().filter_map(|c| u16::try_from(c).ok()) {
-                        if let Some(g) = text_glyph(codepoint, bold) {
+                        if let Some(g) = text_glyph(codepoint, bold, italic) {
                             let scale = |units: i16| i32::from(units) * em / i32::from(UPEM);
                             let [x0, y0, x1, y1] = g.bbox;
                             block.add(
@@ -194,7 +196,7 @@ impl Block {
                                 [scale(x0), -scale(y1), scale(x1), -scale(y0)],
                             );
                         }
-                        pen += char_advance(codepoint, em, bold);
+                        pen += text_advance(codepoint, em, bold, italic);
                     }
                 }
             }

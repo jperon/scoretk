@@ -291,7 +291,7 @@ pub(crate) fn system_left_indent_at(
             // text item (`systemlayout.cpp:2192-2210`); a multi-line name is
             // as wide as its widest line, not as the sum of its lines.
             name_lines(text)
-                .map(|line| text_run_width(line, em, false))
+                .map(|line| text_run_width(line, em, false, false))
                 .max()
                 .unwrap_or(0)
         })
@@ -808,8 +808,8 @@ mod tests {
         // Both lines are right-aligned on the same edge.
         use scoretk_smufl::text_advance;
         assert_eq!(
-            s_x + text_advance(u16::from(b'S'), em, false),
-            a_x + text_advance(u16::from(b'A'), em, false)
+            s_x + text_advance(u16::from(b'S'), em, false, false),
+            a_x + text_advance(u16::from(b'A'), em, false, false)
         );
 
         // The indent is the widest line, not the sum of the lines.
@@ -861,7 +861,7 @@ mod tests {
         let spec = PageSpec::default();
         let indent = system_left_indent(&spec, &staffs, true);
         let em = crate::layout::text_font_em(&spec, spec.long_instrument_font_size, true);
-        let name_width = text_run_width("Choir", em, false);
+        let name_width = text_run_width("Choir", em, false, false);
         assert!(indent >= name_width + spec.instrument_name_offset + AKKOLADE_WIDTH);
         let mut out = DisplayList::new(0);
         let system = system(3);
@@ -1112,7 +1112,7 @@ mod tests {
             let indent = system_left_indent(&spec, &staffs, true);
             let em = expected;
             assert!(
-                indent >= text_run_width("Violon", em, false) + spec.instrument_name_offset,
+                indent >= text_run_width("Violon", em, false, false) + spec.instrument_name_offset,
                 "the indent must reserve the lyric-sized name"
             );
         }

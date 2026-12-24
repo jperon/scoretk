@@ -29,6 +29,7 @@ pub mod connectorinfowriter;
 pub mod context;
 pub mod measurewrite;
 pub mod staffwrite;
+pub mod style_header_footer;
 pub mod stylewrite;
 pub mod twrite;
 pub mod vframewrite;

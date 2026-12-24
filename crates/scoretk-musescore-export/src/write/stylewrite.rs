@@ -476,6 +476,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.skyline_min_horizontal_clearance_sp,
         defaults.skyline_min_horizontal_clearance_sp,
     );
+    number_if_changed(
+        xml,
+        "expressionFontSize",
+        style.expression_font_size,
+        defaults.expression_font_size,
+    );
     if style.dynamics_size != defaults.dynamics_size {
         if let Some(value) = style.dynamics_size {
             xml.tag("dynamicsSize", &number(value));
@@ -736,6 +742,9 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.staff_text_pos_below_sp,
         defaults.staff_text_pos_below_sp,
     );
+
+    // Header/footer/copyright/page-number styles (`style_header_footer.rs`).
+    super::style_header_footer::write_header_footer_properties(xml, style);
 
     // `musicalTextFont` (`styledef.cpp:591`) is not written: see the function
     // documentation.

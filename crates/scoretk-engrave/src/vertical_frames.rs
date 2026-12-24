@@ -301,7 +301,7 @@ fn text_lines(
         // An empty line still has a box, from its ascent down to the descent
         // of the font (`textlayout.cpp:308-310`).
         if !run.is_empty() {
-            height = baseline + text_descent(&run, em);
+            height = baseline + text_descent(&run, em, false);
         } else if index > 0 {
             height = height.max(baseline - em * (EDWIN_ASCENT - EDWIN_DESCENT) / 1000);
         }
@@ -371,16 +371,16 @@ impl Cursor {
             Previous::Frame(gap) => gap + frame.top_gap,
             Previous::System(min_bottom) => frame.top_gap.max(min_bottom + PADDING_TO_NOTATION),
         });
-        let end = spec.page_height - spec.margin_bottom;
+        let end = spec.page_bottom(self.page);
         let y = match distance {
             Some(distance) if !self.forced && self.bottom + distance + frame.height < end => {
                 self.bottom + distance
             }
             Some(_) => {
                 self.page += 1;
-                spec.margin_top
+                spec.margin_top + spec.header_extra(self.page)
             }
-            None => spec.margin_top,
+            None => spec.margin_top + spec.header_extra(self.page),
         };
         self.bottom = y + frame.height;
         self.previous = Some(Previous::Frame(frame.bottom_gap));
@@ -390,14 +390,16 @@ impl Cursor {
 
     /// Places a system, `gap` below a preceding system, and returns its y.
     fn system(&mut self, spec: &PageSpec, ink: Ink, gap: i32) -> i32 {
-        // `pagelayout.cpp:186-201`.
-        let first = spec.staff_upper_border.max(ink.min_top);
+        // `pagelayout.cpp:186-201`: a header adds its extension and padding
+        // to the first system's distance (`:199-201`).
+        let extra = spec.header_extra(self.page);
+        let first = spec.staff_upper_border.max(ink.min_top + extra);
         let distance = self.previous.map(|previous| match previous {
             Previous::Frame(gap) => gap.max(ink.min_top + PADDING_TO_NOTATION),
             Previous::System(_) => gap,
         });
         let clearance = ink.min_bottom.max(spec.staff_lower_border);
-        let end = spec.page_height - spec.margin_bottom;
+        let end = spec.page_bottom(self.page);
         let y = match distance {
             Some(distance)
                 if !self.forced && self.bottom + distance + ink.height + clearance < end =>
@@ -406,7 +408,8 @@ impl Cursor {
             }
             Some(_) => {
                 self.page += 1;
-                spec.margin_top + first
+                let extra = spec.header_extra(self.page);
+                spec.margin_top + spec.staff_upper_border.max(ink.min_top + extra)
             }
             None => spec.margin_top + first,
         };

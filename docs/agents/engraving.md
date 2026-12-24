@@ -6280,6 +6280,38 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
 
+## 97. Real Edwin italic faces
+
+**Source.** `Edwin-Italic.otf` and `Edwin-BdIta.otf`, tag v4.7.4, OFL 1.1;
+`scripts/gen-edwin-subset.py` emits one `const` table per face into
+`scoretk-smufl/src/text.rs` (same code points, shared edge table).
+
+**Rule.** Text lookup takes `(bold, italic)`: a text drawn in italic is
+measured in italic, and the raster backend and SVG outlines draw that face.
+Italic defaults come from `style/styledef.cpp`: hairpin `:293`, tuplet `:731`,
+dynamics text `:1117`, expression `:1132`, measure number `:1213`, multimeasure
+rest range `:1256`, glissando `:1491`. A segment text is italic when its style
+is Expression or all its non-blank fragments are (`italic_text.rs`), which
+covers `<StaffText><style>expression</style>`.
+Text lines take italic from their font or from a wholly italic markup
+(`textLineFontStyle` is normal, `:1452`), and the texts of wedge hairpins from
+their markup fragments (italic by default) or the hairpin's own font; both are
+measured with the face they are drawn in.
+
+The cap height turning a top anchor into a baseline stays on the upright face:
+italic digits are a few units taller, which gave neighbouring measure numbers
+different baselines.
+
+**Limits.** Mixed rich text (`<i>` on part of a string) is drawn with the face
+of its element style; file overrides of `expressionFontStyle`, and the italic
+bit of the volta, tempo, rehearsal and staff text styles, are not applied; no
+kerning. `tests/corpus/v4/expression-1.mscx` measure 4 (mixed text) stays
+upright.
+
+**Expression size.** `StyleSettings::expression_font_size` is 10 pt
+(`styledef.cpp:1129`), 11 pt for files older than 3.02
+(`legacy-style-defaults-v{1,2,3}.mss`); `<expressionFontSize>` wins.
+
 ## 98. Soufflets en coin portant un texte (engrave-hairpin-text)
 
 `crates/scoretk-engrave/src/hairpin_text.rs` ; test
@@ -6309,8 +6341,7 @@ Limites :
 - pas de crénage (GPOS) entre glyphes, d'où l'écart de 0,06 sp ci-dessus ;
 - « MScore Text » (fichiers 1.x à 3.0x) n'est pas embarquée : Leland Text la
   remplace (« mf » 2,81 sp au lieu de 2,65) ;
-- la police de texte demandée n'est pas embarquée (Edwin) et l'italique garde
-  les avances romaines ;
+- la police de texte demandée n'est pas embarquée (Edwin la remplace) ;
 - pas de texte de continuation sur un soufflet coupé : le modèle ne porte pas
   `continueText` pour un coin ;
 - un balisage autre que `sym`, `b`, `i` reste non gravé et déclaré ;
@@ -6575,6 +6606,184 @@ volta, et point de départ de `transpose_semitones`.
 - L'intervalle de `transpose_semitones`, unique pour la partition, est choisi
   d'après la première armure écrite rencontrée.
 
+## 104. Annotations à un instant sans note (engrave-timetick-annotations)
+
+`crates/scoretk-engrave/src/timetick.rs` ; tests `tests/timetick.rs`.
+
+Constat : `tests/corpus/v3/timesig-05.mscx`, mesure 10 (ordinal 9), blanche
+pointée au temps 1 et accord `G7` à `<location><fractions>-1/4</fractions>`
+(tick 1/2, soit les 2/3 de la mesure 3/4), sans note ni silence à ce tick.
+Le lecteur est juste (`<offset>2</offset>` en MusicXML) ; la perte venait de
+`atoms.rs` : le segment `ChordRest` vide portant `G7` existait dans la grille,
+mais le filtre `next_tick` ne regardait que les segments avec un accord/silence,
+si bien que le segment du début courait jusqu'à la fin de mesure et que la base
+de `G7` valait la fin de mesure (le symbole se dessinait sur la barre).
+
+Règle portée du C++ 4.7.4 (`timetick.rs`) :
+
+- **Segment `ChordRest` vide portant des annotations** (ce que créent les
+  lecteurs 3.x/4.x à `<location>` avant une annotation) : c'est un segment
+  actif pour MuseScore (`Measure::computeTicks`,
+  `dom/measure.cpp:3423-3429` ; `Segment::isActive`, `dom/segment.h:135` ;
+  `Segment::allElementsInvisible` renvoie toujours faux pour un `ChordRest`,
+  `dom/segment.cpp:1360-1368`). `HorizontalSpacing` le garde
+  (`horizontalspacing.cpp:262-331`) et lui donne une durée : il coupe la durée
+  du segment précédent, ce qui distribue la largeur de la mesure par ticks
+  (pas de changement de largeur totale) ; un tel segment sans élément est un
+  ressort (`shared_measures`, `stretch_budget`) et sa largeur suit
+  `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`, y compris
+  la branche « polyrythmie » `prevShortestCR < shortestCR` avec
+  `Segment::shortestChordRest`, `dom/segment.cpp:2905-2922`).
+- **Segment `TimeTick`** (Capella/Finale, `capella-import/src/convert.rs:952`,
+  `finale-import/src/reader.rs:1024`) : non actif (`dom/segment.h:135`),
+  `HorizontalSpacing::ignoreSegmentForSpacing` l'ignore
+  (`horizontalspacing.cpp:328-331`) ; `MeasureLayout::layoutTimeTickAnchors`
+  (`measurelayout.cpp:3038-3082`) le place dans le segment `ChordRest` de
+  référence : `ref.x + width * (relativeTick / refSegDuration)`, `width` étant
+  `nextSeg.x - ref.x` (prochain `ChordRest` actif, sinon barline, sinon la
+  largeur du segment de référence). `SharedMeasure::xs` ayant déjà subi la
+  justification, `timetick::shared_x` applique la même fraction aux `xs`
+  justifiés (`reference` et `next`).
+- **Soufflets et lignes** : `Spanner::startSegment`/`endSegment`
+  (`dom/spanner.cpp:1073-1124`) crée un `TimeTick` à un tick sans
+  `ChordRest` ; `start_anchor`/`end_anchor` de `hairpins.rs` calculent donc un
+  `Anchor` pour un tick situé dans une durée (et `HairpinPage::x` passe par
+  `timetick::shared_x`). Les mêmes ancres servent aux ottavas, pédales et
+  trilles (`lines.rs`), et aux directions (`DirectionAtom::time` dans
+  `layout.rs`).
+
+Câblage : `MeasureAtom::timing` (`SegmentTiming`: indices des `TimeTick` et des
+`ChordRest` à annotations seuls), `DirectionAtom::time`, `HairpinAnchor::time`,
+`start_anchor` (`hairpins.rs`), `shared_measures`/`stretch_budget`
+(`layout.rs`), `inject_system_directions` (`atoms.rs`). Les segments sans
+annotation gardent exactement leur ancienne règle : une mesure sans annotation
+n'a ni `time_ticks` ni `annotation_chords` et sa largeur ne change pas.
+
+Tests (`tests/timetick.rs`, 4 tests) : accord `G7` au milieu d'une blanche
+pointée en 3/4 (X = 2/3 du segment, largeur égale à la mesure sans
+annotation) ; nuance `mf` au milieu d'une ronde (X = milieu, largeur égale) ;
+`TimeTick` + nuance au milieu d'une ronde (même X dessiné que le segment
+`ChordRest` vide) ; soufflet `1/2 -> 3/4` dans une ronde (deux ancres
+temporelles, trait dans la mesure). Vérifiés : `cargo test -p
+scoretk-engrave --lib` (331), `timetick` (4), `hairpins` (23), `lines` (22),
+`justification` (1), `text_lines` (5), `directions_dynamics` (6),
+`squeeze_system` (4).
+
+Témoin `timesig-05` face à `timesig-05-1.svg` (rendu 1100 px, 9,24 px/sp,
+écart d'encre mesuré entre les symboles `C` et `G7`) : avant 25,44 sp contre
+16,78 sp dans la référence (+8,66 sp) ; après 17,00 sp (+0,22 sp). Les
+positions de barres de la mesure 10 sont identiques avant/après (x SVG 45410
+et 72680) : aucune largeur de mesure n'a changé.
+
+Corpus : seuls deux fichiers `.mscx` v3/v4 ont une annotation précédée d'un
+`<location>` (`layout_elements.mscx` et `timesig-05.mscx`) ; aucun fichier du
+corpus ne porte `<timeTick>`. `layout_elements` : le `RehearsalMark` B de la
+mesure 7 (au milieu d'un silence) passe de la fin de mesure à 0,844 de la
+mesure, contre 0,838 dans la référence ; l'accord (`Harmony`) de la mesure 8
+passe aussi dans la mesure (0,37 contre 0,235 dans la référence, écart dû au
+modèle importé de cette mesure multi-portées qui mélange les segments des
+deux portées, hors de ce correctif).
+
+Limites : `text_lines.rs` choisit encore le premier `ChordRest` à partir du
+tick (pas d'ancre `TimeTick` pour les lignes de texte) ; les ancres
+temporelles de `timetick.rs` résolvent le tick dans les segments du modèle, pas
+pour un éventuel `TimeTick` virtuel d'un tick situé après le dernier segment.
+
+## 105. En-têtes et pieds de page (engrave-header-footer)
+
+**Règle** (`engraving/rendering/score/headerfooterlayout.cpp`, 4.7.4) :
+la page a trois zones (gauche, centre, droite) et un en-tête et un pied
+distincts ; `showHeader`/`showFooter`, `headerFirstPage`/`footerFirstPage`
+et `headerOddEven`/`footerOddEven` choisissent les chaînes
+`oddHeaderL/C/R`, `evenHeaderL/C/R`, `oddFooterL/C/R`,
+`evenFooterL/C/R` pour `n = page + 1 + pageNumberOffset`
+(`:44-67`) ; la première page n'a d'en-tête/pied que si
+`…FirstPage` est vrai. Chaque zone est un texte aligné à gauche, centré ou
+à droite dans la largeur imprimable (`:76-148`, `textlayout.cpp:174-232`) et
+accroché au haut du bloc de texte de page (`page.tm()`), ou à son bas
+(`page.height - page.bm()`), puis décalé de `headerOffset`/`footerOffset`
+(en millimètres, multipliés par DPMM dans `styleValue` ; `offset` y est en
+millimètres bruts dans `headerExtension`/`footerExtension`, `:445-490`).
+Les macros sont remplacées bloc par bloc (`replaceTextMacros`,
+`:246-408`) : `$p` (numéro sauf première page), `$P` (toutes pages), `$N`
+(numéro si plusieurs pages), `$n` (nombre de pages), `$i`/`$I` (nom de
+partie), `$c`/`$C` (copyright, `$C` seulement page 1), `$D` (date de
+création), `$d`, `$m`, `$M`, `$f`, `$F`, `$v`, `$r`, `$$` et `$:tag:`
+(les champs `ScoreMetadata` : `copyright`, `creationDate`, `workNumber`,
+`workTitle`, `movementNumber`, `movementTitle`, `composer`, `lyricist`,
+`poet`, `translator`, `arranger`, `source`, `platform`, `subtitle`,
+`mscVersion`). `$c`/`$C`/`$:copyright:` prennent le style `copyright*` et
+`$p`/`$P`/`$n`/`$N` le style `pageNumber*` (`formatForMacro`, `:411-425`) ;
+le reste garde le style de l'en-tête ou du pied. Les chaînes vides après
+expansion suppriment la zone, sauf lignes vides quand une autre ligne est
+non vide (`:150-195`). `headerExtension`/`footerExtension` réservent
+`max(0, hauteur du texte - offset y)` en plus de
+`staffHeaderFooterPadding` (1 sp) : le premier système d'une page descend
+de `headerExtension + padding` (`pagelayout.cpp:177,199-201`) et le test de
+saut de page, la justification et `distributeStaves` retirent
+`footerExtension + padding` du bas de page (`:136-138,253-275,702`). La
+fraction réservée est refaite après connaître le nombre de pages pour
+`$n`/`$N` (`scorepageviewlayout.cpp:256-262`).
+
+**Styles et héritage** (`styledef.cpp:464-466,593-611,1547-1611`,
+`rw/compat/compatutils.cpp:773-818`, `legacy-style-defaults-v{1,2,3,302}.mss`) :
+les champs ajoutés à `StyleSettings` (booléens, six chaînes par en-tête/pied,
+tailles/styles/interlignes/dépendance au spatium/offsets des quatre styles
+`header*`, `footer*`, `copyright*`, `pageNumber*`, `staffHeaderFooterPadding`)
+sont lus par `style.rs`/`style_header_footer.rs`, écrits par
+`write/style_header_footer.rs`, testés dans `style_round_trip.rs`. Les
+défauts 4.7.4 ont l'en-tête `$p` aux bords et le copyright `$C` au pied ;
+v1–v3 ont `showHeader=0`, `$p` dans `evenFooterL`/`oddFooterR`, le copyright
+`$:copyright:` au centre et 8 pt à 5 mm du bas ; v302 a le `$p` dans
+l'en-tête (11 pt gras) et le copyright au pied (9 pt, 5 mm). Pour
+`mscVersion < 440`, `map_header_footer_styles` recopie les styles
+header/footer dans copyright/pageNumber selon la présence de `$[cC]` et
+`$[pPnN]` ; pour `<= 114`, `showPageNumberOne` transforme les bords du pied
+en `$P` (`read114.cpp:3105-3108`). `showPageNumber` et
+`pageNumberOddEven` sont lus/écrits mais, en 4.7.4, seuls les booléens
+`header*/footer*` et les macros pilotent la mise en page.
+
+**Option** : `EngraveOptions::header_footer` (faux par défaut, inactif en
+géométrie écran et en mode horizontal `one_system_per_page`) ; façade
+`EngraveOptions`, CLI `--svg-header-footer`, wasm `headerFooter?` (ajout
+facultatif) et `scripts/oracle/engrave/ours.sh`. Options absentes ou fausses :
+SVG identique octet pour octet (tests `engrave_header_footer.rs`,
+`header_footer.rs`).
+
+**Limites** :
+
+- valeurs hors modèle : `$f`/`$F` (chemin), `$d` (date du jour), `$m`/`$M`
+  (date de fichier), `$i`/`$I` (`partName` d'excerpt), `$v`/`$r`
+  (`programVersion`/`programRevision`) et tout tag inconnu donnent une chaîne
+  vide ; `$t`/`$T` ne sont pas dans le C++ 4.7.4 et restent donc littéraux
+  (`$t`), comme la branche par défaut ;
+- pas d'horloge ni de chemin de fichier (bibliothèque portable) ;
+- les polices de texte demandées ne sont pas embarquées : Edwin remplace
+  FreeSerif/les faces absentes ; les attributs de cadre, couleur, alignement et le balisage riche
+  de l'en-tête ne sont pas gravés ;
+- `<page-offset>` (`Score::pageNumberOffset`) n'est pas porté par le modèle
+  (`pageNumberOffset` reste 0) ;
+- les offsets `copyrightOffset`/`pageNumberOffset` sont modélisés et écrits
+  mais, comme dans `HeaderFooterLayout::formatForMacro`, ne décalent pas les
+  fragments de macro ;
+- `PageSpec` ne porte que les marges impaires : un style à marges paires
+  différentes ne décale pas le texte du pied de page indépendamment du
+  système.
+
+**Mesures** (rendu 1100 px de large, boîtes d'encre du bas de page en pixels,
+notre / référence MuseScore 4.7.4) : `moonlight` page 4 (notre page 3)
+`(53,1465,60,1475)` / `(52,1466,58,1475)`, page 3 `(1041,1465,1048,1475)` /
+`(1042,1466,1047,1475)` — le « 4 » manquant est à gauche, le « 3 » à droite ;
+`testTboxWords1` pages 1–3 : copyright centré seul puis numéros « 2 » à
+gauche et « 3 » à droite, `(53,1462,583,1476)` / `(53,1463,577,1476)` pour la
+page 2 (largeur d'Edwin environ 6 px plus large que FreeSerif à cette
+échelle). Notre gravure de `moonlight` compte 6 pages (« 2 » à « 6 ») contre
+5 références dans `oracle-base17` (écart de pagination antérieur à l'option ;
+la répartition ne change pas avec `header_footer` sur ces témoins, extension
+nulle car l'offset v3 de 5 mm dépasse la hauteur du texte de 8 pt). L'effet
+de la réservation est vérifié synthétiquement : un score 4.x à deux systèmes
+qui tient avec 64 unités de marge passe de 1 à 2 pages quand le copyright
+de pied (extension + 1 sp de padding) est activé.
 
 ## 107. Changement d'instrument : texte, armure répétée, hauteur écrite (engrave-instrument-change, 2026-12-24)
 

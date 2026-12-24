@@ -210,6 +210,10 @@ pub struct EngraveOptions {
     /// Measures to engrave, by 0-based index in `Score::measures`, with an
     /// exclusive `end`. `None` engraves the whole score.
     pub measure_range: Option<MeasureRange>,
+    /// Draw page headers, footers, copyright and page numbers in page mode
+    /// (`engraving/rendering/score/headerfooterlayout.cpp`). False by default:
+    /// the SVG stays byte for byte the same as before this option.
+    pub header_footer: bool,
 }
 
 impl Default for EngraveOptions {
@@ -233,6 +237,7 @@ impl Default for EngraveOptions {
             part_mag_percent: Vec::new(),
             exclude_parts: Vec::new(),
             measure_range: None,
+            header_footer: false,
         }
     }
 }
@@ -324,6 +329,7 @@ mod tests {
         assert!(options.part_mag_percent.is_empty());
         assert!(options.exclude_parts.is_empty());
         assert_eq!(options.measure_range, None);
+        assert!(!options.header_footer);
         assert!(options.part_shown(0) && options.part_shown(7));
     }
 

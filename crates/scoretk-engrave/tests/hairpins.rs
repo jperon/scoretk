@@ -540,12 +540,31 @@ fn a_line_hairpin_is_its_text_and_dashes_on_one_axis() {
         .filter_map(|i| match i.geometry {
             Geometry::Text {
                 codepoint, x, size, ..
-            } => Some(x + scoretk_smufl::text_advance(codepoint, size, false)),
+            } => Some(x + scoretk_smufl::text_advance(codepoint, size, false, true)),
             _ => None,
         })
         .max()
         .unwrap();
     near(lines[0].x1, right + SP / 2);
+    // "cresc." advances in the italic face (`hairpinFontStyle`,
+    // `styledef.cpp:293`), which differs from the upright one.
+    let width = |italic| scoretk_smufl::text_width("cresc.", 4096, false, italic);
+    assert_ne!(width(true), width(false));
+    let pens: Vec<(i32, i32)> = page
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Hairpin)
+        .filter_map(|i| match i.geometry {
+            Geometry::Text { x, size, .. } => Some((x, size)),
+            _ => None,
+        })
+        .collect();
+    let last_advance = pens[5].0 - pens[0].0;
+    let expected = scoretk_smufl::text_width("cresc", pens[0].1, false, true);
+    assert!(
+        (last_advance - expected).abs() <= 3,
+        "{last_advance} {expected}"
+    );
     near(lines[0].x2 - lines[0].x1, 6 * WIDTH);
     let gap = lines[1].x1 - lines[0].x2;
     assert!((gap - 9 * WIDTH).abs() < 2 * WIDTH, "{gap}");

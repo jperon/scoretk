@@ -99,20 +99,20 @@ pub(crate) fn name_changes(score: &Score, part: &Part) -> Vec<(usize, String, St
 }
 
 /// Explicit font size (hundredths of a point) and bold flag carried by a
-/// MuseScore `RichText`, with the style default as fallback.
+/// MuseScore `RichText`; `None` leaves the size to the style.
 ///
 /// // The 3.x reader stores `<size>12</size>` and `<bold>1</bold>` in the
 /// base `TextFormat` of every fragment (`annotations.rs`, mirroring
 /// `TRead::readProperties(TextBase*)`, `rw/read400/tread.cpp:4482-4512`); the
 /// 3.x `StaffText` of `testMultiInstrumentPart3` is the witness. The
 /// engraver used to draw only the style's normal 10 pt face.
-pub(crate) fn text_format(text: &RichText, default_size: f64, default_bold: bool) -> (i32, bool) {
+pub(crate) fn text_format(text: &RichText, default_bold: bool) -> (Option<i32>, bool) {
     let first = text.fragments().first().map(|fragment| &fragment.format);
     let size = first
         .and_then(|format| format.font_size)
-        .unwrap_or(default_size);
+        .map(|size| (size * 100.0).round() as i32);
     let bold = default_bold || first.is_some_and(|format| format.bold);
-    ((size * 100.0).round() as i32, bold)
+    (size, bold)
 }
 
 /// Vertical style position of a free text direction.
@@ -153,6 +153,7 @@ pub(crate) fn place_text(
     baseline: i32,
     size_c: i32,
     bold: bool,
+    italic: bool,
     spec: &PageSpec,
     staff_mag: i32,
 ) {
@@ -168,11 +169,12 @@ pub(crate) fn place_text(
             logical,
             advance,
             spec.printable_width,
+            italic,
         ));
     }
     let widest = lines
         .iter()
-        .map(|line| text_run_width(line, advance, bold))
+        .map(|line| text_run_width(line, advance, bold, italic))
         .max()
         .unwrap_or(0);
     let left = spec.margin_left;
@@ -189,6 +191,7 @@ pub(crate) fn place_text(
             line_baseline,
             em,
             bold,
+            italic,
             0,
             staff_mag,
         );

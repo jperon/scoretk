@@ -516,9 +516,10 @@ fn distribute_without_spread(
         }
     }
     let last = *on_page.last().unwrap();
-    // `pagelayout.cpp:139,257-264`: the page ends at its bottom margin and
-    // the last system reserves `max(minBottom, staffLowerBorder)`.
-    let bottom = spec.page_height - spec.margin_bottom;
+    // `pagelayout.cpp:139,257-264,702`: the page ends at its bottom margin
+    // (less the footer reservation) and the last system reserves
+    // `max(minBottom, staffLowerBorder)`.
+    let bottom = spec.page_bottom(page);
     let last_staff_height = systems[last]
         .visible_staves
         .last()
@@ -604,9 +605,10 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
         .and_then(|&index| staffs.get(index))
         .map_or(STAFF_HEIGHT, StaffInfo::height);
     let last_bottom = last.y + last.staff_offsets.last().copied().unwrap_or(0) + last_staff_height;
-    // `pagelayout.cpp:139,257-264`: bottom margin, then the larger of the
-    // system's lyric ink and `staffLowerBorder`.
-    let bottom = spec.page_height - spec.margin_bottom;
+    // `pagelayout.cpp:139,257-264,702`: bottom margin (less the footer
+    // reservation), then the larger of the system's lyric ink and
+    // `staffLowerBorder`.
+    let bottom = spec.page_bottom(page);
     let last_index = systems.iter().rposition(|system| system.page == page);
     let (last_bottom, clearance) = last_index
         .and_then(|index| crate::vertical_frames::trailing(spec, systems, index))

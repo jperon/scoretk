@@ -778,6 +778,7 @@ interface EngraveOptions {
   adjustPageHeight?: boolean;
   oneSystemPerPage?: boolean;
   hideEmptyStaves?: boolean;
+  headerFooter?: boolean;     // page headers/footers/copyright/page numbers (page mode only)
   transposeSemitones?: number;
   partSizes?: Record<string, number>; // 0-based part index → percent
   excludeParts?: number[]; // 0-based part indices to leave out of the engraving
