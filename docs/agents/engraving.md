@@ -5125,8 +5125,6 @@ Limits:
 - The first staff stays 3.4 sp lower: the tempo is stacked above the first
   dynamic where MuseScore puts it to its left.
 - A `VBox`'s `bottomGap`, spacers and fixed down distances are not modelled.
-- The `.mscx` writer does not write `enableVerticalSpread`,
-  `frameSystemDistance` or `dynamicsPos*`.
 
 ## 79. Figured bass
 

@@ -32,6 +32,7 @@ use scoretk_core::model::{
 use crate::text::{markup, number};
 use crate::write::context::WriteContext;
 use crate::write::measurewrite::write_measure;
+use crate::write::stylewrite::write_style_properties;
 use crate::write::twrite::write_instrument;
 use crate::xmlwriter::XmlWriter;
 
@@ -124,6 +125,7 @@ pub(crate) fn write_style(xml: &mut XmlWriter, style: &StyleSettings) {
     if style.min_empty_measures != StyleSettings::for_version(4).min_empty_measures {
         xml.tag("minEmptyMeasures", &style.min_empty_measures.to_string());
     }
+    write_style_properties(xml, style);
     xml.end_element();
 }
 

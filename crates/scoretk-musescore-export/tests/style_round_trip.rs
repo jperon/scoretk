@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Round trip of the `<Style>` keys written by `write_style_properties`.
+//!
+//! The point properties (`lyricsPosBelow`, `dynamicsPosAbove`,
+//! `dynamicsPosBelow`) are written as `<key x="0" y="…"/>` like
+//! `MStyle::save` (`rw/xmlwriter.cpp:168-171`), but `read4xx::style::apply`
+//! (`read4xx/style.rs:38-41`) only passes `child.text()` to `set_value`, so it
+//! does not read those attributes yet. The tests below assert the written form
+//! and keep the exact round-trip assertion as an ignored test.
+
+use std::fs;
+use std::path::Path;
+
+use scoretk_core::model::{Score, StyleSettings};
+use scoretk_musescore_import::MsczContainer;
+
+const NEW_KEYS: &[&str] = &[
+    "pagePrintableWidth",
+    "staffUpperBorder",
+    "staffLowerBorder",
+    "staffDistance",
+    "instrumentNameOffset",
+    "akkoladeDistance",
+    "minSystemDistance",
+    "maxSystemDistance",
+    "enableVerticalSpread",
+    "spreadSystem",
+    "spreadSquareBracket",
+    "spreadCurlyBracket",
+    "minSystemSpread",
+    "maxSystemSpread",
+    "minStaffSpread",
+    "maxStaffSpread",
+    "maxAkkoladeDistance",
+    "maxPageFillSpread",
+    "lyricsPosBelow",
+    "lyricsMinTopDistance",
+    "lyricsMinBottomDistance",
+    "lyricsMinDistance",
+    "lyricsLineHeight",
+    "lyricsDashMinLength",
+    "lyricsDashMaxLength",
+    "lyricsDashForce",
+    "lyricsMelismaPad",
+    "lyricsDashPad",
+    "lyricsDashLineThickness",
+    "lyricsDashYposRatio",
+    "frameSystemDistance",
+    "minMeasureWidth",
+    "systemHeaderTimeSigDistance",
+    "minNoteDistance",
+    "barNoteDistance",
+    "barAccidentalDistance",
+    "noteBarDistance",
+    "spacingDensity",
+    "measureSpacing",
+    "accidentalNoteDistance",
+    "dotNoteDistance",
+    "dotDotDistance",
+    "lastSystemFillLimit",
+    "smallStaffMag",
+    "mmRestNumberPos",
+    "mmRestBetweenStaves",
+    "mmRestNumberMaskHBar",
+    "enableIndentationOnFirstSystem",
+    "firstSystemIndentationValue",
+    "minVerticalDistance",
+    "skylineMinHorizontalClearance",
+    "dynamicsSize",
+    "dynamicsPosAbove",
+    "dynamicsPosBelow",
+    "longInstrumentFontSize",
+    "shortInstrumentFontSize",
+    "tempoFontSize",
+    "tempoFontStyle",
+    "measureNumberFontSpatiumDependent",
+    "measureNumberFontStyle",
+    "mmRestShowMeasureNumberRange",
+    "mmRestRangeBracketType",
+    "mmRestRangeFontStyle",
+    "rehearsalMarkFontSize",
+    "rehearsalMarkFontStyle",
+    "rehearsalMarkFramePadding",
+    "rehearsalMarkFrameWidth",
+    "rehearsalMarkMinDistance",
+    "tempoMusicalSymbolSize",
+    "musicalTextFont",
+];
+
+fn lire(mscx: &[u8]) -> Score {
+    let container = MsczContainer::from_bytes(mscx).expect("conteneur");
+    scoretk_musescore_import::read::read_score(&container).expect("lecture")
+}
+
+fn corpus(name: &str) -> Vec<u8> {
+    let racine = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("tests")
+        .join("corpus");
+    fs::read(racine.join(name)).expect("corpus")
+}
+
+fn partition_4x() -> Score {
+    let mscx = br#"<museScore version="4.00">
+      <Score>
+        <Division>480</Division>
+        <Part><Staff id="1"/></Part>
+        <Staff id="1"><Measure><voice><Rest>
+          <durationType>measure</durationType>
+        </Rest></voice></Measure></Staff>
+      </Score>
+    </museScore>"#;
+    lire(mscx)
+}
+
+fn contains_tag(xml: &str, name: &str) -> bool {
+    xml.contains(&format!("<{name}>")) || xml.contains(&format!("<{name} "))
+}
+
+macro_rules! same_f64 {
+    ($avant:expr, $apres:expr, $($field:ident),+ $(,)?) => {
+        $(
+            assert!(
+                ($avant.engraving.style.$field - $apres.engraving.style.$field).abs() < 1e-6,
+                concat!(stringify!($field), ": {} -> {}"),
+                $avant.engraving.style.$field,
+                $apres.engraving.style.$field
+            );
+        )+
+    };
+}
+
+macro_rules! same_eq {
+    ($avant:expr, $apres:expr, $($field:ident),+ $(,)?) => {
+        $(
+            assert_eq!(
+                $avant.engraving.style.$field,
+                $apres.engraving.style.$field,
+                stringify!($field)
+            );
+        )+
+    };
+}
+
+fn set_non_standard(style: &mut StyleSettings) {
+    style.page_printable_width_in = 7.2;
+    style.staff_upper_border_sp = 7.5;
+    style.staff_lower_border_sp = 7.25;
+    style.staff_distance_sp = 7.25;
+    style.instrument_name_offset_sp = 1.25;
+    style.akkolade_distance_sp = 7.5;
+    style.min_system_distance_sp = 9.0;
+    style.max_system_distance_sp = 16.0;
+    style.enable_vertical_spread = false;
+    style.spread_system = 2.75;
+    style.spread_square_bracket = 1.35;
+    style.spread_curly_bracket = 1.25;
+    style.min_system_spread_sp = 9.25;
+    style.max_system_spread_sp = 30.0;
+    style.min_staff_spread_sp = 3.75;
+    style.max_staff_spread_sp = 21.0;
+    style.max_akkolade_distance_sp = 7.25;
+    style.max_page_fill_spread_sp = 6.5;
+    style.lyrics_pos_below_sp = 2.5;
+    style.lyrics_min_top_distance_sp = 1.25;
+    style.lyrics_min_bottom_distance_sp = 1.75;
+    style.lyrics_min_distance_sp = 0.3;
+    style.lyrics_line_height = 1.2;
+    style.lyrics_dash_min_length_sp = 0.45;
+    style.lyrics_dash_max_length_sp = 0.7;
+    style.lyrics_dash_force = false;
+    style.lyrics_melisma_pad_sp = 0.25;
+    style.lyrics_dash_pad_sp = 0.08;
+    style.lyrics_dash_line_thickness_sp = 0.12;
+    style.lyrics_dash_y_pos_ratio = 0.6;
+    style.frame_system_distance_sp = 7.5;
+    style.min_measure_width_sp = 9.5;
+    style.system_header_time_sig_distance_sp = 2.5;
+    style.min_note_distance_sp = 0.4;
+    style.bar_note_distance_sp = 1.4;
+    style.bar_accidental_distance_sp = 0.8;
+    style.note_bar_distance_sp = 1.7;
+    style.spacing_density = 1.2;
+    style.measure_spacing = 1.7;
+    style.accidental_note_distance_sp = 0.3;
+    style.dot_note_distance_sp = 0.6;
+    style.dot_dot_distance_sp = 0.7;
+    style.last_system_fill_limit = 0.45;
+    style.small_staff_mag = 0.85;
+    style.mm_rest_number_pos_sp = -0.75;
+    style.mm_rest_between_staves = false;
+    style.mm_rest_number_mask_h_bar = false;
+    style.enable_indentation_on_first_system = false;
+    style.first_system_indentation_sp = 3.5;
+    style.min_vertical_distance_sp = 0.6;
+    style.skyline_min_horizontal_clearance_sp = 0.3;
+    style.dynamics_size = Some(1.25);
+    style.dynamics_pos_above_sp = -1.5;
+    style.dynamics_pos_below_sp = 3.5;
+    style.long_instrument_font_size = 11.0;
+    style.short_instrument_font_size = 9.0;
+    style.tempo_font_size = 13.0;
+    style.tempo_font_style = 3;
+    style.measure_number_font_spatium_dependent = true;
+    style.measure_number_font_style = 0;
+    style.mm_rest_show_measure_number_range = true;
+    style.mm_rest_range_bracket_type = 1;
+    style.mm_rest_range_font_style = 0;
+    style.rehearsal_mark_font_size = 15.0;
+    style.rehearsal_mark_font_style = 0;
+    style.rehearsal_mark_frame_padding_sp = 0.6;
+    style.rehearsal_mark_frame_width_sp = 0.2;
+    style.rehearsal_mark_min_distance_sp = 0.65;
+    style.tempo_musical_symbol_size = 18.0;
+    style.musical_text_font_is_leland = false;
+}
+
+#[test]
+fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
+    let mut avant = partition_4x();
+    set_non_standard(&mut avant.engraving.style);
+
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    assert!(ecrit.contains("<lyricsPosBelow x=\"0\" y=\"2.5\"/>"));
+    assert!(ecrit.contains("<dynamicsPosAbove x=\"0\" y=\"-1.5\"/>"));
+    assert!(ecrit.contains("<dynamicsPosBelow x=\"0\" y=\"3.5\"/>"));
+    // No safe font name can be recovered from the boolean field.
+    assert!(!ecrit.contains("musicalTextFont"));
+
+    let apres = lire(ecrit.as_bytes());
+    same_f64!(
+        avant,
+        apres,
+        page_printable_width_in,
+        staff_upper_border_sp,
+        staff_lower_border_sp,
+        staff_distance_sp,
+        instrument_name_offset_sp,
+        akkolade_distance_sp,
+        min_system_distance_sp,
+        max_system_distance_sp,
+        spread_system,
+        spread_square_bracket,
+        spread_curly_bracket,
+        min_system_spread_sp,
+        max_system_spread_sp,
+        min_staff_spread_sp,
+        max_staff_spread_sp,
+        max_akkolade_distance_sp,
+        max_page_fill_spread_sp,
+        lyrics_min_top_distance_sp,
+        lyrics_min_bottom_distance_sp,
+        lyrics_min_distance_sp,
+        lyrics_line_height,
+        lyrics_dash_min_length_sp,
+        lyrics_dash_max_length_sp,
+        lyrics_melisma_pad_sp,
+        lyrics_dash_pad_sp,
+        lyrics_dash_line_thickness_sp,
+        lyrics_dash_y_pos_ratio,
+        frame_system_distance_sp,
+        min_measure_width_sp,
+        system_header_time_sig_distance_sp,
+        min_note_distance_sp,
+        bar_note_distance_sp,
+        bar_accidental_distance_sp,
+        note_bar_distance_sp,
+        spacing_density,
+        measure_spacing,
+        accidental_note_distance_sp,
+        dot_note_distance_sp,
+        dot_dot_distance_sp,
+        last_system_fill_limit,
+        small_staff_mag,
+        mm_rest_number_pos_sp,
+        first_system_indentation_sp,
+        min_vertical_distance_sp,
+        skyline_min_horizontal_clearance_sp,
+        long_instrument_font_size,
+        short_instrument_font_size,
+        tempo_font_size,
+        rehearsal_mark_font_size,
+        rehearsal_mark_frame_padding_sp,
+        rehearsal_mark_frame_width_sp,
+        rehearsal_mark_min_distance_sp,
+        tempo_musical_symbol_size,
+    );
+    same_eq!(
+        avant,
+        apres,
+        enable_vertical_spread,
+        lyrics_dash_force,
+        mm_rest_between_staves,
+        mm_rest_number_mask_h_bar,
+        enable_indentation_on_first_system,
+        measure_number_font_spatium_dependent,
+        mm_rest_show_measure_number_range,
+        tempo_font_style,
+        measure_number_font_style,
+        mm_rest_range_bracket_type,
+        mm_rest_range_font_style,
+        rehearsal_mark_font_style,
+        dynamics_size,
+    );
+}
+
+#[test]
+#[ignore = "read4xx::style::apply only reads child.text(), not PointF attributes (read4xx/style.rs:38-41)"]
+fn les_points_de_style_survivent_a_l_aller_retour_si_le_lecteur_les_lit() {
+    let mut avant = partition_4x();
+    avant.engraving.style.lyrics_pos_below_sp = 2.5;
+    avant.engraving.style.dynamics_pos_above_sp = -1.5;
+    avant.engraving.style.dynamics_pos_below_sp = 3.5;
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    let apres = lire(ecrit.as_bytes());
+    same_f64!(
+        avant,
+        apres,
+        lyrics_pos_below_sp,
+        dynamics_pos_above_sp,
+        dynamics_pos_below_sp,
+    );
+}
+
+#[test]
+fn le_style_par_defaut_n_ecrit_aucune_nouvelle_cle() {
+    let mut partition = partition_4x();
+    partition.engraving.style = StyleSettings::for_version(4);
+    let ecrit = scoretk_musescore_export::write_mscx(&partition).expect("écriture");
+    for name in NEW_KEYS {
+        assert!(
+            !contains_tag(&ecrit, name),
+            "clé par défaut écrite : {name}"
+        );
+    }
+}
+
+#[test]
+fn barline01_conserve_ses_valeurs_de_style() {
+    let source = corpus("v3/barline01.mscx");
+    let avant = lire(&source);
+    assert!(!avant.engraving.style.enable_vertical_spread);
+    assert!((avant.engraving.style.frame_system_distance_sp - 7.0).abs() < 1e-6);
+    assert!((avant.engraving.style.dynamics_pos_above_sp - -3.0).abs() < 1e-6);
+    assert!((avant.engraving.style.dynamics_pos_below_sp - 4.0).abs() < 1e-6);
+
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    assert!(ecrit.contains("<enableVerticalSpread>0</enableVerticalSpread>"));
+    assert!(ecrit.contains("<dynamicsPosAbove x=\"0\" y=\"-3\"/>"));
+    assert!(ecrit.contains("<dynamicsPosBelow x=\"0\" y=\"4\"/>"));
+
+    let apres = lire(ecrit.as_bytes());
+    assert_eq!(
+        apres.engraving.style.enable_vertical_spread,
+        avant.engraving.style.enable_vertical_spread
+    );
+    same_f64!(avant, apres, frame_system_distance_sp);
+}
+
+#[test]
+#[ignore = "read4xx::style::apply only reads child.text(), not PointF attributes (read4xx/style.rs:38-41)"]
+fn barline01_conserve_ses_points_de_dynamique_si_le_lecteur_les_lit() {
+    let source = corpus("v3/barline01.mscx");
+    let avant = lire(&source);
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    let apres = lire(ecrit.as_bytes());
+    same_f64!(avant, apres, dynamics_pos_above_sp, dynamics_pos_below_sp);
+}
