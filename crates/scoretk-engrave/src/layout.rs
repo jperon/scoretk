@@ -571,16 +571,16 @@ impl PageSpec {
 /// Beam width (0.5 sp, `styledef.cpp:225`) and distance between successive
 /// beams (`beamSpacing = 3`, `beamlayout.cpp:328-331`: 3/4 sp).
 pub(crate) const BEAM_WIDTH: i32 = 512;
-const BEAM_DIST: i32 = 768;
+pub(crate) const BEAM_DIST: i32 = 768;
 /// // Port of style `beamMinLen` = 1.1 sp (`styledef.cpp:258`): the length of
 /// a beamlet, measured from the stem anchor (`beamlayout.cpp:1323-1325`).
-const BEAMLET_LEN: i32 = 1126;
+pub(crate) const BEAMLET_LEN: i32 = 1126;
 /// // Port of `beamtremololayout.cpp:48` (`_maxSlopes`): the maximum slant
 /// in quarter spaces for a given note interval (seconds, thirds, …).
 const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// // Port of `BeamTremoloLayout::minStemLength` (`beamtremololayout.cpp:88-100`):
 /// minimum stem length in quarter spaces, indexed by beam count minus one.
-const MIN_STEM_LENGTHS: [i32; 8] = [11, 13, 15, 18, 21, 24, 27, 30];
+pub(crate) const MIN_STEM_LENGTHS: [i32; 8] = [11, 13, 15, 18, 21, 24, 27, 30];
 
 /// Beam geometry of one system: display items plus a stem override per
 /// event (system-local event index).
@@ -948,7 +948,7 @@ fn beam_mode_mid(mode: BeamMode) -> bool {
 /// corresponding beam levels. Rests with `Mid` never break a level; our
 /// automatic `beam_mode` is already the `Groups` result, so no second
 /// lookup is needed. Tuplets are not part of the reduced atom model.
-fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
+pub(crate) fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
     let mode = event.beam_mode;
     if matches!(event.kind, AtomKind::Rest { .. })
         && matches!(mode, BeamMode::Mid | BeamMode::Begin16 | BeamMode::Begin32)
@@ -1144,7 +1144,7 @@ pub(crate) fn staff_len(value: i32, mag: i32) -> i32 {
 /// offsets *inside* a staff (stem side, flag, dot, accidental, ledger or
 /// beam end) follow the magnitude, never the segment x itself. `mag == 1024`
 /// is exact, so the default output stays byte-identical.
-fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
+pub(crate) fn staff_x(anchor: i32, value: i32, mag: i32) -> i32 {
     if mag == 1024 {
         return value;
     }
@@ -1163,6 +1163,40 @@ pub(crate) struct DrawnBeam {
 /// the curve pass, which needs the final stem of a beamed chord before any
 /// system exists: `BeamLayout::createBeams` runs while the measure is laid out
 /// (`measurelayout.cpp:1041`), before ties and slurs take their direction.
+/// `getMaxSlope` (`beamtremololayout.cpp:1252-1271`), in quarter spaces, for
+/// a beam `width_sp` staff spaces long.
+pub(crate) fn max_beam_slope(width_sp: i32) -> i32 {
+    match width_sp {
+        ..3 => 1,
+        3..5 => 2,
+        5..7 => 3,
+        7..10 => 4,
+        10..15 => 5,
+        15..20 => 6,
+        _ => 7,
+    }
+}
+
+/// Centre of the stem of a chord at `x`, or `x` for a rest.
+pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool) -> i32 {
+    // A beam group may contain a rest (an explicit `<Beam>` can span one).
+    // Rests have no stem or notehead anchor; the slab still starts at their
+    // segment x.
+    let Some(chord) = event.chord.as_ref() else {
+        return x;
+    };
+    let head = chord
+        .notes
+        .first()
+        .map_or("noteheadBlack", |note| note.head);
+    let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
+    if up {
+        x + head_w - STEM_WIDTH / 2
+    } else {
+        x - STEM_WIDTH / 2
+    }
+}
+
 pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<DrawnBeam> {
     let mut beams = Vec::new();
     let mut voices = Vec::new();
@@ -1279,6 +1313,27 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
     for DrawnBeam { group, chords, up } in drawn_beams(events, syllabic_beams) {
         let first = chords[0];
         let last = chords[chords.len() - 1];
+        if !events[first].1.grace && crate::cross_staff::is_between(events, &chords) {
+            for &index in &group {
+                plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
+            }
+            let items_start = plan.items.len();
+            crate::cross_staff::plan_between(
+                events,
+                &group,
+                &chords,
+                up,
+                system_y,
+                mag,
+                &mut plan.items,
+                &mut plan.stems,
+            );
+            plan.moved.push(crate::cross_staff::Moved {
+                items: items_start..plan.items.len(),
+                move_by: None,
+            });
+            continue;
+        }
         // A beam whose chords all moved to one staff is laid out there.
         let system_y = system_y + events[first].1.dy;
         let items_start = plan.items.len();
@@ -1354,24 +1409,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         // a beam runs from the stem of its first chord to the stem of its
         // last one, not from their notehead origins. The old notehead x
         // left both ends one notehead width (~1.25 sp) short of the stems.
-        let stem_x = |index: usize| {
-            // A beam group may contain a rest (an explicit `<Beam>` can
-            // span one). Rests have no stem or notehead anchor; the slab
-            // still starts at their segment x instead of panicking.
-            let Some(chord) = events[index].1.chord.as_ref() else {
-                return events[index].0;
-            };
-            let head = chord
-                .notes
-                .first()
-                .map_or("noteheadBlack", |note| note.head);
-            let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
-            if up {
-                events[index].0 + head_w - STEM_WIDTH / 2
-            } else {
-                events[index].0 - STEM_WIDTH / 2
-            }
-        };
+        let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up);
         let x1 = stem_x(first);
         let x2 = stem_x(last);
         if x2 <= x1 {
@@ -1384,22 +1422,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
         }
         let width_sp = (x2 - x1) / SP;
-        // // Port of `getMaxSlope` (`beamtremololayout.cpp:1252-1271`).
-        let max_slope = if width_sp < 3 {
-            1
-        } else if width_sp < 5 {
-            2
-        } else if width_sp < 7 {
-            3
-        } else if width_sp < 10 {
-            4
-        } else if width_sp < 15 {
-            5
-        } else if width_sp < 20 {
-            6
-        } else {
-            7
-        };
+        let max_slope = max_beam_slope(width_sp);
         let interval = (start_line - end_line).abs().min(7) as usize;
         // // Port of `getSlopeConstraint` (`beamtremololayout.cpp:1157-1178`):
         // an inner note more extreme than both ends forces a flat beam.

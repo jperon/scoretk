@@ -243,14 +243,14 @@ fn beamed_stems(atoms: &[MeasureAtom], syllabic_beams: bool) -> BeamedStems {
     for beam in crate::layout::drawn_beams(&events, syllabic_beams) {
         // Rests of the group take the beam's direction too
         // (`chordlayout.cpp:1616-1619`).
-        for index in beam.group {
+        for &index in &beam.group {
             let event = events[index].1;
             let id = match &event.chord {
                 Some(chord) => chord.notes.first().map(|note| note.id),
                 None => Some(event.id),
             };
             if let Some(id) = id {
-                stems.insert(stem_key(id), beam.up);
+                stems.insert(stem_key(id), beam.stem_up(&events, index));
             }
         }
     }

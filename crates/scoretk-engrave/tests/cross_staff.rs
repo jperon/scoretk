@@ -24,7 +24,7 @@
 //! placements are those of the MuseScore 4.7.4 SVG of
 //! `scripts/oracle/engrave/signes/signe-portees-croisees.mscx`.
 
-use scoretk_engrave::{DisplayItem, DisplayList, Engraver, ItemKind, PageSpec};
+use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 use scoretk_musescore_import::{read::read_score, MsczContainer};
 
 const SP: i32 = 1024;
@@ -247,4 +247,105 @@ fn staff_receiving_moved_chords_is_not_hidden() {
     let list = Engraver::new(&score, spec).expect("engrave").page(0);
     let (_, lower) = tops(&list);
     assert_eq!(line(heads(&list)[0].2, lower), 1);
+}
+
+/// An explicit beam over chords given as `(value, pitch, tpc, staff move)`.
+fn beamed(chords: &[(&str, u8, i8, i8)]) -> String {
+    let chords: String = chords
+        .iter()
+        .map(|&(duration, pitch, tpc, staff_move)| {
+            chord(pitch, tpc, staff_move, "").replace("quarter", duration)
+        })
+        .collect();
+    format!("<Beam></Beam>{chords}")
+}
+
+/// Engraves a beam alone on the upper staff, over a silent lower one.
+fn upper_beam(chords: &[(&str, u8, i8, i8)]) -> DisplayList {
+    let events = [beamed(chords), rest("half"), rest("quarter")];
+    engrave(&piano(&voice(&events), &voice(&[rest("whole")])))
+}
+
+/// `(y1, y2)` of the centre line of each beam, in drawing order.
+fn beams(list: &DisplayList) -> Vec<(i32, i32)> {
+    of_kind(list, ItemKind::Beam)
+        .into_iter()
+        .map(|item| match item.geometry {
+            Geometry::Beam { y1, y2, width, .. } => (y1 + width / 2, y2 + width / 2),
+            _ => panic!("not a beam"),
+        })
+        .collect()
+}
+
+/// `(top, bottom)` of each stem, left to right.
+fn stems(list: &DisplayList) -> Vec<(i32, i32)> {
+    let mut stems: Vec<_> = of_kind(list, ItemKind::Stem)
+        .into_iter()
+        .map(|item| item.bbox(list).expect("stem"))
+        .collect();
+    stems.sort_by_key(|b| b.0);
+    stems.into_iter().map(|b| (b.1, b.3)).collect()
+}
+
+#[test]
+fn cross_beam_stems_point_toward_the_beam_from_both_staves() {
+    // `computeUpBeamCase` (`chordlayout.cpp:1276-1279`).
+    let list = upper_beam(&[("eighth", 72, 14, 0), ("eighth", 55, 15, 1)]);
+    let beam = beams(&list)[0];
+    let (heads, stems) = (heads(&list), stems(&list));
+    assert!(heads[0].2 < beam.0 && heads[1].2 > beam.1);
+    // Down from the upper head to the beam, up from the lower one.
+    assert!((stems[0].0 - heads[0].2).abs() < SP / 2 && stems[0].1 > heads[0].2 + SP);
+    assert!((stems[1].1 - heads[1].2).abs() < SP / 2 && stems[1].0 < heads[1].2 - SP);
+}
+
+#[test]
+fn cross_beam_lies_midway_between_the_default_stem_tips() {
+    // `calculateAnchorsCross` (`beamtremololayout.cpp:920-945`): C5 stems
+    // down 3.5 sp from line 3, C3 up 3.5 sp from line 5, each tip pulled
+    // back half a beam. Two notes: the slant follows their distance (`:952`).
+    let list = upper_beam(&[("eighth", 72, 14, 0), ("eighth", 48, 14, 1)]);
+    let (upper, lower) = tops(&list);
+    let (y1, y2) = beams(&list)[0];
+    assert!(((y1 + y2) / 2 - upper - ((lower - upper) / 2 + 2 * SP)).abs() <= 2);
+    // Falling to the right, by whole quarter spaces.
+    assert!(y2 > y1 && (y2 - y1) % (SP / 4) == 0, "{}", y2 - y1);
+}
+
+#[test]
+fn cross_beam_slant_follows_the_two_staves() {
+    // Witness, measure 4: the first beam's staves contradict each other and
+    // it is flat, the second rises by half a space in MuseScore.
+    let flat = upper_beam(&[
+        ("eighth", 72, 14, 0),
+        ("eighth", 76, 18, 0),
+        ("eighth", 55, 15, 1),
+        ("eighth", 52, 18, 1),
+    ]);
+    let (y1, y2) = beams(&flat)[0];
+    assert_eq!(y1, y2);
+    let rising = upper_beam(&[
+        ("eighth", 52, 18, 1),
+        ("eighth", 55, 15, 1),
+        ("eighth", 72, 14, 0),
+        ("eighth", 76, 18, 0),
+    ]);
+    let (y1, y2) = beams(&rising)[0];
+    assert_eq!(y1 - y2, SP / 2);
+}
+
+#[test]
+fn second_beam_across_staves_lengthens_the_stems_it_lies_beyond() {
+    // `createBeamSegment` (`beamlayout.cpp:1172-1205`): one stem each way,
+    // the tie goes to the beam's own direction, down, so the sixteenth beam
+    // lies above; the lower stem reaches it (`:1147-1163`).
+    let list = upper_beam(&[("16th", 72, 14, 0), ("16th", 55, 15, 1)]);
+    let beams = beams(&list);
+    assert_eq!(beams.len(), 2);
+    assert_eq!(beams[0].0 - beams[1].0, 3 * SP / 4);
+    let stems = stems(&list);
+    assert!(
+        (stems[1].0 - beams[1].1).abs() <= SP / 8,
+        "{stems:?} {beams:?}"
+    );
 }
