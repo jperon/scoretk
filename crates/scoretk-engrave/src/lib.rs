@@ -79,6 +79,7 @@ mod glissandos;
 mod grace;
 mod grace_beams;
 pub mod hairpin_lines;
+pub mod hairpin_text;
 pub mod hairpins;
 pub mod identity;
 mod justify;

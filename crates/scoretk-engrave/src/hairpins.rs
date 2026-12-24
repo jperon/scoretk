@@ -26,7 +26,8 @@
 //! atoms like the curves of [`crate::curves`]: [`attach`] stores each hairpin
 //! of a staff in the measures it spans, [`place_system`] draws it on a system.
 //! Those drawn as a line with a text (`cresc.`) are placed here too and drawn
-//! by [`crate::hairpin_lines`]; a wedge with a text is not handled.
+//! by [`crate::hairpin_lines`]; the texts of a wedge (`mf <`) are measured and
+//! drawn by [`crate::hairpin_text`].
 //!
 //! A dynamic or an expression at either end makes room for itself
 //! (`manageHairpinSnapping`, `tlayout.cpp:3043-3109`). The model keeps no
@@ -42,6 +43,7 @@ use scoretk_core::model::{Placement, Score, SegmentType, SpannerType, Tick};
 use crate::atoms::MeasureAtom;
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::hairpin_lines::HairpinLine;
+use crate::hairpin_text::{HairpinText, WedgeTexts};
 use crate::layout::{shared_segment_x, staff_len, PageSpec, SharedMeasure};
 use crate::skyline::Skyline;
 use crate::style::{SP, STAFF_HEIGHT};
@@ -113,6 +115,8 @@ pub struct HairpinAtom {
     pub niente: bool,
     /// Drawn as a line with a text instead of a wedge.
     pub line: Option<Arc<HairpinLine>>,
+    /// Texts at the ends of a wedge.
+    pub text: Option<Arc<HairpinText>>,
     /// Placed above by the source.
     pub above: bool,
     /// The source states the side; otherwise the staff may move it above.
@@ -148,8 +152,12 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         }
         let detail = spanner.hairpin.as_ref();
         let line = detail.and_then(|h| HairpinLine::of(h, kind)).map(Arc::new);
+        let text = detail.and_then(HairpinText::of).map(Arc::new);
+        // A line or a text holding markup which is not drawn hides it all.
         if line.is_none()
-            && detail.is_some_and(|h| h.line || !h.begin_text.is_empty() || !h.end_text.is_empty())
+            && detail.is_some_and(|h| {
+                h.line || (text.is_none() && !(h.begin_text.is_empty() && h.end_text.is_empty()))
+            })
         {
             continue;
         }
@@ -164,6 +172,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             crescendo: kind == scoretk_core::model::HairpinType::Crescendo,
             niente: detail.is_some_and(|h| h.niente),
             line,
+            text,
             above: detail.is_some_and(|h| h.placement == Placement::Above),
             explicit: detail.is_some_and(|h| h.explicit_placement),
             start,
@@ -396,10 +405,18 @@ pub(crate) fn place_system(
                 end = limit;
             }
         }
-        // `layoutHairpinSegment`: a wedge is never shorter than one spatium.
-        let end = match hairpin.line {
-            Some(_) => end,
-            None => end.max(x + staff_len(SP, page.staff_mag)),
+        // `layoutHairpinSegment`: the wedge lies between the texts and is
+        // never shorter than one spatium.
+        let texts = WedgeTexts::new(
+            hairpin.text.as_deref(),
+            page.spec,
+            (begins, ends),
+            (x, end),
+            page.staff_mag,
+        );
+        let (from, end, right) = match hairpin.line {
+            Some(_) => (x, end, end),
+            None => (texts.from, texts.to, texts.right),
         };
         let mut skyline = skyline.clone();
         for a in attached.iter().filter(|a| !a.dynamic) {
@@ -434,19 +451,19 @@ pub(crate) fn place_system(
         let radius = if tip { TIP_RADIUS } else { 0 };
         // `autoplaceSpannerSegment`: the segment's whole box is pushed away
         // from the staff until it clears the skyline by the minimum distance.
-        let half = start_half.max(end_half) + LINE_WIDTH / 2;
+        let half = start_half.max(end_half).max(texts.half_height) + LINE_WIDTH / 2;
         let (ascent, descent) = hairpin.line.as_ref().map_or((half, half), |l| {
             l.extent(page.spec, LINE_WIDTH, begins, ends)
         });
         let line = if above {
             skyline
                 .north()
-                .min_at(x, end, 0)
+                .min_at(x, right, 0)
                 .map_or(line, |top| line.min(top - MIN_DISTANCE - descent))
         } else {
             skyline
                 .south()
-                .max_at(x, end, 0)
+                .max_at(x, right, 0)
                 .map_or(line, |bottom| line.max(bottom + MIN_DISTANCE + ascent))
         };
         let centre = page.y + line - LINE_WIDTH / 2;
@@ -478,18 +495,19 @@ pub(crate) fn place_system(
             });
             continue;
         }
+        texts.draw(out, page.y + line);
         // Horizontal lengths of the tip follow the staff's spatium here;
         // the staff pass scales the vertical ones.
         let tip_width = staff_len(2 * radius, page.staff_mag);
-        let (from, to) = if hairpin.crescendo {
-            (x + tip_width, end)
+        let (left, to) = if hairpin.crescendo {
+            (from + tip_width, end)
         } else {
-            (x, end - tip_width)
+            (from, end - tip_width)
         };
         for side in [-1, 1] {
             out.push(DisplayItem::beam(
                 ItemKind::Hairpin,
-                from,
+                left,
                 centre + side * start_half,
                 to,
                 centre + side * end_half,
@@ -498,7 +516,7 @@ pub(crate) fn place_system(
         }
         if tip {
             let middle = if hairpin.crescendo {
-                x + tip_width / 2
+                from + tip_width / 2
             } else {
                 end - tip_width / 2
             };

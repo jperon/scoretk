@@ -654,14 +654,14 @@ impl Walk<'_> {
                     self.lose(Layers::METRIC, "volta", start, track);
                     continue;
                 }
-                // Wedges and text lines are drawn; a wedge with a text and
-                // a text with markup are not.
+                // Wedges, their texts and text lines are drawn; markup which
+                // is not understood is not.
                 SpannerType::Hairpin(_) => {
                     let omitted = spanner.hairpin.as_ref().is_some_and(|hairpin| {
                         if hairpin.line {
                             !crate::hairpin_lines::HairpinLine::drawable(hairpin)
                         } else {
-                            !hairpin.begin_text.is_empty() || !hairpin.end_text.is_empty()
+                            !crate::hairpin_text::HairpinText::drawable(hairpin)
                         }
                     });
                     if !omitted {
