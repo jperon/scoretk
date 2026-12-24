@@ -363,35 +363,13 @@ impl Walk<'_> {
         // `Some` when the annotation is not drawn at all.
         let lost = match annotation {
             Annotation::Dynamic(dynamic) => {
-                let glyph = matches!(
-                    dynamic.text.as_str(),
-                    "pppppp"
-                        | "ppppp"
-                        | "pppp"
-                        | "ppp"
-                        | "pp"
-                        | "p"
-                        | "mp"
-                        | "mf"
-                        | "f"
-                        | "ff"
-                        | "fff"
-                        | "ffff"
-                        | "fffff"
-                        | "ffffff"
-                        | "fp"
-                        | "sf"
-                        | "sfz"
-                        | "sffz"
-                        | "rfz"
-                        | "rf"
-                        | "fz"
-                        | "m"
-                        | "r"
-                        | "s"
-                        | "z"
-                );
-                (!empty && (!glyph || folded)).then_some("dynamic")
+                let drawable = crate::dynamic_text::classify(dynamic).is_some();
+                let present = !empty
+                    || dynamic
+                        .markup
+                        .as_deref()
+                        .is_some_and(|markup| !markup.trim().is_empty());
+                (present && (!drawable || folded)).then_some("dynamic")
             }
             Annotation::StaffText(_) => (!empty && folded).then_some("staff-text"),
             Annotation::Expression(_) => (!empty && folded).then_some("expression"),
@@ -444,7 +422,13 @@ impl Walk<'_> {
                 };
                 (fermata.visible && (!glyph || folded)).then_some("fermata")
             }
-            Annotation::FiguredBass(_) => Some("figured-bass"),
+            Annotation::FiguredBass(fb) => {
+                if crate::figured_bass::draws(fb) {
+                    None
+                } else {
+                    Some("figured-bass")
+                }
+            }
             Annotation::TremoloBar(_) => Some("tremolo-bar"),
             Annotation::Other { .. } => Some("annotation"),
         };

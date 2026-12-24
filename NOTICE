@@ -372,3 +372,18 @@ The list of third-party crates actually linked in the binaries, with their
 licences and the GPL-3.0-only compatibility check, is in
 [`docs/licences-tierces.md`](docs/licences-tierces.md). The check is
 automated by `scripts/check-licences.py` and the flake check `licences`.
+
+### MScoreBC font data (`scoretk-smufl`)
+
+`crates/scoretk-smufl/fonts/mscorebc/` contains `mscore-BC.ttf` and
+`fonts_figuredbass.xml`, extracted read-only from `fonts/` in the
+**MuseScore 4.7.4** tag `v4.7.4` (commit `7688c005ad963ba09ee715aae53dbc7e8c9d5ef8`).
+Nothing was compiled or executed from that extraction.
+
+The font is **MScoreBC**, Copyright (C) 2012-15 Maurizio M. Gavioli, with
+reserved font name « MScoreBC », licensed under the **SIL Open Font License 1.1**.
+`scripts/gen-smufl-subset.py` (with the TrueType `glyf` reader in
+`scripts/read-ttf.py`) converts the quadratic outlines into
+`crates/scoretk-smufl/src/glyphs.rs` under the `fb.` prefix. Only the
+modern style is included. No font file is linked into a binary; only the
+generated constants are compiled in.

@@ -48,9 +48,7 @@ pub(super) fn read_figured_bass(element: &Element) -> FiguredBass {
                             ));
                         }
                         "digit" => {
-                            item.digit = field
-                                .int()
-                                .and_then(|value| u8::try_from(value.clamp(0, 9)).ok());
+                            item.digit = field.int().and_then(|value| u8::try_from(value).ok());
                         }
                         "suffix" => {
                             item.suffix = Some(FiguredBassModifier::from_mcsx(

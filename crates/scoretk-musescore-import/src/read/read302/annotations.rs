@@ -230,9 +230,8 @@ fn read_figured_bass(node: &Node) -> FiguredBass {
                             ));
                         }
                         "digit" => {
-                            item.digit = field
-                                .int_text()
-                                .and_then(|value| u8::try_from(value.clamp(0, 9)).ok());
+                            item.digit =
+                                field.int_text().and_then(|value| u8::try_from(value).ok());
                         }
                         "suffix" => {
                             item.suffix = Some(FiguredBassModifier::from_mcsx(

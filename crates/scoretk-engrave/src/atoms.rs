@@ -33,9 +33,9 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
-    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, Fingering,
-    Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament, Placement,
-    RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
+    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
+    Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament,
+    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
     StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
     TupletNumberType, UserOffset,
 };
@@ -353,8 +353,14 @@ impl FreeTextStyle {
 /// (`horizontalspacing.cpp:262-327`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectionKind {
-    /// SMuFL glyph name of a `<dynamics>` direction.
-    Dynamic { glyph: &'static str },
+    /// A `<dynamics>` direction: a simple SMuFL glyph, or custom text markup.
+    Dynamic {
+        glyph: Option<&'static str>,
+        /// Custom text markup drawn by [`crate::dynamic_text`].
+        markup: Option<String>,
+        /// MuseScore dynamic type tag for optical centring and reference text.
+        subtype: Option<String>,
+    },
     /// Text of a `<metronome>` or tempo `<words>` direction, with MuseScore's
     /// `<sym>…</sym>` markup and the SMuFL private-use note symbol preserved.
     Tempo { text: String },
@@ -366,6 +372,9 @@ pub enum DirectionKind {
         glyph: &'static str,
         anchor: FermataAnchor,
     },
+    /// Figured bass (`Annotation::FiguredBass`), drawn as MScoreBC glyphs.
+    /// The second field is the tick of its segment in the measure.
+    FiguredBass(FiguredBass, i32),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
     /// MuseScore style that sets its point size (10, 11 or 10 pt,
@@ -451,7 +460,7 @@ fn direction_offset(offset: Option<UserOffset>) -> Option<(i32, i32)> {
 /// (`engraving/types/typesconv.cpp:1359-1416`), which maps a dynamic's text to
 /// the same glyph MuseScore renders through `drawTextBase`
 /// (`tdraw.cpp:1216-1219`).
-fn dynamic_glyph(text: &str) -> Option<&'static str> {
+pub(crate) fn dynamic_glyph(text: &str) -> Option<&'static str> {
     Some(match text {
         "pppppp" => "dynamicPPPPPP",
         "ppppp" => "dynamicPPPPP",
@@ -3545,9 +3554,25 @@ fn compute_staff(
                 }
                 match &annotation.annotation {
                     Annotation::Dynamic(dynamic) => {
-                        if let Some(glyph) = dynamic_glyph(&dynamic.text) {
+                        if let Some(render) = crate::dynamic_text::classify(dynamic) {
+                            let kind = match render {
+                                crate::dynamic_text::DynamicRender::Glyph(glyph) => {
+                                    DirectionKind::Dynamic {
+                                        glyph: Some(glyph),
+                                        markup: None,
+                                        subtype: None,
+                                    }
+                                }
+                                crate::dynamic_text::DynamicRender::Text { markup, subtype } => {
+                                    DirectionKind::Dynamic {
+                                        glyph: None,
+                                        markup: Some(markup),
+                                        subtype,
+                                    }
+                                }
+                            };
                             directions.push(DirectionAtom {
-                                kind: DirectionKind::Dynamic { glyph },
+                                kind,
                                 x,
                                 segment: seg,
                                 placement: dynamic.placement,
@@ -3700,6 +3725,19 @@ fn compute_staff(
                                 offset: direction_offset(annotation.offset),
                             });
                         }
+                    }
+                    Annotation::FiguredBass(fb) => {
+                        directions.push(DirectionAtom {
+                            kind: DirectionKind::FiguredBass(
+                                fb.clone(),
+                                (segment.tick - measure.start_tick).ticks(1920) as i32,
+                            ),
+                            x,
+                            segment: seg,
+                            placement: annotation.annotation.placement(),
+                            measure: ordinal,
+                            offset: direction_offset(annotation.offset),
+                        });
                     }
                     _ => {}
                 }
