@@ -442,11 +442,14 @@ pub(crate) fn place_dynamic(
     let block_left = laid.iter().map(|f| f.pos + f.ink_left).min().unwrap();
     let block_right = laid.iter().map(|f| f.pos + f.ink_right).max().unwrap();
 
+    // All block geometry is computed in unscaled staff spaces. Horizontal
+    // offsets are reduced once at placement with `staff_len`; the vertical
+    // size of glyphs and text stays natural for `scale_staff_range`, which
+    // scales it once with the staff magnitude (as for StaffText).
     let head = glyph("noteheadBlack")
         .map(|head| units_to_fixed(head.bbox[2] - head.bbox[0]))
         .unwrap_or(SP);
-    let layout_width = staff_len(head, staff_mag);
-    let center = layout_width / 2;
+    let center = head / 2;
     let centered = center - (block_left + block_right) / 2;
 
     let reference = reference_symbols(subtype);
@@ -458,14 +461,14 @@ pub(crate) fn place_dynamic(
 
     let optical = subtype_glyph.and_then(|g| {
         let (x, _) = scoretk_smufl::anchor(g, "opticalCenter")?;
-        (x != 0).then(|| staff_len(units_to_fixed(x) * sym_mag / 1024, staff_mag))
+        (x != 0).then(|| units_to_fixed(x) * sym_mag / 1024)
     });
     let subtype_center = subtype_glyph.map(|g| {
         let (left, right) = glyph_box(g, sym_mag);
-        staff_len((left + right) / 2, staff_mag)
+        (left + right) / 2
     });
     let x0 = match (matched, optical) {
-        (Some(pos), Some(optical)) => center - optical - staff_len(pos, staff_mag),
+        (Some(pos), Some(optical)) => center - optical - pos,
         (_, Some(optical)) => centered + subtype_center.unwrap_or(0) - optical,
         _ => centered,
     };

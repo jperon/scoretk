@@ -48,11 +48,16 @@ fn score_with(dynamic: Dynamic) -> Score {
     score
 }
 
-fn engrave(dynamic: Dynamic) -> DisplayList {
-    let score = score_with(dynamic);
+fn engrave_mag(dynamic: Dynamic, percent: i32) -> DisplayList {
+    let mut score = score_with(dynamic);
+    score.staves[0].user_mag_percent = percent;
     Engraver::new(&score, PageSpec::default())
         .expect("engrave")
         .page(0)
+}
+
+fn engrave(dynamic: Dynamic) -> DisplayList {
+    engrave_mag(dynamic, 100)
 }
 
 fn custom(markup: &str, subtype: Option<&str>, text: &str) -> Dynamic {
@@ -184,4 +189,138 @@ fn an_unknown_dynamic_glyph_is_still_reported_as_omitted() {
         report.losses.iter().any(|loss| loss.item == "dynamic"),
         "a dynamic with no drawable glyph stays in the omissions"
     );
+}
+
+type Bbox = (i32, i32, i32, i32);
+
+struct DynamicMetrics {
+    glyph_mags: Vec<i32>,
+    text_sizes: Vec<i32>,
+    bbox: Bbox,
+    head: Bbox,
+}
+
+fn dynamic_metrics(list: &DisplayList) -> DynamicMetrics {
+    let items: Vec<_> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Dynamic)
+        .collect();
+    let glyph_mags = items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Glyph { mag, .. } | Geometry::Path { mag, .. } => Some(mag),
+            _ => None,
+        })
+        .collect();
+    let text_sizes = items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Text { size, .. } => Some(size),
+            _ => None,
+        })
+        .collect();
+    let bbox = items
+        .iter()
+        .filter_map(|item| item.bbox(list))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        .expect("dynamic ink");
+    let head = list
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::Notehead)
+        .and_then(|item| item.bbox(list))
+        .expect("notehead");
+    DynamicMetrics {
+        glyph_mags,
+        text_sizes,
+        bbox,
+        head,
+    }
+}
+
+#[test]
+fn a_marked_p_matches_a_plain_p_at_full_and_reduced_mag() {
+    let marked = || custom("<sym>dynamicPiano</sym>", Some("p"), "p");
+    for percent in [100, 50] {
+        let plain = engrave_mag(Dynamic::new("p"), percent);
+        let marked_page = engrave_mag(marked(), percent);
+        let plain_items: Vec<_> = plain
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Dynamic)
+            .map(|item| (item.geometry, plain.glyph_name(item)))
+            .collect();
+        let marked_items: Vec<_> = marked_page
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Dynamic)
+            .map(|item| (item.geometry, marked_page.glyph_name(item)))
+            .collect();
+        assert_eq!(
+            marked_items, plain_items,
+            "marked p must have the plain p geometry at {percent}%"
+        );
+    }
+}
+
+#[test]
+fn a_reduced_staff_scales_dynamic_text_sizes_and_head_offsets() {
+    let cases = [
+        (
+            "p dolce",
+            custom("<sym>dynamicPiano</sym> dolce", Some("p"), "dolce"),
+        ),
+        ("dolce", custom("dolce", Some("other-dynamics"), "dolce")),
+        ("p", custom("<sym>dynamicPiano</sym>", Some("p"), "p")),
+    ];
+    let mag = 512; // user_mag_percent 50
+    for (label, dynamic) in cases {
+        let full = dynamic_metrics(&engrave_mag(dynamic.clone(), 100));
+        let small = dynamic_metrics(&engrave_mag(dynamic, 50));
+        assert_eq!(
+            full.glyph_mags.len(),
+            small.glyph_mags.len(),
+            "{label}: glyph count"
+        );
+        for (full_mag, small_mag) in full.glyph_mags.iter().zip(&small.glyph_mags) {
+            assert!(
+                (small_mag - full_mag * mag / 1024).abs() <= 1,
+                "{label}: glyph mag {full_mag} -> {small_mag}, expected {}",
+                full_mag * mag / 1024
+            );
+        }
+        assert_eq!(
+            full.text_sizes.len(),
+            small.text_sizes.len(),
+            "{label}: text count"
+        );
+        for (full_size, small_size) in full.text_sizes.iter().zip(&small.text_sizes) {
+            assert!(
+                (small_size - full_size * mag / 1024).abs() <= 1,
+                "{label}: text size {full_size} -> {small_size}, expected {}",
+                full_size * mag / 1024
+            );
+        }
+        let scale = |value: i32| value * mag / 1024;
+        let width = full.bbox.2 - full.bbox.0;
+        let height = full.bbox.3 - full.bbox.1;
+        let small_width = small.bbox.2 - small.bbox.0;
+        let small_height = small.bbox.3 - small.bbox.1;
+        assert!(
+            (small_width - scale(width)).abs() <= 4,
+            "{label}: width {width} -> {small_width}, expected {}",
+            scale(width)
+        );
+        assert!(
+            (small_height - scale(height)).abs() <= 4,
+            "{label}: height {height} -> {small_height}, expected {}",
+            scale(height)
+        );
+        let x_offset = |bbox: Bbox, head: Bbox| bbox.0 - head.0;
+        assert!(
+            (x_offset(small.bbox, small.head) - scale(x_offset(full.bbox, full.head))).abs() <= 4,
+            "{label}: x offset from head must scale"
+        );
+    }
 }

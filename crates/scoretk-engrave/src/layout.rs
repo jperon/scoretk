@@ -4822,7 +4822,10 @@ fn place_directions(
                     // a music glyph, not text sized by `dynamicsFontSize` (which is
                     // obsolete since 4.1, `styledef.cpp:1113-1115`).
                     let size = spec.dynamics_size.unwrap_or(1.0);
-                    let mag = ((size * 1024.0) as i32 * staff_mag / 1024).max(1);
+                    // Natural glyph magnitude: `scale_staff_range` applies the
+                    // staff magnitude once, and `staff_x` reduces the offset
+                    // once, as for StaffText and custom dynamics.
+                    let mag = ((size * 1024.0) as i32).max(1);
                     // Use the SMuFL optical centre when the font declares one
                     // (`dynamicslayout.cpp:87-96`).
                     let optical = anchor(outline, "opticalCenter")
