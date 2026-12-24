@@ -73,6 +73,35 @@ pub fn lyric_em_mei(lyric_size: f64) -> i32 {
     ((lyric_size / VEROVIO_UNITS_PER_STAFF_SPACE) * crate::style::SP as f64).round() as i32
 }
 
+/// Largest zoom honoured. Anything above (infinity included) is clamped: the
+/// staff would already be far larger than any screen.
+pub const MAX_PAGE_SCALE: f64 = 64.0;
+/// Smallest zoom honoured; zero and negative zooms are clamped to it.
+pub const MIN_PAGE_SCALE: f64 = 1.0 / 1024.0;
+/// Largest host page dimension honoured, in pixels.
+pub const MAX_PAGE_PX: u32 = 1 << 18;
+
+/// Narrowest usable music width, in fixed staff spaces. A page narrower than
+/// its own margins (small width, large zoom) keeps one staff space of music:
+/// measures then overflow the page, one per system.
+pub const MIN_PRINTABLE_WIDTH: i32 = crate::style::SP;
+/// Widest music width, in fixed staff spaces: line breaking and justification
+/// compute `width * 1024` in `i32`.
+pub const MAX_PRINTABLE_WIDTH: i32 = 2000 * crate::style::SP;
+/// Tallest page, in fixed staff spaces, leaving `i32` headroom for the
+/// vertical positions accumulated below the last page break.
+pub const MAX_PAGE_HEIGHT: i32 = 1 << 29;
+
+/// Zoom as honoured by the page geometry: finite and within
+/// [`MIN_PAGE_SCALE`], [`MAX_PAGE_SCALE`]. A NaN means no zoom.
+pub fn page_scale(scale: f64) -> f64 {
+    if scale.is_nan() {
+        1.0
+    } else {
+        scale.clamp(MIN_PAGE_SCALE, MAX_PAGE_SCALE)
+    }
+}
+
 /// Half-open range of source measures to engrave, in `Score::measures`
 /// order (0-based, `end` exclusive).
 ///

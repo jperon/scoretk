@@ -266,10 +266,10 @@ fn apply_text_styles(score: &mut Score, document: &Document) {
     }
 }
 
-/// `\paper` ne porte que la géométrie de page (L5) : `paper-width`,
-/// `paper-height`, `left-margin`, `right-margin`, `top-margin` et
-/// `bottom-margin`, écrits en millimètres par l'exporteur. Les autres clés
-/// (polices, `\layout`) n'ont pas de champ dans `StyleSettings`.
+/// `\paper` : `paper-height`, `top-margin` et `bottom-margin`, écrits en
+/// millimètres par l'exporteur. La géométrie horizontale est lue par
+/// [`crate::line_geometry`] ; les autres clés (polices) n'ont pas de champ
+/// dans `StyleSettings`.
 fn apply_paper(score: &mut Score, paper: &crate::ast::HeaderAst) {
     let millimeters = |name: &str| {
         paper
@@ -278,37 +278,17 @@ fn apply_paper(score: &mut Score, paper: &crate::ast::HeaderAst) {
             .filter(|value| *value > 0.0 && value.is_finite())
             .map(|value| value / 25.4)
     };
-    for (name, target) in [
-        ("paper-width", 0),
-        ("paper-height", 1),
-        ("left-margin", 2),
-        ("right-margin", 3),
-        ("top-margin", 4),
-        ("bottom-margin", 5),
-    ] {
-        let Some(inches) = millimeters(name) else {
-            continue;
-        };
-        match target {
-            0 => score.engraving.style.page_width_in = inches,
-            1 => score.engraving.style.page_height_in = inches,
-            2 => {
-                score.engraving.style.page_odd_left_margin_in = inches;
-                score.engraving.style.page_even_left_margin_in = inches;
-            }
-            3 => {
-                score.engraving.style.page_odd_right_margin_in = inches;
-                score.engraving.style.page_even_right_margin_in = inches;
-            }
-            4 => {
-                score.engraving.style.page_odd_top_margin_in = inches;
-                score.engraving.style.page_even_top_margin_in = inches;
-            }
-            _ => {
-                score.engraving.style.page_odd_bottom_margin_in = inches;
-                score.engraving.style.page_even_bottom_margin_in = inches;
-            }
-        }
+    let style = &mut score.engraving.style;
+    if let Some(inches) = millimeters("paper-height") {
+        style.page_height_in = inches;
+    }
+    if let Some(inches) = millimeters("top-margin") {
+        style.page_odd_top_margin_in = inches;
+        style.page_even_top_margin_in = inches;
+    }
+    if let Some(inches) = millimeters("bottom-margin") {
+        style.page_odd_bottom_margin_in = inches;
+        style.page_even_bottom_margin_in = inches;
     }
 }
 
@@ -325,6 +305,9 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     write_metadata(&mut score, document);
     apply_text_styles(&mut score, document);
     apply_paper(&mut score, &document.paper);
+    let mut layout = document.layout_lines;
+    layout.merge(document.score_lines);
+    crate::line_geometry::apply(&mut score, document.paper_lines, layout);
 
     let mut staves: Vec<StaffBuild> = Vec::new();
     let mut octave_relatif = OctaveState {

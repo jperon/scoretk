@@ -70,6 +70,7 @@ mod gregorian;
 mod hidden_tempo;
 mod include;
 mod lexer;
+mod line_geometry;
 mod modes;
 mod parallel;
 mod parser;

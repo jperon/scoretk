@@ -850,6 +850,12 @@ pub(crate) struct Document {
     pub header: HeaderAst,
     /// Réglages de `\paper` (format de page, marges), en millimètres.
     pub paper: HeaderAst,
+    /// Line geometry of the `\paper` blocks.
+    pub paper_lines: crate::line_geometry::LineSettings,
+    /// Line geometry of the `\layout` blocks outside any `\score`.
+    pub layout_lines: crate::line_geometry::LineSettings,
+    /// Line geometry of the engraved `\score`'s own `\layout`.
+    pub score_lines: crate::line_geometry::LineSettings,
     /// Taille globale de la portée en points `#(set-global-staff-size n)`
     /// (Notation Reference §27.2) : `Spatium = n × 2540/7227/4 mm`.
     pub staff_size: Option<f64>,
