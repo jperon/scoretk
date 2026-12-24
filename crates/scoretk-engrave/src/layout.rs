@@ -43,7 +43,7 @@ use crate::atoms::{
     flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, FreeTextStyle, LyricAtom,
     MeasureAtom, MelismaEnd, RepeatClass,
 };
-use crate::direction_offset::{free_text_style_y, DirectionOffset};
+use crate::direction_offset::DirectionOffset;
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
 use crate::header_layout::HeaderStyle;
@@ -145,6 +145,11 @@ pub struct PageSpec {
     /// (`styledef.cpp:1065,1081`).
     pub long_instrument_font_size: f64,
     pub short_instrument_font_size: f64,
+    /// Vertical style positions of a `StaffText` (`staffTextPosAbove/Below`,
+    /// `styledef.cpp:1319-1320`; the 3.x legacy styles differ, see
+    /// `StyleSettings::staff_text_pos_above_sp`).
+    pub staff_text_pos_above: i32,
+    pub staff_text_pos_below: i32,
     /// // Port of `styledef.cpp:749` (`minVerticalDistance` 0.5 sp): clearance
     /// added once between two outlines that share an x range.
     pub min_vertical_distance: i32,
@@ -398,6 +403,8 @@ impl Default for PageSpec {
             instrument_name_offset: SP,
             long_instrument_font_size: 10.0,
             short_instrument_font_size: 10.0,
+            staff_text_pos_above: -SP,
+            staff_text_pos_below: 5 * SP / 2,
             min_vertical_distance: SP / 2,
             skyline_clearance: SP / 4,
             rehearsal_mark_frame_padding: SP / 2,
@@ -647,6 +654,8 @@ impl PageSpec {
             instrument_name_offset: (style.instrument_name_offset_sp * SP as f64) as i32,
             long_instrument_font_size: style.long_instrument_font_size,
             short_instrument_font_size: style.short_instrument_font_size,
+            staff_text_pos_above: (style.staff_text_pos_above_sp * SP as f64).round() as i32,
+            staff_text_pos_below: (style.staff_text_pos_below_sp * SP as f64).round() as i32,
             min_vertical_distance: (style.min_vertical_distance_sp * SP as f64) as i32,
             skyline_clearance: (style.skyline_min_horizontal_clearance_sp * SP as f64) as i32,
             rehearsal_mark_frame_padding: (style.rehearsal_mark_frame_padding_sp * SP as f64)
@@ -3109,6 +3118,7 @@ pub(crate) fn display_text(text: &str) -> String {
 /// Emits one Edwin glyph per character. `align` is 0 (left), 1 (centre) or
 /// 2 (right); the pen starts at `x` with a top at `y` (not the baseline).
 #[allow(clippy::too_many_arguments)] // page-local helper: list, run, style and staff magnitude
+#[allow(dead_code)] // kept as the byte-exact plain-text helper used by tests
 pub(crate) fn place_text(
     out: &mut DisplayList,
     text: &str,
@@ -3207,7 +3217,7 @@ pub(crate) fn place_text_kind_styled(
 /// `repeatRightAlign`, `style/styledef.cpp:1406,1422`). `place_text` takes
 /// the top of the run instead.
 #[allow(clippy::too_many_arguments)] // page-local helper: list, text run, style
-fn place_text_baseline(
+pub(crate) fn place_text_baseline(
     out: &mut DisplayList,
     kind: ItemKind,
     text: &str,
@@ -3725,8 +3735,14 @@ pub(crate) fn place_credits(
     page: usize,
 ) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
-        place_text(
-            out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
+        crate::rich_text::place_top(
+            out,
+            ItemKind::Text,
+            &line.line,
+            line.x,
+            line.y,
+            line.align,
+            1024,
         );
     }
 }
@@ -5274,60 +5290,65 @@ fn place_directions(
                 style,
                 italic,
             } => {
-                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`).
-                let italic = *italic;
-                let staff_text_em = text_font_em(spec, style.font_size(spec), true);
-                let offset =
-                    DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
+                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`). A
+                // legacy file also carries the older staff-text position
+                // (`staffPosAbove`).
+                let offset = DirectionOffset::resolve(
+                    direction.offset,
+                    crate::instrument_change::staff_text_style_y(spec, *style, below),
+                );
                 let baseline = offset.baseline(y, STAFF_HEIGHT, below);
-                let text = display_text(text);
                 if text.is_empty() {
                     continue;
                 }
-                // MuseScore 4.7.4 only limits text to a parent width for
-                // items with `layoutToParentWidth()` (frames and pages,
-                // `textlayout.cpp:56,84,174-199`); a StaffText is a
-                // segment child (`tlayout.cpp:5108-5126`), so upstream
-                // draws a long run past the system and clips it at the
-                // page edge. The serve protocol delivers whole pages, so
-                // keep the run inside the printable area: shift it to
-                // the left margin when needed and wrap it to the
-                // printable width, stacking extra lines above the
-                // anchored one.
-                let mut lines = Vec::new();
-                let staff_text_adv = staff_len(staff_text_em, staff_mag);
-                for logical in text.split('\n') {
-                    lines.extend(crate::credits::wrap_line(
-                        logical,
-                        staff_text_adv,
-                        spec.printable_width,
-                        italic,
-                    ));
-                }
-                let widest = lines
-                    .iter()
-                    .map(|line| text_run_width(line, staff_text_adv, false, italic))
-                    .max()
-                    .unwrap_or(0);
-                let left = spec.margin_left;
-                let right = spec.margin_left + spec.printable_width;
-                let text_x = (x + offset.dx(staff_mag)).clamp(left, right.saturating_sub(widest));
-                let step = staff_text_em.max(1);
-                for (index, line) in lines.iter().enumerate() {
-                    let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
-                    place_text_baseline(
-                        out,
-                        ItemKind::StaffText,
-                        line,
-                        text_x,
-                        line_baseline,
-                        staff_text_em,
-                        false,
-                        italic,
-                        0,
-                        staff_mag,
-                    );
-                }
+                crate::instrument_change::place_text(
+                    out,
+                    ItemKind::StaffText,
+                    text,
+                    x + offset.dx(staff_mag),
+                    baseline,
+                    crate::rich_text::BaseStyle {
+                        size_pt: style.font_size(spec),
+                        bold: false,
+                        italic: *italic,
+                        underline: false,
+                        strike: false,
+                    },
+                    spec,
+                    staff_mag,
+                );
+            }
+            DirectionKind::InstrumentChange { text, size_pt } => {
+                // `TLayout::layoutInstrumentChange` (`tlayout.cpp:3295-3310`)
+                // lays out a segment `TextBase`; the instrument-change style
+                // is left/baseline, bold Edwin (`styledef.cpp:1613-1631`).
+                // `TextBase::offsetSid` has no `INSTRUMENT_CHANGE` case
+                // (`textbase.cpp:2820-2854`), so `Pid::OFFSET` resolves to
+                // `instrumentChangeOffset` (0,0; `textstyle.cpp:1212`) and the
+                // text starts on the staff top or bottom; autoplace then
+                // clears the staff by `instrumentChangeMinDistance` 0.5 sp
+                // (`autoplace.cpp:39-124`, `styledef.cpp:1624`).
+                let offset = DirectionOffset::resolve(
+                    direction.offset,
+                    crate::instrument_change::instrument_change_style_y(),
+                );
+                let baseline = offset.baseline(y, STAFF_HEIGHT, below);
+                crate::instrument_change::place_text(
+                    out,
+                    ItemKind::InstrumentChange,
+                    text,
+                    x + offset.dx(staff_mag),
+                    baseline,
+                    crate::rich_text::BaseStyle {
+                        size_pt: *size_pt,
+                        bold: true,
+                        italic: false,
+                        underline: false,
+                        strike: false,
+                    },
+                    spec,
+                    staff_mag,
+                );
             }
             DirectionKind::RehearsalMark { text, frame } => {
                 // `rehearsalMarkAlign` is HCENTER/BASELINE and
@@ -5811,7 +5832,12 @@ pub fn build_page_with_skylines(
         // widths; a first system (`ctx.state().firstSystem()`, `:169, :398`:
         // start of the score or of a section) also honours
         // `firstSystemIndentationValue` (`:2115-2118`).
-        let indent = crate::decor::system_left_indent(spec, staffs, system.first_system);
+        let system_measure = atoms
+            .first()
+            .and_then(|staff| staff.get(system.first))
+            .map_or(system.first, |atom| atom.ordinal);
+        let indent =
+            crate::decor::system_left_indent_at(spec, staffs, system.first_system, system_measure);
         let left = spec.margin_left + indent;
         // Instrument names may be wider than a very narrow page.
         let staff_width = (spec.printable_width - indent).max(0);
@@ -5897,7 +5923,7 @@ pub fn build_page_with_skylines(
         // `LayoutBreak` defaults `startWithLongNames = true` and
         // `firstSystemIndentation = true` (`layoutbreak.cpp:207-212`)
         // because it does not keep the per-break flags.
-        crate::decor::place_instrument_names(
+        crate::decor::place_instrument_names_at(
             &mut out,
             spec,
             staffs,
@@ -5905,6 +5931,7 @@ pub fn build_page_with_skylines(
             system_for_decor,
             left,
             system.first_system,
+            system_measure,
         );
         crate::decor::place_initial_barline(
             &mut out,
@@ -9806,7 +9833,7 @@ mod tests {
             };
             assert!(h > 0, "both voices must keep visible stems");
             assert_eq!(
-                y < spec.margin_top + 8 * HALF_SP,
+                y < spec.margin_top + spec.staff_upper_border + 8 * HALF_SP,
                 index < 2,
                 "voice 0 stems up, voice 1 stems down"
             );
@@ -9885,7 +9912,7 @@ mod tests {
             .find(|item| item.kind == ItemKind::Notehead)
             .unwrap();
         let (_, y) = head.origin();
-        assert_eq!(y, spec.margin_top + 8 * HALF_SP);
+        assert_eq!(y, spec.margin_top + spec.staff_upper_border + 8 * HALF_SP);
     }
 
     #[test]

@@ -29,17 +29,21 @@
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::{transpose_tpc, Chord, Note, Score, Transpose};
+use scoretk_core::model::{transpose_tpc, Chord, Fraction, Note, Score, Transpose};
 
-/// Inverse of the transposition of the staff's instrument, `None` for a
-/// non-transposing staff: what turns concert pitch into written pitch.
-pub(crate) fn staff_inverse(score: &Score, staff_index: usize) -> Option<Transpose> {
-    score
-        .staves
-        .get(staff_index)
-        .and_then(|staff| score.parts.get(staff.part.index()))
-        .and_then(|part| part.instrument.transpose)
-        .map(|value| Transpose::new(-value.diatonic, -value.chromatic))
+/// Inverse of the transposition of the instrument in force at `tick` on the
+/// staff, `None` for a non-transposing instrument: what turns concert pitch
+/// into written pitch.
+///
+/// // Port of `Note::transposition()` (`dom/note.cpp:1604-1610`), which reads
+/// `part()->instrument(chord()->tick())->transpose()`: a note after an
+/// instrument change uses the new instrument's interval.
+pub(crate) fn staff_inverse(
+    score: &Score,
+    staff_index: usize,
+    tick: Fraction,
+) -> Option<Transpose> {
+    crate::instrument_change::staff_inverse(score, staff_index, tick)
 }
 
 /// Spelling and pitch of `note` as engraved. `inverse` is the inverse of the
@@ -218,7 +222,7 @@ mod tests {
             })
             .unwrap();
         let bottom = crate::atoms::bottom_line_note(ClefType::G);
-        let inverse = super::staff_inverse(&score, 0);
+        let inverse = super::staff_inverse(&score, 0, Fraction::ZERO);
         assert!(!crate::atoms::chord_stem_up(
             chord,
             cr,

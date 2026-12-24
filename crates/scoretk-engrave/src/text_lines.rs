@@ -33,19 +33,17 @@
 //! autoplace uses `Autoplace::autoplaceSpannerSegment` through
 //! [`crate::lines::autoplace`].
 
-use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
     AlignH, AlignV, HookType, Placement, RichText, Score, SegmentType, SpannerType, TextAlign,
     TextLineInfo, TextLineStyle,
 };
-use scoretk_smufl::{text_advance, text_glyph, UPEM};
 
 use crate::atoms::MeasureAtom;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::hairpins::{HairpinAnchor, HairpinPage};
-use crate::layout::{display_text, staff_len, text_font_em, text_ink_bounds, PageSpec};
+use crate::layout::{staff_len, PageSpec};
 use crate::lines::autoplace;
 use crate::style::{SP, STAFF_HEIGHT};
 
@@ -94,7 +92,7 @@ impl TextLineFont {
 }
 
 /// One text line, stored in every visual measure it spans.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextLineAtom {
     /// Unique within one staff.
     pub id: u32,
@@ -102,8 +100,8 @@ pub struct TextLineAtom {
     pub end: HairpinAnchor,
     pub above: bool,
     pub line_visible: bool,
-    pub begin_text: Option<String>,
-    pub end_text: Option<String>,
+    pub begin_text: Option<RichText>,
+    pub end_text: Option<RichText>,
     pub begin_align: TextAlign,
     pub end_align: TextAlign,
     pub line_style: TextLineStyle,
@@ -160,13 +158,13 @@ fn atom_from_info(
         begin_text: info
             .begin_text
             .as_ref()
-            .map(|text| text.plain().to_string())
-            .filter(|text| !text.is_empty()),
+            .filter(|text| !text.is_empty())
+            .cloned(),
         end_text: info
             .end_text
             .as_ref()
-            .map(|text| text.plain().to_string())
-            .filter(|text| !text.is_empty()),
+            .filter(|text| !text.is_empty())
+            .cloned(),
         begin_align: info.begin_text_align,
         end_align: info.end_text_align,
         line_style: info.line_style,
@@ -292,40 +290,44 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
 /// is the pen shift for the horizontal alignment and `baseline` the vertical
 /// alignment relative to the line axis.
 struct LaidText {
-    text: String,
-    em: i32,
-    advance_em: i32,
-    bold: bool,
-    italic: bool,
+    line: crate::rich_text::Line,
     align: TextAlign,
-    ink_left: i32,
-    ink_right: i32,
     pen_offset: i32,
     baseline: i32,
+    mag: i32,
 }
 
 impl LaidText {
-    fn new(text: &str, font: &TextLineFont, align: TextAlign, spec: &PageSpec, mag: i32) -> Self {
-        let em = text_font_em(spec, f64::from(font.size_c.max(1)) / 100.0, true);
-        let advance_em = staff_len(em, mag).max(1);
-        let text = display_text(text);
-        let (ink_left, ink_right) = text_ink_bounds(&text, advance_em, font.bold, font.italic);
-        let mut top = i32::MIN;
-        let mut bottom = i32::MAX;
-        for codepoint in text
-            .chars()
-            .filter_map(|character| u16::try_from(character).ok())
-        {
-            if let Some(glyph) = text_glyph(codepoint, font.bold, font.italic) {
-                let scale = |units: i16| i32::from(units) * em / i32::from(UPEM);
-                top = top.max(scale(glyph.bbox[3]));
-                bottom = bottom.min(scale(glyph.bbox[1]));
-            }
-        }
-        if top == i32::MIN {
-            top = 0;
-            bottom = 0;
-        }
+    fn new(
+        text: &RichText,
+        font: &TextLineFont,
+        align: TextAlign,
+        spec: &PageSpec,
+        mag: i32,
+    ) -> Self {
+        let base_size = f64::from(font.size_c.max(1)) / 100.0;
+        let base = crate::rich_text::BaseStyle {
+            size_pt: base_size,
+            bold: font.bold,
+            italic: font.italic,
+            underline: false,
+            strike: false,
+        };
+        let sizing = crate::rich_text::Sizing::Notation {
+            spec,
+            spatium_dependent: true,
+        };
+        let mut lines = crate::rich_text::split_lines(text, base, sizing, mag);
+        let line = if lines.is_empty() {
+            crate::rich_text::layout_line(&[], mag)
+        } else {
+            lines.remove(0)
+        };
+        let (top, bottom) = if line.has_ink {
+            (-line.top, -line.bottom)
+        } else {
+            (0, 0)
+        };
         let baseline = match align.vertical {
             AlignV::Top => top,
             AlignV::VCenter => (top + bottom) / 2,
@@ -333,54 +335,39 @@ impl LaidText {
             AlignV::Baseline => 0,
         };
         let pen_offset = match align.horizontal {
-            AlignH::Left | AlignH::Justify => -ink_left,
-            AlignH::HCenter => -(ink_left + ink_right) / 2,
-            AlignH::Right => -ink_right,
+            AlignH::Left | AlignH::Justify => -line.ink_left,
+            AlignH::HCenter => -(line.ink_left + line.ink_right) / 2,
+            AlignH::Right => -line.ink_right,
         };
         Self {
-            text,
-            em,
-            advance_em,
-            bold: font.bold,
-            italic: font.italic,
+            line,
             align,
-            ink_left,
-            ink_right,
             pen_offset,
             baseline,
+            mag,
         }
     }
 
     /// `text()->ldata()->bbox().width()`: the tight ink width.
     fn width(&self) -> i32 {
-        (self.ink_right - self.ink_left).max(0)
+        (self.line.ink_right - self.line.ink_left).max(0)
     }
 
     /// Right edge of the shape with its anchor at zero
     /// (`textHorizontalLayout`, `textlayout.cpp:205-245`).
     fn right_edge(&self) -> i32 {
-        (self.pen_offset + self.ink_right).max(0)
+        (self.pen_offset + self.line.ink_right).max(0)
     }
 
     fn emit(&self, anchor_x: i32, items: &mut Vec<DisplayItem>) {
-        let mut pen = anchor_x + self.pen_offset;
-        for character in self.text.chars() {
-            let Some(codepoint) = u16::try_from(character).ok() else {
-                continue;
-            };
-            if text_glyph(codepoint, self.bold, self.italic).is_some() {
-                items.push(DisplayItem::text_styled(
-                    ItemKind::TextLine,
-                    codepoint,
-                    pen,
-                    self.baseline,
-                    self.em,
-                    self.bold,
-                    self.italic,
-                ));
-            }
-            pen += text_advance(codepoint, self.advance_em, self.bold, self.italic);
-        }
+        crate::rich_text::emit_at_baseline(
+            ItemKind::TextLine,
+            &self.line,
+            anchor_x + self.pen_offset,
+            self.baseline,
+            self.mag,
+            |item| items.push(item),
+        );
     }
 }
 
@@ -468,14 +455,14 @@ fn build_segment(
 
     let begin = if begins {
         line.begin_text
-            .as_deref()
+            .as_ref()
             .map(|text| LaidText::new(text, &line.begin_font, line.begin_align, spec, mag))
     } else {
         None
     };
     let end = if ends {
         line.end_text
-            .as_deref()
+            .as_ref()
             .map(|text| LaidText::new(text, &line.end_font, line.end_align, spec, mag))
     } else {
         None

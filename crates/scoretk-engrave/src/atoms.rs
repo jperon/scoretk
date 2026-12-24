@@ -36,8 +36,8 @@ use scoretk_core::model::{
     AccidentalState, AccidentalType, Annotation, Articulation, BarLine, BarLineType, BeamMode,
     BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
     Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
-    Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId,
-    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    Ornament, Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType,
+    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
     TupletNumberType, UserOffset,
 };
 
@@ -355,7 +355,7 @@ impl FreeTextStyle {
 /// The other families are added by their own steps; all share the segment
 /// anchor, so one tick has one x for every direction as for every note
 /// (`horizontalspacing.cpp:262-327`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DirectionKind {
     /// A `<dynamics>` direction: a simple SMuFL glyph, or custom text markup.
     Dynamic {
@@ -381,13 +381,23 @@ pub enum DirectionKind {
     FiguredBass(FiguredBass, i32),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
-    /// MuseScore style that sets its point size (10 pt by default,
-    /// `styledef.cpp:1311,1129,1291`), all spatium-dependent.
+    /// MuseScore style that sets its point size (10, 11 or 10 pt,
+    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent. The
+    /// fragments carry their own size and faces when they override the style.
     StaffText {
-        text: String,
+        text: RichText,
         style: FreeTextStyle,
-        /// Drawn and measured with the italic face.
+        /// Base italic of the annotation style (the fragments already carry
+        /// their own `<i>`/`</i>` state).
         italic: bool,
+    },
+    /// Instrument-change marking (`Annotation::InstrumentChange`,
+    /// `InstrumentChange` in `dom/instrchange.h`): a free left/baseline text
+    /// in the instrument-change style (`styledef.cpp:1613-1631`).
+    InstrumentChange {
+        text: RichText,
+        /// Size of the style; the fragments override it.
+        size_pt: f64,
     },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
@@ -421,7 +431,7 @@ pub enum FermataAnchor {
 }
 
 /// One direction of a measure atom.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DirectionAtom {
     pub kind: DirectionKind,
     /// x offset from the beginning of the measure, in fixed staff spaces.
@@ -650,6 +660,7 @@ impl Default for MeasureAtom {
             clef: ClefType::G,
             key_fifths: 0,
             start_key: None,
+            start_repeat_chord_x: None,
             start_time: None,
             trailer: None,
             end_clef: None,
@@ -718,7 +729,7 @@ impl Atom {
 pub struct BarCode(pub u8);
 
 /// One measure, reduced to numbers and glyph names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MeasureAtom {
     pub number: usize,
     /// Measure number as MuseScore counts it (0-based, `Measure::no()`):
@@ -822,6 +833,13 @@ pub struct MeasureAtom {
     /// Key change at the measure start: a system header takes it over (see
     /// `system_header`) and the previous system announces it (`courtesy`).
     pub start_key: Option<StartKey>,
+    /// First chord/rest x of a measure that opens with a start repeat when
+    /// its explicit key signature at the start is not written: the repeat
+    /// bar line and its `barNoteDistance` stay reserved
+    /// (`measurelayout.cpp:1102-1117`, `paddingtable.cpp:127,131`). Shared by
+    /// all staves in `align_staves`; `system_header::drop_start_key` keeps
+    /// the following chord at this x instead of removing the repeat room too.
+    pub start_repeat_chord_x: Option<i32>,
     /// Time signature change at the measure start.
     pub start_time: Option<StartTime>,
     /// Courtesy signs after the bar line, when this measure ends a system.
@@ -3148,8 +3166,9 @@ fn compute_staff(
     let key_rule = Rule::from_style(&score.engraving.style);
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
-    // instrument's transposition (`engraving/dom/transpose.cpp`).
-    let inverse = crate::written_pitch::staff_inverse(score, staff_index);
+    // instrument's transposition (`engraving/dom/transpose.cpp`). The
+    // interval follows the instrument in force at each segment's tick
+    // (`Note::transposition`, `note.cpp:1604-1610`).
     // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the distance
     // from a bar line to the first chord is `barNoteDistance` (the style
     // value, e.g. 0.6 sp in 3.x files with an explicit
@@ -3346,13 +3365,16 @@ fn compute_staff(
                         .filter(|(track, _)| track.staff().index() == staff_index)
                         .find_map(|(_, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                ChordRestKind::Chord(chord) => {
+                                    Some((chord, cr.duration.kind, segment.tick))
+                                }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, duration)| {
+                .is_some_and(|(chord, duration, tick)| {
+                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
                     has_seconds(&note_atoms(
                         chord,
                         score,
@@ -3406,13 +3428,16 @@ fn compute_staff(
                         .filter(|(track, _)| track.staff().index() == staff_index)
                         .find_map(|(_, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                ChordRestKind::Chord(chord) => {
+                                    Some((chord, cr.duration.kind, segment.tick))
+                                }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, duration)| {
+                .is_some_and(|(chord, duration, tick)| {
+                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
                     has_seconds(&note_atoms(
                         chord,
                         score,
@@ -3718,6 +3743,11 @@ fn compute_staff(
         let mut start_key = None;
         let mut start_time = None;
         let mut end_clef = None;
+        // State before a key signature standing at the measure start, used to
+        // record where the first chord/rest of a start-repeat measure would
+        // stand without that key signature.
+        let mut keyless_repeat: Option<(u16, i32, i32)> = None;
+        let mut start_repeat_chord_x = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
@@ -3793,6 +3823,18 @@ fn compute_staff(
         };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            if !first
+                && !seen_chordrest
+                && measure.start_bar_line.is_repeat_start()
+                && segment.kind == SegmentType::KeySig
+                && segment.tick == measure.start_tick
+                && measure
+                    .segments
+                    .get(segment_number + 1)
+                    .is_some_and(|next| next.kind == SegmentType::ChordRest)
+            {
+                keyless_repeat = Some((seg, x, repeat_anchor));
+            }
             if !repeat_one_bar && ghost_flags.get(segment_number).copied().unwrap_or(false) {
                 // Keep the source segment slot aligned with the other staff's
                 // events (their `event.segment` index must not shift) without
@@ -3838,13 +3880,20 @@ fn compute_staff(
                             + bar_note_distance
                             + head_extra;
                     } else {
-                        let inc = after_repeat_x(
-                            repeat_anchor,
-                            bar_code(measure.start_bar_line).0,
-                            bar_note_distance,
-                        );
+                        let code = bar_code(measure.start_bar_line).0;
+                        let inc = after_repeat_x(repeat_anchor, code, bar_note_distance);
                         if inc > x {
                             x = inc;
+                        }
+                        if let Some((key_segment, keyless_x, keyless_anchor)) = keyless_repeat {
+                            if segment_number == usize::from(key_segment) + 1 {
+                                start_repeat_chord_x = Some(keyless_x.max(after_repeat_x(
+                                    keyless_anchor,
+                                    code,
+                                    bar_note_distance,
+                                )));
+                                keyless_repeat = None;
+                            }
                         }
                     }
                 }
@@ -3977,8 +4026,14 @@ fn compute_staff(
                     Annotation::StaffText(_)
                     | Annotation::Expression(_)
                     | Annotation::SystemText(_) => {
-                        let text = annotation.annotation.text();
-                        if !text.is_empty() {
+                        let rich = match &annotation.annotation {
+                            Annotation::StaffText(value) | Annotation::Expression(value) => {
+                                &value.text
+                            }
+                            Annotation::SystemText(value) => &value.text,
+                            _ => unreachable!(),
+                        };
+                        if !rich.is_empty() {
                             let style = match &annotation.annotation {
                                 Annotation::Expression(_) => FreeTextStyle::Expression,
                                 Annotation::SystemText(_) => FreeTextStyle::System,
@@ -3986,7 +4041,7 @@ fn compute_staff(
                             };
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
-                                    text: String::from(text),
+                                    text: rich.clone(),
                                     italic: crate::italic_text::drawn_italic(
                                         &annotation.annotation,
                                     ),
@@ -3996,6 +4051,27 @@ fn compute_staff(
                                 segment: seg,
                                 tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: annotation.annotation.placement(),
+                                measure: ordinal,
+                                offset: direction_offset(annotation.offset),
+                                time: None,
+                            });
+                        }
+                    }
+                    // An instrument change is a segment `TextBase` laid out
+                    // by `TLayout::layoutInstrumentChange`
+                    // (`tlayout.cpp:3295-3310`) in the instrument-change
+                    // style (`styledef.cpp:1613-1631`).
+                    Annotation::InstrumentChange(change) => {
+                        if !change.text.is_empty() {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::InstrumentChange {
+                                    text: change.text.clone(),
+                                    size_pt: style.instrument_change_font_size,
+                                },
+                                x,
+                                segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
+                                placement: change.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
                                 time: None,
@@ -4183,6 +4259,7 @@ fn compute_staff(
                 continue;
             }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+            let inverse = crate::written_pitch::staff_inverse(score, staff_index, segment.tick);
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
             // 1552-1583`): a segment of type BarLine inside the measure is a
             // real bar line; `TDraw::draw(BarLine*)` draws it at its segment x.
@@ -5480,66 +5557,74 @@ fn compute_staff(
                         key_fifths = fifths;
                         prev_fifths = fifths;
                         accidental_state.set_key(fifths);
-                        if fifths != previous {
-                            let naturals = key_rule.plan(previous, fifths);
-                            let at_start = segment.tick == measure.start_tick && !seen_chordrest;
-                            if segment.tick == measure.start_tick {
-                                start_key = Some(StartKey {
-                                    segment: seg,
-                                    fifths,
-                                    prev_fifths: previous,
-                                    naturals,
-                                    clef,
-                                    show_courtesy: key.show_courtesy,
-                                });
-                            }
-                            let key_x = if at_start {
-                                if let Some((right, is_time, is_key)) = header_state {
-                                    if is_time {
-                                        right + header_style.key_timesig_distance
-                                    } else if is_key {
-                                        right + SP
-                                    } else {
-                                        right + header_style.clef_key_distance
-                                    }
-                                } else if first {
-                                    x
+                        // An explicit key signature is always drawn, even
+                        // when it repeats the key in force
+                        // (`testMultiInstrumentPart3` measure 3): the
+                        // layout loop of `MeasureLayout::addSystemHeader`
+                        // keeps a non-generated `KeySig` segment
+                        // (`measurelayout.cpp:2639-2651`) and `TLayout::
+                        // layoutKeySig` draws `item->key()` (`tlayout.cpp:
+                        // 3442`); only the cancellation naturals depend on a
+                        // change (`key_naturals::Rule::plan`).
+                        let naturals = key_rule.plan(previous, fifths);
+                        // A key without any sign (C major, no naturals) is empty:
+                        // it takes no room and leaves the header as it is.
+                        let key_width = header_style.key_width(fifths, previous, naturals, clef);
+                        let at_start =
+                            segment.tick == measure.start_tick && !seen_chordrest && key_width > 0;
+                        if segment.tick == measure.start_tick {
+                            start_key = Some(StartKey {
+                                segment: seg,
+                                fifths,
+                                prev_fifths: previous,
+                                naturals,
+                                clef,
+                                show_courtesy: key.show_courtesy,
+                            });
+                        }
+                        let key_x = if at_start {
+                            if let Some((right, is_time, is_key)) = header_state {
+                                if is_time {
+                                    right + header_style.key_timesig_distance
+                                } else if is_key {
+                                    right + SP
                                 } else {
-                                    header_style.keysig_left_margin
+                                    right + header_style.clef_key_distance
                                 }
-                            } else {
+                            } else if first {
                                 x
-                            };
-                            if at_start && key_x != x {
-                                if let Some(base) = segment_bases.last_mut() {
-                                    *base = key_x;
-                                }
-                                x = key_x;
+                            } else {
+                                header_style.keysig_left_margin
                             }
-                            events.push(Atom::at_segment(
-                                key_x,
-                                AtomKind::KeySig {
-                                    fifths,
-                                    prev_fifths: previous,
-                                    naturals,
-                                    clef,
-                                },
-                                seg,
-                            ));
-                            let key_width =
-                                header_style.key_width(fifths, previous, naturals, clef);
-                            if key_width > 0 {
-                                repeat_anchor = repeat_anchor.max(key_x + key_width);
-                                if at_start {
-                                    header_state = Some((key_x + key_width, false, true));
-                                    x = key_x + key_width;
-                                } else {
-                                    let next =
-                                        next_element_after(measure, segment_number, staff_index);
-                                    x = key_x
-                                        + key_width
-                                        + header_layout::after_key_gap(next, &header_style);
-                                }
+                        } else {
+                            x
+                        };
+                        if at_start && key_x != x {
+                            if let Some(base) = segment_bases.last_mut() {
+                                *base = key_x;
+                            }
+                            x = key_x;
+                        }
+                        events.push(Atom::at_segment(
+                            key_x,
+                            AtomKind::KeySig {
+                                fifths,
+                                prev_fifths: previous,
+                                naturals,
+                                clef,
+                            },
+                            seg,
+                        ));
+                        if key_width > 0 {
+                            repeat_anchor = repeat_anchor.max(key_x + key_width);
+                            if at_start {
+                                header_state = Some((key_x + key_width, false, true));
+                                x = key_x + key_width;
+                            } else {
+                                let next = next_element_after(measure, segment_number, staff_index);
+                                x = key_x
+                                    + key_width
+                                    + header_layout::after_key_gap(next, &header_style);
                             }
                         }
                         has_key = true;
@@ -5799,6 +5884,11 @@ fn compute_staff(
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             start_key,
+            start_repeat_chord_x: if start_bar.0 == 4 {
+                start_repeat_chord_x
+            } else {
+                None
+            },
             start_time,
             end_clef,
             trailer: None,
@@ -6293,6 +6383,17 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
             let atom = &mut atoms[measure];
             let last_base = atom.segment_bases.last().copied().unwrap_or(0);
             atom.width = last_base + tails[staff].max(0);
+        }
+        // Same grid for every staff: the keyless start-repeat chord position
+        // is the widest staff's, as the aligned segment bases above.
+        if let Some(common) = all
+            .iter()
+            .filter_map(|atoms| atoms[measure].start_repeat_chord_x)
+            .max()
+        {
+            for atoms in &mut all {
+                atoms[measure].start_repeat_chord_x = Some(common);
+            }
         }
     }
     all

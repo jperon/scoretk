@@ -55,6 +55,9 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("dotDotDistance", "0.5"),
     ("longInstrumentFontSize", "12"),
     ("shortInstrumentFontSize", "12"),
+    ("instrumentChangeFontSize", "12"),
+    ("staffTextPosAbove", "0,-2"),
+    ("staffTextPosBelow", "0,3.5"),
     ("rehearsalMarkFrameWidth", "0.2"),
     // `legacy-style-defaults-v{1,2,3}.mss:738` write raw raster units 20;
     // `CompatUtils::convertPre470FrameRadius` (`rw/compat/compatutils.cpp:
@@ -96,6 +99,8 @@ const V2: &[(&str, &str)] = &[
     ("endBarDistance", "0.63"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.25"),
+    // `legacy-style-defaults-v2.mss:721` (`-4`, not -2 like v1/v3).
+    ("staffTextPosAbove", "0,-4"),
 ];
 
 /// `legacy-style-defaults-v3.mss` (2.07–3.01), over [`UP_TO_301`].
@@ -253,6 +258,24 @@ mod tests {
         assert_eq!(style(206).bar_note_distance_sp, 1.2);
         assert_eq!(style(301).bar_note_distance_sp, 1.0);
         assert_eq!(style(302).bar_note_distance_sp, 1.3);
+        // `legacy-style-defaults-v{1,2,3}.mss:864` (12 pt) and
+        // `legacy-style-defaults-v302.mss:994` (10 pt).
+        for version in [114, 206, 207, 301] {
+            assert_eq!(style(version).instrument_change_font_size, 12.0);
+        }
+        for version in [302, 400, 470] {
+            assert_eq!(style(version).instrument_change_font_size, 10.0);
+        }
+        // `staffPosAbove/Below`: v1 -2/3.5, v2 -4/3.5, v3 -2/3.5, v302
+        // -1/2.5; 4.x keeps the v302 values.
+        assert_eq!(style(114).staff_text_pos_above_sp, -2.0);
+        assert_eq!(style(206).staff_text_pos_above_sp, -4.0);
+        assert_eq!(style(301).staff_text_pos_above_sp, -2.0);
+        assert_eq!(style(301).staff_text_pos_below_sp, 3.5);
+        for version in [302, 400, 470] {
+            assert_eq!(style(version).staff_text_pos_above_sp, -1.0);
+            assert_eq!(style(version).staff_text_pos_below_sp, 2.5);
+        }
         assert_eq!(style(301).end_bar_width_sp, 0.5);
         assert_eq!(style(301).end_bar_distance_sp, 0.73);
         assert_eq!(style(206).end_bar_distance_sp, 0.63);

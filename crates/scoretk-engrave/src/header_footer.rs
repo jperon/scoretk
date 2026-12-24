@@ -34,17 +34,13 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use scoretk_core::model::{Score, ScoreMetadata, StyleSettings};
-use scoretk_smufl::{text_advance, text_glyph, UPEM};
+use scoretk_smufl::{text_advance, text_glyph};
+
+use crate::rich_text::{run_metrics, Run, EDWIN_ASCENT, EDWIN_DESCENT, EDWIN_LINE_SPACING};
 
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::PageSpec;
 use crate::style::SP;
-
-/// Edwin line spacing per 10000 em (`vertical_frames.rs`, measured on
-/// MuseScore 4.7.4; `FontMetrics::lineSpacing`).
-const EDWIN_LINE_SPACING: i32 = 12025;
-const EDWIN_ASCENT: i32 = 737;
-const EDWIN_DESCENT: i32 = 263;
 
 /// One of the four header/footer text styles carried into the engraver.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,14 +85,6 @@ pub struct HeaderFooter {
 enum Region {
     Header,
     Footer,
-}
-
-#[derive(Clone, Debug)]
-struct Run {
-    text: String,
-    em: i32,
-    bold: bool,
-    italic: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -400,20 +388,17 @@ impl HeaderFooter {
             let mut ink_bottom = i32::MIN;
             let mut line_spacing = 0;
             for run in &runs {
-                let width = crate::layout::text_run_width(&run.text, run.em, run.bold, run.italic);
-                let (left, right) =
-                    crate::layout::text_ink_bounds(&run.text, run.em, run.bold, run.italic);
-                if left != 0 || right != 0 {
-                    ink_left = ink_left.min(pen + left);
-                    ink_right = ink_right.max(pen + right);
+                let metrics = run_metrics(run, run.em);
+                if metrics.ink_left != 0 || metrics.ink_right != 0 {
+                    ink_left = ink_left.min(pen + metrics.ink_left);
+                    ink_right = ink_right.max(pen + metrics.ink_right);
                 }
-                let (run_top, run_bottom) = run_ink_y(&run.text, run.em, run.bold, run.italic);
-                if let (Some(run_top), Some(run_bottom)) = (run_top, run_bottom) {
+                if let (Some(run_top), Some(run_bottom)) = (metrics.top, metrics.bottom) {
                     ink_top = ink_top.min(run_top);
                     ink_bottom = ink_bottom.max(run_bottom);
                 }
                 line_spacing = line_spacing.max(run.em * EDWIN_LINE_SPACING / 10000);
-                pen += width;
+                pen += metrics.advance;
             }
             let em = Self::font_em(spec, base).max(1);
             if line_spacing == 0 {
@@ -637,27 +622,10 @@ impl HeaderFooter {
             em,
             bold,
             italic,
+            underline: false,
+            strike: false,
         });
     }
-}
-
-/// Vertical ink extent of one run relative to its baseline (negative above).
-fn run_ink_y(text: &str, em: i32, bold: bool, italic: bool) -> (Option<i32>, Option<i32>) {
-    let mut top: Option<i32> = None;
-    let mut bottom: Option<i32> = None;
-    for character in text.chars() {
-        let Some(codepoint) = u16::try_from(character).ok() else {
-            continue;
-        };
-        let Some(glyph) = text_glyph(codepoint, bold, italic) else {
-            continue;
-        };
-        let up = -i32::from(glyph.bbox[3]) * em / i32::from(UPEM);
-        let down = -i32::from(glyph.bbox[1]) * em / i32::from(UPEM);
-        top = Some(top.map_or(up, |value| value.min(up)));
-        bottom = Some(bottom.map_or(down, |value| value.max(down)));
-    }
-    (top, bottom)
 }
 
 /// `Page::replaceTextMacros` metadata tags: the fields carried by the model

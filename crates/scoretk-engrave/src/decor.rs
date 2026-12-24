@@ -250,6 +250,18 @@ fn bracket_width(kind: i8) -> i32 {
 /// they were drawn at `margin_left - bracket - offset`, with their left edge
 /// outside the printable area.
 pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: bool) -> i32 {
+    system_left_indent_at(spec, staffs, first_system, 0)
+}
+
+/// [`system_left_indent`] at the measure that opens the system, so the names
+/// follow the instrument in force there (`SystemLayout::setInstrumentNames`,
+/// `systemlayout.cpp:132-134,2820-2895`).
+pub(crate) fn system_left_indent_at(
+    spec: &PageSpec,
+    staffs: &[StaffInfo],
+    first_system: bool,
+    measure: usize,
+) -> i32 {
     if !instrument_names_visible(staffs) {
         return if first_system {
             spec.first_system_indent
@@ -271,11 +283,7 @@ pub fn system_left_indent(spec: &PageSpec, staffs: &[StaffInfo], first_system: b
                 .is_none_or(|previous| previous.part != staff.part)
         })
         .map(|(_, staff)| {
-            let text = if first_system {
-                &staff.long_name
-            } else {
-                &staff.short_name
-            };
+            let text = staff.name_at(measure, first_system);
             // The name's point size follows the part's largest staff
             // (`InstrumentName::largestStaffSpatium`, see [`part_mag`]).
             let em = instrument_name_em(spec, size, part_mag(staffs, staff.part));
@@ -435,6 +443,23 @@ pub fn place_instrument_names(
     left: i32,
     first_system: bool,
 ) {
+    place_instrument_names_at(out, spec, staffs, visible, system, left, first_system, 0);
+}
+
+/// [`place_instrument_names`] with the measure ordinal opening the system:
+/// the names are those of the instrument in force at its tick
+/// (`SystemLayout::setInstrumentNames`, `systemlayout.cpp:132-134,2820-2895`).
+#[allow(clippy::too_many_arguments)] // display list, page, staffs, layout and system
+pub(crate) fn place_instrument_names_at(
+    out: &mut DisplayList,
+    spec: &PageSpec,
+    staffs: &[StaffInfo],
+    visible: &[usize],
+    system: &SystemPlan,
+    left: i32,
+    first_system: bool,
+    measure: usize,
+) {
     if !instrument_names_visible(staffs) {
         return;
     }
@@ -478,11 +503,7 @@ pub fn place_instrument_names(
         };
         // `InstrumentName::largestStaffSpatium` (`dom/instrumentname.cpp:86-106`).
         let em = instrument_name_em(spec, size, part_mag(staffs, staff.part));
-        let text = if first_system {
-            &staff.long_name
-        } else {
-            &staff.short_name
-        };
+        let text = staff.name_at(measure, first_system);
         if text.is_empty() {
             continue;
         }
@@ -637,6 +658,7 @@ mod tests {
             part,
             long_name: "Choir".into(),
             short_name: "Ch.".into(),
+            instrument_names: Vec::new(),
             brackets: vec![StaffBracket {
                 kind,
                 span,
@@ -891,6 +913,7 @@ mod tests {
                 part: 1,
                 long_name: "Violon 2".into(),
                 short_name: "Vln 2".into(),
+                instrument_names: Vec::new(),
                 brackets: Vec::new(),
                 bar_line_span: false,
                 merge_matching_rests: false,
