@@ -82,7 +82,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 // `pagelayout.cpp:196-201`), which lowers the staff in the witness SVG.
 // A bar line's width is now part of its measure (`tlayout.cpp:979-1020`).
 // The header spacing moved everything after the clef right (x and widths only).
-const WITNESS_SVG_FNV1A: u64 = 0x0195_f560_a66c_6b2b;
+// A frameless page's first system now clears staffUpperBorder, which descends the first staff.
+const WITNESS_SVG_FNV1A: u64 = 0xec60_af3c_3b19_82ac;
 
 #[test]
 fn carrier_staff_has_zero_lines() {

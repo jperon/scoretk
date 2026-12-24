@@ -338,6 +338,26 @@ boxes, anchors and `engravingDefaults`, plus the metronome glyphs of
 No font file is shipped in a binary; only the generated constants are
 compiled in.
 
+### Bravura font data (`scoretk-smufl`)
+
+`crates/scoretk-smufl/fonts/bravura/` contains `Bravura.otf` (version 1.392),
+`bravura_metadata.json`, `OFL.txt` and `README.md` extracted read-only from
+`fonts/bravura/` in the **MuseScore 4.7.4** tag `v4.7.4` (commit
+`7688c005ad963ba09ee715aae53dbc7e8c9d5ef8`). Nothing in that extraction was
+compiled or executed. The licence text is kept alongside the data as required
+by the Open Font License.
+
+The font is **Bravura**, Copyright © 2015 Steinberg Media Technologies GmbH,
+with reserved font name « Bravura », licensed under the **SIL Open Font
+License 1.1**. `scripts/gen-smufl-subset.py` reads only the explicit
+`BRAVURA_GLYPHS` list — the glyphs of MuseScore's `noteHeads` table
+(`engraving/dom/note.cpp:89-318`) absent from Leland — and converts their CFF
+outlines, bounding boxes, advances and anchors into the same generated
+`crates/scoretk-smufl/src/glyphs.rs`. No other Bravura glyph is embedded, no
+font file is shipped in a binary, and the generated subset uses no font name
+(so the reserved name « Bravura » is not used); only the generated constants
+are compiled in.
+
 ### Edwin font data (`scoretk-smufl`)
 
 `crates/scoretk-smufl/fonts/edwin/` contains `Edwin-Roman.otf`,

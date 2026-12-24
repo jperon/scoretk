@@ -5,7 +5,9 @@
 #
 # Données de `fonts/leland/` de MuseScore Studio 4.7.4 (tag v4.7.4, commit
 # 7688c005ad963ba09ee715aae53dbc7e8c9d5ef8), Copyright (C) MuseScore BVBA and
-# Klaus Rettinghaus, sous SIL Open Font License 1.1, converties en Rust
+# Klaus Rettinghaus, sous SIL Open Font License 1.1, et des glyphes de tête de
+# note de `fonts/bravura/` (même étiquette), Copyright © 2015 Steinberg Media
+# Technologies GmbH, sous SIL Open Font License 1.1, convertis en Rust
 # (fichier généré) en 2026.
 #
 # This program is free software: you can redistribute it and/or modify it
@@ -36,6 +38,11 @@ dépendance tierce ; la police n'est jamais exécutée, seulement lue.
 La sortie contient : les contours (Move/Line/Quad en coordonnées relatives),
 l'avance et la bbox de chaque glyphe, les ancres SMuFL et les
 `engravingDefaults` (fixed point 1/1024 portée).
+
+Le dossier voisin `bravura/` (à côté de `<dossier-fonts>`) fournit `Bravura.otf`
+et `bravura_metadata.json` : seuls les glyphes de la table `noteHeads`
+(`dom/note.cpp:89-318`) absents de Leland sont lus dans Bravura, d'après la
+liste explicite `BRAVURA_GLYPHS` ci-dessous (leurs codepoints SMuFL).
 """
 
 from __future__ import annotations
@@ -88,6 +95,225 @@ EXPLICIT = frozenset((
     "accidentalParensLeft", "accidentalParensRight",
     "accidentalBracketLeft", "accidentalBracketRight",
 ))
+
+# Glyphes de la table `noteHeads[2][group][type]` (`engraving/dom/note.cpp:89-318`)
+# absents de Leland : nom SMuFL → codepoint (SMuFL `fonts/smufl/glyphnames.json`).
+# Aucun autre glyphe de Bravura n'est embarqué.
+BRAVURA_GLYPHS = {
+    "noteABlack": 0xE197,
+    "noteAFlatBlack": 0xE196,
+    "noteAFlatHalf": 0xE17F,
+    "noteAFlatWhole": 0xE168,
+    "noteAHalf": 0xE180,
+    "noteASharpBlack": 0xE198,
+    "noteASharpHalf": 0xE181,
+    "noteASharpWhole": 0xE16A,
+    "noteAWhole": 0xE169,
+    "noteBBlack": 0xE19A,
+    "noteBFlatBlack": 0xE199,
+    "noteBFlatHalf": 0xE182,
+    "noteBFlatWhole": 0xE16B,
+    "noteBHalf": 0xE183,
+    "noteBSharpBlack": 0xE19B,
+    "noteBSharpHalf": 0xE184,
+    "noteBSharpWhole": 0xE16D,
+    "noteBWhole": 0xE16C,
+    "noteCBlack": 0xE19D,
+    "noteCFlatBlack": 0xE19C,
+    "noteCFlatHalf": 0xE185,
+    "noteCFlatWhole": 0xE16E,
+    "noteCHalf": 0xE186,
+    "noteCSharpBlack": 0xE19E,
+    "noteCSharpHalf": 0xE187,
+    "noteCSharpWhole": 0xE170,
+    "noteCWhole": 0xE16F,
+    "noteDBlack": 0xE1A0,
+    "noteDFlatBlack": 0xE19F,
+    "noteDFlatHalf": 0xE188,
+    "noteDFlatWhole": 0xE171,
+    "noteDHalf": 0xE189,
+    "noteDSharpBlack": 0xE1A1,
+    "noteDSharpHalf": 0xE18A,
+    "noteDSharpWhole": 0xE173,
+    "noteDWhole": 0xE172,
+    "noteDiBlack": 0xEEF2,
+    "noteDiHalf": 0xEEE9,
+    "noteDiWhole": 0xEEE0,
+    "noteDoBlack": 0xE160,
+    "noteDoHalf": 0xE158,
+    "noteDoWhole": 0xE150,
+    "noteEBlack": 0xE1A3,
+    "noteEFlatBlack": 0xE1A2,
+    "noteEFlatHalf": 0xE18B,
+    "noteEFlatWhole": 0xE174,
+    "noteEHalf": 0xE18C,
+    "noteESharpBlack": 0xE1A4,
+    "noteESharpHalf": 0xE18D,
+    "noteESharpWhole": 0xE176,
+    "noteEWhole": 0xE175,
+    "noteFBlack": 0xE1A6,
+    "noteFFlatBlack": 0xE1A5,
+    "noteFFlatHalf": 0xE18E,
+    "noteFFlatWhole": 0xE177,
+    "noteFHalf": 0xE18F,
+    "noteFSharpBlack": 0xE1A7,
+    "noteFSharpHalf": 0xE190,
+    "noteFSharpWhole": 0xE179,
+    "noteFWhole": 0xE178,
+    "noteFaBlack": 0xE163,
+    "noteFaHalf": 0xE15B,
+    "noteFaWhole": 0xE153,
+    "noteFiBlack": 0xEEF6,
+    "noteFiHalf": 0xEEED,
+    "noteFiWhole": 0xEEE4,
+    "noteGBlack": 0xE1A9,
+    "noteGFlatBlack": 0xE1A8,
+    "noteGFlatHalf": 0xE191,
+    "noteGFlatWhole": 0xE17A,
+    "noteGHalf": 0xE192,
+    "noteGSharpBlack": 0xE1AA,
+    "noteGSharpHalf": 0xE193,
+    "noteGSharpWhole": 0xE17C,
+    "noteGWhole": 0xE17B,
+    "noteHBlack": 0xE1AB,
+    "noteHHalf": 0xE194,
+    "noteHSharpBlack": 0xE1AC,
+    "noteHSharpHalf": 0xE195,
+    "noteHSharpWhole": 0xE17E,
+    "noteHWhole": 0xE17D,
+    "noteLaBlack": 0xE165,
+    "noteLaHalf": 0xE15D,
+    "noteLaWhole": 0xE155,
+    "noteLeBlack": 0xEEF9,
+    "noteLeHalf": 0xEEF0,
+    "noteLeWhole": 0xEEE7,
+    "noteLiBlack": 0xEEF8,
+    "noteLiHalf": 0xEEEF,
+    "noteLiWhole": 0xEEE6,
+    "noteMeBlack": 0xEEF5,
+    "noteMeHalf": 0xEEEC,
+    "noteMeWhole": 0xEEE3,
+    "noteMiBlack": 0xE162,
+    "noteMiHalf": 0xE15A,
+    "noteMiWhole": 0xE152,
+    "noteRaBlack": 0xEEF4,
+    "noteRaHalf": 0xEEEB,
+    "noteRaWhole": 0xEEE2,
+    "noteReBlack": 0xE161,
+    "noteReHalf": 0xE159,
+    "noteReWhole": 0xE151,
+    "noteRiBlack": 0xEEF3,
+    "noteRiHalf": 0xEEEA,
+    "noteRiWhole": 0xEEE1,
+    "noteSeBlack": 0xEEF7,
+    "noteSeHalf": 0xEEEE,
+    "noteSeWhole": 0xEEE5,
+    "noteShapeArrowheadLeftBlack": 0xE1C9,
+    "noteShapeArrowheadLeftDoubleWhole": 0xECDC,
+    "noteShapeArrowheadLeftWhite": 0xE1C8,
+    "noteShapeDiamondBlack": 0xE1B9,
+    "noteShapeDiamondDoubleWhole": 0xECD4,
+    "noteShapeDiamondWhite": 0xE1B8,
+    "noteShapeIsoscelesTriangleBlack": 0xE1C5,
+    "noteShapeIsoscelesTriangleDoubleWhole": 0xECDA,
+    "noteShapeIsoscelesTriangleWhite": 0xE1C4,
+    "noteShapeKeystoneBlack": 0xE1C1,
+    "noteShapeKeystoneDoubleWhole": 0xECD8,
+    "noteShapeKeystoneWhite": 0xE1C0,
+    "noteShapeMoonBlack": 0xE1BD,
+    "noteShapeMoonDoubleWhole": 0xECD6,
+    "noteShapeMoonLeftBlack": 0xE1C7,
+    "noteShapeMoonLeftDoubleWhole": 0xECDB,
+    "noteShapeMoonLeftWhite": 0xE1C6,
+    "noteShapeMoonWhite": 0xE1BC,
+    "noteShapeQuarterMoonBlack": 0xE1C3,
+    "noteShapeQuarterMoonDoubleWhole": 0xECD9,
+    "noteShapeQuarterMoonWhite": 0xE1C2,
+    "noteShapeRoundBlack": 0xE1B1,
+    "noteShapeRoundDoubleWhole": 0xECD0,
+    "noteShapeRoundWhite": 0xE1B0,
+    "noteShapeSquareBlack": 0xE1B3,
+    "noteShapeSquareDoubleWhole": 0xECD1,
+    "noteShapeSquareWhite": 0xE1B2,
+    "noteShapeTriangleLeftBlack": 0xE1B7,
+    "noteShapeTriangleLeftDoubleWhole": 0xECD3,
+    "noteShapeTriangleLeftWhite": 0xE1B6,
+    "noteShapeTriangleRightBlack": 0xE1B5,
+    "noteShapeTriangleRightDoubleWhole": 0xECD2,
+    "noteShapeTriangleRightWhite": 0xE1B4,
+    "noteShapeTriangleRoundBlack": 0xE1BF,
+    "noteShapeTriangleRoundDoubleWhole": 0xECD7,
+    "noteShapeTriangleRoundLeftBlack": 0xE1CB,
+    "noteShapeTriangleRoundLeftDoubleWhole": 0xECDD,
+    "noteShapeTriangleRoundLeftWhite": 0xE1CA,
+    "noteShapeTriangleRoundWhite": 0xE1BE,
+    "noteShapeTriangleUpBlack": 0xE1BB,
+    "noteShapeTriangleUpDoubleWhole": 0xECD5,
+    "noteShapeTriangleUpWhite": 0xE1BA,
+    "noteSiBlack": 0xE167,
+    "noteSiHalf": 0xE15F,
+    "noteSiWhole": 0xE157,
+    "noteSoBlack": 0xE164,
+    "noteSoHalf": 0xE15C,
+    "noteSoWhole": 0xE154,
+    "noteTeBlack": 0xEEFA,
+    "noteTeHalf": 0xEEF1,
+    "noteTeWhole": 0xEEE8,
+    "noteTiBlack": 0xE166,
+    "noteTiHalf": 0xE15E,
+    "noteTiWhole": 0xE156,
+    "noteheadCircleXDoubleWhole": 0xE0B0,
+    "noteheadCircleXHalf": 0xE0B2,
+    "noteheadCircleXWhole": 0xE0B1,
+    "noteheadCircledBlack": 0xE0E4,
+    "noteheadCircledBlackLarge": 0xE0E8,
+    "noteheadCircledDoubleWhole": 0xE0E7,
+    "noteheadCircledDoubleWholeLarge": 0xE0EB,
+    "noteheadCircledHalf": 0xE0E5,
+    "noteheadCircledHalfLarge": 0xE0E9,
+    "noteheadCircledWhole": 0xE0E6,
+    "noteheadCircledWholeLarge": 0xE0EA,
+    "noteheadDiamondBlackOld": 0xE0E2,
+    "noteheadDiamondDoubleWholeOld": 0xE0DF,
+    "noteheadDiamondHalfOld": 0xE0E1,
+    "noteheadDiamondWholeOld": 0xE0E0,
+    "noteheadDoubleWholeWithX": 0xE0B4,
+    "noteheadHalfWithX": 0xE0B6,
+    "noteheadHeavyX": 0xE0F8,
+    "noteheadHeavyXHat": 0xE0F9,
+    "noteheadLargeArrowDownBlack": 0xE0F4,
+    "noteheadLargeArrowDownDoubleWhole": 0xE0F1,
+    "noteheadLargeArrowDownHalf": 0xE0F3,
+    "noteheadLargeArrowDownWhole": 0xE0F2,
+    "noteheadLargeArrowUpBlack": 0xE0F0,
+    "noteheadLargeArrowUpDoubleWhole": 0xE0ED,
+    "noteheadLargeArrowUpHalf": 0xE0EF,
+    "noteheadLargeArrowUpWhole": 0xE0EE,
+    "noteheadPlusDoubleWhole": 0xE0AC,
+    "noteheadPlusHalf": 0xE0AE,
+    "noteheadPlusWhole": 0xE0AD,
+    "noteheadSlashDiamondWhite": 0xE104,
+    "noteheadSlashHorizontalEnds": 0xE101,
+    "noteheadSlashWhiteDoubleWhole": 0xE10A,
+    "noteheadSlashWhiteHalf": 0xE103,
+    "noteheadSlashWhiteWhole": 0xE102,
+    "noteheadTriangleDownBlack": 0xE0C7,
+    "noteheadTriangleDownDoubleWhole": 0xE0C3,
+    "noteheadTriangleDownHalf": 0xE0C5,
+    "noteheadTriangleDownWhole": 0xE0C4,
+    "noteheadTriangleUpDoubleWhole": 0xE0BA,
+    "noteheadTriangleUpHalf": 0xE0BC,
+    "noteheadTriangleUpWhole": 0xE0BB,
+    "noteheadVoidWithX": 0xE0B7,
+    "noteheadWholeWithX": 0xE0B5,
+    "noteheadXDoubleWhole": 0xE0A6,
+    "noteheadXHalf": 0xE0A8,
+    "noteheadXWhole": 0xE0A7,
+    "swissRudimentsNoteheadBlackDouble": 0xEE72,
+    "swissRudimentsNoteheadBlackFlam": 0xEE70,
+    "swissRudimentsNoteheadHalfDouble": 0xEE73,
+    "swissRudimentsNoteheadHalfFlam": 0xEE71,
+}
 
 
 def keep(name: str) -> bool:
@@ -646,17 +872,21 @@ def read_outlines(path: str):
 
 
 def glyph_records(glyph_names, charstrings, local_subrs, glob_subrs, codepoints,
-                  advances, selected, bboxes=None, anchors_meta=None, prefix=""):
+                  advances, selected, bboxes=None, anchors_meta=None, prefix="",
+                  alias=None):
     """Un enregistrement par glyphe : nom, métriques, arêtes et ancres.
 
     `bboxes`/`anchors_meta` viennent de `leland_metadata.json` pour la police
     de notation ; sans métadonnées (Leland Text) la bbox est calculée sur le
     contour et le glyphe n'a pas d'ancre. `prefix` distingue les variantes
-    texte dans la table `GLYPHS` unique (triée par nom).
+    texte dans la table `GLYPHS` unique (triée par nom). `alias` renomme un
+    glyphe CFF (`uniE0A4`) vers son nom SMuFL dans les métadonnées et la sortie
+    (police Bravura).
     """
     records = []
     for index in selected:
         name = glyph_names[index]
+        out_name = alias.get(name, name) if alias is not None else name
         outline = Outline(local_subrs, glob_subrs)
         if index >= len(charstrings):
             raise ValueError("charstring absente pour %s" % name)
@@ -688,11 +918,11 @@ def glyph_records(glyph_names, charstrings, local_subrs, glob_subrs, codepoints,
         CURRENT[0] = CURRENT[1] = 0
         anchors = []
         for anchor_name, value in sorted(
-                ({} if anchors_meta is None else anchors_meta.get(name, {})).items()):
+                ({} if anchors_meta is None else anchors_meta.get(out_name, {})).items()):
             anchors.append((anchor_name, round(value[0] * SPATIUM_UNITS),
                             round(value[1] * SPATIUM_UNITS)))
         if bboxes is not None:
-            box = bboxes.get(name, {"bBoxSW": [0, 0], "bBoxNE": [0, 0]})
+            box = bboxes.get(out_name, {"bBoxSW": [0, 0], "bBoxNE": [0, 0]})
             bbox = (
                 round(box["bBoxSW"][0] * SPATIUM_UNITS),
                 round(box["bBoxSW"][1] * SPATIUM_UNITS),
@@ -704,7 +934,7 @@ def glyph_records(glyph_names, charstrings, local_subrs, glob_subrs, codepoints,
             ys = [point[1] for point in points] or [0]
             bbox = (min(xs), min(ys), max(xs), max(ys))
         records.append({
-            "name": prefix + name,
+            "name": prefix + out_name,
             "codepoint": codepoints.get(name, 0),
             "advance": advances[index],
             "bbox": bbox,
@@ -714,12 +944,14 @@ def glyph_records(glyph_names, charstrings, local_subrs, glob_subrs, codepoints,
     return records
 
 
-def format_records(records):
+def format_records(records, initial_anchor_names=()):
     """Lignes Rust de GLYPHS/EDGES/ANCHORS pour des enregistrements triés."""
     glyph_lines: list[str] = []
     edge_lines: list[str] = []
     anchor_lines: list[str] = []
-    anchor_names: list[str] = []
+    # Les noms d'ancres déjà présents (Leland, texte, MScoreBC) gardent leur
+    # index : les nouvelles ancres de Bravura sont ajoutées à la fin.
+    anchor_names: list[str] = list(initial_anchor_names)
     edge_start = 0
     anchor_start = 0
     for record in records:
@@ -878,8 +1110,46 @@ def main():
             })
             fb_count += 1
 
+    # Les ancres des glyphes déjà embarqués gardent leurs index globaux ;
+    # celles de Bravura, nouvelles (`noteheadOrigin`), s'ajoutent après.
     records.sort(key=lambda record: record["name"])
-    subset = format_records(records)
+    initial_anchor_names = []
+    for record in records:
+        for anchor_name, _, _ in record["anchors"]:
+            if anchor_name not in initial_anchor_names:
+                initial_anchor_names.append(anchor_name)
+
+    # Glyphes de tête de note absents de Leland : liste explicite uniquement,
+    # lus dans la police de repli Bravura (`fonts/bravura/`).
+    bravura_count = 0
+    bravura_dir = os.path.join(os.path.dirname(font_dir), "bravura")
+    bravura_font = os.path.join(bravura_dir, "Bravura.otf")
+    bravura_meta_path = os.path.join(bravura_dir, "bravura_metadata.json")
+    if not os.path.exists(bravura_font) or not os.path.exists(bravura_meta_path):
+        sys.exit("gen-smufl-subset.py : %s ou %s absent" % (
+            bravura_font, bravura_meta_path))
+    bravura_metadata = json.load(open(bravura_meta_path, encoding="utf-8"))
+    (b_names, b_chars, b_local, b_glob, b_cp,
+     b_advances) = read_outlines(bravura_font)
+    b_cp_to_name = {code: name for name, code in b_cp.items()}
+    b_name_to_index = {name: index for index, name in enumerate(b_names)}
+    b_alias = {}
+    b_selected = []
+    for sm_name, code in sorted(BRAVURA_GLYPHS.items()):
+        cff_name = b_cp_to_name.get(code)
+        if cff_name is None or cff_name not in b_name_to_index:
+            raise ValueError("Bravura sans glyphe U+%04X (%s)" % (code, sm_name))
+        b_selected.append(b_name_to_index[cff_name])
+        b_alias[cff_name] = sm_name
+    b_records = glyph_records(
+        b_names, b_chars, b_local, b_glob, b_cp, b_advances, b_selected,
+        bboxes=bravura_metadata["glyphBBoxes"],
+        anchors_meta=bravura_metadata["glyphsWithAnchors"], alias=b_alias)
+    bravura_count = len(b_records)
+    records.extend(b_records)
+
+    records.sort(key=lambda record: record["name"])
+    subset = format_records(records, initial_anchor_names)
 
     defaults = []
     for key, value in sorted(metadata["engravingDefaults"].items()):
@@ -892,8 +1162,10 @@ def main():
 // Copyright (C) 2026 jperon
 //
 // Données de `fonts/leland/` de MuseScore Studio 4.7.4, Copyright (C)
-// MuseScore BVBA and Klaus Rettinghaus, sous SIL Open Font License 1.1,
-// converties en Rust (fichier généré) en 2026.
+// MuseScore BVBA and Klaus Rettinghaus, sous SIL Open Font License 1.1, et
+// des glyphes de tête de note de `fonts/bravura/` (même étiquette),
+// Copyright © 2015 Steinberg Media Technologies GmbH, sous SIL Open Font
+// License 1.1, converties en Rust (fichier généré) en 2026.
 //
 // This program is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License version 3 as published by
@@ -908,16 +1180,18 @@ def main():
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Sous-ensembles SMuFL Leland et Leland Text — **fichier généré, ne pas
-//! éditer à la main**.
+//! Sous-ensembles SMuFL Leland, Leland Text et têtes de note Bravura —
+//! **fichier généré, ne pas éditer à la main**.
 //!
 //! Régénéré par `python3 -I scripts/gen-smufl-subset.py
 //! crates/scoretk-smufl/fonts/leland crates/scoretk-smufl/src/glyphs.rs`.
-//! `GLYPHS`/`EDGES` viennent de `Leland.otf` (notation) ; `TEXT_GLYPHS`/
-//! `TEXT_EDGES` de `LelandText.otf` (`musicalTextFont`, les `<sym>` d'un
-//! texte), qui dessine les mêmes symboles plus petits. Coordonnées en font
-//! units (em = 1000, une portée = 250 unités) ; les `Default` sont en fixed
-//! point 1/1024 de portée.
+//! `GLYPHS`/`EDGES` viennent de `Leland.otf` (notation), complété par les
+//! seuls glyphes de la table `noteHeads` absents de Leland, lus dans
+//! `fonts/bravura/Bravura.otf` (liste explicite `BRAVURA_GLYPHS`) ;
+//! `TEXT_GLYPHS`/`TEXT_EDGES` de `LelandText.otf` (`musicalTextFont`, les
+//! `<sym>` d'un texte), qui dessine les mêmes symboles plus petits.
+//! Coordonnées en font units (em = 1000, une portée = 250 unités) ; les
+//! `Default` sont en fixed point 1/1024 de portée.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
@@ -977,11 +1251,12 @@ pub struct Default {
         out.write("#[rustfmt::skip]\n")
         out.write("pub const DEFAULTS: [Default; %d] = [\n" % len(defaults))
         out.write("\n".join(defaults) + "\n];\n")
-    print("glyphes : %d (notation %d, texte %d), arêtes : %d, "
+    print("glyphes : %d (notation %d, texte %d, bravura %d), arêtes : %d, "
           "ancres : %d (%d noms), defaults : %d" % (
               len(subset["glyph_lines"]), notation_count, text_count,
-              len(subset["edge_lines"]), len(subset["anchor_lines"]),
-              len(subset["anchor_names"]), len(defaults)))
+              bravura_count, len(subset["edge_lines"]),
+              len(subset["anchor_lines"]), len(subset["anchor_names"]),
+              len(defaults)))
 
 
 CURRENT = [0, 0]
