@@ -5250,9 +5250,12 @@ Règle portée de MuseScore 4.7.4 (`dom/textbase.cpp:2970-2982`,
   time signature précédente (`TLayout::layoutTempoText`,
   `tlayout.cpp:5565-5576`) ; sans ce pas, le témoin Byrd plaçait « noire = 72 »
   sur la note. L'avance d'espace d'Edwin manquait aussi dans le texte général
-  (`text_advance` retombait sur un demi-em au lieu de 278 unités), ce qui
-  élargissait le tempo jusqu'au premier `p` ; elle est maintenant 278 dans
-  `scoretk-smufl`.
+  (`text_advance` retombait sur un demi-em), ce qui élargissait le tempo
+  jusqu'au premier `p` ; elle vaut maintenant 278 unités en Edwin-Roman et
+  287 en Edwin-Bold (les deux `hmtx` de `scoretk-smufl/fonts/edwin`).
+- Pour une basse chiffrée, `<offset>` s'ajoute à sa position
+  (`FiguredBass::getPropertyStyle`, `figuredbass.cpp:692`, n'emploie pas la
+  règle des textes) avant l'autoplace, traits de prolongation compris en y.
 
 Témoin `off.mscx` (3 mesures, encres en sp depuis la ligne du haut ; x pour le
 tempo) — `avant` = ancien code, `après` = ce commit, `MuseScore` = rendu 4.7.4
