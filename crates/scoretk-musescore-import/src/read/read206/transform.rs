@@ -266,7 +266,11 @@ fn adapt_measure(
                         .child("hairpinCircledTip")
                         .and_then(Node::int_text)
                         .is_some_and(|value| value != 0);
-                    link.hairpin_direction = node.child("direction").map(Node::trimmed_text);
+                    link.hairpin_direction = node
+                        .children()
+                        .filter(|child| matches!(&*child.name, "placement" | "direction"))
+                        .last()
+                        .map(Node::trimmed_text);
                     link.text = node
                         .child("beginText")
                         .and_then(|node| node.child("text"))

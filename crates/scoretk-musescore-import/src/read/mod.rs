@@ -52,7 +52,7 @@ use quick_xml::events::Event;
 
 use crate::container::MsczContainer;
 use crate::{Error, Result};
-use scoretk_core::model::{Measure, Score};
+use scoretk_core::model::{Hairpin, Measure, Placement, Score};
 
 /// Reprend du `<Style>` séparé d'un `.mscz` les valeurs que le pivot ne peut
 /// pas déduire du `.mscx`.
@@ -168,6 +168,21 @@ pub fn read_score(container: &MsczContainer) -> Result<Score> {
     // avancer le curseur d'export (`<forward>`/`<backup>`).
     scoretk_core::gap_rests::fill(&mut score);
     Ok(score)
+}
+
+/// Applies the `<placement>` or `<direction>` of a hairpin. `TRead::readProperty`
+/// turns the former into the `DIRECTION` property
+/// (`rw/read400/tread.cpp:323-327`), so both set the same side and the element
+/// read last wins; `auto` leaves the side to the staff. The one inside
+/// `<Segment>` belongs to the segment, which layout overrides.
+pub(crate) fn set_hairpin_side(hairpin: &mut Hairpin, value: &str) {
+    let placement = match value {
+        "above" | "up" => Placement::Above,
+        "below" | "down" => Placement::Below,
+        _ => return,
+    };
+    hairpin.placement = placement;
+    hairpin.explicit_placement = true;
 }
 
 #[cfg(test)]

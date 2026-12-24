@@ -813,11 +813,12 @@ fn read_wedge(
     stops: &mut Vec<(SpannerTag, usize, bool)>,
 ) {
     let kind = element.attribute("type").unwrap_or("");
-    let placement = placement(element.attribute("placement")).unwrap_or(Placement::Below);
+    let placement = placement(element.attribute("placement"));
     match kind {
         "crescendo" | "diminuendo" => {
             let mut hairpin = Hairpin::new();
-            hairpin.placement = placement;
+            hairpin.placement = placement.unwrap_or(Placement::Below);
+            hairpin.explicit_placement = placement.is_some();
             hairpin.niente = element.attribute("niente") == Some("yes");
             starts.push(SpannerStart {
                 tag: SpannerTag::Wedge,

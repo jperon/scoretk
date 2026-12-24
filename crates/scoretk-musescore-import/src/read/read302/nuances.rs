@@ -81,10 +81,11 @@ pub(crate) fn read_hairpin(node: &Node) -> (HairpinType, Hairpin) {
         .child("hairpinCircledTip")
         .and_then(Node::int_text)
         .is_some_and(|value| value != 0);
-    hairpin.placement = match node.child("direction").map(Node::trimmed_text) {
-        Some(text) if text == "up" => Placement::Above,
-        _ => Placement::Below,
-    };
+    for child in node.children() {
+        if matches!(child.name(), "placement" | "direction") {
+            crate::read::set_hairpin_side(&mut hairpin, &child.trimmed_text());
+        }
+    }
     hairpin.begin_text = node.child("beginText").map(Node::text).unwrap_or_default();
     hairpin.end_text = node.child("endText").map(Node::text).unwrap_or_default();
     read_font(node, "beginFont", &mut hairpin.begin_font);

@@ -111,14 +111,24 @@ pub struct HairpinAtom {
     pub crescendo: bool,
     /// Circled tip (`hairpinCircledTip`).
     pub niente: bool,
-    /// Explicit `<direction>up`; otherwise the staff decides.
+    /// Placed above by the source.
     pub above: bool,
+    /// The source states the side; otherwise the staff may move it above.
+    pub explicit: bool,
     pub start: HairpinAnchor,
     pub end: HairpinAnchor,
     /// Segments whose dynamic or expression the hairpin snaps to
     /// (`findStartDynamicOrExpression`, `findEndDynamicOrExpression`).
     pub snap_start: Option<(usize, u16)>,
     pub snap_end: Option<(usize, u16)>,
+}
+
+impl HairpinAtom {
+    /// `setPlacementBasedOnVoiceAssignment` (`engravingitem.cpp`): an
+    /// explicit side wins over the vocal staff.
+    pub(crate) fn side_above(&self, vocal_above: bool) -> bool {
+        self.above || (!self.explicit && vocal_above)
+    }
 }
 
 /// Resolves the hairpins of one staff.
@@ -146,6 +156,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             crescendo: kind == scoretk_core::model::HairpinType::Crescendo,
             niente: detail.is_some_and(|h| h.niente),
             above: detail.is_some_and(|h| h.placement == Placement::Above),
+            explicit: detail.is_some_and(|h| h.explicit_placement),
             start,
             end,
             snap_start: segment_at(score, spanner.start.tick),
@@ -337,7 +348,7 @@ pub(crate) fn place_system(
         let (Some(x), Some(end)) = (x, end) else {
             continue;
         };
-        let above = hairpin.above || page.vocal_above;
+        let above = hairpin.side_above(page.vocal_above);
         // `manageHairpinSnapping`: an expression wins over a dynamic at the
         // start, a dynamic over an expression at the end.
         let snapped = |at: Option<(usize, u16)>, dynamic: bool| {
@@ -360,7 +371,7 @@ pub(crate) fn place_system(
                 .find(|h| {
                     h.id != hairpin.id
                         && h.snap_end == Some(start)
-                        && (h.above || page.vocal_above) == above
+                        && h.side_above(page.vocal_above) == above
                 })
                 .map(|h| SnapBefore::Hairpin(h.id))
         });

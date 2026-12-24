@@ -1387,13 +1387,12 @@ pub(crate) fn write_hairpin(
     if hairpin.niente {
         xml.tag("hairpinCircledTip", "1");
     }
-    xml.tag(
-        "direction",
-        match hairpin.placement {
-            Placement::Above => "up",
-            Placement::Below => "down",
-        },
-    );
+    // Without the tag the side stays automatic.
+    match hairpin.placement {
+        Placement::Above => xml.tag("direction", "up"),
+        Placement::Below if hairpin.explicit_placement => xml.tag("direction", "down"),
+        Placement::Below => {}
+    }
     if !hairpin.begin_text.is_empty() {
         xml.tag("beginText", &hairpin.begin_text);
     }

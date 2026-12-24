@@ -47,6 +47,10 @@ pub struct Hairpin {
     pub niente: bool,
     /// Placement au-dessus ou au-dessous de la portée.
     pub placement: Placement,
+    /// Set when the source states the side (`<placement>` or `<direction>`
+    /// in MuseScore, `placement` in MusicXML): `placement` then holds against
+    /// the automatic side of the staff (vocal parts).
+    pub explicit_placement: bool,
     /// Texte de début, éventuellement avec des `<sym>` MuseScore.
     pub begin_text: String,
     /// Texte de fin, éventuellement avec des `<sym>` MuseScore.
@@ -64,6 +68,7 @@ impl Hairpin {
             line: false,
             niente: false,
             placement: Placement::Below,
+            explicit_placement: false,
             begin_text: String::new(),
             end_text: String::new(),
             // Police par défaut des textes de soufflet dans MuseScore.
