@@ -80,7 +80,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 // staff/clef/bar geometry stays byte-identical.
 // The first system now descends below the chord names (topmark,
 // `pagelayout.cpp:196-201`), which lowers the staff in the witness SVG.
-const WITNESS_SVG_FNV1A: u64 = 0xd86345d0_fdc63f1d;
+// A bar line's width is now part of its measure (`tlayout.cpp:979-1020`).
+const WITNESS_SVG_FNV1A: u64 = 0xe866b182_6184179f;
 
 #[test]
 fn carrier_staff_has_zero_lines() {

@@ -116,6 +116,21 @@ class ParseSvgTest(unittest.TestCase):
         self.assertEqual(with_start["measure_widths"], without_start["measure_widths"])
         self.assertEqual(with_start["measure_widths"], [20.0, 30.0, 40.0])
 
+    def test_bar_line_drawn_in_one_stroke_a_staff_counts_once(self) -> None:
+        # MuseScore draws a grand-staff bar line as one stroke from a staff
+        # to the next one, then one stroke for the last staff.
+        lower = "".join(
+            f'<polyline class="StaffLines" stroke-width="1" points="0,{y} 1000,{y}" />'
+            for y in (100, 110, 120, 130, 140)
+        )
+        strokes = "".join(
+            f'<rect class="BarLine" x="{x - 1}" y="0" width="2" height="100" />'
+            f'<rect class="BarLine" x="{x - 1}" y="100" width="2" height="40" />'
+            for x in (200, 500)
+        )
+        parsed = parse(f"{HEADER}{STAFF_LINES}{lower}{strokes}</svg>")
+        self.assertEqual(parsed["measure_widths"], [20.0, 30.0])
+
     def test_start_barline_still_counts_as_an_element(self) -> None:
         with_start = parse(svg([1, 200, 500, 900]))
         without_start = parse(svg([200, 500, 900]))

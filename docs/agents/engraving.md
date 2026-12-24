@@ -5174,6 +5174,70 @@ Measured against MuseScore 4.7.4, relative to the notes: the three line ends of
 the 4-measure witness, the line of a "12" on a small staff (start and end) and
 a dynamic under a figure are within 0.05 sp; line heights within 0.1 sp.
 
+## 80. Measure widths and system breaks (engrave-widths, 2026-12-24)
+
+Method: justification hides causes, so inputs were also compared at their
+natural width (copies with a 200 in page, `lastSystemFillLimit` 1 and no
+layout breaks, references drawn by MuseScore 4.7.4). Adding a `<Style>` to a
+styleless 4.50 file changes its density (see 2 below). `ours.sh` keeps the SVGs
+already present: **measure into an empty `ours/`** or the figures are stale.
+
+Causes fixed, one commit each:
+
+1. Bar line width missing from the measure (`rendering/score/tlayout.cpp:979-1020`,
+   `barline_width.rs`). Every measure; justified corpus 104 to 125 of 474 (old
+   measurement, see below).
+2. 4.50 files with a style: `spacingDensity` is forced to 1.30
+   (`style/style.cpp:678-681`). Only when a style is read; readers only.
+3. Multi-measure rest stretch from the reduced time signature (4/4 read as
+   1/1; `horizontalspacing.cpp:773-803`, `mmrest_timesig.rs`). `mmrest` 4/5.
+4. Written duration used instead of `actualTicks()` in
+   `shortestChordRest` (`dom/segment.cpp:2905-2921`): a triplet eighth was
+   spaced as a sixteenth. All tuplets and two-chord tremolos (`moonlight`,
+   69 measures at natural width, 15 within 0.1 sp).
+
+Measurement fix: MuseScore draws a grand-staff bar line as one stroke a staff
+and `compare.py` counted every such measure twice (`barline_system_keys`).
+"Old" keeps that defect, so that the engraving changes are compared alone.
+
+| Justified corpus | before, old | after, old | before, fixed | after, fixed |
+| --- | ---: | ---: | ---: | ---: |
+| Measure widths within 0.1 sp | 104/474 | 126/474 | 112/369 | 132/368 |
+| Measure width mean error, sp | 8.037 | 7.663 | 4.211 | 3.860 |
+| Files with identical system breaks | 41/56 | 43/56 | 48/56 | 50/56 |
+
+Unaffected by the tool: note x mean error 2.328 to 2.121 sp, pages with
+identical system breaks 53/60 to 57/61, staff top mean error 4.426 to 4.033 sp,
+adjacent-staff gap mean error 1.718 to 1.471 sp.
+
+Natural widths after all four (fixed tool): 192/427. The 90 % target is far
+from reached.
+
+Per-file losses against the start (old tool), all in measures with other open
+causes: `repeat11` 1 to 0 of 10, `layout_elements` 1 to 0 of 16, `dynamics`
+5 to 4 of 5, `undoResequenceMeasure` 10 to 9 of 16, `signe-articulations` 2 to
+1 of 12. Vertical pitch agreement 0.9680 to 0.9658 comes from `moonlight` (2 of
+180 matched notes, pairing not checked). The bar-line spread rows (2.266 to
+5.167 sp) are another artifact of `compare.barline_spread`, not fixed here: it
+merges neighbouring systems with similar bar positions; the staves of each
+system share their bar lines.
+
+Open, not ported or not explained, by natural-width measures still off:
+
+- `moonlight` (54), then `undoResequenceMeasure` (15), `timesig-09` (10),
+  `repeat11` (9), `barline01`, `repeat20` (8), `layout_elements`,
+  `voiceswitching` (7): not classified.
+- 3.01 files: MuseScore 4.7.4 draws other noteheads than Leland (whole note
+  1.98 sp against 1.494), about 0.3 sp a measure (`barline01`). Where that
+  default font comes from is not verified.
+- Chord centring (`chordlayout.cpp:1826-1884`, about 0.1 sp).
+- `minMeasureWidth` (`horizontalspacing.cpp:1012-1046`, `:1066-1085`), minimum
+  glissando length (`:1523-1556`), two-chord tremolo distance, polyrhythm
+  branch of `computeSegmentDurationStretch` (`:767-772`). `minMMRestWidth`
+  (`:1376-1382`) not checked.
+- Very large errors on `keysig_78216`, `testBreaksPage`, `testTboxWords1`:
+  engraving or pairing, not examined.
+
 ## 81. Custom dynamics
 
 The `.mscx` readers now keep the `<subtype>` tag and the raw `<text>` markup on

@@ -3131,10 +3131,14 @@ fn compute_staff(
         };
         position += mm_count;
         let mm_stretch = if mm_count > 1 {
+            let (numerator, denominator) = crate::mmrest_timesig::in_force(
+                &score.measures[..=measure_index],
+                measure.nominal_len,
+            );
             mmrest_stretch(
                 mm_count as u16,
-                measure.nominal_len.numerator(),
-                measure.nominal_len.denominator(),
+                numerator,
+                denominator,
                 style.measure_spacing,
             )
         } else {
@@ -3198,13 +3202,10 @@ fn compute_staff(
         } else {
             bar_note_distance
         };
-        if let Some(code) = origin_repeat_code {
-            if !first {
-                let repeat_inc = after_repeat_x(0, code, bar_note_distance);
-                if repeat_inc > x {
-                    x = repeat_inc;
-                }
-            }
+        // A start repeat drawn over the previous plain end bar line belongs
+        // to this measure; a repeat closing the previous one does not.
+        if origin_repeat_code == Some(4) && !first && prev_end_bar.0 == 1 {
+            x = crate::barline_width::width(BarCode(4)) + bar_note_distance;
         }
         if first_seconds {
             x += glyph_width("noteheadBlack");
@@ -3768,11 +3769,7 @@ fn compute_staff(
                         mid_bars.push((seg, bc));
                         // A repeat bar is wider than a thin bar: clear its
                         // full right extent, not just `bar_note_distance`.
-                        let increment = if bc.0 == 4 || bc.0 == 5 || bc.0 == 6 {
-                            after_repeat_x(0, bc.0, bar_note_distance)
-                        } else {
-                            bar_note_distance
-                        };
+                        let increment = { crate::barline_width::width(bc) + bar_note_distance };
                         x += increment;
                         follows_bar_line = true;
                     }
@@ -3848,20 +3845,12 @@ fn compute_staff(
                     .iter_elements()
                     .filter(|(track, _)| staff_shown(*track))
                     .filter_map(|(_, item)| match item {
-                        SegmentItem::ChordRest(cr) => Some(
-                            if matches!(cr.kind, ChordRestKind::Rest(_))
-                                && matches!(cr.duration.kind, DurationType::Measure)
-                            {
-                                // // Port of `ChordRest::actualTicks`
-                                // (`durationelement.cpp:108-117`): a measure
-                                // rest lasts the whole measure, not a whole
-                                // note (in 12/8 it is 2880 ticks, not 1920).
-                                measure_ticks.max(1)
-                            } else {
-                                duration_ticks(duration_code(cr.duration.kind), cr.duration.dots)
-                                    .max(1)
-                            },
-                        ),
+                        // // Port of `Segment::shortestChordRest`
+                        // (`segment.cpp:2905-2921`): `actualTicks()`, so a
+                        // tuplet member counts for its sounding length.
+                        SegmentItem::ChordRest(cr) => {
+                            Some(crate::voices::model_ticks(score, cr, measure_ticks).max(1))
+                        }
                         _ => None,
                     })
                     .min()
@@ -5123,7 +5112,7 @@ fn compute_staff(
         {
             atom.end_bar = BarCode(3);
         }
-        system_x += atom.width;
+        system_x += atom.width + crate::barline_width::width(atom.end_bar);
         atoms.push(atom);
         // `HorizontalSpacing` works on one system at a time
         // (`horizontalspacing.cpp:47-89`); a lyric at the start of the next

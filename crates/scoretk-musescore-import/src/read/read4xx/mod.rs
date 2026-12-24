@@ -95,13 +95,21 @@ pub fn read_with_style(mscx: &[u8], version: MscVersion, mss: Option<&[u8]>) -> 
     };
 
     let mut reader = Reader::new(version);
+    let mut styled = score_element.child("Style").is_some();
     if let Some(mss) = mss {
         let style_file = dom::parse(mss)?;
         if let Some(style) = style_file.child("Style") {
+            styled = true;
             style::apply(style, &mut reader.score.engraving.style);
         }
     }
     reader.read_score(score_element)?;
+    // 4.50 spaced a bit narrower: `MStyle::read` ends by forcing this density
+    // on such a file, whatever it wrote; a file with no style keeps 1.
+    // // Port of `style/style.cpp:678-681`.
+    if styled && version.as_u32() == 450 {
+        reader.score.engraving.style.spacing_density = 1.30;
+    }
     Ok(reader.score)
 }
 

@@ -1983,13 +1983,16 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32, i32) {
 pub struct SharedMeasure {
     /// Unstretched x of every source segment, aligned across staves.
     pub bases: Vec<i32>,
-    /// Justified x of every segment, plus the shared bar line x at the end.
+    /// Justified x of every segment, plus the shared bar line's left edge at
+    /// the end.
     pub xs: Vec<i32>,
+    /// Width of the end bar line: rigid, after the justified springs.
+    pub bar: i32,
 }
 
 impl SharedMeasure {
     pub(crate) fn end(&self) -> i32 {
-        self.xs.last().copied().unwrap_or(0)
+        self.xs.last().copied().unwrap_or(0) + self.bar
     }
 }
 
@@ -2102,7 +2105,19 @@ pub fn shared_measures(
                 };
                 xs.push(xs[segment] + advance);
             }
-            SharedMeasure { bases, xs }
+            let next_start = atoms
+                .iter()
+                .filter_map(|all| all.get(measure + 1))
+                .filter(|_| measure + 1 < system.first + system.count)
+                .map(|atom| atom.start_bar.0)
+                .max()
+                .unwrap_or(0);
+            let end_bar = staves.iter().map(|atom| atom.end_bar.0).max().unwrap_or(0);
+            let bar = crate::barline_width::end_width(
+                crate::atoms::BarCode(end_bar),
+                crate::atoms::BarCode(next_start),
+            );
+            SharedMeasure { bases, xs, bar }
         })
         .collect()
 }
@@ -2129,41 +2144,6 @@ pub fn shared_segment_x(x: i32, segment: u16, grid: &SharedMeasure, left: i32) -
     let index = usize::from(segment);
     let base = grid.bases.get(index).copied().unwrap_or(x);
     left + grid.xs.get(index).copied().unwrap_or(x) + x - base
-}
-
-/// Right edge of a system's final bar line, used to clip its staff lines.
-/// // Port of `tdraw.cpp`'s bar-line drawing with `endBarWidth` and
-/// `barlineSeparation` (`styledef.cpp:147,149`).
-fn system_right_edge(atom: &MeasureAtom, x: i32) -> i32 {
-    match atom.end_bar.0 {
-        // Final and end-repeat: thin stroke then `barlineSeparation` then
-        // the thick stroke. An end-repeat's thin stroke is centred on x.
-        3 => x + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
-        5 => x + THIN_BARLINE_WIDTH / 2 + BARLINE_SEPARATION + THICK_BARLINE_WIDTH,
-        // `:|:` ends with a second thin stroke and its dots.
-        6 => x + repeat_bar_right_ink(6),
-        2 | 1 | 4 => x + THIN_BARLINE_WIDTH / 2,
-        _ => x,
-    }
-}
-
-/// Right edge of a repeat bar line's ink, relative to its anchor x.
-/// // Port of `tdraw.cpp`'s `draw(BarLine*)`: the gaps are edge to edge
-/// (`styledef.cpp:148-150`), and the dots are SMuFL `repeatDot` glyphs.
-fn repeat_bar_right_ink(code: u8) -> i32 {
-    let thin = THIN_BARLINE_WIDTH;
-    let thick = THICK_BARLINE_WIDTH;
-    let sep = BARLINE_SEPARATION;
-    let dot_sep = REPEAT_DOT_SEPARATION;
-    let dot = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
-    match code {
-        // thick centred on x, then thin, then the right-hand dots
-        4 => thick / 2 + sep + thin + dot_sep + dot,
-        // left dots, thin, thick, then (for `:|:`) thin and right dots
-        5 => thin / 2 + sep + thick,
-        6 => thin / 2 + sep + thick + sep + thin + dot_sep + dot,
-        _ => thin / 2,
-    }
 }
 
 /// Right edge of a measure's clef/key/time header, in absolute page x.
@@ -2276,7 +2256,7 @@ fn place_measure(
                 .copied()
                 .unwrap_or_else(|| grid.end())
         } else {
-            left + grid.end()
+            left + grid.end() - grid.bar
         };
         // C and cut C need the staff's line count; digits go to `place_event`.
         if let AtomKind::TimeSig { time_type, .. } = event.kind {
@@ -2290,7 +2270,7 @@ fn place_measure(
             absolute_x,
             right,
             measure_header_end(atom, events, event_offset, left),
-            left + grid.end(),
+            left + grid.end() - grid.bar,
             system_y,
             atom.mm_rest_count,
             atom.numbering,
@@ -2319,7 +2299,8 @@ fn place_measure(
     if lines > 0 {
         for &(segment, code) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
-            place_barline(out, code, x, system_y, bar_height, draw_bar_strokes);
+            let right = x + crate::barline_width::width(code);
+            place_barline(out, code, right, system_y, bar_height, draw_bar_strokes);
         }
     }
     // // Port of `tdraw.cpp` bar-line drawing: thin lines use the style width,
@@ -2331,12 +2312,13 @@ fn place_measure(
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
-        let end_bar = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
-            next_start_bar
+        let (end_bar, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
+            let width = crate::barline_width::width(next_start_bar);
+            (next_start_bar, bar_x + width)
         } else {
-            atom.end_bar
+            (atom.end_bar, bar_x)
         };
-        place_barline(out, end_bar, bar_x, system_y, bar_height, draw_bar_strokes);
+        place_barline(out, end_bar, right, system_y, bar_height, draw_bar_strokes);
     }
     grid.end()
 }
@@ -2347,38 +2329,47 @@ fn place_measure(
 fn place_barline(
     out: &mut DisplayList,
     code: crate::atoms::BarCode,
-    x: i32,
+    // Right edge of the bar line: the end of the measure it belongs to.
+    right: i32,
     y: i32,
     height: i32,
     draw_strokes: bool,
 ) {
-    let w = THIN_BARLINE_WIDTH;
-    let stroke = |out: &mut DisplayList, x: i32, width: i32| {
+    let thin = THIN_BARLINE_WIDTH;
+    let stroke = |out: &mut DisplayList, left: i32, width: i32| {
         if draw_strokes {
-            out.push(DisplayItem::rect(ItemKind::BarLine, x, y, width, height));
+            out.push(DisplayItem::rect(ItemKind::BarLine, left, y, width, height));
         }
     };
+    let left = right - crate::barline_width::width(code);
     match code.0 {
-        1 => stroke(out, x - w / 2, w),
+        1 => stroke(out, left, thin),
         2 => {
-            stroke(out, x - BARLINE_SEPARATION - w / 2, w);
-            stroke(out, x - w / 2, w);
+            stroke(out, left, thin);
+            stroke(out, right - thin, thin);
         }
+        // // Port of `tdraw.cpp:752-805`: thin stroke, `endBarDistance`,
+        // thick stroke.
         3 => {
-            // // Port of `tdraw.cpp:752-805`: the thin stroke sits at the
-            // measure's right edge x; the thick stroke follows it by
-            // `endBarDistance` + half of `endBarWidth`. `breaking` excludes
-            // that 0.92 sp from the justified springs, so x is already
-            // shifted left from the printable margin.
-            stroke(out, x - THIN_BARLINE_WIDTH / 2, THIN_BARLINE_WIDTH);
-            stroke(out, x + BARLINE_SEPARATION, THICK_BARLINE_WIDTH);
+            stroke(out, left, thin);
+            stroke(out, right - THICK_BARLINE_WIDTH, THICK_BARLINE_WIDTH);
         }
         // // Port of `tdraw.cpp`'s `draw(BarLine*)` cases START_REPEAT,
         // END_REPEAT and END_START_REPEAT. `barlineSeparation` and
         // `repeatBarlineDotSeparation` are edge-to-edge gaps, not offsets
         // between stroke centres: applying them centre-to-centre glued the
         // thick stroke to the thin one and the dots to the thin stroke.
-        4..=6 => place_repeat_barline(out, code.0, x, y, height, draw_strokes),
+        4..=6 => {
+            // `place_repeat_barline` is anchored on a stroke centre: the
+            // thick one for `|:`, the first thin one for `:|` and `:|:`.
+            let anchor = if code.0 == 4 {
+                left + THICK_BARLINE_WIDTH / 2
+            } else {
+                let dot_width = crate::atoms::glyph_width("repeatDot");
+                left + dot_width + REPEAT_DOT_SEPARATION + thin / 2
+            };
+            place_repeat_barline(out, code.0, anchor, y, height, draw_strokes);
+        }
         _ => {}
     }
 }
@@ -4928,7 +4919,7 @@ fn place_directions(
                     crate::atoms::FermataAnchor::MeasureRest => {
                         let header = measure_header_end(atom, events, event_offset, measure_x)
                             .max(measure_x);
-                        (header + measure_x + grids[measure].end()) / 2
+                        (header + measure_x + grids[measure].end() - grids[measure].bar) / 2
                     }
                 } + offset.dx(staff_mag);
                 let half =
@@ -5231,23 +5222,24 @@ fn place_directions(
                     // right edge, like MuseScore's split segments, and
                     // has no right hook here.
                     left + grids.iter().map(|grid| grid.end()).sum::<i32>()
+                        - grids.last().map_or(0, |grid| grid.bar)
                 } else {
                     let prefix = grids[..end_local]
                         .iter()
                         .map(|grid| grid.end())
                         .sum::<i32>();
                     let bar_x = if *end_segment == u16::MAX {
-                        grids[end_local].end()
+                        grids[end_local].end() - grids[end_local].bar
                     } else {
                         grids[end_local]
                             .xs
                             .get(usize::from(*end_segment))
                             .copied()
-                            .unwrap_or_else(|| grids[end_local].end())
+                            .unwrap_or_else(|| grids[end_local].end() - grids[end_local].bar)
                     };
                     left + prefix + bar_x
                 };
-                let end_x = end_bar_x - THIN_BARLINE_WIDTH / 2;
+                let end_x = end_bar_x;
                 let width = end_x - start_x;
                 if width <= 0 {
                     continue;
@@ -5812,8 +5804,7 @@ pub fn build_page_with_skylines(
             for grid in &grids {
                 end_x += grid.end();
             }
-            let last = &staff_atoms[system.first + system.count - 1];
-            let right = (system_right_edge(last, end_x) - left).clamp(0, staff_width);
+            let right = (end_x - left).clamp(0, staff_width);
             // // Port of `tdraw.cpp`'s staff-line drawing: five pixel-snapped
             // rectangles, thickness `staffLineWidth`. A zero-line carrier
             // keeps the horizontal grid but has no lines to draw.
@@ -5874,7 +5865,7 @@ pub fn build_page_with_skylines(
                         &events,
                         event_offset..event_offset + atom.events.len(),
                         measure_header_end(atom, &events, event_offset, x),
-                        x + grids[measure].end(),
+                        x + grids[measure].end() - grids[measure].bar,
                         &offset_voices,
                         &plan.stems,
                         &skip_rests,
@@ -6235,7 +6226,11 @@ pub fn build_page_with_skylines(
                 place_barline(
                     &mut out,
                     start_bar,
-                    start_x,
+                    if start_bar.0 == 4 {
+                        start_x - THICK_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
+                    } else {
+                        start_x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
+                    },
                     y,
                     bar_height,
                     draw_bar_strokes,
@@ -7239,8 +7234,39 @@ mod tests {
         };
         let grids = shared_measures(&[vec![first], vec![second]], &system);
         assert_eq!(minimum, 0);
-        assert_eq!(fixed + minimum + spring, grids[0].end());
-        assert_eq!(grids[0].end(), 10 * SP);
+        assert_eq!(fixed + minimum + spring, grids[0].end() - grids[0].bar);
+        assert_eq!(grids[0].end(), 10 * SP + THIN_BARLINE_WIDTH);
+    }
+
+    #[test]
+    fn a_measure_ends_at_the_right_edge_of_its_bar_line() {
+        // `setPositionsAndWidths`: the end bar line is a segment of the
+        // measure, rigid under justification; a start repeat of the next
+        // measure takes over a plain one.
+        let mut first = atom(0);
+        first.segment_bases = vec![0];
+        first.width = 10 * SP;
+        first.events = vec![Atom::at_segment(0, AtomKind::Chord, 0)];
+        let mut second = first.clone();
+        let system = crate::breaking::SystemPlan {
+            first: 0,
+            count: 2,
+            scale: 2048,
+            min_scale: 1024,
+            y: 0,
+            page: 0,
+            height: 4 * SP,
+            min_bottom: 0,
+            min_top: 0,
+            page_break: false,
+            staff_offsets: vec![0],
+            visible_staves: vec![0],
+        };
+        let grids = shared_measures(&[vec![first.clone(), second.clone()]], &system);
+        assert_eq!(grids[0].end(), 20 * SP + THIN_BARLINE_WIDTH);
+        second.start_bar = crate::atoms::BarCode(4);
+        let grids = shared_measures(&[vec![first, second]], &system);
+        assert_eq!(grids[0].end(), 20 * SP);
     }
 
     #[test]

@@ -161,7 +161,7 @@ fn a_double_bar_line_inside_a_measure_is_drawn() {
     let mut mid = thin
         .iter()
         .copied()
-        .filter(|x| *x < final_bar - scoretk_engrave::SP / 2)
+        .filter(|x| *x < final_bar - 3 * scoretk_engrave::SP / 2)
         .collect::<Vec<_>>();
     mid.sort_unstable();
     assert_eq!(
@@ -169,8 +169,9 @@ fn a_double_bar_line_inside_a_measure_is_drawn() {
         2,
         "a mid-measure double bar line must draw two thin strokes, got {mid:?}"
     );
+    // `barLineWidth`: `doubleBarDistance` separates the strokes' edges.
     assert_eq!(
-        mid[1] - mid[0],
+        mid[1] - mid[0] - scoretk_engrave::style::THIN_BARLINE_WIDTH,
         scoretk_engrave::style::BARLINE_SEPARATION,
         "the two strokes must be separated like a normal double bar line"
     );
@@ -252,7 +253,7 @@ fn a_bar_line_that_closes_a_measure_replaces_the_end_bar_line() {
         .find(|(_, w)| *w == scoretk_engrave::style::THICK_BARLINE_WIDTH)
         .expect("the thick stroke of the closing bar line");
     assert_eq!(
-        thick.0 - (thin.0 + scoretk_engrave::style::THIN_BARLINE_WIDTH / 2),
+        thick.0 - (thin.0 + scoretk_engrave::style::THIN_BARLINE_WIDTH),
         scoretk_engrave::style::BARLINE_SEPARATION,
         "the closing `|.` keeps its own type: one thin stroke followed by one thick"
     );
@@ -436,11 +437,9 @@ fn end_bar_x(list: &DisplayList) -> i32 {
         .iter()
         .filter_map(|item| match item.geometry {
             Geometry::Rect { x, w, h, .. }
-                if item.kind == ItemKind::BarLine
-                    && h >= 3 * scoretk_engrave::SP
-                    && w == scoretk_engrave::style::THIN_BARLINE_WIDTH =>
+                if item.kind == ItemKind::BarLine && h >= 3 * scoretk_engrave::SP =>
             {
-                Some(x + w / 2)
+                Some(x + w)
             }
             _ => None,
         })

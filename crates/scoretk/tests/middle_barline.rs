@@ -95,7 +95,12 @@ fn middle_barline_is_read_engraved_and_kept_on_round_trip() {
         2,
         "a mid-measure double bar line must draw two thin strokes: {thin:?}"
     );
-    assert_eq!(thin[1] - thin[0], style::BARLINE_SEPARATION);
+    // `tdraw.cpp:756-763`: `doubleBarDistance` separates the strokes edge to
+    // edge, so their centres are one stroke width further apart.
+    assert_eq!(
+        thin[1] - thin[0],
+        style::THIN_BARLINE_WIDTH + style::BARLINE_SEPARATION
+    );
 
     let svg = String::from_utf8(scoretk::engrave_page_svg(&engraver, 0)).expect("SVG UTF-8");
     assert!(
