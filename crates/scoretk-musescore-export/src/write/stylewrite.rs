@@ -371,6 +371,24 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
     );
     number_if_changed(
         xml,
+        "doubleBarWidth",
+        style.double_bar_width_sp,
+        defaults.double_bar_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "doubleBarDistance",
+        style.double_bar_distance_sp,
+        defaults.double_bar_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "repeatBarlineDotSeparation",
+        style.repeat_barline_dot_separation_sp,
+        defaults.repeat_barline_dot_separation_sp,
+    );
+    number_if_changed(
+        xml,
         "systemHeaderDistance",
         style.system_header_distance_sp,
         defaults.system_header_distance_sp,

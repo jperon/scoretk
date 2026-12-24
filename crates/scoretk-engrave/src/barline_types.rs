@@ -28,11 +28,9 @@ use scoretk_core::model::{BarLine, BarLineType};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
 use crate::atoms::{glyph_width, BarCode};
+use crate::bar_style::BarStyle;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::style::{
-    BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_HEIGHT, THICK_BARLINE_WIDTH,
-    THIN_BARLINE_WIDTH,
-};
+use crate::style::{SP, STAFF_HEIGHT};
 
 /// Bar-line vertical offsets in half spaces (`dom/barline.h:34-48`).
 pub(crate) const BARLINE_SPAN_TICK1_FROM: i8 = -1;
@@ -116,8 +114,14 @@ pub(crate) fn place_barline(
     draw_strokes: bool,
     span: BarSpan,
     multi_staff: bool,
+    style: &BarStyle,
 ) {
-    let thin = THIN_BARLINE_WIDTH;
+    let BarStyle {
+        thin,
+        thick,
+        double,
+        ..
+    } = *style;
     // `tlayout.cpp:1060-1062`: y1 = 0.5 sp * spanFrom, y2 = 0.5 sp * (8 + spanTo).
     // A multi-staff bar keeps the group extent (current behaviour).
     let (top, bottom) = if multi_staff {
@@ -141,18 +145,18 @@ pub(crate) fn place_barline(
             ));
         }
     };
-    let left = right - crate::barline_width::width(code);
+    let left = right - crate::barline_width::width(code, style);
     match code.0 {
         1 => stroke(out, left, thin),
         2 => {
-            stroke(out, left, thin);
-            stroke(out, right - thin, thin);
+            stroke(out, left, double);
+            stroke(out, right - double, double);
         }
         // // Port of `tdraw.cpp:752-805`: thin stroke, `endBarDistance`,
         // thick stroke.
         3 => {
             stroke(out, left, thin);
-            stroke(out, right - THICK_BARLINE_WIDTH, THICK_BARLINE_WIDTH);
+            stroke(out, right - thick, thick);
         }
         // // Port of `tdraw.cpp:706-900` cases START_REPEAT, END_REPEAT and
         // END_START_REPEAT. `barlineSeparation` and
@@ -163,12 +167,12 @@ pub(crate) fn place_barline(
             // `place_repeat_barline` is anchored on a stroke centre: the
             // thick one for `|:`, the first thin one for `:|` and `:|:`.
             let anchor = if code.0 == 4 {
-                left + THICK_BARLINE_WIDTH / 2
+                left + thick / 2
             } else {
                 let dot_width = glyph_width("repeatDot");
-                left + dot_width + REPEAT_DOT_SEPARATION + thin / 2
+                left + dot_width + style.dot_distance + thin / 2
             };
-            place_repeat_barline(out, code.0, anchor, y, height, draw_strokes);
+            place_repeat_barline(out, code.0, anchor, y, height, draw_strokes, style);
         }
         // // Port of `tdraw.cpp:729-734`: DashLine, FlatCap. Qt's default
         // DashLine pattern is {4, 2} pen widths; the SVG reference of
@@ -222,11 +226,15 @@ fn place_repeat_barline(
     y: i32,
     height: i32,
     draw_strokes: bool,
+    style: &BarStyle,
 ) {
-    let thin = THIN_BARLINE_WIDTH;
-    let thick = THICK_BARLINE_WIDTH;
-    let sep = BARLINE_SEPARATION;
-    let dot_sep = REPEAT_DOT_SEPARATION;
+    let BarStyle {
+        thin,
+        thick,
+        end_distance: sep,
+        dot_distance: dot_sep,
+        ..
+    } = *style;
     let dot_glyph = glyph_index("repeatDot").unwrap_or(0);
     // SMuFL `repeatDot` has bbox [0,-53,104,53]: 104 font units = 0.416 sp.
     let dot_width = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));

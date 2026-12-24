@@ -257,11 +257,12 @@ fn collect_systems_leading(
             let lead = if count == 0 { frame } else { 0 };
             // The end bar line is a rigid part of the measure; a start repeat
             // here takes over the previous measure's plain one.
-            let mut bar = crate::barline_width::width(atom.end_bar);
+            let mut bar = crate::barline_width::width(atom.end_bar, &atom.bar_style);
             if count > 0 && !inside {
                 let previous = atoms[first + count - 1].end_bar;
-                bar -= crate::barline_width::width(previous)
-                    - crate::barline_width::end_width(previous, atom.start_bar);
+                let style = &atom.bar_style;
+                bar -= crate::barline_width::width(previous, style)
+                    - crate::barline_width::end_width(previous, atom.start_bar, style);
             }
             let break_width = lead + atom.width + bar + header + atom.frame_after;
             // Verovio's `breaks: "auto"` discards encoded `<print

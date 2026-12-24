@@ -59,6 +59,7 @@ mod accidentals;
 mod arpeggios;
 mod articulations;
 pub mod atoms;
+pub mod bar_style;
 mod barline_types;
 mod barline_width;
 mod beam_up;

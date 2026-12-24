@@ -315,7 +315,8 @@ pub(crate) fn settle(atom: &mut MeasureAtom, ends_system: bool) {
 pub(crate) fn system_end_extra(atom: &MeasureAtom) -> i32 {
     let extra = atom.trailer.map_or(0, |trailer| {
         let double = if trailer.double_bar && atom.end_bar.0 == 1 {
-            crate::barline_width::width(BarCode(2)) - crate::barline_width::width(BarCode(1))
+            crate::barline_width::width(BarCode(2), &atom.bar_style)
+                - crate::barline_width::width(BarCode(1), &atom.bar_style)
         } else {
             0
         };
