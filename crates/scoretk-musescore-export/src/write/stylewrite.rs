@@ -314,6 +314,25 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.bar_note_distance_sp,
         defaults.bar_note_distance_sp,
     );
+    // `styledef.cpp:576-578` (open-ended line margins).
+    number_if_changed(
+        xml,
+        "headerToLineStartDistance",
+        style.header_to_line_start_distance_sp,
+        defaults.header_to_line_start_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "barlineToLineStartDistance",
+        style.barline_to_line_start_distance_sp,
+        defaults.barline_to_line_start_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "lineEndToBarlineDistance",
+        style.line_end_to_barline_distance_sp,
+        defaults.line_end_to_barline_distance_sp,
+    );
     number_if_changed(
         xml,
         "barAccidentalDistance",
@@ -349,6 +368,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         "accidentalNoteDistance",
         style.accidental_note_distance_sp,
         defaults.accidental_note_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "bracketedAccidentalPadding",
+        style.bracketed_accidental_padding_sp,
+        defaults.bracketed_accidental_padding_sp,
     );
     number_if_changed(
         xml,

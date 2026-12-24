@@ -178,7 +178,7 @@ fn reference_symbols(subtype: Option<&str>) -> Option<&'static [&'static str]> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Fragment {
+pub(crate) enum Fragment {
     Symbols(Vec<&'static str>),
     Text {
         text: String,
@@ -212,7 +212,7 @@ fn push_text(fragments: &mut Vec<Fragment>, text: &mut String, bold: bool, itali
 
 /// `TextBase::createBlocks` (`dom/textbase.cpp:1659-1765`), reduced to the
 /// fragments it inserts for dynamic markup.
-fn parse_markup(markup: &str) -> Vec<Fragment> {
+pub(crate) fn parse_markup(markup: &str) -> Vec<Fragment> {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
         Text,
@@ -321,7 +321,7 @@ fn decode_entity(entity: &str) -> Option<char> {
 /// outline-less space glyph and its fallback advance would be half an em).
 const EDWIN_SPACE_ADVANCE: i32 = 278;
 
-fn char_advance(codepoint: u16, em: i32, bold: bool) -> i32 {
+pub(crate) fn char_advance(codepoint: u16, em: i32, bold: bool) -> i32 {
     if codepoint == u16::from(b' ') {
         EDWIN_SPACE_ADVANCE * em / i32::from(UPEM)
     } else {

@@ -1878,13 +1878,16 @@ impl Reader {
                     if let Some(subtype) = child.child("subtype").map(Element::text) {
                         if let Some(kind) = names::accidental_type(subtype) {
                             let mut accidental = Accidental::new(kind);
-                            accidental.bracket = child
-                                .child("bracket")
-                                .and_then(Element::int)
-                                .is_some_and(|value| value != 0);
+                            // `AccidentalBracket` (`dom/accidental.h:218-223`):
+                            // 0 none, 1 parenthesis, 2 bracket. 4.x writes this
+                            // single `<bracket>` integer (`rw/read410/tread.cpp:
+                            // 1742-1746`, `rw/read460/tread.cpp:1682-1686`).
+                            if let Some(bracket) = child.child("bracket").and_then(Element::int) {
+                                accidental.parentheses = bracket == 1;
+                                accidental.bracket = bracket == 2;
+                            }
                             // `AccidentalRole::USER` vaut 1 ; le rôle par défaut
-                            // est AUTO. Les fichiers 3.x écrivent `parens`, les
-                            // 4.x `parentheses`.
+                            // est AUTO.
                             accidental.user = child
                                 .child("role")
                                 .and_then(Element::int)
@@ -1893,11 +1896,15 @@ impl Reader {
                                 .child("small")
                                 .and_then(Element::int)
                                 .is_some_and(|value| value != 0);
-                            accidental.parentheses = child
+                            // Older scoretk exports wrote `<parens>`/`<parentheses>`.
+                            if child
                                 .child("parens")
                                 .or_else(|| child.child("parentheses"))
                                 .and_then(Element::int)
-                                .is_some_and(|value| value != 0);
+                                .is_some_and(|value| value != 0)
+                            {
+                                accidental.parentheses = true;
+                            }
                             accidental.visible = !child
                                 .child("visible")
                                 .and_then(Element::int)

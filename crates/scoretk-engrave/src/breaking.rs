@@ -1004,6 +1004,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
                         }],

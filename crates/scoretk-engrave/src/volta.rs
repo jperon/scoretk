@@ -46,10 +46,9 @@ use scoretk_smufl::{anchor, glyph, units_to_fixed};
 
 use crate::atoms::{bar_code, Atom, AtomKind, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::hairpins::LINE_END_DISTANCE;
 use crate::layout::{measure_header_end, skyline_from_items, PageSpec, SharedMeasure};
 use crate::lines::autoplace;
-use crate::style::{SP, THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH};
+use crate::style::{THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH};
 
 /// One volta spanner, stored in every measure it spans on its staff.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,6 +306,8 @@ pub(crate) struct VoltaPage<'a> {
     pub part: usize,
     pub staff_mag: i32,
     pub spec: &'a PageSpec,
+    /// Open ends computed by `crate::open_ends` for this system.
+    pub open: crate::open_ends::OpenEnds,
 }
 
 /// Width of the `repeatDot` glyph in fixed staff spaces.
@@ -425,21 +426,15 @@ fn start_x(page: &VoltaPage<'_>, volta: &VoltaAtom, local: usize) -> i32 {
 
 /// `TLayout::voltaMidEndSegmentStartX` (`tlayout.cpp:6676-6700`).
 fn mid_end_start_x(page: &VoltaPage<'_>) -> i32 {
-    let Some(first) = page.atoms.first() else {
+    if page.atoms.is_empty() {
         return 0;
-    };
+    }
     let spec = page.spec;
     let measure_x = page.measure_xs[0];
     let grid = &page.grids[0];
-    let code = first.start_bar.0;
-    if code == 4 || code == 6 {
-        let bar_left = if code == 4 {
-            let header = measure_header_end(first, page.events, page.event_offsets[0], measure_x)
-                .max(measure_x);
-            header - THICK_BARLINE_WIDTH / 2
-        } else {
-            measure_x - THIN_BARLINE_WIDTH / 2
-        };
+    if let Some(bar_left) = page.open.repeat_bar_left {
+        // `voltaMidEndSegmentStartX` (`tlayout.cpp:6687-6698`): the
+        // `StartRepeatBarLine` segment's left edge.
         return bar_left;
     }
     if spec.volta_align_start_before_key_sig {
@@ -461,22 +456,8 @@ fn mid_end_start_x(page: &VoltaPage<'_>) -> i32 {
             return x;
         }
     }
-    // `Measure::firstNoteRestSegmentX(true)`: header end plus one spatium,
-    // at most the first chord/rest segment.
-    let header = measure_header_end(first, page.events, page.event_offsets[0], measure_x);
-    let first_note = first
-        .events
-        .iter()
-        .enumerate()
-        .find(|(_, event)| {
-            matches!(
-                event.kind,
-                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-            )
-        })
-        .and_then(|(index, _)| page.events.get(page.event_offsets[0] + index))
-        .map_or(measure_x, |&(x, _)| x);
-    (header + SP).min(first_note)
+    // Otherwise `System::firstNoteRestSegmentX(true)` (`tlayout.cpp:6693`).
+    page.open.start
 }
 
 fn first_key_signature(page: &VoltaPage<'_>) -> Option<(u16, i8)> {
@@ -606,11 +587,7 @@ pub(crate) fn place_system(
             }
             (true, false) => {
                 let from = start_x(page, volta, local_start);
-                let last = page.atoms.len() - 1;
-                let open = page.measure_xs[last] + page.grids[last].end()
-                    - page.grids[last].bar
-                    - LINE_END_DISTANCE;
-                (from, open)
+                (from, page.open.end)
             }
             (false, true) => {
                 let from = mid_end_start_x(page);
@@ -619,11 +596,7 @@ pub(crate) fn place_system(
             }
             (false, false) => {
                 let from = mid_end_start_x(page);
-                let last = page.atoms.len() - 1;
-                let open = page.measure_xs[last] + page.grids[last].end()
-                    - page.grids[last].bar
-                    - LINE_END_DISTANCE;
-                (from, open)
+                (from, page.open.end)
             }
         };
         if to <= from {

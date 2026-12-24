@@ -413,8 +413,18 @@ fn read_accidental(node: &Node) -> Accidental {
             "subtype" => {
                 accidental.kind = tables::accidental_type(&child.trimmed_text());
             }
-            "bracket" => accidental.bracket = child.int_text().unwrap_or(0) != 0,
-            "parens" | "parentheses" => accidental.parentheses = child.int_text().unwrap_or(0) != 0,
+            "bracket" => {
+                // 1 parenthesis, 2 square bracket (`rw/read206/read206.cpp:
+                // 453-457`, `rw/read400/tread.cpp:1613-1618`).
+                let value = child.int_text().unwrap_or(0);
+                accidental.parentheses = value == 1;
+                accidental.bracket = value == 2;
+            }
+            "parens" | "parentheses" => {
+                if child.int_text().unwrap_or(0) != 0 {
+                    accidental.parentheses = true;
+                }
+            }
             // `AccidentalRole::USER` vaut 1 ; le rôle par défaut est AUTO.
             "role" => accidental.user = child.int_text().is_some_and(|value| value == 1),
             "visible" => accidental.visible = child.int_text().unwrap_or(1) != 0,
