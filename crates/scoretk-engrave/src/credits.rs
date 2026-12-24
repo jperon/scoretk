@@ -104,6 +104,12 @@ struct Block {
     /// Distance from the block's top to its bottom.
     height: i32,
     bottom_aligned: bool,
+    /// A style of its own at the top of the frame (`Frame`,
+    /// `instrument_excerpt`…): `TextLayout::layoutBaseTextBase1`
+    /// (`textlayout.cpp:88-97,111-119`) aligns every child text of a `VBox`
+    /// independently from the frame top (`yoff = topMargin - bb.top()`), so
+    /// it must not be pushed below a preceding title.
+    own_top: bool,
     bold: bool,
 }
 
@@ -286,6 +292,7 @@ fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Bloc
         top,
         height,
         bottom_aligned: credit.valign == scoretk_core::model::CreditValign::Bottom,
+        own_top: matches!(credit.style, CreditStyle::Other(_)),
         bold,
     })
 }
@@ -351,9 +358,16 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
             .title_frame_height
             .saturating_sub(spec.frame_system_distance);
 
-    // Top-aligned credits flow downward from their preferred top.
+    // Top-aligned credits flow downward from their preferred top, except a
+    // text whose own style anchors it at the frame top (`Frame`,
+    // `instrument_excerpt`): `TextLayout::layoutBaseTextBase1`
+    // (`textlayout.cpp:88-97,111-119`) places each `VBox` text independently
+    // at `yoff = topMargin - bb.top()`.
     let mut cursor = top;
     for block in blocks.iter_mut().filter(|block| is_top_aligned(block)) {
+        if block.own_top {
+            continue;
+        }
         let y = block.top.max(cursor);
         block.top = y;
         cursor = y + block.height + gap;
