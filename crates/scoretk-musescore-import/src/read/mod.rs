@@ -52,7 +52,7 @@ use quick_xml::events::Event;
 
 use crate::container::MsczContainer;
 use crate::{Error, Result};
-use scoretk_core::model::{Measure, Score};
+use scoretk_core::model::{Hairpin, HairpinPositions, HairpinType, Measure, Placement, Score};
 
 /// Reprend du `<Style>` séparé d'un `.mscz` les valeurs que le pivot ne peut
 /// pas déduire du `.mscx`.
@@ -156,6 +156,8 @@ pub fn read_score(container: &MsczContainer) -> Result<Score> {
             apply_style_file(&mut score, mss)?;
         }
     }
+    // The hairpins keep the height of the version that wrote the file.
+    score.engraving.style.hairpin_positions = HairpinPositions::for_msc_version(version.as_u32());
     // MuseScore 4.7.4 fixes the direction of the dynamics and hairpins of a
     // file older than 4.40 when reading it (measured with `mscore`, changing
     // only the version): the vocal rule never moves them, even with the style
@@ -168,6 +170,32 @@ pub fn read_score(container: &MsczContainer) -> Result<Score> {
     // avancer le curseur d'export (`<forward>`/`<backup>`).
     scoretk_core::gap_rests::fill(&mut score);
     Ok(score)
+}
+
+/// Text of a hairpin whose source has no `<beginText>`: the style default of
+/// a line hairpin (`Hairpin::propertyDefault`, `dom/hairpin.cpp`); a drawn
+/// wedge has none.
+pub(crate) fn default_hairpin_text(kind: HairpinType, line: bool) -> String {
+    if line {
+        Hairpin::line_text(kind, false).to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Applies the `<placement>` or `<direction>` of a hairpin. `TRead::readProperty`
+/// turns the former into the `DIRECTION` property
+/// (`rw/read400/tread.cpp:323-327`), so both set the same side and the element
+/// read last wins; `auto` leaves the side to the staff. The one inside
+/// `<Segment>` belongs to the segment, which layout overrides.
+pub(crate) fn set_hairpin_side(hairpin: &mut Hairpin, value: &str) {
+    let placement = match value {
+        "above" | "up" => Placement::Above,
+        "below" | "down" => Placement::Below,
+        _ => return,
+    };
+    hairpin.placement = placement;
+    hairpin.explicit_placement = true;
 }
 
 #[cfg(test)]

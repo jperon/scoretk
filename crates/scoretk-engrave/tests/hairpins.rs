@@ -25,8 +25,8 @@
 
 use scoretk_core::model::{
     Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Dynamic, Fraction,
-    Hairpin, HairpinType, Key, KeySig, Measure, Note, Part, Placement, Score, Segment, SegmentItem,
-    SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, Track,
+    Hairpin, HairpinPositions, HairpinType, Key, KeySig, Measure, Note, Part, Placement, Score,
+    Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff, Track,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -66,6 +66,8 @@ fn score(measures: i64, pitch: u8) -> Score {
                 match pitch {
                     57 => 17,
                     60 => 14,
+                    65 => 13,
+                    71 => 19,
                     _ => 15,
                 },
             ));
@@ -465,4 +467,203 @@ fn a_broken_niente_diminuendo_has_one_circle_at_its_end() {
             .count(),
         4
     );
+}
+
+/// The hairpin's text: the string, its left edge and its baseline from the
+/// top line, one entry per baseline.
+fn texts(list: &DisplayList) -> Vec<(String, i32, i32)> {
+    let top = staff_top(list);
+    let mut runs: Vec<(String, i32, i32)> = Vec::new();
+    let mut last = 0;
+    for item in list.items.iter().filter(|i| i.kind == ItemKind::Hairpin) {
+        if let Geometry::Text {
+            codepoint,
+            x,
+            y,
+            italic,
+            ..
+        } = item.geometry
+        {
+            assert!(italic);
+            let character = char::from_u32(u32::from(codepoint)).unwrap();
+            match runs.last_mut() {
+                Some(run) if run.2 == y - top && x > last && x - last < 2 * SP => {
+                    run.0.push(character)
+                }
+                _ => runs.push((character.into(), x, y - top)),
+            }
+            last = x;
+        }
+    }
+    runs
+}
+
+/// A hairpin drawn as a line, with the style's text.
+fn line(score: &mut Score, kind: HairpinType, from: i64, to: i64) -> &mut Hairpin {
+    let spanner = hairpin(score, kind, from, to);
+    let detail = spanner.hairpin.as_mut().unwrap();
+    detail.line = true;
+    detail.begin_text = Hairpin::line_text(kind, false).into();
+    detail
+}
+
+/// `hairpinLineWidth`: the dashes lie right above the text's baseline
+/// (`alignBaseLine`, `tlayout.cpp`).
+fn dashes_on(list: &DisplayList, axis: i32) {
+    let lines = strokes(list);
+    assert!(!lines.is_empty());
+    for stroke in &lines {
+        // `strokes` adds half the width back to the centre line.
+        near(stroke.y1, axis);
+        assert_eq!(stroke.y1, stroke.y2);
+    }
+}
+
+#[test]
+fn a_line_hairpin_is_its_text_and_dashes_on_one_axis() {
+    // 4.7.4 SVG of a 4.60 file: `hairpinLinePosAbove` -1 sp, the text on the
+    // axis and the dashes right above; 6 line widths a dash, about 9 a gap.
+    let mut score = score(2, 71);
+    let detail = line(&mut score, HairpinType::Crescendo, 0, 4);
+    detail.placement = Placement::Above;
+    let page = engrave(&score);
+    let text = texts(&page);
+    assert_eq!((text[0].0.as_str(), text[0].2), ("cresc.", -SP));
+    near(text[0].1, heads(&page)[0]);
+    dashes_on(&page, -SP);
+    let lines = strokes(&page);
+    // `gapBetweenTextAndLine` 0.5 sp after the text's advance.
+    let right = page
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Hairpin)
+        .filter_map(|i| match i.geometry {
+            Geometry::Text {
+                codepoint, x, size, ..
+            } => Some(x + scoretk_smufl::text_advance(codepoint, size, false)),
+            _ => None,
+        })
+        .max()
+        .unwrap();
+    near(lines[0].x1, right + SP / 2);
+    near(lines[0].x2 - lines[0].x1, 6 * WIDTH);
+    let gap = lines[1].x1 - lines[0].x2;
+    assert!((gap - 9 * WIDTH).abs() < 2 * WIDTH, "{gap}");
+}
+
+#[test]
+fn a_line_hairpin_below_takes_its_own_position() {
+    // `hairpinLinePosBelow` 2 sp under the bottom line.
+    let mut score = score(2, 65);
+    line(&mut score, HairpinType::Crescendo, 0, 4);
+    let page = engrave(&score);
+    assert_eq!(texts(&page)[0].0, "cresc.");
+    dashes_on(&page, 6 * SP);
+}
+
+#[test]
+fn the_height_of_hairpins_follows_the_file_version() {
+    // `styleDefaultByMscVersion`, measured in 4.7.4 SVG exports of files of
+    // each version: wedge axis, then line axis, above and below.
+    for (version, above, line_above) in [
+        (206, -350, -300),
+        (301, -350, -300),
+        (302, -200, -300),
+        (460, -175, -100),
+    ] {
+        let mut wedge = score(1, 71);
+        wedge.engraving.style.hairpin_positions = HairpinPositions::for_msc_version(version);
+        hairpin(&mut wedge, HairpinType::Crescendo, 0, 3)
+            .hairpin
+            .as_mut()
+            .unwrap()
+            .placement = Placement::Above;
+        let lines = strokes(&engrave(&wedge));
+        near((lines[0].y2 + lines[1].y2) / 2, above * SP / 100);
+        let mut text = score(1, 71);
+        text.engraving.style.hairpin_positions = HairpinPositions::for_msc_version(version);
+        line(&mut text, HairpinType::Crescendo, 0, 3).placement = Placement::Above;
+        dashes_on(&engrave(&text), line_above * SP / 100);
+    }
+}
+
+#[test]
+fn a_continuing_line_hairpin_repeats_its_text_in_parentheses() {
+    // `hairpinCrescContText`, `hairpinDecrescContText`.
+    for (kind, begin, continued) in [
+        (HairpinType::Crescendo, "cresc.", "(cresc.)"),
+        (HairpinType::Diminuendo, "dim.", "(dim.)"),
+    ] {
+        let mut score = score(2, 71);
+        score.measures[0].line_break = true;
+        line(&mut score, kind, 1, 7).placement = Placement::Above;
+        let page = engrave(&score);
+        let text: Vec<String> = texts(&page).into_iter().map(|t| t.0).collect();
+        assert_eq!(text, [begin, continued]);
+    }
+}
+
+#[test]
+fn a_line_hairpin_makes_room_for_the_dynamics_at_its_ends() {
+    // `manageHairpinSnapping`: 0.5 sp from each dynamic, on their axis.
+    let mut score = score(2, 71);
+    for (tick, glyph) in [(0, "p"), (4, "f")] {
+        let segment = score.measures[tick / 4]
+            .segments
+            .iter_mut()
+            .find(|s| s.kind == SegmentType::ChordRest)
+            .unwrap();
+        let dynamic = Annotation::Dynamic(Dynamic::new(glyph));
+        segment.add_annotation(Track::from_raw(0), dynamic);
+    }
+    line(&mut score, HairpinType::Crescendo, 0, 4);
+    let page = engrave(&score);
+    let boxes: Vec<_> = page
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Dynamic)
+        .filter_map(|i| i.bbox(&page))
+        .collect();
+    assert_eq!(boxes.len(), 2);
+    let text = &texts(&page)[0];
+    near(text.1, boxes[0].2 + SP / 2);
+    // The end stays on `Hairpin::linePos` when the dynamic is already clear
+    // of it by less than 3 sp.
+    let end = strokes(&page).last().unwrap().x2;
+    let bar = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine)
+        .filter_map(|item| item.bbox(&page))
+        .map(|b| b.0)
+        .min()
+        .expect("barline");
+    near(end, bar - SP);
+    assert!(end <= boxes[1].0 - SP / 2);
+}
+
+#[test]
+fn a_line_hairpin_draws_its_own_texts() {
+    let mut score = score(2, 71);
+    let detail = line(&mut score, HairpinType::Crescendo, 0, 4);
+    detail.placement = Placement::Above;
+    detail.begin_text = "poco".into();
+    detail.end_text = "molto".into();
+    let page = engrave(&score);
+    let text = texts(&page);
+    assert_eq!(text[0].0, "poco");
+    assert_eq!(text[1].0, "molto");
+    // `layoutTextLineBaseSegment`: the line stops
+    // `gapBetweenTextAndLine` before the end text.
+    near(strokes(&page).last().unwrap().x2, text[1].1 - SP / 2);
+}
+
+#[test]
+fn a_line_hairpin_with_an_empty_text_is_dashes_only() {
+    let mut score = score(2, 71);
+    line(&mut score, HairpinType::Crescendo, 0, 3).begin_text = String::new();
+    let page = engrave(&score);
+    assert!(texts(&page).is_empty());
+    near(strokes(&page)[0].x1, heads(&page)[0]);
+    near(strokes(&page).last().unwrap().x2, heads(&page)[3] - SP);
 }

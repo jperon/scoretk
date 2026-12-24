@@ -639,14 +639,17 @@ impl Walk<'_> {
                     self.lose(Layers::METRIC, "volta", start, track);
                     continue;
                 }
-                // Wedges are drawn; the line forms need `TextLineBase`.
+                // Wedges and text lines are drawn; a wedge with a text and
+                // a text with markup are not.
                 SpannerType::Hairpin(_) => {
-                    let line = spanner.hairpin.as_ref().is_some_and(|hairpin| {
-                        hairpin.line
-                            || !hairpin.begin_text.is_empty()
-                            || !hairpin.end_text.is_empty()
+                    let omitted = spanner.hairpin.as_ref().is_some_and(|hairpin| {
+                        if hairpin.line {
+                            !crate::hairpin_lines::HairpinLine::drawable(hairpin)
+                        } else {
+                            !hairpin.begin_text.is_empty() || !hairpin.end_text.is_empty()
+                        }
                     });
-                    if !line {
+                    if !omitted {
                         continue;
                     }
                     (Layers::EVENTS, "hairpin")

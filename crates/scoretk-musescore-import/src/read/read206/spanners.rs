@@ -165,11 +165,13 @@ pub(super) fn fix_spanners(score: &mut Score, links: &[SpannerLink]) {
                 let mut hairpin = Hairpin::new();
                 hairpin.line = link.hairpin_line;
                 hairpin.niente = link.hairpin_niente;
-                hairpin.placement = match link.hairpin_direction.as_deref() {
-                    Some("up") => Placement::Above,
-                    _ => Placement::Below,
-                };
-                hairpin.begin_text = link.text.clone().unwrap_or_default();
+                if let Some(side) = link.hairpin_direction.as_deref() {
+                    crate::read::set_hairpin_side(&mut hairpin, side);
+                }
+                hairpin.begin_text = link.text.clone().unwrap_or_else(|| {
+                    let kind = link.hairpin_kind.unwrap_or(HairpinType::Crescendo);
+                    crate::read::default_hairpin_text(kind, link.hairpin_line)
+                });
                 spanner.hairpin = Some(hairpin);
             }
             SpanFamily::Ottava => {

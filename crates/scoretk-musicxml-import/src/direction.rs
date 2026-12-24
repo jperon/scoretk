@@ -813,11 +813,12 @@ fn read_wedge(
     stops: &mut Vec<(SpannerTag, usize, bool)>,
 ) {
     let kind = element.attribute("type").unwrap_or("");
-    let placement = placement(element.attribute("placement")).unwrap_or(Placement::Below);
+    let placement = placement(element.attribute("placement"));
     match kind {
         "crescendo" | "diminuendo" => {
             let mut hairpin = Hairpin::new();
-            hairpin.placement = placement;
+            hairpin.placement = placement.unwrap_or(Placement::Below);
+            hairpin.explicit_placement = placement.is_some();
             hairpin.niente = element.attribute("niente") == Some("yes");
             starts.push(SpannerStart {
                 tag: SpannerTag::Wedge,
@@ -901,6 +902,20 @@ fn read_pedal(
             let mut info = PedalInfo::new();
             info.placement = placement;
             info.line_visible = element.attribute("line") != Some("no");
+            // Texte de début de `MusicXmlParserDirection::pedal` : sans
+            // `sign`, seul un `start` ou un début sans trait porte le signe.
+            let line = element.attribute("line");
+            let signed = match element.attribute("sign").unwrap_or("") {
+                "" => line != Some("yes") || kind == "start",
+                sign => sign == "yes",
+            };
+            if signed || (kind != "change" && !info.line_visible) {
+                info.begin_text = if kind == "sostenuto" {
+                    "<sym>keyboardPedalSost</sym>".to_owned()
+                } else {
+                    PedalInfo::PED_SYMBOL.to_owned()
+                };
+            }
             starts.push(SpannerStart {
                 tag: SpannerTag::Pedal,
                 number,

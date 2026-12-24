@@ -4984,3 +4984,51 @@ Limits:
 - Not drawn: ornaments without a Leland glyph here (prall variants, slides),
   the cue note of an ornament, brackets of its accidentals. `<anchor>` of
   `<Ornament>` is not read.
+
+## 76. Hairpin placement and line hairpins (hairpin-read)
+
+Rules and their sources (4.7.4):
+
+- `<placement>` of a hairpin is read by the 2.x, 3.x and 4.x readers, not only
+  `<direction>`.
+- `cresc.`/`dim.` lines (subtypes 2 and 3) are drawn as `TextLineBase`
+  (`layoutTextLineBaseSegment`, `dom/hairpin.cpp`, `styledef.cpp`): italic text
+  centred on the axis, dashes of 6 line widths with gaps of about 9, text in
+  parentheses on a continued segment, end text. They share the placement of
+  the wedges (dynamics line, alignment). A file without `<beginText>` gets the
+  style text; the writer writes only another text. Code: `hairpin_lines.rs`.
+- Height follows the file version (`styleDefaultByMscVersion`), wedge / line:
+  up to 3.01, -3.5 and +3.5 / -3 and +4 sp; 3.02 to 3.99, -2 and +2 / -3 and
+  +4; from 4.00, -1.75 and +1.75 / -1 and +2.
+- From version 4.20 a pedal without `<beginText>` shows `Ped` (empty with a
+  begin hook) and, without a line, ends with the star; older files have no text
+  (`read400`, `read410`: `TRead::read(Pedal*)`). The MusicXML export takes the
+  start type and `sign` from that text (`ExportMusicXml::pedal`), and the
+  MusicXML import sets it from `sign` (`MusicXmlParserDirection::pedal`).
+- Each line of a frame text takes the font size in effect at its start.
+
+Measures (oracle, 56 files, before / after): hairpins within 0.1 sp in y
+15 / 22 of 28 matched (71 in total), pedals 0 / 1 of 3, signs colliding
+unchanged (hairpins 3 / 7, reference / ours); staff top mean error 5.121 /
+5.167 sp and adjacent-staff gap error 2.604 / 2.633 sp. Both come from
+`testHairpinDynamics` alone: its hairpins are now at MuseScore's height below
+the staff, and our system spacing adds them to the distance (17.75 sp of gap
+against 15 in MuseScore).
+
+A 3.01 four-voice witness (not in the repository): hairpins and lines at
+MuseScore's height for 35 of 38 segments of page 1; mean staff gap error on
+page 1 3.6 / 3.4 sp. The 1 sp target is not met: our pages give the voices of
+a system about 14 sp of gap and the systems 15, MuseScore 10 to 12 and 20
+(vertical spread, a difference that predates this work).
+
+Limits:
+
+- A wedge with a text, and a line whose text has markup, are still not drawn
+  (reported as omitted). `continueText` and `<Segment>` offsets are not read.
+- Hairpins of one staff that overlap do not move apart.
+- The style keys of the file (`hairpinPos*`, `pedalText`, `defaultsVersion`)
+  are not read; wedge height and width do not follow the version.
+- Texts are drawn in Edwin, whatever the face asked for.
+- `ExportMusicXml::pedal`'s `change` type and the import's hooks and stop text
+  are not ported.
+- A font size changed in the middle of a line is not drawn.

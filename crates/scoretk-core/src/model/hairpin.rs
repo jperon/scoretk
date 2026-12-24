@@ -29,7 +29,7 @@
 //! [`super::spanner::SpannerType::Hairpin`] ; ce module ne le duplique pas.
 
 use super::annotation::Placement;
-use super::spanner::LineFont;
+use super::spanner::{HairpinType, LineFont};
 
 /// Compléments d'un soufflet.
 ///
@@ -47,6 +47,10 @@ pub struct Hairpin {
     pub niente: bool,
     /// Placement au-dessus ou au-dessous de la portée.
     pub placement: Placement,
+    /// Set when the source states the side (`<placement>` or `<direction>`
+    /// in MuseScore, `placement` in MusicXML): `placement` then holds against
+    /// the automatic side of the staff (vocal parts).
+    pub explicit_placement: bool,
     /// Texte de début, éventuellement avec des `<sym>` MuseScore.
     pub begin_text: String,
     /// Texte de fin, éventuellement avec des `<sym>` MuseScore.
@@ -58,12 +62,26 @@ pub struct Hairpin {
 }
 
 impl Hairpin {
+    /// Style text of a hairpin drawn as a line, when the source gives none:
+    /// `hairpinCrescText`, `hairpinDecrescText` and, on the systems it
+    /// continues on, `hairpinCrescContText`, `hairpinDecrescContText`
+    /// (`styledef.cpp`).
+    pub fn line_text(kind: HairpinType, continued: bool) -> &'static str {
+        match (kind, continued) {
+            (HairpinType::Crescendo, false) => "cresc.",
+            (HairpinType::Crescendo, true) => "(cresc.)",
+            (HairpinType::Diminuendo, false) => "dim.",
+            (HairpinType::Diminuendo, true) => "(dim.)",
+        }
+    }
+
     /// Construit un soufflet dessiné, sans texte, placé au-dessous.
     pub fn new() -> Self {
         Self {
             line: false,
             niente: false,
             placement: Placement::Below,
+            explicit_placement: false,
             begin_text: String::new(),
             end_text: String::new(),
             // Police par défaut des textes de soufflet dans MuseScore.

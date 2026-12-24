@@ -59,11 +59,13 @@ fn write_pedal(out: &mut Out, info: &PedalInfo, is_start: bool, xml_staff: usize
     );
     out.xml.start_element("direction-type", &[]);
 
-    // `Pedal::propertyDefault(BEGIN_TEXT)` vaut
-    // `<sym>keyboardPedalPed</sym>` : un début sans texte explicite reste donc
-    // un `start` avec `sign="yes"`.
     let kind = if is_start {
-        "start"
+        // `change` (crochet à 45°) n'est pas distingué par le modèle.
+        match info.begin_text.as_str() {
+            "<sym>keyboardPedalSost</sym>" | "<sym>keyboardPedalS</sym>" => "sostenuto",
+            "" if info.begin_hook == HookType::None && info.line_visible => "resume",
+            _ => "start",
+        }
     } else {
         match info.end_hook {
             HookType::None if info.line_visible && info.end_text.is_empty() => "discontinue",
@@ -71,11 +73,12 @@ fn write_pedal(out: &mut Out, info: &PedalInfo, is_start: bool, xml_staff: usize
         }
     };
     let line = if info.line_visible { "yes" } else { "no" };
-    let sign = if is_start || !info.end_text.is_empty() {
-        "yes"
+    let text = if is_start {
+        &info.begin_text
     } else {
-        "no"
+        &info.end_text
     };
+    let sign = if text.is_empty() { "no" } else { "yes" };
     out.xml
         .tag_empty("pedal", &[("type", kind), ("line", line), ("sign", sign)]);
     out.xml.end_element();

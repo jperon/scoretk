@@ -153,3 +153,91 @@ fn vocal_rule_starts_with_file_version_440() {
         );
     }
 }
+
+/// Whether the hairpin of the one-bar file is above the staff.
+fn hairpin_above(version: &str, instrument: &str, side: &str) -> bool {
+    let hairpin = format!(
+        r#"<Spanner type="HairPin"><HairPin><subtype>0</subtype>{side}</HairPin>
+<next><location><fractions>1/2</fractions></location></next></Spanner>
+<Chord><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+<Spanner type="HairPin"><prev><location><fractions>-1/2</fractions></location></prev></Spanner>
+<Chord><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>"#
+    );
+    // 2.x has no `<voice>` and ties a spanner to its end by number.
+    let body = if version.starts_with('2') {
+        format!(
+            r#"<HairPin id="2"><subtype>0</subtype>{side}</HairPin>
+<Chord><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+<endSpanner id="2"/>
+<Chord><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>"#
+        )
+    } else {
+        format!("<voice>{hairpin}</voice>")
+    };
+    let xml = format!(
+        r#"<museScore version="{version}"><Score><Division>480</Division>
+<Part id="1"><Staff id="1"/><Instrument id="{instrument}"/></Part>
+<Staff id="1"><Measure>{body}</Measure></Staff></Score></museScore>"#
+    );
+    let score = read_mscx(xml.as_bytes()).expect("read");
+    let spec = PageSpec::from_score(&score);
+    let page = Engraver::new(&score, spec).expect("engrave").page(0);
+    let top = page
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, .. } if item.kind == ItemKind::StaffLine => Some(y),
+            _ => None,
+        })
+        .expect("staff lines");
+    let wedge = page
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Beam { y1, .. } if item.kind == ItemKind::Hairpin => Some(y1),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no hairpin: {version} {instrument} {side}"));
+    wedge < top
+}
+
+/// `<placement>` (files before 4.10) and `<direction>` set the `DIRECTION` of
+/// a hairpin (`rw/read400/tread.cpp:323-327`, `rw/read410/tread.cpp`), which
+/// wins over the automatic side (`setPlacementBasedOnVoiceAssignment`,
+/// `dom/engravingitem.cpp`): without it, vocal staves of a 4.40 file go above.
+#[test]
+fn hairpin_side_from_the_file_wins_over_the_vocal_staff() {
+    let placement = |side: &str| format!("<placement>{side}</placement>");
+    let direction = |side: &str| format!("<direction>{side}</direction>");
+    let cases = [
+        ("3.01", "soprano", String::new(), false),
+        ("3.01", "soprano", placement("above"), true),
+        ("3.01", "soprano", placement("below"), false),
+        ("3.01", "flute", String::new(), false),
+        ("3.01", "flute", placement("above"), true),
+        ("3.01", "flute", placement("below"), false),
+        // The segment's own placement does not move the hairpin.
+        (
+            "3.01",
+            "flute",
+            format!("<Segment>{}</Segment>", placement("above")),
+            false,
+        ),
+        ("4.60", "soprano", String::new(), true),
+        ("4.60", "soprano", direction("up"), true),
+        ("4.60", "soprano", direction("down"), false),
+        ("4.60", "soprano", placement("below"), false),
+        ("4.60", "flute", String::new(), false),
+        ("4.60", "flute", direction("up"), true),
+        ("4.60", "flute", direction("down"), false),
+        ("4.60", "flute", placement("above"), true),
+        ("2.06", "flute", placement("above"), true),
+    ];
+    for (version, instrument, side, above) in cases {
+        assert_eq!(
+            hairpin_above(version, instrument, &side),
+            above,
+            "{version} {instrument} {side}"
+        );
+    }
+}
