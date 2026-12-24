@@ -677,6 +677,7 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.section_break |= atom.section_break;
         merged.header_width = merged.header_width.max(atom.header_width);
         merged.start_key = merged.start_key.or(atom.start_key);
+        merged.start_repeat_chord_x = merged.start_repeat_chord_x.max(atom.start_repeat_chord_x);
         merged.trailer = atom.trailer;
         merged.end_clef = merged.end_clef.or(atom.end_clef);
         merged.hidden_clef = merged.hidden_clef.or(atom.hidden_clef);

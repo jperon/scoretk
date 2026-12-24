@@ -430,3 +430,162 @@ fn a_slur_reentering_after_a_system_start_repeat_starts_right_of_the_bar() {
         "slur start {slur_start} vs repeat right {repeat_right} + 0.25 sp"
     );
 }
+
+fn system_thick_left(list: &DisplayList, system_y: i32) -> i32 {
+    list.items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, y, w, .. }
+                if item.kind == ItemKind::BarLine
+                    && w == THICK_BARLINE_WIDTH
+                    && (y - system_y).abs() < 6 * SP =>
+            {
+                Some(x)
+            }
+            _ => None,
+        })
+        .min()
+        .expect("repeat thick stroke")
+}
+
+fn chord_x(engraver: &Engraver, measure: usize) -> i32 {
+    engraver.atoms(0)[measure]
+        .events
+        .iter()
+        .find(|event| matches!(event.kind, scoretk_engrave::AtomKind::Chord))
+        .expect("chord")
+        .x
+}
+
+#[test]
+fn later_system_changed_key_and_repeat_keep_the_repeat_bar_spacing() {
+    let mut score = new_score();
+    let mut first = note_measure(&mut score, 0, Some(Key::C), true, false);
+    first.line_break = true;
+    let second = note_measure(&mut score, 1, Some(Key::D), false, true);
+    score.add_measure(first);
+    score.add_measure(second);
+    let (engraver, list) = engrave(&score);
+    let style = &score.engraving.style;
+
+    let atom = &engraver.atoms(0)[1];
+    let key = atom
+        .events
+        .iter()
+        .find_map(|event| match event.kind {
+            scoretk_engrave::AtomKind::KeySig { fifths, .. } => Some(fifths),
+            _ => None,
+        })
+        .expect("generated key signature");
+    assert_eq!(key, 2, "D major system header");
+
+    let system_y = engraver.systems()[1].y;
+    let thick = system_thick_left(&list, system_y);
+    // The key signature's right ink edge is the right edge of the header.
+    let key_right = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Accidental && item.source.system_index() == Some(1))
+        .filter_map(|item| item.bbox(&list))
+        .map(|(_, _, right, _)| right)
+        .filter(|&right| right < thick)
+        .max()
+        .expect("drawn key signature");
+    near(
+        thick - key_right,
+        style_gap(style, false),
+        "thick bar line after changed key header",
+    );
+    let note = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead && item.source.system_index() == Some(1))
+        .filter_map(|item| item.bbox(&list))
+        .map(|(x, _, _, _)| x)
+        .min()
+        .expect("second-system note");
+    let bar_note = (style.bar_note_distance_sp * SP as f64) as i32;
+    near(
+        note - thick,
+        repeat_bar_width() + bar_note,
+        "first note after changed key and repeat",
+    );
+}
+
+#[test]
+fn later_system_key_and_time_header_keeps_the_time_signature_in_the_key_place() {
+    let build = |with_key: bool| {
+        let mut score = new_score();
+        let mut first = note_measure(&mut score, 0, Some(Key::D), false, false);
+        first.line_break = true;
+        let second = note_measure(&mut score, 1, with_key.then_some(Key::D), true, true);
+        score.add_measure(first);
+        score.add_measure(second);
+        let (engraver, list) = engrave(&score);
+        (score, engraver, list)
+    };
+    let (score_key, engraver_key, list_key) = build(true);
+    let (_, engraver_nokey, _) = build(false);
+    let style = &score_key.engraving.style;
+    let fixed = |value: f64| (value * SP as f64).round() as i32;
+
+    let atom = &engraver_key.atoms(0)[1];
+    let key = atom
+        .events
+        .iter()
+        .find(|event| matches!(event.kind, scoretk_engrave::AtomKind::KeySig { .. }))
+        .expect("generated key signature");
+    let time = atom
+        .events
+        .iter()
+        .find(|event| matches!(event.kind, scoretk_engrave::AtomKind::TimeSig { .. }))
+        .expect("time signature after the header key");
+    assert!(time.x > key.x, "time signature follows the generated key");
+    // The removed key signature gives its place to the time signature; the
+    // time signature → chord gap is unchanged, so only the left margin
+    // difference separates this chord from a measure without a written key.
+    let key_left = fixed(style.keysig_left_margin_sp);
+    let time_left = fixed(style.timesig_left_margin_sp);
+    assert_eq!(
+        chord_x(&engraver_nokey, 1) - chord_x(&engraver_key, 1),
+        time_left - key_left
+    );
+
+    let system_y = engraver_key.systems()[1].y;
+    let thick = system_thick_left(&list_key, system_y);
+    let time_right = list_key
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::TimeSig && item.source.system_index() == Some(1))
+        .filter_map(|item| item.bbox(&list_key))
+        .map(|(_, _, right, _)| right)
+        .max()
+        .expect("drawn time signature");
+    near(
+        thick - time_right,
+        style_gap(style, true),
+        "thick bar line after time signature header",
+    );
+}
+
+#[test]
+fn repeated_key_header_and_generated_key_header_put_the_repeat_chord_at_the_same_x() {
+    let build = |written_key: Option<Key>| {
+        let mut score = new_score();
+        let mut first = note_measure(&mut score, 0, Some(Key::G), true, false);
+        first.line_break = true;
+        let second = note_measure(&mut score, 1, written_key, false, true);
+        score.add_measure(first);
+        score.add_measure(second);
+        let (engraver, _) = engrave(&score);
+        engraver
+    };
+    let repeated = build(Some(Key::G));
+    let generated = build(None);
+    let repeated_x = chord_x(&repeated, 1);
+    let generated_x = chord_x(&generated, 1);
+    assert_eq!(
+        repeated_x, generated_x,
+        "written repeated key and generated header key must give the same first chord x"
+    );
+}

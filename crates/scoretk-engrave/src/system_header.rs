@@ -35,7 +35,58 @@ use crate::atoms::{AtomKind, MeasureAtom};
 pub(crate) fn drop_start_key(atom: &mut MeasureAtom, segment: u16) {
     atom.events
         .retain(|event| event.segment != segment || !matches!(event.kind, AtomKind::KeySig { .. }));
+    // On a start-repeat measure whose next segment is the first chord/rest,
+    // the gap after the key signature also holds the start-repeat bar line's
+    // width (`measurelayout.cpp:1102-1117`, `paddingtable.cpp:127,131`).
+    // Removing the key signature must leave the chord where it would stand
+    // without the written key, not erase the repeat bar's own room.
+    if atom.start_bar.0 == 4
+        && atom
+            .events
+            .iter()
+            .find(|event| {
+                matches!(
+                    event.kind,
+                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+                )
+            })
+            .is_some_and(|event| Some(event.segment) == segment.checked_add(1))
+    {
+        if let Some(target) = atom.start_repeat_chord_x {
+            move_following_to(atom, segment, target);
+            return;
+        }
+    }
     close_room(atom, segment);
+}
+
+/// Removes the room before the emptied segment and puts the following
+/// segments at `target` instead of at the empty segment's base.
+fn move_following_to(atom: &mut MeasureAtom, segment: u16, target: i32) {
+    let index = usize::from(segment);
+    if atom.segment_bases.get(index).is_none() {
+        return;
+    }
+    let next = atom
+        .segment_bases
+        .get(index + 1)
+        .copied()
+        .unwrap_or(atom.width);
+    let delta = next - target;
+    for base in atom.segment_bases.iter_mut().skip(index + 1) {
+        *base -= delta;
+    }
+    for event in &mut atom.events {
+        if event.segment > segment && event.segment != u16::MAX {
+            event.x -= delta;
+        }
+    }
+    for direction in &mut atom.directions {
+        if direction.segment > segment {
+            direction.x -= delta;
+        }
+    }
+    atom.width -= delta;
 }
 
 /// Gives back the room of an emptied segment: what follows moves up.

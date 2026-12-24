@@ -6900,6 +6900,29 @@ Règles portées (MuseScore 4.7.4, `src/engraving/`), code neuf dans
   `KeySigEvent::operator==` (`dom/key.cpp:229-246`) compare clés et drapeaux,
   pas les ticks ; `courtesy.rs::StartKey::is_change` ne rappelle donc pas une
   armure répétée (`start_key` reste posé pour l'en-tête).
+- **Armure de l'en-tête retirée et barre de reprise.** `atoms.rs` garde dans
+  `MeasureAtom::start_repeat_chord_x` le x du premier accord d'une mesure à
+  reprise (`start_bar.0 == 4`) tel qu'il serait sans armure écrite au début
+  (réservation `after_repeat_x`, `atoms.rs:2145`, et réserve de la barre au
+  bord gauche de la mesure) ; `align_staves` l'aligne sur la portée la plus
+  large comme les `segment_bases` et `merged_measure` le propage à la passe de
+  coupure. `system_header::drop_start_key` ne l'emploie que lorsque le segment
+  suivant est le premier `ChordRest` : les segments suivants vont à ce x au lieu
+  de `next - base` (`close_room` garde son effet pour la clef de fin de système,
+  `courtesy.rs:118-177`). Si un chiffrage s'interpose (`KeySig` puis `TimeSig`
+  puis accord), `close_room` déplace le chiffrage à la place de l'armure et
+  l'écart chiffrage → accord ne change pas. Source : MuseScore garde la
+  `StartRepeatBarLine` comme segment propre (`measurelayout.cpp:1102-1117`) et
+  l'armure dans l'en-tête (`measurelayout.cpp:2597-2685`) ; la barre et son
+  `barNoteDistance` restent donc réservés après le retrait de l'armure
+  (`horizontalspacing.cpp:1348-1362`, `paddingtable.cpp:127,131`). Tests :
+  `tests/start_repeat.rs`
+  (`later_system_changed_key_and_repeat_keep_the_repeat_bar_spacing`,
+  `later_system_key_and_time_header_keeps_the_time_signature_in_the_key_place`,
+  `repeated_key_header_and_generated_key_header_put_the_repeat_chord_at_the_same_x`).
+  Limites : seule l'armure au début d'une mesure à reprise est couverte ; le cas
+  d'un chiffrage entre l'armure et l'accord reste le déplacement de
+  `close_room`, sans cible dédiée.
 - **Hauteur écrite par tick.** `Note::transposition()` lit
   `part()->instrument(chord()->tick())->transpose()` (`dom/note.cpp:1604-1610`)
   via `Part::instrument(Fraction)` (`dom/part.cpp:395-406`).

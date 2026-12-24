@@ -654,6 +654,7 @@ impl Default for MeasureAtom {
             clef: ClefType::G,
             key_fifths: 0,
             start_key: None,
+            start_repeat_chord_x: None,
             start_time: None,
             trailer: None,
             end_clef: None,
@@ -823,6 +824,13 @@ pub struct MeasureAtom {
     /// Key change at the measure start: a system header takes it over (see
     /// `system_header`) and the previous system announces it (`courtesy`).
     pub start_key: Option<StartKey>,
+    /// First chord/rest x of a measure that opens with a start repeat when
+    /// its explicit key signature at the start is not written: the repeat
+    /// bar line and its `barNoteDistance` stay reserved
+    /// (`measurelayout.cpp:1102-1117`, `paddingtable.cpp:127,131`). Shared by
+    /// all staves in `align_staves`; `system_header::drop_start_key` keeps
+    /// the following chord at this x instead of removing the repeat room too.
+    pub start_repeat_chord_x: Option<i32>,
     /// Time signature change at the measure start.
     pub start_time: Option<StartTime>,
     /// Courtesy signs after the bar line, when this measure ends a system.
@@ -3693,11 +3701,28 @@ fn compute_staff(
         let mut start_key = None;
         let mut start_time = None;
         let mut end_clef = None;
+        // State before a key signature standing at the measure start, used to
+        // record where the first chord/rest of a start-repeat measure would
+        // stand without that key signature.
+        let mut keyless_repeat: Option<(u16, i32, i32)> = None;
+        let mut start_repeat_chord_x = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            if !first
+                && !seen_chordrest
+                && measure.start_bar_line.is_repeat_start()
+                && segment.kind == SegmentType::KeySig
+                && segment.tick == measure.start_tick
+                && measure
+                    .segments
+                    .get(segment_number + 1)
+                    .is_some_and(|next| next.kind == SegmentType::ChordRest)
+            {
+                keyless_repeat = Some((seg, x, repeat_anchor));
+            }
             // A one-bar repeat replaces every copied chord/rest on its staff
             // with one measure-rest-like sign (`measurelayout.cpp:1473-1514`).
             let repeat_skip =
@@ -3734,13 +3759,20 @@ fn compute_staff(
                             + bar_note_distance
                             + head_extra;
                     } else {
-                        let inc = after_repeat_x(
-                            repeat_anchor,
-                            bar_code(measure.start_bar_line).0,
-                            bar_note_distance,
-                        );
+                        let code = bar_code(measure.start_bar_line).0;
+                        let inc = after_repeat_x(repeat_anchor, code, bar_note_distance);
                         if inc > x {
                             x = inc;
+                        }
+                        if let Some((key_segment, keyless_x, keyless_anchor)) = keyless_repeat {
+                            if segment_number == usize::from(key_segment) + 1 {
+                                start_repeat_chord_x = Some(keyless_x.max(after_repeat_x(
+                                    keyless_anchor,
+                                    code,
+                                    bar_note_distance,
+                                )));
+                                keyless_repeat = None;
+                            }
                         }
                     }
                 }
@@ -5698,6 +5730,11 @@ fn compute_staff(
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             start_key,
+            start_repeat_chord_x: if start_bar.0 == 4 {
+                start_repeat_chord_x
+            } else {
+                None
+            },
             start_time,
             end_clef,
             trailer: None,
@@ -6189,6 +6226,17 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
             let atom = &mut atoms[measure];
             let last_base = atom.segment_bases.last().copied().unwrap_or(0);
             atom.width = last_base + tails[staff].max(0);
+        }
+        // Same grid for every staff: the keyless start-repeat chord position
+        // is the widest staff's, as the aligned segment bases above.
+        if let Some(common) = all
+            .iter()
+            .filter_map(|atoms| atoms[measure].start_repeat_chord_x)
+            .max()
+        {
+            for atoms in &mut all {
+                atoms[measure].start_repeat_chord_x = Some(common);
+            }
         }
     }
     all
