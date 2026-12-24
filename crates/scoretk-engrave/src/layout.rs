@@ -992,7 +992,7 @@ fn beam_mode_mid(mode: BeamMode) -> bool {
 /// lookup is needed. Tuplets are not part of the reduced atom model.
 pub(crate) fn calc_beam_breaks(event: &Atom, level: i32) -> (bool, bool) {
     let mode = event.beam_mode;
-    if matches!(event.kind, AtomKind::Rest { .. })
+    if matches!(event.kind, AtomKind::Rest { .. } | AtomKind::MeasureRepeat)
         && matches!(mode, BeamMode::Mid | BeamMode::Begin16 | BeamMode::Begin32)
     {
         return match mode {
@@ -1126,7 +1126,9 @@ pub(crate) fn beam_groups(
                 .any(|lyric| syllable_breaks_beam(lyric.syllabic));
         if syllabic_break {
             close(&mut current, &mut groups);
-            if event.beams > 0 && !matches!(event.kind, AtomKind::Rest { .. }) {
+            if event.beams > 0
+                && !matches!(event.kind, AtomKind::Rest { .. } | AtomKind::MeasureRepeat)
+            {
                 current.push(index);
             }
             continue;
@@ -1161,7 +1163,9 @@ pub(crate) fn beam_groups(
         if crosses_measure && !(beam_mode_mid(mode) && event.beam_explicit) {
             close(&mut current, &mut groups);
         }
-        if event.beams == 0 && !matches!(event.kind, AtomKind::Rest { .. }) && !beam_mode_mid(mode)
+        if event.beams == 0
+            && !matches!(event.kind, AtomKind::Rest { .. } | AtomKind::MeasureRepeat)
+            && !beam_mode_mid(mode)
         {
             close(&mut current, &mut groups);
             continue;
@@ -1896,7 +1900,10 @@ fn segment_span(atom: &MeasureAtom, index: usize) -> i32 {
         let next = &atom.events[index + 1];
         if !atom.segment_bases.is_empty()
             && next.segment == event.segment
-            && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+            && matches!(
+                event.kind,
+                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+            )
             && !event.grace
             && !next.grace
         {
@@ -1933,7 +1940,7 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32, i32) {
             if !atom.events[index].grace
                 && matches!(
                     atom.events[index].kind,
-                    AtomKind::Chord | AtomKind::Rest { .. }
+                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
                 )
             {
                 stretch += width;
@@ -1952,7 +1959,10 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32, i32) {
         let is_spring = atom.events.iter().any(|event| {
             usize::from(event.segment) == segment
                 && !event.grace
-                && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+                && matches!(
+                    event.kind,
+                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+                )
         });
         if is_spring {
             // The lyric and note demands are already part of this span
@@ -2062,7 +2072,10 @@ pub fn shared_measures(
                     atom.events.iter().any(|event| {
                         usize::from(event.segment) == segment
                             && !event.grace
-                            && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+                            && matches!(
+                                event.kind,
+                                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+                            )
                     })
                 });
                 let advance = if !spring {
@@ -2129,7 +2142,10 @@ pub fn shared_event_x(event: &Atom, grid: &SharedMeasure, left: i32) -> i32 {
     if event.segment == u16::MAX
         || !matches!(
             event.kind,
-            AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::Clef { .. }
+            AtomKind::Chord
+                | AtomKind::Rest { .. }
+                | AtomKind::MeasureRepeat
+                | AtomKind::Clef { .. }
         )
     {
         return left + event.x;
@@ -2161,7 +2177,10 @@ fn measure_header_end(
 ) -> i32 {
     let mut end = left;
     for (index, event) in atom.events.iter().enumerate() {
-        if matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }) {
+        if matches!(
+            event.kind,
+            AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+        ) {
             break;
         }
         let x = events
@@ -3856,6 +3875,10 @@ fn place_event(
                 place_chord(out, chord, x, y, beam, mag);
             }
         }
+        AtomKind::MeasureRepeat => {
+            out.set_note(None);
+            crate::measure_repeat::place_sign(out, header_end, measure_end, y);
+        }
         AtomKind::Rest { dots, measure, .. } => {
             out.set_note(Some(event.id));
             if rest_merged {
@@ -4728,7 +4751,12 @@ fn place_directions(
         spec,
         continuation_x: events
             .iter()
-            .find(|(_, event)| matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }))
+            .find(|(_, event)| {
+                matches!(
+                    event.kind,
+                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+                )
+            })
             .map_or(left, |&(first_note, _)| {
                 let header = measure_header_end(&atoms[system.first], events, 0, left);
                 first_note.min(header.max(left) + SP)
@@ -5327,7 +5355,10 @@ fn place_directions(
                 let at_measure_start = atom.events.iter().any(|event| {
                     event.segment == direction.segment
                         && event.tick == 0
-                        && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+                        && matches!(
+                            event.kind,
+                            AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+                        )
                 });
                 if at_measure_start {
                     if let Some(time_sig) = atom.events.iter().rev().find(|event| {
@@ -6182,7 +6213,12 @@ pub fn build_page_with_skylines(
             let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, left);
             let first_note = events
                 .iter()
-                .find(|(_, event)| matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. }))
+                .find(|(_, event)| {
+                    matches!(
+                        event.kind,
+                        AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+                    )
+                })
                 .map_or(left, |&(x, _)| x.min(header_end.max(left) + SP));
             crate::glissandos::collect(
                 &out,

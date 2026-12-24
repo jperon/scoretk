@@ -5363,3 +5363,37 @@ Limites / ce qui reste faux :
   un `y` absent et que 0 remplace désormais `rehearsalMarkPosAbove` (-2 sp),
   le repère quitte la ligne du tempo. Le test fixe maintenant `y=-2` (valeur
   du style) pour isoler le décalage x ; les valeurs attendues sont inchangées.
+
+## 83. One-measure repeats and the repeat sign (engrave-measure-repeat)
+
+Port of MuseScore 4.7.4 `TLayout::layoutMeasureRepeat`
+(`tlayout.cpp:3818-3903`, `:3890-3900`) and
+`MeasureLayout::layoutMeasureElements` (`measurelayout.cpp:1473-1514`).
+
+- When `Measure::measure_repeat` has `count == 1` for an engraved staff, the
+  copied chords/rests of that staff are not engraved in that measure
+  (`read/measure_repeat.rs:80-102` keeps them in the model for exports). One
+  `repeat1Bar` glyph replaces them (`crates/scoretk-engrave/src/measure_repeat.rs`).
+- The sign is centred horizontally like a full-measure rest: from the right
+  edge of the measure header to the measure end
+  (`measurelayout.cpp:1473-1479, 1501-1514`, `rests::full_rest_x`). Vertically
+  its origin is `floor(middleLine / 2) * lineDistance * spatium + offset`,
+  `offset = (-bbox.top - bbox.bottom) / 2` (`tlayout.cpp:3888-3898`,
+  `StaffType::middleLine()` in `stafftype.cpp:159-162`): on a five-line staff
+  the glyph is centred on the middle line. Its size follows `staff_mag` like a
+  rest (`measurelayout.cpp:1502`, `tlayout.cpp:3898`). The default style has no
+  number (`mrNumberSeries` and `oneMeasureRepeatShow1` both false,
+  `style/styledef.cpp:232,235`).
+- Copied annotations are dropped when they equal (`PartialEq`) an
+  annotation of the same staff at the same offset in the previous measure;
+  an annotation of the repeated measure itself (rehearsal mark, tempo) stays.
+  Copied spanners (entirely inside the repeated measure with a twin shifted by
+  the measure length in the previous measure) are dropped from the curve,
+  hairpin, line, glissando and volta passes. Skipped notes leave no tie,
+  beam, tuplet, lyric or accidental (`read/measure_repeat.rs:104-153`).
+- `omitted_elements` no longer reports `measure-repeat` for `count == 1` and
+  does not list the content replaced by the sign as omitted.
+- Limit: `count` 2 and 4 (`repeat2Bars`/`repeat4Bars`, centred on the
+  following bar line, `measurelayout.cpp:1493-1499`) are not handled; they keep
+  the previous behaviour (copied content engraved and `measure-repeat` listed
+  as omitted).

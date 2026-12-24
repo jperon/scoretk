@@ -178,7 +178,10 @@ pub fn attach(
     // direction follows an explicit placement or the stems under it
     // (`SlurTieLayout::computeUp`, `slurtielayout.cpp:2570-2637`).
     for spanner in &score.spanners {
-        if spanner.kind != SpannerType::Slur || !spanner.visible {
+        if spanner.kind != SpannerType::Slur
+            || !spanner.visible
+            || crate::measure_repeat::spanner_is_copied(score, spanner)
+        {
             continue;
         }
         if spanner.start.track.staff().index() != staff {

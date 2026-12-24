@@ -18,9 +18,9 @@
 use scoretk_core::model::{
     Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
     Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType,
-    Harmony, InstrumentChange, MeasureRepeatMark, NoteHeadGroup, OttavaType, PedalInfo,
-    RehearsalFrame, RehearsalMark, RichText, Segment, SpannerNotation, StaffId, TboxText, TimeSig,
-    TimeSigType, Track, TremoloBar, Trill, TrillType,
+    Harmony, InstrumentChange, NoteHeadGroup, OttavaType, PedalInfo, RehearsalFrame, RehearsalMark,
+    RichText, Segment, SpannerNotation, TboxText, TimeSig, TimeSigType, Track, TremoloBar, Trill,
+    TrillType,
 };
 use scoretk_core::model::{
     Annotation, Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRest,
@@ -234,10 +234,6 @@ fn every_other_omitted_element_is_listed_once() {
     };
     measure.add_segment(headers(SegmentType::Breath, SegmentItem::Breath(breath)));
     measure.end_bar_line = BarLineType::Dashed;
-    measure.measure_repeat = Some(MeasureRepeatMark {
-        staff: StaffId::from_raw(0),
-        count: 1,
-    });
     score.measures[1].start_bar_line = BarLineType::Double;
     score
         .engraving
@@ -285,7 +281,6 @@ fn every_other_omitted_element_is_listed_once() {
             "ghost-note",
             "grace-slash",
             "instrument-change",
-            "measure-repeat",
             "note-head",
             "note-parentheses",
             "pedal",

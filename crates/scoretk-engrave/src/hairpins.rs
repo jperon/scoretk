@@ -140,6 +140,9 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         let SpannerType::Hairpin(kind) = spanner.kind else {
             continue;
         };
+        if crate::measure_repeat::spanner_is_copied(score, spanner) {
+            continue;
+        }
         if !spanner.visible || spanner.start.track.staff().index() != staff {
             continue;
         }
