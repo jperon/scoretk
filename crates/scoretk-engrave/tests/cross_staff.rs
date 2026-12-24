@@ -368,3 +368,47 @@ fn a_beam_between_two_staves_keeps_both_stems_at_their_minimum_length() {
     let (upper, lower) = tops(&engrave(&score));
     assert_eq!(lower - upper, 18 * SP);
 }
+
+#[test]
+fn a_slur_on_its_own_staff_ignores_the_chords_moved_off_it() {
+    // `slurtielayout.cpp:1198`: the slur between the two F4 does not dip to
+    // the chords drawn on the bass staff.
+    let slur = |side: &str, fraction: &str| {
+        let kind = if side == "next" { "<Slur></Slur>" } else { "" };
+        format!(
+            r#"<Spanner type="Slur">{kind}<{side}><location><fractions>{fraction}</fractions></location></{side}></Spanner>"#
+        )
+    };
+    let events = [
+        chord(65, 13, 0, &slur("next", "3/4")),
+        chord(48, 14, 1, ""),
+        chord(48, 14, 1, ""),
+        chord(65, 13, 0, &slur("prev", "-3/4")),
+    ];
+    let list = engrave(&piano(&voice(&events), &voice(&[rest("whole")])));
+    let slur = of_kind(&list, ItemKind::Slur)[0].bbox(&list).expect("slur");
+    let (upper, lower) = tops(&list);
+    assert!(
+        slur.3 < (upper + 4 * SP + lower) / 2,
+        "{slur:?} {upper} {lower}"
+    );
+}
+
+#[test]
+fn a_beamed_tuplet_over_two_staves_has_no_bracket() {
+    // `isCross` (`tuplet.cpp:228-231`): the n-olet holds the whole beam, so
+    // only its number is drawn, whatever the stem directions.
+    let eighth =
+        |pitch, tpc, staff_move| chord(pitch, tpc, staff_move, "").replace("quarter", "eighth");
+    let triplet = format!(
+        "<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes>\
+         <baseNote>eighth</baseNote></Tuplet><Beam></Beam>{}{}{}<endTuplet/>",
+        eighth(52, 18, 1),
+        eighth(64, 18, 0),
+        eighth(68, 22, 0),
+    );
+    let events = [triplet, rest("quarter"), rest("half")];
+    let list = engrave(&piano(&voice(&events), &voice(&[rest("whole")])));
+    let marks = of_kind(&list, ItemKind::Tuplet);
+    assert_eq!(marks.len(), 1, "{marks:?}");
+}

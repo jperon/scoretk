@@ -39,8 +39,8 @@
 //!   branches are the ones ported;
 //! - `tupletUseSymbols` (`tupletlayout.cpp:189-197`, default false,
 //!   `styledef.cpp:734`) is ignored: the number is plain Edwin text;
-//! - cross-staff beams are not modelled, so both endpoints of a group are on
-//!   one staff and `isCross` is always false (`tupletlayout.cpp:228`);
+//! - cross-staff tuplets: only `isCross` (`tuplet.cpp:228`) is ported; the
+//!   `outOfStaff` rules of `tupletlayout.cpp:259-268` are not;
 //! - `userP1`/`userP2` offsets (`tupletlayout.cpp:533-534`) are not read.
 
 use alloc::format;
@@ -335,9 +335,9 @@ fn calc_has_bracket(
             })
     };
     let head_side = is_up != (final_up(cr1) || final_up(cr2)); // `:227`
-                                                               // `isCross = c1->vStaffIdx() != c2->vStaffIdx()` (`:228`): both endpoints
-                                                               // are events of this staff in our per-staff pass.
-    let is_cross = false;
+                                                               // `isCross = c1->vStaffIdx() != c2->vStaffIdx()` (`:228`): a moved
+                                                               // chord carries the offset of its destination staff.
+    let is_cross = events[cr1].1.dy != events[cr2].1.dy;
     if tuplet_starts_beam && tuplet_ends_beam && (!head_side || is_cross) {
         return false; // `:229-231`
     }

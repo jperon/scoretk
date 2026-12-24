@@ -729,6 +729,10 @@ fn place_curve(
             .filter(|&(index, _)| Some(index) != start_event && Some(index) != end_event)
             .flat_map(|(_, chord)| chord.boxes())
             .collect();
+        // `Slur::isCrossStaff` (`slur.cpp:535-540`): a slur with both ends
+        // on its own staff ignores the chords moved off it
+        // (`slurtielayout.cpp:1198`).
+        let cross_staff = start.dy != 0 || end.dy != 0;
         for _ in 0..3 {
             let raise = slur_clearance(
                 &outline,
@@ -739,6 +743,7 @@ fn place_curve(
                 end_x,
                 staff_y,
                 &boxes,
+                cross_staff,
             );
             if raise <= 0 {
                 break;
@@ -831,6 +836,7 @@ fn slur_clearance(
     end_x: i32,
     staff_y: i32,
     signs: &[(i32, i32, i32, i32)],
+    cross_staff: bool,
 ) -> i32 {
     let midpoint = |a: (i32, i32), b: (i32, i32)| ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
     // Central cubic controls: the mean of the two thickened edges.
@@ -853,10 +859,16 @@ fn slur_clearance(
         raise = raise.max(needed);
     };
     for (_, note) in notes {
+        if note.dy != 0 && !cross_staff {
+            continue;
+        }
         let line_y = staff_y + note.dy + note.line * HALF_SP;
         check(note.x, line_y - HALF_SP, line_y + HALF_SP, margin);
     }
     for event in events {
+        if event.dy != 0 && !cross_staff {
+            continue;
+        }
         let Some(top_line) = event.notes.iter().map(|note| note.1).min() else {
             continue;
         };
