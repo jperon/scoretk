@@ -76,6 +76,7 @@ pub mod display;
 mod dynamic_text;
 mod figured_bass;
 mod fingerings;
+mod folded_measures;
 mod frames;
 mod glissandos;
 mod grace;

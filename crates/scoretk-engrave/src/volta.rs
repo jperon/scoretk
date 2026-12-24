@@ -46,6 +46,7 @@ use scoretk_smufl::{anchor, glyph, units_to_fixed};
 
 use crate::atoms::{bar_code, AtomKind, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
+use crate::folded_measures::{atom_containing, atom_covers_span, atom_last_measure};
 use crate::layout::{skyline_from_items, PageSpec, SharedMeasure};
 use crate::lines::autoplace;
 use crate::style::{THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH};
@@ -83,22 +84,6 @@ pub struct VoltaAtom {
 /// Converts a model `BarLineType` to the engraver's bar-line code.
 fn model_bar_code(kind: BarLineType) -> u8 {
     bar_code(kind).0
-}
-
-/// Last source measure covered by one displayed atom. A folded multi-measure
-/// rest is represented by its first measure's atom, with `mm_rest_count`
-/// source measures (`Measure::mmRestCount`, `measurelayout.cpp:196-208, 238`),
-/// so the atom spans `ordinal .. ordinal + mm_rest_count - 1`.
-fn atom_last_measure(atom: &MeasureAtom) -> usize {
-    let count = usize::from(atom.mm_rest_count.max(1));
-    atom.ordinal.saturating_add(count - 1)
-}
-
-/// Index of the atom whose folded source measures contain `measure`.
-fn atom_containing(atoms: &[MeasureAtom], measure: usize) -> Option<usize> {
-    atoms
-        .iter()
-        .position(|atom| measure >= atom.ordinal && measure <= atom_last_measure(atom))
 }
 
 /// Segment types `Score::tick2leftSegment` queries for a volta.
@@ -286,7 +271,7 @@ pub(crate) fn attach(score: &Score, atoms: &mut [MeasureAtom]) {
             // A folded multi-measure rest atom covers several source measures:
             // the volta belongs to it whenever its range meets the spanner
             // (`MeasureLayout::createMMRest`, `measurelayout.cpp:196-208`).
-            if atom.ordinal <= end_measure && atom_last_measure(atom) >= start_measure {
+            if atom_covers_span(atom, start_measure, end_measure) {
                 atom.voltas.push(volta.clone());
             }
         }
