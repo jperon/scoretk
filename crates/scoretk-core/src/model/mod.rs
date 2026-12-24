@@ -87,6 +87,7 @@ pub mod inventory;
 pub mod layers;
 pub mod lyrics;
 pub mod measure;
+pub mod measure_number;
 pub mod mmrest;
 pub mod notation;
 pub mod note;
@@ -139,6 +140,7 @@ pub use layers::{
 };
 pub use lyrics::{Lyrics, LyricsSyllabic};
 pub use measure::{Measure, MeasureRepeatMark};
+pub use measure_number::{AlignH, MeasureNumberMode, MeasureNumberPlacement};
 pub use mmrest::{derived_mmrest_runs, MultiMeasureRests};
 pub use notation::{
     Arpeggio, ArpeggioType, ChordLineType, Fermata, FermataType, Fingering, Glissando,

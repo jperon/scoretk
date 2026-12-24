@@ -35,6 +35,7 @@
 //! `getTenthsFromInches`.
 
 use super::annotation::Placement;
+use super::measure_number::{AlignH, MeasureNumberPlacement};
 use super::text::CreditStyle;
 
 /// Nombre de dixièmes par spatium (`Constants::TENTHS`).
@@ -282,6 +283,27 @@ pub struct StyleSettings {
     /// `Sid::measureNumberFontStyle` (`styledef.cpp:1214`), a `FontStyle`
     /// mask: 2 is italic (`types.h`). Default is italic in 4.7.4.
     pub measure_number_font_style: u8,
+    /// Measure-number display rules (`styledef.cpp:467-471`):
+    /// `showMeasureNumber` (true), `showMeasureNumberOne` (false),
+    /// `measureNumberInterval` (5), `measureNumberSystem` (true) and
+    /// `measureNumberPlacementMode` (`ABOVE_SYSTEM`).
+    pub show_measure_number: bool,
+    pub show_measure_number_one: bool,
+    pub measure_number_interval: i32,
+    pub measure_number_system: bool,
+    pub measure_number_placement_mode: MeasureNumberPlacement,
+    /// `measureNumberHPlacement` (`styledef.cpp:1219`, default `LEFT`).
+    pub measure_number_h_placement: AlignH,
+    /// `measureNumberVPlacement` (`styledef.cpp:1218`, default `ABOVE`).
+    pub measure_number_v_placement: Placement,
+    /// `measureNumberAlignToBarline` (`styledef.cpp:1231`, default true).
+    pub measure_number_align_to_barline: bool,
+    /// `measureNumberPosAbove` (`styledef.cpp:1215`, y = -2 sp) and
+    /// `measureNumberPosBelow` (`:1216`, y = 2 sp).
+    pub measure_number_pos_above_sp: f64,
+    pub measure_number_pos_below_sp: f64,
+    /// `measureNumberMinDistance` (`styledef.cpp:1220`, 0.5 sp).
+    pub measure_number_min_distance_sp: f64,
     /// Offset of the first lyric line below the bottom staff line
     /// (`Sid::lyricsPosBelow`, 3 sp). // `styledef.cpp:75`.
     pub lyrics_pos_below_sp: f64,
@@ -466,6 +488,19 @@ impl StyleSettings {
             measure_number_font_spatium_dependent: legacy,
             // `styledef.cpp:1214` (4.7.4): italic.
             measure_number_font_style: 2,
+            // `styledef.cpp:467-471, 1215-1219, 1231`.
+            show_measure_number: true,
+            show_measure_number_one: false,
+            measure_number_interval: 5,
+            measure_number_system: true,
+            measure_number_placement_mode: MeasureNumberPlacement::AboveSystem,
+            measure_number_h_placement: AlignH::Left,
+            measure_number_v_placement: Placement::Above,
+            measure_number_align_to_barline: true,
+            measure_number_pos_above_sp: -2.0,
+            measure_number_pos_below_sp: 2.0,
+            // `styledef.cpp:1220`.
+            measure_number_min_distance_sp: 0.5,
             lyrics_pos_below_sp: 3.0,
             lyrics_min_top_distance_sp: 1.0,
             lyrics_min_bottom_distance_sp: 1.5,
@@ -643,6 +678,82 @@ impl StyleSettings {
                 if let Ok(style) = value.parse::<u8>() {
                     self.measure_number_font_style = style;
                 }
+            }
+            // Measure-number rules (`styledef.cpp:467-471, 1215-1231`).
+            "showMeasureNumber" => self.show_measure_number = flag(value),
+            "showMeasureNumberOne" => self.show_measure_number_one = flag(value),
+            "measureNumberInterval" => {
+                if let Ok(interval) = value.parse::<i32>() {
+                    if interval > 0 {
+                        self.measure_number_interval = interval;
+                    }
+                }
+            }
+            "measureNumberSystem" => self.measure_number_system = flag(value),
+            "measureNumberPlacementMode" => {
+                if let Some(mode) = MeasureNumberPlacement::from_xml(value) {
+                    self.measure_number_placement_mode = mode;
+                }
+            }
+            // Pre-4.6 compatibility (`style/style.cpp:620-622`): the old
+            // boolean selected ON_ALL_STAVES or ABOVE_SYSTEM.
+            "measureNumberAllStaves" | "measureNumberAllStaffs" => {
+                self.measure_number_placement_mode = if flag(value) {
+                    MeasureNumberPlacement::OnAllStaves
+                } else {
+                    MeasureNumberPlacement::AboveSystem
+                };
+            }
+            "measureNumberHPlacement" => {
+                if let Some((align, legacy)) = AlignH::from_style_value(value) {
+                    self.measure_number_h_placement = align;
+                    // `style/style.cpp:609-612`: before 4.6 a non-left
+                    // placement came from the legacy PlacementH and meant
+                    // "centred on the measure", so align-to-barline was off.
+                    if legacy && align != AlignH::Left {
+                        self.measure_number_align_to_barline = false;
+                    }
+                }
+            }
+            "measureNumberVPlacement" => {
+                Self::set_placement(&mut self.measure_number_v_placement, value);
+            }
+            "measureNumberAlignToBarline" => {
+                self.measure_number_align_to_barline = flag(value);
+            }
+            // Pre-4.4 typo: `measureNumberOffset` is the old name of
+            // `measureNumberPosAbove` (`style/style.cpp:461-462`). The
+            // readers remap it before calling `set_value`; accepting it here
+            // too keeps direct style strings working.
+            "measureNumberPosAbove" | "measureNumberOffset" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.measure_number_pos_above_sp, y);
+                } else {
+                    Self::set_signed(&mut self.measure_number_pos_above_sp, value);
+                }
+            }
+            "measureNumberPosBelow" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.measure_number_pos_below_sp, y);
+                } else {
+                    Self::set_signed(&mut self.measure_number_pos_below_sp, value);
+                }
+            }
+            // `measureNumberAlign` (`styledef.cpp:1221`). Only files before
+            // 4.60 convert its horizontal value to `measureNumberHPlacement`
+            // (`style/style.cpp:656-664`); the readers gate that conversion.
+            // This generic setter is used by the legacy defaults table.
+            "measureNumberAlign" => {
+                if let Some(align) = AlignH::from_align_value(value) {
+                    match align {
+                        AlignH::HCenter => self.measure_number_h_placement = AlignH::HCenter,
+                        AlignH::Left => self.measure_number_h_placement = AlignH::Left,
+                        _ => {}
+                    }
+                }
+            }
+            "measureNumberMinDistance" => {
+                Self::set_number(&mut self.measure_number_min_distance_sp, value);
             }
             // Points too: `x,y`, only `y` kept.
             "dynamicsPosAbove" => {
