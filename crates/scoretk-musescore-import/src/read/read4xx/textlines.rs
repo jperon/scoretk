@@ -32,8 +32,8 @@
 use super::dom::Element;
 use super::{placement, Reader};
 use scoretk_core::model::{
-    Fraction, HookType, LineFont, RichText, Spanner, SpannerAnchor, SpannerType, TboxText,
-    TextLineInfo, TextLineStyle, Tick, Track, VOICES,
+    Fraction, HookType, LineFont, LineSegmentOffsets, RichText, Spanner, SpannerAnchor,
+    SpannerType, TboxText, TextAlign, TextLineInfo, TextLineStyle, Tick, Track, VOICES,
 };
 
 /// `<location>` relative d'une extrémité de spanner.
@@ -147,6 +147,27 @@ fn read_text_line(element: &Element) -> TextLineInfo {
                 if !text.is_empty() {
                     info.end_text = Some(text);
                 }
+            }
+            "beginTextAlign" => info.begin_text_align = TextAlign::from_mcsx(child.text()),
+            "endTextAlign" => info.end_text_align = TextAlign::from_mcsx(child.text()),
+            "Segment" => {
+                // `TRead::readProperties(LineSegment*)` (`rw/read400/tread.cpp:2940-2951`):
+                // `<offset>` is read by `readItemProperties` (Pid::OFFSET) and
+                // `<off2>` by `LineSegment`.
+                let point = |node: Option<&Element>| {
+                    node.map_or((0.0, 0.0), |node| {
+                        let value = |name| {
+                            node.attr(name)
+                                .and_then(|text| text.trim().parse::<f64>().ok())
+                                .unwrap_or(0.0)
+                        };
+                        (value("x"), value("y"))
+                    })
+                };
+                info.segment_offsets = Some(LineSegmentOffsets {
+                    offset: point(child.child("offset")),
+                    off2: point(child.child("off2")),
+                });
             }
             "beginFontFace" => info.begin_font.family = child.text().to_owned(),
             "endFontFace" => info.end_font.family = child.text().to_owned(),

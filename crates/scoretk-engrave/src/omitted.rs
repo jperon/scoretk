@@ -677,7 +677,16 @@ impl Walk<'_> {
                     }
                     (Layers::EVENTS, "pedal")
                 }
-                SpannerType::TextLine => (Layers::EVENTS, "text-line"),
+                SpannerType::TextLine => {
+                    if spanner
+                        .text_line
+                        .as_ref()
+                        .is_some_and(crate::text_lines::drawn)
+                    {
+                        continue;
+                    }
+                    (Layers::EVENTS, "text-line")
+                }
                 SpannerType::Trill => {
                     if matches!(&spanner.notation,
                         Some(SpannerNotation::Trill(trill)) if !crate::lines::trill_drawn(trill.kind))

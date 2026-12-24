@@ -106,6 +106,7 @@ pub mod spacing;
 pub mod staffs;
 pub mod style;
 mod system_header;
+mod text_lines;
 mod tie_direction;
 mod timesig;
 mod tremolos;
