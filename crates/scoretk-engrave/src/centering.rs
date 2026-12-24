@@ -47,15 +47,17 @@ const HAIRPIN_MIN_DISTANCE: i32 = SP * 7 / 10;
 
 /// `Instrument::isNormallyMultiStaveInstrument` (`dom/instrument.cpp:798`).
 ///
-/// Without a template identifier (MusicXML…), MuseScore picks a template by a
-/// weighted search (`combinedTemplateSearch`), not ported. Only its two
-/// unambiguous outcomes are kept: a sound identifier carried by those families
-/// alone and, without sound, a name containing "piano"
-/// (`instrtemplate.cpp:761-766`).
+/// Without a template identifier (no `id` attribute, which the MuseScore
+/// readers keep as an empty string, or another format), MuseScore deduces one:
+/// `Instrument::updateInstrumentId` (`dom/instrument.cpp:1246`) picks a
+/// template among those of the sound identifier. So a sound carried by these
+/// families alone decides. Without sound either, only a name containing
+/// "piano" is kept (`instrtemplate.cpp:761-766`); the weighted search by name
+/// is not ported.
 fn is_multi_staff_instrument(instrument: &Instrument) -> bool {
-    match &instrument.musescore_id {
-        Some(id) => MULTI_STAFF_TEMPLATE_IDS.contains(&id.as_str()),
-        None => {
+    match instrument.musescore_id.as_deref() {
+        Some(id) if !id.is_empty() => MULTI_STAFF_TEMPLATE_IDS.contains(&id),
+        _ => {
             let sound = instrument.id.trim();
             if sound.is_empty() {
                 let name = instrument.track_name.to_lowercase();

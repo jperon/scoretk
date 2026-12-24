@@ -155,6 +155,16 @@ fn a_dynamic_and_its_hairpin_are_centred_at_one_height() {
     assert!((moved - still).abs() > SP / 4, "{moved} {still}");
 }
 
+/// A 3.x file without `id` on `<Instrument>`: MuseScore deduces the template
+/// from the sound (`Instrument::updateInstrumentId`).
+#[test]
+fn a_piano_without_template_identifier_is_centred_by_its_sound() {
+    let mut score = score("", 0, None, false);
+    score.parts[0].instrument.id = "keyboard.piano".into();
+    let (above, below) = room(&engrave(&score));
+    assert!((above - below).abs() <= SP / 4, "{above} {below}");
+}
+
 #[test]
 fn a_single_staff_instrument_keeps_the_style_position() {
     let (above, below) = room(&engrave(&score("flute", 0, None, false)));
