@@ -70,8 +70,37 @@ fn margins(element: &Element, style: &mut StyleSettings, even: bool) {
     }
 }
 
+/// Restaure la taille du crédit `rights` dans les styles de pied de page et
+/// de copyright.
+///
+/// `exportmusicxml.cpp:1619` écrit le crédit `rights` avec `footerFontSize`
+/// et le graveur dessine le copyright avec `copyrightFontSize`. MuseScore ne
+/// garde pas cette taille à l'import : il ne pose que le meta `copyright`
+/// (`importmusicxmlpass1.cpp:1074-1079`). C'est donc un choix du modèle pour ne
+/// rien perdre à l'aller-retour. Le premier crédit `rights` qui porte une
+/// taille valide l'emporte ; une taille absente ou invalide garde les défauts.
+fn read_rights_font_size(root: &Element, style: &mut StyleSettings) {
+    for credit in root.children_named("credit") {
+        if credit.child_text("credit-type") != Some("rights") {
+            continue;
+        }
+        let size = credit
+            .children_named("credit-words")
+            .filter_map(|words| words.attribute("font-size"))
+            .find_map(|value| value.trim().parse::<f64>().ok())
+            .filter(|value| *value > 0.0 && value.is_finite());
+        let Some(size) = size else {
+            continue;
+        };
+        style.footer_font_size = size;
+        style.copyright_font_size = size;
+        return;
+    }
+}
+
 /// Met à jour les champs de style que le format porte réellement.
 pub(crate) fn read_defaults(root: &Element, style: &mut StyleSettings) {
+    read_rights_font_size(root, style);
     let Some(defaults) = root.child("defaults") else {
         return;
     };

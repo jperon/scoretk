@@ -112,13 +112,14 @@ fn a_slur_without_an_obstacle_is_unchanged_to_the_byte() {
         &[spec(A4, StemDirection::Down), spec(A4, StemDirection::Down)],
         true,
     );
-    // The header spacing moved the whole outline right by 103 units (same
-    // shape, same heights).
+    // The header spacing moved the whole outline right by 103 units and the
+    // first staff of a page without a frame (`staffUpperBorder`) moved it
+    // down by 5685 units; the shape is the same.
     assert_eq!(
         format!("{path:?}"),
-        "CurvePath { start: (22776, 11899), end: (26360, 11899), \
-         c1: (23672, 10789), c2: (25464, 10789), back1: (23672, 11095), \
-         back2: (25464, 11095) }"
+        "CurvePath { start: (22776, 17584), end: (26360, 17584), \
+         c1: (23672, 16474), c2: (25464, 16474), back1: (23672, 16780), \
+         back2: (25464, 16780) }"
     );
 }
 

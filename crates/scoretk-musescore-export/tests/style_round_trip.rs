@@ -112,6 +112,9 @@ const NEW_KEYS: &[&str] = &[
     "dynamicsPosBelow",
     "longInstrumentFontSize",
     "shortInstrumentFontSize",
+    "instrumentChangeFontSize",
+    "staffTextPosAbove",
+    "staffTextPosBelow",
     "tempoFontSize",
     "tempoFontStyle",
     "measureNumberFontSpatiumDependent",
@@ -324,6 +327,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.dynamics_pos_below_sp = 3.5;
     style.long_instrument_font_size = 11.0;
     style.short_instrument_font_size = 9.0;
+    style.instrument_change_font_size = 13.0;
+    style.staff_text_pos_above_sp = -2.5;
+    style.staff_text_pos_below_sp = 3.25;
     style.tempo_font_size = 13.0;
     style.tempo_font_style = 3;
     style.measure_number_font_spatium_dependent = true;
@@ -421,6 +427,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
     assert!(ecrit.contains("<dynamicsPosBelow x=\"0\" y=\"3.5\"/>"));
     assert!(ecrit.contains("<voltaPosAbove x=\"0\" y=\"-2.5\"/>"));
     assert!(ecrit.contains("<voltaOffset x=\"0.5\" y=\"1.9\"/>"));
+    assert!(ecrit.contains("<instrumentChangeFontSize>13</instrumentChangeFontSize>"));
+    assert!(ecrit.contains("<staffTextPosAbove x=\"0\" y=\"-2.5\"/>"));
+    assert!(ecrit.contains("<staffTextPosBelow x=\"0\" y=\"3.25\"/>"));
     assert!(ecrit.contains("<headerToLineStartDistance>1.3</headerToLineStartDistance>"));
     assert!(ecrit.contains("<lineEndToBarlineDistance>0.35</lineEndToBarlineDistance>"));
     assert!(ecrit.contains("<barlineToLineStartDistance>0.75</barlineToLineStartDistance>"));
@@ -496,6 +505,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         skyline_min_horizontal_clearance_sp,
         long_instrument_font_size,
         short_instrument_font_size,
+        instrument_change_font_size,
+        staff_text_pos_above_sp,
+        staff_text_pos_below_sp,
         tempo_font_size,
         rehearsal_mark_font_size,
         rehearsal_mark_frame_padding_sp,

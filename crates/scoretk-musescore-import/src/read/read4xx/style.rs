@@ -106,6 +106,10 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
                 | "dynamicsPosBelow"
                 | "measureNumberPosAbove"
                 | "measureNumberPosBelow"
+                | "staffTextPosAbove"
+                | "staffTextPosBelow"
+                | "staffPosAbove"
+                | "staffPosBelow"
                 | "voltaPosAbove"),
                 Some(y),
             ) => {
