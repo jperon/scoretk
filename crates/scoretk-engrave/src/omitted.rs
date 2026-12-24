@@ -357,7 +357,7 @@ impl Walk<'_> {
         tick: Fraction,
         track: Track,
     ) {
-        if !annotation.visible() {
+        if !annotation.visible() || crate::invisible_items::hidden_fermata(annotation) {
             return;
         }
         let staff = track.staff().index();

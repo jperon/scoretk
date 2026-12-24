@@ -3948,6 +3948,7 @@ fn compute_staff(
             for annotation in &segment.annotations {
                 if annotation.track().staff().index() != staff_index
                     || !annotation.annotation.visible()
+                    || crate::invisible_items::hidden_fermata(&annotation.annotation)
                 {
                     continue;
                 }
