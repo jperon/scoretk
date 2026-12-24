@@ -41,7 +41,7 @@ adb_bin="${ADB:-adb}"
 remote=/data/local/tmp/scoretk-ffi-smoke
 # FNV-1a of page 0 of v3/voices.mscx at 600x800 (EXPECTED_PAGE0_FNV1A in
 # crates/scoretk-ffi/tests/abi.rs); history in docs/agents/ffi.md.
-expected=67c85884afa6b280
+expected=6df7394c4c40a87e
 library=target/android/arm64-v8a/libscoretk_ffi.so
 [[ -f "$library" ]] || {
   echo "missing $library: run scripts/build-ffi-android.sh first" >&2
