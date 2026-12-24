@@ -69,7 +69,7 @@ pub struct Default {
 pub const UPEM: i16 = 1000;
 pub const SPATIUM_UNITS: i16 = 250;
 #[rustfmt::skip]
-pub const GLYPHS: [Glyph; 343] = [
+pub const GLYPHS: [Glyph; 344] = [
     Glyph { name: "4stringTabClef", codepoint: 0xE06E, advance: 294, bbox: [0, -497, 294, 500], edges: (0, 48), anchors: (0, 0) },
     Glyph { name: "6stringTabClef", codepoint: 0xE06D, advance: 439, bbox: [0, -743, 439, 746], edges: (48, 46), anchors: (0, 0) },
     Glyph { name: "accidentalArrowDown", codepoint: 0xE27B, advance: 194, bbox: [0, -74, 194, 388], edges: (94, 16), anchors: (0, 2) },
@@ -413,11 +413,12 @@ pub const GLYPHS: [Glyph; 343] = [
     Glyph { name: "timeSigPlus", codepoint: 0xE08C, advance: 408, bbox: [0, -204, 408, 204], edges: (16911, 20), anchors: (339, 0) },
     Glyph { name: "unpitchedPercussionClef1", codepoint: 0xE069, advance: 352, bbox: [0, -252, 352, 252], edges: (16931, 18), anchors: (339, 0) },
     Glyph { name: "unpitchedPercussionClef2", codepoint: 0xE06A, advance: 304, bbox: [0, -438, 304, 438], edges: (16949, 17), anchors: (339, 0) },
+    Glyph { name: "wiggleTrill", codepoint: 0xEAA4, advance: 220, bbox: [-27, 117, 237, 281], edges: (16966, 27), anchors: (339, 1) },
 ];
 
 #[allow(clippy::large_const_arrays)]
 #[rustfmt::skip]
-pub const EDGES: [Edge; 16966] = [
+pub const EDGES: [Edge; 16993] = [
     Edge::Move(186, -37),
     Edge::Line(-79, 0),
     Edge::Line(40, 122),
@@ -17384,10 +17385,37 @@ pub const EDGES: [Edge; 16966] = [
     Edge::Line(-204, 0),
     Edge::Quad(-10, 0, -10, 10),
     Edge::Line(0, 669),
+    Edge::Move(233, 202),
+    Edge::Quad(-1, 2, -14, 14),
+    Edge::Quad(-5, 4, -10, 4),
+    Edge::Quad(-4, 0, -7, -3),
+    Edge::Line(-11, -11),
+    Edge::Quad(-3, -3, -6, -3),
+    Edge::Quad(-6, 1, -6, 3),
+    Edge::Line(-74, 64),
+    Edge::Quad(-17, 12, -32, 11),
+    Edge::Quad(-16, 0, -29, -7),
+    Edge::Quad(-13, -7, -19, -14),
+    Edge::Line(-48, -48),
+    Edge::Quad(-4, -4, -4, -8),
+    Edge::Quad(2, -8, 4, -9),
+    Edge::Quad(1, -2, 14, -14),
+    Edge::Quad(5, -4, 9, -4),
+    Edge::Quad(4, 0, 7, 3),
+    Edge::Line(11, 11),
+    Edge::Quad(3, 3, 6, 3),
+    Edge::Quad(6, -2, 7, -3),
+    Edge::Line(74, -63),
+    Edge::Quad(17, -12, 32, -11),
+    Edge::Quad(16, 0, 29, 7),
+    Edge::Quad(13, 7, 19, 14),
+    Edge::Line(48, 48),
+    Edge::Quad(4, 5, 4, 8),
+    Edge::Quad(-2, 8, -4, 8),
 ];
 
 #[rustfmt::skip]
-pub const ANCHORS: [Anchor; 339] = [
+pub const ANCHORS: [Anchor; 340] = [
     Anchor { name: 0, x: 145, y: -30 },
     Anchor { name: 1, x: 50, y: -30 },
     Anchor { name: 2, x: 146, y: 280 },
@@ -17727,6 +17755,7 @@ pub const ANCHORS: [Anchor; 339] = [
     Anchor { name: 7, x: 0, y: -106 },
     Anchor { name: 8, x: 325, y: 106 },
     Anchor { name: 9, x: 172, y: 0 },
+    Anchor { name: 9, x: 220, y: 0 },
 ];
 
 #[rustfmt::skip]

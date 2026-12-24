@@ -749,7 +749,7 @@ pub struct MeasureAtom {
     pub curves: Vec<Curve>,
     /// Hairpins spanning this measure, like `curves`.
     pub hairpins: Vec<HairpinAtom>,
-    /// Ottavas and pedals spanning this measure.
+    /// Ottavas, pedals and trills spanning this measure.
     pub lines: Vec<LineAtom>,
 }
 
@@ -996,7 +996,7 @@ fn stem_anchor_units(name: &str, up: bool) -> i16 {
         .unwrap_or(40)
 }
 
-fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
+pub(crate) fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
     match kind {
         AccidentalType::Flat => Some("accidentalFlat"),
         AccidentalType::Natural => Some("accidentalNatural"),

@@ -100,6 +100,8 @@ pub enum ItemKind {
     Ottava,
     /// One symbol or stroke of a pedal (`TDraw::draw(PedalSegment*)`).
     Pedal,
+    /// One symbol of a trill line (`TDraw::draw(TrillSegment*)`).
+    Trill,
 }
 
 impl ItemKind {
@@ -139,6 +141,7 @@ impl ItemKind {
             Self::Hairpin => "HairpinSegment",
             Self::Ottava => "OttavaSegment",
             Self::Pedal => "PedalSegment",
+            Self::Trill => "TrillSegment",
         }
     }
 }

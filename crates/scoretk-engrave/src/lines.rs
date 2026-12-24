@@ -7,7 +7,8 @@
 // `src/engraving/rendering/score/tdraw.cpp` (`drawTextLineBaseSegment`), of
 // `src/engraving/rendering/score/autoplace.cpp` (`autoplaceSpannerSegment`),
 // of `src/engraving/rendering/score/systemlayout.cpp` (`processLines`) and of
-// `src/engraving/dom/ottava.cpp` and `pedal.cpp` (`linePos`) of MuseScore
+// `src/engraving/dom/ottava.cpp`, `pedal.cpp` and `trill.cpp` (`linePos`,
+// `symbolLine`) of MuseScore
 // Studio 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and others,
 // modified (rewritten in Rust) in 2026.
 //
@@ -24,20 +25,23 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Ottava and pedal lines: [`attach`] stores each one of a staff in the measures it
+//! Ottava, pedal and trill lines: [`attach`] stores each one of a staff in the measures it
 //! spans, as [`crate::hairpins`] does, and [`place_system`] draws the part
 //! on a system. The split between systems and the anchors are those of the
 //! hairpins (`SLine` in MuseScore).
 //!
 //! Pedal texts are drawn from their `<sym>` symbols only; arrow line ends are
-//! not drawn.
+//! not drawn, nor are the upper and down prall lines; a pure line draws
+//! nothing, as in MuseScore.
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::{HookType, OttavaType, PedalInfo, Placement, Score, SpannerType};
+use scoretk_core::model::{
+    HookType, OttavaType, PedalInfo, Placement, Score, SpannerNotation, SpannerType, TrillType,
+};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed, Glyph, GLYPHS};
 
-use crate::atoms::MeasureAtom;
+use crate::atoms::{accidental_name, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::hairpins::{end_anchor, segment_before, start_anchor, HairpinAnchor, HairpinPage};
 use crate::layout::{skyline_from_items, staff_len};
@@ -75,7 +79,7 @@ const PEDAL_CONTINUE: [&str; 3] = [
     "keyboardPedalParensRight",
 ];
 
-/// One ottava or pedal, stored in every measure it spans.
+/// One ottava, pedal or trill, stored in every measure it spans.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineAtom {
     /// Unique within one staff.
@@ -94,6 +98,18 @@ pub struct LineAtom {
 pub enum LineKind {
     Ottava(OttavaType),
     Pedal(PedalLine),
+    Trill(TrillLine),
+}
+
+/// The drawing properties of a trill line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrillLine {
+    /// `TrillLine` or `PrallPrallLine`; the other sorts are not drawn.
+    pub kind: TrillType,
+    /// Glyph of the accidental over the sign.
+    pub accidental: Option<u16>,
+    /// An odd voice puts its trill below the staff.
+    pub below: bool,
 }
 
 /// The drawing properties of a pedal.
@@ -144,7 +160,7 @@ fn text_symbols(text: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Resolves the ottavas and pedals of one staff.
+/// Resolves the ottavas, pedals and trills of one staff.
 pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
     let mut id = 0;
     for spanner in &score.spanners {
@@ -165,6 +181,23 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
                     LineKind::Pedal(pedal_line(&info, followed)),
                     end_anchor(score, tick),
                 )
+            }
+            SpannerType::Trill => {
+                let (kind, accidental) = match &spanner.notation {
+                    Some(SpannerNotation::Trill(trill)) => (trill.kind, trill.accidental),
+                    _ => (TrillType::TrillLine, None),
+                };
+                if !matches!(kind, TrillType::TrillLine | TrillType::PrallPrallLine) {
+                    continue;
+                }
+                let trill = TrillLine {
+                    kind,
+                    accidental: accidental
+                        .filter(|accidental| accidental.visible)
+                        .and_then(|accidental| glyph_index(accidental_name(accidental.kind)?)),
+                    below: spanner.start.track.voice() % 2 == 1,
+                };
+                (LineKind::Trill(trill), end_anchor(score, tick))
             }
             _ => continue,
         };
@@ -224,6 +257,140 @@ struct Segment {
     boxes: Vec<Box4>,
 }
 
+/// `trillPosAbove` -0.5 sp from the top line, `trillPosBelow` 2 sp from the
+/// bottom one (`styledef.cpp:349-350`).
+const TRILL_ABOVE: i32 = -SP / 2;
+const TRILL_BELOW: i32 = STAFF_HEIGHT + 2 * SP;
+/// `trillMinDistance` (0.5 sp, `styledef.cpp:1970`).
+const TRILL_MIN_DISTANCE: i32 = SP / 2;
+/// Gap between the trill sign and its accidental (0.35 sp) and magnitude of
+/// the latter (`TLayout::layoutTrillSegment`, `ornamentAccidentalMag`).
+const TRILL_ACCIDENTAL_GAP: i32 = SP * 35 / 100;
+const TRILL_ACCIDENTAL_MAG: i32 = 1024 * 6 / 10;
+
+/// Draws the trill lines of one staff of a system. MuseScore lays them out
+/// before the dynamics and the other lines (`systemlayout.cpp:1261`).
+pub(crate) fn place_trills(
+    out: &mut DisplayList,
+    page: &HairpinPage<'_>,
+    skyline: &Skyline,
+) -> core::ops::Range<usize> {
+    let first_drawn = out.items.len();
+    let mut segments = Vec::new();
+    for line in system_lines(page) {
+        let LineKind::Trill(trill) = &line.kind else {
+            continue;
+        };
+        let Some(mut segment) = trill_segment(page, line, trill) else {
+            continue;
+        };
+        let offset = if trill.below {
+            TRILL_BELOW
+        } else {
+            TRILL_ABOVE
+        };
+        segment.axis = autoplace(
+            skyline,
+            &segment.boxes,
+            offset,
+            !trill.below,
+            TRILL_MIN_DISTANCE,
+        );
+        segments.push(segment);
+    }
+    for segment in segments {
+        emit(out, page, segment);
+    }
+    first_drawn..out.items.len()
+}
+
+/// The segment of a trill on this system (`Trill::linePos`,
+/// `TLayout::layoutTrillSegment` and `TrillSegment::symbolLine`).
+fn trill_segment(page: &HairpinPage<'_>, line: &LineAtom, trill: &TrillLine) -> Option<Segment> {
+    let (first, last) = (page.atoms.first()?, page.atoms.last()?);
+    let begins = line.start.measure >= first.ordinal;
+    let ends = line.end.measure <= last.ordinal;
+    let mag = page.staff_mag;
+    let x = if begins {
+        page.x(line.start)?
+    } else {
+        page.continuation_x
+    };
+    let end = if ends {
+        page.x(line.end)? - staff_len(SP, mag)
+    } else {
+        page.open_end_x()
+    };
+    let fill = glyph_index("wiggleTrill")?;
+    let sign = match trill.kind {
+        TrillType::TrillLine if begins => glyph_index("ornamentTrill")?,
+        _ => fill,
+    };
+    let advance = |index: u16| staff_len(units_to_fixed(GLYPHS[usize::from(index)].advance), mag);
+    let count = ((end - x - advance(sign) + advance(fill) / 2).div_euclid(advance(fill))).max(0);
+    let mut segment = Segment {
+        measure: if begins {
+            line.start.measure
+        } else {
+            first.ordinal
+        },
+        axis: 0,
+        items: Vec::new(),
+        boxes: Vec::new(),
+    };
+    let mut pen = x;
+    for index in core::iter::once(sign).chain((0..count).map(|_| fill)) {
+        let [left, bottom, right, top] = GLYPHS[usize::from(index)].bbox.map(units_to_fixed);
+        segment
+            .items
+            .push(DisplayItem::glyph(ItemKind::Trill, index, pen, 0));
+        segment.boxes.push((
+            pen + staff_len(left, mag),
+            -top,
+            pen + staff_len(right, mag),
+            -bottom,
+        ));
+        pen += advance(index);
+    }
+    if let Some(index) = trill.accidental.filter(|_| begins) {
+        let [left, bottom, right, top] = GLYPHS[usize::from(index)].bbox.map(units_to_fixed);
+        let small = |v: i32| v * TRILL_ACCIDENTAL_MAG / 1024;
+        let [sign_left, _, sign_right, sign_top] =
+            GLYPHS[usize::from(sign)].bbox.map(units_to_fixed);
+        // Centred on the first symbol, its foot 0.35 sp above it.
+        let at = x + staff_len((sign_right - sign_left - small(right - left)) / 2, mag);
+        let baseline = -sign_top - TRILL_ACCIDENTAL_GAP + small(bottom);
+        segment.items.push(DisplayItem::glyph_mag(
+            ItemKind::Trill,
+            index,
+            at,
+            baseline,
+            TRILL_ACCIDENTAL_MAG,
+        ));
+        segment.boxes.push((
+            at + staff_len(small(left), mag),
+            baseline - small(top),
+            at + staff_len(small(right), mag),
+            baseline - small(bottom),
+        ));
+    }
+    Some(segment)
+}
+
+/// The lines of a system, each one once, in score order.
+fn system_lines<'a>(page: &HairpinPage<'a>) -> Vec<&'a LineAtom> {
+    let mut lines: Vec<&LineAtom> = Vec::new();
+    for atom in page.atoms {
+        for line in &atom.lines {
+            if !lines.iter().any(|l| l.id == line.id) {
+                lines.push(line);
+            }
+        }
+    }
+    lines.sort_by_key(|l| l.id);
+    lines
+}
+
 /// Draws the ottavas then the pedals of one staff of a system (the order of
 /// `SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294-1295`).
 /// `skyline` holds the ink of the staff; `staff_start` is the index of the
@@ -235,18 +402,10 @@ pub(crate) fn place_system(
     staff_start: usize,
 ) -> core::ops::Range<usize> {
     let first_drawn = out.items.len();
-    let mut lines: Vec<&LineAtom> = Vec::new();
-    for atom in page.atoms {
-        for line in &atom.lines {
-            if !lines.iter().any(|l| l.id == line.id) {
-                lines.push(line);
-            }
-        }
-    }
+    let lines = system_lines(page);
     if lines.is_empty() {
         return first_drawn..first_drawn;
     }
-    lines.sort_by_key(|l| l.id);
     // `SystemLayout::processLines`: the segments are autoplaced one by one,
     // then all of them enter the skyline.
     let mut segments = Vec::new();

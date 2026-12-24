@@ -24,9 +24,10 @@
 //! `autoplace.cpp`), as each test says.
 
 use scoretk_core::model::{
-    Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, HookType, Measure, Note,
-    OttavaType, Part, PedalInfo, Score, Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor,
-    SpannerType, Staff, Track,
+    Accidental, AccidentalType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration,
+    Fraction, HookType, Measure, Note, OttavaType, Part, PedalInfo, Score, Segment, SegmentItem,
+    SegmentType, Spanner, SpannerAnchor, SpannerNotation, SpannerType, Staff, Track, Trill,
+    TrillType,
 };
 use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 use scoretk_smufl::{glyph, units_to_fixed};
@@ -111,9 +112,12 @@ fn staff_top(list: &DisplayList) -> i32 {
 }
 
 fn of_kind(list: &DisplayList) -> impl Iterator<Item = &DisplayItem> {
-    list.items
-        .iter()
-        .filter(|item| matches!(item.kind, ItemKind::Ottava | ItemKind::Pedal))
+    list.items.iter().filter(|item| {
+        matches!(
+            item.kind,
+            ItemKind::Ottava | ItemKind::Pedal | ItemKind::Trill
+        )
+    })
 }
 
 /// Dashes as `(x1, x2, centre y from the top line)`.
@@ -460,4 +464,111 @@ fn an_invisible_pedal_is_not_drawn() {
     pedal(&mut hidden, signs(), 0, 4);
     hidden.spanners[0].visible = false;
     assert_eq!(engrave(&hidden).items, engrave(&plain).items);
+}
+
+/// Adds a trill line from quarter `from` to quarter `to`.
+fn trill(score: &mut Score, trill: Trill, from: i64, to: i64, voice: u32) -> &mut Spanner {
+    let track = Track::from_raw(voice);
+    let mut spanner = Spanner::new(
+        SpannerType::Trill,
+        SpannerAnchor::new(Fraction::new(from, 4), track),
+        SpannerAnchor::new(Fraction::new(to, 4), track),
+    );
+    spanner.notation = Some(SpannerNotation::Trill(trill));
+    let id = score.add_spanner(spanner);
+    score.spanner_mut(id)
+}
+
+fn plain_trill() -> Trill {
+    Trill::new(TrillType::TrillLine)
+}
+
+fn top_of(name: &str) -> i32 {
+    units_to_fixed(glyph(name).unwrap().bbox[3])
+}
+
+/// `Trill::linePos`, `TrillSegment::symbolLine` and `trillMinDistance` 0.5 sp:
+/// the sign at the note, wiggles up to one spatium before the bar line.
+#[test]
+fn a_trill_line_runs_above_the_staff() {
+    let mut score = score(1, LOW);
+    trill(&mut score, plain_trill(), 0, 4, 0);
+    let page = engrave(&score);
+    let symbols = symbols(&page);
+    assert_eq!(symbols[0].0, "ornamentTrill");
+    assert!(symbols[1..].iter().all(|s| s.0 == "wiggleTrill"));
+    let sign = glyph("ornamentTrill").unwrap();
+    let x = heads(&page)[0].0;
+    near(symbols[0].1, x + units_to_fixed(sign.bbox[0]));
+    let wiggle = units_to_fixed(glyph("wiggleTrill").unwrap().advance);
+    let length = bar_line(&page) - SP - x - units_to_fixed(sign.advance);
+    assert_eq!(symbols.len() as i32 - 1, (length + wiggle / 2) / wiggle);
+    // The foot of the sign, its baseline, clears the top line.
+    near(symbols[0].4, -STAFF_INK - SP / 2);
+}
+
+#[test]
+fn a_high_note_pushes_the_trill_up() {
+    let mut score = score(1, HIGH);
+    trill(&mut score, plain_trill(), 0, 4, 0);
+    let page = engrave(&score);
+    let highest = heads(&page)[0].1 - staff_top(&page);
+    near(symbols(&page)[0].4, highest - SP / 2);
+}
+
+/// `layoutTrillSegment`: an odd voice puts the trill at `trillPosBelow`.
+#[test]
+fn the_trill_of_the_second_voice_goes_below() {
+    let mut score = score(1, HIGH);
+    trill(&mut score, plain_trill(), 0, 4, 1);
+    near(
+        symbols(&engrave(&score))[0].4,
+        4 * SP + STAFF_INK + SP / 2 + top_of("ornamentTrill"),
+    );
+}
+
+/// `layoutTrillSegment`: the accidental at 0.6, centred 0.35 sp above the sign.
+#[test]
+fn a_trill_shows_its_accidental() {
+    let mut score = score(1, LOW);
+    let mut sharp = plain_trill();
+    sharp.accidental = Some(Accidental::new(AccidentalType::Sharp));
+    trill(&mut score, sharp, 0, 4, 0);
+    let page = engrave(&score);
+    let symbols = symbols(&page);
+    let sign = symbols[0];
+    let accidental = *symbols.iter().find(|s| s.0 == "accidentalSharp").unwrap();
+    near(accidental.4, sign.2 - SP * 35 / 100);
+    // The position ignores the small left overhang of the sign, as the C++.
+    let overhang = units_to_fixed(glyph("ornamentTrill").unwrap().bbox[0]);
+    near(accidental.1 + accidental.3, sign.1 + sign.3 - 2 * overhang);
+    let full = glyph("accidentalSharp").unwrap().bbox;
+    near(
+        accidental.3 - accidental.1,
+        units_to_fixed(full[2] - full[0]) * 6 / 10,
+    );
+}
+
+/// `layoutTrillSegment`: a following system has wiggles only.
+#[test]
+fn a_broken_trill_goes_on_without_its_sign() {
+    let mut score = score(2, LOW);
+    score.measures[0].line_break = true;
+    trill(&mut score, plain_trill(), 0, 8, 0);
+    let names: Vec<_> = symbols(&engrave(&score)).iter().map(|s| s.0).collect();
+    let signs = names.iter().filter(|n| **n == "ornamentTrill").count();
+    assert_eq!(signs, 1);
+    assert_eq!(names.last(), Some(&"wiggleTrill"));
+}
+
+/// `layoutTrillSegment` has no symbol for a pure line.
+#[test]
+fn invisible_and_pure_trill_lines_draw_nothing() {
+    let plain = score(1, LOW);
+    let mut hidden = plain.clone();
+    trill(&mut hidden, plain_trill(), 0, 4, 0).visible = false;
+    assert_eq!(engrave(&hidden).items, engrave(&plain).items);
+    let mut pure = plain.clone();
+    trill(&mut pure, Trill::new(TrillType::PureLine), 0, 4, 0);
+    assert_eq!(engrave(&pure).items, engrave(&plain).items);
 }

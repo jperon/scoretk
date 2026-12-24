@@ -4529,6 +4529,18 @@ fn place_directions(
                 first_note.min(header.max(left) + SP)
             }),
     };
+    // Trill lines come before every direction
+    // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`).
+    let trills = crate::lines::place_trills(out, &hairpin_page, &base);
+    for skyline in [&mut base, &mut hairpin_base] {
+        skyline.merge(skyline_from_items(
+            &out.items[trills.clone()],
+            out,
+            y,
+            spec,
+            true,
+        ));
+    }
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     let mut snapped_nodes = Vec::new();
     // The end of the list is a step of its own, for a system without tempo.
