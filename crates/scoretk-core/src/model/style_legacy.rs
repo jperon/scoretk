@@ -40,6 +40,7 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("enableVerticalSpread", "0"),
     ("dynamicsPosAbove", "0,-3"),
     ("dynamicsPosBelow", "0,4"),
+    ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),

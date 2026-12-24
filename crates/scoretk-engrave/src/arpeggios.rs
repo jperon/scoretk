@@ -233,7 +233,10 @@ fn layout(chord: &ChordAtom, up: bool, kind: ArpeggioType, lines: i32) -> Option
         }
         if let Some(name) = note.accidental {
             let [x0, y0, x1, y1] = box_of(name);
-            let left = head_x - (x1 - x0) - ACCIDENTAL_DISTANCE + x0.min(0);
+            let left = note.accidental_x.map_or_else(
+                || head_x - (x1 - x0) - ACCIDENTAL_DISTANCE + x0.min(0),
+                |origin| origin + x0,
+            );
             let y = note.line * HALF_SP;
             accidentals.push((left, y - y1, y - y0));
         }

@@ -67,6 +67,10 @@ pub struct SystemPlan {
     /// exhausted, MuseScore shrinks every chord/rest segment itself
     /// (`segment.setWidth(w * widthReduction)`), fixed segments excluded.
     pub min_scale: i32,
+    /// Width the measures of a justified system add up to, to the unit
+    /// (`crate::justify`); `None` for a system left at its natural width or
+    /// overflowing.
+    pub justify_to: Option<i32>,
     /// Distance of the system's top staff line from the page top.
     pub y: i32,
     /// Page that holds this system (0-based).
@@ -382,7 +386,26 @@ fn collect_systems_leading(
             (1024, 1024)
         };
         let scale = if ragged { scale.min(1024) } else { scale };
+        // The force reaches the target width, except where a floor stops it
+        // (`SQUEEZE_FLOOR`, a spring already at zero, a ragged cap).
+        let reaches_target = justify
+            && span_total > 0
+            && available > 0
+            && min_scale == 1024
+            && if available >= span_total {
+                !ragged
+            } else {
+                scale < 1024 && available >= minimum_sum
+            };
         systems.push(SystemPlan {
+            // A trailing frame takes its room after the last measure.
+            justify_to: reaches_target.then(|| {
+                let trailing: i32 = atoms[first..first + count]
+                    .iter()
+                    .map(|atom| atom.frame_after)
+                    .sum();
+                printable - trailing
+            }),
             first,
             count,
             first_system,
@@ -942,6 +965,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
                         shared_head: false,
@@ -1274,6 +1298,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height,
@@ -1304,6 +1329,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height,
@@ -1350,6 +1376,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height: 4 * SP,
@@ -1380,6 +1407,7 @@ mod tests {
             first_system: first == 0,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -1430,6 +1458,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height: 4 * SP,
@@ -1483,6 +1512,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height: 4 * SP,
@@ -1516,6 +1546,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y,
             page: 0,
             height,
@@ -1707,6 +1738,7 @@ mod option_tests {
             first_system: index == 0,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y: 100 * index as i32,
             page: 0,
             height: 4 * SP,

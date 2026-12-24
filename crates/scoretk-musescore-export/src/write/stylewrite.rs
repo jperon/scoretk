@@ -296,6 +296,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
     );
     number_if_changed(
         xml,
+        "accidentalDistance",
+        style.accidental_distance_sp,
+        defaults.accidental_distance_sp,
+    );
+    number_if_changed(
+        xml,
         "accidentalNoteDistance",
         style.accidental_note_distance_sp,
         defaults.accidental_note_distance_sp,

@@ -1248,6 +1248,7 @@ mod tests {
                     line,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_x: None,
                     id: NoteIdentity::default(),
                 })
                 .collect(),

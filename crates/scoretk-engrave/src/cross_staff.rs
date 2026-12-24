@@ -84,6 +84,54 @@ pub(crate) fn resolve(score: &Score, staffs: &[StaffInfo], all: &mut [Vec<Measur
     }
     respell(all, &moved);
     collide(all, &moved);
+    restack(score, all, &moved);
+}
+
+/// `layoutAccidentals` works on the chords drawn on a staff
+/// (`chordlayout.cpp:2262-2295`): stacks again the measures that moved chords
+/// touch, from their respelled signs.
+fn restack(score: &Score, all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)]) {
+    let mut measures: Vec<usize> = moved.iter().map(|entry| entry.1).collect();
+    measures.sort_unstable();
+    measures.dedup();
+    for measure in measures {
+        // `(visual staff, segment)` to its `(source staff, event)` chords.
+        let mut ticks: BTreeMap<(isize, u16), Vec<(usize, usize)>> = BTreeMap::new();
+        for (staff, measures) in all.iter().enumerate() {
+            for (index, event) in measures[measure].events.iter().enumerate() {
+                if event.chord.is_some() && !event.grace {
+                    let drawn = staff as isize + isize::from(event.staff_move);
+                    ticks
+                        .entry((drawn, event.segment))
+                        .or_default()
+                        .push((staff, index));
+                }
+            }
+        }
+        for members in ticks.into_values() {
+            let found = {
+                let chords: Vec<_> = members
+                    .iter()
+                    .filter_map(|&(staff, index)| {
+                        let atom = &all[staff][measure];
+                        let event = &atom.events[index];
+                        let base = atom
+                            .segment_bases
+                            .get(usize::from(event.segment))
+                            .copied()
+                            .unwrap_or(event.x);
+                        event.chord.as_ref().map(|chord| (event.x - base, chord))
+                    })
+                    .collect();
+                crate::accidentals::positions(&chords, &score.engraving.style)
+            };
+            for (&(staff, index), positions) in members.iter().zip(&found) {
+                if let Some(chord) = all[staff][measure].events[index].chord.as_mut() {
+                    crate::accidentals::apply(chord, positions);
+                }
+            }
+        }
+    }
 }
 
 /// Clef in force on a model staff at `tick` (1/480 quarters) of a measure.

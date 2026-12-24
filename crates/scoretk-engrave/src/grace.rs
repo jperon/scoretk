@@ -228,11 +228,14 @@ fn chord_shapes(chord: &ChordAtom, voice: u32, x: i32, mag: i32, hook: bool, out
         );
         if let Some(name) = note.accidental {
             let (left, right, top, bottom) = bbox(name, mag);
-            let edge = head_x - scaled(ACCIDENTAL_DISTANCE, mag);
+            let origin = note.accidental_x.map_or_else(
+                || head_x - scaled(ACCIDENTAL_DISTANCE, mag) - (right - left),
+                |offset| x + offset,
+            );
             push(
                 Kind::Accidental,
-                edge - (right - left),
-                edge,
+                origin,
+                origin + (right - left),
                 y + top,
                 y + bottom,
             );

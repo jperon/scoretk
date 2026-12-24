@@ -54,6 +54,7 @@ use core::fmt;
 
 use scoretk_core::model::{Credit, Score};
 
+mod accidentals;
 mod arpeggios;
 mod articulations;
 pub mod atoms;
@@ -79,6 +80,7 @@ mod grace_beams;
 pub mod hairpin_lines;
 pub mod hairpins;
 pub mod identity;
+mod justify;
 pub mod layout;
 pub mod layout_data;
 pub mod lines;
@@ -92,6 +94,7 @@ mod ornaments;
 pub mod parts;
 mod rests;
 pub mod screen;
+mod side_shapes;
 pub mod skyline;
 mod slur_direction;
 mod snapping;
