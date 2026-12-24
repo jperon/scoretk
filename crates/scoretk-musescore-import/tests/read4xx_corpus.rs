@@ -479,7 +479,9 @@ fn lit_les_textes_et_les_credits() {
 
     assert!(matches!(
         &annotations[4].annotation,
-        Annotation::Expression(expression) if expression.text.plain() == "dolce"
+        // No `<placement>`: `expressionPlacement` (`styledef.cpp:1135`).
+        Annotation::Expression(expression)
+            if expression.text.plain() == "dolce" && expression.placement == Placement::Below
     ));
     assert!(matches!(
         &annotations[5].annotation,

@@ -135,7 +135,13 @@ pub(crate) fn read(
         "TremoloBar" => Annotation::TremoloBar(read_tremolo_bar(node)),
         "Expression" => Annotation::Expression(StaffText {
             text: rich_text(node, &style_format),
-            placement: placement.unwrap_or(style_placement),
+            // `expressionPlacement` (`styledef.cpp:1135`): the element's
+            // own style, when no `<style>` names another one.
+            placement: placement.unwrap_or(if style_name.is_empty() {
+                Placement::Below
+            } else {
+                style_placement
+            }),
             visible: visible(node),
         }),
         "InstrumentChange" => {
