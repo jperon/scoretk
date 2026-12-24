@@ -641,6 +641,7 @@ impl Default for MeasureAtom {
             end_bar: BarCode(0),
             line_break: false,
             page_break: false,
+            section_break: false,
             clef_name: "gClef",
             clef: ClefType::G,
             key_fifths: 0,
@@ -705,11 +706,14 @@ pub struct BarCode(pub u8);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeasureAtom {
     pub number: usize,
-    /// Measure number as MuseScore counts it (0-based): a measure excluded
-    /// from numbering, such as an anacrusis, does not consume a number
-    /// (`Measure::no()`; the MMRest range writes `no()+1 – no()+count`,
-    /// `measurelayout.cpp:1361-1370`).
-    pub numbering: usize,
+    /// Measure number as MuseScore counts it (0-based, `Measure::no()`):
+    /// `MeasureLayout::adjustMeasureNo` (`measurelayout.cpp:1189-1203`) adds
+    /// `Measure::noOffset()`, consumes a number unless the measure is
+    /// irregular, and restarts at 0 after a section break with
+    /// `startWithMeasureOne`. It can go backwards or be negative with a
+    /// negative offset; the MMRest range writes `no()+1 – no()+count`
+    /// (`measurelayout.cpp:1361-1370`).
+    pub numbering: i32,
     /// // Port of `Measure::showsMeasureNumber` / `Measure::irregular()`
     /// (`measure.cpp`, `measurelayout.cpp:1327`): an irregular measure
     /// (actual length != nominal, `<irregular>1</irregular>`) is excluded
@@ -733,6 +737,13 @@ pub struct MeasureAtom {
     /// A `<LayoutBreak>` page ends the page after this measure (and implies
     /// `line_break`).
     pub page_break: bool,
+    /// A `<LayoutBreak>` section ends the system after this measure and opens
+    /// a new section (`layoutbreak.cpp`: the break belongs to the measure
+    /// before; the model stores it as `section_break_before` on the next
+    /// measure). // Port of `MeasureBase::sectionBreak()`
+    /// (`systemlayout.cpp:113,252`), copied onto an MMRest from its last
+    /// underlying measure (`measurelayout.cpp:277`).
+    pub section_break: bool,
     /// Clef in force at this measure, repeated as a system header when the
     /// measure opens a system (`measurelayout.cpp:2530-2590`, `genClef`).
     pub clef_name: &'static str,
@@ -3077,18 +3088,26 @@ fn compute_staff(
         }
         _ => (0..score.measures.len()).collect(),
     };
-    // MuseScore's `Measure::no()` does not count measures excluded from
-    // numbering (an anacrusis): the MMRest range is
-    // `no()+1 – no()+count` (`measurelayout.cpp:1361-1370`).
-    let numbering: Vec<usize> = {
-        let mut next = 0;
+    // `MeasureLayout::adjustMeasureNo` (`rendering/score/measurelayout.cpp:
+    // 1189-1203`): `measureNo += noOffset`; record it as `Measure::no()`; a
+    // measure excluded from numbering (irregular/anacrusis) does not consume
+    // the next number; a section break with `startWithMeasureOne` resets the
+    // counter to 0. The pivot model stores the break on the following
+    // measure (`section_break_before` / `section_keeps_numbering`), so the
+    // reset happens before that measure's offset is added.
+    let numbering: Vec<i32> = {
+        let mut current = 0i32;
         score
             .measures
             .iter()
             .map(|measure| {
-                let number = next;
+                if measure.section_break_before && !measure.section_keeps_numbering {
+                    current = 0;
+                }
+                current = current.saturating_add(measure.number_offset);
+                let number = current;
                 if !measure.exclude_from_numbering {
-                    next += 1;
+                    current = current.saturating_add(1);
                 }
                 number
             })
@@ -3120,6 +3139,15 @@ fn compute_staff(
         if page_break {
             line_break = true;
         }
+        // `MeasureBase::sectionBreak()` is a break at the end of the measure;
+        // the pivot model records it as `section_break_before` on the measure
+        // that follows. Like `createMMRest` (`measurelayout.cpp:277`), an
+        // MMRest keeps the break of its last underlying measure, so a section
+        // after the folded group belongs to the measure following that last
+        // one.
+        let section_break = indices
+            .get(position + mm_count)
+            .is_some_and(|&next| score.measures[next].section_break_before);
         // `MeasureLayout::createMMRest` (`measurelayout.cpp:277-301`): a clef
         // at the end of the last underlying measure is copied onto the MMRest
         // end, where it is drawn and stays in force.
@@ -5147,6 +5175,7 @@ fn compute_staff(
             end_bar,
             line_break,
             page_break,
+            section_break,
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             key_fifths,
@@ -5192,7 +5221,7 @@ fn compute_staff(
         // same: clearing the pair state here dropped the distance between the
         // last syllable of one encoded break and the first of the next, even
         // though both were engraved on the same system ("Tiensbon").
-        if line_break && !ignore_encoded_breaks {
+        if (line_break || section_break) && !ignore_encoded_breaks {
             system_x = 0;
             prev_lyrics.clear();
             last_text = [(0, 0); 3];
@@ -7405,6 +7434,76 @@ mod tests {
         assert!(
             stretch < four_four,
             "3/4 ({stretch}) must be < 4/4 ({four_four})"
+        );
+    }
+
+    /// `Measure::no()` of each measure of a minimal four-four rest score.
+    fn measure_numbering(specs: &[(bool, bool, i32)]) -> alloc::vec::Vec<i32> {
+        use scoretk_core::model::{
+            ChordRest, Duration, Measure, Part, Segment, SegmentItem, SegmentType, Staff, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Voice", "V."));
+        score.add_staff_with(part, Staff::new(part));
+        for (index, &(section_break, keeps_numbering, offset)) in specs.iter().enumerate() {
+            let mut measure =
+                Measure::new(index, Fraction::new(index as i64, 1), Fraction::new(4, 4));
+            measure.section_break_before = section_break;
+            measure.section_keeps_numbering = keeps_numbering;
+            measure.number_offset = offset;
+            let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+            segment.set_element(
+                Track::from_raw(0),
+                SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+            );
+            measure.add_segment(segment);
+            score.add_measure(measure);
+        }
+        let options = EngraveOptions::default();
+        let spec = crate::layout::PageSpec::from_score_with_options(&score, &options);
+        let atoms = compute_with_metrics(&score, &options, TextMetrics::from_page(&spec));
+        atoms[0].iter().map(|atom| atom.numbering).collect()
+    }
+
+    #[test]
+    fn measure_number_restarts_at_one_after_a_section_break() {
+        // `MeasureLayout::adjustMeasureNo` (`measurelayout.cpp:1197-1200`):
+        // a section break with `startWithMeasureOne` resets the counter.
+        let numbering = measure_numbering(&[
+            (false, false, 0),
+            (false, false, 0),
+            (false, false, 0),
+            (true, false, 0),
+            (false, false, 0),
+        ]);
+        assert_eq!(numbering, vec![0, 1, 2, 0, 1]);
+    }
+
+    #[test]
+    fn a_section_break_can_keep_the_measure_numbering() {
+        // `LayoutBreak::startWithMeasureOne` false: no reset.
+        let numbering = measure_numbering(&[
+            (false, false, 0),
+            (false, false, 0),
+            (false, false, 0),
+            (true, true, 0),
+            (false, false, 0),
+        ]);
+        assert_eq!(numbering, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn measure_number_offset_is_added_and_can_be_negative() {
+        // `adjustMeasureNo` (`measurelayout.cpp:1191`):
+        // `measureNo += m->noOffset()`. The offset enters the running counter
+        // even when it is negative, as with a part extracted from measure 3.
+        assert_eq!(
+            measure_numbering(&[(false, false, 0), (false, false, 2), (false, false, 0)]),
+            vec![0, 3, 4]
+        );
+        assert_eq!(
+            measure_numbering(&[(false, false, 0), (false, false, -2), (false, false, 0)]),
+            vec![0, -1, 0]
         );
     }
 

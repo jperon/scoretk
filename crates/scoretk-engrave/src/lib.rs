@@ -1721,6 +1721,69 @@ mod tests {
     }
 
     #[test]
+    fn a_system_after_a_section_break_uses_long_instrument_names() {
+        // `collectSystem` (`systemlayout.cpp:109-133`): a system after a
+        // section break has `firstSystem()` true and takes the long names
+        // (`longNames = firstSystem() ? startWithLongNames() : ...`), like
+        // the first system of the score.
+        let mut score = Score::new();
+        let first_part = score.add_part(Part::new("Soprano", "S."));
+        let first_staff = score.add_staff_with(first_part, Staff::new(first_part));
+        let second_part = score.add_part(Part::new("Basso", "B."));
+        let second_staff = score.add_staff_with(second_part, Staff::new(second_part));
+        for measure_index in 0..2 {
+            let mut measure = Measure::new(
+                measure_index,
+                Fraction::new(measure_index as i64, 1),
+                Fraction::new(1, 1),
+            );
+            for staff in [first_staff, second_staff] {
+                let track = Track::new(staff, 0);
+                let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+                clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+                measure.add_segment(clef);
+                let note = score.add_note(Note::new(67, 14));
+                let mut chord = Chord::default();
+                chord.notes.push(note);
+                let mut rest = ChordRest::chord(Duration::whole());
+                rest.kind = ChordRestKind::Chord(chord);
+                let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+                segment.set_element(track, SegmentItem::ChordRest(rest));
+                measure.add_segment(segment);
+            }
+            measure.section_break_before = measure_index == 1;
+            score.add_measure(measure);
+        }
+        let engraver = Engraver::from_score(&score).unwrap();
+        assert_eq!(engraver.systems().len(), 2);
+        assert!(engraver.systems()[0].first_system);
+        assert!(engraver.systems()[1].first_system);
+        let page = engraver.page(0);
+        let name_glyphs = |system: usize| {
+            page.items
+                .iter()
+                .filter(|item| {
+                    item.kind == ItemKind::InstrumentName
+                        && item.source.system_index() == Some(system)
+                })
+                .filter_map(|item| match item.geometry {
+                    Geometry::Text { codepoint, .. } => Some(codepoint),
+                    _ => None,
+                })
+                .count()
+        };
+        let long_glyphs = "Soprano".len() + "Basso".len();
+        let short_glyphs = "S.".len() + "B.".len();
+        assert_ne!(long_glyphs, short_glyphs);
+        assert_eq!(name_glyphs(0), long_glyphs);
+        assert_eq!(
+            name_glyphs(1),
+            long_glyphs,
+            "the system opening the second section takes long names"
+        );
+    }
+
+    #[test]
     fn title_frame_shifts_the_first_system_and_draws_text() {
         let mut score = one_staff_score();
         let mut credit = Credit::new(RichText::new("A title"), CreditStyle::Title);
