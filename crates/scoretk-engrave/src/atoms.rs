@@ -33,11 +33,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    AccidentalState, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, BreathType,
-    ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering, Fraction,
-    GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType, Ornament,
-    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection,
-    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
+    AccidentalState, AccidentalType, Annotation, Articulation, BarLine, BarLineType, BeamMode,
+    BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
+    Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
+    Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId,
+    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -638,6 +639,8 @@ impl Default for MeasureAtom {
             events: Vec::new(),
             start_bar: BarCode(0),
             end_bar: BarCode(0),
+            start_bar_span: crate::barline_types::BarSpan::FULL,
+            end_bar_span: crate::barline_types::BarSpan::FULL,
             line_break: false,
             page_break: false,
             section_break: false,
@@ -749,6 +752,9 @@ pub struct MeasureAtom {
     pub events: Vec<Atom>,
     pub start_bar: BarCode,
     pub end_bar: BarCode,
+    /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
+    pub start_bar_span: crate::barline_types::BarSpan,
+    pub end_bar_span: crate::barline_types::BarSpan,
     /// A `<LayoutBreak>` line ends the system after this measure.
     pub line_break: bool,
     /// A `<LayoutBreak>` page ends the page after this measure (and implies
@@ -842,7 +848,7 @@ pub struct MeasureAtom {
     /// source segment index and code. MuseScore draws them at the segment's
     /// x, with the same span as the measure-end bar line
     /// (`MeasureLayout::barLinesSetSpan`, `measurelayout.cpp:1552-1583`).
-    pub mid_bars: Vec<(u16, BarCode)>,
+    pub mid_bars: Vec<(u16, BarCode, crate::barline_types::BarSpan)>,
     /// Ties and slurs spanning this measure, copied to every measure they
     /// cross so a page can draw them without the score.
     pub curves: Vec<Curve>,
@@ -1982,22 +1988,43 @@ pub(crate) fn stem_length_at_least(
 }
 
 pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
-    match kind {
-        BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
-        BarLineType::Double
-        | BarLineType::DoubleShort
-        | BarLineType::Dotted
-        | BarLineType::DoubleDotted
-        | BarLineType::Broken
-        | BarLineType::Dashed => BarCode(2),
-        BarLineType::End => BarCode(3),
-        // A repeat is a heavy/light (or light/heavy) double bar with the dots
-        // on the inside of the repeated passage. Folding it into a plain
-        // double bar loses the repeat sign.
-        BarLineType::StartRepeat => BarCode(4),
-        BarLineType::EndRepeat => BarCode(5),
-        BarLineType::EndStartRepeat => BarCode(6),
+    crate::barline_types::code(kind)
+}
+
+/// First explicit `BarLine` element of `measure` on `staff_index` in a segment
+/// of one of `kinds`, used for its `spanFromOffset`/`spanToOffset`.
+fn bar_element<'a>(
+    measure: &'a Measure,
+    staff_index: usize,
+    kinds: &[SegmentType],
+) -> Option<&'a BarLine> {
+    for segment in measure
+        .segments
+        .iter()
+        .rev()
+        .filter(|segment| kinds.contains(&segment.kind))
+    {
+        for (track, item) in segment.iter_elements() {
+            if let SegmentItem::BarLine(bar) = item {
+                if track.staff().index() == staff_index {
+                    return Some(bar);
+                }
+            }
+        }
     }
+    for segment in measure
+        .segments
+        .iter()
+        .rev()
+        .filter(|segment| kinds.contains(&segment.kind))
+    {
+        for (_, item) in segment.iter_elements() {
+            if let SegmentItem::BarLine(bar) = item {
+                return Some(bar);
+            }
+        }
+    }
+    None
 }
 
 /// End bar line of one source measure as the page draws it: a trailing
@@ -2008,7 +2035,10 @@ pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
 /// (`measurelayout.cpp:243-275`) copies the end bar line segment of the
 /// *last* underlying measure onto the MMRest, while the atom of the rest is
 /// built from the first measure of the group.
-fn measure_end_bar(measure: &Measure) -> BarCode {
+fn measure_end_bar(
+    measure: &Measure,
+    staff_index: usize,
+) -> (BarCode, crate::barline_types::BarSpan) {
     let closing = measure
         .segments
         .iter()
@@ -2026,10 +2056,19 @@ fn measure_end_bar(measure: &Measure) -> BarCode {
                 .iter()
                 .skip(number + 1)
                 .any(|next| next.kind == SegmentType::ChordRest);
-            trailing.then(|| bar_code(bar.kind))
+            trailing.then(|| {
+                (
+                    bar_code(bar.kind),
+                    crate::barline_types::span(bar.kind, Some(bar)),
+                )
+            })
         })
         .next_back();
-    closing.unwrap_or_else(|| bar_code(measure.end_bar_line))
+    closing.unwrap_or_else(|| {
+        let kind = measure.end_bar_line;
+        let bar = bar_element(measure, staff_index, &[SegmentType::EndBarLine]);
+        (bar_code(kind), crate::barline_types::span(kind, bar))
+    })
 }
 
 /// Horizontal extent (in 1/1024 sp) by which a repeat bar's ink reaches to the
@@ -3418,13 +3457,13 @@ fn compute_staff(
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
-        let mut mid_bars: Vec<(u16, BarCode)> = Vec::new();
+        let mut mid_bars: Vec<(u16, BarCode, crate::barline_types::BarSpan)> = Vec::new();
         let mut directions: Vec<DirectionAtom> = Vec::new();
         // A `SegmentType::BarLine` that closes the measure (no following
         // chord/rest) replaces the measure's end bar line instead of being
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
         // MuseScore does not duplicate the two bars.
-        let mut closing_bar: Option<BarCode> = None;
+        let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -3893,10 +3932,13 @@ fn compute_staff(
                         .skip(segment_number + 1)
                         .any(|s| s.kind == SegmentType::ChordRest);
                     if trailing {
-                        closing_bar = Some(bar_code(bar.kind));
+                        closing_bar = Some((
+                            bar_code(bar.kind),
+                            crate::barline_types::span(bar.kind, Some(bar)),
+                        ));
                     } else {
                         let bc = bar_code(bar.kind);
-                        mid_bars.push((seg, bc));
+                        mid_bars.push((seg, bc, crate::barline_types::span(bar.kind, Some(bar))));
                         // A repeat bar is wider than a thin bar: clear its
                         // full right extent, not just `bar_note_distance`.
                         let increment = { crate::barline_width::width(bc) + bar_note_distance };
@@ -5374,18 +5416,31 @@ fn compute_staff(
         let repeat_start =
             measure.start_bar_line.is_repeat_start() || last.start_bar_line.is_repeat_start();
         let repeat_end = measure.end_bar_line.is_repeat_end() || last.end_bar_line.is_repeat_end();
-        let mut start_bar = bar_code(measure.start_bar_line);
-        let mut end_bar = if mm_count > 1 || mm_rest_one {
-            measure_end_bar(last)
+        let start_kind = measure.start_bar_line;
+        let start_elem = bar_element(
+            measure,
+            staff_index,
+            &[SegmentType::StartRepeatBarLine, SegmentType::BeginBarLine],
+        );
+        let mut start_bar = bar_code(start_kind);
+        let mut start_bar_span = crate::barline_types::span(start_kind, start_elem);
+        let (mut end_bar, mut end_bar_span) = if mm_count > 1 || mm_rest_one {
+            measure_end_bar(last, staff_index)
+        } else if let Some((code, span)) = closing_bar {
+            (code, span)
         } else {
-            closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
+            let kind = measure.end_bar_line;
+            let bar = bar_element(measure, staff_index, &[SegmentType::EndBarLine]);
+            (bar_code(kind), crate::barline_types::span(kind, bar))
         };
         if mm_count > 1 || mm_rest_one {
             if repeat_end && end_bar.0 != 5 && end_bar.0 != 6 {
                 end_bar = BarCode(5);
+                end_bar_span = crate::barline_types::BarSpan::FULL;
             }
             if repeat_start && !matches!(start_bar.0, 4 | 6) {
                 start_bar = BarCode(4);
+                start_bar_span = crate::barline_types::BarSpan::FULL;
             }
         }
         let mut atom = MeasureAtom {
@@ -5399,6 +5454,8 @@ fn compute_staff(
             events,
             start_bar,
             end_bar,
+            start_bar_span,
+            end_bar_span,
             line_break,
             page_break,
             section_break,
@@ -5446,6 +5503,7 @@ fn compute_staff(
         let ends_range = position >= indices.len();
         if ends_range && atom.end_bar.0 == 1 {
             atom.end_bar = BarCode(3);
+            atom.end_bar_span = crate::barline_types::BarSpan::FULL;
         }
         crate::frames::attach(
             score,

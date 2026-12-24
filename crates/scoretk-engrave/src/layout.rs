@@ -2402,6 +2402,8 @@ fn place_measure(
     skip_rests: &[bool],
     mag: i32,
     next_start_bar: crate::atoms::BarCode,
+    next_start_span: crate::barline_types::BarSpan,
+    multi_staff: bool,
     mm_rest_number: MmRestNumber,
 ) -> i32 {
     for (index, event) in atom.events.iter().enumerate() {
@@ -2473,10 +2475,19 @@ fn place_measure(
     // A text-only carrier has no bar lines: LilyPond engraves just the
     // chord-name line (`ly/engraver-init.ly:705-721`).
     if lines > 0 {
-        for &(segment, code) in &atom.mid_bars {
+        for &(segment, code, span) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
             let right = x + crate::barline_width::width(code);
-            place_barline(out, code, right, system_y, bar_height, draw_bar_strokes);
+            crate::barline_types::place_barline(
+                out,
+                code,
+                right,
+                system_y,
+                bar_height,
+                draw_bar_strokes,
+                span,
+                multi_staff,
+            );
         }
     }
     // // Port of `tdraw.cpp` bar-line drawing: thin lines use the style width,
@@ -2490,145 +2501,24 @@ fn place_measure(
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
-        let (end_bar, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
+        let (end_bar, span, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
             let width = crate::barline_width::width(next_start_bar);
-            (next_start_bar, bar_x + width)
+            (next_start_bar, next_start_span, bar_x + width)
         } else {
-            (atom.end_bar, bar_x)
+            (atom.end_bar, atom.end_bar_span, bar_x)
         };
-        place_barline(out, end_bar, right, system_y, bar_height, draw_bar_strokes);
+        crate::barline_types::place_barline(
+            out,
+            end_bar,
+            right,
+            system_y,
+            bar_height,
+            draw_bar_strokes,
+            span,
+            multi_staff,
+        );
     }
     grid.end()
-}
-
-/// `y` is the top line of the staff being laid out, `height` the span of the
-/// bar-line group: only the group's first staff emits the shared strokes, but
-/// every staff emits its own repeat dots (MuseScore's `drawDots` is per staff).
-fn place_barline(
-    out: &mut DisplayList,
-    code: crate::atoms::BarCode,
-    // Right edge of the bar line: the end of the measure it belongs to.
-    right: i32,
-    y: i32,
-    height: i32,
-    draw_strokes: bool,
-) {
-    let thin = THIN_BARLINE_WIDTH;
-    let stroke = |out: &mut DisplayList, left: i32, width: i32| {
-        if draw_strokes {
-            out.push(DisplayItem::rect(ItemKind::BarLine, left, y, width, height));
-        }
-    };
-    let left = right - crate::barline_width::width(code);
-    match code.0 {
-        1 => stroke(out, left, thin),
-        2 => {
-            stroke(out, left, thin);
-            stroke(out, right - thin, thin);
-        }
-        // // Port of `tdraw.cpp:752-805`: thin stroke, `endBarDistance`,
-        // thick stroke.
-        3 => {
-            stroke(out, left, thin);
-            stroke(out, right - THICK_BARLINE_WIDTH, THICK_BARLINE_WIDTH);
-        }
-        // // Port of `tdraw.cpp`'s `draw(BarLine*)` cases START_REPEAT,
-        // END_REPEAT and END_START_REPEAT. `barlineSeparation` and
-        // `repeatBarlineDotSeparation` are edge-to-edge gaps, not offsets
-        // between stroke centres: applying them centre-to-centre glued the
-        // thick stroke to the thin one and the dots to the thin stroke.
-        4..=6 => {
-            // `place_repeat_barline` is anchored on a stroke centre: the
-            // thick one for `|:`, the first thin one for `:|` and `:|:`.
-            let anchor = if code.0 == 4 {
-                left + THICK_BARLINE_WIDTH / 2
-            } else {
-                let dot_width = crate::atoms::glyph_width("repeatDot");
-                left + dot_width + REPEAT_DOT_SEPARATION + thin / 2
-            };
-            place_repeat_barline(out, code.0, anchor, y, height, draw_strokes);
-        }
-        _ => {}
-    }
-}
-
-/// Draws one repeat bar line (`|:`, `:|`, `:|:`) with MuseScore's geometry.
-///
-/// // Port of `tdraw.cpp:draw(BarLine*)` (+ `drawDots`): the thick stroke is
-/// `endBarWidth` (0.55 sp), the thin one `barWidth` (0.18 sp), and both gaps
-/// (`barlineSeparation`, `repeatBarlineDotSeparation`) are 0.37 sp measured
-/// between ink edges. `x` is the anchor: the thick stroke's centre for `|:`,
-/// the left thin stroke's centre for `:|` and `:|:`. `y` is this staff's own
-/// top line: the strokes span the group, but each staff draws its dots in its
-/// own 2nd and 3rd interline spaces, including in a PianoStaff or a small
-/// staff (`drawDots` is called once per staff of the span).
-fn place_repeat_barline(
-    out: &mut DisplayList,
-    code: u8,
-    x: i32,
-    y: i32,
-    height: i32,
-    draw_strokes: bool,
-) {
-    let thin = THIN_BARLINE_WIDTH;
-    let thick = THICK_BARLINE_WIDTH;
-    let sep = BARLINE_SEPARATION;
-    let dot_sep = REPEAT_DOT_SEPARATION;
-    let dot_glyph = glyph_index("repeatDot").unwrap_or(0);
-    // SMuFL `repeatDot` has bbox [0,-53,104,53]: 104 font units = 0.416 sp.
-    let dot_width = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
-
-    let stroke = |out: &mut DisplayList, centre: i32, width: i32| {
-        if draw_strokes {
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                centre - width / 2,
-                y,
-                width,
-                height,
-            ));
-        }
-    };
-    // `drawDots`: for a five-line staff the two glyphs are centred at 1.5 sp
-    // and 2.5 sp, i.e. the 2nd and 3rd spaces, ±0.5 sp from the middle line.
-    // The staff magnitude is applied later to this staff's item range, so the
-    // unscaled centres stay in the spaces of a reduced-size staff too.
-    let dots = |out: &mut DisplayList, left_edge: i32| {
-        let centre = y + STAFF_HEIGHT / 2;
-        for dot_y in [centre - SP / 2, centre + SP / 2] {
-            out.push(DisplayItem::glyph(
-                ItemKind::BarLine,
-                dot_glyph,
-                left_edge,
-                dot_y,
-            ));
-        }
-    };
-
-    match code {
-        // thick — thin — dots
-        4 => {
-            let thick_centre = x;
-            let thin_centre = thick_centre + thick / 2 + sep + thin / 2;
-            stroke(out, thick_centre, thick);
-            stroke(out, thin_centre, thin);
-            dots(out, thin_centre + thin / 2 + dot_sep);
-        }
-        // dots — thin — thick [— thin — dots]
-        5 | 6 => {
-            let thin_centre = x;
-            let thick_centre = thin_centre + thin / 2 + sep + thick / 2;
-            dots(out, thin_centre - thin / 2 - dot_sep - dot_width);
-            stroke(out, thin_centre, thin);
-            stroke(out, thick_centre, thick);
-            if code == 6 {
-                let right_thin = thick_centre + thick / 2 + sep + thin / 2;
-                stroke(out, right_thin, thin);
-                dots(out, right_thin + thin / 2 + dot_sep);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// SMuFL key-signature positions, in half-space line units (top line = 0).
@@ -6055,6 +5945,7 @@ pub fn build_page_with_skylines(
                     true,
                 ),
             };
+            let multi_staff = span.is_some_and(|&(first, last)| last > first);
             let y = sy
                 + staff_offsets_local
                     .get(position)
@@ -6152,13 +6043,15 @@ pub fn build_page_with_skylines(
                 // A start repeat after a frame has no preceding bar line to
                 // merge with: draw it at the measure's left edge.
                 if measure > 0 && grids[measure].lead > 0 && atom.start_bar.0 > 1 {
-                    place_barline(
+                    crate::barline_types::place_barline(
                         &mut out,
                         atom.start_bar,
                         x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(atom.start_bar),
                         y,
                         bar_height,
                         draw_bar_strokes,
+                        atom.start_bar_span,
+                        multi_staff,
                     );
                 }
                 if atom.mm_rest_count <= 1 && !atom.mm_rest_one {
@@ -6196,6 +6089,14 @@ pub fn build_page_with_skylines(
                         .filter(|_| measure + 1 < system.count)
                         .filter(|next| next.frame_lead == 0)
                         .map_or(crate::atoms::BarCode(0), |next| next.start_bar),
+                    staff_atoms
+                        .get(system.first + measure + 1)
+                        .filter(|_| measure + 1 < system.count)
+                        .filter(|next| next.frame_lead == 0)
+                        .map_or(crate::barline_types::BarSpan::FULL, |next| {
+                            next.start_bar_span
+                        }),
+                    multi_staff,
                     mm_rest_number,
                 );
                 x += grids[measure].end();
@@ -6624,7 +6525,7 @@ pub fn build_page_with_skylines(
                     music_left
                 };
                 let bar_start = out.items.len();
-                place_barline(
+                crate::barline_types::place_barline(
                     &mut out,
                     start_bar,
                     if start_bar.0 == 4 {
@@ -6635,6 +6536,8 @@ pub fn build_page_with_skylines(
                     y,
                     bar_height,
                     draw_bar_strokes,
+                    staff_atoms[system.first].start_bar_span,
+                    multi_staff,
                 );
                 // These items are emitted after the staff-wide magnitude
                 // pass, so apply it here as for the measure's other bars.

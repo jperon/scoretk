@@ -272,7 +272,6 @@ fn every_other_omitted_element_is_listed_once() {
             "accidental-bracket",
             "accidental-parentheses",
             "annotation",
-            "barline-end",
             "barline-start",
             "breath",
             "chord-line",

@@ -41,6 +41,9 @@ pub(crate) fn width(code: BarCode) -> i32 {
         3 => thick + thin + sep,
         4 | 5 => thick + thin + sep + dots(),
         6 => thick + 2 * (thin + sep + dots()),
+        // `barLineWidth` `tlayout.cpp:1011-1015`: BROKEN, NORMAL and DOTTED
+        // all use `barWidth`.
+        7 | 8 => thin,
         _ => 0,
     }
 }
@@ -67,5 +70,9 @@ mod tests {
         assert_eq!(width(BarCode(3)), 563 + 379 + 184);
         assert_eq!(end_width(BarCode(1), BarCode(4)), 0);
         assert_eq!(end_width(BarCode(5), BarCode(4)), width(BarCode(5)));
+        // `barLineWidth` `tlayout.cpp:1011-1015`: BROKEN/DASHED and DOTTED
+        // have the plain `barWidth`.
+        assert_eq!(width(BarCode(7)), 184);
+        assert_eq!(width(BarCode(8)), 184);
     }
 }

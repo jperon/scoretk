@@ -59,6 +59,7 @@ mod accidentals;
 mod arpeggios;
 mod articulations;
 pub mod atoms;
+mod barline_types;
 mod barline_width;
 mod beam_up;
 pub mod breaking;
@@ -125,6 +126,7 @@ mod written_pitch;
 
 pub use accidental_glyph::AccidentalBracket;
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
+pub use barline_types::BarSpan;
 pub use breaking::SystemPlan;
 pub use display::{DisplayItem, DisplayList, Geometry, ItemKind};
 pub use identity::{GraceIdentity, NoteIdentity, NoteSourceRange, SourceRef};
