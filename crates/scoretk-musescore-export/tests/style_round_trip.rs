@@ -81,6 +81,7 @@ const NEW_KEYS: &[&str] = &[
     "measureSpacing",
     "accidentalDistance",
     "accidentalNoteDistance",
+    "bracketedAccidentalPadding",
     "dotNoteDistance",
     "dotDotDistance",
     "lastSystemFillLimit",
@@ -234,6 +235,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.spacing_density = 1.2;
     style.measure_spacing = 1.7;
     style.accidental_note_distance_sp = 0.3;
+    style.bracketed_accidental_padding_sp = 0.22;
     style.dot_note_distance_sp = 0.6;
     style.dot_dot_distance_sp = 0.7;
     style.last_system_fill_limit = 0.45;
@@ -351,6 +353,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         spacing_density,
         measure_spacing,
         accidental_note_distance_sp,
+        bracketed_accidental_padding_sp,
         dot_note_distance_sp,
         dot_dot_distance_sp,
         last_system_fill_limit,

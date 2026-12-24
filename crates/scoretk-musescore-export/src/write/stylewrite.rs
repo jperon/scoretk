@@ -371,6 +371,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
     );
     number_if_changed(
         xml,
+        "bracketedAccidentalPadding",
+        style.bracketed_accidental_padding_sp,
+        defaults.bracketed_accidental_padding_sp,
+    );
+    number_if_changed(
+        xml,
         "dotNoteDistance",
         style.dot_note_distance_sp,
         defaults.dot_note_distance_sp,

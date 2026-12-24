@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use scoretk_core::model::StyleSettings;
 use scoretk_smufl::{glyph, units_to_fixed};
 
-use crate::accidentals::{glyph_box, glyph_shape, head_offsets, Rect};
+use crate::accidentals::{glyph_box, head_offsets, Rect};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
 use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
@@ -155,17 +155,27 @@ pub(crate) fn right_parts(
     parts
 }
 
-/// The accidentals of a chord drawn at `offset` from its segment.
-pub(crate) fn accidental_rects(event: &Atom, offset: i32) -> Vec<Rect> {
+/// The accidentals of a chord drawn at `offset` from its segment, including
+/// their parentheses or brackets (`TLayout::layoutAccidental`,
+/// `tlayout.cpp:521-618`).
+pub(crate) fn accidental_rects(event: &Atom, offset: i32, bracket_padding: i32) -> Vec<Rect> {
     let Some(chord) = &event.chord else {
         return Vec::new();
     };
     chord
         .notes
         .iter()
-        .filter_map(|note| Some((note, note.accidental?, note.accidental_x?)))
-        .flat_map(|(note, name, x)| {
-            glyph_shape(name)
+        .filter_map(|note| {
+            Some((
+                note,
+                note.accidental?,
+                note.accidental_bracket,
+                note.accidental_x?,
+            ))
+        })
+        .flat_map(|(note, name, bracket, x)| {
+            crate::accidental_glyph::layout(name, bracket, bracket_padding)
+                .shape
                 .into_iter()
                 .map(move |rect| rect.moved(offset + x, note.line * HALF_SP))
         })

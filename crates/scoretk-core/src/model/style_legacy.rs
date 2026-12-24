@@ -42,6 +42,9 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("dynamicsPosBelow", "0,4"),
     ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
+    // `legacy-style-defaults-v1.mss:1127`, `v2.mss:1127`, `v3.mss:1127`;
+    // `v302.mss:132` has the 4.x 0.175 sp.
+    ("bracketedAccidentalPadding", "0"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),
     ("dotNoteDistance", "0.35"),
@@ -186,6 +189,10 @@ mod tests {
             assert_eq!(style.line_end_to_barline_distance_sp, 0.25);
             assert_eq!(style.barline_to_line_start_distance_sp, 0.65);
         }
+        // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
+        // and the 4.x defaults write 0.175.
+        assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);
+        assert_eq!(style(302).bracketed_accidental_padding_sp, 0.175);
         // `legacy-style-defaults-v1.mss:418` writes 1 (BEFORE); v2, v3 and
         // v302 write 0 (NONE). `keySigShowNaturalsChangingSharpsFlats` is
         // absent there and keeps its true default (`styledef.cpp:712`).
