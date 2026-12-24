@@ -5127,3 +5127,56 @@ Limits:
 - A `VBox`'s `bottomGap`, spacers and fixed down distances are not modelled.
 - The `.mscx` writer does not write `enableVerticalSpread`,
   `frameSystemDistance` or `dynamicsPos*`.
+
+## 81. Custom dynamics
+
+The `.mscx` readers now keep the `<subtype>` tag and the raw `<text>` markup on
+`Dynamic` (`markup`, `subtype`): 4.x re-reads `Element::raw_inner`, 3.x/2.x
+read `Node::inner_markup`. The flat `text` is unchanged, so exports keep their
+bytes. `dynamic_text.rs` ports `TextBase::createBlocks` (`textbase.cpp:1659-
+1765`), `TextFragment::font` (`:852-927`) and `computeCustomTextOffset`
+(`dynamicslayout.cpp:99-131`):
+
+- `<sym>name</sym>` fragments are SMuFL notation glyphs at the default 4 sp
+  em times `dynamicsSize`; ordinary runs are Edwin italic 10 pt
+  (`dynamicsFontSize`, spatium-dependent, `styledef.cpp:1113-1119`). Spaces
+  use Edwin's 278-unit advance, absent from the outline-less generated table.
+- A block is centred on the notehead width (`layoutWidth =
+  symWidth(noteheadBlack)`, `textlayout.cpp:200-217`). For a known subtype
+  (`p`, `mf`…), the fragment matching `Dynamic::DYN_LIST[type].text`
+  (`dom/dynamic.cpp:52-100`) is placed where the plain dynamic's glyph sits
+  (`head_centre - opticalCenter`); `other-dynamics` or no subtype stays
+  centred as a block. The plain-dynamic branch is untouched.
+- Dynamics and hairpins ignore each other in autoplace
+  (`autoplace.cpp:394-412`): a separate skyline keeps previous dynamics from
+  pushing later ones down. The omissions inventory uses the same
+  `classify` predicate, so drawn custom dynamics leave it while a missing
+  glyph (for example `n`) stays listed.
+
+Witness `dyn.mscx` against MuseScore 4.7.4 `ref-1.svg` (ink centres in staff
+spaces relative to the staff top line; 1 sp = quarter staff height):
+
+| Nuance | ref x | our x | dx (sp) | ref y | our y | dy (sp) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| p | 21.904 | 21.812 | -0.093 | 5.800 | 5.785 | -0.015 |
+| dolce | 30.542 | 30.543 | 0.001 | 6.803 | 6.787 | -0.016 |
+| p dolce | 42.519 | 42.452 | -0.067 | 5.637 | 5.613 | -0.024 |
+| mf cantabile | 52.946 | 52.995 | 0.049 | 7.260 | 7.250 | -0.010 |
+| più f | 58.321 | 58.235 | -0.086 | 5.792 | 5.774 | -0.018 |
+| rall. | 66.624 | 66.628 | 0.004 | -1.729 | -1.730 | -0.001 |
+| p sub. | 78.045 | 78.067 | 0.022 | -1.625 | -1.634 | -0.009 |
+| f | 84.249 | 84.261 | 0.012 | 7.260 | 7.250 | -0.010 |
+| (p) | 94.401 | 94.321 | -0.081 | 5.626 | 5.612 | -0.013 |
+| sempre pp | 102.707 | 102.722 | 0.015 | 6.787 | 6.785 | -0.003 |
+
+All ten nuances are drawn (the witness used to draw only p and f); every
+coordinate is within 0.1 sp. Absolute SVG y differs by a constant -4.31 sp
+from the reference (first-system page placement, outside this change); x
+differences come from notehead spacing. Tests: `dynamic_markup.rs` (3.x/4.x
+reading), `dynamic_text.rs` (p dolce alignment, dolce centring, sempre pp two
+glyphs after the text, omissions).
+
+Limits: the generated Edwin subset carries no italic face, so SVG outlines
+stay upright and advances are Roman; `<font>`, sub/sup, underline and strike
+tags are not applied; a custom dynamic imported without markup is drawn as
+one plain text block. Only single-line dynamic text is modelled.
