@@ -28,12 +28,12 @@
 
 use scoretk_core::model::tpc;
 use scoretk_core::model::{
-    Annotation, Arpeggio, Articulation, BarLine, BarLineType, BeamMode, Breath, Chord, ChordRest,
-    Clef, Duration, DurationType, Fermata, FiguredBass, Fingering, Fraction, GraceChord, Hairpin,
-    HairpinType, Harmony, Instrument, Key, KeyMode, KeySig, Lyrics, Note, NoteHeadGroup,
-    NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame, SegmentItem, SpannerNotation,
-    StaffText, StemDirection, SwingUnit, Tempo, TempoKind, TextLineInfo, TimeSig, TimeSigType,
-    Tremolo, TremoloBar, TremoloKind, Tuplet, TupletNumberType, VoltaInfo,
+    Annotation, Arpeggio, Articulation, ArticulationAnchor, BarLine, BarLineType, BeamMode, Breath,
+    Chord, ChordRest, Clef, Duration, DurationType, Fermata, FiguredBass, Fingering, Fraction,
+    GraceChord, Hairpin, HairpinType, Harmony, Instrument, Key, KeyMode, KeySig, Lyrics, Note,
+    NoteHeadGroup, NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame, SegmentItem,
+    SpannerNotation, StaffText, StemDirection, SwingUnit, Tempo, TempoKind, TextLineInfo, TimeSig,
+    TimeSigType, Tremolo, TremoloBar, TremoloKind, Tuplet, TupletNumberType, VoltaInfo,
 };
 
 use crate::names;
@@ -391,7 +391,9 @@ fn write_articulation(xml: &mut XmlWriter, articulation: &Articulation) {
         &names::articulation(&articulation.kind, articulation.up),
     );
     let anchor = names::articulation_anchor(articulation.anchor);
-    if anchor != 0 {
+    // La balise `<anchor>` est omise pour AUTO (valeur 2) ; elle est écrite
+    // dans les autres cas, y compris pour la valeur 0 (TOP).
+    if articulation.anchor != ArticulationAnchor::Auto {
         xml.tag("anchor", &anchor.to_string());
     }
     if !articulation.visible {

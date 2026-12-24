@@ -49,10 +49,25 @@ pub(crate) fn read_articulations(element: &Element, version: u32) -> Vec<Articul
         .and_then(Element::int)
         .is_some_and(|value| value == 0);
     let explicit_anchor = if let Some(anchor) = element.child("anchor").and_then(Element::int) {
-        match anchor {
-            1 => ArticulationAnchor::Up,
-            2 => ArticulationAnchor::Down,
-            _ => ArticulationAnchor::Auto,
+        // `ArticulationAnchor` (dom/articulation.h:59) : TOP = 0, BOTTOM = 1,
+        // AUTO = 2. For files <= 4.00 the stored value uses the legacy
+        // encoding translated by `translateToNewArticulationAnchor`
+        // (compat/compatutils.cpp:568-582) : 0,3 -> TOP ; 1,4 -> BOTTOM ;
+        // 2 and any other value -> AUTO. For files > 4.00 the value is read
+        // as-is.
+        if version <= 400 {
+            match anchor {
+                0 | 3 => ArticulationAnchor::Up,
+                1 | 4 => ArticulationAnchor::Down,
+                _ => ArticulationAnchor::Auto,
+            }
+        } else {
+            match anchor {
+                0 => ArticulationAnchor::Up,
+                1 => ArticulationAnchor::Down,
+                2 => ArticulationAnchor::Auto,
+                _ => ArticulationAnchor::Auto,
+            }
         }
     } else if let Some(direction) = element.child("direction").map(Element::text) {
         match direction {
