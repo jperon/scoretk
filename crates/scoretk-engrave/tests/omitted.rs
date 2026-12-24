@@ -317,7 +317,7 @@ fn only_a_glissando_across_staves_is_listed() {
 }
 
 #[test]
-fn only_the_line_forms_of_a_hairpin_are_listed() {
+fn only_the_hairpins_not_drawn_are_listed() {
     let anchor = |tick| SpannerAnchor::new(Fraction::new(tick, 4), Track::from_raw(0));
     let spanner = |hairpin: Hairpin| {
         let mut spanner = Spanner::new(
@@ -341,6 +341,8 @@ fn only_the_line_forms_of_a_hairpin_are_listed() {
     assert_eq!(listed(line), ["hairpin"]);
     let mut text = Hairpin::new();
     text.begin_text = "cresc.".into();
+    assert!(listed(text.clone()).is_empty());
+    text.begin_text = "<font size=\"20\"/>x".into();
     assert_eq!(listed(text), ["hairpin"]);
 }
 

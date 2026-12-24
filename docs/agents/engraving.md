@@ -6184,3 +6184,41 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 `line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
+
+## 98. Soufflets en coin portant un texte (engrave-hairpin-text)
+
+`crates/scoretk-engrave/src/hairpin_text.rs` ; test
+`tests/hairpin_text.rs`.
+
+Règles (MuseScore 4.7.4) :
+
+- texte de début à gauche, de fin à droite, centrés verticalement sur l'axe ;
+  le coin va de `largeur(début) + 0,5 sp` à `pos2.x - (largeur(fin) + 0,5 sp)`,
+  avec un minimum de 1 sp ; cercle niente décalé d'autant
+  (`rendering/score/tlayout.cpp:2895-2977`) ;
+- le texte de fin se termine au bout du soufflet, ou après le texte de début
+  s'ils se chevauchent (`tlayout.cpp:5869-5894`) ;
+- la largeur est celle de l'encre (`rendering/score/textlayout.cpp`,
+  `textHorizontalLayout`, `layoutTextBlock`) ;
+- les `<sym>` sont dessinés avec `musicalTextFont` à 10 pt
+  (`dom/textbase.cpp:875-906`, `:3425-3434`) : les glyphes `dynamic*` de
+  Leland Text sont ajoutés au sous-ensemble SMuFL
+  (`scripts/gen-smufl-subset.py`).
+
+Mesures, mesure 3 de `v3/layout_elements.mscx` avec `musicalTextFont` = Leland
+Text (export 4.7.4) : « mf » 2,75 sp (nous 2,81), début du coin à 3,25 sp du
+« m » (nous 3,31) ; fin du coin inchangée.
+
+Limites :
+
+- pas de crénage (GPOS) entre glyphes, d'où l'écart de 0,06 sp ci-dessus ;
+- « MScore Text » (fichiers 1.x à 3.0x) n'est pas embarquée : Leland Text la
+  remplace (« mf » 2,81 sp au lieu de 2,65) ;
+- la police de texte demandée n'est pas embarquée (Edwin) et l'italique garde
+  les avances romaines ;
+- pas de texte de continuation sur un soufflet coupé : le modèle ne porte pas
+  `continueText` pour un coin ;
+- un balisage autre que `sym`, `b`, `i` reste non gravé et déclaré ;
+- témoin : le texte de portée de style « Expression » n'est pas converti en
+  expression à la lecture, le soufflet ne s'y accroche donc pas (MuseScore
+  place « mf » après lui).

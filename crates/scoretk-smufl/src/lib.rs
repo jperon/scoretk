@@ -73,7 +73,7 @@ pub fn text_symbol(name: &str) -> Option<&'static Glyph> {
 ///
 /// La table est triée par nom complet ; le préfixe [`TEXT_SYMBOL_PREFIX`]
 /// n'est pas un nom SMuFL, donc une recherche linéaire limitée aux variantes
-/// texte est suffisante (huit entrées) et évite une allocation.
+/// texte est suffisante (quelques dizaines d'entrées) et évite une allocation.
 pub fn text_symbol_index(name: &str) -> Option<u16> {
     GLYPHS
         .iter()

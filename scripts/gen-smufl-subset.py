@@ -771,7 +771,10 @@ def main():
     if os.path.exists(text_path):
         (t_names, t_chars, t_local, t_glob, t_cp,
          t_adv) = read_outlines(text_path)
-        t_selected = [i for i, name in enumerate(t_names) if name.startswith("met")]
+        # `dynamic*` : les nuances d'un texte de soufflet, dessinées avec
+        # `musicalTextFont` (`TextFragment::font`, textbase.cpp:899-904).
+        t_selected = [i for i, name in enumerate(t_names)
+                      if name.startswith(("met", "dynamic"))]
         t_selected.sort(key=lambda i: t_names[i])
         text_records = glyph_records(t_names, t_chars, t_local, t_glob, t_cp,
                                      t_adv, t_selected, prefix="text.")
@@ -958,6 +961,7 @@ pub struct Default {
         out.write("pub const UPEM: i16 = %d;\n" % UPEM)
         out.write("pub const SPATIUM_UNITS: i16 = %d;\n" % SPATIUM_UNITS)
         out.write("#[rustfmt::skip]\n")
+        out.write("#[allow(clippy::large_const_arrays)]\n")
         out.write("pub const GLYPHS: [Glyph; %d] = [\n" % len(subset["glyph_lines"]))
         out.write("\n".join(subset["glyph_lines"]) + "\n];\n\n")
         out.write("#[allow(clippy::large_const_arrays)]\n")
