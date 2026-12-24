@@ -1163,6 +1163,46 @@ mod tests {
     }
 
     #[test]
+    fn a_4_4_tuplet_shows_the_raw_numbers() {
+        // `tupletlayout.cpp:186-188`: the number is `ratio().numerator()`
+        // and the ratio mode `numerator:denominator()`, with the raw
+        // `<actualNotes>`/`<normalNotes>` (`dom/tuplet.cpp:590-592`).
+        let numbers = |kind, num, den| {
+            let mut atoms = beamed_triplet(kind);
+            for atom in &mut atoms {
+                for tuplet in &mut atom.tuplets {
+                    tuplet.ratio_num = num;
+                    tuplet.ratio_den = den;
+                }
+            }
+            page(&atoms)
+                .items
+                .into_iter()
+                .filter_map(|item| match item.geometry {
+                    crate::display::Geometry::Text { codepoint, .. }
+                        if item.kind == ItemKind::Tuplet =>
+                    {
+                        Some(codepoint)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<u16>>()
+        };
+        assert_eq!(
+            numbers(TupletNumberType::Number, 4, 4),
+            vec![u16::from(b'4')]
+        );
+        assert_eq!(
+            numbers(TupletNumberType::Ratio, 4, 4),
+            vec![u16::from(b'4'), u16::from(b':'), u16::from(b'4')]
+        );
+        assert_eq!(
+            numbers(TupletNumberType::Number, 3, 2),
+            vec![u16::from(b'3')]
+        );
+    }
+
+    #[test]
     fn no_text_number_type_still_keeps_the_group_silent() {
         let list = page(&beamed_triplet(TupletNumberType::None));
         assert_eq!(list.count(ItemKind::Tuplet), 0);
