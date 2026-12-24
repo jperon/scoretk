@@ -79,6 +79,14 @@ EXPLICIT = frozenset((
     "wiggleArpeggiatoUp", "wiggleArpeggiatoUpArrow",
     # Buzz roll (unmeasured tremolo).
     "buzzRoll",
+    # Composite, triple and bracketed accidentals (dom/accidental.cpp:58-61,
+    # rendering/score/tlayout.cpp:553-558; § 94 de
+    # docs/agents/engraving.md). They also match the `accidental` family;
+    # listed here so the subset keeps them if that family is narrowed.
+    "accidentalNaturalFlat", "accidentalNaturalSharp",
+    "accidentalTripleFlat", "accidentalTripleSharp",
+    "accidentalParensLeft", "accidentalParensRight",
+    "accidentalBracketLeft", "accidentalBracketRight",
 ))
 
 
