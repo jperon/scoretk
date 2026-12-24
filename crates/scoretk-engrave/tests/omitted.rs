@@ -285,7 +285,6 @@ fn every_other_omitted_element_is_listed_once() {
             "note-head",
             "note-parentheses",
             "pedal",
-            "rehearsal-frame",
             "slur",
             "spanner",
             "tbox-text",

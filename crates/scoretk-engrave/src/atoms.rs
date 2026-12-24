@@ -434,6 +434,10 @@ pub struct DirectionAtom {
     pub x: i32,
     /// Index of the source segment, the shared horizontal alignment key.
     pub segment: u16,
+    /// Tick of the source segment from the measure start, in 1/1920 of a
+    /// whole note (`Segment::rtick()`); `0` is the measure start used by
+    /// `TLayout::layoutRehearsalMark`.
+    pub tick: i32,
     /// Vertical placement, from the annotation or the style default.
     pub placement: Placement,
     /// Index of the source measure.
@@ -3696,6 +3700,7 @@ fn compute_staff(
                                 kind,
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: dynamic.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3725,6 +3730,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: tempo.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3755,6 +3761,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: annotation.annotation.placement(),
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3774,6 +3781,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: mark.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3825,6 +3833,7 @@ fn compute_staff(
                             },
                             x,
                             segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: fermata.placement,
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
@@ -3849,6 +3858,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: harmony.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3864,6 +3874,7 @@ fn compute_staff(
                             ),
                             x,
                             segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: annotation.annotation.placement(),
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
@@ -5284,6 +5295,7 @@ fn compute_staff(
                                 kind: DirectionKind::Breath { glyph },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: breath.placement,
                                 measure: ordinal,
                                 offset: None,
@@ -5626,6 +5638,7 @@ pub(crate) fn inject_system_directions(
                 let time = (segment.kind == SegmentType::TimeTick)
                     .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
                     .flatten();
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
                 for annotation in &segment.annotations {
                     let staff = annotation.track().staff();
                     // `visible_staves` holds positions in the engraver's staff
@@ -5658,6 +5671,7 @@ pub(crate) fn inject_system_directions(
                             kind,
                             x,
                             segment: seg,
+                            tick,
                             placement,
                             measure: atom.ordinal,
                             offset: None,

@@ -99,6 +99,7 @@ mod open_ends;
 pub mod options;
 mod ornaments;
 pub mod parts;
+mod rehearsal_mark;
 mod rests;
 pub mod screen;
 mod side_shapes;

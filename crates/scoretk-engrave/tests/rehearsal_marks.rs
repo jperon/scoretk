@@ -29,7 +29,7 @@
 use scoretk_core::model::{
     Annotation, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Dynamic, Fraction,
     Measure, Note, Part, RehearsalFrame, RehearsalMark, Score, Segment, SegmentItem, SegmentType,
-    Staff, Tempo, Track, UserOffset,
+    Staff, StyleSettings, Tempo, TimeSig, Track, UserOffset,
 };
 use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec, SP};
 
@@ -645,4 +645,181 @@ fn rehearsal_mark_above_lower_system_clears_ink_below_upper_system() {
             "rehearsal mark must not overlap upper-system dynamic: mark={mark:?} dyn={dyn_box:?} gap={gap}"
         );
     }
+}
+
+/// A two-measure score with a repeated chord/rest per measure and a mark on
+/// the first segment of the requested measure.
+fn mark_on_measure(measure_index: usize, mark: RehearsalMark, breaks: &[usize]) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    for index in 0..=measure_index {
+        let start = Fraction::from_integer(index as i64);
+        let mut measure = Measure::new(index, start, Fraction::new(4, 4));
+        if index == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, start, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        let mut segment = Segment::new(SegmentType::ChordRest, start, 1);
+        segment.set_element(
+            track,
+            SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+        );
+        if index == measure_index {
+            segment.add_annotation(track, Annotation::RehearsalMark(mark.clone()));
+        }
+        measure.add_segment(segment);
+        if breaks.contains(&index) {
+            measure.line_break = true;
+        }
+        score.add_measure(measure);
+    }
+    score
+}
+
+#[test]
+fn rounded_frame_of_legacy_marks_uses_cubic_corners() {
+    // `legacy-style-defaults-v{1,2,3}.mss:738` write raw `frameRound` 20,
+    // converted by `CompatUtils::convertPre470FrameRadius` to 0.4031746 sp
+    // (`style_legacy.rs`); v302 writes 0 (`legacy-style-defaults-v302.mss:841`).
+    let legacy = StyleSettings::for_msc_version(301);
+    assert!(
+        (legacy.rehearsal_mark_frame_round_sp - StyleSettings::convert_pre470_frame_radius(20.0))
+            .abs()
+            < 1e-9
+    );
+    assert!((legacy.rehearsal_mark_frame_round_sp - 0.403_174_6).abs() < 1e-6);
+    assert_eq!(
+        StyleSettings::for_msc_version(302).rehearsal_mark_frame_round_sp,
+        0.0
+    );
+    assert_eq!(
+        StyleSettings::for_version(4).rehearsal_mark_frame_round_sp,
+        0.0
+    );
+
+    let mut score = one_measure_score(RehearsalMark::new("Refrain 1"), false);
+    score
+        .engraving
+        .style
+        .set_value("rehearsalMarkFrameRound", "0.4");
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let frames: Vec<&DisplayItem> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::RehearsalMark)
+        .filter(|item| matches!(item.geometry, Geometry::Curve(_) | Geometry::Rect { .. }))
+        .collect();
+    assert_eq!(
+        frames
+            .iter()
+            .filter(|item| matches!(item.geometry, Geometry::Curve(_)))
+            .count(),
+        4,
+        "four rounded corners are filled cubic corner strokes"
+    );
+    let ink = bbox_of(
+        page.items
+            .iter()
+            .filter(|item| item.kind == ItemKind::RehearsalMark)
+            .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+            .filter_map(|item| item.bbox(&page)),
+    );
+    let frame = bbox_of(frames.iter().filter_map(|item| item.bbox(&page)));
+    let padding = ((SP / 2) as f64 * 2064.0 / 2889.0).round() as i32;
+    let width = (((16 * SP) / 100) as f64 * 2064.0 / 2889.0).round() as i32;
+    assert_eq!(frame.0, ink.0 - padding - width);
+    assert_eq!(frame.1, ink.1 - padding - width);
+    assert_eq!(frame.2, ink.2 + padding + width);
+    assert_eq!(frame.3, ink.3 + padding + width);
+}
+
+#[test]
+fn circle_frame_is_drawn_as_an_outlined_ring() {
+    let mut mark = RehearsalMark::new("A");
+    mark.frame = RehearsalFrame::Circle;
+    let score = one_measure_score(mark, false);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let frame_items: Vec<&DisplayItem> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::RehearsalMark)
+        .filter(|item| matches!(item.geometry, Geometry::Curve(_)))
+        .collect();
+    assert!(!frame_items.is_empty(), "circle frame is drawn");
+    let frame = bbox_of(frame_items.iter().filter_map(|item| item.bbox(&page)));
+    let ink = bbox_of(
+        page.items
+            .iter()
+            .filter(|item| item.kind == ItemKind::RehearsalMark)
+            .filter(|item| matches!(item.geometry, Geometry::Text { .. }))
+            .filter_map(|item| item.bbox(&page)),
+    );
+    assert!(frame.0 < ink.0 && frame.1 < ink.1 && frame.2 > ink.2 && frame.3 > ink.3);
+    assert!(
+        (frame.3 - frame.1 - (frame.2 - frame.0)).abs() <= 4,
+        "circle frame is square"
+    );
+}
+
+#[test]
+fn mark_at_the_start_of_an_interior_measure_centres_on_the_bar_line() {
+    // Measure 1 is not the first in its system: `TLayout::layoutRehearsalMark`
+    // (`tlayout.cpp:4474-4479`) aligns it with the measure start (the bar
+    // line), not with the first chord's x after `barNoteDistance`.
+    let mark = RehearsalMark::new("1");
+    let score = mark_on_measure(1, mark, &[]);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let frame = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let centre = (frame.0 + frame.2) / 2;
+    let bars = bounds(&page, ItemKind::BarLine);
+    let start = bars.iter().map(|b| b.2).min().expect("bar line");
+    assert!(
+        (centre - start).abs() <= SP / 4,
+        "mark centre {centre} vs measure start {start}"
+    );
+}
+
+#[test]
+fn mark_at_a_system_start_aligns_after_the_header() {
+    // Measure 1 opens the second system with a generated clef (and the time
+    // signature written on it): the mark starts at the right edge of the last
+    // header element (`tlayout.cpp:4482-4493`).
+    let mut score = mark_on_measure(1, RehearsalMark::new("A"), &[0]);
+    let track = Track::from_raw(0);
+    let m = &mut score.measures[1];
+    let mut time = Segment::new(SegmentType::TimeSig, m.start_tick, 1);
+    time.set_element(track, SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    m.segments.insert(0, time);
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let frame = bbox_of(bounds(&page, ItemKind::RehearsalMark).into_iter());
+    let centre = (frame.0 + frame.2) / 2;
+    // The courtesy time signature at the end of measure 0 is also an
+    // `ItemKind::TimeSig`; the system header is the leftmost one.
+    let header_right = bounds(&page, ItemKind::TimeSig)
+        .into_iter()
+        .map(|b| b.2)
+        .min()
+        .expect("time signature");
+    let first_rest = bounds(&page, ItemKind::Rest)
+        .into_iter()
+        .filter(|b| b.0 > header_right)
+        .map(|b| b.0)
+        .min()
+        .expect("first rest");
+    assert!(
+        (centre - header_right).abs() <= SP / 4,
+        "mark centre {centre} vs header right {header_right}"
+    );
+    assert!(centre < first_rest, "mark sits before the first beat");
 }

@@ -403,8 +403,9 @@ impl Walk<'_> {
             }
             Annotation::RehearsalMark(mark) => {
                 let frame = match mark.frame {
-                    RehearsalFrame::Rectangle | RehearsalFrame::NoFrame => true,
-                    RehearsalFrame::Circle => false,
+                    RehearsalFrame::Rectangle
+                    | RehearsalFrame::NoFrame
+                    | RehearsalFrame::Circle => true,
                 };
                 if folded {
                     (!empty).then_some("rehearsal-mark")

@@ -151,6 +151,9 @@ pub struct PageSpec {
     /// `rehearsalMarkMinDistance` 0.5 sp.
     pub rehearsal_mark_frame_padding: i32,
     pub rehearsal_mark_frame_width: i32,
+    /// Corner radius of the rehearsal-mark frame (`rehearsalMarkFrameRound`,
+    /// `styledef.cpp:1372`: 0 in 4.7.4, `0.403` sp in 1.x–3.01).
+    pub rehearsal_mark_frame_round: i32,
     pub rehearsal_mark_min_distance: i32,
     /// // Port of `styledef.cpp:527` (`mmRestNumberPos` -0.5 sp): the ink
     /// centre of the MMRest number relative to the rest's middle-line origin
@@ -382,6 +385,7 @@ impl Default for PageSpec {
             skyline_clearance: SP / 4,
             rehearsal_mark_frame_padding: SP / 2,
             rehearsal_mark_frame_width: (16 * SP) / 100,
+            rehearsal_mark_frame_round: 0,
             rehearsal_mark_min_distance: SP / 2,
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
@@ -621,6 +625,7 @@ impl PageSpec {
             rehearsal_mark_frame_padding: (style.rehearsal_mark_frame_padding_sp * SP as f64)
                 as i32,
             rehearsal_mark_frame_width: (style.rehearsal_mark_frame_width_sp * SP as f64) as i32,
+            rehearsal_mark_frame_round: (style.rehearsal_mark_frame_round_sp * SP as f64) as i32,
             rehearsal_mark_min_distance: (style.rehearsal_mark_min_distance_sp * SP as f64) as i32,
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
@@ -5069,9 +5074,22 @@ fn place_directions(
         let mut drawn_baseline: Option<i32> = None;
         // A figured bass takes room by its line boxes, not by its ink.
         let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-        let x = match direction.time {
+        let segment_x = match direction.time {
             Some(anchor) => crate::timetick::shared_x(&grids[measure], &anchor, measure_x),
             None => shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x),
+        };
+        let x = if matches!(direction.kind, DirectionKind::RehearsalMark { .. }) {
+            crate::rehearsal_mark::anchor_x(
+                atom,
+                direction,
+                events,
+                event_offset,
+                measure_x,
+                measure == 0,
+            )
+            .unwrap_or(segment_x)
+        } else {
+            segment_x
         };
         match &direction.kind {
             DirectionKind::Dynamic {
@@ -5344,56 +5362,22 @@ fn place_directions(
                     }
                 };
                 let frame_width = frame_part(spec.rehearsal_mark_frame_width);
-                if *frame == RehearsalFrame::Rectangle && frame_width > 0 {
-                    let ink = bbox_of_items(&out.items[start..], out);
-                    let pad = frame_part(spec.rehearsal_mark_frame_padding);
-                    let stroke = frame_width;
-                    let (mut x0, y0, mut x1, y1) = match ink {
-                        Some((x0, y0, x1, y1)) => (
-                            x0 - pad - stroke,
-                            y0 - pad - stroke,
-                            x1 + pad + stroke,
-                            y1 + pad + stroke,
-                        ),
-                        None => continue,
-                    };
-                    if y1 - y0 > x1 - x0 {
-                        let extra = (y1 - y0 - (x1 - x0)) / 2;
-                        x0 -= extra;
-                        x1 += extra;
-                    }
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y0,
-                        x1 - x0,
-                        stroke,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y1 - stroke,
-                        x1 - x0,
-                        stroke,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y0,
-                        stroke,
-                        y1 - y0,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x1 - stroke,
-                        y0,
-                        stroke,
-                        y1 - y0,
-                    ));
-                    last_mark = Some((direction.measure, direction.segment, x1, baseline));
+                let pad = frame_part(spec.rehearsal_mark_frame_padding);
+                let frame_round = if *frame == RehearsalFrame::Circle {
+                    0
                 } else {
-                    last_mark = None;
-                }
+                    frame_part(spec.rehearsal_mark_frame_round)
+                };
+                let ink = bbox_of_items(&out.items[start..], out);
+                let right = crate::rehearsal_mark::draw_frame(
+                    out,
+                    *frame,
+                    ink,
+                    pad,
+                    frame_width,
+                    frame_round,
+                );
+                last_mark = right.map(|x1| (direction.measure, direction.segment, x1, baseline));
                 // Deliberate departure from MuseScore for e-reader
                 // readability: a tempo anchored on a multi-measure rest can
                 // overflow the compressed rest and run under this mark.

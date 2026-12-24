@@ -54,6 +54,11 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("longInstrumentFontSize", "12"),
     ("shortInstrumentFontSize", "12"),
     ("rehearsalMarkFrameWidth", "0.2"),
+    // `legacy-style-defaults-v{1,2,3}.mss:738` write raw raster units 20;
+    // `CompatUtils::convertPre470FrameRadius` (`rw/compat/compatutils.cpp:
+    // 1079-1083`): 20 * (1200/360) / (1.75 * 1200/25.4) / 2 =
+    // 0.4031746 sp. v302.mss:841 writes 0 (square).
+    ("rehearsalMarkFrameRound", "0.4031746032"),
     ("lyricsOddFontSize", "11"),
     ("expressionFontSize", "11"),
     ("measureNumberFontStyle", "0"),
@@ -130,6 +135,15 @@ const V302: &[(&str, &str)] = &[
 ];
 
 impl StyleSettings {
+    /// `CompatUtils::convertPre470FrameRadius` (`rw/compat/compatutils.cpp:1079-1083`):
+    /// pre-4.70 `*FrameRound` values are raster units at 360 dpi, divided by
+    /// two at drawing and converted to the 4.7.4 spatium (default 1.75 mm).
+    /// `DPI` 1200 (`dom/mscore.h:70`), `PRE_470_DPI` 360, base spatium
+    /// `1.75 * DPI / 25.4`.
+    pub fn convert_pre470_frame_radius(raw: f64) -> f64 {
+        raw * (1200.0 / 360.0) / (1.75 * 1200.0 / 25.4) / 2.0
+    }
+
     /// The defaults of the MuseScore version that wrote a file, here
     /// `<museScore version>` without its dot (`301` for 3.01). From 4.00 on
     /// these are the current ones. The hairpin positions are chosen apart,

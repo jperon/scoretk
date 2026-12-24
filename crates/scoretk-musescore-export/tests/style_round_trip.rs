@@ -124,6 +124,7 @@ const NEW_KEYS: &[&str] = &[
     "rehearsalMarkFontStyle",
     "rehearsalMarkFramePadding",
     "rehearsalMarkFrameWidth",
+    "rehearsalMarkFrameRound",
     "rehearsalMarkMinDistance",
     "tempoMusicalSymbolSize",
     "musicalTextFont",
@@ -284,6 +285,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.rehearsal_mark_font_style = 0;
     style.rehearsal_mark_frame_padding_sp = 0.6;
     style.rehearsal_mark_frame_width_sp = 0.2;
+    style.rehearsal_mark_frame_round_sp = 0.25;
     style.rehearsal_mark_min_distance_sp = 0.65;
     style.tempo_musical_symbol_size = 18.0;
     style.musical_text_font_is_leland = false;
@@ -381,6 +383,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         rehearsal_mark_font_size,
         rehearsal_mark_frame_padding_sp,
         rehearsal_mark_frame_width_sp,
+        rehearsal_mark_frame_round_sp,
         rehearsal_mark_min_distance_sp,
         tempo_musical_symbol_size,
         volta_pos_above_sp,
