@@ -104,9 +104,11 @@ impl PageSpec {
         // Pixel coordinates round-trip exactly through the fixed-point grid:
         // fixed * staff_px / 1024 == px. The page therefore keeps the screen's
         // aspect ratio without a whole-staff-space quantisation error.
+        // Bounded so that no host value overflows below.
+        let staff_px = staff_px.min(crate::options::MAX_PAGE_PX as f64);
         let to_sp = |px: i32| (px as f64 * SP as f64 / staff_px).round() as i32;
-        let width = width_px.min(i32::MAX as u32) as i32;
-        let height = height_px.min(i32::MAX as u32) as i32;
+        let width = width_px.min(crate::options::MAX_PAGE_PX) as i32;
+        let height = height_px.min(crate::options::MAX_PAGE_PX) as i32;
         // The margins are in whole staff spaces, not a handful of pixels:
         // SMuFL outlines hang outside their layout box (Leland's `gClef8va`
         // reaches about 3.4 sp above the top staff line, see its bbox in
@@ -119,11 +121,14 @@ impl PageSpec {
         let margin_y = (4.0 * staff_px).round().max(1.0) as i32;
         Self {
             spatium_mm: staff_px * SCREEN_PIXEL_PITCH_MM,
-            page_height: to_sp(height),
+            page_height: to_sp(height).min(crate::options::MAX_PAGE_HEIGHT),
             margin_left: to_sp(margin_x),
             margin_top: to_sp(margin_y),
             margin_bottom: to_sp(margin_y),
-            printable_width: to_sp(width - 2 * margin_x).max(SP),
+            printable_width: to_sp(width.saturating_sub(margin_x.saturating_mul(2))).clamp(
+                crate::options::MIN_PRINTABLE_WIDTH,
+                crate::options::MAX_PRINTABLE_WIDTH,
+            ),
             // `margin_top` already reserves the top and bottom clearance:
             // the print page's `staffUpperBorder`/`staffLowerBorder` (7 sp
             // each, `styledef.cpp`) would be added on top of it. On a screen

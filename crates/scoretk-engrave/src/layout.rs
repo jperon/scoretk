@@ -367,25 +367,30 @@ impl PageSpec {
             return Self::from_score_plain(score);
         }
         let print = Self::from_score_plain(score);
-        let mut spec = match (options.page_width_px, options.page_height_px) {
+        // Host values are bounded before any arithmetic sees them.
+        let scale = crate::options::page_scale(options.scale);
+        let bounded = |px: u32| px.min(crate::options::MAX_PAGE_PX);
+        let page_px = (
+            options.page_width_px.map(bounded),
+            options.page_height_px.map(bounded),
+        );
+        let mut spec = match page_px {
             (Some(width), Some(height)) => match options.page_units {
-                crate::options::PageUnits::Verovio => {
-                    Self::for_verovio_px(width, height, options.scale)
-                }
+                crate::options::PageUnits::Verovio => Self::for_verovio_px(width, height, scale),
                 crate::options::PageUnits::Score | crate::options::PageUnits::Screen => {
-                    Self::for_px(width, height, options.scale)
+                    Self::for_px(width, height, scale)
                 }
             },
             (width, height) => {
                 // A single pixel dimension keeps the other one's physical
                 // size; zoom scales the page in fixed staff spaces.
-                let divisor = options.scale.max(1.0 / 1024.0);
+                let divisor = scale;
                 let staff_px = match options.page_units {
                     crate::options::PageUnits::Verovio => {
-                        crate::options::VEROVIO_STAFF_PX_AT_100 * options.scale
+                        crate::options::VEROVIO_STAFF_PX_AT_100 * scale
                     }
                     crate::options::PageUnits::Score | crate::options::PageUnits::Screen => {
-                        crate::options::REFERENCE_STAFF_PX as f64 * options.scale
+                        crate::options::REFERENCE_STAFF_PX as f64 * scale
                     }
                 }
                 .max(1.0);
@@ -396,8 +401,14 @@ impl PageSpec {
                     height.map_or((print.page_height as f64 / divisor) as i32, |px| px as i32);
                 Self {
                     spatium_mm: print.spatium_mm * divisor,
-                    printable_width: (width_sp as f64 / divisor) as i32 - 2 * print.margin_left,
-                    page_height: height_sp,
+                    // The margins alone may exceed a narrow zoomed page.
+                    printable_width: ((width_sp as f64 / divisor) as i32)
+                        .saturating_sub(2 * print.margin_left)
+                        .clamp(
+                            crate::options::MIN_PRINTABLE_WIDTH,
+                            crate::options::MAX_PRINTABLE_WIDTH,
+                        ),
+                    page_height: height_sp.min(crate::options::MAX_PAGE_HEIGHT),
                     ..print
                 }
             }
@@ -5338,7 +5349,8 @@ pub fn build_page_with_skylines(
         // widths; the first system also honours `firstSystemIndentationValue`.
         let indent = crate::decor::system_left_indent(spec, staffs, system.first == 0);
         let left = spec.margin_left + indent;
-        let staff_width = spec.printable_width - indent;
+        // Instrument names may be wider than a very narrow page.
+        let staff_width = (spec.printable_width - indent).max(0);
         // // Port of `MeasureLayout`/`Measure::showsMeasureNumber`
         // (`measure.cpp`, `measurelayout.cpp:1327`): irregular measures are
         // excluded from numbering and do not display a number; the
