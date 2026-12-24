@@ -206,7 +206,9 @@ fn collect_systems_leading(
                     || atoms[first + count - 1].page_break
                     || atoms[first + count - 1].section_break)
                 && !ignore_encoded_breaks;
-            let frame = if frame_taken == first + count {
+            let frame = if frame_taken == first + count
+                || (count == 0 && first_system && spec.drops_opening_indent(staffs))
+            {
                 0
             } else {
                 atom.frame_before
@@ -343,7 +345,15 @@ fn collect_systems_leading(
         // (`systemlayout.cpp:414-417`). Systems that already fit keep their
         // natural or justified width.
         let overfull = width > printable;
-        let (scale, min_scale) = if justify && span_total > 0 && available > 0 {
+        // Headers and fixed parts alone may fill the page: such a system is
+        // squeezed to the maximum like any other overfull one, not left at
+        // its natural width. A multi-measure rest keeps its width.
+        let no_room = overfull
+            && available == 0
+            && !atoms[first..first + count]
+                .iter()
+                .any(|atom| atom.mm_rest_count > 1 || atom.mm_rest_one);
+        let (scale, min_scale) = if justify && span_total > 0 && (available > 0 || no_room) {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
             // shape widths. Solving it against the measured natural segment
@@ -393,6 +403,7 @@ fn collect_systems_leading(
                     // part of the minimum (`MeasureAtom::segment_text_minima`)
                     // never gives, so two syllables or two chord names never
                     // touch; the system overflows the page instead.
+                    // `available < minimum_sum` here, so the latter is positive.
                     let min_scale = (available * 1024 / minimum_sum).max(0);
                     (0, min_scale)
                 }
