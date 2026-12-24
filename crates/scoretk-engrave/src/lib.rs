@@ -66,6 +66,7 @@ mod curve_shape;
 pub mod curves;
 pub mod decor;
 pub mod display;
+mod dynamic_text;
 mod fingerings;
 mod glissandos;
 mod grace;

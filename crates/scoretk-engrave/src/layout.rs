@@ -4690,6 +4690,10 @@ fn place_directions(
     // dynamics, so they get their own skyline.
     let hairpins_at = order.partition_point(|entry| pass(entry) == 0);
     let mut hairpin_base = base.clone();
+    // Dynamics and hairpins ignore each other in MuseScore's autoplace
+    // (`autoplace.cpp:394-412`), so a dynamic must not stack on a previous
+    // dynamic of the same system.
+    let mut dynamic_base = base.clone();
     let hairpin_page = crate::hairpins::HairpinPage {
         atoms: &atoms[system.first..system.first + system.count],
         grids,
@@ -4780,39 +4784,60 @@ fn place_directions(
         let mut drawn_baseline: Option<i32> = None;
         let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
         match &direction.kind {
-            DirectionKind::Dynamic { glyph: name } => {
-                let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
-                    continue;
-                };
-                // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
-                // (`styledef.cpp` Sid::dynamicsSize, default 1.0, "percentage
-                // of the standard size"), scaled by staff magnitude
-                // (`dom/dynamic.cpp` uses `magS()`). A missing value means the
-                // default (1.0), never the 10pt text-em formula: that formula
-                // gave ~516 (half the natural SMuFL size) because a dynamic is
-                // a music glyph, not text sized by `dynamicsFontSize` (which is
-                // obsolete since 4.1, `styledef.cpp:1113-1115`).
-                let size = spec.dynamics_size.unwrap_or(1.0);
-                let mag = ((size * 1024.0) as i32 * staff_mag / 1024).max(1);
-                // Use the SMuFL optical centre when the font declares one
-                // (`dynamicslayout.cpp:87-96`).
-                let optical = anchor(outline, "opticalCenter")
-                    .map(|(x, _)| units_to_fixed(x) * mag / 1024)
-                    .unwrap_or_else(|| {
-                        units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048
-                    });
+            DirectionKind::Dynamic {
+                glyph: glyph_opt,
+                markup,
+                subtype,
+            } => {
                 let origin_y = if below {
                     y + STAFF_HEIGHT + spec.dynamics_pos_below
                 } else {
                     y + spec.dynamics_pos_above
                 };
-                out.push(DisplayItem::glyph_mag(
-                    ItemKind::Dynamic,
-                    index,
-                    staff_x(x, x + head_centre - optical, staff_mag),
-                    origin_y,
-                    mag,
-                ));
+                if let Some(markup) = markup.as_deref() {
+                    if !crate::dynamic_text::place_dynamic(
+                        out,
+                        markup,
+                        subtype.as_deref(),
+                        x,
+                        origin_y,
+                        spec,
+                        staff_mag,
+                    ) {
+                        continue;
+                    }
+                } else {
+                    let Some(name) = glyph_opt.as_deref() else {
+                        continue;
+                    };
+                    let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+                        continue;
+                    };
+                    // MuseScore 4.7.4: SMuFL dynamic glyph mag = `dynamicsSize`
+                    // (`styledef.cpp` Sid::dynamicsSize, default 1.0, "percentage
+                    // of the standard size"), scaled by staff magnitude
+                    // (`dom/dynamic.cpp` uses `magS()`). A missing value means the
+                    // default (1.0), never the 10pt text-em formula: that formula
+                    // gave ~516 (half the natural SMuFL size) because a dynamic is
+                    // a music glyph, not text sized by `dynamicsFontSize` (which is
+                    // obsolete since 4.1, `styledef.cpp:1113-1115`).
+                    let size = spec.dynamics_size.unwrap_or(1.0);
+                    let mag = ((size * 1024.0) as i32 * staff_mag / 1024).max(1);
+                    // Use the SMuFL optical centre when the font declares one
+                    // (`dynamicslayout.cpp:87-96`).
+                    let optical = anchor(outline, "opticalCenter")
+                        .map(|(x, _)| units_to_fixed(x) * mag / 1024)
+                        .unwrap_or_else(|| {
+                            units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048
+                        });
+                    out.push(DisplayItem::glyph_mag(
+                        ItemKind::Dynamic,
+                        index,
+                        staff_x(x, x + head_centre - optical, staff_mag),
+                        origin_y,
+                        mag,
+                    ));
+                }
             }
             DirectionKind::Breath { glyph: name } =>
             // Port of `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`):
@@ -5334,12 +5359,14 @@ fn place_directions(
                 snapped_to = Some(index);
             }
         }
+        let is_dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
         let mut moved = 0;
         if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
             // A LilyPond `ChordNames` line keeps one baseline for every
             // symbol: autoplacing each label against the previous one
             // stacked "Am" above "Am" above "Am" in Encantada.
-            moved = autoplace_direction_run(out, start, y, below, &base, spec);
+            let autoplace_base = if is_dynamic { &dynamic_base } else { &base };
+            moved = autoplace_direction_run(out, start, y, below, autoplace_base, spec);
         }
         if matches!(&direction.kind, DirectionKind::RehearsalMark { .. }) {
             if let Some((_, _, _, ref mut baseline)) = last_mark {
@@ -5434,7 +5461,7 @@ fn place_directions(
             }
         }
         let shape = skyline_from_items(&out.items[start..], out, y, spec, true);
-        let dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
+        let dynamic = is_dynamic;
         let expression = matches!(
             direction.kind,
             DirectionKind::StaffText {
@@ -5452,20 +5479,26 @@ fn place_directions(
             let Some(centre) = centre else {
                 continue;
             };
-            let forte = matches!(
-                direction.kind,
-                DirectionKind::Dynamic {
-                    glyph: "dynamicForte"
-                        | "dynamicMF"
-                        | "dynamicFF"
-                        | "dynamicFFF"
-                        | "dynamicFFFF"
-                        | "dynamicFFFFF"
-                        | "dynamicFFFFFF"
-                        | "dynamicSforzando1"
-                        | "dynamicRinforzando"
-                }
-            );
+            let forte = match &direction.kind {
+                DirectionKind::Dynamic { glyph, markup, .. } => match glyph {
+                    Some(glyph) => matches!(
+                        *glyph,
+                        "dynamicForte"
+                            | "dynamicMF"
+                            | "dynamicFF"
+                            | "dynamicFFF"
+                            | "dynamicFFFF"
+                            | "dynamicFFFFF"
+                            | "dynamicFFFFFF"
+                            | "dynamicSforzando1"
+                            | "dynamicRinforzando"
+                    ),
+                    None => markup
+                        .as_deref()
+                        .is_some_and(|markup| markup.ends_with("<sym>dynamicForte</sym>")),
+                },
+                _ => false,
+            };
             attached.push(crate::hairpins::Attached {
                 at: (atom.ordinal, direction.segment),
                 below,
@@ -5478,6 +5511,9 @@ fn place_directions(
             });
         } else {
             hairpin_base.merge(shape.clone());
+        }
+        if !dynamic {
+            dynamic_base.merge(shape.clone());
         }
         base.merge(shape);
     }
