@@ -249,7 +249,13 @@ fn horizontal_anchor(
         .iter()
         .map(|event| (shared_event_x(event, grid, measure_x), event))
         .collect();
-    let header_end = measure_header_end(atom, &events, 0, measure_x);
+    let header_end = measure_header_end(
+        atom,
+        &events,
+        0,
+        measure_x,
+        &crate::header_layout::HeaderStyle::from_page(spec),
+    );
     let first_cr = events.iter().find(|(_, event)| {
         matches!(
             event.kind,

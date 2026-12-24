@@ -39,8 +39,9 @@ use alloc::vec::Vec;
 use scoretk_core::model::StyleSettings;
 
 use crate::atoms::{Atom, AtomKind, MeasureAtom};
+use crate::header_layout::{element_width, HeaderStyle};
 use crate::layout::PageSpec;
-use crate::style::{KEYSIG_ACCIDENTAL_DISTANCE, SP};
+use crate::style::SP;
 
 /// Style values used by `HorizontalSpacing::minHorizontalDistance` for a
 /// start-repeat bar line after a system header, in 1/1024 staff spaces.
@@ -54,6 +55,8 @@ pub(crate) struct StartRepeatStyle {
     pub end_bar_width: i32,
     /// `Sid::endBarDistance` (`styledef.cpp:149`, 0.37 sp).
     pub end_bar_distance: i32,
+    /// Header element widths for the key signature (`key_layout`).
+    pub header: HeaderStyle,
 }
 
 impl StartRepeatStyle {
@@ -68,6 +71,7 @@ impl StartRepeatStyle {
             system_header_time_sig_distance: Self::fixed(style.system_header_time_sig_distance_sp),
             end_bar_width: Self::fixed(style.end_bar_width_sp),
             end_bar_distance: Self::fixed(style.end_bar_distance_sp),
+            header: HeaderStyle::from_style(style),
         }
     }
 
@@ -78,6 +82,7 @@ impl StartRepeatStyle {
             system_header_time_sig_distance: spec.system_header_time_sig_distance,
             end_bar_width: spec.end_bar_width,
             end_bar_distance: spec.end_bar_distance,
+            header: HeaderStyle::from_page(spec),
         }
     }
 }
@@ -92,7 +97,7 @@ fn is_chord_rest(kind: &AtomKind) -> bool {
 /// Right edge of the header events before the first chord/rest of an atom,
 /// and whether the last header segment is a time signature. The x values are
 /// in the atom's own coordinate space (measure-relative before layout).
-pub(crate) fn header_end_of_events(events: &[Atom]) -> (i32, bool) {
+pub(crate) fn header_end_of_events(events: &[Atom], style: &HeaderStyle) -> (i32, bool) {
     let mut end = 0;
     let mut time_sig = false;
     for event in events {
@@ -102,22 +107,17 @@ pub(crate) fn header_end_of_events(events: &[Atom]) -> (i32, bool) {
         if matches!(event.kind, AtomKind::TimeSig { .. }) {
             time_sig = true;
         }
-        // Shared with `measure_header_end` via `open_ends::header_element_width`;
-        // only the spacing after a non-empty key signature keeps its trailing
-        // `KEYSIG_ACCIDENTAL_DISTANCE` (`measurelayout.cpp:1396-1443`).
-        let ink = crate::open_ends::header_element_width(event);
-        let width = match event.kind {
-            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
-            _ => ink,
-        };
-        end = end.max(event.x + width);
+        // `getMeasureStartEndPos` (`measurelayout.cpp:1396-1443`) uses the
+        // segment's ink right; the key run carries no trailing gap.
+        let ink = element_width(event, style);
+        end = end.max(event.x + ink);
     }
     (end, time_sig)
 }
 
 /// Same, from a completed [`MeasureAtom`].
-pub(crate) fn header_end(atom: &MeasureAtom) -> (i32, bool) {
-    header_end_of_events(&atom.events)
+pub(crate) fn header_end(atom: &MeasureAtom, style: &HeaderStyle) -> (i32, bool) {
+    header_end_of_events(&atom.events, style)
 }
 
 /// Left edge of a start-repeat bar line whose preceding header segment ends at
@@ -215,7 +215,7 @@ pub(crate) fn adjust_system_opening(
             continue;
         };
         common_header = common_header.max(atom.header_width);
-        let (end, is_time) = header_end(atom);
+        let (end, is_time) = header_end(atom, &style.header);
         header_right = header_right.max(end);
         time_sig |= is_time;
     }
@@ -242,6 +242,8 @@ pub(crate) fn opening_width(
     all: &[Vec<MeasureAtom>],
     measure: usize,
     style: StartRepeatStyle,
+    header_style: &HeaderStyle,
+    begin_bar: bool,
 ) -> Option<i32> {
     if !all
         .iter()
@@ -262,7 +264,7 @@ pub(crate) fn opening_width(
         if let Some(segment) = start_key {
             crate::system_header::drop_start_key(&mut source, segment);
         }
-        augmented.push(source.with_system_header());
+        augmented.push(source.with_system_header(header_style, begin_bar));
     }
     let common = augmented
         .iter()
@@ -288,7 +290,7 @@ pub(crate) fn opening_width(
     let mut header_right = 0;
     let mut time_sig = false;
     for atom in &augmented {
-        let (end, is_time) = header_end(atom);
+        let (end, is_time) = header_end(atom, &style.header);
         header_right = header_right.max(end);
         time_sig |= is_time;
     }
