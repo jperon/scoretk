@@ -5623,3 +5623,68 @@ Tests : `crates/scoretk-engrave/tests/measure_number_style.rs`
 Contrôle rendu : moonlight/timesig-05/voices centrés comme
 `oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
 comme les références 4.7.4.
+
+## 92. Slur collision avoidance
+
+Port complet de l'évitement de collisions des liaisons d'expression
+(`SlurTieLayout::computeBezier(SlurSegment*)`, `avoidCollisions` et leurs
+auxiliaires) dans `crates/scoretk-engrave/src/slur_collisions.rs`.
+
+- **Source** (`rendering/score/slurtielayout.cpp:888-1476, 2723-2887`) :
+  `adjustEndPoints` (recadrage des extrémités hors des marges de lignes de
+  portée) avant et après la boucle ; repère tourné, `computeShoulderHeight`,
+  points de contrôle par défaut ; `avoidCollisions` : 20 points le long de la
+  Bézier de dégagement (`computeArcClearance`), 19 rectangles en sections
+  gauche/milieu/droite, 30 itérations au plus, itérations paires qui
+  déplacent les points de contrôle (`SHAPE_PREFER_CENTER_FACTOR` 2),
+  impaires qui déplacent les extrémités (`computeAdjustmentBalance`,
+  `computeAdjustmentStep`, réduction d'inclinaison à 5° au-delà de 8 sp),
+  puis les deux règles « non-ugliness » (hauteur relative et tangente).
+  `getSegmentShapes`/`getSegmentShape` : segments de la liaison (premier
+  `ChordRest` du système si l'extrémité est coupée par un saut de système,
+  dernier segment sinon), exclusions (éléments du `startCR`, articulations du
+  `endCR`, autres voix au même tick, voix intérieures, altérations
+  d'ornement des extrémités, éléments déplacés sur une autre portée),
+  `addMinClearanceToShapes` (note 0,4 sp, articulation/ornement 0,2 sp, reste
+  0,1 sp, sans marge sur les éléments dont le parent est le `ChordRest`
+  d'extrémité) et `hasArticulationAbove` (signe non proche ou ornement du
+  côté de la liaison). L'arithmétique est en `f64` avec seulement
+  `+ - × ÷` (racine par Newton), donc identique sur toutes les plateformes.
+- **Ancres** (`slurPos`, `slurtielayout.cpp:568, 704`) : le curseur de
+  `resolve` (`curves.rs`) plaçait les extrémités côté tête au bord du
+  glyphe (`head_right`/`head_left`) et à 0,5 sp du centre ; il les place
+  maintenant au centre de la tête (`hw / 2 + bboxXShift`,
+  `dom/note.cpp:1102-1106`) et à 0,9 sp, comme la référence 4.7.4. Les
+  liaisons de prolongation gardent leur code (bords et 0 sp) et restent
+  inchangées à l'octet.
+- **Obstacles** : les boîtes viennent des `DisplayItem` déjà posés pour le
+  système (têtes, altérations, points, hampes à leur largeur, crochets,
+  silences, trémolos) et des signes déjà placés (`EventSigns`, articulations
+  et ornements) ; les hampes déplacées sur une autre portée sont ignorées
+  comme dans `Segment::createShape(staffIdx)`. Les ligatures ne sont pas
+  dans `Segment::staffShape` en 4.7.4 : elles ne sont volontairement pas
+  ajoutées. Quand la liste d'affichage est vide (tests unitaires directs de
+  `place_system`), têtes et hampes sont reconstruites depuis les atomes.
+  Le résultat est rendu dans le `DisplayItem::Curve` de la liaison : la
+  ligne d'horizon, le dégagement des articulations (`clear_slurs`) et
+  `PlacedSlur` voient donc les extrémités déplacées.
+- **Limites** : les liaisons (formes de `Tie` de `getSegmentShape`), la
+  seconde portée des liaisons croisées (`crossStaffSlur`), les boîtes des
+  clefs/chiffres de mesure/armures et la magnitude de portée ne sont pas
+  prises en compte ; `stemFloated` et `isEndPointsEdited` sont supposés
+  faux (pas de poignées éditées dans le modèle). L'inclinaison des hampes
+  est celle du graveur : sur les arpèges cross-staff des mesures 31, 32 et 34
+  de `moonlight`, nos hampes/ligatures sont plus hautes que celles de
+  MuseScore 4.7.4, ce qui décale un peu la courbe.
+- **Mesures** (`arcs.py`, témoins moonlight pages 1-5, signe-articulations,
+  timesig-05) : médiane d'écart de profondeur 0,09 sp (contre 0,73 avant) ;
+  sur les liaisons de longueur concordante à 2 sp près, il reste trois
+  écarts > 0,5 sp : mesures 31 et 32 de `moonlight-3` (1,00 et 0,78 sp) et
+  la longue liaison de la mesure 34 (0,68 sp), tous dus aux hampes/ligatures
+  plus hautes ci-dessus ; `signe-articulations` 1,09/1,06 et -1,32/-1,33 sp,
+  `timesig-05` 2,70/2,79 sp. Les `Tie` sont inchangées à l'octet.
+- **Tests** : `crates/scoretk-engrave/tests/slur_collisions.rs` (liaison
+  sans obstacle à l'octet, obstacle au milieu qui approfondit la courbe,
+  obstacle à gauche qui relève l'extrémité, liaison vers le bas symétrique) ;
+  `curves.rs` : ancres côté tête et dégagement d'une hampe intermédiaire
+  adaptés aux règles citées.
