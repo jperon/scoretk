@@ -182,6 +182,10 @@ pub enum AtomKind {
         /// (`measurelayout.cpp:1501-1512`). A plain whole rest is not.
         measure: bool,
     },
+    /// One-measure repeat sign (`MeasureRepeat`, `tlayout.cpp:3846-3903`):
+    /// a synthetic measure rest replaced by `repeat1Bar` and centred like a
+    /// full-measure rest (`measurelayout.cpp:1473-1479, 1501-1514`).
+    MeasureRepeat,
 }
 
 /// One syllable attached to a chord/rest (`LyricsLayout::layout`,
@@ -3094,6 +3098,9 @@ fn compute_staff(
     while let Some(&measure_index) = indices.get(position) {
         let measure = &score.measures[measure_index];
         let ordinal = measure_index;
+        let repeat_one_bar =
+            crate::measure_repeat::is_one_bar_repeat(score, measure_index, staff_index);
+        let mut repeat_placed = false;
         // `writeMeasureTracks` ranks the `ChordRest`s of each voice including
         // rests. The rank is the one embedded in every stable note id.
         let mut chord_ranks = [0usize; 4];
@@ -3154,34 +3161,35 @@ fn compute_staff(
         // The first chord's shape can extend one head width to the left when
         // `layoutChords2` mirrors a second (`chordlayout.cpp:2309-2410`);
         // `barNoteDistance` alone would put that head on the bar line.
-        let first_seconds = measure
-            .segments
-            .iter()
-            .find(|segment| segment.kind == SegmentType::ChordRest)
-            .and_then(|segment| {
-                segment
-                    .iter_elements()
-                    .filter(|(track, _)| track.staff().index() == staff_index)
-                    .find_map(|(_, item)| match item {
-                        SegmentItem::ChordRest(cr) => match &cr.kind {
-                            ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+        let first_seconds = !repeat_one_bar
+            && measure
+                .segments
+                .iter()
+                .find(|segment| segment.kind == SegmentType::ChordRest)
+                .and_then(|segment| {
+                    segment
+                        .iter_elements()
+                        .filter(|(track, _)| track.staff().index() == staff_index)
+                        .find_map(|(_, item)| match item {
+                            SegmentItem::ChordRest(cr) => match &cr.kind {
+                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                _ => None,
+                            },
                             _ => None,
-                        },
-                        _ => None,
-                    })
-            })
-            .is_some_and(|(chord, duration)| {
-                has_seconds(&note_atoms(
-                    chord,
-                    score,
-                    duration,
-                    bottom,
-                    inverse,
-                    extra,
-                    None,
-                    NoteIdentity::default(),
-                ))
-            });
+                        })
+                })
+                .is_some_and(|(chord, duration)| {
+                    has_seconds(&note_atoms(
+                        chord,
+                        score,
+                        duration,
+                        bottom,
+                        inverse,
+                        extra,
+                        None,
+                        NoteIdentity::default(),
+                    ))
+                });
         // A repeat bar sitting at this measure's left edge (a start repeat
         // drawn as the previous measure's end bar, or an end repeat carried
         // over from the previous measure) is wider than a thin bar: the first
@@ -3212,35 +3220,36 @@ fn compute_staff(
         }
         // The same mirrored second at a measure's last chord extends its
         // shape one head width to the right when the chord has a down stem.
-        let last_seconds = measure
-            .segments
-            .iter()
-            .rev()
-            .find(|segment| segment.kind == SegmentType::ChordRest)
-            .and_then(|segment| {
-                segment
-                    .iter_elements()
-                    .filter(|(track, _)| track.staff().index() == staff_index)
-                    .find_map(|(_, item)| match item {
-                        SegmentItem::ChordRest(cr) => match &cr.kind {
-                            ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+        let last_seconds = !repeat_one_bar
+            && measure
+                .segments
+                .iter()
+                .rev()
+                .find(|segment| segment.kind == SegmentType::ChordRest)
+                .and_then(|segment| {
+                    segment
+                        .iter_elements()
+                        .filter(|(track, _)| track.staff().index() == staff_index)
+                        .find_map(|(_, item)| match item {
+                            SegmentItem::ChordRest(cr) => match &cr.kind {
+                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                _ => None,
+                            },
                             _ => None,
-                        },
-                        _ => None,
-                    })
-            })
-            .is_some_and(|(chord, duration)| {
-                has_seconds(&note_atoms(
-                    chord,
-                    score,
-                    duration,
-                    bottom,
-                    inverse,
-                    extra,
-                    None,
-                    NoteIdentity::default(),
-                ))
-            });
+                        })
+                })
+                .is_some_and(|(chord, duration)| {
+                    has_seconds(&note_atoms(
+                        chord,
+                        score,
+                        duration,
+                        bottom,
+                        inverse,
+                        extra,
+                        None,
+                        NoteIdentity::default(),
+                    ))
+                });
         let mut events = Vec::new();
         let mut repeat_anchor = 0i32;
         let mut spring = 0;
@@ -3497,51 +3506,57 @@ fn compute_staff(
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
         for (segment_number, segment) in measure.segments.iter().enumerate() {
-            let prev_stem_up = last_stem_up;
-            let prev_beamed = last_beamed;
-            if !seen_chordrest
-                && segment.kind == SegmentType::ChordRest
-                && measure.start_bar_line.is_repeat_start()
-            {
-                let inc = after_repeat_x(
-                    repeat_anchor,
-                    bar_code(measure.start_bar_line).0,
-                    bar_note_distance,
-                );
-                if inc > x {
-                    x = inc;
+            let seg = segment_number as u16;
+            // A one-bar repeat replaces every copied chord/rest on its staff
+            // with one measure-rest-like sign (`measurelayout.cpp:1473-1514`).
+            let repeat_skip =
+                repeat_one_bar && segment.kind == SegmentType::ChordRest && repeat_placed;
+            if !repeat_skip {
+                let prev_stem_up = last_stem_up;
+                let prev_beamed = last_beamed;
+                if !seen_chordrest
+                    && segment.kind == SegmentType::ChordRest
+                    && measure.start_bar_line.is_repeat_start()
+                {
+                    let inc = after_repeat_x(
+                        repeat_anchor,
+                        bar_code(measure.start_bar_line).0,
+                        bar_note_distance,
+                    );
+                    if inc > x {
+                        x = inc;
+                    }
                 }
-            }
-            if segment.kind == SegmentType::ChordRest {
-                seen_chordrest = true;
-            }
-            let is_cr = segment.kind == SegmentType::ChordRest;
-            let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
-            let curr_stem_up = if is_cr {
-                first_chord_stem_up(segment, score, staff_index, bottom, tick, &voice_spans)
-            } else {
-                None
-            };
-            let curr_beamed =
-                is_cr && (0..4usize).any(|voice| beamed_for_segment[voice][segment_number]);
-            last_stem_up = curr_stem_up;
-            last_beamed = curr_beamed;
-            if is_cr {
-                if let (Some(prev_up), Some(curr_up)) = (prev_stem_up, curr_stem_up) {
-                    let beamed_pair = prev_beamed && curr_beamed;
-                    if !beamed_pair && prev_up != curr_up {
-                        if prev_up && !curr_up {
-                            x -= STEM_SPACING_CORRECTION;
-                        } else {
-                            x += STEM_SPACING_CORRECTION;
+                if segment.kind == SegmentType::ChordRest {
+                    seen_chordrest = true;
+                }
+                let is_cr = segment.kind == SegmentType::ChordRest;
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                let curr_stem_up = if is_cr {
+                    first_chord_stem_up(segment, score, staff_index, bottom, tick, &voice_spans)
+                } else {
+                    None
+                };
+                let curr_beamed =
+                    is_cr && (0..4usize).any(|voice| beamed_for_segment[voice][segment_number]);
+                last_stem_up = curr_stem_up;
+                last_beamed = curr_beamed;
+                if is_cr {
+                    if let (Some(prev_up), Some(curr_up)) = (prev_stem_up, curr_stem_up) {
+                        let beamed_pair = prev_beamed && curr_beamed;
+                        if !beamed_pair && prev_up != curr_up {
+                            if prev_up && !curr_up {
+                                x -= STEM_SPACING_CORRECTION;
+                            } else {
+                                x += STEM_SPACING_CORRECTION;
+                            }
                         }
                     }
                 }
+                segment_bases.push(x);
+                segment_minima.push(0);
+                segment_text_minima.push(0);
             }
-            segment_bases.push(x);
-            segment_minima.push(0);
-            segment_text_minima.push(0);
-            let seg = segment_number as u16;
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
             // attached to a segment and a track, so its x is this segment's
             // shared x and it belongs to the staff of its track
@@ -3551,6 +3566,15 @@ fn compute_staff(
                 if annotation.track().staff().index() != staff_index
                     || !annotation.annotation.visible()
                 {
+                    continue;
+                }
+                if crate::measure_repeat::annotation_is_copied(
+                    score,
+                    measure_index,
+                    staff_index,
+                    segment.tick,
+                    &annotation.annotation,
+                ) {
                     continue;
                 }
                 match &annotation.annotation {
@@ -3742,6 +3766,28 @@ fn compute_staff(
                     }
                     _ => {}
                 }
+            }
+            if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
+                repeat_placed = true;
+                let measure_ticks = measure.len.ticks(1920) as i32;
+                let seg_stretch =
+                    crate::spacing::duration_stretch(style.measure_spacing, measure_ticks, 480);
+                let natural_width = QUARTER_NOTE_SPACE * seg_stretch
+                    / ((style.spacing_density * SP as f64) as i32).max(1);
+                events.push(crate::measure_repeat::atom(
+                    measure,
+                    ordinal,
+                    staff_index,
+                    seg,
+                    x,
+                    measure_ticks,
+                ));
+                spring += seg_stretch;
+                x += natural_width;
+                continue;
+            }
+            if repeat_skip {
+                continue;
             }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
@@ -5021,6 +5067,30 @@ fn compute_staff(
                 }
             }
         }
+        if repeat_one_bar && !repeat_placed {
+            // A mark on a measure without chord/rest segments still draws its
+            // sign, as a synthetic full-measure rest (`measurelayout.cpp:1473-
+            // 1514`).
+            let measure_ticks = measure.len.ticks(1920) as i32;
+            let seg_stretch =
+                crate::spacing::duration_stretch(style.measure_spacing, measure_ticks, 480);
+            let natural_width = QUARTER_NOTE_SPACE * seg_stretch
+                / ((style.spacing_density * SP as f64) as i32).max(1);
+            let seg = u16::try_from(segment_bases.len()).unwrap_or(u16::MAX);
+            segment_bases.push(x);
+            segment_minima.push(0);
+            segment_text_minima.push(0);
+            events.push(crate::measure_repeat::atom(
+                measure,
+                ordinal,
+                staff_index,
+                seg,
+                x,
+                measure_ticks,
+            ));
+            spring += seg_stretch;
+            x += natural_width;
+        }
         // The clef copied from the end of the MMRest's last underlying
         // measure is drawn at the MMRest end, before its closing bar line
         // (`measurelayout.cpp:277-301`).
@@ -5152,10 +5222,11 @@ pub fn staff_has_notes(atoms: &[MeasureAtom], first: usize, count: usize) -> boo
         .iter()
         .any(|measure| {
             measure.events.iter().any(|event| {
-                event
-                    .chord
-                    .as_ref()
-                    .is_some_and(|chord| !chord.notes.is_empty())
+                matches!(event.kind, AtomKind::MeasureRepeat)
+                    || event
+                        .chord
+                        .as_ref()
+                        .is_some_and(|chord| !chord.notes.is_empty())
             })
         })
 }
@@ -5229,6 +5300,15 @@ pub(crate) fn inject_system_directions(
                         .position(|info| info.index == staff.index())
                         .is_some_and(|position| system.visible_staves.contains(&position));
                     if !annotation.annotation.visible() || staff.index() == top_index || laid_out {
+                        continue;
+                    }
+                    if crate::measure_repeat::annotation_is_copied(
+                        score,
+                        atom.ordinal,
+                        staff.index(),
+                        segment.tick,
+                        &annotation.annotation,
+                    ) {
                         continue;
                     }
                     let Some((kind, placement)) = system_direction(&annotation.annotation) else {
@@ -5431,7 +5511,10 @@ pub fn compute_with_metrics(
                 continue;
             };
             for spanner in &score.spanners {
-                if spanner.kind != SpannerType::Volta || !spanner.visible {
+                if spanner.kind != SpannerType::Volta
+                    || !spanner.visible
+                    || crate::measure_repeat::spanner_is_copied(score, spanner)
+                {
                     continue;
                 }
                 let Some(text) = spanner.text.as_deref().filter(|text| !text.is_empty()) else {

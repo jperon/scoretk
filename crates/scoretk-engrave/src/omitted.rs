@@ -188,8 +188,7 @@ impl Walk<'_> {
         let start = measure.start_tick;
         if measure
             .measure_repeat
-            .as_ref()
-            .is_some_and(|mark| self.staff_shown(mark.staff.index()))
+            .is_some_and(|mark| mark.count != 1 && self.staff_shown(mark.staff.index()))
         {
             self.lose_global(Layers::METRIC, "measure-repeat", Some(start));
         }
@@ -210,6 +209,15 @@ impl Walk<'_> {
         }
         for segment in &measure.segments {
             for annotation in &segment.annotations {
+                if crate::measure_repeat::annotation_is_copied(
+                    score,
+                    index,
+                    annotation.track.staff().index(),
+                    segment.tick,
+                    &annotation.annotation,
+                ) {
+                    continue;
+                }
                 self.annotation(
                     index,
                     &segment.annotations,
@@ -228,6 +236,11 @@ impl Walk<'_> {
                 let tick = segment.tick;
                 match item {
                     SegmentItem::ChordRest(cr) => {
+                        if crate::measure_repeat::is_one_bar_repeat(score, index, staff) {
+                            // Replaced by the one-bar repeat sign, not an
+                            // omitted element.
+                            continue;
+                        }
                         // Lyrics and tuplets are drawn.
                         match &cr.kind {
                             ChordRestKind::Chord(chord) => {
@@ -614,7 +627,11 @@ impl Walk<'_> {
         for spanner in &score.spanners {
             let start = spanner.start.tick;
             let track = spanner.start.track;
-            if !spanner.visible || start >= to || spanner.end.tick < from {
+            if !spanner.visible
+                || start >= to
+                || spanner.end.tick < from
+                || crate::measure_repeat::spanner_is_copied(score, spanner)
+            {
                 continue;
             }
             let (layer, item) = match &spanner.kind {

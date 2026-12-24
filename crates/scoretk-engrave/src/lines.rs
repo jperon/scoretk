@@ -165,7 +165,10 @@ fn text_symbols(text: &str) -> Vec<u16> {
 pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
     let mut id = 0;
     for spanner in &score.spanners {
-        if !spanner.visible || spanner.start.track.staff().index() != staff {
+        if !spanner.visible
+            || spanner.start.track.staff().index() != staff
+            || crate::measure_repeat::spanner_is_copied(score, spanner)
+        {
             continue;
         }
         let tick = spanner.end.tick;

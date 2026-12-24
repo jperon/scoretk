@@ -97,6 +97,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             || !spanner.visible
             || spanner.start.track.staff().index() != staff
             || spanner.end.track.staff().index() != staff
+            || crate::measure_repeat::spanner_is_copied(score, spanner)
         {
             continue;
         }
