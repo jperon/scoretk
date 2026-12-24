@@ -30,6 +30,7 @@ use super::annotation::Placement;
 use super::fraction::Tick;
 use super::hairpin::Hairpin;
 use super::ids::Track;
+use super::measure_number::AlignH;
 use super::notation::SpannerNotation;
 use super::repeat::VoltaInfo;
 use super::text::RichText;
@@ -234,6 +235,73 @@ impl Default for LineFont {
     }
 }
 
+/// Alignement vertical d'un texte (`AlignV`, `engraving/types/types.h`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlignV {
+    /// Bord supérieur du texte sur le point d'ancrage.
+    Top,
+    /// Centre vertical du texte sur le point d'ancrage (`center`).
+    #[default]
+    VCenter,
+    /// Bord inférieur du texte sur le point d'ancrage.
+    Bottom,
+    /// Ligne de base sur le point d'ancrage (`baseline`).
+    Baseline,
+}
+
+/// Alignement d'un texte (`Align` : horizontal et vertical).
+///
+/// Correspond à `Align` (`engraving/types/types.h`) et à sa sérialisation
+/// `horizontal,vertical` (`TConv::toXml(Align)`, `types/typesconv.cpp:695`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextAlign {
+    pub horizontal: AlignH,
+    pub vertical: AlignV,
+}
+
+impl TextAlign {
+    /// Valeur par défaut du style `textLineTextAlign` (`left,center`,
+    /// `styledef.cpp:1448`).
+    pub const LEFT_VCENTER: Self = Self {
+        horizontal: AlignH::Left,
+        vertical: AlignV::VCenter,
+    };
+
+    /// Lit `"horizontal,vertical"` (`TConv::fromXml(Align)`,
+    /// `types/typesconv.cpp:703-715`).
+    pub fn from_mcsx(value: &str) -> Self {
+        let mut parts = value.trim().split(',');
+        let horizontal = match parts.next().map(str::trim) {
+            Some("right") => AlignH::Right,
+            Some("center") => AlignH::HCenter,
+            Some("justify") => AlignH::Justify,
+            _ => AlignH::Left,
+        };
+        let vertical = match parts.next().map(str::trim) {
+            Some("top") => AlignV::Top,
+            Some("bottom") => AlignV::Bottom,
+            Some("baseline") => AlignV::Baseline,
+            _ => AlignV::VCenter,
+        };
+        Self {
+            horizontal,
+            vertical,
+        }
+    }
+}
+
+/// Décalages d'un segment de ligne (`<Segment>` d'une `SLine`,
+/// `TWrite::writeProperties(const SLine*)`, `rw/write/twrite.cpp:1628-1639`).
+///
+/// `offset` est le décalage de l'ensemble du segment, `off2` celui de sa
+/// seconde extrémité (`SpannerSegment::pos2()`, `dom/spanner.h:78`), en
+/// espaces de portée.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineSegmentOffsets {
+    pub offset: (f64, f64),
+    pub off2: (f64, f64),
+}
+
 /// Informations propres à une ligne de texte (`TextLine`).
 ///
 /// Correspond à `TextLineBase` (`engraving/dom/textlinebase.h`), réduit aux
@@ -246,6 +314,12 @@ pub struct TextLineInfo {
     pub begin_text: Option<RichText>,
     /// Texte de fin (`endText`).
     pub end_text: Option<RichText>,
+    /// Alignement du texte de début (`beginTextAlign`).
+    pub begin_text_align: TextAlign,
+    /// Alignement du texte de fin (`endTextAlign`).
+    pub end_text_align: TextAlign,
+    /// Décalages du segment (`<Segment>`), absents des fichiers non déplacés.
+    pub segment_offsets: Option<LineSegmentOffsets>,
     /// Vrai si la ligne appartient au système (`system="only-top"`).
     pub system: bool,
     /// Placement (`above` par défaut).
@@ -272,6 +346,9 @@ impl Default for TextLineInfo {
             line_visible: true,
             begin_text: None,
             end_text: None,
+            begin_text_align: TextAlign::LEFT_VCENTER,
+            end_text_align: TextAlign::LEFT_VCENTER,
+            segment_offsets: None,
             system: false,
             placement: super::annotation::Placement::Above,
             line_style: TextLineStyle::Solid,

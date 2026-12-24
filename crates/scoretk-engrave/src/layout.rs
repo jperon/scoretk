@@ -4802,6 +4802,7 @@ fn place_directions(
     part: usize,
     spec: &PageSpec,
     base: &Skyline,
+    ink_base: &Skyline,
     staff_mag: i32,
     staff_start: usize,
     phase: DirectionPhase,
@@ -4847,6 +4848,7 @@ fn place_directions(
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
+    let directions_start = out.items.len();
     // The last framed mark, for a tempo on the same segment: MuseScore's
     // reference places that tempo to the right of the mark, on its line
     // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
@@ -5069,6 +5071,26 @@ fn place_directions(
                     spec,
                     true,
                 ));
+            }
+            // Text lines (all other spanners) follow the dynamics and
+            // hairpins, before measure numbers, ottavas and pedals
+            // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1278`).
+            // They use the staff ink without the measure numbers, which are
+            // laid out after them in MuseScore.
+            if phase != DirectionPhase::AfterVolta
+                && atoms[system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| !atom.text_lines.is_empty())
+            {
+                let mut text_skyline = ink_base.clone();
+                let placed: Vec<DisplayItem> = out.items[directions_start..]
+                    .iter()
+                    .copied()
+                    .filter(|item| item.kind != ItemKind::Harmony)
+                    .collect();
+                text_skyline.merge(skyline_from_items(&placed, out, y, spec, true));
+                let drawn = crate::text_lines::place_system(out, &hairpin_page, &text_skyline);
+                base.merge(skyline_from_items(&out.items[drawn], out, y, spec, true));
             }
             // Ottavas and pedals follow the hairpins of the whole system
             // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294`).
@@ -6190,6 +6212,9 @@ pub fn build_page_with_skylines(
                 false,
             );
             crate::cross_staff::merge_moved(&mut base, &out, &moved, position, y, spec, false);
+            // Staff ink without the system prefix, for text lines: MuseScore
+            // lays them out before the measure numbers (`systemlayout.cpp:1278`).
+            let ink_base = base.clone();
             // The measure number is a system-level item drawn before the
             // staves. It must join the first staff's north skyline: the
             // framed rehearsal mark of that staff is autoplaced against it
@@ -6218,6 +6243,7 @@ pub fn build_page_with_skylines(
                 part,
                 spec,
                 &base,
+                &ink_base,
                 staff_mag,
                 staff_start,
                 if has_volta {
@@ -6402,6 +6428,7 @@ pub fn build_page_with_skylines(
                     part,
                     spec,
                     &late_base,
+                    &ink_base,
                     staff_mag,
                     staff_start,
                     DirectionPhase::AfterVolta,
