@@ -94,6 +94,32 @@ pub struct PedalInfo {
 }
 
 impl PedalInfo {
+    /// `Sid::pedalText`, the start sign of a pedal without a begin hook.
+    pub const PED_SYMBOL: &'static str = "<sym>keyboardPedalPed</sym>";
+
+    /// `Sid::pedalRosetteEndText`, the end sign of a pedal without a line.
+    pub const STAR_SYMBOL: &'static str = "<sym>keyboardPedalUp</sym>";
+
+    /// Style default of the begin text since MuseScore 4.20
+    /// (`Pedal::getPropertyStyle`, `pedalText` or `pedalHookText`).
+    pub fn default_begin_text(begin_hook: HookType) -> &'static str {
+        if begin_hook == HookType::None {
+            Self::PED_SYMBOL
+        } else {
+            ""
+        }
+    }
+
+    /// Style default of the end text since MuseScore 4.20
+    /// (`Pedal::getPropertyStyle`, `pedalEndText` or `pedalRosetteEndText`).
+    pub fn default_end_text(line_visible: bool) -> &'static str {
+        if line_visible {
+            ""
+        } else {
+            Self::STAR_SYMBOL
+        }
+    }
+
     /// Pédale dessinée par défaut : trait visible, aucun texte, en dessous.
     pub fn new() -> Self {
         Self {

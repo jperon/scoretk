@@ -159,17 +159,15 @@ pub(crate) fn read_half(
         .and_then(|node| node.child("hairpinCircledTip"))
         .and_then(Element::int)
         .is_some_and(|value| value != 0);
-    hairpin.placement = match payload
-        .and_then(|node| node.child("direction"))
-        .map(Element::text)
-    {
-        Some("up") => Placement::Above,
-        _ => Placement::Below,
-    };
+    for child in payload.iter().flat_map(|node| &node.children) {
+        if matches!(child.name.as_str(), "placement" | "direction") {
+            crate::read::set_hairpin_side(&mut hairpin, child.text().trim());
+        }
+    }
     hairpin.begin_text = payload
         .and_then(|node| node.child("beginText"))
         .map(|node| node.text.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(|| crate::read::default_hairpin_text(kind, hairpin.line));
     hairpin.end_text = payload
         .and_then(|node| node.child("endText"))
         .map(|node| node.text.clone())

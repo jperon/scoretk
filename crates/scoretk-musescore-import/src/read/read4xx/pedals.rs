@@ -76,27 +76,39 @@ pub(crate) struct Half {
 }
 
 /// Lit une moitié de `<Spanner type="Pedal">`, ou `None` pour un autre type.
+///
+/// `version` est celle du fichier : avant 4.20, un texte absent est vide
+/// (`read400/tread.cpp` et `read410/tread.cpp`, `TRead::read(Pedal*)`) ;
+/// ensuite il prend le défaut du style.
 pub(crate) fn read_half(
     element: &Element,
     measure: usize,
     tick: Tick,
     track: Track,
+    version: u32,
 ) -> Option<Half> {
     if element.attr("type") != Some("Pedal") {
         return None;
     }
     let payload = element.child("Pedal");
     let mut info = PedalInfo::new();
+    let mut begin_text = None;
+    let mut end_text = None;
     if let Some(payload) = payload {
         for child in &payload.children {
             match child.name.as_str() {
-                "beginText" => info.begin_text = child.text().to_owned(),
-                "endText" => info.end_text = child.text().to_owned(),
+                "beginText" => begin_text = Some(child.text().to_owned()),
+                "endText" => end_text = Some(child.text().to_owned()),
                 "lineVisible" => {
                     info.line_visible = child.int().is_none_or(|value| value != 0);
                 }
                 "beginHookType" => {
                     info.begin_hook = HookType::from_mcsx(child.int().unwrap_or(0) as i32);
+                    // `TRead::read(Pedal*)` de `read410` et `read460` : un
+                    // crochet de début efface le texte lu avant lui.
+                    if version >= 410 && info.begin_hook != HookType::None {
+                        begin_text = Some(String::new());
+                    }
                 }
                 "endHookType" => {
                     info.end_hook = HookType::from_mcsx(child.int().unwrap_or(0) as i32);
@@ -112,6 +124,15 @@ pub(crate) fn read_half(
             }
         }
     }
+    let styled = version >= 420;
+    info.begin_text = begin_text.unwrap_or_else(|| match styled {
+        true => PedalInfo::default_begin_text(info.begin_hook).to_owned(),
+        false => String::new(),
+    });
+    info.end_text = end_text.unwrap_or_else(|| match styled {
+        true => PedalInfo::default_end_text(info.line_visible).to_owned(),
+        false => String::new(),
+    });
     let visible = payload
         .and_then(|node| node.child("visible"))
         .and_then(Element::int)

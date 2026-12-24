@@ -339,6 +339,8 @@ fn only_the_line_forms_of_a_hairpin_are_listed() {
     assert!(listed(Hairpin::new()).is_empty());
     let mut line = Hairpin::new();
     line.line = true;
+    assert!(listed(line.clone()).is_empty());
+    line.begin_text = "<sym>dynamicForte</sym>".into();
     assert_eq!(listed(line), ["hairpin"]);
     let mut text = Hairpin::new();
     text.begin_text = "cresc.".into();

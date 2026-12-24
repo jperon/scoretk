@@ -28,12 +28,12 @@
 
 use scoretk_core::model::tpc;
 use scoretk_core::model::{
-    Annotation, Arpeggio, Articulation, BarLine, BarLineType, BeamMode, Breath, Chord, ChordRest,
-    Clef, Duration, DurationType, Fermata, FiguredBass, Fingering, Fraction, GraceChord, Hairpin,
-    HairpinType, Harmony, Instrument, Key, KeyMode, KeySig, Lyrics, Note, NoteHeadGroup,
-    NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame, SegmentItem, SpannerNotation,
-    StaffText, StemDirection, SwingUnit, Tempo, TempoKind, TextLineInfo, TimeSig, TimeSigType,
-    Tremolo, TremoloBar, TremoloKind, Tuplet, TupletNumberType, VoltaInfo,
+    Annotation, Arpeggio, Articulation, ArticulationAnchor, BarLine, BarLineType, BeamMode, Breath,
+    Chord, ChordRest, Clef, Duration, DurationType, Fermata, FiguredBass, Fingering, Fraction,
+    GraceChord, Hairpin, HairpinType, Harmony, Instrument, Key, KeyMode, KeySig, Lyrics, Note,
+    NoteHeadGroup, NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame, SegmentItem,
+    SpannerNotation, StaffText, StemDirection, SwingUnit, Tempo, TempoKind, TextLineInfo, TimeSig,
+    TimeSigType, Tremolo, TremoloBar, TremoloKind, Tuplet, TupletNumberType, VoltaInfo,
 };
 
 use crate::names;
@@ -391,7 +391,9 @@ fn write_articulation(xml: &mut XmlWriter, articulation: &Articulation) {
         &names::articulation(&articulation.kind, articulation.up),
     );
     let anchor = names::articulation_anchor(articulation.anchor);
-    if anchor != 0 {
+    // La balise `<anchor>` est omise pour AUTO (valeur 2) ; elle est écrite
+    // dans les autres cas, y compris pour la valeur 0 (TOP).
+    if articulation.anchor != ArticulationAnchor::Auto {
         xml.tag("anchor", &anchor.to_string());
     }
     if !articulation.visible {
@@ -1387,14 +1389,16 @@ pub(crate) fn write_hairpin(
     if hairpin.niente {
         xml.tag("hairpinCircledTip", "1");
     }
-    xml.tag(
-        "direction",
-        match hairpin.placement {
-            Placement::Above => "up",
-            Placement::Below => "down",
-        },
-    );
-    if !hairpin.begin_text.is_empty() {
+    // Without the tag the side stays automatic.
+    match hairpin.placement {
+        Placement::Above => xml.tag("direction", "up"),
+        Placement::Below if hairpin.explicit_placement => xml.tag("direction", "down"),
+        Placement::Below => {}
+    }
+    // Only a text differing from the style default is written; a line without
+    // text says so, or it would read back with the default.
+    let default = hairpin.line.then(|| Hairpin::line_text(kind, false));
+    if default.map_or(!hairpin.begin_text.is_empty(), |d| hairpin.begin_text != d) {
         xml.tag("beginText", &hairpin.begin_text);
     }
     if !hairpin.end_text.is_empty() {
@@ -1432,18 +1436,21 @@ fn word_font_style(bold: bool, italic: bool) -> &'static str {
 /// Écrit la charge d'une pédale.
 pub(crate) fn write_pedal(xml: &mut XmlWriter, pedal: &PedalInfo, visible: bool) {
     xml.start_element("Pedal", &[]);
-    if !pedal.begin_text.is_empty() {
-        xml.tag("beginText", &pedal.begin_text);
-    }
-    if !pedal.end_text.is_empty() {
-        xml.tag("endText", &pedal.end_text);
-    }
+    // Ordre de `TWrite::write(const Pedal*)` : les crochets et le trait
+    // avant les textes, sinon un crochet de début efface le texte relu.
+    xml.tag("endHookType", &names::hook_type(pedal.end_hook).to_string());
     xml.tag("lineVisible", if pedal.line_visible { "1" } else { "0" });
     xml.tag(
         "beginHookType",
         &names::hook_type(pedal.begin_hook).to_string(),
     );
-    xml.tag("endHookType", &names::hook_type(pedal.end_hook).to_string());
+    // Seul un texte différent du défaut du style est écrit, même vide.
+    if pedal.begin_text != PedalInfo::default_begin_text(pedal.begin_hook) {
+        xml.tag("beginText", &pedal.begin_text);
+    }
+    if pedal.end_text != PedalInfo::default_end_text(pedal.line_visible) {
+        xml.tag("endText", &pedal.end_text);
+    }
     xml.tag("direction", placement_name(pedal.placement));
     if !visible {
         xml.tag("visible", "0");

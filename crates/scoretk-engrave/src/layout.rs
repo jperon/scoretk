@@ -85,6 +85,8 @@ pub struct PageSpec {
     /// the left indent of the first system when the score opens with a
     /// vertical frame (title, subtitle, composer).
     pub first_system_indent: i32,
+    /// Height of the hairpins, which follows the file's version.
+    pub hairpin_positions: scoretk_core::model::HairpinPositions,
     /// Spatium in millimetres, to convert point font sizes into staff spaces.
     pub spatium_mm: f64,
     /// Millimetres of one staff space on the page as output (SVG `width` and
@@ -279,6 +281,7 @@ impl Default for PageSpec {
             last_system_fill_limit: 307,
             ragged_lines: None,
             first_system_indent: 0,
+            hairpin_positions: Default::default(),
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
             title_frame_height: 0,
@@ -480,6 +483,7 @@ impl PageSpec {
             } else {
                 0
             },
+            hairpin_positions: style.hairpin_positions,
             spatium_mm: spatium,
             display_spatium_mm: spatium,
             staff_distance: (style.staff_distance_sp * SP as f64) as i32,

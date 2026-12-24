@@ -1571,7 +1571,9 @@ impl Reader {
                     if let Some(half) = ottava::read_half(child, measure_index, tick, track) {
                         self.ottava_halves.push(half);
                     }
-                    if let Some(half) = pedals::read_half(child, measure_index, tick, track) {
+                    if let Some(half) =
+                        pedals::read_half(child, measure_index, tick, track, self.version)
+                    {
                         self.pedal_halves.push(half);
                     }
                 }

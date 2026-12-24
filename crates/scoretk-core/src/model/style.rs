@@ -113,6 +113,8 @@ pub struct StyleSettings {
     /// Taille de police du pied de page (`footerFontSize`), utilisée pour le
     /// crédit `rights` du copyright.
     pub footer_font_size: f64,
+    /// Height of the hairpins, which follows the file's version.
+    pub hairpin_positions: HairpinPositions,
     /// Hauteur d'un soufflet en espaces (`hairpinHeight`), exportée en
     /// `spread` (dixièmes) sur les `<wedge>`.
     pub hairpin_height_sp: f64,
@@ -387,6 +389,7 @@ impl StyleSettings {
             frame_font_size: 12.0,
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
+            hairpin_positions: HairpinPositions::default(),
             hairpin_height_sp: hairpin_height,
             // MuseScore 4.7.4 styledef.cpp Sid::dynamicsSize default is 1.0
             // ("percentage of the standard size"). Keep it as the default so a
@@ -795,6 +798,52 @@ impl StyleSettings {
                 // de portée (`staffTextFontSize`, 10 pt par défaut).
                 _ => 10.0,
             },
+        }
+    }
+}
+
+/// Distances of the hairpin axis, in spatia, from the top line (above,
+/// negative) and from the bottom line (below).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HairpinPositions {
+    /// `hairpinPosAbove`.
+    pub above: f64,
+    /// `hairpinPosBelow`.
+    pub below: f64,
+    /// `hairpinLinePosAbove`, for those drawn as a line.
+    pub line_above: f64,
+    /// `hairpinLinePosBelow`.
+    pub line_below: f64,
+}
+
+impl HairpinPositions {
+    /// `ReadStyleHook::styleDefaultByMscVersion`
+    /// (`rw/compat/readstyle.cpp`): a file keeps the style defaults of the
+    /// version that wrote it, here `<museScore version>` without its dot
+    /// (`301` for 3.01).
+    pub fn for_msc_version(version: u32) -> Self {
+        let (above, below, line_above, line_below) = match version {
+            0..=301 => (-3.5, 3.5, -3.0, 4.0),
+            302..=399 => (-2.0, 2.0, -3.0, 4.0),
+            _ => return Self::default(),
+        };
+        Self {
+            above,
+            below,
+            line_above,
+            line_below,
+        }
+    }
+}
+
+impl Default for HairpinPositions {
+    /// The current values (`styledef.cpp`).
+    fn default() -> Self {
+        Self {
+            above: -1.75,
+            below: 1.75,
+            line_above: -1.0,
+            line_below: 2.0,
         }
     }
 }
