@@ -34,10 +34,10 @@ use alloc::vec::Vec;
 use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
     BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
-    Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament,
-    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
-    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode,
+    NoteHeadType, Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
+    SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose,
+    TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -633,6 +633,7 @@ impl Default for MeasureAtom {
             number: 0,
             numbering: 0,
             exclude_from_numbering: false,
+            measure_number_mode: MeasureNumberMode::Auto,
             ordinal: 0,
             width: 0,
             spring: 0,
@@ -720,6 +721,9 @@ pub struct MeasureAtom {
     /// from numbering and must not display a number; the system-start
     /// number belongs to the first *numbered* measure of the system.
     pub exclude_from_numbering: bool,
+    /// Per-measure number mode (`<measureNumberMode>`): AUTO, SHOW or HIDE
+    /// (`Measure::measureNumberMode`, `dom/measure.cpp:615-625`).
+    pub measure_number_mode: MeasureNumberMode,
     /// Index in `Score::measures` (0-based), the time map's `ordinal`. Unlike
     /// `number` it is unaffected by displayed-number offsets and section
     /// numbering resets.
@@ -5167,6 +5171,7 @@ fn compute_staff(
             number: measure.number,
             numbering: numbering[measure_index],
             exclude_from_numbering: measure.exclude_from_numbering,
+            measure_number_mode: measure.measure_number_mode,
             ordinal,
             width: x + text_extra,
             spring,

@@ -31,8 +31,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RaggedLines, RehearsalFrame, Score,
-    StemDirection,
+    AlignH, BeamMode, ClefType, Credit, LyricsSyllabic, MeasureNumberPlacement, Placement,
+    RaggedLines, RehearsalFrame, Score, StemDirection,
 };
 use scoretk_smufl::{
     anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, text_symbol,
@@ -213,6 +213,19 @@ pub struct PageSpec {
     /// `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default italic):
     /// bit 1 of the `FontStyle` mask is italic (`types.h`).
     pub measure_number_font_italic: bool,
+    /// Measure-number selection and layout rules (`styledef.cpp:467-471,
+    /// 1215-1231`; `measure.cpp:556-625`; `measurenumberlayout.cpp`).
+    pub show_measure_number: bool,
+    pub show_measure_number_one: bool,
+    pub measure_number_interval: i32,
+    pub measure_number_system: bool,
+    pub measure_number_placement_mode: MeasureNumberPlacement,
+    pub measure_number_below: bool,
+    pub measure_number_h_placement: AlignH,
+    pub measure_number_align_to_barline: bool,
+    pub measure_number_pos_above: i32,
+    pub measure_number_pos_below: i32,
+    pub measure_number_min_distance: i32,
     /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
     /// present (read from a MuseScore style) the glyph mag is this value
     /// instead of the point-size em formula.
@@ -342,6 +355,18 @@ impl Default for PageSpec {
             measure_number_font_spatium_dependent: false,
             // `styledef.cpp:1214` (4.7.4): italic.
             measure_number_font_italic: true,
+            // `styledef.cpp:467-471, 1215-1219, 1231`.
+            show_measure_number: true,
+            show_measure_number_one: false,
+            measure_number_interval: 5,
+            measure_number_system: true,
+            measure_number_placement_mode: MeasureNumberPlacement::AboveSystem,
+            measure_number_below: false,
+            measure_number_h_placement: AlignH::Left,
+            measure_number_align_to_barline: true,
+            measure_number_pos_above: -2 * SP,
+            measure_number_pos_below: 2 * SP,
+            measure_number_min_distance: SP / 2,
             dynamics_size: None,
             dynamics_pos_above: DYNAMICS_POS_ABOVE,
             dynamics_pos_below: DYNAMICS_POS_BELOW,
@@ -546,6 +571,17 @@ impl PageSpec {
             rehearsal_mark_font_style: style.rehearsal_mark_font_style,
             measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
             measure_number_font_italic: style.measure_number_font_style & 2 != 0,
+            show_measure_number: style.show_measure_number,
+            show_measure_number_one: style.show_measure_number_one,
+            measure_number_interval: style.measure_number_interval,
+            measure_number_system: style.measure_number_system,
+            measure_number_placement_mode: style.measure_number_placement_mode,
+            measure_number_below: style.measure_number_v_placement == Placement::Below,
+            measure_number_h_placement: style.measure_number_h_placement,
+            measure_number_align_to_barline: style.measure_number_align_to_barline,
+            measure_number_pos_above: (style.measure_number_pos_above_sp * SP as f64) as i32,
+            measure_number_pos_below: (style.measure_number_pos_below_sp * SP as f64) as i32,
+            measure_number_min_distance: (style.measure_number_min_distance_sp * SP as f64) as i32,
             dynamics_size: style.dynamics_size,
             dynamics_pos_above: (style.dynamics_pos_above_sp * SP as f64) as i32,
             dynamics_pos_below: (style.dynamics_pos_below_sp * SP as f64) as i32,
@@ -2169,7 +2205,7 @@ pub fn shared_segment_x(x: i32, segment: u16, grid: &SharedMeasure, left: i32) -
 /// without a header starts at `left`. A full-measure rest is centred between
 /// this edge and the measure end, not between its own segment x and the next
 /// segment (`measurelayout.cpp:1479-1482, :1501-1514`).
-fn measure_header_end(
+pub(crate) fn measure_header_end(
     atom: &MeasureAtom,
     events: &[(i32, &Atom)],
     offset: usize,
@@ -5710,53 +5746,23 @@ pub fn build_page_with_skylines(
         let left = spec.margin_left + indent;
         // Instrument names may be wider than a very narrow page.
         let staff_width = (spec.printable_width - indent).max(0);
-        // // Port of `MeasureLayout`/`Measure::showsMeasureNumber`
-        // (`measure.cpp`, `measurelayout.cpp:1327`): irregular measures are
-        // excluded from numbering and do not display a number; the
-        // system-start number (MeasureNumberMode system) goes on the first
-        // *numbered* measure of the system, at its left edge. A normal
-        // first measure starts at `left`; an irregular pickup at system
-        // start shifts the number to the following numbered measure.
-        // `showMeasureNumberOne` is false by default (`styledef.cpp`), so
-        // numbering 0 (the first counted measure of the score or a section)
-        // is suppressed; a negative offset can move later systems to a
-        // negative or zero `Measure::no()`, which must render as its own
-        // `no()+1` value rather than be rejected by a `usize` comparison.
-        let mut number_x = left;
-        let mut measure_x = left;
-        let mut number_atom: Option<&MeasureAtom> = None;
-        for (mi, grid) in grids.iter().enumerate() {
-            let atom = &atoms[0][system.first + mi];
-            if !atom.exclude_from_numbering {
-                number_x = measure_x;
-                number_atom = Some(atom);
-                break;
-            }
-            measure_x += grid.end();
-        }
-        if let Some(atom) = number_atom {
-            if atom.numbering != 0 {
-                let label = alloc::format!("{}", atom.numbering.saturating_add(1));
-                // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
-                // italic): bit 1 of the `FontStyle` mask.
-                place_text_kind_styled(
-                    &mut out,
-                    ItemKind::Text,
-                    &label,
-                    number_x,
-                    sy - 3 * SP,
-                    text_font_em(
-                        spec,
-                        MEASURE_NUMBER_FONT_SIZE,
-                        spec.measure_number_font_spatium_dependent,
-                    ),
-                    false,
-                    spec.measure_number_font_italic,
-                    1,
-                    1024,
-                );
-            }
-        }
+        // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
+        // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
+        // `measurenumberlayout.cpp:33-118`): style rules select every shown
+        // measure of the system and place it over its own measure.
+        crate::measure_number::place_system(
+            &mut out,
+            &crate::measure_number::MeasureNumberLayout {
+                atoms: &atoms[0],
+                system,
+                grids: &grids,
+                spec,
+                staffs,
+                visible,
+                left,
+                sy,
+            },
+        );
         // Decor is defined on the score's staves, not on this system's
         // visible subset: a bracket or spanning bar line whose carrier staff
         // is condensed still belongs to the group of the remaining staves.
