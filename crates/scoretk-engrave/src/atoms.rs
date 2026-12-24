@@ -387,8 +387,23 @@ pub enum DirectionKind {
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
     /// MuseScore style that sets its point size (10, 11 or 10 pt,
-    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent.
-    StaffText { text: String, style: FreeTextStyle },
+    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent. `size_c` is
+    /// the resolved point size in hundredths (element override or style
+    /// default) and `bold` the resolved bold face.
+    StaffText {
+        text: String,
+        style: FreeTextStyle,
+        size_c: i32,
+        bold: bool,
+    },
+    /// Instrument-change marking (`Annotation::InstrumentChange`,
+    /// `InstrumentChange` in `dom/instrchange.h`): a free left/baseline text
+    /// in the instrument-change style (`styledef.cpp:1613-1631`).
+    InstrumentChange {
+        text: String,
+        size_c: i32,
+        bold: bool,
+    },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
     /// LilyPond `ChordNames` line: those labels share one baseline instead
@@ -2987,8 +3002,9 @@ fn compute_staff(
     let key_rule = Rule::from_style(&score.engraving.style);
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
-    // instrument's transposition (`engraving/dom/transpose.cpp`).
-    let inverse = crate::written_pitch::staff_inverse(score, staff_index);
+    // instrument's transposition (`engraving/dom/transpose.cpp`). The
+    // interval follows the instrument in force at each segment's tick
+    // (`Note::transposition`, `note.cpp:1604-1610`).
     // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the distance
     // from a bar line to the first chord is `barNoteDistance` (the style
     // value, e.g. 0.6 sp in 3.x files with an explicit
@@ -3185,13 +3201,16 @@ fn compute_staff(
                         .filter(|(track, _)| track.staff().index() == staff_index)
                         .find_map(|(_, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                ChordRestKind::Chord(chord) => {
+                                    Some((chord, cr.duration.kind, segment.tick))
+                                }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, duration)| {
+                .is_some_and(|(chord, duration, tick)| {
+                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
                     has_seconds(&note_atoms(
                         chord,
                         score,
@@ -3245,13 +3264,16 @@ fn compute_staff(
                         .filter(|(track, _)| track.staff().index() == staff_index)
                         .find_map(|(_, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                ChordRestKind::Chord(chord) => {
+                                    Some((chord, cr.duration.kind, segment.tick))
+                                }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, duration)| {
+                .is_some_and(|(chord, duration, tick)| {
+                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
                     has_seconds(&note_atoms(
                         chord,
                         score,
@@ -3674,21 +3696,60 @@ fn compute_staff(
                     Annotation::StaffText(_)
                     | Annotation::Expression(_)
                     | Annotation::SystemText(_) => {
-                        let text = annotation.annotation.text();
+                        let (text, style, rich) = match &annotation.annotation {
+                            Annotation::StaffText(value) => {
+                                (value.text.plain(), FreeTextStyle::Staff, &value.text)
+                            }
+                            Annotation::Expression(value) => {
+                                (value.text.plain(), FreeTextStyle::Expression, &value.text)
+                            }
+                            Annotation::SystemText(value) => {
+                                (value.text.plain(), FreeTextStyle::System, &value.text)
+                            }
+                            _ => unreachable!(),
+                        };
                         if !text.is_empty() {
-                            let style = match &annotation.annotation {
-                                Annotation::Expression(_) => FreeTextStyle::Expression,
-                                Annotation::SystemText(_) => FreeTextStyle::System,
-                                _ => FreeTextStyle::Staff,
-                            };
+                            let (size_c, bold) = crate::instrument_change::text_format(
+                                rich,
+                                style.font_size(),
+                                false,
+                            );
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: String::from(text),
                                     style,
+                                    size_c,
+                                    bold,
                                 },
                                 x,
                                 segment: seg,
                                 placement: annotation.annotation.placement(),
+                                measure: ordinal,
+                                offset: direction_offset(annotation.offset),
+                            });
+                        }
+                    }
+                    // An instrument change is a segment `TextBase` laid out
+                    // by `TLayout::layoutInstrumentChange`
+                    // (`tlayout.cpp:3295-3310`) in the instrument-change
+                    // style (`styledef.cpp:1613-1631`).
+                    Annotation::InstrumentChange(change) => {
+                        let text = change.text.plain();
+                        if !text.is_empty() {
+                            let (size_c, bold) = crate::instrument_change::text_format(
+                                &change.text,
+                                style.instrument_change_font_size,
+                                true,
+                            );
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::InstrumentChange {
+                                    text: String::from(text),
+                                    size_c,
+                                    bold,
+                                },
+                                x,
+                                segment: seg,
+                                placement: change.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
                             });
@@ -3824,6 +3885,7 @@ fn compute_staff(
                 continue;
             }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+            let inverse = crate::written_pitch::staff_inverse(score, staff_index, segment.tick);
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
             // 1552-1583`): a segment of type BarLine inside the measure is a
             // real bar line; `TDraw::draw(BarLine*)` draws it at its segment x.
@@ -5079,39 +5141,46 @@ fn compute_staff(
                         key_fifths = fifths;
                         prev_fifths = fifths;
                         accidental_state.set_key(fifths);
-                        if fifths != previous {
-                            let naturals = key_rule.plan(previous, fifths);
-                            if segment.tick == measure.start_tick {
-                                start_key = Some(StartKey {
-                                    segment: seg,
-                                    fifths,
-                                    prev_fifths: previous,
-                                    naturals,
-                                    clef,
-                                    show_courtesy: key.show_courtesy,
-                                });
-                            }
-                            events.push(Atom::at_segment(
-                                x,
-                                AtomKind::KeySig {
-                                    fifths,
-                                    prev_fifths: previous,
-                                    naturals,
-                                    clef,
-                                },
-                                seg,
-                            ));
-                            // // Port of `styledef.cpp:241` (`keysigAccidentalDistance`):
-                            // consecutive accidentals are one glyph width plus
-                            // 0.3 sp apart; `keyTimesigDistance` follows them.
-                            let key_width = crate::key_naturals::key_width(fifths, naturals);
-                            if key_width > 0 {
-                                repeat_anchor =
-                                    repeat_anchor.max(x + key_width + KEYSIG_ACCIDENTAL_DISTANCE);
-                                x += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
-                            } else {
-                                x += KEY_TIME_DISTANCE;
-                            }
+                        // An explicit key signature is always drawn, even
+                        // when it repeats the key in force
+                        // (`testMultiInstrumentPart3` measure 3): the
+                        // layout loop of `MeasureLayout::addSystemHeader`
+                        // keeps a non-generated `KeySig` segment
+                        // (`measurelayout.cpp:2639-2651`) and `TLayout::
+                        // layoutKeySig` draws `item->key()` (`tlayout.cpp:
+                        // 3442`); only the cancellation naturals depend on a
+                        // change (`key_naturals::Rule::plan`).
+                        let naturals = key_rule.plan(previous, fifths);
+                        if segment.tick == measure.start_tick {
+                            start_key = Some(StartKey {
+                                segment: seg,
+                                fifths,
+                                prev_fifths: previous,
+                                naturals,
+                                clef,
+                                show_courtesy: key.show_courtesy,
+                            });
+                        }
+                        events.push(Atom::at_segment(
+                            x,
+                            AtomKind::KeySig {
+                                fifths,
+                                prev_fifths: previous,
+                                naturals,
+                                clef,
+                            },
+                            seg,
+                        ));
+                        // // Port of `styledef.cpp:241` (`keysigAccidentalDistance`):
+                        // consecutive accidentals are one glyph width plus
+                        // 0.3 sp apart; `keyTimesigDistance` follows them.
+                        let key_width = crate::key_naturals::key_width(fifths, naturals);
+                        if key_width > 0 {
+                            repeat_anchor =
+                                repeat_anchor.max(x + key_width + KEYSIG_ACCIDENTAL_DISTANCE);
+                            x += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
+                        } else {
+                            x += KEY_TIME_DISTANCE;
                         }
                         has_key = true;
                     }

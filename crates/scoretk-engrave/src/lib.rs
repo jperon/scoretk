@@ -83,6 +83,7 @@ pub mod hairpin_lines;
 pub mod hairpin_text;
 pub mod hairpins;
 pub mod identity;
+mod instrument_change;
 mod justify;
 mod key_naturals;
 pub mod layout;

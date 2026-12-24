@@ -18,9 +18,8 @@
 use scoretk_core::model::{
     Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
     Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType,
-    Harmony, InstrumentChange, NoteHeadGroup, OttavaType, PedalInfo, RehearsalFrame, RehearsalMark,
-    RichText, Segment, SpannerNotation, TboxText, TimeSig, TimeSigType, Track, TremoloBar, Trill,
-    TrillType,
+    Harmony, NoteHeadGroup, OttavaType, PedalInfo, RehearsalFrame, RehearsalMark, RichText,
+    Segment, SpannerNotation, TboxText, TimeSig, TimeSigType, Track, TremoloBar, Trill, TrillType,
 };
 use scoretk_core::model::{
     Annotation, Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRest,
@@ -191,7 +190,6 @@ fn every_other_omitted_element_is_listed_once() {
             note.accidental = Some(accidental);
         },
         vec![
-            Annotation::InstrumentChange(InstrumentChange::new("To Flute")),
             Annotation::FiguredBass(FiguredBass::default()),
             Annotation::TremoloBar(TremoloBar::default()),
             Annotation::Other {
@@ -282,7 +280,6 @@ fn every_other_omitted_element_is_listed_once() {
             "fret-diagram",
             "ghost-note",
             "grace-slash",
-            "instrument-change",
             "note-head",
             "note-parentheses",
             "pedal",

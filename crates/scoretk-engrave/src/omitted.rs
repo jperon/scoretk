@@ -412,7 +412,7 @@ impl Walk<'_> {
                     (!empty && !frame).then_some("rehearsal-frame")
                 }
             }
-            Annotation::InstrumentChange(_) => (!empty).then_some("instrument-change"),
+            Annotation::InstrumentChange(_) => (!empty && folded).then_some("instrument-change"),
             Annotation::Harmony(harmony) => {
                 if harmony.fret_diagram.is_some() {
                     self.lose(Layers::TEXT, "fret-diagram", tick, track);

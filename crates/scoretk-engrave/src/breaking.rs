@@ -178,7 +178,8 @@ fn collect_systems_leading(
         // brackets shorten the printable width of every system
         // (`systemlayout.cpp:2082-2127`), with the first-system indentation
         // applied when `firstSystem()` is true (`:115-117, :2115`).
-        let indent = crate::decor::system_left_indent(spec, staffs, first_system);
+        let indent =
+            crate::decor::system_left_indent_at(spec, staffs, first_system, atoms[first].ordinal);
         let printable = spec.printable_width - indent;
         let mut count = 0;
         let mut width = 0;

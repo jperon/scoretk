@@ -6333,8 +6333,8 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
 **Limites constatées**
 
 - L'armure écrite des portées transpositrices est traitée au § 103.
-- La transposition est celle de la partie, pas `instrument(tick)` : après un
-  changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
+- La transposition suit désormais l'instrument en vigueur au tick de la note
+  et du système (§107) ; l'armure écrite reste celle portée par la `KeySig`.
 - La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
   issue de LilyPond, retirée en §102) suivait les hampes écrites ; sur
   `hairpin_dynamic_jump` l'écart moyen en x à la référence passait de 1,7 à
@@ -6569,8 +6569,111 @@ volta, et point de départ de `transpose_semitones`.
   n'en dépend pas.
 - Comme pour les notes (§ 99), le style `concertPitch` est ignoré : on grave
   toujours l'armure écrite du modèle.
-- Une armure identique à celle en vigueur n'est pas redessinée
-  (`testMultiInstrumentPart3`, mesure 3, au changement d'instrument : la
-  référence la répète et coupe le système après la mesure 7).
+- Une armure explicite identique à celle en vigueur est désormais redessinée,
+  sans bécarres et sans rappel de courtoisie (§107) : c'est le cas de
+  `testMultiInstrumentPart3`, mesure 3.
 - L'intervalle de `transpose_semitones`, unique pour la partition, est choisi
   d'après la première armure écrite rencontrée.
+
+
+## 107. Changement d'instrument : texte, armure répétée, hauteur écrite (engrave-instrument-change, 2026-12-24)
+
+Règles portées (MuseScore 4.7.4, `src/engraving/`), code neuf dans
+`crates/scoretk-engrave/src/instrument_change.rs` :
+
+- **Texte du changement d'instrument.** `Annotation::InstrumentChange` est un
+  `TextBase` de segment, posé par `TLayout::layoutInstrumentChange`
+  (`rendering/score/tlayout.cpp:3295-3310`), après les textes de portée
+  (`systemlayout.cpp:1308-1314`). Style : Edwin, gras, aligné gauche/ligne de
+  base (`styledef.cpp:1613-1631`) ; taille 10 pt en 4.7.4 (`:1614`) et en 3.02+
+  (`legacy-style-defaults-v302.mss:994`), 12 pt dans les styles 3.x hérités
+  v1/v2/v3 (`legacy-style-defaults-v{1,2,3}.mss:864`), portée par
+  `StyleSettings::instrument_change_font_size` (lu, écrit, aller-retour dans
+  `style_round_trip.rs`). Le texte est dessiné en `ItemKind::InstrumentChange`
+  (classe SVG `InstrumentChange`, `omitted.rs` ne le signale plus que replié
+  dans un multi-repos). Position verticale : `TextBase::offsetSid`
+  (`dom/textbase.cpp:2820-2854`) n'a pas de cas `INSTRUMENT_CHANGE`, donc
+  `Pid::OFFSET` résout vers `instrumentChangeOffset` 0 (`style/textstyle.cpp:
+  1212`, `styledef.cpp:1620`), et non vers `instrumentChangePosAbove/Below` ;
+  `TextLayout::layoutBaseTextBase` (`rendering/score/textlayout.cpp:34-46`)
+  part du haut (ou bas si dessous) de la portée, puis
+  `Autoplace::autoplaceSegmentElement` (`autoplace.cpp:39-124`) dégage la
+  forme de `instrumentChangeMinDistance` 0,5 sp (`styledef.cpp:1624`), soit
+  une ligne de base vers -0,5 sp pour un texte au-dessus.
+- **Armure explicite répétée.** `TLayout::layoutKeySig` dessine toujours
+  `item->key()` (`tlayout.cpp:3442`) ; `MeasureLayout::addSystemHeader` garde
+  un `KeySig` non généré au début du système (`measurelayout.cpp:2639-2651`)
+  et l'en-tête généré le reprend. `atoms.rs` émet donc l'événement `KeySig`
+  même si `fifths == prev_fifths`, avec `naturals = Rule::plan` (aucun bécarre
+  pour une armure égale) et `start_key` pour que l'en-tête de système le
+  prenne en charge sans doublon. Rappel de fin de système : `createEndBarLines`
+  compare les événements en vigueur avant et au tick et saute s'ils sont égaux
+  (`measurelayout.cpp:1627-1629`: `if (key1 == key2) continue;`), car
+  `KeySigEvent::operator==` (`dom/key.cpp:229-246`) compare clés et drapeaux,
+  pas les ticks ; `courtesy.rs::StartKey::is_change` ne rappelle donc pas une
+  armure répétée (`start_key` reste posé pour l'en-tête).
+- **Hauteur écrite par tick.** `Note::transposition()` lit
+  `part()->instrument(chord()->tick())->transpose()` (`dom/note.cpp:1604-1610`)
+  via `Part::instrument(Fraction)` (`dom/part.cpp:395-406`).
+  `instrument_change::staff_inverse(score, staff, tick)` remplace l'ancien
+  `part.instrument.transpose` : `written_pitch.rs::staff_inverse` prend le
+  tick, `atoms.rs` le calcule par segment (têtes, altérations, sens de hampe,
+  lignes d'espacement, accidentales du rendu transposé) et `curves.rs::
+  tie_notes` le calcule par note liée (tick de son accord). Les noms de portée
+  par système suivent `SystemLayout::setInstrumentNames` appelé avec
+  `lcmTick = curMeasure()->tick()` (`systemlayout.cpp:132-134,2820-2895`) :
+  `StaffInfo` garde les changements de noms par mesure (`Part::instrument_at`)
+  et `decor.rs` les lit à la première mesure du système (indentation et
+  dessin).
+- **Texte de portée formaté.** En 3.x, `<size>12</size><bold>1</bold>` d'un
+  `StaffText` est conservé dans le format de base des fragments `RichText`
+  (`read302/annotations.rs`, port de `TRead::readProperties(TextBase*)`,
+  `rw/read400/tread.cpp:4482-4512`) ; le graveur ne lisait que le style
+  (10 pt normal). `instrument_change::text_format` résout taille (centièmes de
+  point) et gras du premier fragment, utilisés par `place_text` (largeur de
+  césure comprise). La position héritée des `StaffText` 3.x vient des anciens
+  noms `staffPosAbove/Below` (`style/style.cpp:518-525`) : -2/3,5 sp en
+  v1/v3, -4/3,5 en v2, -1/2,5 en v302 et 4.7.4 (`styledef.cpp:1319-1320`) ;
+  `StyleSettings::staff_text_pos_above_sp`/`below_sp` (lus, écrits,
+  aller-retour) passent dans `PageSpec` et `staff_text_style_y`.
+
+**Contrôle des lecteurs pour l'armure répétée** (non modifiés) : le lecteur
+ABC crée une `KeySig` explicite pour chaque champ `K:` même inchangé
+(`abc-import/src/reader/build.rs:154-164`, témoin
+`abc_import_key_repetee.rs`) ; le lecteur MusicXML en crée une par
+`<attributes><key>` (`musicxml-import/src/pass2.rs:1096-1129`) ; LilyPond par
+commande `\key` (`lilypond-import/src/builder.rs:3613-3620`, écrasée dans la
+même mesure au même tick) ; MEI n'émet les signatures qu'au premier `scoreDef`
+suivant (`mei-import/src/reader.rs:346-406`). Avec cette règle, ces armures
+explicites répétées sont désormais dessinées comme par MuseScore, sans
+bécarres ni rappels.
+
+**Mesures sur les témoins** (`tests/corpus/v3`, SVG 4.7.4 de référence) :
+
+- `change` : « Instrument » présent en gras 12 pt (`ItemKind::InstrumentChange`) ;
+  base à -0,591 sp du haut de portée contre -0,588 sp déduite de la référence
+  (bas d'encre -0,559 contre -0,542 sp, écart 0,017 sp) ; haut d'encre 0,124 sp
+  plus haut (Edwin embarqué contre FreeSerif hérité).
+- `testMultiInstrumentPart3` : « A Clarinet » en gras 12 pt, base à -2,000 sp
+  contre -2,000 sp (style hérité `staffPosAbove` -2 sp ; bas d'encre -1,954 sp
+  en référence) ; « B♭ Clarinet » présent, base à -1,250 sp contre environ
+  -1,055 sp : Edwin gras est large (~14,0 sp contre ~12,0 sp en FreeSerif) et
+  l'espacement des mesures (autre lot) place la 4e hampe sous le texte, ce qui
+  pousse l'autoplace 0,25 sp plus haut ; les 16 têtes ont exactement les mêmes
+  lignes que la référence (0,5 à 4,0 sp) ; l'armure -3 de la mesure 3 est
+  dessinée (6 bémols = mesures 1 et 3, sans bécarres ; la référence en a 9
+  avec l'en-tête du 2e système).
+- `layout_elements` : « Change Instr. » présent sur la page.
+- `omitted_elements` : plus aucun `instrument-change` pour les trois fichiers
+  (les autres éléments non dessinés restent listés).
+
+**Limites** : la police 3.x FreeSerif n'étant pas embarquée, les textes 3.x
+sont tracés en Edwin (mêmes positions de base, largeurs et hauteurs
+différentes) ; `instrumentChangeOffset` et `instrumentChangeMinDistance` du
+`<Style>` ne sont pas modélisés (valeur par défaut 0 / 0,5 sp, seul
+`<offset>` de l'annotation est lu) ; les fragments `RichText` mixtes prennent
+le format du premier fragment ; l'italique et le formatage explicite des
+fragments ne sont pas appliqués aux annotations hors textes libres
+(`StaffText`/`Expression`/`SystemText`) ; les largeurs de mesure de `change` et
+`testMultiInstrumentPart3` (donc l'x absolu des textes et les coupures de
+système) dépendent d'autres lots et n'ont pas été touchées ici.

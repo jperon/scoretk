@@ -312,6 +312,16 @@ pub struct StyleSettings {
     /// 10 pt each in 4.7.4, `styledef.cpp:1065,1081`).
     pub long_instrument_font_size: f64,
     pub short_instrument_font_size: f64,
+    /// Point size of the instrument-change text (`instrumentChangeFontSize`,
+    /// 10 pt in 4.7.4, `styledef.cpp:1614`; 12 pt in the 3.x legacy styles,
+    /// `legacy-style-defaults-v1/v2/v3.mss:864`).
+    pub instrument_change_font_size: f64,
+    /// Vertical style position of a free `StaffText` above and below the
+    /// staff (`staffTextPosAbove/Below`, `styledef.cpp:1319-1320`; the 3.x
+    /// tables write the old names `staffPosAbove/Below`
+    /// `-2/3.5` in v1/v3, `-4/3.5` in v2, `-1/2.5` in v302).
+    pub staff_text_pos_above_sp: f64,
+    pub staff_text_pos_below_sp: f64,
     /// Clearance required between two outlines that share an x range
     /// (`Sid::minVerticalDistance`, 0.5 sp). // `styledef.cpp:749`.
     pub min_vertical_distance_sp: f64,
@@ -590,6 +600,9 @@ impl StyleSettings {
             instrument_name_offset_sp: 1.0,
             long_instrument_font_size: 10.0,
             short_instrument_font_size: 10.0,
+            instrument_change_font_size: 10.0,
+            staff_text_pos_above_sp: -1.0,
+            staff_text_pos_below_sp: 2.5,
             // 4.7.4 defaults (`engraving/style/styledef.cpp:75-79,749-750`).
             min_vertical_distance_sp: 0.5,
             skyline_min_horizontal_clearance_sp: 0.25,
@@ -997,6 +1010,26 @@ impl StyleSettings {
             "mmRestRangeFontStyle" => {
                 if let Ok(style) = value.parse::<u8>() {
                     self.mm_rest_range_font_style = style;
+                }
+            }
+            // Instrument-change font size (`styledef.cpp:1614`).
+            "instrumentChangeFontSize" => {
+                Self::set_positive(&mut self.instrument_change_font_size, value);
+            }
+            // Staff-text position (`styledef.cpp:1319-1320`; legacy names
+            // `staffPosAbove/Below`, `style.cpp:518-525`).
+            "staffTextPosAbove" | "staffPosAbove" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.staff_text_pos_above_sp, y);
+                } else {
+                    Self::set_signed(&mut self.staff_text_pos_above_sp, value);
+                }
+            }
+            "staffTextPosBelow" | "staffPosBelow" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.staff_text_pos_below_sp, y);
+                } else {
+                    Self::set_signed(&mut self.staff_text_pos_below_sp, value);
                 }
             }
             // Volta bracket style (`styledef.cpp:613-636,1972`).
