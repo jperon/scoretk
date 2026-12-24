@@ -39,6 +39,10 @@ pub(crate) fn read_dynamic(element: &Element) -> scoretk_core::model::Dynamic {
         .map(Element::text)
         .unwrap_or_default()
         .to_owned();
+    let markup = element
+        .child("text")
+        .map(|node| node.raw_inner.clone())
+        .filter(|text| !text.trim().is_empty());
     let custom_text = element
         .child("text")
         .map(|node| node.text.clone())
@@ -53,6 +57,8 @@ pub(crate) fn read_dynamic(element: &Element) -> scoretk_core::model::Dynamic {
         subtype.clone()
     });
     dynamic.custom = custom;
+    dynamic.markup = markup;
+    dynamic.subtype = (!subtype.is_empty()).then_some(subtype);
     dynamic.velocity = element
         .child("velocity")
         .and_then(Element::int)

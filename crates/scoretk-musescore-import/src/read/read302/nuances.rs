@@ -35,6 +35,10 @@ pub(crate) fn read_dynamic(node: &Node) -> Dynamic {
         .child("subtype")
         .map(Node::trimmed_text)
         .unwrap_or_default();
+    let markup = node
+        .child("text")
+        .map(Node::inner_markup)
+        .filter(|text| !text.trim().is_empty());
     let custom_text = node
         .child("text")
         .map(Node::text)
@@ -47,9 +51,11 @@ pub(crate) fn read_dynamic(node: &Node) -> Dynamic {
     } else if subtype == "other-dynamics" {
         String::new()
     } else {
-        subtype
+        subtype.clone()
     });
     dynamic.custom = custom;
+    dynamic.markup = markup;
+    dynamic.subtype = (!subtype.is_empty()).then_some(subtype);
     dynamic.velocity = node
         .child("velocity")
         .and_then(Node::int_text)
