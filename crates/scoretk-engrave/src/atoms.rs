@@ -899,36 +899,17 @@ fn diatonic(tpc_value: i8, pitch: u8) -> i32 {
 
 /// Diatonic index of the bottom staff line for a clef, in concert pitch.
 ///
-/// // Port of `engraving/dom/clef.cpp` (`ClefInfo::clefTable`, `line` column,
-/// 1..5 from bottom) and of its `pOff` column: the reference note sits on
-/// `line`, so the bottom line is two diatonic steps lower for each staff line
-/// below it. An ottava clef moves that reference one octave (7 steps) per
-/// `octave_change` — `G8_VB` has `pOff=38` against `G`'s `45` — because the
-/// model stores the concert pitch while the note is engraved at its written
-/// position (`utils.cpp:705-724`, `relStep = pitchOffset(clef) - absStep`).
+/// // Port of `engraving/dom/utils.cpp:705-724` (`absStep`/`relStep` use
+/// `ClefInfo::pitchOffset(clef)`, the `pOff` column of `clef.cpp:50-91`) and
+/// `engraving/dom/clef.cpp:48-92`: `pOff` is the top line's diatonic step in
+/// MuseScore's `absStep` numbering (C4 = 35), while our `diatonic` numbers C0
+/// as 0 (C4 = 28), and the bottom staff line is 8 half-steps below the top
+/// line. Hence `bottom = pOff - 7 - 8 = pOff - 15`. All transposing clefs
+/// (`G8vb`, `G15ma`, `F8vb`, `FBaritone`, `FSubbass`, `G1`…) are in that one
+/// table; octave changes are therefore already in `pOff`, with no second
+/// `octave_change()` correction.
 pub(crate) fn bottom_line_note(clef: ClefType) -> i32 {
-    let (reference, line) = match clef {
-        ClefType::G
-        | ClefType::G8Vb
-        | ClefType::G8Va
-        | ClefType::G15Mb
-        | ClefType::G15Ma
-        | ClefType::G1 => (4 * 7 + 4, 2), // G4 on line 2
-        ClefType::F
-        | ClefType::F8Vb
-        | ClefType::F8Va
-        | ClefType::F15Mb
-        | ClefType::F15Ma
-        | ClefType::FBaritone
-        | ClefType::FSubbass => (3 * 7 + 3, 4), // F3 on line 4
-        ClefType::C1 => (4 * 7, 1),
-        ClefType::C2 => (4 * 7, 2),
-        ClefType::C3 => (4 * 7, 3),
-        ClefType::C4 => (4 * 7, 4),
-        ClefType::C5 => (4 * 7, 5),
-        _ => (4 * 7 + 2, 1), // default: E4 on the bottom line
-    };
-    reference + 7 * i32::from(clef.octave_change()) - 2 * (line - 1)
+    crate::clef::pitch_offset(clef) - 15
 }
 
 /// Note position in half-space units: top line = 0, bottom line = 8.

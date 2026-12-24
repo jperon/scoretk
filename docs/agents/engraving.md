@@ -5923,3 +5923,57 @@ natural or overflowing are unchanged. On the six pages of `moonlight` every
 staff ends at x + width = 130984 (before: 130861 to 130981). The springs
 keep their proportional stretch: MuseScore's pre-tension ordering is still not
 ported.
+
+## 96. Lignes des clefs de fa 3e, fa 5e et sol 1re (engrave-clef-lines)
+
+`ClefInfo::clefTable` (`engraving/dom/clef.cpp:50-91`) porte, pour chaque
+`ClefType`, la ligne du glyphe (`line`), `pOff` et les quatorze lignes d'armure
+(`lines`). `src/clef.rs` réunit maintenant ces trois colonnes dans `ClefInfo`,
+une entrée par variante du modèle (`G8Vb`, `G15Ma`, `F8Vb`, `FBaritone`,
+`FSubbass`, etc. ont leur propre `p_off`), et `atoms.rs::bottom_line_note` en
+dérive `p_off - 15` : `pOff` est le degré diatonique de la ligne du haut dans
+la numérotation `absStep` de MuseScore (do4 = 35, `utils.cpp:685-724`), notre
+`diatonic` cote do0 = 0 (do4 = 28), et la ligne du bas est 8 demi-temps plus
+bas, donc `p_off - 7 - 8`. Il n'y a plus de seconde table de références par
+famille.
+
+Auparavant `bottom_line_note` groupait `FBaritone` et `FSubbass` avec `F`
+(pOff 33) et `G1` avec `G` (pOff 45) : la clef était dessinée sur la bonne
+ligne (`origin_line`), mais les notes étaient posées comme en clef de fa 4e
+(ou sol 2e). Témoin `tests/corpus/v3/layout_elements.mscx`, mesure 7 (ordinal 6),
+clef `F3` : le do2 (pitch 48) était en 3e interligne (ligne 5, 2,5 sp sous la
+ligne du haut) et passe au premier interligne au-dessus de la ligne du bas
+(ligne 7, 3,5 sp) ; dans `layout_elements-1.svg` de MuseScore 4.7.4 la tête est
+à y = 4543,39 pour une ligne du haut à 4284,77 et un espace de 73,89, soit
+258,62 / 73,89 = 3,5 sp. Les clefs d'ut, G, F et leurs variantes d'octave
+gardent exactement leurs `pOff` précédents (31 à 59 dans la table). Percussion,
+tablature et `Invalid` gardent pOff 45 (toujours la ligne du bas mi4) et les
+lignes d'armure G ; `origin_line` centre toujours leur glyphe sur la ligne 3
+(`tlayout.cpp:1705-1717`).
+
+Tests (`crates/scoretk-engrave/tests/clef_lines.rs`) : les 25 variantes de
+`ClefType` sont vérifiées contre les `pOff` du C++ (un do4 gravé donne la ligne
+`pOff - 35`) ; la mesure 7 de `layout_elements` est vérifiée dans les atomes
+(`do` à la ligne 7) et dans la liste d'affichage (centre de la tête à 3,5 sp
+sous la ligne du haut à un 1/1024 sp près de l'arrondi d'empreinte).
+`clef_octave.rs` reste vert.
+
+Vérifié sans changement : `rests.rs` place les silences sur la ligne médiane
+de la portée (`natural_line`), sans dépendre de la clef ; `grace.rs` reçoit les
+lignes déjà calculées par `atoms.rs` avec le `bottom` courant (changement de
+clef en cours de mesure compris) ; `cross_staff.rs` passe par
+`bottom_line_note(clef_at(...))` et donc par la table corrigée ; les rappels de
+clef (en-tête de système, fin de mesure à mesure multiple, changement en cours
+de mesure) recalculent tous `bottom` par `bottom_line_note` ; les ottavas
+(`lines.rs`) et le mode écran (`screen.rs`, marges en espaces) ne supposent
+aucune ligne de clef.
+
+Limites : le modèle ne porte pas les variantes exotiques de `clefTable`
+(`G8_VB_O`, `C_19C`, `C4_8VB`, …) ; `Invalid` n'a pas de ligne C++ et garde le
+repli historique sur la ligne G. Hors périmètre, `scoretk-musicxml-export/src/
+stems.rs:303-326` garde une copie de `pOff` (valeurs justes, dont G1 47, `F_B`
+35, `F_C` 31). Exporteurs vérifiés sur un fichier à clef G1, F3 puis F5 :
+MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écrit
+`line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
+numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
+conformes à leurs tables.
