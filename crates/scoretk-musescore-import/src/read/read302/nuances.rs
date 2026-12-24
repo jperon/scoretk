@@ -86,7 +86,10 @@ pub(crate) fn read_hairpin(node: &Node) -> (HairpinType, Hairpin) {
             crate::read::set_hairpin_side(&mut hairpin, &child.trimmed_text());
         }
     }
-    hairpin.begin_text = node.child("beginText").map(Node::text).unwrap_or_default();
+    hairpin.begin_text = node
+        .child("beginText")
+        .map(Node::text)
+        .unwrap_or_else(|| crate::read::default_hairpin_text(kind, hairpin.line));
     hairpin.end_text = node.child("endText").map(Node::text).unwrap_or_default();
     read_font(node, "beginFont", &mut hairpin.begin_font);
     read_font(node, "endFont", &mut hairpin.end_font);

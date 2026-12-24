@@ -784,7 +784,7 @@ fn ottava(
         let hook = ends.then_some(if above { OTTAVA_HOOK } else { -OTTAVA_HOOK });
         // A dashed line goes on by half its width to the corner of the hook.
         let to = if hook.is_some() { end + width / 2 } else { end };
-        for (a, b) in dashes(from, to, width) {
+        for (a, b) in dashes(from, to, width, DASH, GAP) {
             segment.items.push(DisplayItem::beam(
                 ItemKind::Ottava,
                 a,
@@ -818,13 +818,13 @@ fn ottava(
     Some(segment)
 }
 
-/// `distributedDashPattern` (`tdraw.cpp`): as many dashes of [`DASH`] line
-/// widths as fit with gaps of about [`GAP`], the line starting and ending
-/// with one. A line too short for two is solid.
-fn dashes(from: i32, to: i32, width: i32) -> Vec<(i32, i32)> {
+/// `distributedDashPattern` (`tdraw.cpp`): as many dashes of `dash` line
+/// widths as fit with gaps of about `gap`, the line starting and ending with
+/// one. A line too short for two is solid.
+pub(crate) fn dashes(from: i32, to: i32, width: i32, dash: i32, gap: i32) -> Vec<(i32, i32)> {
     let length = to - from;
-    let dash = DASH * width;
-    let count = (length / ((DASH + GAP) * width).max(1)).max(1);
+    let dash = dash * width;
+    let count = (length / (dash + gap * width).max(1)).max(1);
     let gap = (length - dash * (count + 1)) / count;
     if gap <= 0 {
         return alloc::vec![(from, to)];

@@ -29,7 +29,7 @@
 //! [`super::spanner::SpannerType::Hairpin`] ; ce module ne le duplique pas.
 
 use super::annotation::Placement;
-use super::spanner::LineFont;
+use super::spanner::{HairpinType, LineFont};
 
 /// Compléments d'un soufflet.
 ///
@@ -62,6 +62,19 @@ pub struct Hairpin {
 }
 
 impl Hairpin {
+    /// Style text of a hairpin drawn as a line, when the source gives none:
+    /// `hairpinCrescText`, `hairpinDecrescText` and, on the systems it
+    /// continues on, `hairpinCrescContText`, `hairpinDecrescContText`
+    /// (`styledef.cpp`).
+    pub fn line_text(kind: HairpinType, continued: bool) -> &'static str {
+        match (kind, continued) {
+            (HairpinType::Crescendo, false) => "cresc.",
+            (HairpinType::Crescendo, true) => "(cresc.)",
+            (HairpinType::Diminuendo, false) => "dim.",
+            (HairpinType::Diminuendo, true) => "(dim.)",
+        }
+    }
+
     /// Construit un soufflet dessiné, sans texte, placé au-dessous.
     pub fn new() -> Self {
         Self {

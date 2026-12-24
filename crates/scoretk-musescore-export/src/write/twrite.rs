@@ -1393,7 +1393,10 @@ pub(crate) fn write_hairpin(
         Placement::Below if hairpin.explicit_placement => xml.tag("direction", "down"),
         Placement::Below => {}
     }
-    if !hairpin.begin_text.is_empty() {
+    // Only a text differing from the style default is written; a line without
+    // text says so, or it would read back with the default.
+    let default = hairpin.line.then(|| Hairpin::line_text(kind, false));
+    if default.map_or(!hairpin.begin_text.is_empty(), |d| hairpin.begin_text != d) {
         xml.tag("beginText", &hairpin.begin_text);
     }
     if !hairpin.end_text.is_empty() {

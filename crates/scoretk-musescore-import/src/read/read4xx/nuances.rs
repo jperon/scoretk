@@ -167,7 +167,7 @@ pub(crate) fn read_half(
     hairpin.begin_text = payload
         .and_then(|node| node.child("beginText"))
         .map(|node| node.text.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(|| crate::read::default_hairpin_text(kind, hairpin.line));
     hairpin.end_text = payload
         .and_then(|node| node.child("endText"))
         .map(|node| node.text.clone())

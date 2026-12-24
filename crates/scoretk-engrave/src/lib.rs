@@ -67,6 +67,7 @@ pub mod decor;
 pub mod display;
 mod grace;
 mod grace_beams;
+pub mod hairpin_lines;
 pub mod hairpins;
 pub mod identity;
 pub mod layout;
