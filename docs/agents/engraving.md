@@ -5128,6 +5128,52 @@ Limits:
 - The `.mscx` writer does not write `enableVerticalSpread`,
   `frameSystemDistance` or `dynamicsPos*`.
 
+## 79. Figured bass
+
+Figured bass (`Annotation::FiguredBass`) is drawn in the bundled MScoreBC
+font (OFL 1.1), generated under the `fb.` prefix in `crates/scoretk-smufl/src/glyphs.rs`.
+
+Rules (port of `TLayout::layoutFiguredBass*` and `TDraw::draw(FiguredBassItem*)`):
+
+- The chain of signs for one item is: parenthesis 1, prefix, parenthesis 2,
+  digit (combined with a cross/backslash/slash when the digit is below 10 and
+  there is no parenthesis 3), parenthesis 3, non-combining suffix, parenthesis 4.
+- The `[x1, x2]` interval (the digit alone, or the prefix when there is no
+  digit) is centred on `noteheadBlack/2` relative to the segment x.
+- Items stack vertically with an interline of exactly 1 em; the baseline sits
+  820/1024 em below the top of each line.
+- Vertical base position is 6 sp below the top line (or above, when
+  `place_above`); autoplace moves the whole figured bass by one box per item,
+  as wide as its text or its duration (`layoutFiguredBassItem`).
+- It is placed after trill lines and before dynamics and hairpins
+  (`systemlayout.cpp:1261-1276`). Only figured basses ignore each other.
+- A continuation line starts after the text (plus 0.1875 sp) and ends 1.5 sp
+  into the last chord or rest of the duration, also across bar lines.
+- An extended line without parenthesis 5, followed by a contiguous figured
+  bass, runs 0.125 sp into the line of that one which has no sign and sits at
+  the same height, else to the next segment less 4 raster units. As in
+  `tdraw.cpp:1301`, the joined end is shifted left by the item's own text
+  offset. Lines are drawn once every figured bass of the system is placed.
+- On a small staff the offsets and widths follow the staff magnitude, but not
+  the half notehead used to centre the text (measured in MuseScore 4.7.4).
+- A figured bass with no readable signs (empty items and no line) stays omitted.
+
+Limits:
+- A line reaching into the next system stops in the current one, and a
+  contiguous figured bass of the next system is not looked for.
+- A figured bass on a tick without a chord or rest on its staff takes its
+  duration from that tick, but only the staff's own segments are searched for
+  the end of the line.
+- The engraver draws the expanded content of a measure repeat instead of the
+  repeat sign, so its figured bass is drawn too and may widen the staff
+  distance where MuseScore does not (`layout_elements`).
+- The note spacing of a small staff is not MuseScore's, so only positions
+  relative to the notes agree there.
+
+Measured against MuseScore 4.7.4, relative to the notes: the three line ends of
+the 4-measure witness, the line of a "12" on a small staff (start and end) and
+a dynamic under a figure are within 0.05 sp; line heights within 0.1 sp.
+
 ## 81. Custom dynamics
 
 The `.mscx` readers now keep the `<subtype>` tag and the raw `<text>` markup on
