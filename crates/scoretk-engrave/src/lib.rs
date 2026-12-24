@@ -108,6 +108,7 @@ mod rehearsal_mark;
 mod rests;
 mod rich_text;
 pub mod screen;
+mod seconds;
 mod side_shapes;
 pub mod skyline;
 mod slur_collisions;

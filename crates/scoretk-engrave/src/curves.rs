@@ -560,11 +560,23 @@ pub(crate) fn place_system(
                 .map_or(left + event.x, |placed| placed.0);
             if let Some(chord) = &event.chord {
                 let mut notes = Vec::with_capacity(chord.notes.len());
-                for note in &chord.notes {
+                // `note->x()` is part of both ends of a curve
+                // (`slurtielayout.cpp:438-441`): a mirrored head moves them.
+                let up = stems
+                    .get(event_index)
+                    .copied()
+                    .flatten()
+                    .map_or(chord.stem_up, |(up, _)| up);
+                let shifts = crate::seconds::head_shifts(
+                    &chord.notes,
+                    up,
+                    crate::grace::intrinsic_mag(chord),
+                );
+                for (note, shift) in chord.notes.iter().zip(shifts) {
                     placed_notes.push((
                         note.id,
                         PlacedNote {
-                            x,
+                            x: x + shift,
                             line: note.line,
                             head: note.head,
                             dy: event.dy,

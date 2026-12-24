@@ -33,7 +33,7 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed, GLYPHS};
 
 use crate::atoms::{Atom, ChordAtom};
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
-use crate::layout::{mirrored_heads, staff_len};
+use crate::layout::staff_len;
 use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, LEDGER_EXTENSION, SP};
 
 /// `arpeggioNoteDistance` 0.4 sp (`styledef.cpp:551`).
@@ -226,13 +226,8 @@ fn layout(
     let mut reach = 0;
     let mut leftmost = (0, top_note.line);
     let mut accidentals: Vec<(i32, i32, i32)> = Vec::new();
-    for (note, mirrored) in chord.notes.iter().zip(mirrored_heads(chord)) {
-        let bbox = box_of(note.head);
-        let head_x = match (mirrored, up) {
-            (false, _) => 0,
-            (true, true) => -(bbox[2] - bbox[0]),
-            (true, false) => bbox[2] - bbox[0],
-        };
+    let shifts = crate::seconds::head_shifts(&chord.notes, up, 1024);
+    for (note, head_x) in chord.notes.iter().zip(shifts) {
         reach = reach.max(-head_x);
         if head_x < leftmost.0 {
             leftmost = (head_x, note.line);

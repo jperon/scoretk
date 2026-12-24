@@ -7188,3 +7188,35 @@ Limites : `<Stem>`/`<Hook>` `<visible>0` ne sont pas lus par les importeurs
 compte encore dans l'espacement et la skyline. Repéré à la lecture, non
 corrigé : `mirrored_heads` garde le côté opposé après une seconde, alors que
 `chordlayout.cpp:2367-2380` y ramène la note suivante non conflictuelle.
+
+## 117. Secondes : les têtes du bon côté de la hampe (engrave-seconds)
+
+Règle, source `chordlayout.cpp` 4.7.4 ; code dans
+`crates/scoretk-engrave/src/seconds.rs`, seule source du x d'une tête
+(`head_shifts`).
+
+- Côté (`layoutChords2`, `:2316-2430`) : parcours du bas vers le haut hampe
+  montante, du haut vers le bas hampe descendante ; un conflit (lignes égales
+  ou voisines, deux notes visibles) change de côté, et la première note sans
+  conflit après une tête renversée revient.
+- Position (`:2710-2741`) : tête renversée à DROITE d'une hampe montante
+  (`stemPosX - largeur de hampe`), à GAUCHE d'une descendante
+  (`-headBodyWidth + largeur de hampe`). Recouvrement : l'épaisseur de hampe,
+  aussi pour une ronde, nul pour une carrée.
+- Points : une seule colonne par accord, après la tête la plus à droite
+  (`:2754-2759`).
+- Espacement : les têtes renversées font partie de la forme de l'accord, à
+  droite hampe montante, à gauche hampe descendante, sur chaque segment et
+  non plus seulement aux bords de la mesure.
+- Extrémités des liaisons sans hampe : décalées avec la tête
+  (`slurtielayout.cpp:438-441`).
+
+Limites :
+
+- un accord à la fois : les voix de même sens ne sont pas fusionnées
+  (`Chord::combineVoice`), et `userMirror` (`<mirror>`) n'est pas lu ;
+- la direction imposée par une ligature n'est pas connue à l'espacement ni
+  des altérations, des petites notes et des mélismes (direction de l'accord) ;
+- la hampe des grandes notes reste centrée sur le bord de la tête, alors que
+  MuseScore la loge dans la tête (`tlayout.cpp:5143-5215`) : écart d'une
+  demi-épaisseur, antérieur à ce lot.

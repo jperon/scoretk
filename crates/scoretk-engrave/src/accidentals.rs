@@ -39,7 +39,7 @@ use scoretk_smufl::{anchor, glyph, units_to_fixed};
 
 use crate::accidental_glyph::{self, AccidentalBracket};
 use crate::atoms::ChordAtom;
-use crate::layout::{mirrored_heads, staff_len, stem_anchor_offset};
+use crate::layout::{staff_len, stem_anchor_offset};
 use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
 
 // Hardcoded engraving parameters (`accidentalslayout.cpp:55-66`).
@@ -347,20 +347,7 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
 /// The x of each head relative to its chord, as `place_chord` sets it.
 pub(crate) fn head_offsets(chord: &ChordAtom) -> Vec<i32> {
     let mag = crate::grace::intrinsic_mag(chord);
-    chord
-        .notes
-        .iter()
-        .zip(mirrored_heads(chord))
-        .map(|(note, mirrored)| {
-            let width = glyph_box(note.head);
-            let width = staff_len(width.right - width.left, mag);
-            match (mirrored, chord.stem_up) {
-                (false, _) => 0,
-                (true, true) => -width,
-                (true, false) => width,
-            }
-        })
-        .collect()
+    crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag)
 }
 
 /// `minAccidentalToChordDistance` with `computePadding`,

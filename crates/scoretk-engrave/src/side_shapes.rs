@@ -95,11 +95,20 @@ pub(crate) fn right_parts(
             padding,
         });
     };
+    // The stem stays beside the unmirrored heads; the dots of every note
+    // start after the rightmost head (`chordlayout.cpp:2754-2759`).
     let mut right = offset;
-    for (note, head_x) in chord.notes.iter().zip(head_offsets) {
+    let dot_origin = chord
+        .notes
+        .iter()
+        .zip(&head_offsets)
+        .map(|(note, &head_x)| offset + head_x + width_of(note.head))
+        .max()
+        .unwrap_or(offset);
+    for (note, &head_x) in chord.notes.iter().zip(&head_offsets) {
         let y = note.line * HALF_SP;
         let edge = offset + head_x + width_of(note.head);
-        right = right.max(edge);
+        right = right.max(offset + width_of(note.head));
         push(
             y - HALF_SP,
             y + HALF_SP,
@@ -107,7 +116,7 @@ pub(crate) fn right_parts(
             accidental_note.max(NOTE_PADDING),
         );
         if dots > 0 {
-            push(y - HALF_SP, y + HALF_SP, edge + dots, NOTE_PADDING);
+            push(y - HALF_SP, y + HALF_SP, dot_origin + dots, NOTE_PADDING);
         }
         // LEDGER_LINE to ACCIDENTAL (`paddingtable.cpp:68-71`): the ledger
         // length is twice its extension past the head.

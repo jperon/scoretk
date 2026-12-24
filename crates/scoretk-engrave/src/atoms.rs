@@ -2206,11 +2206,8 @@ fn after_repeat_x(anchor: i32, code: u8, bar_note_distance: i32) -> i32 {
     anchor + repeat_bar_right_extent(code) + (bar_note_distance - THIN_BARLINE_WIDTH / 2)
 }
 
-/// Note atoms of one chord, with the written pitch (transposed back to the
-/// written spelling) and the SMuFL head for its duration.
-/// Whether a chord has notes on the same or adjacent lines: `layoutChords2`
-/// (`chordlayout.cpp:2309-2410`) mirrors such a head to the other side of the
-/// stem, extending its shape by one head width.
+/// Whether a chord has notes on the same or adjacent lines, in which case
+/// `layoutChords2` mirrors a head (`crate::seconds`).
 fn has_seconds(notes: &[NoteAtom]) -> bool {
     notes
         .iter()
@@ -2249,6 +2246,8 @@ fn record_note_places(
     }
 }
 
+/// Note atoms of one chord, with the written pitch (transposed back to the
+/// written spelling) and the SMuFL head for its duration.
 #[allow(clippy::too_many_arguments)] // chord, context, two transpositions, accidental state, identity
 fn note_atoms(
     chord: &scoretk_core::model::Chord,
@@ -3367,11 +3366,32 @@ fn compute_staff(
         // measure's bar line?".
         let mut measure_harmony: Option<(i32, i32)> = None;
         let first = atoms.is_empty();
-        // The first chord's shape can extend one head width to the left when
-        // `layoutChords2` mirrors a second (`chordlayout.cpp:2309-2410`);
-        // `barNoteDistance` alone would put that head on the bar line.
-        let first_seconds = !repeat_one_bar
-            && measure
+        // Spans of the elements `Measure::hasVoices` sees (`crate::voices`),
+        // consulted by `chordlayout.cpp:1584`: stems follow the track parity
+        // only while a voice other than the first sounds.
+        let mut voice_spans: alloc::vec::Vec<(u32, i32, i32)> = alloc::vec::Vec::new();
+        for segment in &measure.segments {
+            let start = (segment.tick - measure.start_tick).ticks(1920) as i32;
+            for (track, item) in segment.iter_elements() {
+                if track.staff().index() != staff_index {
+                    continue;
+                }
+                if let SegmentItem::ChordRest(cr) = item {
+                    if crate::voices::counts(score, cr) {
+                        let measure_ticks = measure.len.ticks(1920) as i32;
+                        let len = crate::voices::model_ticks(score, cr, measure_ticks);
+                        voice_spans.push((u32::from(track.voice()), start, start + len));
+                    }
+                }
+            }
+        }
+        // The first chord's shape reaches to the left when a head is mirrored
+        // there, which only a down stem does (`crate::seconds`);
+        // `barNoteDistance` is measured to that head.
+        let first_seconds = if repeat_one_bar {
+            0
+        } else {
+            measure
                 .segments
                 .iter()
                 .find(|segment| segment.kind == SegmentType::ChordRest)
@@ -3379,29 +3399,45 @@ fn compute_staff(
                     segment
                         .iter_elements()
                         .filter(|(track, _)| track.staff().index() == staff_index)
-                        .find_map(|(_, item)| match item {
+                        .find_map(|(track, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
                                 ChordRestKind::Chord(chord) => {
-                                    Some((chord, cr.duration.kind, segment.tick))
+                                    Some((chord, cr, segment.tick, track.voice()))
                                 }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, duration, tick)| {
+                .map_or(0, |(chord, cr, tick, voice)| {
                     let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
-                    has_seconds(&note_atoms(
+                    let notes = note_atoms(
                         chord,
                         score,
-                        duration,
+                        cr.duration.kind,
                         bottom,
                         inverse,
                         extra,
                         None,
                         NoteIdentity::default(),
-                    ))
-                });
+                    );
+                    if !has_seconds(&notes) {
+                        return 0;
+                    }
+                    let up = chord_stem_up(
+                        chord,
+                        cr,
+                        score,
+                        bottom,
+                        (tick - measure.start_tick).ticks(1920) as i32,
+                        u32::from(voice),
+                        &voice_spans,
+                        inverse,
+                        extra,
+                    );
+                    crate::seconds::extents(&notes, up, 1024).0
+                })
+        };
         // A repeat bar sitting at this measure's left edge (a start repeat
         // drawn as the previous measure's end bar, or an end repeat carried
         // over from the previous measure) is wider than a thin bar: the first
@@ -3427,44 +3463,7 @@ fn compute_staff(
         if origin_repeat_code == Some(4) && !first && prev_end_bar.0 == 1 {
             x = crate::barline_width::width(BarCode(4)) + bar_note_distance;
         }
-        if first_seconds {
-            x += glyph_width("noteheadBlack");
-        }
-        // The same mirrored second at a measure's last chord extends its
-        // shape one head width to the right when the chord has a down stem.
-        let last_seconds = !repeat_one_bar
-            && measure
-                .segments
-                .iter()
-                .rev()
-                .find(|segment| segment.kind == SegmentType::ChordRest)
-                .and_then(|segment| {
-                    segment
-                        .iter_elements()
-                        .filter(|(track, _)| track.staff().index() == staff_index)
-                        .find_map(|(_, item)| match item {
-                            SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => {
-                                    Some((chord, cr.duration.kind, segment.tick))
-                                }
-                                _ => None,
-                            },
-                            _ => None,
-                        })
-                })
-                .is_some_and(|(chord, duration, tick)| {
-                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
-                    has_seconds(&note_atoms(
-                        chord,
-                        score,
-                        duration,
-                        bottom,
-                        inverse,
-                        extra,
-                        None,
-                        NoteIdentity::default(),
-                    ))
-                });
+        x += first_seconds;
         let mut events = Vec::new();
         let mut repeat_anchor = 0i32;
         let mut spring = 0;
@@ -3566,10 +3565,6 @@ fn compute_staff(
                 }
             }
         }
-        // Spans of the elements `Measure::hasVoices` sees (`crate::voices`),
-        // consulted by `chordlayout.cpp:1584`: stems follow the track parity
-        // only while a voice other than the first sounds.
-        let mut voice_spans: alloc::vec::Vec<(u32, i32, i32)> = alloc::vec::Vec::new();
         // `Groups::actualBeamMode` scans the whole measure on the chord's
         // track for its beat subdivision (`groups.cpp:181-192`): the shortest
         // `TDuration` of each beat. Keep one such table per voice of this
@@ -3583,11 +3578,6 @@ fn compute_staff(
                 }
                 if let SegmentItem::ChordRest(cr) = item {
                     let voice = track.voice() as u32;
-                    if crate::voices::counts(score, cr) {
-                        let measure_ticks = measure.len.ticks(1920) as i32;
-                        let len = crate::voices::model_ticks(score, cr, measure_ticks);
-                        voice_spans.push((voice, start, start + len));
-                    }
                     if time_denominator == 4 && segment.kind == SegmentType::ChordRest {
                         let beat = (start / 480).max(0) as usize;
                         let beats = match beat_subdivisions
@@ -3887,15 +3877,10 @@ fn compute_staff(
                             time_sig,
                             start_repeat_style,
                         );
-                        let head_extra = if first_seconds {
-                            glyph_width("noteheadBlack")
-                        } else {
-                            0
-                        };
                         x = bar_left
                             + crate::barline_width::width(BarCode(code))
                             + bar_note_distance
-                            + head_extra;
+                            + first_seconds;
                     } else {
                         let code = bar_code(measure.start_bar_line).0;
                         let inc = after_repeat_x(repeat_anchor, code, bar_note_distance);
@@ -4504,9 +4489,40 @@ fn compute_staff(
                             * (glyph_width("augmentationDot")
                                 + (style.dot_note_distance_sp * SP as f64) as i32);
                     }
-                    if last_seconds && last_cr_segment == Some(segment_number) {
-                        ink_right += glyph_width("noteheadBlack");
-                    }
+                    // Heads mirrored across the stem belong to the shape, on
+                    // the right of an up stem and the left of a down one.
+                    let (mirrored_left, mirrored_right) = match &cr.kind {
+                        ChordRestKind::Chord(chord) => {
+                            let notes = note_atoms(
+                                chord,
+                                score,
+                                cr.duration.kind,
+                                bottom,
+                                inverse,
+                                extra,
+                                None,
+                                NoteIdentity::default(),
+                            );
+                            if has_seconds(&notes) {
+                                let up = chord_stem_up(
+                                    chord,
+                                    cr,
+                                    score,
+                                    bottom,
+                                    tick,
+                                    track,
+                                    &voice_spans,
+                                    inverse,
+                                    extra,
+                                );
+                                crate::seconds::extents(&notes, up, 1024)
+                            } else {
+                                (0, 0)
+                            }
+                        }
+                        ChordRestKind::Rest(_) => (0, 0),
+                    };
+                    ink_right += mirrored_right;
                     let beams = duration.saturating_sub(4);
                     // A traditional flag is drawn only when the chord is not
                     // beamed. `beamed_for_segment` mirrors the page's beam
@@ -4642,6 +4658,12 @@ fn compute_staff(
                                 // distance at all (`horizontalspacing.cpp:
                                 // 1248-1272`).
                                 0
+                            };
+                            // A kerning pair (0) states no distance at all.
+                            let needed = if needed > 0 {
+                                needed + mirrored_left
+                            } else {
+                                needed
                             };
                             let have = x - *last_x;
                             min_deficit = min_deficit.max(needed - have);

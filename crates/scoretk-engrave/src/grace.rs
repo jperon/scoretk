@@ -227,15 +227,10 @@ fn chord_shapes(
         .and_then(|note| glyph(note.head))
         .map_or(SP, |g| units_to_fixed(g.bbox[2]));
     // `layoutChords2`, on the side `place_chord` draws it.
-    let mirrored_heads = crate::layout::mirrored_heads(chord);
-    for (note, &mirrored) in chord.notes.iter().zip(&mirrored_heads) {
+    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag);
+    for (note, shift) in chord.notes.iter().zip(shifts) {
         let (left, right, top, bottom) = bbox(note.head, mag);
-        let width = right - left;
-        let head_x = match (mirrored, chord.stem_up) {
-            (false, _) => x,
-            (true, true) => x - width,
-            (true, false) => x + width,
-        };
+        let head_x = x + shift;
         let y = note.line * SP / 2;
         push(
             Kind::Head,
@@ -266,7 +261,7 @@ fn chord_shapes(
             push(
                 Kind::Ledger,
                 head_x - extension,
-                head_x + width + extension,
+                head_x + right - left + extension,
                 y,
                 y + thickness,
             );
