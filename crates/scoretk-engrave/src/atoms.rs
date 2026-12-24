@@ -34,9 +34,10 @@ use alloc::vec::Vec;
 use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
     BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction,
-    GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame,
-    RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId, StemDirection,
-    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
+    GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament, Placement,
+    RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
+    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -587,6 +588,8 @@ pub struct Atom {
     pub stem_dir: Option<StemDirection>,
     /// Articulations of the chord (`Chord::articulations()`), in file order.
     pub articulations: Vec<Articulation>,
+    /// Ornaments of the chord, which join the articulations' stack.
+    pub ornaments: Vec<Ornament>,
 }
 
 impl Default for Atom {
@@ -662,6 +665,7 @@ impl Atom {
             tuplets: Vec::new(),
             stem_dir: None,
             articulations: Vec::new(),
+            ornaments: Vec::new(),
         }
     }
 }
@@ -4151,6 +4155,7 @@ fn compute_staff(
                                         lyrics: Vec::new(),
                                         id: grace_id,
                                         articulations: grace.chord.articulations.clone(),
+                                        ornaments: grace.chord.ornaments.clone(),
                                         ..Default::default()
                                     });
                                 }
@@ -4256,6 +4261,7 @@ fn compute_staff(
                                     .collect(),
                                 id: event_identity,
                                 articulations: chord.articulations.clone(),
+                                ornaments: chord.ornaments.clone(),
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,

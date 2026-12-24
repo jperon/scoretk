@@ -24,7 +24,8 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Chord articulations.
+//! Chord articulations and ornaments (an ornament is an articulation in
+//! MuseScore: one stack, `Chord::articulations()`).
 //!
 //! Positions are computed in the staff's own unscaled coordinates (y = 0 on
 //! the top line, like the rest of the page pass before `scale_staff_range`);
@@ -33,7 +34,9 @@
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::{Articulation, ArticulationAnchor, ArticulationType};
+use scoretk_core::model::{
+    Articulation, ArticulationAnchor, ArticulationType, Ornament, Placement,
+};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
 use crate::atoms::{has_stem, Atom, MeasureAtom};
@@ -41,7 +44,8 @@ use crate::curves::{CurveKind, PlacedSlur};
 use crate::display::{CurvePath, DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, scaled};
 use crate::layout::mirrored_heads;
-use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::ornaments::{self, SignAccidental};
+use crate::style::{HALF_SP, SP, STAFF_LINE_WIDTH, STEM_WIDTH};
 
 /// `propertyDistanceHead`/`propertyDistanceStem` 0.4 sp
 /// (`styledef.cpp:267-268`).
@@ -82,6 +86,8 @@ enum Symbol {
     Open,
     Stopped,
     SnapPizzicato,
+    /// An ornament, by the name of its glyph (`ornaments::glyph_name`).
+    Ornament(&'static str),
 }
 
 impl Symbol {
@@ -155,6 +161,8 @@ impl Symbol {
             Self::Open => "brassMuteOpen",
             Self::Stopped => "brassMuteClosed",
             Self::SnapPizzicato => side!("pluckedSnapPizzicato"),
+            // No ornament of Leland has a `Turned` or `Below` variant.
+            Self::Ornament(name) => name,
         }
     }
 
@@ -175,6 +183,7 @@ impl Symbol {
                 | Self::Open
                 | Self::Stopped
                 | Self::SnapPizzicato
+                | Self::Ornament(_)
         )
     }
 
@@ -225,10 +234,14 @@ struct Source {
     symbol: Symbol,
     anchor: ArticulationAnchor,
     up: bool,
+    /// Accidentals of an ornament, `[above, below]`.
+    accidentals: [Option<&'static str>; 2],
 }
 
-/// The visible signs of a chord, the split halves joined back.
-fn sources(articulations: &[Articulation]) -> Vec<Source> {
+/// The visible signs of a chord, the split halves joined back, then the
+/// ornaments: the pivot model keeps the two lists apart, so the order between
+/// an articulation and an ornament of the file is lost.
+fn sources(articulations: &[Articulation], ornaments: &[Ornament]) -> Vec<Source> {
     let mut list: Vec<Source> = Vec::new();
     // Whether the previous articulation of the chord is the last sign.
     let mut previous_listed = false;
@@ -250,8 +263,24 @@ fn sources(articulations: &[Articulation]) -> Vec<Source> {
             symbol,
             anchor: articulation.anchor,
             up: articulation.up,
+            accidentals: [None; 2],
         });
         previous_listed = true;
+    }
+    for ornament in ornaments.iter().filter(|o| o.visible) {
+        let Some(name) = ornaments::glyph_name(&ornament.kind) else {
+            continue;
+        };
+        list.push(Source {
+            symbol: Symbol::Ornament(name),
+            anchor: match ornament.placement {
+                Some(Placement::Above) => ArticulationAnchor::Up,
+                Some(Placement::Below) => ArticulationAnchor::Down,
+                None => ArticulationAnchor::Auto,
+            },
+            up: ornament.placement != Some(Placement::Below),
+            accidentals: ornaments::accidental_names(ornament),
+        });
     }
     list
 }
@@ -304,6 +333,8 @@ struct Chord {
     lines: i32,
     /// `Chord::intrinsicMag`.
     own: i32,
+    /// Second or fourth voice.
+    odd_voice: bool,
 }
 
 impl Chord {
@@ -351,6 +382,8 @@ struct Sign {
     width: i32,
     top: i32,
     bottom: i32,
+    /// Accidentals of an ornament.
+    accidentals: [Option<SignAccidental>; 2],
 }
 
 impl Sign {
@@ -365,6 +398,7 @@ impl Sign {
             width: at(bbox[2] - bbox[0]),
             top: -at(bbox[3]),
             bottom: -at(bbox[1]),
+            accidentals: [None; 2],
         }
     }
 
@@ -374,11 +408,18 @@ impl Sign {
 
     /// The boxes of the sign's shape (`TLayout::fillArticulationShape`,
     /// `tlayout.cpp:919-985`): an accent is a wedge, three boxes growing
-    /// towards its tip.
+    /// towards its tip; an ornament has its accidentals
+    /// (`TLayout::layoutOrnament`), which `height` leaves out
+    /// (`EngravingItem::LayoutData::bbox`, `engravingitem.cpp:2779-2782`).
     fn shape(&self) -> Vec<Box4> {
         let (x, width, height) = (self.x, self.width, self.height());
         if self.symbol != Symbol::Accent {
-            return alloc::vec![(x, self.y + self.top, x + width, self.y + self.bottom)];
+            let mut boxes = alloc::vec![(x, self.y + self.top, x + width, self.y + self.bottom)];
+            boxes.extend(self.accidentals.iter().flatten().map(|a| {
+                let (x0, y0, x1, y1) = a.ink;
+                (x + x0, self.y + y0, x + x1, self.y + y1)
+            }));
+            return boxes;
         }
         let (w3, h3) = (width / 3, height / 3);
         let y = self.y - if self.up { height } else { 0 };
@@ -397,6 +438,9 @@ fn direction(chord: &Chord, source: Source) -> bool {
         ArticulationAnchor::Down => false,
         ArticulationAnchor::Auto if source.symbol.other_group() => true,
         ArticulationAnchor::Auto if chord.has_voices => chord.up,
+        ArticulationAnchor::Auto if matches!(source.symbol, Symbol::Ornament(_)) => {
+            !chord.odd_voice
+        }
         ArticulationAnchor::Auto => source.symbol.marcato() || !chord.up,
     }
 }
@@ -426,6 +470,11 @@ fn layout_close(chord: &Chord, sources: &[Source]) -> Vec<Sign> {
     for &source in sources {
         let up = direction(chord, source);
         let mut sign = Sign::new(source.symbol, up, chord.own);
+        sign.accidentals = ornaments::place_accidentals(
+            source.accidentals,
+            (sign.width, sign.top, sign.bottom),
+            chord.own,
+        );
         if !source.symbol.close_to_note() {
             signs.push(sign);
             continue;
@@ -723,7 +772,9 @@ pub(crate) struct EventSigns {
 
 #[derive(Clone, Debug)]
 struct PlacedSign {
+    /// First display item and their number (an ornament has its accidentals).
     item: usize,
+    items: usize,
     close: bool,
     up: bool,
     /// Horizontal centre, origin and height (`x() + width() / 2`, `y()`,
@@ -815,7 +866,9 @@ pub(crate) fn clear_slurs(out: &mut DisplayList, signs: &[EventSigns], slurs: &[
                     continue;
                 };
                 for sign in &mut event.signs[first..] {
-                    out.items[sign.item].translate_y(shift);
+                    for item in &mut out.items[sign.item..sign.item + sign.items] {
+                        item.translate_y(shift);
+                    }
                     sign.y += shift;
                     for b in &mut sign.boxes {
                         b.1 += shift;
@@ -947,6 +1000,7 @@ fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
         tie_below: tie_on(context, bottom_note.id, false),
         lines: context.lines,
         own,
+        odd_voice: event.voice % 2 == 1,
     })
 }
 
@@ -960,10 +1014,10 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
     // (`autoplace.cpp`).
     let mut placed: Vec<((usize, u16), Box4)> = Vec::new();
     for (index, &(x, event)) in context.events.iter().enumerate() {
-        if event.articulations.is_empty() {
+        if event.articulations.is_empty() && event.ornaments.is_empty() {
             continue;
         }
-        let list = sources(&event.articulations);
+        let list = sources(&event.articulations, &event.ornaments);
         if list.is_empty() {
             continue;
         }
@@ -996,6 +1050,14 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
                     .filter(|(at, _)| *at == segment)
                     .map(|&(_, b)| b),
             );
+            // The staff lines are in the skyline too (`systemlayout.cpp:1617`).
+            // A sign placed by `layoutArticulations2` clears them already;
+            // the accidental under an ornament does not.
+            if matches!(sign.symbol, Symbol::Ornament(_)) {
+                let half = STAFF_LINE_WIDTH / 2;
+                let bottom = (context.lines - 1) * SP + half;
+                obstacles.push((span.0, -half, span.1, bottom));
+            }
             let mut shifted = *sign;
             shifted.x += x;
             autoplace(&mut shifted, &obstacles);
@@ -1009,6 +1071,7 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
             if let Some(glyph) = glyph_index(sign.symbol.glyph(sign.up)) {
                 events[index].signs.push(PlacedSign {
                     item: out.items.len(),
+                    items: 1 + sign.accidentals.iter().flatten().count(),
                     close: sign.symbol.close_to_note(),
                     up: sign.up,
                     center: x + sign.x + sign.width / 2,
@@ -1020,13 +1083,26 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
                         .map(|(x0, y0, x1, y1)| (x + x0, staff_y + y0, x + x1, staff_y + y1))
                         .collect(),
                 });
+                let kind = match sign.symbol {
+                    Symbol::Ornament(_) => ItemKind::Ornament,
+                    _ => ItemKind::Articulation,
+                };
                 out.push(DisplayItem::glyph_mag(
-                    ItemKind::Articulation,
+                    kind,
                     glyph,
                     x + sign.x,
                     staff_y + sign.y,
                     chord.own,
                 ));
+                for accidental in sign.accidentals.iter().flatten() {
+                    out.push(DisplayItem::glyph_mag(
+                        ItemKind::Accidental,
+                        accidental.glyph,
+                        x + sign.x + accidental.x,
+                        staff_y + sign.y + accidental.y,
+                        ornaments::accidental_mag(chord.own),
+                    ));
+                }
             }
         }
         out.set_note(None);
@@ -1064,6 +1140,7 @@ mod tests {
             tie_below: false,
             lines: 5,
             own: 1024,
+            odd_voice: false,
         }
     }
 
@@ -1072,6 +1149,7 @@ mod tests {
             symbol,
             anchor: ArticulationAnchor::Auto,
             up: true,
+            accidentals: [None; 2],
         }
     }
 
@@ -1276,6 +1354,7 @@ mod tests {
         EventSigns {
             chord_up: true,
             signs: alloc::vec![PlacedSign {
+                items: 1,
                 item: 0,
                 close,
                 up: false,
@@ -1319,21 +1398,21 @@ mod tests {
         let mut staccato = Articulation::new(ArticulationType::Staccato);
         let mut accent = Articulation::new(ArticulationType::Accent);
         // Two separate signs stay two signs.
-        assert_eq!(sources(&[staccato.clone(), accent.clone()]).len(), 2);
+        assert_eq!(sources(&[staccato.clone(), accent.clone()], &[]).len(), 2);
         accent.joined = true;
         assert_eq!(
-            sources(&[staccato.clone(), accent.clone()]),
+            sources(&[staccato.clone(), accent.clone()], &[]),
             [sign(Symbol::AccentStaccato)]
         );
         // A hidden first half leaves the second one alone.
         staccato.visible = false;
         assert_eq!(
-            sources(&[staccato, accent.clone()]),
-            sources(&[Articulation::new(ArticulationType::Accent)])
+            sources(&[staccato, accent.clone()], &[]),
+            sources(&[Articulation::new(ArticulationType::Accent)], &[])
         );
         // So does one that is not drawn.
         let fermata = Articulation::new(ArticulationType::Fermata);
         let tenuto = Articulation::new(ArticulationType::Tenuto);
-        assert_eq!(sources(&[tenuto, fermata, accent]).len(), 2);
+        assert_eq!(sources(&[tenuto, fermata, accent], &[]).len(), 2);
     }
 }

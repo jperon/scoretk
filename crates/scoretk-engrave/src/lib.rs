@@ -75,6 +75,7 @@ pub mod lines;
 pub mod lyrics_audit;
 pub mod omitted;
 pub mod options;
+mod ornaments;
 pub mod parts;
 mod rests;
 pub mod screen;

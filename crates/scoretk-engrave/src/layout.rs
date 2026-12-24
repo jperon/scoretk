@@ -5688,7 +5688,7 @@ pub fn build_page_with_skylines(
             let system_atoms = &staff_atoms[system.first..system.first + system.count];
             let signed = events
                 .iter()
-                .any(|(_, event)| !event.articulations.is_empty());
+                .any(|(_, event)| !event.articulations.is_empty() || !event.ornaments.is_empty());
             let draw_curves = |out: &mut DisplayList, only, signs: &[_]| {
                 crate::curves::place_system(
                     out,
