@@ -3772,25 +3772,24 @@ fn compute_staff(
                 .get(track.staff().index())
                 .is_none_or(|staff| staff.visible)
         };
-        let shortest_in = |segment: &scoretk_core::model::Segment| -> i32 {
-            segment
-                .iter_elements()
-                .filter(|(track, _)| {
-                    staff_shown(*track)
-                        && !crate::measure_repeat::is_one_bar_repeat(
-                            score,
-                            measure_index,
-                            track.staff().index(),
-                        )
-                })
-                .filter_map(|(_, item)| match item {
-                    SegmentItem::ChordRest(cr) => {
-                        Some(crate::voices::model_ticks(score, cr, measure_ticks_all).max(1))
-                    }
-                    _ => None,
-                })
-                .min()
-                .unwrap_or(measure_ticks_all)
+        // `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`, see
+        // `crate::inactive_segments`): the shortest counted chord/rest of a
+        // segment; gap rests and invisible elements under a voice 2..4 are
+        // skipped. Copied one-bar repeat content is model-only and ignored.
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> (i32, bool) {
+            crate::inactive_segments::shortest_chord_rest_with_counted(
+                score,
+                measure,
+                segment,
+                measure_ticks_all,
+                |track| {
+                    crate::measure_repeat::is_one_bar_repeat(
+                        score,
+                        measure_index,
+                        track.staff().index(),
+                    )
+                },
+            )
         };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
@@ -4158,7 +4157,7 @@ fn compute_staff(
                     .min()
                     .unwrap_or(measure_ticks_all);
                 let seg_ticks = (next_tick - tick).max(1);
-                let shortest = shortest_in(segment);
+                let (shortest, _) = shortest_in(segment);
                 let seg_stretch = if shortest == seg_ticks {
                     crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
                 } else {
@@ -4284,22 +4283,35 @@ fn compute_staff(
                 // `HorizontalSpacing::computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:755-787`): one staff's full-measure
                 // rest must not widen a segment that carries sixteenths on
-                // another staff. With no chord/rest at all, the measure's
-                // length is the initial value of that function.
+                // another staff. With no counted chord/rest at all (an
+                // annotation-only segment or one whose elements are all
+                // invisible in a measure with voices), the measure's length is
+                // the initial value of that function.
                 // // Port of `Segment::shortestChordRest`
-                // (`segment.cpp:2905-2921`): `actualTicks()`, so a tuplet
-                // member counts for its sounding length; copied one-bar repeat
-                // content is replaced by the repeat sign and ignored.
-                let shortest = shortest_in(segment);
+                // (`segment.cpp:2905-2922`): `actualTicks()`, so a tuplet
+                // member counts for its sounding length; gap rests and
+                // invisible elements under a voice 2..4 are skipped; copied
+                // one-bar repeat content is replaced by the repeat sign.
+                let (shortest, counted) = shortest_in(segment);
                 let slope = style.measure_spacing;
-                // An annotation-only segment has no chord/rest, so
-                // `shortestChordRest()` is the measure duration and the
-                // polyrhythm branch of `computeSegmentDurationStretch`
-                // (`horizontalspacing.cpp:748-781`) compares the previous
-                // chord/rest. An ordinary segment keeps its existing rule.
-                let annotation_only = !has_shown_chord_rest;
-                let seg_stretch = if annotation_only {
-                    let prev = measure.segments[..segment_number]
+                // // Port of `computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:748-781`, `inactive_segments.rs`):
+                // when the segment counts no chord/rest (annotation-only,
+                // gap-only or invisible-only), its shortest is the measure
+                // duration and the polyrhythm branch compares the previous
+                // chord/rest to borrow its shortest duration. A segment with a
+                // counted chord/rest keeps the existing ordinary rule: applying
+                // the polyrhythm branch there moved `voiceswitching`'s tuplet
+                // measures away from the 4.7.4 reference.
+                let seg_stretch = if counted {
+                    if shortest == seg_ticks {
+                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
+                    } else {
+                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                            / shortest
+                    }
+                } else {
+                    let prev_stretch = measure.segments[..segment_number]
                         .iter()
                         .enumerate()
                         .rev()
@@ -4307,28 +4319,17 @@ fn compute_staff(
                             !ghost_flags.get(*index).copied().unwrap_or(false)
                                 && segment.kind == SegmentType::ChordRest
                         })
-                        .map(|(_, segment)| segment);
-                    if shortest == seg_ticks {
-                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                    } else if let Some(prev) = prev {
-                        let prev_shortest = shortest_in(prev);
-                        let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
-                        let prev_has_adjacent = prev_shortest == prev_ticks;
-                        if !prev_has_adjacent && prev_shortest < shortest {
-                            crate::spacing::duration_stretch(slope, prev_shortest, 480) * seg_ticks
-                                / prev_shortest
-                        } else {
-                            crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                                / shortest
-                        }
-                    } else {
-                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                            / shortest
-                    }
-                } else if shortest == seg_ticks {
-                    crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                } else {
-                    crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
+                        .map(|(_, prev_seg)| {
+                            let (prev_shortest, _) = shortest_in(prev_seg);
+                            let prev_ticks = (segment.tick - prev_seg.tick).ticks(1920) as i32;
+                            (prev_ticks, prev_shortest)
+                        });
+                    crate::inactive_segments::segment_duration_stretch(
+                        slope,
+                        seg_ticks,
+                        shortest,
+                        prev_stretch,
+                    )
                 };
                 // // Port of `chordRestSegmentNaturalWidth`
                 // (`horizontalspacing.cpp:730-745`): `3.5 sp * stretch /

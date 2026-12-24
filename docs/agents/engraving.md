@@ -6968,3 +6968,66 @@ la largeur (`available == 0`) est maintenant comprimé au maximum, comme les
 autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
 systèmes sans segment élastique et les silences multi-mesures ne changent pas.
 Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
+
+## 112. Dernier système et segments sans élément visible (engrave-last-system, 2026-12-24)
+
+**Remplissage du dernier système** — `crates/scoretk-engrave/src/breaking.rs`.
+`SystemLayout::shouldBeJustified` (`systemlayout.cpp:459-489`) compare
+`curSysWidth` à `targetSystemWidth` : `HorizontalSpacing::
+computeSpacingForFullSystem` (`horizontalspacing.cpp:47-89`) démarre le
+curseur à `system->leftMargin()`, donc `curSysWidth` inclut l'indentation
+gauche, tandis que `targetSystemWidth` est toute la largeur imprimable
+(`systemlayout.cpp:136-138`). Le rapport de `breaking.rs` est désormais
+`(width + indent) * 1024 / spec.printable_width` ; le choix des mesures du
+système reste `width > printable` (les deux formes sont équivalentes) et les
+sources LilyPond (`ragged_lines`) ne passent toujours pas par ce rapport.
+Test unitaire : `a_last_system_whose_fill_including_indent_passes_the_limit_is_justified`.
+`testTempoPrecision` (largeurs de mesures [51,8 ; 45,1] sp dans la référence)
+passe de [16,0 ; 9,3] sp à [51,7 ; 45,1] sp : le système est étiré comme chez
+MuseScore.
+
+**Segments sans élément visible** — nouveau fichier
+`crates/scoretk-engrave/src/inactive_segments.rs`, câblé depuis `atoms.rs` et
+`timetick.rs`. `Segment::createShape` (`dom/segment.cpp:2571-2670`) met le
+segment visible dès qu'il a un élément sur une portée montrée, même un silence
+invisible ou « gap » ; `Segment::allElementsInvisible`
+(`dom/segment.cpp:1360-1382`) renvoie toujours `false` pour `ChordRest` ;
+`Segment::isActive` (`dom/segment.h:135`) reste donc vrai,
+`Measure::computeTicks` (`dom/measure.cpp:3423-3429`) garde ces segments comme
+bornes de durée et `HorizontalSpacing::ignoreSegmentForSpacing`
+(`horizontalspacing.cpp:328-331`) ne les ignore pas : ils gardent leur ressort
+de durée. Seul `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`)
+change : il saute les silences « gap » et, quand
+`Measure::hasVoices(staff, tick, ticks, /*considerInvisible*/ true)`
+(`dom/measure.cpp:2360-2415`) trouve un élément en voix 2..4 sur la portée,
+saute aussi les accords/silences invisibles. Un `Chord` ne peut pas être
+invisible (`Chord::getProperty(Pid::VISIBLE)`, `dom/chord.cpp:1670`) : un
+accord aux notes invisibles compte donc. Pour un segment sans accord/silence
+compté, `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`)
+prend la branche polyrythmique avec le plus court du segment précédent, ce qui
+donne à chaque noire d'un segment invisible la moitié de l'étirement d'une
+blanche ; un segment avec un accord/silence compté garde la règle ordinaire
+existante (l'appliquer aussi aux tuplets de `voiceswitching` déplaçait ses
+mesures de 1,3 sp par rapport à la référence). Vérifié avec `mscore` sur
+`testWedge4` à page doublée (non justifié) : silences invisibles en voix 2
+sous des blanches = [18,51 ; 11,66] sp, sans les soufflets = [18,51 ; 11,66]
+sp (les soufflets ne changent rien), silences visibles = [18,51 ; 15,25] sp.
+Accord aux notes invisibles seul (demi-silence et accord invisibles, voix 2
+présente) : [18,51 ; 9,19] sp, soit le calcul où l'accord compte. Sur
+`testWedge4`, les largeurs rendues passent de [62,4 ; 44,3] sp (système étiré)
+à [18,6 ; 11,7] sp contre [18,5 ; 11,7] sp dans la référence ; les trois
+soufflets restent ancrés aux segments des silences invisibles (abscisses
+relatives comparées à ±0,15 sp de la référence). Tests unitaires :
+`invisible_voice_two_rests_under_half_notes_are_skipped`,
+`an_invisible_rest_alone_in_voice_one_is_counted`,
+`gap_rests_are_skipped_even_alone_in_voice_one`,
+`a_chord_with_invisible_notes_still_counts`,
+`segment_duration_stretch_matches_compute_segment_duration_stretch`.
+
+Limites : le modèle ne porte pas de `<visible>` au niveau du `Chord` (MuseScore
+ne peut l'écrire, seuls notes et tiges le portent) ; `Measure::hasVoices` est
+évalué sur les éléments du modèle hors contenu copié d'une répétition de
+mesure ; `copypaste_parts` reste chez nous un système unique où la dernière
+mesure est comprimée (départ assumé de `breaking.rs` sur le dernier système,
+antérieur à ce lot), alors que la référence la place seule sur un système
+court non étiré.
