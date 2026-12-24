@@ -141,9 +141,20 @@ impl PageSpec {
             // left room for a single system per page.
             staff_upper_border: 0,
             staff_lower_border: 0,
+            // No first-system indentation, see `drops_opening_indent`.
+            first_system_indent: 0,
             screen: true,
             ..Self::default()
         }
+    }
+
+    /// A screen is narrow: without instrument names, a first system gets no
+    /// indent, neither from the style (`first_system_indent`, zero in every
+    /// screen geometry) nor from a horizontal frame opening it. This is a
+    /// scoretk choice for on-screen readers, not a MuseScore rule; printed
+    /// pages keep both.
+    pub(crate) fn drops_opening_indent(&self, staffs: &[crate::staffs::StaffInfo]) -> bool {
+        self.screen && !crate::decor::instrument_names_visible(staffs)
     }
 
     /// Screen geometry that also carries the score's title frame and a text
