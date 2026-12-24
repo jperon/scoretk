@@ -205,11 +205,12 @@ fn write_note(xml: &mut XmlWriter, ctx: &WriteContext<'_>, note: &Note, tick: Ti
         if let Some(subtype) = names::accidental_type(accidental.kind) {
             xml.tag("subtype", &subtype);
         }
+        // `AccidentalBracket` (`dom/accidental.h:218-223`) is written as one
+        // integer: 1 parenthesis, 2 square bracket (`rw/write/twrite.cpp:602`).
         if accidental.bracket {
+            xml.tag("bracket", "2");
+        } else if accidental.parentheses {
             xml.tag("bracket", "1");
-        }
-        if accidental.parentheses {
-            xml.tag("parens", "1");
         }
         if accidental.user {
             // `AccidentalRole::USER` : l'export écrit `cautionary="yes"`.
@@ -422,11 +423,11 @@ fn write_ornament(xml: &mut XmlWriter, ornament: &Ornament) {
         if let Some(subtype) = names::accidental_type(accidental.accidental.kind) {
             xml.tag("subtype", &subtype);
         }
+        // `rw/write/twrite.cpp:602` and `rw/read410/tread.cpp:1742-1746`.
         if accidental.accidental.bracket {
+            xml.tag("bracket", "2");
+        } else if accidental.accidental.parentheses {
             xml.tag("bracket", "1");
-        }
-        if accidental.accidental.parentheses {
-            xml.tag("parentheses", "1");
         }
         xml.tag("placement", placement_name(accidental.placement));
         xml.end_element();
@@ -507,6 +508,10 @@ fn write_key_sig(xml: &mut XmlWriter, key_sig: &KeySig) {
     if key_sig.mode != KeyMode::Unknown {
         xml.tag("mode", names::key_mode(key_sig.mode));
     }
+    // `twrite.cpp:2176` (`Pid::SHOW_COURTESY`).
+    if !key_sig.show_courtesy {
+        xml.tag("showCourtesySig", "0");
+    }
     if key_sig.courtesy {
         xml.tag("isCourtesy", "1");
     }
@@ -531,6 +536,10 @@ fn write_time_sig(xml: &mut XmlWriter, time_sig: &TimeSig) {
         xml.tag("stretchN", &time_sig.stretch.numerator().to_string());
         xml.tag("stretchD", &time_sig.stretch.denominator().to_string());
     }
+    // `twrite.cpp:3237` (`Pid::SHOW_COURTESY`).
+    if !time_sig.show_courtesy {
+        xml.tag("showCourtesySig", "0");
+    }
     if time_sig.courtesy {
         xml.tag("isCourtesy", "1");
     }
@@ -554,6 +563,10 @@ pub(crate) fn write_clef(xml: &mut XmlWriter, clef: &Clef, header: bool) {
     }
     xml.tag("concertClefType", names::clef_type(clef.concert));
     xml.tag("transposingClefType", names::clef_type(clef.transposed));
+    // `twrite.cpp:1255-1257`.
+    if !clef.show_courtesy {
+        xml.tag("showCourtesyClef", "0");
+    }
     xml.end_element();
 }
 
@@ -1352,8 +1365,14 @@ pub(crate) fn write_text_line(xml: &mut XmlWriter, info: &TextLineInfo) {
     if let Some(text) = &info.begin_text {
         xml.tag_raw("beginText", &markup(text));
     }
+    if info.begin_text_align != scoretk_core::model::TextAlign::LEFT_VCENTER {
+        xml.tag("beginTextAlign", &text_align_name(info.begin_text_align));
+    }
     if let Some(text) = &info.end_text {
         xml.tag_raw("endText", &markup(text));
+    }
+    if info.end_text_align != scoretk_core::model::TextAlign::LEFT_VCENTER {
+        xml.tag("endTextAlign", &text_align_name(info.end_text_align));
     }
     xml.tag("beginFontFace", &info.begin_font.family);
     xml.tag("beginFontSize", &number(info.begin_font.size));
@@ -1362,7 +1381,34 @@ pub(crate) fn write_text_line(xml: &mut XmlWriter, info: &TextLineInfo) {
     xml.tag("endFontSize", &number(info.end_font.size));
     xml.tag("endFontStyle", &font_style(&info.end_font).to_string());
     xml.tag("placement", placement_name(info.placement));
+    if let Some(segment) = info.segment_offsets {
+        // `TWrite::writeProperties(const SLine*)` (`rw/write/twrite.cpp:1628-1639`).
+        xml.start_element("Segment", &[]);
+        xml.tag("subtype", "0");
+        let (ox, oy) = segment.offset;
+        xml.tag_empty("offset", &[("x", &number(ox)), ("y", &number(oy))]);
+        let (fx, fy) = segment.off2;
+        xml.tag_empty("off2", &[("x", &number(fx)), ("y", &number(fy))]);
+        xml.end_element();
+    }
     xml.end_element();
+}
+
+/// `TConv::toXml(Align)` (`types/typesconv.cpp:695-701`).
+fn text_align_name(align: scoretk_core::model::TextAlign) -> String {
+    let horizontal = match align.horizontal {
+        scoretk_core::model::AlignH::Left => "left",
+        scoretk_core::model::AlignH::Right => "right",
+        scoretk_core::model::AlignH::HCenter => "center",
+        scoretk_core::model::AlignH::Justify => "justify",
+    };
+    let vertical = match align.vertical {
+        scoretk_core::model::AlignV::Top => "top",
+        scoretk_core::model::AlignV::VCenter => "center",
+        scoretk_core::model::AlignV::Bottom => "bottom",
+        scoretk_core::model::AlignV::Baseline => "baseline",
+    };
+    format!("{horizontal},{vertical}")
 }
 
 /// Bits d'un `FontStyle` MuseScore (`Bold` 1, `Italic` 2, `Underline` 4,

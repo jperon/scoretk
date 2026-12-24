@@ -21,7 +21,7 @@
 
 //! Which face a free text of a segment is drawn with.
 
-use scoretk_core::model::Annotation;
+use scoretk_core::model::{Annotation, RichText};
 
 /// Whether a staff, system or expression text is drawn in italic.
 ///
@@ -37,10 +37,15 @@ pub(crate) fn drawn_italic(annotation: &Annotation) -> bool {
         Annotation::SystemText(text) => (false, &text.text),
         _ => return false,
     };
+    expression || all_italic(text)
+}
+
+/// Whether a rich text has visible fragments and all of them are italic.
+pub(crate) fn all_italic(text: &RichText) -> bool {
     let mut visible = text
         .fragments()
         .iter()
         .filter(|fragment| !fragment.text.trim().is_empty())
         .peekable();
-    expression || (visible.peek().is_some() && visible.all(|fragment| fragment.format.italic))
+    visible.peek().is_some() && visible.all(|fragment| fragment.format.italic)
 }

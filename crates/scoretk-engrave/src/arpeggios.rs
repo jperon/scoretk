@@ -124,7 +124,13 @@ fn box_of(name: &str) -> [i32; 4] {
 
 /// Lays the arpeggio of a chord out: `up` is its stem direction, `lines` the
 /// number of lines of its staff.
-fn layout(chord: &ChordAtom, up: bool, kind: ArpeggioType, lines: i32) -> Option<Sign> {
+fn layout(
+    chord: &ChordAtom,
+    up: bool,
+    kind: ArpeggioType,
+    lines: i32,
+    bracket_padding: i32,
+) -> Option<Sign> {
     let top_note = chord.notes.first()?;
     let bottom_note = chord.notes.last()?;
     let head = box_of(top_note.head);
@@ -232,13 +238,15 @@ fn layout(chord: &ChordAtom, up: bool, kind: ArpeggioType, lines: i32) -> Option
             leftmost = (head_x, note.line);
         }
         if let Some(name) = note.accidental {
-            let [x0, y0, x1, y1] = box_of(name);
+            let layout =
+                crate::accidental_glyph::layout(name, note.accidental_bracket, bracket_padding);
+            let bbox = layout.bbox;
             let left = note.accidental_x.map_or_else(
-                || head_x - (x1 - x0) - ACCIDENTAL_DISTANCE + x0.min(0),
-                |origin| origin + x0,
+                || head_x - (bbox.right - bbox.left) - ACCIDENTAL_DISTANCE + bbox.left.min(0),
+                |origin| origin + bbox.left,
             );
             let y = note.line * HALF_SP;
-            accidentals.push((left, y - y1, y - y0));
+            accidentals.push((left, y + bbox.top, y + bbox.bottom));
         }
     }
     let ledger = |line: i32| line > lines * 2 - 1 || line < -1;
@@ -275,12 +283,13 @@ fn layout(chord: &ChordAtom, up: bool, kind: ArpeggioType, lines: i32) -> Option
 }
 
 /// How far left of the segment x the arpeggio of an event reaches.
-pub(crate) fn extent(event: &Atom) -> Option<i32> {
+pub(crate) fn extent(event: &Atom, bracket_padding: i32) -> Option<i32> {
     let chord = event.chord.as_ref()?;
-    layout(chord, chord.stem_up, event.arpeggio?, 5).map(|sign| sign.left)
+    layout(chord, chord.stem_up, event.arpeggio?, 5, bracket_padding).map(|sign| sign.left)
 }
 
 /// Draws the arpeggios of one staff of a system.
+#[allow(clippy::too_many_arguments)] // page-local helper, same fields as layout
 pub(crate) fn place_system(
     out: &mut DisplayList,
     events: &[(i32, &Atom)],
@@ -289,6 +298,7 @@ pub(crate) fn place_system(
     lines: i32,
     mag: i32,
     part: usize,
+    bracket_padding: i32,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
         let (Some(kind), Some(chord)) = (event.arpeggio, event.chord.as_ref()) else {
@@ -299,7 +309,7 @@ pub(crate) fn place_system(
             .copied()
             .flatten()
             .map_or(chord.stem_up, |(up, _)| up);
-        let Some(sign) = layout(chord, up, kind, lines) else {
+        let Some(sign) = layout(chord, up, kind, lines, bracket_padding) else {
             continue;
         };
         out.set_measure(event.measure, part);

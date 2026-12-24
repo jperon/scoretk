@@ -28,6 +28,7 @@
 //! borrows the `Score`. This is stage 1 of the plan (§4) with fixed
 //! proportional spacing: the real `HorizontalSpacing` springs arrive in P2.
 
+use crate::courtesy::{EndClef, HiddenClef, StartKey, StartTime, Trailer, SMALL_CLEF_MAG};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -43,9 +44,11 @@ use scoretk_core::model::{
 use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
+use crate::accidental_glyph::AccidentalBracket;
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
 use crate::identity::{NoteIdentity, NoteSourceRange};
+use crate::key_naturals::{KeyNaturals, Rule};
 use crate::layout::PageSpec;
 use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
@@ -92,6 +95,9 @@ pub struct NoteAtom {
     pub line: i32,
     pub head: &'static str,
     pub accidental: Option<&'static str>,
+    /// Left and right parenthesis or square bracket around the sign
+    /// (`TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:521-618`).
+    pub accidental_bracket: AccidentalBracket,
     /// The sign's origin from the chord's x, once stacked with the other
     /// accidentals of the staff at that tick (`crate::accidentals`).
     pub accidental_x: Option<i32>,
@@ -159,12 +165,17 @@ pub enum AtomKind {
         /// Clef type in force, selecting the staff line of the glyph origin
         /// (`tlayout.cpp:1694-1724`, `ClefInfo::line`).
         clef: ClefType,
+        /// A clef change, drawn at `smallClefMag`.
+        small: bool,
     },
     KeySig {
         fifths: i8,
         /// Previous key, used to draw cancellation naturals
         /// (`measurelayout.cpp:2597-2660`, `keysig.cpp`).
         prev_fifths: i8,
+        /// Cancellation naturals resolved from the style
+        /// (`tlayout.cpp:3503-3606`).
+        naturals: KeyNaturals,
         /// Clef in force at this key signature: `TLayout::layout(KeySig*)`
         /// reads its fourteen accidental lines from this type
         /// (`tlayout.cpp:3443`, `ClefInfo::lines`).
@@ -642,6 +653,13 @@ impl Default for MeasureAtom {
             clef_name: "gClef",
             clef: ClefType::G,
             key_fifths: 0,
+            start_key: None,
+            start_time: None,
+            trailer: None,
+            end_clef: None,
+            hidden_clef: None,
+            header_naturals: None,
+            header_naturals_plan: KeyNaturals::NONE,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
@@ -654,6 +672,7 @@ impl Default for MeasureAtom {
             hairpins: Vec::new(),
             lines: Vec::new(),
             voltas: Vec::new(),
+            text_lines: Vec::new(),
             glissandos: Vec::new(),
         }
     }
@@ -789,6 +808,22 @@ pub struct MeasureAtom {
     pub segment_text_minima: Vec<i32>,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
+    /// Key change at the measure start: a system header takes it over (see
+    /// `system_header`) and the previous system announces it (`courtesy`).
+    pub start_key: Option<StartKey>,
+    /// Time signature change at the measure start.
+    pub start_time: Option<StartTime>,
+    /// Courtesy signs after the bar line, when this measure ends a system.
+    pub trailer: Option<Trailer>,
+    /// Clef change at the measure end, drawn before its bar line.
+    pub end_clef: Option<EndClef>,
+    /// Trailing clef to remove if this measure ends a system.
+    pub hidden_clef: Option<HiddenClef>,
+    /// Previous key a system header cancels with naturals.
+    pub header_naturals: Option<i8>,
+    /// Naturals the generated system header draws for that previous key,
+    /// resolved with the score's style by `courtesy::prepare`.
+    pub header_naturals_plan: KeyNaturals,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
@@ -810,6 +845,8 @@ pub struct MeasureAtom {
     pub lines: Vec<LineAtom>,
     /// Volta brackets spanning this measure (`crate::volta`).
     pub voltas: Vec<crate::volta::VoltaAtom>,
+    /// Text lines spanning this measure (`crate::text_lines`).
+    pub text_lines: Vec<crate::text_lines::TextLineAtom>,
     /// Glissandos starting or ending in this measure (`crate::glissandos`).
     pub glissandos: Vec<crate::glissandos::GlissandoAtom>,
 }
@@ -825,15 +862,9 @@ impl MeasureAtom {
     pub fn system_header_width(&self) -> i32 {
         let clef_width = glyph_width(self.clef_name);
         let mut width = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
-        if self.key_fifths != 0 {
-            let name = if self.key_fifths > 0 {
-                "accidentalSharp"
-            } else {
-                "accidentalFlat"
-            };
-            width += self.key_fifths.unsigned_abs().min(7) as i32
-                * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
-                + KEY_TIME_DISTANCE;
+        let key_width = crate::key_naturals::key_width(self.key_fifths, self.header_naturals_plan);
+        if key_width > 0 {
+            width += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
         }
         width
     }
@@ -854,15 +885,17 @@ impl MeasureAtom {
             AtomKind::Clef {
                 name: self.clef_name,
                 clef: self.clef,
+                small: false,
             },
         ));
-        if self.key_fifths != 0 {
+        if self.key_fifths != 0 || self.header_naturals.is_some() {
             let key_x = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             events.push(Atom::simple(
                 key_x,
                 AtomKind::KeySig {
                     fifths: self.key_fifths,
-                    prev_fifths: self.key_fifths,
+                    prev_fifths: self.header_naturals.unwrap_or(self.key_fifths),
+                    naturals: self.header_naturals_plan,
                     clef: self.clef,
                 },
             ));
@@ -1045,7 +1078,11 @@ pub(crate) fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
         AccidentalType::Sharp => Some("accidentalSharp"),
         AccidentalType::DoubleFlat => Some("accidentalDoubleFlat"),
         AccidentalType::DoubleSharp => Some("accidentalDoubleSharp"),
-        _ => None,
+        AccidentalType::NaturalFlat => Some("accidentalNaturalFlat"),
+        AccidentalType::NaturalSharp => Some("accidentalNaturalSharp"),
+        AccidentalType::TripleFlat => Some("accidentalTripleFlat"),
+        AccidentalType::TripleSharp => Some("accidentalTripleSharp"),
+        AccidentalType::None | AccidentalType::Other(_) => None,
     }
 }
 
@@ -2100,17 +2137,28 @@ fn note_atoms(
             ),
             None => (written_tpc, written_pitch),
         };
-        let accidental = match (extra, accidentals.as_deref_mut()) {
+        let (accidental, accidental_bracket) = match (extra, accidentals.as_deref_mut()) {
             // The correct accidental is the one MuseScore would print for the
             // transposed spelling: a sign only when the key in force (or an
             // earlier sign of the measure) does not already give that pitch.
-            (Some(_), Some(state)) => state
-                .check(written_tpc, written_pitch)
-                .and_then(accidental_name),
-            _ => note
-                .accidental
-                .filter(|a| a.visible)
-                .and_then(|a| accidental_name(a.kind)),
+            (Some(_), Some(state)) => (
+                state
+                    .check(written_tpc, written_pitch)
+                    .and_then(accidental_name),
+                AccidentalBracket::None,
+            ),
+            _ => match note.accidental.filter(|a| a.visible) {
+                Some(a) => {
+                    let name = accidental_name(a.kind);
+                    let bracket = if name.is_some() {
+                        AccidentalBracket::of(&a)
+                    } else {
+                        AccidentalBracket::None
+                    };
+                    (name, bracket)
+                }
+                None => (None, AccidentalBracket::None),
+            },
         };
         // The exporter's `n{index}` is the rank in `Chord::notes` (model
         // order), not the line-sorted position in this atom.
@@ -2124,6 +2172,7 @@ fn note_atoms(
             line: note_line(written_tpc, written_pitch, bottom),
             head,
             accidental,
+            accidental_bracket,
             accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
@@ -2131,26 +2180,6 @@ fn note_atoms(
     }
     notes.sort_by_key(|note| note.line);
     notes
-}
-
-/// Number of naturals MuseScore draws to cancel the previous key before a
-/// new one (`KeySig::layout`, `measurelayout.cpp:2597-2660`).
-pub(crate) fn cancellation_count(previous: i8, next: i8) -> u8 {
-    let removed_sharps = if previous > 0 && next < previous {
-        (previous - next.max(0)).unsigned_abs()
-    } else if previous < 0 && next > 0 {
-        previous.unsigned_abs()
-    } else {
-        0
-    };
-    let removed_flats = if previous < 0 && next > previous {
-        (next.min(0) - previous).unsigned_abs()
-    } else if previous > 0 && next < 0 {
-        previous.unsigned_abs()
-    } else {
-        0
-    };
-    removed_sharps.min(7) + removed_flats.min(7)
 }
 
 /// Whether measured harmony/tempo shapes widen a measure's break width.
@@ -3007,6 +3036,7 @@ fn compute_staff(
     });
     // The key already in force is not a change: no cancellation naturals.
     let mut prev_fifths = key_fifths;
+    let key_rule = Rule::from_style(&score.engraving.style);
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
     // instrument's transposition (`engraving/dom/transpose.cpp`).
@@ -3026,6 +3056,7 @@ fn compute_staff(
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
+    let bracketed_accidental_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
@@ -3290,7 +3321,15 @@ fn compute_staff(
             // where the key signature segment can start.
             let name = clef_name(clef);
             let clef_x = CLEF_LEFT_MARGIN;
-            events.push(Atom::at_segment(clef_x, AtomKind::Clef { name, clef }, 0));
+            events.push(Atom::at_segment(
+                clef_x,
+                AtomKind::Clef {
+                    name,
+                    clef,
+                    small: false,
+                },
+                0,
+            ));
             x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
             has_clef = true;
@@ -3312,6 +3351,7 @@ fn compute_staff(
                             AtomKind::KeySig {
                                 fifths,
                                 prev_fifths: fifths,
+                                naturals: KeyNaturals::NONE,
                                 clef,
                             },
                             0,
@@ -3533,6 +3573,9 @@ fn compute_staff(
         // generated on this measure must draw; a later change in the measure
         // (or at an MMRest end) updates the running clef, not this one.
         let clef_at_start = clef;
+        let mut start_key = None;
+        let mut start_time = None;
+        let mut end_clef = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
@@ -4655,11 +4698,16 @@ fn compute_staff(
                 // // Port of `TLayout::layoutGraceNotesGroup`: the group is
                 // part of the segment shape, so the segment moves right until
                 // the leftmost grace note clears what precedes it.
-                let graces = crate::grace::place(&mut events[segment_start..], x, |voice| {
-                    beamed_for_segment
-                        .get(voice as usize)
-                        .is_some_and(|flags| flags[segment_number])
-                });
+                let graces = crate::grace::place(
+                    &mut events[segment_start..],
+                    x,
+                    bracketed_accidental_padding,
+                    |voice| {
+                        beamed_for_segment
+                            .get(voice as usize)
+                            .is_some_and(|flags| flags[segment_number])
+                    },
+                );
                 for grace in &graces {
                     if follows_bar_line {
                         // Without grace notes the first note sits
@@ -4698,7 +4746,7 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent = crate::arpeggios::extent(event)?;
+                        let extent = crate::arpeggios::extent(event, bracketed_accidental_padding)?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -4745,7 +4793,13 @@ fn compute_staff(
                 let lefts: Vec<_> = events[segment_start..]
                     .iter()
                     .filter(|event| !event.grace && event.staff_move == 0)
-                    .flat_map(|event| crate::side_shapes::accidental_rects(event, event.x - x))
+                    .flat_map(|event| {
+                        crate::side_shapes::accidental_rects(
+                            event,
+                            event.x - x,
+                            bracketed_accidental_padding,
+                        )
+                    })
                     .collect();
                 for (_, last_segment, last_x, parts) in &last_parts {
                     let Some(needed) = crate::side_shapes::distance(parts, &lefts) else {
@@ -5021,11 +5075,22 @@ fn compute_staff(
                             let clef_x = x + CLEF_LEFT_MARGIN;
                             events.push(Atom::at_segment(
                                 clef_x,
-                                AtomKind::Clef { name, clef: shown },
+                                AtomKind::Clef {
+                                    name,
+                                    clef: shown,
+                                    small: true,
+                                },
                                 seg,
                             ));
-                            x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
-                            repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
+                            let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
+                            x = clef_x + width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                            repeat_anchor = repeat_anchor.max(clef_x + width);
+                            if segment.tick == measure.end_tick() {
+                                end_clef = Some(EndClef {
+                                    segment: seg,
+                                    show_courtesy: new_clef.show_courtesy,
+                                });
+                            }
                         }
                         clef = shown;
                         bottom = bottom_line_note(clef);
@@ -5042,11 +5107,23 @@ fn compute_staff(
                         prev_fifths = fifths;
                         accidental_state.set_key(fifths);
                         if fifths != previous {
+                            let naturals = key_rule.plan(previous, fifths);
+                            if segment.tick == measure.start_tick {
+                                start_key = Some(StartKey {
+                                    segment: seg,
+                                    fifths,
+                                    prev_fifths: previous,
+                                    naturals,
+                                    clef,
+                                    show_courtesy: key.show_courtesy,
+                                });
+                            }
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::KeySig {
                                     fifths,
                                     prev_fifths: previous,
+                                    naturals,
                                     clef,
                                 },
                                 seg,
@@ -5054,20 +5131,14 @@ fn compute_staff(
                             // // Port of `styledef.cpp:241` (`keysigAccidentalDistance`):
                             // consecutive accidentals are one glyph width plus
                             // 0.3 sp apart; `keyTimesigDistance` follows them.
-                            let accidental = if fifths > 0 {
-                                "accidentalSharp"
+                            let key_width = crate::key_naturals::key_width(fifths, naturals);
+                            if key_width > 0 {
+                                repeat_anchor =
+                                    repeat_anchor.max(x + key_width + KEYSIG_ACCIDENTAL_DISTANCE);
+                                x += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
                             } else {
-                                "accidentalFlat"
-                            };
-                            let count = fifths.unsigned_abs().min(7) as i32;
-                            let cancelled = cancellation_count(previous, fifths);
-                            repeat_anchor = repeat_anchor.max(
-                                x + (count + cancelled as i32)
-                                    * (glyph_width(accidental) + KEYSIG_ACCIDENTAL_DISTANCE),
-                            );
-                            x += (count + cancelled as i32)
-                                * (glyph_width(accidental) + KEYSIG_ACCIDENTAL_DISTANCE)
-                                + KEY_TIME_DISTANCE;
+                                x += KEY_TIME_DISTANCE;
+                            }
                         }
                         has_key = true;
                     }
@@ -5079,6 +5150,14 @@ fn compute_staff(
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
                         time_denominator = denominator;
                         if time_in_force != Some((numerator, denominator, time.kind)) {
+                            if segment.tick == measure.start_tick {
+                                start_time = Some(StartTime {
+                                    numerator,
+                                    denominator,
+                                    time_type: time.kind,
+                                    show_courtesy: time.show_courtesy,
+                                });
+                            }
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::TimeSig {
@@ -5205,10 +5284,18 @@ fn compute_staff(
                     AtomKind::Clef {
                         name,
                         clef: new_clef,
+                        small: true,
                     },
                     seg,
                 ));
-                x = base + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                x = base
+                    + glyph_width(name) * SMALL_CLEF_MAG / 1024
+                    + CLEF_KEY_RIGHT_MARGIN
+                    + SP / 10;
+                end_clef = Some(EndClef {
+                    segment: seg,
+                    show_courtesy: true,
+                });
             }
             clef = new_clef;
             bottom = bottom_line_note(clef);
@@ -5249,6 +5336,13 @@ fn compute_staff(
             frame_lead: 0,
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
+            start_key,
+            start_time,
+            end_clef,
+            trailer: None,
+            hidden_clef: None,
+            header_naturals: None,
+            header_naturals_plan: KeyNaturals::NONE,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,
@@ -5262,6 +5356,7 @@ fn compute_staff(
             hairpins: Vec::new(),
             lines: Vec::new(),
             voltas: Vec::new(),
+            text_lines: Vec::new(),
             glissandos: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
@@ -5310,6 +5405,7 @@ fn compute_staff(
     crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     crate::hairpins::attach(score, staff_index, &mut atoms);
     crate::lines::attach(score, staff_index, &mut atoms);
+    crate::text_lines::attach(score, staff_index, &mut atoms);
     crate::glissandos::attach(score, staff_index, &mut atoms);
     mark_tuplet_extents(&mut atoms);
     atoms
@@ -5631,7 +5727,9 @@ pub fn compute_with_metrics(
         }
     }
     crate::cross_staff::resolve(score, &staffs, &mut all);
-    align_staves(all)
+    let mut all = align_staves(all);
+    crate::courtesy::prepare(&mut all, &score.engraving.style);
+    all
 }
 
 /// Aligns every source segment to one x per tick across the staves of a

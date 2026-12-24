@@ -63,6 +63,8 @@ pub const KEY_TIME_DISTANCE: i32 = 1024; // styledef.cpp:182 (1.0 sp)
 /// // Port of `styledef.cpp:174-190`: header margins and distances.
 pub const KEYSIG_LEFT_MARGIN: i32 = 512; // 0.5 sp
 pub const TIMESIG_LEFT_MARGIN: i32 = 645; // 0.63 sp
+/// `Sid::systemTrailerRightMargin` (`styledef.cpp:188`).
+pub const SYSTEM_TRAILER_RIGHT_MARGIN: i32 = 512; // 0.5 sp
 pub const CLEF_KEY_RIGHT_MARGIN: i32 = 819; // 0.8 sp
 pub const KEYSIG_ACCIDENTAL_DISTANCE: i32 = 307; // 0.3 sp (styledef.cpp:241)
 pub const BAR_NOTE_DISTANCE: i32 = 1280; // 1.25 sp (styledef.cpp:220)

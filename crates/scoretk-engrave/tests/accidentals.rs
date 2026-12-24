@@ -194,3 +194,105 @@ fn a_sign_only_widens_the_segment_when_the_heights_cross() {
     // F5 then F#5: the sign must clear the head.
     assert!(head_step((77, 13), (78, 20)) > head_step((77, 13), (77, 13)));
 }
+
+/// A quarter chord whose only note carries an explicit MuseScore accidental
+/// subtype (`<Accidental><subtype>…</subtype></Accidental>`).
+fn chord_with_subtype(pitch: u8, tpc: i8, subtype: &str) -> String {
+    format!(
+        "<Chord><durationType>quarter</durationType><Note><Accidental><subtype>{subtype}</subtype></Accidental><pitch>{pitch}</pitch><tpc>{tpc}</tpc></Note></Chord>"
+    )
+}
+
+fn glyph_names(list: &DisplayList, kind: ItemKind) -> Vec<&'static str> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == kind)
+        .filter_map(|item| list.glyph_name(item))
+        .collect()
+}
+
+#[test]
+fn composite_and_triple_accidentals_draw_their_own_glyph() {
+    for (subtype, pitch, tpc) in [
+        ("accidentalNaturalFlat", 66, 8),
+        ("accidentalNaturalSharp", 66, 20),
+        ("accidentalTripleFlat", 64, -6),
+        ("accidentalTripleSharp", 70, 36),
+    ] {
+        let list = engrave(&[voice(&[
+            chord_with_subtype(pitch, tpc, subtype),
+            rest("quarter"),
+            rest("half"),
+        ])]);
+        assert_eq!(glyph_names(&list, ItemKind::Accidental), [subtype]);
+    }
+}
+
+/// A quarter chord of notes whose accidental XML is given verbatim (the
+/// content of `<Accidental>`), e.g. `<bracket>1</bracket><subtype>…</subtype>`.
+fn chord_with_accidentals(notes: &[(u8, i8, &str)]) -> String {
+    let notes: String = notes
+        .iter()
+        .map(|&(pitch, tpc, sign)| {
+            let sign = if sign.is_empty() {
+                String::new()
+            } else {
+                format!("<Accidental>{sign}</Accidental>")
+            };
+            format!("<Note>{sign}<pitch>{pitch}</pitch><tpc>{tpc}</tpc></Note>")
+        })
+        .collect();
+    format!("<Chord><durationType>quarter</durationType>{notes}</Chord>")
+}
+
+#[test]
+fn parenthesized_and_bracketed_accidentals_draw_three_glyphs() {
+    for (bracket, left, right) in [
+        (1, "accidentalParensLeft", "accidentalParensRight"),
+        (2, "accidentalBracketLeft", "accidentalBracketRight"),
+    ] {
+        let sign = format!("<bracket>{bracket}</bracket><subtype>accidentalFlat</subtype>");
+        let c = chord_with_accidentals(&[(66, 8, &sign)]);
+        let list = engrave(&[voice(&[c, rest("quarter"), rest("half")])]);
+        assert_eq!(
+            glyph_names(&list, ItemKind::Accidental),
+            [left, "accidentalFlat", right],
+            "bracket {bracket}"
+        );
+        let xs: Vec<i32> = list
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Accidental)
+            .map(|item| item.bbox(&list).unwrap().0)
+            .collect();
+        assert!(xs[0] < xs[1] && xs[1] < xs[2], "{xs:?}");
+    }
+}
+
+#[test]
+fn parenthesized_flats_a_fourth_apart_stack_without_colliding() {
+    // `isExceptionOfFourth` only yields to square brackets
+    // (`accidentalslayout.cpp:883-886`); parentheses keep the fourth kerning,
+    // but the full shape with both parentheses still has to clear.
+    let upper = "<bracket>1</bracket><subtype>accidentalFlat</subtype>";
+    let lower = "<bracket>1</bracket><subtype>accidentalFlat</subtype>";
+    let c = chord_with_accidentals(&[(63, 11, upper), (68, 10, lower)]);
+    let list = engrave(&[voice(&[c, rest("quarter"), rest("half")])]);
+    assert_clear(&list, 6);
+    let names = glyph_names(&list, ItemKind::Accidental);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| **n == "accidentalParensLeft")
+            .count(),
+        2
+    );
+    assert_eq!(names.iter().filter(|n| **n == "accidentalFlat").count(), 2);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| **n == "accidentalParensRight")
+            .count(),
+        2
+    );
+}

@@ -1878,13 +1878,16 @@ impl Reader {
                     if let Some(subtype) = child.child("subtype").map(Element::text) {
                         if let Some(kind) = names::accidental_type(subtype) {
                             let mut accidental = Accidental::new(kind);
-                            accidental.bracket = child
-                                .child("bracket")
-                                .and_then(Element::int)
-                                .is_some_and(|value| value != 0);
+                            // `AccidentalBracket` (`dom/accidental.h:218-223`):
+                            // 0 none, 1 parenthesis, 2 bracket. 4.x writes this
+                            // single `<bracket>` integer (`rw/read410/tread.cpp:
+                            // 1742-1746`, `rw/read460/tread.cpp:1682-1686`).
+                            if let Some(bracket) = child.child("bracket").and_then(Element::int) {
+                                accidental.parentheses = bracket == 1;
+                                accidental.bracket = bracket == 2;
+                            }
                             // `AccidentalRole::USER` vaut 1 ; le rôle par défaut
-                            // est AUTO. Les fichiers 3.x écrivent `parens`, les
-                            // 4.x `parentheses`.
+                            // est AUTO.
                             accidental.user = child
                                 .child("role")
                                 .and_then(Element::int)
@@ -1893,11 +1896,15 @@ impl Reader {
                                 .child("small")
                                 .and_then(Element::int)
                                 .is_some_and(|value| value != 0);
-                            accidental.parentheses = child
+                            // Older scoretk exports wrote `<parens>`/`<parentheses>`.
+                            if child
                                 .child("parens")
                                 .or_else(|| child.child("parentheses"))
                                 .and_then(Element::int)
-                                .is_some_and(|value| value != 0);
+                                .is_some_and(|value| value != 0)
+                            {
+                                accidental.parentheses = true;
+                            }
                             accidental.visible = !child
                                 .child("visible")
                                 .and_then(Element::int)
@@ -2173,6 +2180,7 @@ impl Reader {
             .and_then(Element::int)
             .is_none_or(|value| value != 0);
         key_sig.transposed_key = Key::new(written.unwrap_or(concert));
+        key_sig.show_courtesy = shows_courtesy(element, "showCourtesySig");
         key_sig.mode = element
             .child("mode")
             .map(Element::text)
@@ -2368,6 +2376,15 @@ fn actual_ticks(base: Fraction, tuplets: &[(TupletId, Fraction)], stretch: Fract
     ticks
 }
 
+/// `Pid::SHOW_COURTESY` (`showCourtesySig`) and `showCourtesyClef`
+/// (`rw/read460/tread.cpp:2706, 3081, 4350`), true when absent.
+fn shows_courtesy(element: &Element, name: &str) -> bool {
+    element
+        .child(name)
+        .and_then(Element::int)
+        .is_none_or(|value| value != 0)
+}
+
 /// Lecture d'une indication de mesure (indépendante de la version).
 fn read_time_sig(element: &Element) -> TimeSig {
     let numerator = element.child("sigN").and_then(Element::int).unwrap_or(4) as i32;
@@ -2398,13 +2415,14 @@ fn read_time_sig(element: &Element) -> TimeSig {
             ))
         })
         .collect();
-    // TODO(parité): <textN>/<textD>, <showCourtesySig>.
+    // TODO(parité): <textN>/<textD>.
     TimeSig {
         numerator,
         denominator,
         kind,
         stretch,
         courtesy: false,
+        show_courtesy: shows_courtesy(element, "showCourtesySig"),
         visible: element
             .child("visible")
             .and_then(Element::int)
@@ -2526,7 +2544,9 @@ fn read_clef(element: &Element) -> Clef {
         .map(Element::text)
         .and_then(names::clef_type);
     let concert = concert.unwrap_or(ClefType::G);
-    Clef::pair(concert, transposed.unwrap_or(concert))
+    let mut clef = Clef::pair(concert, transposed.unwrap_or(concert));
+    clef.show_courtesy = shows_courtesy(element, "showCourtesyClef");
+    clef
 }
 
 /// Lecture des `<Lyrics>` d'un accord.

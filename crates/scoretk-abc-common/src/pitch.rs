@@ -447,6 +447,7 @@ pub fn parse_key(text: &str) -> Option<ParsedKey> {
         return Some(ParsedKey {
             key: KeySig {
                 concert_key: Key::C,
+                show_courtesy: true,
                 transposed_key: Key::C,
                 mode: KeyMode::None,
                 courtesy: false,
@@ -542,6 +543,7 @@ pub fn parse_key(text: &str) -> Option<ParsedKey> {
     Some(ParsedKey {
         key: KeySig {
             concert_key: Key::new(fifths as i8),
+            show_courtesy: true,
             transposed_key: Key::new(fifths as i8),
             mode: model_mode,
             courtesy: false,

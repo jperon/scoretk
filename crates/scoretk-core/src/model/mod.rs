@@ -160,11 +160,11 @@ pub use repeat::{Jump, JumpType, Marker, MarkerType, RepeatMark, VoltaInfo};
 pub use score::{CoreScore, Score, ScoreMetadata, DEFAULT_DIVISION};
 pub use segment::{Breath, BreathType, Segment, SegmentAnnotation, SegmentItem, SegmentType};
 pub use spanner::{
-    HairpinType, HookType, LineFont, OttavaType, PedalInfo, Spanner, SpannerAnchor, SpannerType,
-    TextLineInfo, TextLineStyle,
+    AlignV, HairpinType, HookType, LineFont, LineSegmentOffsets, OttavaType, PedalInfo, Spanner,
+    SpannerAnchor, SpannerType, TextAlign, TextLineInfo, TextLineStyle,
 };
 pub use stable_ids::{stable_grace_note_id, stable_measure_id, stable_note_id};
-pub use style::{HairpinPositions, RaggedLines, StyleSettings, TENTHS};
+pub use style::{HairpinPositions, KeySigNatural, RaggedLines, StyleSettings, TENTHS};
 pub use text::{
     symbol_character, Credit, CreditJustify, CreditStyle, CreditValign, RichText, TboxText,
     TextFormat, TextFragment, DEFAULT_TEXT_FONT, DEFAULT_TEXT_SIZE, MUSICAL_TEXT_FONT,

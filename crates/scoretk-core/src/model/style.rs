@@ -67,6 +67,39 @@ impl RaggedLines {
     }
 }
 
+/// `KeySigNatural` (`types.h:1013-1017`): naturals at a key change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeySigNatural {
+    /// `NONE = 0`: no naturals, except for a change to C major / A minor.
+    #[default]
+    None,
+    /// `BEFORE = 1`: naturals before the new accidentals.
+    Before,
+    /// `AFTER = 2`: naturals after them, but always before on a sign change.
+    After,
+}
+
+impl KeySigNatural {
+    /// Numeric value written in `<keySigNaturals>` (`types.h:1013-1017`).
+    pub const fn value(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Before => 1,
+            Self::After => 2,
+        }
+    }
+
+    /// Reads a `<keySigNaturals>` value; unknown values keep the default.
+    pub fn from_value(value: &str) -> Option<Self> {
+        match value.trim() {
+            "0" => Some(Self::None),
+            "1" => Some(Self::Before),
+            "2" => Some(Self::After),
+            _ => None,
+        }
+    }
+}
+
 /// Réglages globaux d'une partition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleSettings {
@@ -148,6 +181,27 @@ pub struct StyleSettings {
     pub concert_pitch: bool,
     /// Reconstruire les multi-repos à la mise en page (`Sid::createMultiMeasureRests`).
     pub create_multi_measure_rests: bool,
+    /// Annoncer en fin de système la métrique qui change au système suivant
+    /// (`Sid::genCourtesyTimesig`, `styledef.cpp:483`).
+    pub gen_courtesy_timesig: bool,
+    /// Idem pour l'armure (`Sid::genCourtesyKeysig`, `styledef.cpp:484`).
+    pub gen_courtesy_keysig: bool,
+    /// Idem pour la clef (`Sid::genCourtesyClef`, `styledef.cpp:485`).
+    pub gen_courtesy_clef: bool,
+    /// Barre double devant une armure de rappel
+    /// (`Sid::keySigCourtesyBarlineMode`, `styledef.cpp:486` ; valeurs de
+    /// `CourtesyBarlineMode`, `types.h:1020-1024` : 0 toujours simple, 1
+    /// toujours double, 2 double devant un rappel).
+    pub keysig_courtesy_barline_mode: u8,
+    /// Idem pour la métrique (`Sid::timeSigCourtesyBarlineMode`,
+    /// `styledef.cpp:487`).
+    pub timesig_courtesy_barline_mode: u8,
+    /// `Sid::keySigNaturals` (`styledef.cpp:711`), `KeySigNatural`
+    /// (`types.h:1013-1017`): NONE by default.
+    pub keysig_naturals: KeySigNatural,
+    /// `Sid::keySigShowNaturalsChangingSharpsFlats` (`styledef.cpp:712`),
+    /// true by default.
+    pub keysig_show_naturals_changing_sharps_flats: bool,
     /// Nombre minimal de mesures vides regroupées en un silence multi-mesures
     /// (`Sid::minEmptyMeasures`).
     ///
@@ -395,6 +449,9 @@ pub struct StyleSettings {
     /// Between two stacked accidentals (`Sid::accidentalDistance`,
     /// `styledef.cpp:243`).
     pub accidental_distance_sp: f64,
+    /// Inside parentheses or brackets around an accidental
+    /// (`Sid::bracketedAccidentalPadding`, `styledef.cpp:245`, 0.175 sp).
+    pub bracketed_accidental_padding_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
 }
@@ -454,6 +511,13 @@ impl StyleSettings {
             dont_hide_staves_in_first_system: true,
             concert_pitch: false,
             create_multi_measure_rests: false,
+            gen_courtesy_timesig: true,
+            gen_courtesy_keysig: true,
+            gen_courtesy_clef: true,
+            keysig_courtesy_barline_mode: 2,
+            timesig_courtesy_barline_mode: 0,
+            keysig_naturals: KeySigNatural::None,
+            keysig_show_naturals_changing_sharps_flats: true,
             min_empty_measures: if legacy { 2 } else { 1 },
             small_staff_mag: 0.7,
             // 4.7.4 defaults (`engraving/style/styledef.cpp:143,186,225,227`).
@@ -565,6 +629,7 @@ impl StyleSettings {
             min_note_distance_sp: 0.35,
             accidental_note_distance_sp: 0.25,
             accidental_distance_sp: 0.25,
+            bracketed_accidental_padding_sp: 0.175,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
         }
@@ -626,6 +691,27 @@ impl StyleSettings {
             }
             "concertPitch" | "displayInConcertPitch" => self.concert_pitch = flag(value),
             "createMultiMeasureRests" => self.create_multi_measure_rests = flag(value),
+            "genCourtesyTimesig" => self.gen_courtesy_timesig = flag(value),
+            "genCourtesyKeysig" => self.gen_courtesy_keysig = flag(value),
+            "genCourtesyClef" => self.gen_courtesy_clef = flag(value),
+            "keySigCourtesyBarlineMode" => {
+                if let Ok(mode) = value.parse::<u8>() {
+                    self.keysig_courtesy_barline_mode = mode;
+                }
+            }
+            "timeSigCourtesyBarlineMode" => {
+                if let Ok(mode) = value.parse::<u8>() {
+                    self.timesig_courtesy_barline_mode = mode;
+                }
+            }
+            "keySigNaturals" => {
+                if let Some(kind) = KeySigNatural::from_value(value) {
+                    self.keysig_naturals = kind;
+                }
+            }
+            "keySigShowNaturalsChangingSharpsFlats" => {
+                self.keysig_show_naturals_changing_sharps_flats = flag(value);
+            }
             "minEmptyMeasures" => {
                 if let Ok(count) = value.trim().parse::<usize>() {
                     self.min_empty_measures = count.max(1);
@@ -889,6 +975,9 @@ impl StyleSettings {
             }
             "accidentalNoteDistance" => {
                 Self::set_number(&mut self.accidental_note_distance_sp, value);
+            }
+            "bracketedAccidentalPadding" => {
+                Self::set_number(&mut self.bracketed_accidental_padding_sp, value);
             }
             "dotNoteDistance" => Self::set_positive(&mut self.dot_note_distance_sp, value),
             "dotDotDistance" => Self::set_positive(&mut self.dot_dot_distance_sp, value),
@@ -1188,6 +1277,23 @@ mod tests {
         assert!(changed.volta_align_start_before_key_sig);
         assert!(changed.volta_align_end_left_of_barline);
         assert_eq!(changed.volta_min_distance_sp, 0.7);
+    }
+
+    #[test]
+    fn key_signature_naturals_style_is_read() {
+        // `styledef.cpp:711-712` and `types.h:1013-1017`.
+        let style = StyleSettings::for_version(4);
+        assert_eq!(style.keysig_naturals, KeySigNatural::None);
+        assert!(style.keysig_show_naturals_changing_sharps_flats);
+        let mut changed = StyleSettings::for_version(4);
+        changed.set_value("keySigNaturals", "2");
+        changed.set_value("keySigShowNaturalsChangingSharpsFlats", "0");
+        assert_eq!(changed.keysig_naturals, KeySigNatural::After);
+        assert!(!changed.keysig_show_naturals_changing_sharps_flats);
+        changed.set_value("keySigNaturals", "1");
+        assert_eq!(changed.keysig_naturals, KeySigNatural::Before);
+        changed.set_value("keySigNaturals", "9");
+        assert_eq!(changed.keysig_naturals, KeySigNatural::Before);
     }
 
     #[test]

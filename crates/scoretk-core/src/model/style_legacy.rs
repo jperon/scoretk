@@ -42,6 +42,9 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("dynamicsPosBelow", "0,4"),
     ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
+    // `legacy-style-defaults-v1.mss:1127`, `v2.mss:1127`, `v3.mss:1127`;
+    // `v302.mss:132` has the 4.x 0.175 sp.
+    ("bracketedAccidentalPadding", "0"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),
     ("dotNoteDistance", "0.35"),
@@ -65,6 +68,7 @@ const UP_TO_301: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
 const V1: &[(&str, &str)] = &[
     ("barNoteDistance", "1.2"),
+    ("keySigNaturals", "1"),
     ("minMeasureWidth", "4"),
     ("minNoteDistance", "0.4"),
     ("frameSystemDistance", "1"),
@@ -148,6 +152,7 @@ impl StyleSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::KeySigNatural;
 
     #[test]
     fn legacy_files_do_not_spread_vertically() {
@@ -183,6 +188,22 @@ mod tests {
         assert_eq!(style(301).volta_offset_y_sp, 1.9);
         assert_eq!(style(302).volta_hook_sp, 2.2);
         assert_eq!(style(302).volta_line_width_sp, 0.11);
+        // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
+        // and the 4.x defaults write 0.175.
+        assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);
+        assert_eq!(style(302).bracketed_accidental_padding_sp, 0.175);
+        // `legacy-style-defaults-v1.mss:418` writes 1 (BEFORE); v2, v3 and
+        // v302 write 0 (NONE). `keySigShowNaturalsChangingSharpsFlats` is
+        // absent there and keeps its true default (`styledef.cpp:712`).
+        assert_eq!(style(114).keysig_naturals, KeySigNatural::Before);
+        for version in [206, 207, 301, 302, 400, 470] {
+            let style = style(version);
+            assert_eq!(style.keysig_naturals, KeySigNatural::None, "{version}");
+            assert!(
+                style.keysig_show_naturals_changing_sharps_flats,
+                "{version}"
+            );
+        }
     }
 
     #[test]

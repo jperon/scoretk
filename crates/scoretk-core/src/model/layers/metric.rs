@@ -123,6 +123,9 @@ pub struct KeySig {
     pub mode: KeyMode,
     /// Vrai pour une armure de courtoisie.
     pub courtesy: bool,
+    /// Vrai si le signe s'annonce en fin de système quand il tombe au début
+    /// du suivant (`<showCourtesySig>`, `Pid::SHOW_COURTESY`, vrai par défaut).
+    pub show_courtesy: bool,
     /// Vrai si l'armure est visible (`print-object="no"` sinon).
     pub visible: bool,
 }
@@ -135,6 +138,7 @@ impl KeySig {
             transposed_key: concert_key,
             mode: KeyMode::Major,
             courtesy: false,
+            show_courtesy: true,
             visible: true,
         }
     }
@@ -173,6 +177,9 @@ pub struct TimeSig {
     pub stretch: Fraction,
     /// Vrai pour une mesure de courtoisie.
     pub courtesy: bool,
+    /// Vrai si le signe s'annonce en fin de système quand il tombe au début
+    /// du suivant (`<showCourtesySig>`, `Pid::SHOW_COURTESY`, vrai par défaut).
+    pub show_courtesy: bool,
     /// Vrai si l'indication de mesure est visible.
     pub visible: bool,
     /// Groupes de ligature explicites du `.mscx` (`<TimeSig><Groups>`), en
@@ -194,6 +201,7 @@ impl TimeSig {
             kind: TimeSigType::Normal,
             stretch: Fraction::ONE,
             courtesy: false,
+            show_courtesy: true,
             visible: true,
             groups: None,
         }
@@ -387,6 +395,9 @@ pub struct Clef {
     pub concert: ClefType,
     /// Clef transposée.
     pub transposed: ClefType,
+    /// Vrai si la clef s'annonce en petit en fin de système
+    /// (`<showCourtesyClef>`, `clef.h:170`, vrai par défaut).
+    pub show_courtesy: bool,
 }
 
 impl Clef {
@@ -395,6 +406,7 @@ impl Clef {
         Self {
             concert: clef,
             transposed: clef,
+            show_courtesy: true,
         }
     }
 
@@ -403,6 +415,7 @@ impl Clef {
         Self {
             concert,
             transposed,
+            show_courtesy: true,
         }
     }
 }
