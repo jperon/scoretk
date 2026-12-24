@@ -4687,5 +4687,5 @@ below); a resaved 3.5 file has `<direction>down</direction>` on the dynamic.
 
 Not ported: `Instrument::updateInstrumentId`, which deduces a missing `id` from
 `<instrumentId>`; a 4.40+ file without the attribute is taken as not vocal
-(unmeasured). Limit: an MSCX round trip writes `instrument.id` as the attribute,
-so the template id is not preserved (export unchanged here).
+(unmeasured). The MSCX writer puts `musescore_id` back in the `id` attribute, so
+the template id survives a round trip.

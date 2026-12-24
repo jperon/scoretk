@@ -98,6 +98,13 @@ pub(crate) fn write_style(xml: &mut XmlWriter, style: &StyleSettings) {
             "0"
         },
     );
+    // `Sid::dynamicsHairpinsAboveForVocalStaves` (`style/styledef.cpp:758`,
+    // default true): only the non-default value is written, as `MStyle::save`
+    // does when optimising, and it sits after `dontHideStavesInFirstSystem`
+    // and before the font sizes in the `styledef` order.
+    if !style.dynamics_above_vocal_staves {
+        xml.tag("dynamicsHairpinsAboveForVocalStaves", "0");
+    }
     // `Sid::concertPitch` (`style/styledef.cpp:567`, défaut `false`) est écrit
     // dans `<Style>` par `MscWriter::writeStyleFile`
     // (`infrastructure/mscwriter.cpp:135`). Sans lui, MuseScore réouvre la

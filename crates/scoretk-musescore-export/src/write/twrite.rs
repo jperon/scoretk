@@ -1059,10 +1059,19 @@ pub(crate) fn write_instrument(xml: &mut XmlWriter, instrument: &Instrument) {
     } else {
         instrument
     };
-    let attrs: Vec<(&str, &str)> = if instrument.id.is_empty() {
+    // `TWrite::write(const Instrument*)` (`write/twrite.cpp:1911`) writes the
+    // `id` attribute from `item->id()`, the MuseScore template id (our
+    // `musescore_id`), and `<instrumentId>` from `item->musicXmlId()`
+    // (`write/twrite.cpp:1940`). Without a template id, the MusicXML id is
+    // kept as the attribute, as before.
+    let attribute_id = instrument
+        .musescore_id
+        .as_deref()
+        .unwrap_or(instrument.id.as_str());
+    let attrs: Vec<(&str, &str)> = if attribute_id.is_empty() {
         Vec::new()
     } else {
-        vec![("id", instrument.id.as_str())]
+        vec![("id", attribute_id)]
     };
     xml.start_element("Instrument", &attrs);
     if !instrument.id.is_empty() {
