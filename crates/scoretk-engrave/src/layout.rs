@@ -311,6 +311,11 @@ pub struct PageSpec {
     /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
     /// `Volta::linePos` at a system start.
     pub bar_note_distance: i32,
+    /// Open-ended line margins (`styledef.cpp:576-578`): start after a
+    /// system header (1 sp), end before a bar line (0.25 sp) and start after
+    /// a preceding bar line (0.65 sp).
+    pub header_to_line_start_distance: i32,
+    pub line_end_to_barline_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -425,6 +430,8 @@ impl Default for PageSpec {
             volta_align_end_left_of_barline: false,
             volta_min_distance: SP,
             bar_note_distance: 5 * SP / 4,
+            header_to_line_start_distance: SP,
+            line_end_to_barline_distance: SP / 4,
         }
     }
 }
@@ -681,6 +688,10 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            header_to_line_start_distance: (style.header_to_line_start_distance_sp * SP as f64)
+                .round() as i32,
+            line_end_to_barline_distance: (style.line_end_to_barline_distance_sp * SP as f64)
+                .round() as i32,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -2331,33 +2342,13 @@ pub(crate) fn measure_header_end(
         let x = events
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
+        let ink = crate::open_ends::header_element_width(event);
+        // The spacing after a key signature keeps its trailing accidental gap;
+        // the ink width itself (open ends) does not (`getMeasureStartEndPos`,
+        // `measurelayout.cpp:1396-1443`).
         let width = match event.kind {
-            AtomKind::Clef { name, small, .. } => {
-                let width = glyph(name)
-                    .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                    .unwrap_or(SP);
-                width * crate::courtesy::clef_mag(small) / 1024
-            }
-            AtomKind::KeySig {
-                fifths, naturals, ..
-            } => {
-                let width = crate::key_naturals::key_width(fifths, naturals);
-                if width > 0 {
-                    width + KEYSIG_ACCIDENTAL_DISTANCE
-                } else {
-                    0
-                }
-            }
-            AtomKind::TimeSig {
-                numerator,
-                denominator,
-                time_type,
-            } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
-                time_sig_rect(u32::from(numerator))
-                    .0
-                    .max(time_sig_rect(u32::from(denominator)).0)
-            }),
-            _ => 0,
+            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
+            _ => ink,
         };
         end = end.max(x + width);
     }
@@ -2733,7 +2724,7 @@ fn glyph_advance(name: &str) -> i32 {
 /// `font->bbox(SymIdList, mag)` does (`tlayout.cpp:6154-6172`): the run's
 /// width is the advances of all but the last glyph plus that glyph's own ink
 /// width; its height is the tallest digit's ink height.
-fn time_sig_rect(value: u32) -> (i32, i32) {
+pub(crate) fn time_sig_rect(value: u32) -> (i32, i32) {
     let digits = decimal_digits(value);
     let mut width = 0;
     let mut height = 0;
@@ -4798,6 +4789,7 @@ fn place_directions(
     events: &[(i32, &Atom)],
     grids: &[SharedMeasure],
     left: i32,
+    open: crate::open_ends::OpenEnds,
     y: i32,
     part: usize,
     spec: &PageSpec,
@@ -5013,18 +5005,8 @@ fn place_directions(
             && (spec.vocal_parts_mask & (1u64 << part)) != 0,
         staff_mag,
         spec,
-        continuation_x: events
-            .iter()
-            .find(|(_, event)| {
-                matches!(
-                    event.kind,
-                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                )
-            })
-            .map_or(measure_xs[0], |&(first_note, _)| {
-                let header = measure_header_end(&atoms[system.first], events, 0, measure_xs[0]);
-                first_note.min(header.max(measure_xs[0]) + SP)
-            }),
+        continuation_x: open.start,
+        open_end: open.end,
     };
     // Trill lines come before every direction
     // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`), and
@@ -5848,6 +5830,26 @@ pub fn build_page_with_skylines(
         // bar line right (`setBracketsXPosition(measure->x())`,
         // `systemlayout.cpp:420-442`); instrument names stay.
         let music_left = left + grids.first().map_or(0, |grid| grid.lead);
+        let system_measure_xs: Vec<i32> = {
+            let mut xs = Vec::with_capacity(system.count);
+            let mut x = left;
+            for grid in grids.iter().take(system.count) {
+                x += grid.lead;
+                xs.push(x);
+                x += grid.end();
+            }
+            xs
+        };
+        let open_ends = crate::open_ends::for_system(
+            &crate::open_ends::Context {
+                atoms,
+                visible,
+                system,
+                grids: &grids,
+                measure_xs: &system_measure_xs,
+            },
+            spec,
+        );
         // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
         // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
         // `measurenumberlayout.cpp:33-118`): style rules select every shown
@@ -6131,7 +6133,8 @@ pub fn build_page_with_skylines(
                     &plan.beam_ends,
                     y,
                     music_left,
-                    left + right,
+                    open_ends.start,
+                    open_ends.end,
                     part,
                     only,
                     signs,
@@ -6239,6 +6242,7 @@ pub fn build_page_with_skylines(
                 &events,
                 &grids,
                 left,
+                open_ends,
                 y,
                 part,
                 spec,
@@ -6339,19 +6343,6 @@ pub fn build_page_with_skylines(
             // `systemlayout.cpp:952-983`, called at `:1328` before rehearsal
             // marks and tempo texts). `volta.rs` owns the geometry.
             if has_volta {
-                let measure_xs: Vec<i32> = {
-                    let mut x = left;
-                    grids
-                        .iter()
-                        .take(system.count)
-                        .map(|grid| {
-                            x += grid.lead;
-                            let start = x;
-                            x += grid.end();
-                            start
-                        })
-                        .collect()
-                };
                 let event_offsets: Vec<usize> = {
                     let mut offsets = Vec::with_capacity(system.count);
                     let mut offset = 0;
@@ -6364,13 +6355,14 @@ pub fn build_page_with_skylines(
                 let page = crate::volta::VoltaPage {
                     atoms: &staff_atoms[system.first..system.first + system.count],
                     grids: &grids,
-                    measure_xs: &measure_xs,
+                    measure_xs: &system_measure_xs,
                     events: &events,
                     event_offsets: &event_offsets,
                     y,
                     part,
                     staff_mag,
                     spec,
+                    open: open_ends,
                 };
                 crate::volta::place_system(&mut out, &page, staff_start, Some(system_start));
             }
@@ -6424,6 +6416,7 @@ pub fn build_page_with_skylines(
                     &events,
                     &grids,
                     left,
+                    open_ends,
                     y,
                     part,
                     spec,
@@ -6482,16 +6475,6 @@ pub fn build_page_with_skylines(
                 y,
                 staffs.get(staff_index).map_or(1024, |staff| staff.mag),
             );
-            let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, music_left);
-            let first_note = events
-                .iter()
-                .find(|(_, event)| {
-                    matches!(
-                        event.kind,
-                        AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                    )
-                })
-                .map_or(music_left, |&(x, _)| x.min(header_end.max(music_left) + SP));
             crate::glissandos::collect(
                 &out,
                 &crate::glissandos::StaffLines {
@@ -6503,8 +6486,8 @@ pub fn build_page_with_skylines(
                     system: system_index,
                     y,
                     mag: staff_mag,
-                    open_end: end_x - THIN_BARLINE_WIDTH / 2 - crate::hairpins::LINE_END_DISTANCE,
-                    continuation: first_note,
+                    open_end: open_ends.end,
+                    continuation: open_ends.start,
                 },
                 &mut glissandos,
             );

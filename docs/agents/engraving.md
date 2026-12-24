@@ -6131,6 +6131,98 @@ ported.
   empilement) et à un fichier d'essai parenthèses/crochets rendu par `mscore`
   4.7.4.
 
+## 95. Open ends of slurs and ties
+
+Port of the two system-boundary abscissas used by lines cut at a system
+break: `System::firstNoteRestSegmentX(leading)` and
+`Measure::firstNoteRestSegmentX(leading)` (`dom/system.cpp:1035-1047`,
+`dom/measure.cpp:3325-3381`) and
+`System::endingXForOpenEndedLines()` / `Measure::endingXForOpenEndedLines()`
+(`dom/system.cpp:1055-1066`, `dom/measure.cpp:3383-3400`) in the new
+`crates/scoretk-engrave/src/open_ends.rs`.
+
+Rules:
+
+- **Re-entry after a system break** (`firstNoteRestSegmentX(true)`): find the
+  first chord/rest segment of the system's first measure, take its active
+  preceding segment, and use the largest right ink edge of that segment's
+  element over the visible staves, plus `headerToLineStartDistance` (1 sp),
+  capped by the first chord/rest position. A system header contributes a
+  clef, a key signature or a time signature; a start-repeat bar line
+  contributes its bar line ink and uses `lineEndToBarlineDistance` (0.25 sp)
+  instead. With no preceding active segment the first chord/rest position is
+  kept (the system's first measure is first in its system). `leading = false`
+  returns the first chord/rest position directly. The header element widths
+  come from `open_ends::header_element_width`, shared with
+  `layout.rs::measure_header_end`: the key signature uses
+  `key_naturals::key_width(fifths, naturals)` (the naturals are the
+  `AtomKind::KeySig` resolved by `courtesy::prepare`, not recomputed from
+  `prev_fifths`), and a small header clef (`AtomKind::Clef { small: true }`)
+  is scaled by `courtesy::clef_mag` (`smallClefMag` 0.8). `measure_header_end`
+  adds `KEYSIG_ACCIDENTAL_DISTANCE` explicitly after a non-empty key
+  signature; open ends use the ink edge only, as
+  `e->ldata()->bbox().right()` does (`dom/measure.cpp:3350-3354`).
+- **Exit before a system break** (`endingXForOpenEndedLines`): the left edge
+  of the last measure's `BarLineType` segment minus `lineEndToBarlineDistance`.
+  A courtesy trailer at the end of the system comes after that bar line
+  (`Measure::endingXForOpenEndedLines` scans back to the bar line,
+  `dom/measure.cpp:3390-3398`); `layout.rs` draws the bar at
+  `grid.end() - trailer_size` and `SharedMeasure::bar` includes the trailer,
+  so the bar's left edge is that x minus the end bar width. The same
+  `layout::trailer_width` maximum over the staves is used to recover it.
+- **Style**: `headerToLineStartDistance`, `lineEndToBarlineDistance`
+  (renamed from `lineEndToSystemEndDistance` in 4.5,
+  `style/style.cpp:559-560`) and `barlineToLineStartDistance` are now in
+  `StyleSettings` (`style.rs`), read by `set_value` (both names accepted),
+  written by `stylewrite.rs` and covered by `style_round_trip.rs`. Only the
+  first two reach `PageSpec`; `barlineToLineStartDistance` is read and kept
+  in the model style but has no caller in the engraver yet. The legacy
+  default files `legacy-style-defaults-v{1,2,3,302}.mss` do not write them,
+  so the 4.7.4 defaults (1, 0.25, 0.65 sp, `styledef.cpp:576-578`) apply to
+  every generation; `style_legacy.rs` asserts this.
+- **Shared use**: `curves.rs` (`place_system`/`place_curve`) passes the two
+  abscissas to `resolve` for slurs and ties; `hairpins.rs`/`lines.rs`
+  (hairpins, ottavas, pedals, trills), `glissandos.rs`, `text_lines.rs` and
+  `volta.rs` (`voltaMidEndSegmentStartX` fallback and open segment ends)
+  consume the same precomputed `OpenEnds` instead of their former per-staff
+  duplicates. The start-repeat bar line's left edge calls
+  `layout.rs::measure_header_end` as `start_repeat_x` does, so re-entry after
+  a repeat starts at the drawn repeat bar's right edge. The former glissando
+  open end (`end_x - thin/2 - 0.25 sp`) was wrong by half a thin bar line
+  and now uses the last bar line's left edge.
+- **Half-tie ordinate checked** (`slurtielayout.cpp:1557-1560, 1623-1627,
+  2009-2011`): `layoutTieFor`, `layoutTieBack` and `setPartialTieEndPos`
+  give the clipped end the y of the drawn end (`p2.y = p1.y` /
+  `p1.y = p2.y`). `place_curve` already copies the inside end's `line` and
+  `dy` to the clipped end, so no ordinate change was needed. Partial ties
+  are not modelled by the pivot model; only full ties and slurs use the
+  shared abscissas.
+
+Measured on the witnesses (offset from the system's left staff edge, in sp;
+MuseScore 4.7.4 SVG reference):
+
+| Witness | Reference | This port | Note |
+| --- | --- | --- | --- |
+| `moonlight.mscx` page 1, system 5, measure 8 slur re-entry | 9.97 | 10.11 | 0.13 sp residual: the existing system header draws the bass key signature 0.10 sp right of the treble one, while the reference aligns both; `firstNoteRestSegmentX` takes the widest visible staff. |
+| `moonlight.mscx` page 3, last system, measure 36 two bass tie re-entries | 9.97 | 10.11 | same header offset; both ties start at the same abscissa as the reference. |
+
+Whole curves within one system keep their endpoints: `curves.rs` only
+changes the clipped ends, `slur_collisions.rs` tests are unchanged, and the
+same-system slur/tie tests pass. Tests: `open_ends.rs` unit tests (large key
+signature, cap at first note, start repeat, open end with and without a
+courtesy trailer, small header clef), integration `tests/open_ends.rs` (slur
+re-entry after a 4-sharp key signature, tie re-entry after a start repeat,
+open end before the closing bar line), `tests/text_lines.rs` (text lines use
+both ends), and `tests/curves.rs` (half arcs now end at the bar line left
+edge minus `lineEndToBarlineDistance` and start after the header clef plus
+`headerToLineStartDistance`). Limits: the atom model has no separate
+invisible/above-staves time-signature segment (so the `allElementsInvisible`
+/ `hasTimeSigAboveStaves` skips reduce to the latest drawn header event before
+the first chord/rest), the non-first-in-system fallback through the previous
+measure's bar line is not exercised because all callers ask for a system's
+first measure, and the bass-staff header key offset noted above predates this
+port.
+
 ## 96. Lignes des clefs de fa 3e, fa 5e et sol 1re (engrave-clef-lines)
 
 `ClefInfo::clefTable` (`engraving/dom/clef.cpp:50-91`) porte, pour chaque

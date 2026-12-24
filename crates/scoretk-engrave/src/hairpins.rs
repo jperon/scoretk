@@ -55,8 +55,6 @@ const HALF_HEIGHT: i32 = SP * 115 / 200;
 const HALF_CONT_HEIGHT: i32 = SP / 4;
 /// Radius of the `niente` circle: half of 0.6 sp (`tlayout.cpp:2942-2944`).
 const TIP_RADIUS: i32 = SP * 3 / 10;
-/// `lineEndToBarlineDistance` (`styledef.cpp:577`, 0.25 sp).
-pub(crate) const LINE_END_DISTANCE: i32 = SP / 4;
 /// `hairpinLineWidth` (0.12 sp).
 const LINE_WIDTH: i32 = SP * 12 / 100;
 /// `hairpinMinDistance` (`styledef.cpp:1962`, 0.7 sp).
@@ -288,10 +286,12 @@ pub(crate) struct HairpinPage<'a> {
     pub vocal_above: bool,
     pub staff_mag: i32,
     pub spec: &'a PageSpec,
-    /// Where a hairpin coming from the previous system starts
-    /// (`Measure::firstNoteRestSegmentX`: 1 sp after the header, at most
-    /// the first note or rest).
+    /// Where a line coming from the previous system starts
+    /// (`System::firstNoteRestSegmentX(true)`).
     pub continuation_x: i32,
+    /// Where a line going on to the next system stops
+    /// (`System::endingXForOpenEndedLines()`).
+    pub open_end: i32,
 }
 
 impl HairpinPage<'_> {
@@ -313,11 +313,10 @@ impl HairpinPage<'_> {
         })
     }
 
-    /// Where a hairpin going on to the next system stops
-    /// (`Measure::endingXForOpenEndedLines`).
+    /// Where a line going on to the next system stops
+    /// (`System::endingXForOpenEndedLines`).
     pub(crate) fn open_end_x(&self) -> i32 {
-        let last = self.grids.len() - 1;
-        self.measure_xs[last] + self.grids[last].end() - self.grids[last].bar - LINE_END_DISTANCE
+        self.open_end
     }
 
     /// `Hairpin::linePos(Grip::END)`: one spatium before the end segment.

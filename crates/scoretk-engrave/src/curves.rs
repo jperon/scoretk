@@ -505,7 +505,8 @@ pub(crate) struct PlacedSlur {
 ///
 /// `atoms` is the system's slice of the staff atoms, `grids` its shared
 /// horizontal grids, `events` the placed events (absolute x), `y` the top line
-/// of the staff and `left`/`right` the system's horizontal bounds.
+/// of the staff, `left` the system's left margin and `open_start`/`open_end`
+/// the system's clipped line ends (`crate::open_ends`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_system(
     out: &mut DisplayList,
@@ -515,7 +516,8 @@ pub(crate) fn place_system(
     beam_ends: &[Option<(bool, bool)>],
     staff_y: i32,
     left: i32,
-    right: i32,
+    open_start: i32,
+    open_end: i32,
     part: usize,
     only: Option<CurveKind>,
     signs: &[EventSigns],
@@ -595,8 +597,8 @@ pub(crate) fn place_system(
             curve,
             first_measure,
             last_measure,
-            left,
-            right,
+            open_start,
+            open_end,
             staff_y,
             part,
             over_beams,
@@ -617,8 +619,8 @@ fn place_curve(
     curve: &Curve,
     first_measure: usize,
     last_measure: usize,
-    left: i32,
-    right: i32,
+    open_start: i32,
+    open_end: i32,
     staff_y: i32,
     part: usize,
     over_beams: bool,
@@ -637,9 +639,9 @@ fn place_curve(
     }
     let edge = |measure: usize| {
         if measure < first_measure {
-            left
+            open_start
         } else {
-            right
+            open_end
         }
     };
     let mut start = resolve(
@@ -1228,6 +1230,7 @@ mod tests {
             stems,
             beam_ends,
             1000,
+            0,
             0,
             2000,
             0,
