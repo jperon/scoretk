@@ -38,9 +38,8 @@ use scoretk_core::model::{Fraction, Part, RichText, Score, Transpose};
 
 use crate::atoms::FreeTextStyle;
 use crate::display::{DisplayList, ItemKind};
-use crate::layout::{
-    display_text, place_text_baseline, staff_len, text_font_em, text_run_width, PageSpec,
-};
+use crate::layout::{text_font_em, PageSpec};
+use crate::rich_text::{place_at_baseline, split_lines, wrap_line, BaseStyle, Line, Sizing};
 
 /// Inverse of the transposition of the instrument in force at `tick`.
 ///
@@ -98,23 +97,6 @@ pub(crate) fn name_changes(score: &Score, part: &Part) -> Vec<(usize, String, St
     changes
 }
 
-/// Explicit font size (hundredths of a point) and bold flag carried by a
-/// MuseScore `RichText`; `None` leaves the size to the style.
-///
-/// // The 3.x reader stores `<size>12</size>` and `<bold>1</bold>` in the
-/// base `TextFormat` of every fragment (`annotations.rs`, mirroring
-/// `TRead::readProperties(TextBase*)`, `rw/read400/tread.cpp:4482-4512`); the
-/// 3.x `StaffText` of `testMultiInstrumentPart3` is the witness. The
-/// engraver used to draw only the style's normal 10 pt face.
-pub(crate) fn text_format(text: &RichText, default_bold: bool) -> (Option<i32>, bool) {
-    let first = text.fragments().first().map(|fragment| &fragment.format);
-    let size = first
-        .and_then(|format| format.font_size)
-        .map(|size| (size * 100.0).round() as i32);
-    let bold = default_bold || first.is_some_and(|format| format.bold);
-    (size, bold)
-}
-
 /// Vertical style position of a free text direction.
 ///
 /// // Port of `TextBase::offsetSid` (`textbase.cpp:2820-2854`): `STAFF` reads
@@ -144,57 +126,41 @@ pub(crate) fn staff_text_style_y(spec: &PageSpec, style: FreeTextStyle, below: b
 /// `TLayout::layoutInstrumentChange` (`tlayout.cpp:3295-3310`) with the same
 /// `TextLayout::layoutBaseTextBase`. Its style is Edwin, bold, left/baseline
 /// (`styledef.cpp:1613-1631`).
+///
+/// The fragments carry their own `<size>`/`<bold>` when they override `base`
+/// (`TRead::readProperties(TextBase*)`, `rw/read400/tread.cpp:4482-4512`).
+/// MuseScore 4.7.4 only limits text to a parent width for items with
+/// `layoutToParentWidth()` (`textlayout.cpp:56,84,174-199`): upstream draws a
+/// long run past the system and clips it at the page edge. The serve protocol
+/// delivers whole pages, so the run is shifted to the left margin when needed
+/// and wrapped, extra lines stacked above the anchored one.
 #[allow(clippy::too_many_arguments)] // display list, item, geometry, format and page
 pub(crate) fn place_text(
     out: &mut DisplayList,
     kind: ItemKind,
-    text: &str,
+    text: &RichText,
     x: i32,
     baseline: i32,
-    size_c: i32,
-    bold: bool,
-    italic: bool,
+    base: BaseStyle,
     spec: &PageSpec,
     staff_mag: i32,
 ) {
-    let em = text_font_em(spec, f64::from(size_c) / 100.0, true);
-    let text = display_text(text);
-    if text.is_empty() {
-        return;
+    let sizing = Sizing::Notation {
+        spec,
+        spatium_dependent: true,
+    };
+    let mut lines: Vec<Line> = Vec::new();
+    for logical in split_lines(text, base, sizing, staff_mag) {
+        lines.extend(wrap_line(logical, spec.printable_width, staff_mag));
     }
-    let advance = staff_len(em, staff_mag);
-    let mut lines = Vec::new();
-    for logical in text.split('\n') {
-        lines.extend(crate::credits::wrap_line(
-            logical,
-            advance,
-            spec.printable_width,
-            italic,
-        ));
-    }
-    let widest = lines
-        .iter()
-        .map(|line| text_run_width(line, advance, bold, italic))
-        .max()
-        .unwrap_or(0);
+    let widest = lines.iter().map(|line| line.advance).max().unwrap_or(0);
     let left = spec.margin_left;
     let right = spec.margin_left + spec.printable_width;
-    let text_x = x.clamp(left, right.saturating_sub(widest));
-    let step = em.max(1);
+    let text_x = x.clamp(left, right.saturating_sub(widest).max(left));
+    let step = text_font_em(spec, base.size_pt, true).max(1);
     for (index, line) in lines.iter().enumerate() {
         let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
-        place_text_baseline(
-            out,
-            kind,
-            line,
-            text_x,
-            line_baseline,
-            em,
-            bold,
-            italic,
-            0,
-            staff_mag,
-        );
+        place_at_baseline(out, kind, line, text_x, line_baseline, staff_mag);
     }
 }
 

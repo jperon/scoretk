@@ -406,4 +406,130 @@ mod tests {
         assert!(!items.contains(&"measure-repeat"), "{items:?}");
         assert!(!items.contains(&"note-head"), "{items:?}");
     }
+    fn mixed_repeat_score(all_repeated: bool) -> Score {
+        use scoretk_core::model::{
+            Chord, ChordRest, ChordRestKind, Duration, Note, Part, Score, Segment, SegmentItem,
+            SegmentType, Staff, StaffId, Track,
+        };
+        let mut score = Score::new();
+        let part = score.add_part(Part::new("Piano", "Pno."));
+        score.add_staff_with(part, Staff::new(part));
+        let second = if all_repeated {
+            None
+        } else {
+            Some(score.add_staff(part))
+        };
+        let staves = if all_repeated { 1 } else { 2 };
+        let note = |score: &mut Score| {
+            let id = score.add_note(Note::new(64, 14));
+            let mut chord = Chord::default();
+            chord.notes.push(id);
+            let mut cr = ChordRest::chord(Duration::whole());
+            cr.kind = ChordRestKind::Chord(chord);
+            SegmentItem::ChordRest(cr)
+        };
+        for index in 0..2 {
+            let start = Fraction::from_integer(index as i64);
+            let len = if index == 0 {
+                Fraction::ONE
+            } else {
+                Fraction::new(3, 2)
+            };
+            let mut measure = Measure::new(index, start, len);
+            let mut whole = Segment::new(SegmentType::ChordRest, start, staves);
+            if index == 1 {
+                // Copied quarter content of the repeated staff at 1/4, 1/2 and
+                // 3/4 of the measure (ghost segments in the model).
+                for offset in [
+                    Fraction::new(1, 4),
+                    Fraction::new(1, 2),
+                    Fraction::new(3, 4),
+                ] {
+                    let mut ghost = Segment::new(SegmentType::ChordRest, start + offset, staves);
+                    ghost.set_element(
+                        Track::from_raw(0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::quarter())),
+                    );
+                    measure.add_segment(ghost);
+                }
+                whole.set_element(Track::from_raw(0), note(&mut score));
+                if let Some(second) = second {
+                    whole.set_element(
+                        Track::new(second, 0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+                    );
+                }
+                measure.add_segment(whole);
+                let mut rest_half =
+                    Segment::new(SegmentType::ChordRest, start + Fraction::ONE, staves);
+                rest_half.set_element(
+                    Track::from_raw(0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::half())),
+                );
+                if let Some(second) = second {
+                    rest_half.set_element(
+                        Track::new(second, 0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::half())),
+                    );
+                }
+                measure.add_segment(rest_half);
+            } else {
+                whole.set_element(
+                    Track::from_raw(0),
+                    SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+                );
+                if let Some(second) = second {
+                    whole.set_element(
+                        Track::new(second, 0),
+                        SegmentItem::ChordRest(ChordRest::rest(Duration::whole())),
+                    );
+                }
+                measure.add_segment(whole);
+            }
+            score.add_measure(measure);
+        }
+        score.measures[1].measure_repeat = Some(MeasureRepeatMark {
+            staff: StaffId::from_raw(0),
+            count: 1,
+        });
+        score
+    }
+
+    #[test]
+    fn repeat_beside_a_rhythmic_staff_does_not_reserve_the_whole_measure() {
+        // The repeated staff has only the first segment's own duration; its
+        // copied ghost segments at 1/4, 1/2 and 3/4 are ignored for every
+        // staff, like the measure-repeat element of MuseScore
+        // (`horizontalspacing.cpp:748-781`).
+        let mixed = mixed_repeat_score(false);
+        let atoms = crate::atoms::compute(&mixed);
+        let repeated = atoms[0][1].width;
+        let rhythmic = atoms[1][1].width;
+        assert!(
+            repeated < 10 * SP,
+            "the repeated staff must not reserve the full 3/2 measure: {repeated}"
+        );
+        assert!(rhythmic > repeated, "{rhythmic} vs {repeated}");
+        // The rhythmic staff's segments are 0 (whole), 3/8 (annotation-less
+        // ghost removed) and 1 (half); its first gap is one whole-note stretch.
+        let bases = &atoms[1][1].segment_bases;
+        assert_eq!(bases.len(), 5);
+        assert_eq!(bases[1], bases[2], "ghost segment takes no width");
+        assert_eq!(bases[3], bases[4], "ghost segment takes no width");
+    }
+
+    #[test]
+    fn a_measure_repeated_on_all_staves_keeps_its_whole_measure_width() {
+        let single = mixed_repeat_score(true);
+        let style = &single.engraving.style;
+        let atoms = crate::atoms::compute(&single);
+        let measure = &atoms[0][1];
+        let ticks = single.measures[1].len.ticks(1920) as i32;
+        let stretch = crate::spacing::duration_stretch(style.measure_spacing, ticks, 480);
+        let bar_note_distance = (style.bar_note_distance_sp * f64::from(SP)) as i32;
+        let width = bar_note_distance + crate::style::QUARTER_NOTE_SPACE * stretch / SP.max(1);
+        assert_eq!(measure.width, width);
+        assert_eq!(measure.events.len(), 1);
+        assert_eq!(measure.segment_bases.len(), 1);
+    }
 }

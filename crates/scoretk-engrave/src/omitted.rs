@@ -403,8 +403,9 @@ impl Walk<'_> {
             }
             Annotation::RehearsalMark(mark) => {
                 let frame = match mark.frame {
-                    RehearsalFrame::Rectangle | RehearsalFrame::NoFrame => true,
-                    RehearsalFrame::Circle => false,
+                    RehearsalFrame::Rectangle
+                    | RehearsalFrame::NoFrame
+                    | RehearsalFrame::Circle => true,
                 };
                 if folded {
                     (!empty).then_some("rehearsal-mark")
@@ -846,15 +847,15 @@ fn bar_drawn(kind: BarLineType) -> bool {
         | BarLineType::End
         | BarLineType::StartRepeat
         | BarLineType::EndRepeat
-        | BarLineType::EndStartRepeat => true,
-        // Drawn as a plain single or double bar.
-        BarLineType::Tick
+        | BarLineType::EndStartRepeat
+        | BarLineType::Tick
         | BarLineType::Short
-        | BarLineType::DoubleShort
         | BarLineType::Dotted
-        | BarLineType::DoubleDotted
         | BarLineType::Broken
-        | BarLineType::Dashed => false,
+        | BarLineType::Dashed => true,
+        // No equivalent in MuseScore 4.7.4: kept as a plain double bar and
+        // still reported as approximate.
+        BarLineType::DoubleShort | BarLineType::DoubleDotted => false,
     }
 }
 

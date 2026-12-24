@@ -160,6 +160,9 @@ pub struct PageSpec {
     /// `rehearsalMarkMinDistance` 0.5 sp.
     pub rehearsal_mark_frame_padding: i32,
     pub rehearsal_mark_frame_width: i32,
+    /// Corner radius of the rehearsal-mark frame (`rehearsalMarkFrameRound`,
+    /// `styledef.cpp:1372`: 0 in 4.7.4, `0.403` sp in 1.x–3.01).
+    pub rehearsal_mark_frame_round: i32,
     pub rehearsal_mark_min_distance: i32,
     /// // Port of `styledef.cpp:527` (`mmRestNumberPos` -0.5 sp): the ink
     /// centre of the MMRest number relative to the rest's middle-line origin
@@ -406,6 +409,7 @@ impl Default for PageSpec {
             skyline_clearance: SP / 4,
             rehearsal_mark_frame_padding: SP / 2,
             rehearsal_mark_frame_width: (16 * SP) / 100,
+            rehearsal_mark_frame_round: 0,
             rehearsal_mark_min_distance: SP / 2,
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
@@ -657,6 +661,7 @@ impl PageSpec {
             rehearsal_mark_frame_padding: (style.rehearsal_mark_frame_padding_sp * SP as f64)
                 as i32,
             rehearsal_mark_frame_width: (style.rehearsal_mark_frame_width_sp * SP as f64) as i32,
+            rehearsal_mark_frame_round: (style.rehearsal_mark_frame_round_sp * SP as f64) as i32,
             rehearsal_mark_min_distance: (style.rehearsal_mark_min_distance_sp * SP as f64) as i32,
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
@@ -2443,6 +2448,8 @@ fn place_measure(
     skip_rests: &[bool],
     mag: i32,
     next_start_bar: crate::atoms::BarCode,
+    next_start_span: crate::barline_types::BarSpan,
+    multi_staff: bool,
     mm_rest_number: MmRestNumber,
 ) -> i32 {
     let header_style = HeaderStyle::from_page(spec);
@@ -2521,10 +2528,19 @@ fn place_measure(
     // A text-only carrier has no bar lines: LilyPond engraves just the
     // chord-name line (`ly/engraver-init.ly:705-721`).
     if lines > 0 {
-        for &(segment, code) in &atom.mid_bars {
+        for &(segment, code, span) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
             let right = x + crate::barline_width::width(code);
-            place_barline(out, code, right, system_y, bar_height, draw_bar_strokes);
+            crate::barline_types::place_barline(
+                out,
+                code,
+                right,
+                system_y,
+                bar_height,
+                draw_bar_strokes,
+                span,
+                multi_staff,
+            );
         }
     }
     // // Port of `tdraw.cpp` bar-line drawing: thin lines use the style width,
@@ -2545,145 +2561,24 @@ fn place_measure(
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
-        let (end_bar, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
+        let (end_bar, span, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
             let width = crate::barline_width::width(next_start_bar);
-            (next_start_bar, bar_x + width)
+            (next_start_bar, next_start_span, bar_x + width)
         } else {
-            (atom.end_bar, bar_x)
+            (atom.end_bar, atom.end_bar_span, bar_x)
         };
-        place_barline(out, end_bar, right, system_y, bar_height, draw_bar_strokes);
+        crate::barline_types::place_barline(
+            out,
+            end_bar,
+            right,
+            system_y,
+            bar_height,
+            draw_bar_strokes,
+            span,
+            multi_staff,
+        );
     }
     grid.end()
-}
-
-/// `y` is the top line of the staff being laid out, `height` the span of the
-/// bar-line group: only the group's first staff emits the shared strokes, but
-/// every staff emits its own repeat dots (MuseScore's `drawDots` is per staff).
-fn place_barline(
-    out: &mut DisplayList,
-    code: crate::atoms::BarCode,
-    // Right edge of the bar line: the end of the measure it belongs to.
-    right: i32,
-    y: i32,
-    height: i32,
-    draw_strokes: bool,
-) {
-    let thin = THIN_BARLINE_WIDTH;
-    let stroke = |out: &mut DisplayList, left: i32, width: i32| {
-        if draw_strokes {
-            out.push(DisplayItem::rect(ItemKind::BarLine, left, y, width, height));
-        }
-    };
-    let left = right - crate::barline_width::width(code);
-    match code.0 {
-        1 => stroke(out, left, thin),
-        2 => {
-            stroke(out, left, thin);
-            stroke(out, right - thin, thin);
-        }
-        // // Port of `tdraw.cpp:752-805`: thin stroke, `endBarDistance`,
-        // thick stroke.
-        3 => {
-            stroke(out, left, thin);
-            stroke(out, right - THICK_BARLINE_WIDTH, THICK_BARLINE_WIDTH);
-        }
-        // // Port of `tdraw.cpp`'s `draw(BarLine*)` cases START_REPEAT,
-        // END_REPEAT and END_START_REPEAT. `barlineSeparation` and
-        // `repeatBarlineDotSeparation` are edge-to-edge gaps, not offsets
-        // between stroke centres: applying them centre-to-centre glued the
-        // thick stroke to the thin one and the dots to the thin stroke.
-        4..=6 => {
-            // `place_repeat_barline` is anchored on a stroke centre: the
-            // thick one for `|:`, the first thin one for `:|` and `:|:`.
-            let anchor = if code.0 == 4 {
-                left + THICK_BARLINE_WIDTH / 2
-            } else {
-                let dot_width = crate::atoms::glyph_width("repeatDot");
-                left + dot_width + REPEAT_DOT_SEPARATION + thin / 2
-            };
-            place_repeat_barline(out, code.0, anchor, y, height, draw_strokes);
-        }
-        _ => {}
-    }
-}
-
-/// Draws one repeat bar line (`|:`, `:|`, `:|:`) with MuseScore's geometry.
-///
-/// // Port of `tdraw.cpp:draw(BarLine*)` (+ `drawDots`): the thick stroke is
-/// `endBarWidth` (0.55 sp), the thin one `barWidth` (0.18 sp), and both gaps
-/// (`barlineSeparation`, `repeatBarlineDotSeparation`) are 0.37 sp measured
-/// between ink edges. `x` is the anchor: the thick stroke's centre for `|:`,
-/// the left thin stroke's centre for `:|` and `:|:`. `y` is this staff's own
-/// top line: the strokes span the group, but each staff draws its dots in its
-/// own 2nd and 3rd interline spaces, including in a PianoStaff or a small
-/// staff (`drawDots` is called once per staff of the span).
-fn place_repeat_barline(
-    out: &mut DisplayList,
-    code: u8,
-    x: i32,
-    y: i32,
-    height: i32,
-    draw_strokes: bool,
-) {
-    let thin = THIN_BARLINE_WIDTH;
-    let thick = THICK_BARLINE_WIDTH;
-    let sep = BARLINE_SEPARATION;
-    let dot_sep = REPEAT_DOT_SEPARATION;
-    let dot_glyph = glyph_index("repeatDot").unwrap_or(0);
-    // SMuFL `repeatDot` has bbox [0,-53,104,53]: 104 font units = 0.416 sp.
-    let dot_width = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
-
-    let stroke = |out: &mut DisplayList, centre: i32, width: i32| {
-        if draw_strokes {
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                centre - width / 2,
-                y,
-                width,
-                height,
-            ));
-        }
-    };
-    // `drawDots`: for a five-line staff the two glyphs are centred at 1.5 sp
-    // and 2.5 sp, i.e. the 2nd and 3rd spaces, ±0.5 sp from the middle line.
-    // The staff magnitude is applied later to this staff's item range, so the
-    // unscaled centres stay in the spaces of a reduced-size staff too.
-    let dots = |out: &mut DisplayList, left_edge: i32| {
-        let centre = y + STAFF_HEIGHT / 2;
-        for dot_y in [centre - SP / 2, centre + SP / 2] {
-            out.push(DisplayItem::glyph(
-                ItemKind::BarLine,
-                dot_glyph,
-                left_edge,
-                dot_y,
-            ));
-        }
-    };
-
-    match code {
-        // thick — thin — dots
-        4 => {
-            let thick_centre = x;
-            let thin_centre = thick_centre + thick / 2 + sep + thin / 2;
-            stroke(out, thick_centre, thick);
-            stroke(out, thin_centre, thin);
-            dots(out, thin_centre + thin / 2 + dot_sep);
-        }
-        // dots — thin — thick [— thin — dots]
-        5 | 6 => {
-            let thin_centre = x;
-            let thick_centre = thin_centre + thin / 2 + sep + thick / 2;
-            dots(out, thin_centre - thin / 2 - dot_sep - dot_width);
-            stroke(out, thin_centre, thin);
-            stroke(out, thick_centre, thick);
-            if code == 6 {
-                let right_thin = thick_centre + thick / 2 + sep + thin / 2;
-                stroke(out, right_thin, thin);
-                dots(out, right_thin + thin / 2 + dot_sep);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Draws a key signature from the shared [`crate::key_layout::layout`].
@@ -3223,6 +3118,7 @@ pub(crate) fn display_text(text: &str) -> String {
 /// Emits one Edwin glyph per character. `align` is 0 (left), 1 (centre) or
 /// 2 (right); the pen starts at `x` with a top at `y` (not the baseline).
 #[allow(clippy::too_many_arguments)] // page-local helper: list, run, style and staff magnitude
+#[allow(dead_code)] // kept as the byte-exact plain-text helper used by tests
 pub(crate) fn place_text(
     out: &mut DisplayList,
     text: &str,
@@ -3839,8 +3735,14 @@ pub(crate) fn place_credits(
     page: usize,
 ) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
-        place_text(
-            out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
+        crate::rich_text::place_top(
+            out,
+            ItemKind::Text,
+            &line.line,
+            line.x,
+            line.y,
+            line.align,
+            1024,
         );
     }
 }
@@ -5209,9 +5111,23 @@ fn place_directions(
         let mut drawn_baseline: Option<i32> = None;
         // A figured bass takes room by its line boxes, not by its ink.
         let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-        let x = match direction.time {
+        let segment_x = match direction.time {
             Some(anchor) => crate::timetick::shared_x(&grids[measure], &anchor, measure_x),
             None => shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x),
+        };
+        let x = if matches!(direction.kind, DirectionKind::RehearsalMark { .. }) {
+            crate::rehearsal_mark::anchor_x(
+                atom,
+                direction,
+                events,
+                event_offset,
+                measure_x,
+                measure == 0,
+                &HeaderStyle::from_page(spec),
+            )
+            .unwrap_or(segment_x)
+        } else {
+            segment_x
         };
         match &direction.kind {
             DirectionKind::Dynamic {
@@ -5372,33 +5288,37 @@ fn place_directions(
             DirectionKind::StaffText {
                 text,
                 style,
-                size_c,
-                bold,
                 italic,
             } => {
-                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1319`). The element's own
-                // `<size>`/`<bold>` override the style (`TextBase` properties,
-                // `rw/read400/tread.cpp:4482-4512`); a legacy file also
-                // carries the older staff-text position (`staffPosAbove`).
+                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`). A
+                // legacy file also carries the older staff-text position
+                // (`staffPosAbove`).
                 let offset = DirectionOffset::resolve(
                     direction.offset,
                     crate::instrument_change::staff_text_style_y(spec, *style, below),
                 );
                 let baseline = offset.baseline(y, STAFF_HEIGHT, below);
+                if text.is_empty() {
+                    continue;
+                }
                 crate::instrument_change::place_text(
                     out,
                     ItemKind::StaffText,
                     text,
                     x + offset.dx(staff_mag),
                     baseline,
-                    size_c.unwrap_or((style.font_size(spec) * 100.0).round() as i32),
-                    *bold,
-                    *italic,
+                    crate::rich_text::BaseStyle {
+                        size_pt: style.font_size(spec),
+                        bold: false,
+                        italic: *italic,
+                        underline: false,
+                        strike: false,
+                    },
                     spec,
                     staff_mag,
                 );
             }
-            DirectionKind::InstrumentChange { text, size_c, bold } => {
+            DirectionKind::InstrumentChange { text, size_pt } => {
                 // `TLayout::layoutInstrumentChange` (`tlayout.cpp:3295-3310`)
                 // lays out a segment `TextBase`; the instrument-change style
                 // is left/baseline, bold Edwin (`styledef.cpp:1613-1631`).
@@ -5419,9 +5339,13 @@ fn place_directions(
                     text,
                     x + offset.dx(staff_mag),
                     baseline,
-                    *size_c,
-                    *bold,
-                    false,
+                    crate::rich_text::BaseStyle {
+                        size_pt: *size_pt,
+                        bold: true,
+                        italic: false,
+                        underline: false,
+                        strike: false,
+                    },
                     spec,
                     staff_mag,
                 );
@@ -5487,56 +5411,22 @@ fn place_directions(
                     }
                 };
                 let frame_width = frame_part(spec.rehearsal_mark_frame_width);
-                if *frame == RehearsalFrame::Rectangle && frame_width > 0 {
-                    let ink = bbox_of_items(&out.items[start..], out);
-                    let pad = frame_part(spec.rehearsal_mark_frame_padding);
-                    let stroke = frame_width;
-                    let (mut x0, y0, mut x1, y1) = match ink {
-                        Some((x0, y0, x1, y1)) => (
-                            x0 - pad - stroke,
-                            y0 - pad - stroke,
-                            x1 + pad + stroke,
-                            y1 + pad + stroke,
-                        ),
-                        None => continue,
-                    };
-                    if y1 - y0 > x1 - x0 {
-                        let extra = (y1 - y0 - (x1 - x0)) / 2;
-                        x0 -= extra;
-                        x1 += extra;
-                    }
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y0,
-                        x1 - x0,
-                        stroke,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y1 - stroke,
-                        x1 - x0,
-                        stroke,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y0,
-                        stroke,
-                        y1 - y0,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x1 - stroke,
-                        y0,
-                        stroke,
-                        y1 - y0,
-                    ));
-                    last_mark = Some((direction.measure, direction.segment, x1, baseline));
+                let pad = frame_part(spec.rehearsal_mark_frame_padding);
+                let frame_round = if *frame == RehearsalFrame::Circle {
+                    0
                 } else {
-                    last_mark = None;
-                }
+                    frame_part(spec.rehearsal_mark_frame_round)
+                };
+                let ink = bbox_of_items(&out.items[start..], out);
+                let right = crate::rehearsal_mark::draw_frame(
+                    out,
+                    *frame,
+                    ink,
+                    pad,
+                    frame_width,
+                    frame_round,
+                );
+                last_mark = right.map(|x1| (direction.measure, direction.segment, x1, baseline));
                 // Deliberate departure from MuseScore for e-reader
                 // readability: a tempo anchored on a multi-measure rest can
                 // overflow the compressed rest and run under this mark.
@@ -6095,6 +5985,7 @@ pub fn build_page_with_skylines(
                     true,
                 ),
             };
+            let multi_staff = span.is_some_and(|&(first, last)| last > first);
             let y = sy
                 + staff_offsets_local
                     .get(position)
@@ -6198,13 +6089,15 @@ pub fn build_page_with_skylines(
                 // A start repeat after a frame has no preceding bar line to
                 // merge with: draw it at the measure's left edge.
                 if measure > 0 && grids[measure].lead > 0 && atom.start_bar.0 > 1 {
-                    place_barline(
+                    crate::barline_types::place_barline(
                         &mut out,
                         atom.start_bar,
                         x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(atom.start_bar),
                         y,
                         bar_height,
                         draw_bar_strokes,
+                        atom.start_bar_span,
+                        multi_staff,
                     );
                 }
                 if atom.mm_rest_count <= 1 && !atom.mm_rest_one {
@@ -6248,6 +6141,14 @@ pub fn build_page_with_skylines(
                         .filter(|_| measure + 1 < system.count)
                         .filter(|next| next.frame_lead == 0)
                         .map_or(crate::atoms::BarCode(0), |next| next.start_bar),
+                    staff_atoms
+                        .get(system.first + measure + 1)
+                        .filter(|_| measure + 1 < system.count)
+                        .filter(|next| next.frame_lead == 0)
+                        .map_or(crate::barline_types::BarSpan::FULL, |next| {
+                            next.start_bar_span
+                        }),
+                    multi_staff,
                     mm_rest_number,
                 );
                 x += grids[measure].end();
@@ -6676,7 +6577,7 @@ pub fn build_page_with_skylines(
                     music_left
                 };
                 let bar_start = out.items.len();
-                place_barline(
+                crate::barline_types::place_barline(
                     &mut out,
                     start_bar,
                     if start_bar.0 == 4 {
@@ -6687,6 +6588,8 @@ pub fn build_page_with_skylines(
                     y,
                     bar_height,
                     draw_bar_strokes,
+                    staff_atoms[system.first].start_bar_span,
+                    multi_staff,
                 );
                 // These items are emitted after the staff-wide magnitude
                 // pass, so apply it here as for the measure's other bars.
@@ -9930,7 +9833,7 @@ mod tests {
             };
             assert!(h > 0, "both voices must keep visible stems");
             assert_eq!(
-                y < spec.margin_top + 8 * HALF_SP,
+                y < spec.margin_top + spec.staff_upper_border + 8 * HALF_SP,
                 index < 2,
                 "voice 0 stems up, voice 1 stems down"
             );
@@ -10009,7 +9912,7 @@ mod tests {
             .find(|item| item.kind == ItemKind::Notehead)
             .unwrap();
         let (_, y) = head.origin();
-        assert_eq!(y, spec.margin_top + 8 * HALF_SP);
+        assert_eq!(y, spec.margin_top + spec.staff_upper_border + 8 * HALF_SP);
     }
 
     #[test]

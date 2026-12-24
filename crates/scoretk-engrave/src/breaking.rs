@@ -208,7 +208,9 @@ fn collect_systems_leading(
                     || atoms[first + count - 1].page_break
                     || atoms[first + count - 1].section_break)
                 && !ignore_encoded_breaks;
-            let frame = if frame_taken == first + count {
+            let frame = if frame_taken == first + count
+                || (count == 0 && first_system && spec.drops_opening_indent(staffs))
+            {
                 0
             } else {
                 atom.frame_before
@@ -345,7 +347,15 @@ fn collect_systems_leading(
         // (`systemlayout.cpp:414-417`). Systems that already fit keep their
         // natural or justified width.
         let overfull = width > printable;
-        let (scale, min_scale) = if justify && span_total > 0 && available > 0 {
+        // Headers and fixed parts alone may fill the page: such a system is
+        // squeezed to the maximum like any other overfull one, not left at
+        // its natural width. A multi-measure rest keeps its width.
+        let no_room = overfull
+            && available == 0
+            && !atoms[first..first + count]
+                .iter()
+                .any(|atom| atom.mm_rest_count > 1 || atom.mm_rest_one);
+        let (scale, min_scale) = if justify && span_total > 0 && (available > 0 || no_room) {
             // `stretchSegmentsToWidth` (`horizontalspacing.cpp:1087-1111`):
             // the force fills the space left by fixed headers and minimum
             // shape widths. Solving it against the measured natural segment
@@ -395,6 +405,7 @@ fn collect_systems_leading(
                     // part of the minimum (`MeasureAtom::segment_text_minima`)
                     // never gives, so two syllables or two chord names never
                     // touch; the system overflows the page instead.
+                    // `available < minimum_sum` here, so the latter is positive.
                     let min_scale = (available * 1024 / minimum_sum).max(0);
                     (0, min_scale)
                 }
@@ -492,10 +503,18 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
-    if spec.header_footer.is_some() && spec.title_frame_height == 0 {
-        // `pagelayout.cpp:186-203`: a page's first system clears the header
-        // extension and padding.
-        y += spec.header_extra(0);
+    if spec.title_frame_height == 0 && !spec.screen {
+        // `pagelayout.cpp:186-203`: without a frame, the first system of the
+        // page clears `max(staffUpperBorder, minTop() [+ headerExtension +
+        // padding])`. minTop() is zero before the skyline pass; `repaginate`
+        // applies the measured value. Screen geometries and the horizontal
+        // mode keep their top (client contract).
+        let extra = if spec.header_footer.is_some() {
+            spec.header_extra(0)
+        } else {
+            0
+        };
+        y += spec.staff_upper_border.max(extra);
     }
     // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`, less the
     // footer extension and padding (`:258-272`).
@@ -573,16 +592,20 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     // (`systemlayout.cpp:2906-2913`). Without a frame, the top margin is the
     // floor and the north skyline can still push the system down
     // (`pagelayout.cpp:196-201`). A header adds its extension and padding
-    // (`:199-201`).
-    let mut y = systems[0].y.max(
-        spec.margin_top
-            + systems[0].min_top
-            + if spec.header_footer.is_some() {
-                spec.header_extra(0)
-            } else {
-                0
-            },
-    );
+    // (`:199-201`). Page 0 follows the same rule as the following pages when
+    // there is no title frame (`pagelayout.cpp:186-203`); screen and
+    // one-system-per-page keep the previous top.
+    let extra = if spec.header_footer.is_some() {
+        spec.header_extra(0)
+    } else {
+        0
+    };
+    let first_top = if spec.title_frame_height == 0 && !spec.screen {
+        spec.staff_upper_border.max(systems[0].min_top + extra)
+    } else {
+        systems[0].min_top + extra
+    };
+    let mut y = systems[0].y.max(spec.margin_top + first_top);
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
@@ -1493,7 +1516,7 @@ mod tests {
         // `max(minBottom, staffLowerBorder)`, not their sum. With a small
         // lyric overhang the page still holds the second system.
         let base = PageSpec::default();
-        let first_y = base.margin_top;
+        let first_y = base.margin_top + base.staff_upper_border;
         let second_y = first_y + 4 * SP + base.min_system_distance;
         // Top of the first system, both system heights and the distance
         // between them, plus the larger of the lyric ink and the border.
@@ -1561,7 +1584,7 @@ mod tests {
         // The clearance still counts for the fit test: a system whose bottom
         // ink would cross the margin moves to the next page.
         let base = PageSpec::default();
-        let first_y = base.margin_top;
+        let first_y = base.margin_top + base.staff_upper_border;
         let extent = 4 * SP + base.min_system_distance + 4 * SP; // h + gap + h
                                                                  // Just enough for two systems with only the staff lower border...
         let tight = PageSpec {

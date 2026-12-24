@@ -418,6 +418,10 @@ pub struct StyleSettings {
     /// `rehearsalMarkMinDistance`).
     pub rehearsal_mark_frame_padding_sp: f64,
     pub rehearsal_mark_frame_width_sp: f64,
+    /// Corner radius of the rehearsal-mark frame (`rehearsalMarkFrameRound`,
+    /// 0 sp in 4.7.4, `styledef.cpp:1372`; legacy files wrote it in raster
+    /// units, see `style_legacy.rs`).
+    pub rehearsal_mark_frame_round_sp: f64,
     pub rehearsal_mark_min_distance_sp: f64,
     /// Point size of the lyric style (`lyricsOddFontSize`, 10 pt) and
     /// whether it follows the staff space (`lyricsOddFontSpatiumDependent`,
@@ -775,6 +779,7 @@ impl StyleSettings {
             // `styledef.cpp:1370,1371,1379`.
             rehearsal_mark_frame_padding_sp: 0.5,
             rehearsal_mark_frame_width_sp: 0.16,
+            rehearsal_mark_frame_round_sp: 0.0,
             rehearsal_mark_min_distance_sp: 0.5,
             // `styledef.cpp:104,106`: 10 pt, spatium-dependent.
             lyrics_font_size: 10.0,
@@ -1023,6 +1028,11 @@ impl StyleSettings {
             }
             "rehearsalMarkFrameWidth" => {
                 Self::set_number(&mut self.rehearsal_mark_frame_width_sp, value);
+            }
+            "rehearsalMarkFrameRound" => {
+                if let Ok(v) = value.trim().parse::<f64>() {
+                    self.rehearsal_mark_frame_round_sp = v.max(0.0);
+                }
             }
             "rehearsalMarkMinDistance" => {
                 Self::set_number(&mut self.rehearsal_mark_min_distance_sp, value);
@@ -1500,11 +1510,13 @@ mod tests {
         style.set_value("tempoMusicalSymbolSize", "16");
         style.set_value("rehearsalMarkFontSize", "11");
         style.set_value("rehearsalMarkFontStyle", "0");
+        style.set_value("rehearsalMarkFrameRound", "0.25");
         assert_eq!(style.tempo_font_size, 10.0);
         assert_eq!(style.tempo_font_style, 3);
         assert_eq!(style.tempo_musical_symbol_size, 16.0);
         assert_eq!(style.rehearsal_mark_font_size, 11.0);
         assert_eq!(style.rehearsal_mark_font_style, 0);
+        assert_eq!(style.rehearsal_mark_frame_round_sp, 0.25);
     }
 
     #[test]

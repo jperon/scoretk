@@ -29,7 +29,6 @@
 //! only frame is the leading title `VBox` keeps the title-frame path of
 //! `credits.rs`.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{Credit, CreditJustify, FrameText, Score, VerticalFrameKind};
@@ -37,8 +36,9 @@ use scoretk_core::model::{Credit, CreditJustify, FrameText, Score, VerticalFrame
 use crate::atoms::MeasureAtom;
 use crate::breaking::{PageRange, SystemPlan};
 use crate::display::{DisplayList, ItemKind};
-use crate::layout::{text_cap_height, text_descent, PageSpec};
+use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
+use crate::rich_text::{EDWIN_ASCENT, EDWIN_DESCENT, EDWIN_LINE_SPACING};
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
 use crate::style::SP;
@@ -49,24 +49,14 @@ const PADDING_TO_NOTATION: i32 = 2 * SP;
 /// The spatium of the leading title frame, which does not follow the score's
 /// (`Box::absoluteFromSpatium`, `sizeIsSpatiumDependent`): 5 points.
 const DEFAULT_SPATIUM_MM: f64 = 5.0 * 25.4 / 72.0;
-/// Ascent of Edwin per 1000 em, the height of an empty `TBox`
-/// (`boxlayout.cpp:346-347`), measured on MuseScore 4.7.4.
-const EDWIN_ASCENT: i32 = 737;
-/// Descent of Edwin per 1000 em (`hhea` table of the font).
-const EDWIN_DESCENT: i32 = 263;
-/// Line spacing of Edwin per 10000 em (`FontMetrics::lineSpacing`, used by
-/// `TextLayout`), measured on MuseScore 4.7.4.
-const EDWIN_LINE_SPACING: i32 = 12025;
 
 /// One line of a `TBox`, relative to the frame's top and the page's left.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FrameLine {
-    text: String,
+    line: crate::rich_text::Line,
     x: i32,
     y: i32,
-    em: i32,
     align: u8,
-    bold: bool,
 }
 
 /// One vertical or text frame, measured.
@@ -263,24 +253,14 @@ fn text_lines(
     let Some(text) = text else {
         return (ascent, Vec::new());
     };
-    let base = text.font_size.unwrap_or(style_size);
-    let mut runs: Vec<(String, f64, bool)> = alloc::vec![(String::new(), base, true)];
-    for fragment in text.text.fragments() {
-        for (index, part) in fragment.text.split('\n').enumerate() {
-            if index > 0 {
-                runs.push((String::new(), base, true));
-            }
-            if let Some(run) = runs.last_mut() {
-                if !part.is_empty() {
-                    if run.0.is_empty() {
-                        run.1 = fragment.format.font_size.unwrap_or(base);
-                    }
-                    run.0.push_str(part);
-                    run.2 &= fragment.format.bold;
-                }
-            }
-        }
-    }
+    let base_size = text.font_size.unwrap_or(style_size);
+    let base = crate::rich_text::BaseStyle::new(base_size);
+    let rich_lines = crate::rich_text::split_lines(
+        &text.text,
+        base,
+        crate::rich_text::Sizing::Frame(spec),
+        1024,
+    );
     let (x, align) = match text.justify {
         CreditJustify::Left => (spec.margin_left + left, 0),
         CreditJustify::Center => (spec.margin_left + spec.printable_width / 2, 1),
@@ -289,29 +269,27 @@ fn text_lines(
     let mut lines = Vec::new();
     let mut baseline = 0;
     let mut height = 0;
-    for (index, (run, size, bold)) in runs.into_iter().enumerate() {
-        let bold = bold && !run.is_empty() && spec.credit_bold_runs;
-        let em = crate::credits::frame_text_em(spec, size);
-        let cap = text_cap_height(&run, em, bold);
+    for (index, line) in rich_lines.into_iter().enumerate() {
+        let em = line.em.max(1);
+        let cap = line.cap;
         baseline += if index == 0 {
             cap
         } else {
             em * EDWIN_LINE_SPACING / 10000
         };
+        let empty = line.runs.iter().all(|placed| placed.run.text.is_empty());
         // An empty line still has a box, from its ascent down to the descent
         // of the font (`textlayout.cpp:308-310`).
-        if !run.is_empty() {
-            height = baseline + text_descent(&run, em, false);
+        if !empty {
+            height = baseline + line.descent;
         } else if index > 0 {
             height = height.max(baseline - em * (EDWIN_ASCENT - EDWIN_DESCENT) / 1000);
         }
         lines.push(FrameLine {
+            line,
             y: top + baseline - cap,
-            text: run,
             x,
-            em,
             align,
-            bold,
         });
     }
     (height, lines)
@@ -611,13 +589,12 @@ pub(crate) fn draw(out: &mut DisplayList, spec: &PageSpec, page: usize) {
             crate::layout::place_credits(out, &frame.credits, &frame_spec, 0);
         }
         for line in &frame.lines {
-            crate::layout::place_text(
+            crate::rich_text::place_top(
                 out,
-                &line.text,
+                ItemKind::Text,
+                &line.line,
                 line.x,
                 placed.y + line.y,
-                line.em,
-                line.bold,
                 line.align,
                 1024,
             );
