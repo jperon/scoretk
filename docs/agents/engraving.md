@@ -4777,3 +4777,15 @@ paths carry it too, but not `indent` nor `line-width`: their geometry is the
 screen's, as for every source. Page width is `printable + 2 * margin_left`, so
 unequal LilyPond margins are not representable. Test:
 `crates/scoretk-engrave/tests/lilypond_line_geometry.rs`.
+
+## 74. LilyPond time signs and title (ly-title, 2026-12-24)
+
+- A `.ly` source follows `TimeSignature.style` (C and cut C by default,
+  `lilypond.md` § 71) and sizes its `\header` texts as `titling-init.ly`
+  (§ 72). Title + composer: ink height 30.2 pt here, 30.6 pt in LilyPond
+  2.27.0 (47.3 pt before). The frame still ends with `frameSystemDistance`
+  (7 sp), farther from the first staff than LilyPond.
+- `PageSpec::credit_bold_runs` draws bold frame lines; only LilyPond sets it.
+- `scoretk::engrave_title_svg` / `scoretk_render_svg::render_title` return the
+  title frame apart from the systems, cropped to the ink of its Edwin outlines
+  (with `<text>`, another font may overflow the box). Not in wasm nor FFI.
