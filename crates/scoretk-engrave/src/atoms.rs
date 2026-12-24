@@ -3188,13 +3188,10 @@ fn compute_staff(
         } else {
             bar_note_distance
         };
-        if let Some(code) = origin_repeat_code {
-            if !first {
-                let repeat_inc = after_repeat_x(0, code, bar_note_distance);
-                if repeat_inc > x {
-                    x = repeat_inc;
-                }
-            }
+        // A start repeat drawn over the previous plain end bar line belongs
+        // to this measure; a repeat closing the previous one does not.
+        if origin_repeat_code == Some(4) && !first && prev_end_bar.0 == 1 {
+            x = crate::barline_width::width(BarCode(4)) + bar_note_distance;
         }
         if first_seconds {
             x += glyph_width("noteheadBlack");
@@ -3729,11 +3726,7 @@ fn compute_staff(
                         mid_bars.push((seg, bc));
                         // A repeat bar is wider than a thin bar: clear its
                         // full right extent, not just `bar_note_distance`.
-                        let increment = if bc.0 == 4 || bc.0 == 5 || bc.0 == 6 {
-                            after_repeat_x(0, bc.0, bar_note_distance)
-                        } else {
-                            bar_note_distance
-                        };
+                        let increment = { crate::barline_width::width(bc) + bar_note_distance };
                         x += increment;
                         follows_bar_line = true;
                     }
@@ -5084,7 +5077,7 @@ fn compute_staff(
         {
             atom.end_bar = BarCode(3);
         }
-        system_x += atom.width;
+        system_x += atom.width + crate::barline_width::width(atom.end_bar);
         atoms.push(atom);
         // `HorizontalSpacing` works on one system at a time
         // (`horizontalspacing.cpp:47-89`); a lyric at the start of the next

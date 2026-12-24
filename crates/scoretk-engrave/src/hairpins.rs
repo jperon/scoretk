@@ -44,7 +44,7 @@ use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::hairpin_lines::HairpinLine;
 use crate::layout::{shared_segment_x, staff_len, PageSpec, SharedMeasure};
 use crate::skyline::Skyline;
-use crate::style::{SP, STAFF_HEIGHT, THIN_BARLINE_WIDTH};
+use crate::style::{SP, STAFF_HEIGHT};
 
 /// Half of `hairpinHeight` (1.15 sp).
 const HALF_HEIGHT: i32 = SP * 115 / 200;
@@ -297,7 +297,7 @@ impl HairpinPage<'_> {
                 shared_segment_x(base, segment, grid, left)
             }
             // A bar line segment starts at the left of its stroke.
-            None => left + grid.end() - THIN_BARLINE_WIDTH / 2,
+            None => left + grid.end() - grid.bar,
         })
     }
 
@@ -305,7 +305,7 @@ impl HairpinPage<'_> {
     /// (`Measure::endingXForOpenEndedLines`).
     pub(crate) fn open_end_x(&self) -> i32 {
         let last = self.grids.len() - 1;
-        self.measure_xs[last] + self.grids[last].end() - THIN_BARLINE_WIDTH / 2 - LINE_END_DISTANCE
+        self.measure_xs[last] + self.grids[last].end() - self.grids[last].bar - LINE_END_DISTANCE
     }
 
     /// `Hairpin::linePos(Grip::END)`: one spatium before the end segment.

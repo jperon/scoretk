@@ -27,7 +27,6 @@
 use alloc::vec::Vec;
 
 use crate::layout::PageSpec;
-use crate::style::{BARLINE_SEPARATION, THICK_BARLINE_WIDTH};
 use crate::MeasureAtom;
 
 /// Squeezability floor: a system may be compressed (scale < 1024) only
@@ -168,7 +167,15 @@ fn collect_systems(
             } else {
                 -atom.header_width
             };
-            let break_width = atom.width + header;
+            // The end bar line is a rigid part of the measure; a start repeat
+            // here takes over the previous measure's plain one.
+            let mut bar = crate::barline_width::width(atom.end_bar);
+            if count > 0 {
+                let previous = atoms[first + count - 1].end_bar;
+                bar -= crate::barline_width::width(previous)
+                    - crate::barline_width::end_width(previous, atom.start_bar);
+            }
+            let break_width = atom.width + bar + header;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -184,15 +191,10 @@ fn collect_systems(
             // that only fits by crushing the lyrics does not join.
             let over = width + break_width > printable;
             let (fixed, minimum, spring) = crate::layout::stretch_budget(atom);
-            let proj_fixed_extra = fixed_extra + (fixed + header).max(0);
+            let proj_fixed_extra = fixed_extra + (fixed + header).max(0) + bar;
             let proj_minimum_sum = minimum_sum + minimum;
             let proj_stretch_sum = stretch_sum + spring;
-            let proj_end_bar = if matches!(atom.end_bar.0, 3 | 5) {
-                THICK_BARLINE_WIDTH + BARLINE_SEPARATION
-            } else {
-                0
-            };
-            let proj_available = printable - proj_fixed_extra - proj_minimum_sum - proj_end_bar;
+            let proj_available = printable - proj_fixed_extra - proj_minimum_sum;
             let last_measure = first + count == atoms.len() - 1;
             let squeezable = last_measure
                 && proj_available >= 0
@@ -227,15 +229,7 @@ fn collect_systems(
             .is_some_and(|lines| lines.is_ragged(first == 0, is_last));
         let justify =
             spec.ragged_lines.is_some() || !(is_last && fill < spec.last_system_fill_limit);
-        // The last fixed segment of the final system is the generated end
-        // barline (`endBarWidth` + `endBarDistance`), not a spring
-        // (`horizontalspacing.cpp:1135-1152`).
-        let end_bar = if matches!(atoms[first + count - 1].end_bar.0, 3 | 5) {
-            THICK_BARLINE_WIDTH + BARLINE_SEPARATION
-        } else {
-            0
-        };
-        let available = (printable - fixed_extra - end_bar).max(0);
+        let available = (printable - fixed_extra).max(0);
         let span_total = minimum_sum + stretch_sum;
         // A system is overfull when its measure grid passes the printable
         // width, the same test the collection loop above uses to break. Only

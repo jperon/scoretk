@@ -124,7 +124,7 @@ fn a_breath_at_a_measure_start_precedes_the_next_bar_not_follows_it() {
         .iter()
         .filter(|item| item.kind == ItemKind::BarLine)
         .filter_map(|item| item.bbox(&page))
-        .map(|box_| box_.0 + scoretk_engrave::style::THIN_BARLINE_WIDTH / 2)
+        .map(|box_| box_.0)
         .collect();
     let first_bar = *bars.iter().min().expect("the first bar line");
     let previous_note_right = page
