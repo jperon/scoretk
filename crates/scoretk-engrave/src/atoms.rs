@@ -144,7 +144,7 @@ pub struct ChordAtom {
 /// `tupletlayout.cpp:151-211`) and the bracket decision (`calcHasBracket`,
 /// `dom/tuplet.cpp:206-290`). The pivot model keeps the object; the atom keeps
 /// only its display data so a page never borrows the `Score`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TupletAtom {
     /// Index in `Score::tuplets`: identity shared by every element.
     pub id: usize,
@@ -162,6 +162,11 @@ pub struct TupletAtom {
     /// Explicit `<direction>` (`DirectionV::AUTO` when `None`),
     /// `tupletlayout.cpp:213-218`.
     pub placement: Option<Placement>,
+    /// Manual bracket start/end offsets (`<p1>`/`<p2>`, `tupletlayout.cpp:533-534`).
+    pub user_p1: UserOffset,
+    pub user_p2: UserOffset,
+    /// Automatic placement (`<autoplace>`, `Pid::AUTOPLACE`), true by default.
+    pub autoplace: bool,
     /// `TDuration::hooks()` of the tuplet's total duration, used by
     /// `Beam::calcBeamBreaks` for beam-embedded tuplets (`beam.cpp:268-279`).
     pub hooks: u8,
@@ -573,7 +578,7 @@ fn fermata_glyph(kind: FermataType, placement: Placement) -> &'static str {
 }
 
 /// One event of a measure atom.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Atom {
     /// x offset from the beginning of the measure, in fixed staff spaces.
     pub x: i32,
@@ -2958,6 +2963,9 @@ fn tuplet_atom(score: &Score, id: TupletId) -> TupletAtom {
         // `AUTO_BRACKET` (`dom/tuplet.cpp:206-209`).
         bracket: tuplet.bracket_explicit.then_some(tuplet.bracket),
         placement: tuplet.placement,
+        user_p1: tuplet.user_p1,
+        user_p2: tuplet.user_p2,
+        autoplace: tuplet.autoplace,
         hooks: tuplet_hooks(tuplet.len),
         first: false,
         last: false,

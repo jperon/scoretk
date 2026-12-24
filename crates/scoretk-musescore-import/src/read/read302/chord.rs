@@ -33,7 +33,7 @@ use scoretk_core::model::{
     tpc, transpose_tpc, Accidental, BeamMode, Chord, ChordEngraving, ChordLineType, ChordRest,
     ChordRestEngraving, ChordRestKind, Duration, DurationType, Fraction, GraceType, Lyrics,
     LyricsSyllabic, Note, NoteHeadGroup, NoteHeadType, NoteId, Placement, Rest, Score,
-    StemDirection, Transpose, Tuplet, TupletId, TupletNumberType,
+    StemDirection, Transpose, Tuplet, TupletId, TupletNumberType, UserOffset,
 };
 
 /// Lit un `<Chord>` ou un `<Rest>`.
@@ -232,6 +232,23 @@ pub(crate) fn read_tuplet(
     let mut bracket = None;
     let mut bracket_type = None;
     let mut tuplet_placement = None;
+    let mut tuplet_p1 = UserOffset::default();
+    let mut tuplet_p2 = UserOffset::default();
+    let mut autoplace = true;
+    // `<p1>`/`<p2>` (`TRead::read(Tuplet*)`, `rw/read400/tread.cpp:1469-1472`,
+    // `e.readPoint() * spatium`): XML coordinates in spatium, absent attribute
+    // zero as `XmlReader::readPoint`.
+    let point = |node: &Node| -> UserOffset {
+        let value = |name: &str| {
+            node.attr(name)
+                .and_then(|text| text.trim().parse::<f64>().ok())
+                .unwrap_or(0.0)
+        };
+        UserOffset {
+            x: value("x"),
+            y: value("y"),
+        }
+    };
 
     for child in node.children() {
         match child.name() {
@@ -254,6 +271,9 @@ pub(crate) fn read_tuplet(
                     _ => None,
                 };
             }
+            "p1" => tuplet_p1 = point(child),
+            "p2" => tuplet_p2 = point(child),
+            "autoplace" => autoplace = child.int_text().unwrap_or(1) != 0,
             _ => {}
         }
     }
@@ -269,6 +289,9 @@ pub(crate) fn read_tuplet(
     tuplet.placement = tuplet_placement;
     tuplet.actual_notes = actual;
     tuplet.normal_notes = normal;
+    tuplet.user_p1 = tuplet_p1;
+    tuplet.user_p2 = tuplet_p2;
+    tuplet.autoplace = autoplace;
     // `Tuplet::calcHasBracket` n'est qu'une mise en page. En 3.x, un n-olet
     // simple n'a pas de crochet (les notes sont groupées par ligature), tandis
     // qu'un n-olet englobant en porte un ; le plus interne, de durée de base

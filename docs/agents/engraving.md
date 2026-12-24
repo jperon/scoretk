@@ -7446,6 +7446,73 @@ Limites :
 - la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
 - `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
 
+## 116. N-olets imbriqués : décalages manuels et placement automatique (engrave-tuplet-autoplace, 2026-12-25)
+
+- **Modèle et `.mscx`.** `Tuplet` (`crates/scoretk-core/src/model/layers/metric.rs`)
+  porte `user_p1`/`user_p2` (`UserOffset`, espaces) et `autoplace` (vrai par
+  défaut). Les lecteurs 3.x (`read302/chord.rs`) et 4.x (`read4xx/mod.rs`) lisent
+  `<p1>`/`<p2>` (`TRead::read(Tuplet*)`, `read400/tread.cpp:1469-1472`,
+  `read410:1609-1612`, `read460:1554-1557`) et `<autoplace>`
+  (`read410/tread.cpp:531`). `scoretk-musescore-export` les réécrit seulement
+  s'ils diffèrent du défaut (`write/twrite.cpp:557-560, 3328-3329` : point nul
+  à 1e-4 près) ; aller-retour testé par `tuplet_offsets.rs`. Les exports
+  MusicXML/MIDI/LilyPond sont inchangés.
+- **Ordre et décalages (`tuplet.rs`, `tuplet_autoplace.rs`).**
+  `layoutTupletAndNestedTuplets` (`tupletlayout.cpp:94-109`) pose les n-olets
+  intérieurs avant leur parent, les frères en ordre inverse et les n-olets de
+  premier niveau en ordre inverse d'apparition (`systemlayout.cpp:1745-1759`) ;
+  `TupletAtom` porte `user_p1`/`user_p2`/`autoplace`. Les décalages sont ajoutés
+  après les cas de silence et les pentes, avant `l2l`/`l2r` et le calcul du
+  numéro (`tupletlayout.cpp:533-534`), en 1/1024 sp (`sp * 1024`).
+- **Horizon et placement automatique (`tuplet_autoplace.rs`, câblage
+  `layout.rs`).** À l'appel de `layoutTuplets` (`systemlayout.cpp:1221-1236`),
+  l'horizon contient lignes de portée, barres, métriques, accords/silences
+  (têtes, hampes, ligatures, ornements de grâce, trémolos, arpèges), liaisons
+  (`layoutTiesAndBends`), articulations proches (`chordlayout.cpp:1166`) et
+  doigtés ; les traits de phrase ne sont pas encore posés (`:1242`) et sont
+  exclus. Les ligatures entrent avec leur forme en escalier (`BeamSegment::shape`,
+  `beam.cpp:819-865`), pas leur boîte englobante (qui surélevait les numéros des
+  ligatures pentues). La forme d'un n-olet est celle de `fillTupletShape`
+  (`tlayout.cpp:6402-6437`) : escalier des lignes de crochet à
+  `tupletBracketHookHeight` + boîte du numéro. `Autoplace::autoplaceMeasureElement`
+  (`autoplace.cpp:128-202`) dégage la forme de `tupletMinDistance` = 0,5 sp
+  (`styledef.cpp:1974`, `dom/tuplet.cpp:58`) multiplié par l'échelle de portée,
+  puis l'ajoute au côté choisi de la skyline. `itemsShouldIgnoreEachOther`
+  (`autoplace.cpp:394-443`) n'écarte que l'élément lui-même ; avec
+  `tupletOutOfStaff` vrai (défaut `styledef.cpp:715`, seul cas porté) les
+  n-olets évitent aussi les lignes de portée et les autres n-olets.
+  `<autoplace>0` ne bouge pas et n'entre pas dans l'horizon.
+- **Mesures.** `testTuplets8` : le crochet extérieur de chaque mesure est
+  remonté par `<p1>`/`<p2>` et ne traverse plus le « 5 » intérieur ; la ligne de
+  crochet et son point p1 relatifs à la portée coïncident avec la référence
+  (±3 unités), le crochet vertical restant à 0,75 sp au lieu de 1 sp (style
+  hérité 3.x non modélisé). Les collisions des éléments intermédiaires
+  n'examinent plus que les éléments directs (`Tuplet::elements()`,
+  `tupletlayout.cpp:395-417, 455-490`) : les hampes du n-olet imbriqué ne
+  surélèvent plus le crochet parent. Les « 5 » intérieurs (autoplace vrai)
+  remontent de 0,185–0,217 sp pour atteindre 0,5 sp sous la ligature, soit
+  ~0,55 sp dans la référence (l'écart absolu venant de la ligature elle-même,
+  déjà ~0,2 sp plus haute chez nous). `copypaste_tuplet_01`
+  et les quatre triplets de `moonlight` page 1 montent de 0,151 sp (0,35 sp →
+  0,50 sp sous la ligature ; ~0,55 sp en référence). `voiceswitching` : les
+  crochets imbriqués s'empilent comme dans la référence (déplacements > 0,1 sp
+  attendus, avant ils se chevauchaient). `voices` : aucun n-olet dans le fichier.
+- **Fact 4, `voices.mscx` page 1.** Le « 2 » n'est pas un numéro de n-olet mais
+  un `Fingering` portant `<offset x="1.05809" y="-4.67501"/>` ; le modèle
+  `Fingering` n'a pas de champ décalage et `read_fingering` l'ignore, d'où le
+  placement sous la portée par la règle par défaut. Ce n'est pas le placement
+  des n-olets ; non corrigé ici.
+- **Limites.** `tupletOutOfStaff` < 0,5 sp n'est pas lu (branche fausse de
+  `itemsShouldIgnoreEachOther` non portée) ; la hauteur de crochet des styles
+  hérités 3.x (`tupletBracketHookHeight` = 1 sp dans
+  `legacy-style-defaults-v3.mss:435`, 0,75 sp en 4.7.4) n'est pas modélisée ;
+  les n-olets traversant un système restent non dessinés (`tuplet.rs`) ; les
+  liaisons de phrase, les doigtés décalés par `<offset>` et les ligatures
+  déplacées entre portées restent hors de cet horizon (`merge_moved` garde la
+  boîte des éléments déplacés). Dans `voiceswitching`, le numéro des n-olets
+  4:4 reste « 1 » (ratio réduit) au lieu de « 4 » : écart antérieur, sans
+  rapport avec ce lot.
+
 ## 117. Secondes : les têtes du bon côté de la hampe (engrave-seconds)
 
 Règle, source `chordlayout.cpp` 4.7.4 ; code dans
@@ -7477,6 +7544,80 @@ Limites :
 - la hampe des grandes notes reste centrée sur le bord de la tête, alors que
   MuseScore la loge dans la tête (`tlayout.cpp:5143-5215`) : écart d'une
   demi-épaisseur, antérieur à ce lot.
+
+## 118. Remplissage vertical : compter les cadres (engrave-page-fill)
+
+Règle : `PageLayout::distributeStaves` pousse dans `vgdl` une entrée fixe par
+système-cadre (`if (system->vbox())`, `pagelayout.cpp:628-634`) en plus des
+entrées par portée visible, y compris la portée qui suit un cadre
+(`addSpaceAroundVBox(false)`, `:686-688`). Le plafond du remplissage est
+`maxPageFillSpread × vgdl.size()` (`pagelayout.cpp:761`) : chaque cadre compte
+donc comme une entrée de plus, sans facteur d'étirement ni espace reçu
+(`addSpaceAroundVBox` met `m_fixedHeight`, `verticalgapdata.cpp:83-91`).
+Un `TBox` compte comme un `VBox` (`box.h:242`, `engravingobject.h:476`
+`isVBoxBase`, `system.cpp:217-222`), et deux cadres successifs donnent deux
+systèmes donc deux entrées (`systemlayout.cpp:195-204` : le système d'un
+`VBox` est rendu seul).
+
+Dans `vertical.rs`, `spread` reçoit `frame_entries` et ne s'en sert que pour
+`gaps.len() + frame_entries` dans le plafond ci-dessus. `frame_entries` compte
+le cadre de titre gardé dans `title_frame_height` (page 0) et les cadres de
+`spec.vertical_frames` placés sur la page par `vertical_frames::frames_on_page`
+(`place`), cadre après le dernier système compris. Le titre n'est pas compté
+deux fois : `prepare` met les cadres dans `vertical_frames`, et `lib.rs`
+remet alors `title_frame_height` à zéro. Les pages écran gardent leur mise en
+page antérieure (pas d'entrée de titre), hors de la règle MuseScore.
+
+Limites :
+
+- un `HBox` seul après un cadre vertical (`FrameBox` vide) est compté comme une
+  entrée de cadre ; MuseScore en ferait un système à portées (`isVBoxBase`
+  faux, `systemlayout.cpp:518-533`) : cas rare, non mesuré ;
+- les cadres ne déplacent que le plafond : leurs propres distances restent
+  fixées par `vertical_frames.rs`.
+
+Mesures (écarts entre bas d'une portée et haut de la suivante, en sp,
+référence / avant / après) : `testExcludeInvisibleElements` p. 1
+18,5 18,5 18,5 / 16,5 16,5 16,5 / 18,5 18,5 18,5 ; `voiceswitching` p. 1
+19,1 19,1 19,1 / 16,5 16,5 16,5 / 18,5 18,5 18,5 (le 0,6 restant est attendu
+d'une autre tâche) ; `signe-articulations` p. 1 17,5 17,5 / 17,5 17,5 /
+17,5 17,5 ; `barline01` p. 1 sans cadre inchangé. Tests :
+`crates/scoretk-engrave/tests/page_fill.rs`.
+
+### Écart normalisé (complément)
+
+Règle : `VerticalGapData` tient un écart **normalisé**, divisé par le facteur
+d'étirement (`updateFactor`, `verticalgapdata.cpp:61-69` : le plus grand
+facteur gagne). `spacing`, `smallest`, `isFixedHeight` et `addSpacing`
+comparent ces valeurs au maximum ; la distance réelle est la distance mesurée
+plus l'ajout multiplié par le facteur (`:145-148`). Le plafond
+`maxPageFillSpread` porte sur l'ajout normalisé (`:196-205`) : sous un système,
+l'écart peut gagner `maxPageFillSpread × spreadSystem`.
+`testNoteheads2` : 8,5 + 6 × 2,5 = 23,5 sp (référence 23,5 ; avant 19,2).
+
+Porté dans `vertical_gap.rs` (`vertical.rs` garde `distributeStaves`) :
+
+- maximum : `maxStaffSpread` non divisé ; `maxSystemSpread / facteur` pour le
+  premier écart d'un système (`:75-81`) ; `maxAkkoladeDistance / facteur` à
+  l'intérieur d'une accolade (`:117-120`) ;
+- crochets (`pagelayout.cpp:649-684`) : seuls `NORMAL` et `BRACE` comptent
+  (avant, `LINE` comptait), visibles ou non ; l'espace « autour » va à l'entrée
+  d'un crochet et à la portée qui le suit, même à travers une portée masquée ;
+- report au système suivant dès que le système porte un crochet de ce type
+  (`:696-697`), annulé par un cadre (`:635-636`) ;
+- un écart au-dessus de son maximum n'est pas « fixe » (égalité seulement,
+  `verticalgapdata.cpp:177-180`) : il est ramené au maximum dans la valeur
+  normalisée et ne reçoit rien, sans que la distance réelle diminue ;
+- `smallest` arrondit à l'unité de mise en page MuseScore (1/360 pouce), pas
+  au sp ; 19 passes au plus (`pagelayout.cpp:714-716`).
+
+Limites : les `Spacer` ne sont pas portés (`verticalgapdata.cpp:48-57`,
+`pagelayout.cpp:701-703`) ; les crochets portés par une portée exclue de la
+mise en page (partie masquée) sont perdus, car elle n'entre pas dans
+`StaffInfo`. Mesures inchangées : `testExcludeInvisibleElements` 18,5,
+`voiceswitching` 18,5 (réf. 19,1), `signe-articulations` 17,5, `barline01` et
+`moonlight` (mêmes positions qu'avant). Tests : `vertical_gap_tests.rs`,
+`tests/page_fill.rs`.
 
 ## 119. Largeurs des mesures simples et coupure des systèmes
 

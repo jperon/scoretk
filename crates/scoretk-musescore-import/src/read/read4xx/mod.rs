@@ -2109,6 +2109,18 @@ impl Reader {
         // dans `<tuplet-actual>`, même si le ratio interne est réduit).
         tuplet.actual_notes = actual.max(1);
         tuplet.normal_notes = normal.max(1);
+        // `TRead::read(Tuplet*)` (`read400/tread.cpp:1469-1472`,
+        // `read410:1609-1612`, `read460:1554-1557`) : `<p1>`/`<p2>` en espaces.
+        if let Some(point) = element.child("p1") {
+            tuplet.user_p1 = tuplet_point(point);
+        }
+        if let Some(point) = element.child("p2") {
+            tuplet.user_p2 = tuplet_point(point);
+        }
+        // `readItemProperties` (`read410/tread.cpp:531`) : `<autoplace>`.
+        if let Some(value) = element.child("autoplace").and_then(Element::int) {
+            tuplet.autoplace = value != 0;
+        }
         // `TRead::readStyledProperty` (read460/tread.cpp:1530) relit
         // `Pid::NUMBER_TYPE` (`numberType`) en priorité ; les fichiers plus
         // anciens n'ont que `<Number><text>`, conservé en repli.
@@ -2587,6 +2599,21 @@ fn placement(element: Option<&Element>) -> Placement {
     match element.map(Element::text) {
         Some("below") => Placement::Below,
         _ => Placement::Above,
+    }
+}
+
+/// Point d'un n-olet (`<p1>`/`<p2>`, `XmlReader::readPoint`): spatium units,
+/// missing attribute zero.
+fn tuplet_point(element: &Element) -> UserOffset {
+    let value = |name: &str| {
+        element
+            .attr(name)
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    UserOffset {
+        x: value("x"),
+        y: value("y"),
     }
 }
 

@@ -6297,6 +6297,18 @@ pub fn build_page_with_skylines(
             } else {
                 draw_curves(&mut out, None, &[]);
             }
+            // Horizon at `SystemLayout::layoutSystemElements`
+            // (`systemlayout.cpp:1221-1236`): the staff skyline after staff
+            // lines, chords, beams, articulations, ties and fingerings, before
+            // slurs (`processLines`, `:1242`) and tuplets (`layoutTuplets`).
+            let mut tuplet_horizon = crate::tuplet_autoplace::horizon(
+                &out,
+                staff_start..out.items.len(),
+                &moved,
+                position,
+                y,
+                spec,
+            );
             crate::tuplet::place_system(
                 &mut out,
                 &events,
@@ -6306,6 +6318,7 @@ pub fn build_page_with_skylines(
                 spec,
                 part,
                 staff_mag,
+                &mut tuplet_horizon,
             );
             // // Port of `Segment::annotations()` / `DynamicsLayout`: a
             // direction is laid out against the notation's skyline, before
@@ -8676,6 +8689,9 @@ mod tests {
             number_type: scoretk_core::model::TupletNumberType::Number,
             bracket: None,
             placement: None,
+            user_p1: Default::default(),
+            user_p2: Default::default(),
+            autoplace: true,
             hooks: 1,
             first: true,
             last: true,
