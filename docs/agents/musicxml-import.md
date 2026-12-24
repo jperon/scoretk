@@ -161,6 +161,7 @@ dynamics and tempos read from `<direction>` produce the correct velocities.
   the change tick, associated `<words>` text);
 - credits (`<credit>`: several `<credit-words>`, type, page, alignments,
   font), copyright derived from `<rights>` or the `rights` credit;
+- a valid `<credit-words font-size>` on a `rights` credit sets `footer_font_size` and `copyright_font_size` (first rights credit wins); MuseScore only sets the `copyright` meta (`importmusicxmlpass1.cpp:1074-1079`), so this is a model choice to keep the round trip lossless;
 - filler rests: gaps of the first voice (`fillGapsInFirstVoices`
   of pass 2) then gaps of all voices via `gap_rests::fill`
   (MuseScore's `Measure::checkMeasure`) — the origin of
