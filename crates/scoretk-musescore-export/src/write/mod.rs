@@ -29,5 +29,6 @@ pub mod connectorinfowriter;
 pub mod context;
 pub mod measurewrite;
 pub mod staffwrite;
+pub mod stylewrite;
 pub mod twrite;
 pub mod writer;

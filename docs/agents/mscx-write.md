@@ -114,6 +114,32 @@ elements that the reader re-reads to reconstruct that same model:
 Positions are written as exact fractions (`<location><fractions>`), which
 avoids any loss on n-tuplets (3, 5, 7…), unlike an integer `<tick>`.
 
+### Style keys
+
+`write_style` writes every key accepted by `StyleSettings::set_value` that it
+did not already emit; the remaining ones are handled by
+`write/stylewrite.rs`, called before `</Style>`. A key is written only when its
+value differs from `StyleSettings::for_version(4)`: that is the default of both
+the version written, `4.70` (`write/writer.rs:37`, `container.rs:99`), and the
+4.x reader, which starts from `for_version(version.major())`
+(`read4xx/mod.rs:280`). This mirrors `MStyle::save(xml, optimize)`
+(`engraving/style/style.cpp:716-782`), which skips default values at
+`:725-727`. Tag names follow `engraving/style/styledef.cpp`; the alias
+`mmRestShowRange` is written as `mmRestShowMeasureNumberRange`. The three point
+keys (`lyricsPosBelow`, `dynamicsPosAbove`, `dynamicsPosBelow`) use
+`<key x="0" y="…"/>` (`rw/xmlwriter.cpp:168-171`), matching `MStyle::save`;
+the 4.x reader reads those attributes into `set_value` as `"0,y"`
+(`read4xx/style.rs`, `MStyle::readProperties` at
+`engraving/style/style.cpp:151-156`).
+
+Not written: `musicalTextFont` (only `musical_text_font_is_leland` survives, so
+no safe font name can be recovered), aliases whose canonical name is already
+emitted (`displayInConcertPitch` → `concertPitch`, `spatium` → `Spatium`), and
+model fields absent from `set_value` (`ragged_lines`, `credit_bold_runs`,
+`hairpin_positions`, `page_count`). The legacy keys `pageEvenRightMargin`,
+`pageOddRightMargin`, `subtitleFontSize` and `instrumentExcerptFontSize`
+already emitted by `write_style` are left unchanged.
+
 ## 5. Known limits
 
 - **Unmodelled layout**: fine positions (`default-x/y`, stems, computed beams,

@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Portage de `engraving/style/style.cpp` (`MStyle::save`) et des noms de
+// `<Style>` de `engraving/style/styledef.cpp` de MuseScore Studio, Copyright
+// (C) MuseScore Limited and others, modifié (réécrit en Rust) en 2026 :
+// propriétés de `<Style>` restantes.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Remaining `<Style>` properties.
+//!
+//! Port of the `MStyle::save(xml, optimize)` loop
+//! (`engraving/style/style.cpp:716-782`): with `optimize` it skips every value
+//! equal to its default (`:725-727`), so only non-default values are written.
+//! The property names and order follow `StyleDef::styleValues`
+//! (`engraving/style/styledef.cpp`). This module only writes the keys that
+//! [`super::staffwrite::write_style`] does not handle.
+
+use scoretk_core::model::StyleSettings;
+
+use crate::text::number;
+use crate::xmlwriter::XmlWriter;
+
+/// Writes the `<Style>` properties still missing from `staffwrite::write_style`.
+///
+/// The comparison defaults are [`StyleSettings::for_version`]`(4)`: the writer
+/// emits `<museScore version="4.70">` (`writer.rs:37`, `container.rs:99`) and
+/// the 4.x reader starts from `for_version(version.major())` =
+/// `for_version(4)` (`read4xx/mod.rs:280`). A value equal to that default is
+/// omitted, as `MStyle::save` does with `optimize` (`style/style.cpp:725-727`).
+///
+/// `musicalTextFont` is deliberately not written: the model keeps only
+/// `musical_text_font_is_leland` (`style.rs:270,628-630`), and the other font
+/// names (`MScore Text`, `Bravura Text`…) are not recoverable from it.
+pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings) {
+    let defaults = StyleSettings::for_version(4);
+
+    // `styledef.cpp:43`.
+    number_if_changed(
+        xml,
+        "pagePrintableWidth",
+        style.page_printable_width_in,
+        defaults.page_printable_width_in,
+    );
+    // `styledef.cpp:52-59`.
+    number_if_changed(
+        xml,
+        "staffUpperBorder",
+        style.staff_upper_border_sp,
+        defaults.staff_upper_border_sp,
+    );
+    number_if_changed(
+        xml,
+        "staffLowerBorder",
+        style.staff_lower_border_sp,
+        defaults.staff_lower_border_sp,
+    );
+    number_if_changed(
+        xml,
+        "staffDistance",
+        style.staff_distance_sp,
+        defaults.staff_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "instrumentNameOffset",
+        style.instrument_name_offset_sp,
+        defaults.instrument_name_offset_sp,
+    );
+    number_if_changed(
+        xml,
+        "akkoladeDistance",
+        style.akkolade_distance_sp,
+        defaults.akkolade_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "minSystemDistance",
+        style.min_system_distance_sp,
+        defaults.min_system_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "maxSystemDistance",
+        style.max_system_distance_sp,
+        defaults.max_system_distance_sp,
+    );
+    // `styledef.cpp:62-71`.
+    bool_if_changed(
+        xml,
+        "enableVerticalSpread",
+        style.enable_vertical_spread,
+        defaults.enable_vertical_spread,
+    );
+    number_if_changed(
+        xml,
+        "spreadSystem",
+        style.spread_system,
+        defaults.spread_system,
+    );
+    number_if_changed(
+        xml,
+        "spreadSquareBracket",
+        style.spread_square_bracket,
+        defaults.spread_square_bracket,
+    );
+    number_if_changed(
+        xml,
+        "spreadCurlyBracket",
+        style.spread_curly_bracket,
+        defaults.spread_curly_bracket,
+    );
+    number_if_changed(
+        xml,
+        "minSystemSpread",
+        style.min_system_spread_sp,
+        defaults.min_system_spread_sp,
+    );
+    number_if_changed(
+        xml,
+        "maxSystemSpread",
+        style.max_system_spread_sp,
+        defaults.max_system_spread_sp,
+    );
+    number_if_changed(
+        xml,
+        "minStaffSpread",
+        style.min_staff_spread_sp,
+        defaults.min_staff_spread_sp,
+    );
+    number_if_changed(
+        xml,
+        "maxStaffSpread",
+        style.max_staff_spread_sp,
+        defaults.max_staff_spread_sp,
+    );
+    number_if_changed(
+        xml,
+        "maxAkkoladeDistance",
+        style.max_akkolade_distance_sp,
+        defaults.max_akkolade_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "maxPageFillSpread",
+        style.max_page_fill_spread_sp,
+        defaults.max_page_fill_spread_sp,
+    );
+    // `styledef.cpp:75-92`.
+    point_if_changed(
+        xml,
+        "lyricsPosBelow",
+        style.lyrics_pos_below_sp,
+        defaults.lyrics_pos_below_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsMinTopDistance",
+        style.lyrics_min_top_distance_sp,
+        defaults.lyrics_min_top_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsMinBottomDistance",
+        style.lyrics_min_bottom_distance_sp,
+        defaults.lyrics_min_bottom_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsMinDistance",
+        style.lyrics_min_distance_sp,
+        defaults.lyrics_min_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsLineHeight",
+        style.lyrics_line_height,
+        defaults.lyrics_line_height,
+    );
+    number_if_changed(
+        xml,
+        "lyricsDashMinLength",
+        style.lyrics_dash_min_length_sp,
+        defaults.lyrics_dash_min_length_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsDashMaxLength",
+        style.lyrics_dash_max_length_sp,
+        defaults.lyrics_dash_max_length_sp,
+    );
+    bool_if_changed(
+        xml,
+        "lyricsDashForce",
+        style.lyrics_dash_force,
+        defaults.lyrics_dash_force,
+    );
+    number_if_changed(
+        xml,
+        "lyricsMelismaPad",
+        style.lyrics_melisma_pad_sp,
+        defaults.lyrics_melisma_pad_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsDashPad",
+        style.lyrics_dash_pad_sp,
+        defaults.lyrics_dash_pad_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsDashLineThickness",
+        style.lyrics_dash_line_thickness_sp,
+        defaults.lyrics_dash_line_thickness_sp,
+    );
+    number_if_changed(
+        xml,
+        "lyricsDashYposRatio",
+        style.lyrics_dash_y_pos_ratio,
+        defaults.lyrics_dash_y_pos_ratio,
+    );
+    // `styledef.cpp:140,143,186`.
+    number_if_changed(
+        xml,
+        "frameSystemDistance",
+        style.frame_system_distance_sp,
+        defaults.frame_system_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "minMeasureWidth",
+        style.min_measure_width_sp,
+        defaults.min_measure_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "systemHeaderTimeSigDistance",
+        style.system_header_time_sig_distance_sp,
+        defaults.system_header_time_sig_distance_sp,
+    );
+    // `styledef.cpp:224-230,244,264,266`.
+    number_if_changed(
+        xml,
+        "minNoteDistance",
+        style.min_note_distance_sp,
+        defaults.min_note_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "barNoteDistance",
+        style.bar_note_distance_sp,
+        defaults.bar_note_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "barAccidentalDistance",
+        style.bar_accidental_distance_sp,
+        defaults.bar_accidental_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "noteBarDistance",
+        style.note_bar_distance_sp,
+        defaults.note_bar_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "spacingDensity",
+        style.spacing_density,
+        defaults.spacing_density,
+    );
+    number_if_changed(
+        xml,
+        "measureSpacing",
+        style.measure_spacing,
+        defaults.measure_spacing,
+    );
+    number_if_changed(
+        xml,
+        "accidentalNoteDistance",
+        style.accidental_note_distance_sp,
+        defaults.accidental_note_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "dotNoteDistance",
+        style.dot_note_distance_sp,
+        defaults.dot_note_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "dotDotDistance",
+        style.dot_dot_distance_sp,
+        defaults.dot_dot_distance_sp,
+    );
+    // `styledef.cpp:279,477`.
+    number_if_changed(
+        xml,
+        "lastSystemFillLimit",
+        style.last_system_fill_limit,
+        defaults.last_system_fill_limit,
+    );
+    number_if_changed(
+        xml,
+        "smallStaffMag",
+        style.small_staff_mag,
+        defaults.small_staff_mag,
+    );
+    // `styledef.cpp:527-529,539-540`.
+    number_if_changed(
+        xml,
+        "mmRestNumberPos",
+        style.mm_rest_number_pos_sp,
+        defaults.mm_rest_number_pos_sp,
+    );
+    bool_if_changed(
+        xml,
+        "mmRestBetweenStaves",
+        style.mm_rest_between_staves,
+        defaults.mm_rest_between_staves,
+    );
+    bool_if_changed(
+        xml,
+        "mmRestNumberMaskHBar",
+        style.mm_rest_number_mask_h_bar,
+        defaults.mm_rest_number_mask_h_bar,
+    );
+    bool_if_changed(
+        xml,
+        "enableIndentationOnFirstSystem",
+        style.enable_indentation_on_first_system,
+        defaults.enable_indentation_on_first_system,
+    );
+    number_if_changed(
+        xml,
+        "firstSystemIndentationValue",
+        style.first_system_indentation_sp,
+        defaults.first_system_indentation_sp,
+    );
+    // `styledef.cpp:749-750,762-765`.
+    number_if_changed(
+        xml,
+        "minVerticalDistance",
+        style.min_vertical_distance_sp,
+        defaults.min_vertical_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "skylineMinHorizontalClearance",
+        style.skyline_min_horizontal_clearance_sp,
+        defaults.skyline_min_horizontal_clearance_sp,
+    );
+    if style.dynamics_size != defaults.dynamics_size {
+        if let Some(value) = style.dynamics_size {
+            xml.tag("dynamicsSize", &number(value));
+        }
+    }
+    point_if_changed(
+        xml,
+        "dynamicsPosAbove",
+        style.dynamics_pos_above_sp,
+        defaults.dynamics_pos_above_sp,
+    );
+    point_if_changed(
+        xml,
+        "dynamicsPosBelow",
+        style.dynamics_pos_below_sp,
+        defaults.dynamics_pos_below_sp,
+    );
+    // `styledef.cpp:1065,1081,1149,1152,1212-1213`.
+    number_if_changed(
+        xml,
+        "longInstrumentFontSize",
+        style.long_instrument_font_size,
+        defaults.long_instrument_font_size,
+    );
+    number_if_changed(
+        xml,
+        "shortInstrumentFontSize",
+        style.short_instrument_font_size,
+        defaults.short_instrument_font_size,
+    );
+    number_if_changed(
+        xml,
+        "tempoFontSize",
+        style.tempo_font_size,
+        defaults.tempo_font_size,
+    );
+    int_if_changed(
+        xml,
+        "tempoFontStyle",
+        style.tempo_font_style,
+        defaults.tempo_font_style,
+    );
+    bool_if_changed(
+        xml,
+        "measureNumberFontSpatiumDependent",
+        style.measure_number_font_spatium_dependent,
+        defaults.measure_number_font_spatium_dependent,
+    );
+    int_if_changed(
+        xml,
+        "measureNumberFontStyle",
+        style.measure_number_font_style,
+        defaults.measure_number_font_style,
+    );
+    // `styledef.cpp:1250-1251,1256`. `mmRestShowRange` is the legacy alias of
+    // `set_value` (`style.rs:691`); styledef.cpp names the key
+    // `mmRestShowMeasureNumberRange`.
+    bool_if_changed(
+        xml,
+        "mmRestShowMeasureNumberRange",
+        style.mm_rest_show_measure_number_range,
+        defaults.mm_rest_show_measure_number_range,
+    );
+    int_if_changed(
+        xml,
+        "mmRestRangeBracketType",
+        style.mm_rest_range_bracket_type,
+        defaults.mm_rest_range_bracket_type,
+    );
+    int_if_changed(
+        xml,
+        "mmRestRangeFontStyle",
+        style.mm_rest_range_font_style,
+        defaults.mm_rest_range_font_style,
+    );
+    // `styledef.cpp:1363,1366,1370-1371,1379,2074`.
+    number_if_changed(
+        xml,
+        "rehearsalMarkFontSize",
+        style.rehearsal_mark_font_size,
+        defaults.rehearsal_mark_font_size,
+    );
+    int_if_changed(
+        xml,
+        "rehearsalMarkFontStyle",
+        style.rehearsal_mark_font_style,
+        defaults.rehearsal_mark_font_style,
+    );
+    number_if_changed(
+        xml,
+        "rehearsalMarkFramePadding",
+        style.rehearsal_mark_frame_padding_sp,
+        defaults.rehearsal_mark_frame_padding_sp,
+    );
+    number_if_changed(
+        xml,
+        "rehearsalMarkFrameWidth",
+        style.rehearsal_mark_frame_width_sp,
+        defaults.rehearsal_mark_frame_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "rehearsalMarkMinDistance",
+        style.rehearsal_mark_min_distance_sp,
+        defaults.rehearsal_mark_min_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "tempoMusicalSymbolSize",
+        style.tempo_musical_symbol_size,
+        defaults.tempo_musical_symbol_size,
+    );
+
+    // `musicalTextFont` (`styledef.cpp:591`) is not written: see the function
+    // documentation.
+}
+
+/// Writes a numeric property only when it differs from the default.
+fn number_if_changed(xml: &mut XmlWriter, name: &str, value: f64, default: f64) {
+    if value != default {
+        xml.tag(name, &number(value));
+    }
+}
+
+/// Writes a boolean property (`0`/`1`) only when it differs from the default.
+fn bool_if_changed(xml: &mut XmlWriter, name: &str, value: bool, default: bool) {
+    if value != default {
+        xml.tag(name, if value { "1" } else { "0" });
+    }
+}
+
+/// Writes an integer property only when it differs from the default.
+fn int_if_changed<T: PartialEq + ToString>(xml: &mut XmlWriter, name: &str, value: T, default: T) {
+    if value != default {
+        xml.tag(name, &value.to_string());
+    }
+}
+
+/// Writes a point property as `<name x="0" y="…"/>`, as `MStyle::save` does
+/// through `XmlWriter::tagProperty` (`rw/xmlwriter.cpp:168-171`): the model
+/// only keeps the `y` coordinate.
+fn point_if_changed(xml: &mut XmlWriter, name: &str, y: f64, default_y: f64) {
+    if y != default_y {
+        let y = number(y);
+        xml.tag_empty(name, &[("x", "0"), ("y", &y)]);
+    }
+}

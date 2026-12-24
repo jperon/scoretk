@@ -37,7 +37,16 @@ use scoretk_core::model::StyleSettings;
 /// overrides the keys it contains (`MscLoader::read`, `rw/mscloader.cpp:86-94`).
 pub(super) fn apply(element: &Element, style: &mut StyleSettings) {
     for child in &element.children {
-        style.set_value(&child.name, child.text());
+        // Positions are points, written as `x`/`y` attributes: `MStyle::readProperties`
+        // (`engraving/style/style.cpp:151-156`, `P_TYPE::POINT`) reads both
+        // attributes. `set_value` accepts the 3.x `x,y` text form and keeps
+        // only `y`.
+        match (child.name.as_str(), child.attr("y")) {
+            (name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"), Some(y)) => {
+                style.set_value(name, &format!("0,{y}"));
+            }
+            (name, _) => style.set_value(name, child.text()),
+        }
     }
 }
 
@@ -74,6 +83,25 @@ mod tests {
         );
         assert_eq!(style.lyrics_placement, Placement::Above);
         assert!((style.page_width_in - 8.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn les_points_de_style_sont_lus_depuis_les_attributs() {
+        let with = dom::parse(
+            b"<Score><Style>\
+              <lyricsPosBelow x=\"0\" y=\"2.5\"/>\
+              <dynamicsPosAbove x=\"0\" y=\"-2\"/>\
+              <dynamicsPosBelow x=\"0\" y=\"3.5\"/>\
+            </Style></Score>",
+        )
+        .expect("XML");
+        let style = read(
+            with.child("Style").expect("Style"),
+            MscVersion::from_raw(470),
+        );
+        assert!((style.lyrics_pos_below_sp - 2.5).abs() < 1e-9);
+        assert!((style.dynamics_pos_above_sp - -2.0).abs() < 1e-9);
+        assert!((style.dynamics_pos_below_sp - 3.5).abs() < 1e-9);
     }
 
     #[test]
