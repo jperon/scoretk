@@ -5476,16 +5476,24 @@ Règles portées de MuseScore 4.7.4 :
   `measureNumberPosAbove` `(0,-2 sp)`, `measureNumberPosBelow` `(0,2 sp)` et
   `measureNumberMinDistance` (0.5 sp). Lues dans `StyleSettings::set_value`,
   écrites par `stylewrite.rs`, couvertes par `style_round_trip.rs`. Lecture
-  des clés héritées (`style/style.cpp:461-464, 601-612, 620-622, 662-663`) :
+  des clés héritées (`style/style.cpp:461-464, 601-612, 620-622, 656-664`) :
   `measureNumberOffset` (avant 4.4) = `measureNumberPosAbove`,
   `measureNumberAllStaves`/`measureNumberAllStaffs` = `ON_ALL_STAVES` ou
   `ABOVE_SYSTEM`, `measureNumberHPlacement` entier avant 4.6 (0 gauche,
-  1 centre, 2 droite ; non-gauche désactive `alignToBarline`),
-  `measureNumberPosition` centré = `HCENTER`. Les valeurs de
-  `data/styles/legacy-style-defaults-v{1,2,3,302}.mss` vérifiées
-  (`showMeasureNumber` 1, `showMeasureNumberOne` 0, intervalle 5, système 1,
-  `measureNumberAllStaffs` 0) sont identiques aux défauts 4.7.4 :
-  `style_legacy.rs` reste inchangé.
+  1 centre, 2 droite ; non-gauche désactive `alignToBarline`).
+  **Alignement horizontal avant 4.60** : `measureNumberAlign`
+  (`center,baseline` dans v1/v2/v3, `left,baseline` dans v302/v450 et
+  `styledef.cpp:1221`) devient `measureNumberPosition` par
+  `compat::CompatUtils::setPositionStylesFromAlign`
+  (`rw/compat/compatutils.cpp:970-983`) puis, si cette position est
+  `HCENTER`, `measureNumberHPlacement` devient `HCENTER`
+  (`style/style.cpp:656-664`), **après** toutes les clés et sans toucher
+  `measureNumberAlignToBarline`. D'où les défauts hérités HCenter pour les
+  versions qui emploient `legacy-style-defaults-v1/v2/v3` (≤ 3.01) et Left
+  pour v302 et au-delà ; `style_legacy.rs` porte `measureNumberAlign`
+  `center,baseline` dans `UP_TO_301`. À partir de 4.60 `measureNumberAlign`
+  et `measureNumberPosition` n'ont plus d'effet sur le placement. Un fichier
+  3.01 relu puis écrit en 4.x garde `measureNumberHPlacement` centré.
 - **Mode propre à la mesure** (`dom/measure.cpp:615-625`) :
   `<measureNumberMode>` (0 `AUTO`, 1 `SHOW`, 2 `HIDE`, lu par
   `read460/measureread.cpp:122-123`, `read400/measurerw.cpp:131-132`, écrit
@@ -5563,5 +5571,12 @@ Tests : `crates/scoretk-engrave/tests/measure_number_style.rs`
 `interval_five_without_system_numbers_every_fifth_measure`,
 `show_measure_number_zero_hides_automatic_numbers_only`,
 `show_measure_number_one_prints_the_first_measure`,
-`measure_mode_show_and_hide_override_the_style`), et
-`crates/scoretk-musescore-export/tests/style_round_trip.rs::le_mode_de_numero_de_mesure_survit_a_l_aller_retour`.
+`measure_mode_show_and_hide_override_the_style`),
+`style_legacy.rs::measure_number_rules_match_the_legacy_defaults`,
+`read4xx::style::tests::measure_number_align_before_460_centres_the_placement`,
+`read302::credits::tests::measure_number_align_des_fichiers_3x`,
+`style_round_trip.rs::le_mode_de_numero_de_mesure_survit_a_l_aller_retour` et
+`style_round_trip.rs::un_fichier_301_relu_puis_ecrit_en_4x_garde_le_numero_centre`.
+Contrôle rendu : moonlight/timesig-05/voices centrés comme
+`oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
+comme les références 4.7.4.

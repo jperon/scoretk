@@ -111,6 +111,19 @@ impl AlignH {
         }
     }
 
+    /// Première composante d'un style `Align` (`center,baseline`,
+    /// `left,baseline` ; `TConv::fromXml(const AsciiStringView&)`,
+    /// `types/typesconv.cpp:705-716`).
+    pub fn from_align_value(value: &str) -> Option<Self> {
+        match value.split(',').next()?.trim() {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "center" => Some(Self::HCenter),
+            "justify" => Some(Self::Justify),
+            _ => None,
+        }
+    }
+
     /// `TConv::fromXml(AlignH)` (`types/typesconv.cpp:675-678`). Les fichiers
     /// antérieurs à 4.6 écrivaient `PlacementH` en entier (0 gauche, 1 centre,
     /// 2 droite) : `style/style.cpp:601-607`.
@@ -152,6 +165,14 @@ mod tests {
             Some((AlignH::HCenter, false))
         );
         assert_eq!(AlignH::from_style_value("1"), Some((AlignH::HCenter, true)));
+        assert_eq!(
+            AlignH::from_align_value("center,baseline"),
+            Some(AlignH::HCenter)
+        );
+        assert_eq!(
+            AlignH::from_align_value("left,baseline"),
+            Some(AlignH::Left)
+        );
     }
 
     #[test]

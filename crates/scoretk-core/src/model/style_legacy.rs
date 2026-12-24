@@ -50,6 +50,7 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("rehearsalMarkFrameWidth", "0.2"),
     ("lyricsOddFontSize", "11"),
     ("measureNumberFontStyle", "0"),
+    ("measureNumberAlign", "center,baseline"),
     ("lyricsMinBottomDistance", "2"),
     ("lyricsDashYposRatio", "0.67"),
     ("lyricsDashLineThickness", "0.15"),
@@ -173,7 +174,27 @@ mod tests {
         // `showMeasureNumber` 1, `showMeasureNumberOne` 0,
         // `measureNumberInterval` 5, `measureNumberSystem` 1 and
         // `measureNumberAllStaffs` 0 as the 4.7.4 defaults
-        // (`styledef.cpp:467-471`).
+        // (`styledef.cpp:467-471`). Horizontal placement follows
+        // `measureNumberAlign`: `center,baseline` in v1/v2/v3
+        // (`v1.mss:272`, `v2.mss:272`, `v3.mss:669`) becomes `HCENTER`
+        // through the pre-4.60 compatibility (`style/style.cpp:656-664`),
+        // while v302 (`:755`) and v450 (`:957`) use `left,baseline`.
+        for version in [114, 206, 207, 301] {
+            let style = StyleSettings::for_msc_version(version);
+            assert_eq!(
+                style.measure_number_h_placement,
+                super::super::measure_number::AlignH::HCenter,
+                "version {version}"
+            );
+        }
+        for version in [302, 366, 400, 470] {
+            let style = StyleSettings::for_msc_version(version);
+            assert_eq!(
+                style.measure_number_h_placement,
+                super::super::measure_number::AlignH::Left,
+                "version {version}"
+            );
+        }
         for version in [114, 206, 207, 301, 302, 366, 400, 470] {
             let style = StyleSettings::for_msc_version(version);
             assert!(style.show_measure_number);

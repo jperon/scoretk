@@ -739,13 +739,17 @@ impl StyleSettings {
                     Self::set_signed(&mut self.measure_number_pos_below_sp, value);
                 }
             }
-            // Pre-4.6 `measureNumberPosition`: a centred value also set the
-            // horizontal placement (`style/style.cpp:662-663`).
-            "measureNumberPosition" => {
-                if matches!(value, "HCENTER" | "center") {
-                    self.measure_number_h_placement = AlignH::HCenter;
-                } else if matches!(value, "RIGHT" | "right") {
-                    self.measure_number_h_placement = AlignH::Right;
+            // `measureNumberAlign` (`styledef.cpp:1221`). Only files before
+            // 4.60 convert its horizontal value to `measureNumberHPlacement`
+            // (`style/style.cpp:656-664`); the readers gate that conversion.
+            // This generic setter is used by the legacy defaults table.
+            "measureNumberAlign" => {
+                if let Some(align) = AlignH::from_align_value(value) {
+                    match align {
+                        AlignH::HCenter => self.measure_number_h_placement = AlignH::HCenter,
+                        AlignH::Left => self.measure_number_h_placement = AlignH::Left,
+                        _ => {}
+                    }
                 }
             }
             "measureNumberMinDistance" => {

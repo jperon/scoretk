@@ -444,3 +444,20 @@ fn le_mode_de_numero_de_mesure_survit_a_l_aller_retour() {
         assert_eq!(avant.measure_number_mode, apres.measure_number_mode);
     }
 }
+
+#[test]
+fn un_fichier_301_relu_puis_ecrit_en_4x_garde_le_numero_centre() {
+    let source = corpus("v3/repeat01.mscx");
+    let avant = lire(&source);
+    assert_eq!(
+        avant.engraving.style.measure_number_h_placement,
+        AlignH::HCenter
+    );
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    assert!(ecrit.contains("<measureNumberHPlacement>center</measureNumberHPlacement>"));
+    let apres = lire(ecrit.as_bytes());
+    assert_eq!(
+        apres.engraving.style.measure_number_h_placement,
+        AlignH::HCenter
+    );
+}
