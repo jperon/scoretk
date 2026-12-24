@@ -34,10 +34,9 @@ use alloc::vec::Vec;
 use scoretk_core::model::{ClefType, StyleSettings, TimeSigType};
 
 use crate::atoms::{AtomKind, BarCode, MeasureAtom};
+use crate::header_layout::HeaderStyle;
 use crate::key_naturals::{KeyNaturals, Rule};
-use crate::style::{
-    KEYSIG_LEFT_MARGIN, KEY_TIME_DISTANCE, SYSTEM_TRAILER_RIGHT_MARGIN, TIMESIG_LEFT_MARGIN,
-};
+use crate::style::SYSTEM_TRAILER_RIGHT_MARGIN;
 
 /// Key change standing at a measure start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,13 +186,14 @@ fn hidden_clef_room(atom: &MeasureAtom) -> i32 {
     atom.segment_bases.get(index).map_or(0, |base| next - base)
 }
 
-fn key_width(key: &StartKey) -> i32 {
-    crate::key_naturals::key_width(key.fifths, key.naturals)
+fn key_width(key: &StartKey, style: &HeaderStyle) -> i32 {
+    style.key_width(key.fifths, key.prev_fifths, key.naturals, key.clef)
 }
 
 /// Records the trailer every measure would need, the double bar lines and the
 /// naturals a system header keeps when nothing announced them.
 pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
+    let header_style = HeaderStyle::from_style(style);
     prepare_clefs(all, style);
     let count = all.first().map_or(0, Vec::len);
     for measure in 0..count.saturating_sub(1) {
@@ -261,19 +261,24 @@ pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
         // `horizontalspacing.cpp:1163-1176`: `systemTrailerRightMargin`).
         let keys = trailers
             .iter()
-            .filter_map(|trailer| trailer.key.as_ref().map(key_width))
+            .filter_map(|trailer| {
+                trailer
+                    .key
+                    .as_ref()
+                    .map(|key| key_width(key, &header_style))
+            })
             .max();
         let times = trailers
             .iter()
             .filter_map(|trailer| trailer.time)
             .map(crate::layout::time_sig_ink_width)
             .max();
-        let time_x = keys.map_or(TIMESIG_LEFT_MARGIN, |width| {
-            KEYSIG_LEFT_MARGIN + width + KEY_TIME_DISTANCE
+        let time_x = keys.map_or(header_style.timesig_left_margin, |width| {
+            header_style.keysig_left_margin + width + header_style.key_timesig_distance
         });
         let end = match times {
             Some(width) => time_x + width,
-            None => KEYSIG_LEFT_MARGIN + keys.unwrap_or(0),
+            None => header_style.keysig_left_margin + keys.unwrap_or(0),
         };
         for (staff, trailer) in all.iter_mut().zip(trailers) {
             staff[measure].trailer = Some(Trailer {
@@ -389,7 +394,10 @@ mod tests {
         let atoms = broken(&score);
         let trailer = atoms[0].trailer.expect("courtesy time");
         assert!(trailer.key.is_none() && trailer.time.is_some());
-        assert_eq!(trailer.time_x, TIMESIG_LEFT_MARGIN);
+        assert_eq!(
+            trailer.time_x,
+            HeaderStyle::from_style(&StyleSettings::for_version(4)).timesig_left_margin
+        );
         assert_eq!(atoms[0].end_bar, BarCode(1));
     }
 
@@ -399,9 +407,10 @@ mod tests {
         time_at(&mut score, 1, 3, true);
         let trailer = broken(&score)[0].trailer.expect("both");
         let key = trailer.key.expect("key");
+        let style = HeaderStyle::from_style(&StyleSettings::for_version(4));
         assert_eq!(
             trailer.time_x,
-            KEYSIG_LEFT_MARGIN + key_width(&key) + KEY_TIME_DISTANCE
+            style.keysig_left_margin + key_width(&key, &style) + style.key_timesig_distance
         );
     }
 

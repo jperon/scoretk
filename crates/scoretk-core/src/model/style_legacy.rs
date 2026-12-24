@@ -46,6 +46,8 @@ const UP_TO_301: &[(&str, &str)] = &[
     // `v302.mss:132` has the 4.x 0.175 sp.
     ("bracketedAccidentalPadding", "0"),
     ("barAccidentalDistance", "0.3"),
+    ("barWidth", "0.16"),
+    ("timesigLeftMargin", "0.5"),
     ("endBarWidth", "0.5"),
     ("endBarDistance", "0.73"),
     ("noteBarDistance", "1"),
@@ -73,6 +75,9 @@ const UP_TO_301: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
 const V1: &[(&str, &str)] = &[
     ("barNoteDistance", "1.2"),
+    ("clefLeftMargin", "0.5"),
+    ("clefKeyRightMargin", "1.75"),
+    ("clefKeyDistance", "1"),
     ("keySigNaturals", "1"),
     ("minMeasureWidth", "4"),
     ("minNoteDistance", "0.4"),
@@ -83,6 +88,9 @@ const V1: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v2.mss` (1.15–2.06), over [`UP_TO_301`].
 const V2: &[(&str, &str)] = &[
     ("barNoteDistance", "1.2"),
+    ("clefLeftMargin", "0.64"),
+    ("clefKeyRightMargin", "1.75"),
+    ("clefKeyDistance", "1"),
     ("endBarDistance", "0.63"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.25"),
@@ -93,6 +101,9 @@ const V2: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v3.mss` (2.07–3.01), over [`UP_TO_301`].
 const V3: &[(&str, &str)] = &[
     ("barNoteDistance", "1"),
+    ("clefLeftMargin", "0.8"),
+    ("clefKeyRightMargin", "0.8"),
+    ("clefKeyDistance", "1"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.25"),
 ];
@@ -162,6 +173,10 @@ const V302: &[(&str, &str)] = &[
     ("pageNumberOffset", "0,0"),
     ("hairpinHeight", "1.15"),
     ("barNoteDistance", "1.3"),
+    ("barWidth", "0.18"),
+    ("clefLeftMargin", "0.8"),
+    ("clefKeyRightMargin", "0.8"),
+    ("clefKeyDistance", "1"),
     ("endBarDistance", "0.7"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.2"),
@@ -268,6 +283,25 @@ mod tests {
         assert_eq!(style(301).volta_line_width_sp, 0.1);
         assert_eq!(style(301).volta_offset_x_sp, 0.5);
         assert_eq!(style(301).volta_offset_y_sp, 1.9);
+        // Header margins (`legacy-style-defaults-v{1,2,3,302}.mss`).
+        assert_eq!(style(114).clef_left_margin_sp, 0.5);
+        assert_eq!(style(206).clef_left_margin_sp, 0.64);
+        assert_eq!(style(301).clef_left_margin_sp, 0.8);
+        assert_eq!(style(302).clef_left_margin_sp, 0.8);
+        assert_eq!(style(114).clef_key_right_margin_sp, 1.75);
+        assert_eq!(style(301).clef_key_right_margin_sp, 0.8);
+        assert_eq!(style(301).clef_key_distance_sp, 1.0);
+        assert_eq!(style(302).clef_key_distance_sp, 1.0);
+        assert_eq!(style(301).timesig_left_margin_sp, 0.5);
+        assert_eq!(style(302).timesig_left_margin_sp, 0.63);
+        assert_eq!(style(301).bar_width_sp, 0.16);
+        assert_eq!(style(302).bar_width_sp, 0.18);
+        for version in [114, 206, 207, 301, 302, 366, 400, 470] {
+            let style = style(version);
+            assert_eq!(style.keysig_left_margin_sp, 0.5);
+            assert_eq!(style.keysig_accidental_distance_sp, 0.3);
+            assert_eq!(style.keysig_natural_distance_sp, 0.4);
+        }
         assert_eq!(style(302).volta_hook_sp, 2.2);
         assert_eq!(style(302).volta_line_width_sp, 0.11);
         // The legacy files leave the open-line margins unset, so the 4.7.4

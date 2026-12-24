@@ -558,6 +558,14 @@ pub(crate) fn place_instrument_names_at(
 /// `styledef.cpp:152-153`). Every staff bar line gets `setSpanStaff(true)`, so
 /// one stroke covers the whole visible range whatever `barLineSpan` says.
 /// The interior bar lines still follow the `barLineSpan` groups.
+pub(crate) fn initial_barline_drawn(staffs: &[StaffInfo], visible: &[usize]) -> bool {
+    let multiple = visible.len() > 1;
+    // `m->system()->brackets().size()` is the brackets actually kept on this
+    // system, so the check shares [`drawn_bracket`] with [`place_brackets`].
+    let single = visible.len() == 1 && has_drawn_bracket(staffs, visible);
+    multiple || single
+}
+
 pub fn place_initial_barline(
     out: &mut DisplayList,
     staffs: &[StaffInfo],
@@ -566,11 +574,7 @@ pub fn place_initial_barline(
     left: i32,
 ) {
     let count = visible.len();
-    let multiple = count > 1;
-    // `m->system()->brackets().size()` is the brackets actually kept on this
-    // system, so the check shares [`drawn_bracket`] with [`place_brackets`].
-    let single = count == 1 && has_drawn_bracket(staffs, visible);
-    if !multiple && !single {
+    if !initial_barline_drawn(staffs, visible) {
         return;
     }
     // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) has
@@ -630,7 +634,7 @@ fn place_spanning_barline(
             .map_or(STAFF_HEIGHT, StaffInfo::height);
     out.push(DisplayItem::rect(
         ItemKind::BarLine,
-        left - THIN_BARLINE_WIDTH / 2,
+        left,
         top,
         THIN_BARLINE_WIDTH,
         bottom - top,

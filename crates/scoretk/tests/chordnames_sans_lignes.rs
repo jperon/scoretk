@@ -81,7 +81,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 // The first system now descends below the chord names (topmark,
 // `pagelayout.cpp:196-201`), which lowers the staff in the witness SVG.
 // A bar line's width is now part of its measure (`tlayout.cpp:979-1020`).
-const WITNESS_SVG_FNV1A: u64 = 0xe866b182_6184179f;
+// The header spacing moved everything after the clef right (x and widths only).
+const WITNESS_SVG_FNV1A: u64 = 0x0195_f560_a66c_6b2b;
 
 #[test]
 fn carrier_staff_has_zero_lines() {

@@ -26,8 +26,7 @@ use scoretk_core::model::{
     SpannerNotation, SpannerType, Staff, TimeSig, Track,
 };
 use scoretk_engrave::style::{
-    BARLINE_SEPARATION, KEYSIG_ACCIDENTAL_DISTANCE, REPEAT_DOT_SEPARATION, SP, THICK_BARLINE_WIDTH,
-    THIN_BARLINE_WIDTH,
+    BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH,
 };
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
@@ -270,8 +269,11 @@ fn later_system_starting_with_a_repeat_uses_generated_key_header() {
         .find(|event| matches!(event.kind, scoretk_engrave::AtomKind::KeySig { .. }))
         .expect("generated key signature");
     let glyph = scoretk_smufl::glyph("accidentalSharp").expect("sharp");
-    let key_width =
-        scoretk_smufl::units_to_fixed(glyph.bbox[2] - glyph.bbox[0]) + KEYSIG_ACCIDENTAL_DISTANCE;
+    // The key signature segment's shape right edge is the last glyph's bbox
+    // right (`TLayout::layoutKeySig`, `tlayout.cpp:3599-3606`); there is no
+    // trailing `keysigAccidentalDistance` after the run. The previous
+    // expectation added it, which overstated the header edge by 0.3 sp.
+    let key_width = scoretk_smufl::units_to_fixed(glyph.bbox[2] - glyph.bbox[0]);
     let header_right = key.x + key_width;
     let first_chord = atom
         .events

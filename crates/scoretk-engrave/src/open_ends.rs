@@ -33,9 +33,10 @@
 
 use alloc::vec::Vec;
 
-use crate::atoms::{glyph_width, Atom, AtomKind, MeasureAtom};
+use crate::atoms::{Atom, AtomKind, MeasureAtom};
 use crate::breaking::SystemPlan;
-use crate::layout::{time_sig_rect, PageSpec, SharedMeasure};
+use crate::header_layout::{element_width, HeaderStyle};
+use crate::layout::{PageSpec, SharedMeasure};
 use crate::style::THIN_BARLINE_WIDTH;
 
 /// The two open ends of a system, in absolute page x.
@@ -128,33 +129,6 @@ fn header_prefix(atom: &MeasureAtom) -> impl Iterator<Item = &Atom> {
         .take_while(|event| !is_chord_rest(&event.kind))
 }
 
-/// Right ink edge of one header element relative to its segment origin, in
-/// fixed staff spaces. Mirrors `TLayout::layoutClef`, `layoutKeySig` and
-/// `layoutTimeSig` (`tlayout.cpp:1694-1727, 3399-3630, 6044-6185`) as drawn
-/// by the page. `measure_header_end` adds `KEYSIG_ACCIDENTAL_DISTANCE` after a
-/// non-empty key signature explicitly; `System::firstNoteRestSegmentX` uses
-/// the ink edge itself (`e->ldata()->bbox().right()`, `measure.cpp:3350-3354`).
-pub(crate) fn header_element_width(event: &Atom) -> i32 {
-    match event.kind {
-        AtomKind::Clef { name, small, .. } => {
-            glyph_width(name) * crate::courtesy::clef_mag(small) / 1024
-        }
-        AtomKind::KeySig {
-            fifths, naturals, ..
-        } => crate::key_naturals::key_width(fifths, naturals),
-        AtomKind::TimeSig {
-            numerator,
-            denominator,
-            time_type,
-        } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
-            time_sig_rect(u32::from(numerator))
-                .0
-                .max(time_sig_rect(u32::from(denominator)).0)
-        }),
-        _ => 0,
-    }
-}
-
 /// Position of the first source `ChordRest` segment of the system's first
 /// measure, from all staves (as `Measure::firstNoteRestSegmentX` walks the
 /// measure's segments, not one staff's).
@@ -194,7 +168,7 @@ fn first_chord_rest(ctx: &Context<'_>) -> Option<i32> {
 /// Maximum right ink edge of the chosen header segment's elements in the
 /// system's first measure, over visible staves (`Measure::firstNoteRestSegmentX`,
 /// `measure.cpp:3343-3360`).
-fn header_right(ctx: &Context<'_>, key: SegmentKey) -> i32 {
+fn header_right(ctx: &Context<'_>, key: SegmentKey, style: &HeaderStyle) -> i32 {
     let measure = ctx.system.first;
     let grid = &ctx.grids[0];
     let measure_x = ctx.measure_xs[0];
@@ -218,7 +192,7 @@ fn header_right(ctx: &Context<'_>, key: SegmentKey) -> i32 {
                 continue;
             }
             let x =
-                crate::layout::shared_event_x(event, grid, measure_x) + header_element_width(event);
+                crate::layout::shared_event_x(event, grid, measure_x) + element_width(event, style);
             right = right.max(x);
         }
     }
@@ -266,6 +240,7 @@ fn repeat_bar_left(ctx: &Context<'_>) -> Option<i32> {
 /// `dom/measure.cpp:3325-3381`).
 pub(crate) fn first_note_rest_segment_x(ctx: &Context<'_>, spec: &PageSpec, leading: bool) -> i32 {
     let margin = spec.header_to_line_start_distance;
+    let style = HeaderStyle::from_page(spec);
     let Some(note_rest_pos) = first_chord_rest(ctx) else {
         return margin;
     };
@@ -310,7 +285,7 @@ pub(crate) fn first_note_rest_segment_x(ctx: &Context<'_>, spec: &PageSpec, lead
         // (`measure.cpp:3362-3380`).
         return note_rest_pos;
     };
-    let right = header_right(ctx, key);
+    let right = header_right(ctx, key, &style);
     (right + margin).min(note_rest_pos)
 }
 
@@ -334,6 +309,7 @@ pub(crate) fn ending_x_for_open_ended_lines(ctx: &Context<'_>, spec: &PageSpec) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atoms::glyph_width;
     use crate::atoms::{AtomKind, BarCode, MeasureAtom};
     use crate::breaking::SystemPlan;
     use crate::layout::SharedMeasure;
