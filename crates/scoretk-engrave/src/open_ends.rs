@@ -327,16 +327,10 @@ pub(crate) fn ending_x_for_open_ended_lines(ctx: &Context<'_>, spec: &PageSpec) 
         return -margin;
     }
     let last = ctx.grids.len() - 1;
-    let grid = &ctx.grids[last];
-    // `SharedMeasure::bar` is the end bar width plus the courtesy trailer
-    // (`layout.rs`'s `trailer_width`); `place_measure` puts the bar line at
-    // `grid.end() - trailer` (`layout.rs:2483-2484`), so its left edge is
-    // that x minus the end bar width (`grid.bar - trailer`).
-    let trailer =
-        crate::layout::trailer_width(ctx.atoms.iter().filter_map(|staff| staff.get(last)));
-    let bar_right = ctx.measure_xs[last] + grid.end() - trailer;
-    let bar_width = grid.bar - trailer;
-    bar_right - bar_width - margin
+    // `SharedMeasure::bar` already includes the courtesy trailer placed after
+    // the bar line (`layout.rs`'s `trailer_width`), so `end() - bar` is the
+    // bar line's left edge before the trailer.
+    ctx.measure_xs[last] + ctx.grids[last].end() - ctx.grids[last].bar - margin
 }
 
 #[cfg(test)]
@@ -543,11 +537,34 @@ mod tests {
             bar: 184 + 1500,
             lead: 0,
         };
-        let (mut atoms, visible, system, grids, xs) = one_measure(&[], grid, 50);
-        atoms[0][0].trailer = Some(crate::courtesy::Trailer {
+        // The system starts at a measure whose global index is not 0: the
+        // atoms are indexed by global measure while grids/measure_xs are
+        // local to the system.
+        let mut last = measure(0, Vec::new(), 1);
+        last.trailer = Some(crate::courtesy::Trailer {
             width: 1500,
             ..Default::default()
         });
+        let atoms = alloc::vec![alloc::vec![measure(0, Vec::new(), 1), last]];
+        let visible = alloc::vec![0];
+        let system = SystemPlan {
+            first: 1,
+            count: 1,
+            first_system: false,
+            scale: 1024,
+            min_scale: 1024,
+            justify_to: None,
+            y: 0,
+            page: 0,
+            height: 0,
+            min_bottom: 0,
+            min_top: 0,
+            page_break: false,
+            staff_offsets: alloc::vec![0],
+            visible_staves: alloc::vec![0],
+        };
+        let grids = alloc::vec![grid];
+        let xs = alloc::vec![50];
         let c = ctx(&atoms, &visible, &system, &grids, &xs);
         // `grid.end()` includes the trailer; the bar line is drawn before it
         // (`layout.rs:2483-2484`), so only the bar line's left edge counts.

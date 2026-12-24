@@ -2268,7 +2268,7 @@ pub fn shared_measures(
             let bar = crate::barline_width::end_width(
                 crate::atoms::BarCode(end_bar),
                 crate::atoms::BarCode(next_start),
-            ) + trailer_width(staves.iter().copied());
+            ) + trailer_width(&staves);
             let lead = staves.iter().map(|atom| atom.frame_lead).max().unwrap_or(0);
             SharedMeasure {
                 bases,
@@ -2737,9 +2737,9 @@ pub(crate) fn time_sig_rect(value: u32) -> (i32, i32) {
 }
 
 /// Room the courtesy signs of a measure take, on any staff.
-pub(crate) fn trailer_width<'a>(staves: impl IntoIterator<Item = &'a MeasureAtom>) -> i32 {
+fn trailer_width(staves: &[&MeasureAtom]) -> i32 {
     staves
-        .into_iter()
+        .iter()
         .filter_map(|atom| atom.trailer.map(|trailer| trailer.width))
         .max()
         .unwrap_or(0)
