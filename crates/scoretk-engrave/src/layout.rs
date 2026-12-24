@@ -312,7 +312,6 @@ pub struct PageSpec {
     /// a preceding bar line (0.65 sp).
     pub header_to_line_start_distance: i32,
     pub line_end_to_barline_distance: i32,
-    pub barline_to_line_start_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -428,7 +427,6 @@ impl Default for PageSpec {
             bar_note_distance: 5 * SP / 4,
             header_to_line_start_distance: SP,
             line_end_to_barline_distance: SP / 4,
-            barline_to_line_start_distance: 666,
         }
     }
 }
@@ -686,8 +684,6 @@ impl PageSpec {
             header_to_line_start_distance: (style.header_to_line_start_distance_sp * SP as f64)
                 .round() as i32,
             line_end_to_barline_distance: (style.line_end_to_barline_distance_sp * SP as f64)
-                .round() as i32,
-            barline_to_line_start_distance: (style.barline_to_line_start_distance_sp * SP as f64)
                 .round() as i32,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
@@ -2268,10 +2264,11 @@ pub fn shared_measures(
                 .max()
                 .unwrap_or(0);
             let end_bar = staves.iter().map(|atom| atom.end_bar.0).max().unwrap_or(0);
+            // Courtesy signs stand after the bar line, inside the measure.
             let bar = crate::barline_width::end_width(
                 crate::atoms::BarCode(end_bar),
                 crate::atoms::BarCode(next_start),
-            );
+            ) + trailer_width(staves.iter().copied());
             let lead = staves.iter().map(|atom| atom.frame_lead).max().unwrap_or(0);
             SharedMeasure {
                 bases,
@@ -2338,32 +2335,13 @@ pub(crate) fn measure_header_end(
         let x = events
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
+        let ink = crate::open_ends::header_element_width(event);
+        // The spacing after a key signature keeps its trailing accidental gap;
+        // the ink width itself (open ends) does not (`getMeasureStartEndPos`,
+        // `measurelayout.cpp:1396-1443`).
         let width = match event.kind {
-            AtomKind::Clef { name, .. } => glyph(name)
-                .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                .unwrap_or(SP),
-            AtomKind::KeySig { fifths, .. } => {
-                let accidental = if fifths > 0 {
-                    "accidentalSharp"
-                } else {
-                    "accidentalFlat"
-                };
-                fifths.unsigned_abs().min(7) as i32
-                    * (glyph(accidental)
-                        .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                        .unwrap_or(SP)
-                        + KEYSIG_ACCIDENTAL_DISTANCE)
-            }
-            AtomKind::TimeSig {
-                numerator,
-                denominator,
-                time_type,
-            } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
-                time_sig_rect(u32::from(numerator))
-                    .0
-                    .max(time_sig_rect(u32::from(denominator)).0)
-            }),
-            _ => 0,
+            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
+            _ => ink,
         };
         end = end.max(x + width);
     }
@@ -2478,8 +2456,10 @@ fn place_measure(
     // double lines are separated by `barlineSeparation` (SMuFL).
     // // Port of `horizontalspacing.cpp:1148-1152`: a measure ends at the
     // last segment's right edge, shared by all staves of the system.
-    let bar_x = left + grid.end();
+    let trailer_width = atom.trailer.map_or(0, |trailer| trailer.width);
+    let bar_x = left + grid.end() - trailer_width;
     if lines > 0 {
+        place_trailer(out, atom, lines, bar_x, system_y);
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
@@ -2635,6 +2615,7 @@ fn place_key_sig(
     out: &mut DisplayList,
     fifths: i8,
     prev_fifths: i8,
+    naturals: crate::key_naturals::KeyNaturals,
     clef: ClefType,
     x: i32,
     y: i32,
@@ -2642,48 +2623,51 @@ fn place_key_sig(
     let lines = crate::clef::key_signature_lines(clef);
     let sharp_line = |index: usize| i32::from(lines[index.min(6)]);
     let flat_line = |index: usize| i32::from(lines[7 + index.min(6)]);
-    let mut gx = x;
-    // // Port of `KeySig::layout` / `measurelayout.cpp:2597-2660`: when the
-    // key changes, naturals cancel the accidentals that are no longer in
-    // force before the new ones are drawn. `copypaste_parts` measure 3 goes
-    // from four sharps back to C, so four naturals are required.
-    let cancel_sharps = if prev_fifths > 0 {
-        (prev_fifths - fifths.max(0)).clamp(0, 7) as usize
-    } else {
-        0
+    // // Port of `tlayout.cpp:3503-3606` (`TLayout::layoutKeySig`): the
+    // naturals come from the previous key (`t2 > 0 ? sharp : flat` lines),
+    // before or after the new accidentals according to the style, and only
+    // those not already used by the new key. `copypaste_parts` measure 3
+    // goes from four sharps back to C: four naturals.
+    let draw_naturals = |out: &mut DisplayList, mut gx: i32| -> i32 {
+        for index in 0..7 {
+            if naturals.bits & (1 << index) != 0 {
+                let line = if prev_fifths > 0 {
+                    sharp_line(index)
+                } else {
+                    flat_line(index)
+                };
+                let width = cancel_glyph(out, line, gx, y);
+                gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
+            }
+        }
+        gx
     };
-    for index in (fifths.max(0) as usize)..(fifths.max(0) as usize + cancel_sharps) {
-        let width = cancel_glyph(out, sharp_line(index), gx, y);
-        gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
-    }
-    let cancel_flats = if prev_fifths < 0 {
-        (fifths.min(0) - prev_fifths).clamp(0, 7) as usize
-    } else {
-        0
+    let draw_accidentals = |out: &mut DisplayList, mut gx: i32| -> i32 {
+        let count = fifths.unsigned_abs().min(7) as usize;
+        for index in 0..count {
+            let (line, name) = if fifths > 0 {
+                (sharp_line(index), "accidentalSharp")
+            } else {
+                (flat_line(index), "accidentalFlat")
+            };
+            out.glyph(ItemKind::Accidental, name, gx, y + line * HALF_SP);
+            // // Port of `styledef.cpp:241` (`keysigAccidentalDistance` 0.3 sp):
+            // one SMuFL glyph width plus a fixed gap between accidentals.
+            let width = glyph(name)
+                .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
+                .unwrap_or(SP);
+            gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
+        }
+        gx
     };
-    for index in (fifths.min(0).unsigned_abs() as usize)
-        ..(fifths.min(0).unsigned_abs() as usize + cancel_flats)
-    {
-        let width = cancel_glyph(out, flat_line(index), gx, y);
-        gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
-    }
-    let count = fifths.unsigned_abs().min(7) as usize;
-    for index in 0..count {
-        let (line, name) = if fifths > 0 {
-            (sharp_line(index), "accidentalSharp")
-        } else {
-            (flat_line(index), "accidentalFlat")
-        };
-        out.glyph(ItemKind::Accidental, name, gx, y + line * HALF_SP);
-        // // Port of `styledef.cpp:241` (`keysigAccidentalDistance` 0.3 sp):
-        // one SMuFL glyph width plus a fixed gap between accidentals.
-        let width = glyph(name)
-            .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-            .unwrap_or(SP);
-        gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
+    if naturals.before {
+        let gx = draw_naturals(out, x);
+        let _ = draw_accidentals(out, gx);
+    } else {
+        let gx = draw_accidentals(out, x);
+        let _ = draw_naturals(out, gx);
     }
 }
-
 fn cancel_glyph(out: &mut DisplayList, line: i32, x: i32, y: i32) -> i32 {
     let name = "accidentalNatural";
     out.glyph(ItemKind::Accidental, name, x, y + line * HALF_SP);
@@ -2750,6 +2734,52 @@ pub(crate) fn time_sig_rect(value: u32) -> (i32, i32) {
         height = height.max(units_to_fixed(item.bbox[3] - item.bbox[1]));
     }
     (width, height)
+}
+
+/// Room the courtesy signs of a measure take, on any staff.
+pub(crate) fn trailer_width<'a>(staves: impl IntoIterator<Item = &'a MeasureAtom>) -> i32 {
+    staves
+        .into_iter()
+        .filter_map(|atom| atom.trailer.map(|trailer| trailer.width))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Ink width of a time signature, symbol or digits.
+pub(crate) fn time_sig_ink_width(time: crate::courtesy::StartTime) -> i32 {
+    crate::timesig::symbol_width(time.time_type).unwrap_or_else(|| {
+        time_sig_rect(u32::from(time.numerator))
+            .0
+            .max(time_sig_rect(u32::from(time.denominator)).0)
+    })
+}
+
+/// Courtesy key and time signatures, `left` being the right edge of the bar
+/// line (see `courtesy`).
+fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32, y: i32) {
+    let Some(trailer) = atom.trailer else {
+        return;
+    };
+    out.set_note(None);
+    if let Some(key) = trailer.key {
+        // Courtesy key naturals follow the same rule as any other key
+        // (`keySigNaturals`, `tlayout.cpp:3503-3606`, `layoutKeySig`).
+        place_key_sig(
+            out,
+            key.fifths,
+            key.prev_fifths,
+            key.naturals,
+            key.clef,
+            left + crate::style::KEYSIG_LEFT_MARGIN,
+            y,
+        );
+    }
+    if let Some(time) = trailer.time {
+        let x = left + trailer.time_x;
+        if !crate::timesig::place_symbol(out, time.time_type, lines, x, y) {
+            place_time_sig(out, time.numerator, time.denominator, x, y);
+        }
+    }
 }
 
 /// // Port of `TLayout::layoutTimeSig` (`tlayout.cpp:6044-6185`) and
@@ -4000,22 +4030,26 @@ fn place_event(
     mag: i32,
 ) {
     match event.kind {
-        AtomKind::Clef { name, clef } => {
+        AtomKind::Clef { name, clef, small } => {
             // // Port of `tlayout.cpp:1694-1727`: the table's line fixes the
             // glyph origin; `lineDist` is 1.0 on our five-line staff, so the
             // offset from the top line is `(5 - line) * spatium`.
-            out.glyph(
-                ItemKind::Clef,
-                name,
-                x,
-                y + crate::clef::origin_offset(clef, SP),
-            );
+            if let Some(index) = scoretk_smufl::glyph_index(name) {
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::Clef,
+                    index,
+                    x,
+                    y + crate::clef::origin_offset(clef, SP),
+                    crate::courtesy::clef_mag(small),
+                ));
+            }
         }
         AtomKind::KeySig {
             fifths,
             prev_fifths,
+            naturals,
             clef,
-        } => place_key_sig(out, fifths, prev_fifths, clef, x, y),
+        } => place_key_sig(out, fifths, prev_fifths, naturals, clef, x, y),
         AtomKind::TimeSig {
             numerator,
             denominator,
@@ -4732,6 +4766,7 @@ fn place_directions(
     part: usize,
     spec: &PageSpec,
     base: &Skyline,
+    ink_base: &Skyline,
     staff_mag: i32,
     staff_start: usize,
     phase: DirectionPhase,
@@ -4777,6 +4812,7 @@ fn place_directions(
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
+    let directions_start = out.items.len();
     // The last framed mark, for a tempo on the same segment: MuseScore's
     // reference places that tempo to the right of the mark, on its line
     // (here the witness moves the mark 3.7 sp left with `<offset x="-3.7">`).
@@ -4989,6 +5025,26 @@ fn place_directions(
                     spec,
                     true,
                 ));
+            }
+            // Text lines (all other spanners) follow the dynamics and
+            // hairpins, before measure numbers, ottavas and pedals
+            // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1278`).
+            // They use the staff ink without the measure numbers, which are
+            // laid out after them in MuseScore.
+            if phase != DirectionPhase::AfterVolta
+                && atoms[system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| !atom.text_lines.is_empty())
+            {
+                let mut text_skyline = ink_base.clone();
+                let placed: Vec<DisplayItem> = out.items[directions_start..]
+                    .iter()
+                    .copied()
+                    .filter(|item| item.kind != ItemKind::Harmony)
+                    .collect();
+                text_skyline.merge(skyline_from_items(&placed, out, y, spec, true));
+                let drawn = crate::text_lines::place_system(out, &hairpin_page, &text_skyline);
+                base.merge(skyline_from_items(&out.items[drawn], out, y, spec, true));
             }
             // Ottavas and pedals follow the hairpins of the whole system
             // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294`).
@@ -6129,6 +6185,9 @@ pub fn build_page_with_skylines(
                 false,
             );
             crate::cross_staff::merge_moved(&mut base, &out, &moved, position, y, spec, false);
+            // Staff ink without the system prefix, for text lines: MuseScore
+            // lays them out before the measure numbers (`systemlayout.cpp:1278`).
+            let ink_base = base.clone();
             // The measure number is a system-level item drawn before the
             // staves. It must join the first staff's north skyline: the
             // framed rehearsal mark of that staff is autoplaced against it
@@ -6158,6 +6217,7 @@ pub fn build_page_with_skylines(
                 part,
                 spec,
                 &base,
+                &ink_base,
                 staff_mag,
                 staff_start,
                 if has_volta {
@@ -6331,6 +6391,7 @@ pub fn build_page_with_skylines(
                     part,
                     spec,
                     &late_base,
+                    &ink_base,
                     staff_mag,
                     staff_start,
                     DirectionPhase::AfterVolta,
@@ -6361,7 +6422,8 @@ pub fn build_page_with_skylines(
                             atom,
                             &grids[measure],
                             mark_x,
-                            mark_x + grids[measure].end(),
+                            mark_x + grids[measure].end()
+                                - atom.trailer.map_or(0, |trailer| trailer.width),
                             y,
                             part,
                             spec,
@@ -9009,6 +9071,7 @@ mod tests {
                 AtomKind::Clef {
                     name: "clefG",
                     clef: ClefType::G,
+                    small: false,
                 },
             ),
             Atom::simple(
@@ -9131,6 +9194,7 @@ mod tests {
                     AtomKind::Clef {
                         name: "gClef",
                         clef: ClefType::G,
+                        small: false,
                     },
                 ),
                 Atom::simple(
@@ -9138,6 +9202,7 @@ mod tests {
                     AtomKind::KeySig {
                         fifths: 4,
                         prev_fifths: 4,
+                        naturals: crate::key_naturals::KeyNaturals::NONE,
                         clef: ClefType::G,
                     },
                 ),

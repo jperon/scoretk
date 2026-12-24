@@ -23,11 +23,19 @@ use std::fs;
 use std::path::Path;
 
 use scoretk_core::model::{
-    AlignH, MeasureNumberMode, MeasureNumberPlacement, Placement, Score, StyleSettings,
+    AlignH, KeySigNatural, MeasureNumberMode, MeasureNumberPlacement, Placement, Score,
+    StyleSettings,
 };
 use scoretk_musescore_import::MsczContainer;
 
 const NEW_KEYS: &[&str] = &[
+    "genCourtesyTimesig",
+    "genCourtesyKeysig",
+    "genCourtesyClef",
+    "keySigCourtesyBarlineMode",
+    "timeSigCourtesyBarlineMode",
+    "keySigNaturals",
+    "keySigShowNaturalsChangingSharpsFlats",
     "pagePrintableWidth",
     "staffUpperBorder",
     "staffLowerBorder",
@@ -277,6 +285,8 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.volta_align_start_before_key_sig = true;
     style.volta_align_end_left_of_barline = true;
     style.volta_min_distance_sp = 0.8;
+    style.keysig_naturals = KeySigNatural::After;
+    style.keysig_show_naturals_changing_sharps_flats = false;
 }
 
 #[test]
@@ -387,6 +397,8 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         volta_font_style,
         volta_align_start_before_key_sig,
         volta_align_end_left_of_barline,
+        keysig_naturals,
+        keysig_show_naturals_changing_sharps_flats,
         show_measure_number,
         show_measure_number_one,
         measure_number_interval,
@@ -395,6 +407,28 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         measure_number_h_placement,
         measure_number_v_placement,
         measure_number_align_to_barline,
+    );
+}
+
+#[test]
+fn les_rappels_de_fin_de_systeme_survivent_a_l_aller_retour() {
+    let mut avant = partition_4x();
+    let style = &mut avant.engraving.style;
+    style.gen_courtesy_timesig = false;
+    style.gen_courtesy_keysig = false;
+    style.gen_courtesy_clef = false;
+    style.keysig_courtesy_barline_mode = 0;
+    style.timesig_courtesy_barline_mode = 1;
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    let apres = lire(ecrit.as_bytes());
+    same_eq!(
+        avant,
+        apres,
+        gen_courtesy_timesig,
+        gen_courtesy_keysig,
+        gen_courtesy_clef,
+        keysig_courtesy_barline_mode,
+        timesig_courtesy_barline_mode,
     );
 }
 

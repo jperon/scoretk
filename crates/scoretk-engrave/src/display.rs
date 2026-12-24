@@ -109,6 +109,8 @@ pub enum ItemKind {
     Pedal,
     /// One symbol of a trill line (`TDraw::draw(TrillSegment*)`).
     Trill,
+    /// A text line (`TDraw::drawTextLineBaseSegment`): its texts and strokes.
+    TextLine,
     /// One glyph or stroke of an arpeggio (`TDraw::draw(Arpeggio*)`).
     Arpeggio,
     /// One bar of a tremolo through a stem.
@@ -159,6 +161,7 @@ impl ItemKind {
             Self::Ottava => "OttavaSegment",
             Self::Pedal => "PedalSegment",
             Self::Trill => "TrillSegment",
+            Self::TextLine => "TextLineSegment",
             Self::Arpeggio => "Arpeggio",
             Self::TremoloSingleChord => "TremoloSingleChord",
             Self::TremoloTwoChord => "TremoloTwoChord",

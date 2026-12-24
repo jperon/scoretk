@@ -5461,6 +5461,73 @@ Tests : `breaking::tests::a_section_break_ends_the_system`,
 `layout::tests::negative_measure_number_is_drawn_with_its_sign`, et
 `tests::a_system_after_a_section_break_uses_long_instrument_names` (lib.rs).
 
+## 85. Signes de rappel en fin de système, armure non redoublée
+
+Règles portées (MuseScore 4.7.4, `src/engraving/`) :
+
+- **En-tête** (`measurelayout.cpp:2597-2685`, `addHeaderKeySig`) : l'armure
+  placée au début de la mesure qui ouvre un système *devient* celle de
+  l'en-tête, elle n'est plus redessinée dans la mesure (`system_header.rs`).
+  La métrique n'est pas générée en en-tête, donc pas de doublement pour elle.
+- **Rappel d'armure et de métrique** (`measurelayout.cpp:1591-1749`,
+  `2774-2810`, module `courtesy.rs`) : après la barre de la dernière mesure du
+  système, armure puis métrique de la mesure suivante. Conditions :
+  `genCourtesyKeysig` / `genCourtesyTimesig`, `showCourtesy` du signe
+  (`<showCourtesySig>`), pas de saut de section (`LayoutBreak::showCourtesy`
+  faux par défaut, `layoutbreak.cpp:55`), une mesure suivante. Barre double
+  selon `keySigCourtesyBarlineMode` (défaut : double avant un rappel) et
+  `timeSigCourtesyBarlineMode` (défaut : simple), seulement à la place d'une
+  barre simple. Marge finale `systemTrailerRightMargin` 0,5 sp
+  (`styledef.cpp:188`).
+- **Bécarres** (`tlayout.cpp:3503-3606`, `key_naturals.rs`) : affichés si
+  `keySigNaturals != NONE` ou si la nouvelle armure est do majeur / la mineur
+  (`t1 == 0`), et si l'ancienne armure n'est pas vide et que les deux armures
+  gardent le même signe ou que `keySigShowNaturalsChangingSharpsFlats` est
+  vrai. Ce sont les altérations de l'ancienne armure moins celles déjà
+  employées par la nouvelle du même signe (`key2accidentals`). Ordre : avant
+  la nouvelle armure si `BEFORE` ou changement de signe, après si `AFTER` et
+  même signe. La règle vaut pour l'armure de mesure, l'en-tête et le rappel ;
+  l'en-tête ne dessine des bécarres que si aucun rappel ne les a annoncés
+  (`prevTrailerCourtesy`). `keySigNaturals` vaut NONE par défaut
+  (`styledef.cpp:711`, enum `types.h:1013-1017`),
+  `keySigShowNaturalsChangingSharpsFlats` vrai (`styledef.cpp:712`) ; les
+  fichiers 1.x reçoivent BEFORE (`legacy-style-defaults-v1.mss:418`), les
+  suivants NONE. Dessin et largeurs (mesure, en-tête, rappel) passent par
+  `key_naturals::Rule::plan` et `key_naturals::key_width`.
+  Témoins : `voices` mesure 7 (un dièse vers trois bémols) ne dessine plus que
+  trois bémols comme la référence ; `copypaste_parts` mesure 3 garde ses
+  quatre bécarres ; `keysig_78216` aucun bécarre ; `layout_elements` garde
+  son rappel d'armure.
+- **Clefs** (`segmentlayout.cpp:42-48`, `clef.cpp:110-117`) : tout changement
+  de clef est à `smallClefMag` 0,8 ; la clef de fin de système est retirée
+  sans `genCourtesyClef` / `<showCourtesyClef>`, et toujours après la dernière
+  mesure ou avant un saut de section (`setClefSegVisibility`,
+  `measurelayout.cpp:1751-1809`).
+
+La largeur du rappel (ou la place rendue par une clef retirée) entre dans le
+choix de la coupure pour la seule mesure candidate à terminer le système
+(`systemlayout.cpp:176-190, 225-240, 400-408`).
+
+`keysig_78216` n'a aucun rappel en référence : les sauts de section sont portés
+par les `<HBox>` qui suivent, et `Measure::sectionBreakElement()`
+(`dom/measure.cpp:2082-2095`) les inclut.
+
+Limites :
+
+- une métrique identique à celle en vigueur n'est pas regravée par le
+  graveur, donc pas rappelée non plus ;
+- une clef placée au tick 0 de la mesure suivante (et non à la fin de la
+  précédente) n'est pas traitée comme rappel (`clefSeg` de repli,
+  `measurelayout.cpp:1762-1764`) ;
+- `clef-1` : MuseScore dessine la clef d'en-tête puis la petite clef placée au
+  tick 0 ; nous ne dessinons que la seconde, en en-tête et en grand
+  (`initial_clef`, antérieur à ce lot) ;
+- la lecture 3.x (`read302`, armure) traite une balise `showCourtesy` comme
+  `isCourtesy`, que 4.7.4 ne lit pas ; non modifié ;
+- les armures personnalisées (`KeySig::isCustom`, `tlayout.cpp:3494-3600`)
+  ne sont pas portées par le graveur ; seuls les bécarres des armures
+  tonales suivent la règle.
+
 ## 86. Cadres horizontaux (`<HBox>`, engrave-hbox)
 
 Règle (C++ 4.7.4) :
@@ -5804,6 +5871,90 @@ Measures (top staff line in sp, MuseScore / ours): `repeat01` 26.81/26.93,
 Tests: `crates/scoretk-engrave/tests/vertical_frames.rs`, and the unit tests of
 `read302/vframe.rs` and `read4xx/vframe.rs`.
 
+## 91. Text lines
+
+Port of MuseScore 4.7.4 `TLayout::layoutLine` (`tlayout.cpp:4666-4754`),
+`layoutTextLineSegment` / `layoutTextLineBaseSegment` (`:5643-6036`),
+`TDraw::drawTextLineBaseSegment` (`tdraw.cpp:1769-1900`),
+`SLine::linePos` (`dom/line.cpp:905-950`), `TextLine` (`dom/textline.cpp`),
+`TextLineBase` (`dom/textlinebase.cpp`),
+`CompatUtils::setTextLineTextPositionFromAlign`
+(`rw/compat/compatutils.cpp:986-1000`), the text layout
+(`rendering/score/textlayout.cpp:34-245`),
+`SystemLayout::layoutSystemElements` / `processLines`
+(`systemlayout.cpp:1272-1298, 1822-1910`) and the style `textLine*` /
+`systemTextLine*` (`style/styledef.cpp:771-801, 1448-1464, 1968-1969`) in
+`crates/scoretk-engrave/src/text_lines.rs` (`attach`, `place_system`).
+
+Rules:
+
+- Endpoints follow `SLine::linePos`: the start is the chord/rest segment at
+  the start tick, the end is that segment minus one spatium, or on a measure
+  boundary the end bar line's left edge minus one spatium. A boundary on a
+  folded multi-measure rest maps to the visual measure covering it
+  (`mmrest`). A line split by systems stops at `endingXForOpenEndedLines` on
+  the beginning/middle segments and starts at the first chord/rest x on the
+  continuation segments.
+- `<Segment>` offsets (`offset`, `off2`) are read by read4xx (`TextLine` in
+  `read4xx/textlines.rs`), stored in `TextLineInfo::segment_offsets` and
+  written back by `twrite.rs`; `offset` replaces the styled offset (`(0,-1)`
+  above, `(0,1)` below) and `off2.x` shifts the end (`mmrest`: 0.1064 sp).
+  `<beginTextAlign>`/`<endTextAlign>` are parsed as `horizontal,vertical`
+  (`Align`), default `left,center`; the horizontal alignment is also the text
+  position (`setTextLineTextPositionFromAlign`).
+- Texts are Edwin (10 pt style size, bold/italic from the end font). Tight
+  ink bounds place them: horizontal `left`/`center`/`right`; vertical
+  `center` centres the ink on the axis, `top`/`bottom`/`baseline` follow
+  `layoutBaseTextBase1`. `gapBetweenTextAndLine` is 0.5 sp; the begin text
+  shortens the line by its width (half for centre), the end text starts at
+  `max(end, begin right + gap)` (offset by half its width when centred).
+- The line is `textLineLineWidth` 0.15 sp, hooks `textLineHookHeight`
+  1.5 sp; a straight hook is vertical, a 45 degree hook (`HookType` value 2,
+  mapped to the model's `Hook90T`) is slanted 0.4 of its height, down above
+  and up below. `lineVisible=0` draws only the texts. Solid and distributed
+  dashed/dotted lines use `distributedDashPattern` (dash/gap 4 line widths).
+- Placement: `textLinePosAbove` (0,-1) or `textLinePosBelow` (4 sp + (0,1)
+  below the staff), then autoplace against the staff skyline with
+  `textLineMinDistance` 0.7 sp. The skyline is the staff ink plus trills,
+  dynamics, expressions and hairpins, **without** measure numbers, voltas or
+  tempo marks (MuseScore lays text lines in `allOtherSpanners` before them);
+  files without text lines keep the old path byte for byte.
+- `repeat65`/`repeat66`: `lineVisible=0` with `endText` « 3x » and
+  `endTextAlign center,center`; the text centre sits 1.880 sp left of the
+  repeat bar's thin stroke and 1.486 sp above the staff line.
+- `mmrest`: the text line spans the 3-measure MMRest to the system bar; its
+  end is `bar left - 1 sp + 0.1064 sp`, its axis -3.227 sp from the staff top
+  (0.7 sp above the MMRest number).
+- `part-textlines`: three lines (`Staff/1`, `System`, `Staff/2`) with
+  `endHookType 1`; the line ends 1 sp before the measure bar, the hook hangs
+  1.5 sp down and the axis is -2.255 sp (1.5 hook + 0.7 distance + 0.055
+  staff line).
+
+Measured against the 4.7.4 SVG references, relative to our own bar lines
+(tolerance 0.2 sp): `repeat65`/`repeat66` « 3x » centre -0.004..-0.005 sp
+from the reference offset to the repeat bar, vertical 0.009 sp; `mmrest`
+line end 0.001 sp, axis 0.002 sp, start 0.075 sp; `part-textlines` ends and
+hooks within 0.01 sp of their bars, axis 0.002 sp, text gaps 0.5 sp.
+
+Limits:
+
+- Arrow hooks (`HookType` 4/5) are not drawn and stay in the `omitted`
+  report; the T hook (value 3) is not distinguished from the model's
+  `Arrow`; `diagonal` is not read (no witness draws a visible diagonal).
+- Inline rich-text markup of begin/end texts is flattened to `plain()`;
+  underline/strike and the font family (only Edwin) are ignored. Legacy
+  1.x–3.x `textLineFontSize` 12 pt (10 pt from 3.02) and `textLineTextAlign`
+  are not read from legacy styles.
+- Dotted lines use the same distributed pattern with the tiny dash but are
+  drawn as flat dashes (no round caps); hooks of dashed lines are solid.
+- Text lines are laid out after all dynamics/expression directions of the
+  system (including harmony/staff text, whereas MuseScore lays them later);
+  the carried `chordChanges` label is excluded from their skyline.
+- Existing horizontal spacing differences remain: on `part-textlines` our
+  measures are 0.16 sp wider than the reference, so a start point spanning
+  two measures is 0.37 sp from the reference relative to the *end* bar
+  (0.13 sp relative to its own start bar).
+
 ## 92. Slur collision avoidance
 
 Port complet de l'évitement de collisions des liaisons d'expression
@@ -5945,25 +6096,42 @@ Rules:
   contributes its bar line ink and uses `lineEndToBarlineDistance` (0.25 sp)
   instead. With no preceding active segment the first chord/rest position is
   kept (the system's first measure is first in its system). `leading = false`
-  returns the first chord/rest position directly.
+  returns the first chord/rest position directly. The header element widths
+  come from `open_ends::header_element_width`, shared with
+  `layout.rs::measure_header_end`: the key signature uses
+  `key_naturals::key_width(fifths, naturals)` (the naturals are the
+  `AtomKind::KeySig` resolved by `courtesy::prepare`, not recomputed from
+  `prev_fifths`), and a small header clef (`AtomKind::Clef { small: true }`)
+  is scaled by `courtesy::clef_mag` (`smallClefMag` 0.8). `measure_header_end`
+  adds `KEYSIG_ACCIDENTAL_DISTANCE` explicitly after a non-empty key
+  signature; open ends use the ink edge only, as
+  `e->ldata()->bbox().right()` does (`dom/measure.cpp:3350-3354`).
 - **Exit before a system break** (`endingXForOpenEndedLines`): the left edge
-  of the last measure's ending bar line minus `lineEndToBarlineDistance`.
+  of the last measure's `BarLineType` segment minus `lineEndToBarlineDistance`.
+  A courtesy trailer at the end of the system comes after that bar line
+  (`Measure::endingXForOpenEndedLines` scans back to the bar line,
+  `dom/measure.cpp:3390-3398`); `layout.rs` draws the bar at
+  `grid.end() - trailer_size` and `SharedMeasure::bar` includes the trailer,
+  so the bar's left edge is that x minus the end bar width. The same
+  `layout::trailer_width` maximum over the staves is used to recover it.
 - **Style**: `headerToLineStartDistance`, `lineEndToBarlineDistance`
   (renamed from `lineEndToSystemEndDistance` in 4.5,
   `style/style.cpp:559-560`) and `barlineToLineStartDistance` are now in
   `StyleSettings` (`style.rs`), read by `set_value` (both names accepted),
-  written by `stylewrite.rs` and covered by `style_round_trip.rs`. The legacy
+  written by `stylewrite.rs` and covered by `style_round_trip.rs`. Only the
+  first two reach `PageSpec`; `barlineToLineStartDistance` is read and kept
+  in the model style but has no caller in the engraver yet. The legacy
   default files `legacy-style-defaults-v{1,2,3,302}.mss` do not write them,
   so the 4.7.4 defaults (1, 0.25, 0.65 sp, `styledef.cpp:576-578`) apply to
   every generation; `style_legacy.rs` asserts this.
 - **Shared use**: `curves.rs` (`place_system`/`place_curve`) passes the two
   abscissas to `resolve` for slurs and ties; `hairpins.rs`/`lines.rs`
-  (hairpins, ottavas, pedals, trills), `glissandos.rs` and `volta.rs`
-  (`voltaMidEndSegmentStartX` fallback and open segment ends) consume the
-  same precomputed `OpenEnds` instead of their former per-staff duplicates.
-  The start-repeat bar line's left edge is computed the way `layout.rs`
-  draws it (`measure_header_end` for `start_repeat_x`), so re-entry after a
-  repeat starts at the drawn repeat bar's right edge. The former glissando
+  (hairpins, ottavas, pedals, trills), `glissandos.rs`, `text_lines.rs` and
+  `volta.rs` (`voltaMidEndSegmentStartX` fallback and open segment ends)
+  consume the same precomputed `OpenEnds` instead of their former per-staff
+  duplicates. The start-repeat bar line's left edge calls
+  `layout.rs::measure_header_end` as `start_repeat_x` does, so re-entry after
+  a repeat starts at the drawn repeat bar's right edge. The former glissando
   open end (`end_x - thin/2 - 0.25 sp`) was wrong by half a thin bar line
   and now uses the last bar line's left edge.
 - **Half-tie ordinate checked** (`slurtielayout.cpp:1557-1560, 1623-1627,
@@ -5985,11 +6153,12 @@ MuseScore 4.7.4 SVG reference):
 Whole curves within one system keep their endpoints: `curves.rs` only
 changes the clipped ends, `slur_collisions.rs` tests are unchanged, and the
 same-system slur/tie tests pass. Tests: `open_ends.rs` unit tests (large key
-signature, cap at first note, start repeat, open end), integration
-`tests/open_ends.rs` (slur re-entry after a 4-sharp key signature, tie
-re-entry after a start repeat, open end before the closing bar line), and
-`tests/curves.rs` (half arcs now end at the bar line left edge minus
-`lineEndToBarlineDistance` and start after the header clef plus
+signature, cap at first note, start repeat, open end with and without a
+courtesy trailer, small header clef), integration `tests/open_ends.rs` (slur
+re-entry after a 4-sharp key signature, tie re-entry after a start repeat,
+open end before the closing bar line), `tests/text_lines.rs` (text lines use
+both ends), and `tests/curves.rs` (half arcs now end at the bar line left
+edge minus `lineEndToBarlineDistance` and start after the header clef plus
 `headerToLineStartDistance`). Limits: the atom model has no separate
 invisible/above-staves time-signature segment (so the `allElementsInvisible`
 / `hasTimeSigAboveStaves` skips reduce to the latest drawn header event before
@@ -5997,3 +6166,57 @@ the first chord/rest), the non-first-in-system fallback through the previous
 measure's bar line is not exercised because all callers ask for a system's
 first measure, and the bass-staff header key offset noted above predates this
 port.
+
+## 96. Lignes des clefs de fa 3e, fa 5e et sol 1re (engrave-clef-lines)
+
+`ClefInfo::clefTable` (`engraving/dom/clef.cpp:50-91`) porte, pour chaque
+`ClefType`, la ligne du glyphe (`line`), `pOff` et les quatorze lignes d'armure
+(`lines`). `src/clef.rs` réunit maintenant ces trois colonnes dans `ClefInfo`,
+une entrée par variante du modèle (`G8Vb`, `G15Ma`, `F8Vb`, `FBaritone`,
+`FSubbass`, etc. ont leur propre `p_off`), et `atoms.rs::bottom_line_note` en
+dérive `p_off - 15` : `pOff` est le degré diatonique de la ligne du haut dans
+la numérotation `absStep` de MuseScore (do4 = 35, `utils.cpp:685-724`), notre
+`diatonic` cote do0 = 0 (do4 = 28), et la ligne du bas est 8 demi-temps plus
+bas, donc `p_off - 7 - 8`. Il n'y a plus de seconde table de références par
+famille.
+
+Auparavant `bottom_line_note` groupait `FBaritone` et `FSubbass` avec `F`
+(pOff 33) et `G1` avec `G` (pOff 45) : la clef était dessinée sur la bonne
+ligne (`origin_line`), mais les notes étaient posées comme en clef de fa 4e
+(ou sol 2e). Témoin `tests/corpus/v3/layout_elements.mscx`, mesure 7 (ordinal 6),
+clef `F3` : le do2 (pitch 48) était en 3e interligne (ligne 5, 2,5 sp sous la
+ligne du haut) et passe au premier interligne au-dessus de la ligne du bas
+(ligne 7, 3,5 sp) ; dans `layout_elements-1.svg` de MuseScore 4.7.4 la tête est
+à y = 4543,39 pour une ligne du haut à 4284,77 et un espace de 73,89, soit
+258,62 / 73,89 = 3,5 sp. Les clefs d'ut, G, F et leurs variantes d'octave
+gardent exactement leurs `pOff` précédents (31 à 59 dans la table). Percussion,
+tablature et `Invalid` gardent pOff 45 (toujours la ligne du bas mi4) et les
+lignes d'armure G ; `origin_line` centre toujours leur glyphe sur la ligne 3
+(`tlayout.cpp:1705-1717`).
+
+Tests (`crates/scoretk-engrave/tests/clef_lines.rs`) : les 25 variantes de
+`ClefType` sont vérifiées contre les `pOff` du C++ (un do4 gravé donne la ligne
+`pOff - 35`) ; la mesure 7 de `layout_elements` est vérifiée dans les atomes
+(`do` à la ligne 7) et dans la liste d'affichage (centre de la tête à 3,5 sp
+sous la ligne du haut à un 1/1024 sp près de l'arrondi d'empreinte).
+`clef_octave.rs` reste vert.
+
+Vérifié sans changement : `rests.rs` place les silences sur la ligne médiane
+de la portée (`natural_line`), sans dépendre de la clef ; `grace.rs` reçoit les
+lignes déjà calculées par `atoms.rs` avec le `bottom` courant (changement de
+clef en cours de mesure compris) ; `cross_staff.rs` passe par
+`bottom_line_note(clef_at(...))` et donc par la table corrigée ; les rappels de
+clef (en-tête de système, fin de mesure à mesure multiple, changement en cours
+de mesure) recalculent tous `bottom` par `bottom_line_note` ; les ottavas
+(`lines.rs`) et le mode écran (`screen.rs`, marges en espaces) ne supposent
+aucune ligne de clef.
+
+Limites : le modèle ne porte pas les variantes exotiques de `clefTable`
+(`G8_VB_O`, `C_19C`, `C4_8VB`, …) ; `Invalid` n'a pas de ligne C++ et garde le
+repli historique sur la ligne G. Hors périmètre, `scoretk-musicxml-export/src/
+stems.rs:303-326` garde une copie de `pOff` (valeurs justes, dont G1 47, `F_B`
+35, `F_C` 31). Exporteurs vérifiés sur un fichier à clef G1, F3 puis F5 :
+MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écrit
+`line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
+numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
+conformes à leurs tables.
