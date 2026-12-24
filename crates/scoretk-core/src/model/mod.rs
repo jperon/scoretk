@@ -97,6 +97,7 @@ pub mod segment;
 pub mod spanner;
 pub mod stable_ids;
 pub mod style;
+mod style_legacy;
 pub mod text;
 pub mod tremolo_bar;
 pub mod tuplet;

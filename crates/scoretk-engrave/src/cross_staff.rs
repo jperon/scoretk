@@ -170,8 +170,15 @@ fn move_chord(
             beam_mode,
             scoretk_core::model::BeamMode::Auto | scoretk_core::model::BeamMode::None
         );
-    chord.stem_len =
-        atoms::stem_length(&lines, &heads, chord.stem_up, chord.duration, beams, beamed);
+    chord.stem_len = crate::tremolos::stem_length(
+        event.tremolo,
+        &lines,
+        &heads,
+        chord.stem_up,
+        chord.duration,
+        beams,
+        beamed,
+    );
 }
 
 /// `Chord::cmdUpdateNotes` (`chord.cpp:1140-1215`): the accidental state of a
@@ -525,7 +532,15 @@ fn anchor_y(events: &[(i32, &Atom)], member: &Member) -> i32 {
     };
     let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
     let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
-    let length = atoms::stem_length(&lines, &heads, member.up, chord.duration, event.beams, true);
+    let length = crate::tremolos::stem_length(
+        event.tremolo,
+        &lines,
+        &heads,
+        member.up,
+        chord.duration,
+        event.beams,
+        true,
+    );
     let sign = if member.up { -1 } else { 1 };
     line_y(events, member.index, member.base) + sign * (length - BEAM_WIDTH / 2)
 }

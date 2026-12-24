@@ -363,35 +363,13 @@ impl Walk<'_> {
         // `Some` when the annotation is not drawn at all.
         let lost = match annotation {
             Annotation::Dynamic(dynamic) => {
-                let glyph = matches!(
-                    dynamic.text.as_str(),
-                    "pppppp"
-                        | "ppppp"
-                        | "pppp"
-                        | "ppp"
-                        | "pp"
-                        | "p"
-                        | "mp"
-                        | "mf"
-                        | "f"
-                        | "ff"
-                        | "fff"
-                        | "ffff"
-                        | "fffff"
-                        | "ffffff"
-                        | "fp"
-                        | "sf"
-                        | "sfz"
-                        | "sffz"
-                        | "rfz"
-                        | "rf"
-                        | "fz"
-                        | "m"
-                        | "r"
-                        | "s"
-                        | "z"
-                );
-                (!empty && (!glyph || folded)).then_some("dynamic")
+                let drawable = crate::dynamic_text::classify(dynamic).is_some();
+                let present = !empty
+                    || dynamic
+                        .markup
+                        .as_deref()
+                        .is_some_and(|markup| !markup.trim().is_empty());
+                (present && (!drawable || folded)).then_some("dynamic")
             }
             Annotation::StaffText(_) => (!empty && folded).then_some("staff-text"),
             Annotation::Expression(_) => (!empty && folded).then_some("expression"),
@@ -476,12 +454,12 @@ impl Walk<'_> {
         tick: Fraction,
         track: Track,
     ) {
-        self.chord_marks(chord, tick, track);
+        self.chord_marks(chord, duration, tick, track);
         for id in &chord.notes {
             self.note(*id, duration, fate, tick, track);
         }
         for grace in &chord.grace_chords {
-            self.chord_marks(&grace.chord, tick, track);
+            self.chord_marks(&grace.chord, grace.duration.kind, tick, track);
             for id in &grace.chord.notes {
                 self.note(*id, grace.duration.kind, fate, tick, track);
             }
@@ -490,7 +468,7 @@ impl Walk<'_> {
 
     /// Signs carried by a chord or grace chord. Articulations and ornaments
     /// are drawn, but not all of them.
-    fn chord_marks(&mut self, chord: &Chord, tick: Fraction, track: Track) {
+    fn chord_marks(&mut self, chord: &Chord, duration: DurationType, tick: Fraction, track: Track) {
         for articulation in chord
             .articulations
             .iter()
@@ -506,15 +484,29 @@ impl Walk<'_> {
         {
             self.lose(Layers::EVENTS, "ornament", tick, track);
         }
-        if chord.arpeggio.as_ref().is_some_and(|a| a.visible) {
+        // Drawn on main chords only (`crate::arpeggios`).
+        if chord.grace.is_some() && chord.arpeggio.as_ref().is_some_and(|a| a.visible) {
             self.lose(Layers::EVENTS, "arpeggio", tick, track);
         }
         if !self.any_visible(chord) {
             return;
         }
-        // A two-chord tremolo is one sign, reported on its first chord.
+        // Drawn on main chords; a two-chord one only between two chords
+        // without beams on their own staff, and is one sign, reported on its
+        // first chord (`crate::tremolos`).
         if chord.tremolo.as_ref().is_some_and(|tremolo| {
-            !(chord.tremolo_two_chord && tremolo.kind == scoretk_core::model::TremoloKind::Stop)
+            chord.grace.is_some()
+                || (chord.tremolo_two_chord
+                    && tremolo.kind == scoretk_core::model::TremoloKind::Start
+                    && !(chord.staff_move == 0
+                        && matches!(
+                            duration,
+                            DurationType::Long
+                                | DurationType::Breve
+                                | DurationType::Whole
+                                | DurationType::Half
+                                | DurationType::Quarter
+                        )))
         }) {
             self.lose(Layers::EVENTS, "tremolo", tick, track);
         }
@@ -679,8 +671,10 @@ impl Walk<'_> {
                     }
                 }
                 SpannerType::Glissando => {
+                    // One ending on another staff is not drawn.
                     if matches!(&spanner.notation,
                         Some(SpannerNotation::Glissando(glissando)) if !glissando.visible)
+                        || spanner.end.track.staff() == track.staff()
                     {
                         continue;
                     }

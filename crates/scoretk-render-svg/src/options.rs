@@ -395,6 +395,28 @@ pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
         Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
             add_glyph(ink, glyph, (x, y), (mag, mag));
         }
+        Geometry::Rotated {
+            x,
+            y,
+            mag,
+            cos,
+            sin,
+            glyph,
+        } => {
+            // The turned corners of the upright ink, about the glyph origin.
+            let mut upright = Ink::EMPTY;
+            add_glyph(&mut upright, glyph, (0, 0), (mag, mag));
+            let Ink {
+                left,
+                top,
+                right,
+                bottom,
+            } = upright;
+            for corner in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+                let (dx, dy) = scoretk_engrave::display::rotate(corner, cos, sin);
+                ink.point(x + dx, y + dy);
+            }
+        }
         Geometry::Scaled {
             glyph,
             x,

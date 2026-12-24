@@ -5033,6 +5033,101 @@ Limits:
   are not ported.
 - A font size changed in the middle of a line is not drawn.
 
+## 77. Arpeggios, tremolos and glissandos (engrave-arpeggio, 2026-12-24)
+
+One file each in `scoretk-engrave/src`: `arpeggios.rs`, `tremolos.rs`,
+`glissandos.rs`. C++ references are MuseScore 4.7.4, `rendering/score/`.
+
+Layout order and what takes room:
+
+- Arpeggios are sized per chord (`tlayout.cpp:763`) and placed before it, so
+  they count in the measure width; those spanning staves are stretched once
+  the staves are placed (`pagelayout.cpp:342`,
+  `arpeggiolayout.cpp:39`). They enter the skyline.
+- Tremolos are laid out with their chords and change the stem length before
+  articulations, dynamics and beams see it (`tremololayout.cpp:41-157`); the
+  strokes between two chords are beams (`beamtremololayout.cpp`,
+  `tremololayout.cpp:327`).
+- Glissandos are lines between notes (`tlayout.cpp:2571`, `4666`, `4756`),
+  drawn after everything else: no skyline.
+
+Glissando rules: the line joins the head centres (a quarter space of slant on
+one staff line), is cut back to the chord's edge at the height of the head
+(only the half facing the line at its end) plus 0.25 sp; across a system break
+the rise is shared in proportion to the widths. Line 0.15 sp, dashes and gaps
+of five line widths. The text (`gliss.`, Edwin italic 8 pt) is left out when
+longer than its segment, else sits 0.1 sp (straight) or 0.4 sp (wavy) above
+the line (`tdraw.cpp:1549`, `styledef.cpp:1487-1510`).
+
+Measured (`scripts/oracle/engrave`, against `dev` 91af0952): signs drawn
+147 -> 169 of 180 in the corpus, 109 -> 127 of 127 in `signe-*`, colliding
+signs unchanged (5/9 and 0/0); stem-length agreement 0.6433 -> 0.6491 and
+0.8220 -> 0.8796. `signe-arpeges`: arpeggios 4/4 and tremolos 11/11 matched;
+glissando ends at MuseScore's distance from the heads and ledger lines (within
+0.05 sp, also across a system break). Its oracle y figures for glissandos are
+0/3: the measures are narrower than MuseScore's and the system breaks differ,
+so the lines are shorter and steeper and their text does not fit.
+`signe-*` `x only` drops 0.1970 -> 0.1884: the arpeggios widen the first measure
+of `signe-arpeges`, whose note x error stays about 117 sp either way.
+
+Limits:
+
+- The model has no arpeggio span, user length or straight variants; grace
+  arpeggios are not drawn and the spacing ignores them; `clearAccidentals`
+  is not ported.
+- The model has no tremolo visibility. Grace tremolos and pairs with their own
+  beams or across staves are not drawn. The spacing ignores the left extent of
+  down-stem tremolos and the tremolo padding. The MSCX reader does not read
+  buzz rolls. Beamed stems already differed from MuseScore, which shows on
+  beamed single-chord tremolos (0.25 sp).
+- The model has no note index for a glissando: the first note of each chord is
+  joined. The minimum glissando length is not in the spacing
+  (`horizontalspacing.cpp:1523-1556`), so lines between close notes are very
+  short. Cross-staff, cross-page and grace-note glissandos are not drawn.
+- Wavy glissandos use Leland's `wiggleTrill` (`wiggleGlissando` is not in
+  Leland), so the number of wiggles may differ. The text characters stay
+  upright on the slanted baseline.
+- The reader expands repeat measures, hence extra signs against MuseScore
+  (`layout_elements`, `testExcludeInvisibleElements`).
+
+## 78. Vertical spacing of 1.x–3.x files (legacy-vspace)
+
+Rules (MuseScore 4.7.4):
+
+- A file takes the style defaults of the version that wrote it, then its own
+  `<Style>` wins (`rw/compat/readstyle.cpp`, `legacy-style-defaults-v*.mss`):
+  `StyleSettings::for_msc_version` (`model/style_legacy.rs`). They turn
+  `enableVerticalSpread` off before 4.0. 2.x page layout and `lyricsDistance`
+  are read by `read302/style_206.rs`.
+- `musicalTextFont` "MScore Text" is not ported: the engraver does not embed it
+  and its Leland Text fallback is closer in size than the notation glyph.
+- Without spread, `layoutPage` also justifies the last page
+  (`pagelayout.cpp:227-275`, `:524-613`).
+- `dynamicsPosAbove/Below`: (-3, 4) up to 3.01, (-1.5, 2.5) in 3.02–3.x.
+- `score_style.mss` of a file older than 4.0 is not read further: MuseScore
+  replaces the style at the version tag, which discards it.
+
+Witness (3.01 score, 8 staves a page): gaps between staves of page 1 go from
+about 14 sp (15.2 between systems) to within 0.5 sp of MuseScore, except one
+at 0.9 sp.
+
+Oracle: only the SVGs of 3.01 files change. Staff gaps within 0.5 sp go from
+20/119 to 38/118 (mean error 2.63 to 1.72 sp), staff tops mean error from 5.14
+to 4.43 sp; pages with identical system breaks from 54 to 53 of 60
+(`moonlight`, whose lines now follow the version's horizontal defaults).
+
+Limits:
+
+- Lyrics are FreeSerif there and Edwin here (wider): the third system takes 6
+  measures instead of 7, so 8 systems instead of 7. With `lyricsOddFontSize`
+  lowered to 10 the breaks match and the staff gaps of pages 2–4 are within
+  0.6 sp on pages 2–4, except one at 1.2 sp.
+- The first staff stays 3.4 sp lower: the tempo is stacked above the first
+  dynamic where MuseScore puts it to its left.
+- A `VBox`'s `bottomGap`, spacers and fixed down distances are not modelled.
+- The `.mscx` writer does not write `enableVerticalSpread`,
+  `frameSystemDistance` or `dynamicsPos*`.
+
 ## 79. Figured bass
 
 Figured bass (`Annotation::FiguredBass`) is drawn in the bundled MScoreBC
@@ -5064,3 +5159,56 @@ Measured against the reference (4-measure witness), in sp:
 - cont-line end relative to the aimed note: < 0.05 (the 0.17/0.27 sp
   width differences come from note spacing, not from the figured bass).
 - the 12 is drawn as two digits.
+
+## 81. Custom dynamics
+
+The `.mscx` readers now keep the `<subtype>` tag and the raw `<text>` markup on
+`Dynamic` (`markup`, `subtype`): 4.x re-reads `Element::raw_inner`, 3.x/2.x
+read `Node::inner_markup`. The flat `text` is unchanged, so exports keep their
+bytes. `dynamic_text.rs` ports `TextBase::createBlocks` (`textbase.cpp:1659-
+1765`), `TextFragment::font` (`:852-927`) and `computeCustomTextOffset`
+(`dynamicslayout.cpp:99-131`):
+
+- `<sym>name</sym>` fragments are SMuFL notation glyphs at the default 4 sp
+  em times `dynamicsSize`; ordinary runs are Edwin italic 10 pt
+  (`dynamicsFontSize`, spatium-dependent, `styledef.cpp:1113-1119`). Spaces
+  use Edwin's 278-unit advance, absent from the outline-less generated table.
+- A block is centred on the notehead width (`layoutWidth =
+  symWidth(noteheadBlack)`, `textlayout.cpp:200-217`). For a known subtype
+  (`p`, `mf`…), the fragment matching `Dynamic::DYN_LIST[type].text`
+  (`dom/dynamic.cpp:52-100`) is placed where the plain dynamic's glyph sits
+  (`head_centre - opticalCenter`); `other-dynamics` or no subtype stays
+  centred as a block. The plain-dynamic branch is untouched.
+- Dynamics and hairpins ignore each other in autoplace
+  (`autoplace.cpp:394-412`): a separate skyline keeps previous dynamics from
+  pushing later ones down. The omissions inventory uses the same
+  `classify` predicate, so drawn custom dynamics leave it while a missing
+  glyph (for example `n`) stays listed.
+
+Witness `dyn.mscx` against MuseScore 4.7.4 `ref-1.svg` (ink centres in staff
+spaces relative to the staff top line; 1 sp = quarter staff height):
+
+| Nuance | ref x | our x | dx (sp) | ref y | our y | dy (sp) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| p | 21.904 | 21.812 | -0.093 | 5.800 | 5.785 | -0.015 |
+| dolce | 30.542 | 30.543 | 0.001 | 6.803 | 6.787 | -0.016 |
+| p dolce | 42.519 | 42.452 | -0.067 | 5.637 | 5.613 | -0.024 |
+| mf cantabile | 52.946 | 52.995 | 0.049 | 7.260 | 7.250 | -0.010 |
+| più f | 58.321 | 58.235 | -0.086 | 5.792 | 5.774 | -0.018 |
+| rall. | 66.624 | 66.628 | 0.004 | -1.729 | -1.730 | -0.001 |
+| p sub. | 78.045 | 78.067 | 0.022 | -1.625 | -1.634 | -0.009 |
+| f | 84.249 | 84.261 | 0.012 | 7.260 | 7.250 | -0.010 |
+| (p) | 94.401 | 94.321 | -0.081 | 5.626 | 5.612 | -0.013 |
+| sempre pp | 102.707 | 102.722 | 0.015 | 6.787 | 6.785 | -0.003 |
+
+All ten nuances are drawn (the witness used to draw only p and f); every
+coordinate is within 0.1 sp. Absolute SVG y differs by a constant -4.31 sp
+from the reference (first-system page placement, outside this change); x
+differences come from notehead spacing. Tests: `dynamic_markup.rs` (3.x/4.x
+reading), `dynamic_text.rs` (p dolce alignment, dolce centring, sempre pp two
+glyphs after the text, omissions).
+
+Limits: the generated Edwin subset carries no italic face, so SVG outlines
+stay upright and advances are Roman; `<font>`, sub/sup, underline and strike
+tags are not applied; a custom dynamic imported without markup is drawn as
+one plain text block. Only single-line dynamic text is modelled.

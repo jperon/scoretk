@@ -4222,6 +4222,8 @@ fn place_annotation(score: &mut Score, tick: Fraction, track: Track, annotation:
             placement: *placement,
             custom: *custom,
             visible: true,
+            markup: None,
+            subtype: None,
         }),
         AnnotationEvent::Tempo {
             text,

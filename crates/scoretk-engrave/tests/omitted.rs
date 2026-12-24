@@ -73,7 +73,9 @@ fn marked(chord: &mut Chord, note: &mut Note) {
         .push(Ornament::new(OrnamentType::MordentLong));
     // Drawn, so not listed.
     chord.ornaments.push(Ornament::new(OrnamentType::TrillMark));
+    // Drawn, so not listed.
     chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
+    // Drawn, so not listed.
     chord.tremolo = Some(Tremolo {
         kind: TremoloKind::Single,
         count: 3,
@@ -106,13 +108,11 @@ fn one_loss_per_omitted_element() {
     assert_eq!(
         items(&score, &EngraveOptions::default()),
         [
-            "arpeggio",
             "articulation-spiccato",
             "dynamic",
             "fingering",
             "ornament",
             "text-line",
-            "tremolo",
         ]
     );
     for loss in omitted_elements(&score, &EngraveOptions::default()).losses {
@@ -248,7 +248,6 @@ fn every_other_omitted_element_is_listed_once() {
     for kind in [
         SpannerType::Ottava(OttavaType::OctaveUp),
         SpannerType::TextLine,
-        SpannerType::Glissando,
         SpannerType::Volta,
         SpannerType::Other("Vibrato".to_string()),
     ] {
@@ -284,7 +283,6 @@ fn every_other_omitted_element_is_listed_once() {
             "figured-bass",
             "fret-diagram",
             "ghost-note",
-            "glissando",
             "grace-slash",
             "instrument-change",
             "measure-repeat",
@@ -302,6 +300,23 @@ fn every_other_omitted_element_is_listed_once() {
             "volta",
         ]
     );
+}
+
+#[test]
+fn only_a_glissando_across_staves_is_listed() {
+    let anchor = |tick, track| SpannerAnchor::new(Fraction::new(tick, 4), Track::from_raw(track));
+    let listed = |end_track| {
+        let mut score = score(|_, _| {}, Vec::new());
+        score.add_spanner(Spanner::new(
+            SpannerType::Glissando,
+            anchor(0, 0),
+            anchor(1, end_track),
+        ));
+        items(&score, &EngraveOptions::default())
+    };
+    assert!(listed(0).is_empty());
+    // Track 4 is the first voice of the second staff.
+    assert_eq!(listed(4), ["glissando"]);
 }
 
 #[test]
@@ -330,4 +345,21 @@ fn only_the_line_forms_of_a_hairpin_are_listed() {
     let mut text = Hairpin::new();
     text.begin_text = "cresc.".into();
     assert_eq!(listed(text), ["hairpin"]);
+}
+
+#[test]
+fn a_tremolo_across_staves_is_not_drawn() {
+    // Only two chords on their own staff take strokes.
+    let score = score(
+        |chord, _| {
+            chord.tremolo = Some(Tremolo {
+                kind: TremoloKind::Start,
+                count: 2,
+            });
+            chord.tremolo_two_chord = true;
+            chord.staff_move = 1;
+        },
+        Vec::new(),
+    );
+    assert!(items(&score, &EngraveOptions::default()).contains(&String::from("tremolo")));
 }

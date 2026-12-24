@@ -54,6 +54,7 @@ use core::fmt;
 
 use scoretk_core::model::{Credit, Score};
 
+mod arpeggios;
 mod articulations;
 pub mod atoms;
 pub mod breaking;
@@ -65,8 +66,10 @@ mod curve_shape;
 pub mod curves;
 pub mod decor;
 pub mod display;
+mod dynamic_text;
 mod figured_bass;
 mod fingerings;
+mod glissandos;
 mod grace;
 mod grace_beams;
 pub mod hairpin_lines;
@@ -90,6 +93,7 @@ pub mod staffs;
 pub mod style;
 mod tie_direction;
 mod timesig;
+mod tremolos;
 pub mod tuplet;
 pub mod vertical;
 mod voices;

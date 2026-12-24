@@ -113,6 +113,10 @@ pub struct StyleSettings {
     /// Taille de police du pied de page (`footerFontSize`), utilisée pour le
     /// crédit `rights` du copyright.
     pub footer_font_size: f64,
+    /// `y` of `dynamicsPosAbove`, from the top line.
+    pub dynamics_pos_above_sp: f64,
+    /// `y` of `dynamicsPosBelow`, from the bottom line.
+    pub dynamics_pos_below_sp: f64,
     /// Height of the hairpins, which follows the file's version.
     pub hairpin_positions: HairpinPositions,
     /// Hauteur d'un soufflet en espaces (`hairpinHeight`), exportée en
@@ -389,6 +393,8 @@ impl StyleSettings {
             frame_font_size: 12.0,
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
+            dynamics_pos_above_sp: -1.0,
+            dynamics_pos_below_sp: 2.0,
             hairpin_positions: HairpinPositions::default(),
             hairpin_height_sp: hairpin_height,
             // MuseScore 4.7.4 styledef.cpp Sid::dynamicsSize default is 1.0
@@ -636,6 +642,17 @@ impl StyleSettings {
             "measureNumberFontStyle" => {
                 if let Ok(style) = value.parse::<u8>() {
                     self.measure_number_font_style = style;
+                }
+            }
+            // Points too: `x,y`, only `y` kept.
+            "dynamicsPosAbove" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.dynamics_pos_above_sp, y);
+                }
+            }
+            "dynamicsPosBelow" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.dynamics_pos_below_sp, y);
                 }
             }
             // `lyricsPosBelow` is a PointF in MuseScore; only its y matters

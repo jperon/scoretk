@@ -353,8 +353,14 @@ impl FreeTextStyle {
 /// (`horizontalspacing.cpp:262-327`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectionKind {
-    /// SMuFL glyph name of a `<dynamics>` direction.
-    Dynamic { glyph: &'static str },
+    /// A `<dynamics>` direction: a simple SMuFL glyph, or custom text markup.
+    Dynamic {
+        glyph: Option<&'static str>,
+        /// Custom text markup drawn by [`crate::dynamic_text`].
+        markup: Option<String>,
+        /// MuseScore dynamic type tag for optical centring and reference text.
+        subtype: Option<String>,
+    },
     /// Text of a `<metronome>` or tempo `<words>` direction, with MuseScore's
     /// `<sym>…</sym>` markup and the SMuFL private-use note symbol preserved.
     Tempo { text: String },
@@ -453,7 +459,7 @@ fn direction_offset(offset: Option<UserOffset>) -> Option<(i32, i32)> {
 /// (`engraving/types/typesconv.cpp:1359-1416`), which maps a dynamic's text to
 /// the same glyph MuseScore renders through `drawTextBase`
 /// (`tdraw.cpp:1216-1219`).
-fn dynamic_glyph(text: &str) -> Option<&'static str> {
+pub(crate) fn dynamic_glyph(text: &str) -> Option<&'static str> {
     Some(match text {
         "pppppp" => "dynamicPPPPPP",
         "ppppp" => "dynamicPPPPP",
@@ -595,6 +601,11 @@ pub struct Atom {
     /// Drawn fingerings of the chord's notes, each with the rank of its note
     /// in [`ChordAtom::notes`].
     pub fingerings: Vec<(usize, Fingering)>,
+    /// Visible arpeggio of the chord (`crate::arpeggios`).
+    pub arpeggio: Option<scoretk_core::model::ArpeggioType>,
+    /// Tremolo of the chord and whether it joins two chords
+    /// (`crate::tremolos`).
+    pub tremolo: crate::tremolos::Sign,
 }
 
 impl Default for Atom {
@@ -638,6 +649,7 @@ impl Default for MeasureAtom {
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            glissandos: Vec::new(),
         }
     }
 }
@@ -672,6 +684,8 @@ impl Atom {
             articulations: Vec::new(),
             ornaments: Vec::new(),
             fingerings: Vec::new(),
+            arpeggio: None,
+            tremolo: None,
         }
     }
 }
@@ -767,6 +781,8 @@ pub struct MeasureAtom {
     pub hairpins: Vec<HairpinAtom>,
     /// Ottavas, pedals and trills spanning this measure.
     pub lines: Vec<LineAtom>,
+    /// Glissandos starting or ending in this measure (`crate::glissandos`).
+    pub glissandos: Vec<crate::glissandos::GlissandoAtom>,
 }
 
 impl MeasureAtom {
@@ -1781,6 +1797,20 @@ pub(crate) fn stem_length(
     beams: u8,
     beamed: bool,
 ) -> i32 {
+    stem_length_at_least(lines, heads, up, duration, beams, beamed, 0)
+}
+
+/// [`stem_length`] with a further minimum in quarter spaces, the one a
+/// single-chord tremolo asks of `calcMinStemLength` (`crate::tremolos`).
+pub(crate) fn stem_length_at_least(
+    lines: &[i32],
+    heads: &[&str],
+    up: bool,
+    duration: u8,
+    beams: u8,
+    beamed: bool,
+    minimum: i32,
+) -> i32 {
     if lines.is_empty() {
         return 3584;
     }
@@ -1859,7 +1889,9 @@ pub(crate) fn stem_length(
     if beamed {
         const INNER: [i32; 4] = [10, 9, 8, 7];
         let beams_height = 3 * i32::from(beams) - 1;
-        min_qs = min_qs.max(INNER[usize::from(beams).min(3)] + beams_height);
+        min_qs = min_qs.max(INNER[usize::from(beams).min(3)].max(minimum) + beams_height);
+    } else {
+        min_qs = min_qs.max(minimum);
     }
     stem_qs = stem_qs.max(min_qs);
     let mut final_qs = chord_height_qs + stem_qs;
@@ -3520,9 +3552,25 @@ fn compute_staff(
                 }
                 match &annotation.annotation {
                     Annotation::Dynamic(dynamic) => {
-                        if let Some(glyph) = dynamic_glyph(&dynamic.text) {
+                        if let Some(render) = crate::dynamic_text::classify(dynamic) {
+                            let kind = match render {
+                                crate::dynamic_text::DynamicRender::Glyph(glyph) => {
+                                    DirectionKind::Dynamic {
+                                        glyph: Some(glyph),
+                                        markup: None,
+                                        subtype: None,
+                                    }
+                                }
+                                crate::dynamic_text::DynamicRender::Text { markup, subtype } => {
+                                    DirectionKind::Dynamic {
+                                        glyph: None,
+                                        markup: Some(markup),
+                                        subtype,
+                                    }
+                                }
+                            };
                             directions.push(DirectionAtom {
-                                kind: DirectionKind::Dynamic { glyph },
+                                kind,
                                 x,
                                 segment: seg,
                                 placement: dynamic.placement,
@@ -3959,6 +4007,19 @@ fn compute_staff(
                                 ink_right.max(glyph_width("noteheadBlack") - STEM_WIDTH + flag_w);
                         }
                     }
+                    // The tremolo bars of an up stem reach past the head.
+                    if let ChordRestKind::Chord(chord) = &cr.kind {
+                        if let Some(tremolo) = chord.tremolo {
+                            let up =
+                                chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans);
+                            ink_right = crate::tremolos::right_extent(
+                                Some((tremolo, chord.tremolo_two_chord)),
+                                up,
+                                glyph_width("noteheadBlack"),
+                            )
+                            .map_or(ink_right, |right| ink_right.max(right));
+                        }
+                    }
                     max_ink_right = max_ink_right.max(ink_right);
                     // // Port of `spaceAgainstPreviousSegments`
                     // (`horizontalspacing.cpp:343-417`) and
@@ -4224,12 +4285,18 @@ fn compute_staff(
                             let event_identity =
                                 notes.first().map_or(chord_identity, |note| note.id);
                             let fingerings = crate::fingerings::of_notes(chord, &notes, score);
+                            let tremolo = chord
+                                .tremolo
+                                .filter(|_| chord.grace.is_none())
+                                .map(|tremolo| (tremolo, chord.tremolo_two_chord));
                             let chord_atom = ChordAtom {
                                 duration,
                                 dots: cr.duration.dots,
                                 grace: false,
                                 stem_up: up,
-                                stem_len: stem_length(&lines, &heads, up, duration, beams, beamed),
+                                stem_len: crate::tremolos::stem_length(
+                                    tremolo, &lines, &heads, up, duration, beams, beamed,
+                                ),
                                 notes,
                                 shared_head: false,
                             };
@@ -4283,6 +4350,12 @@ fn compute_staff(
                                 articulations: chord.articulations.clone(),
                                 ornaments: chord.ornaments.clone(),
                                 fingerings,
+                                arpeggio: chord
+                                    .arpeggio
+                                    .as_ref()
+                                    .filter(|a| a.visible && chord.grace.is_none())
+                                    .map(|a| a.kind),
+                                tremolo,
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,
@@ -4513,6 +4586,52 @@ fn compute_staff(
                             continue;
                         }
                         let needed = last_ink + grace.previous_padding(*last_rest) + grace.extent;
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
+                }
+                // The arpeggio is part of its chord's shape
+                // (`chordlayout.cpp:3404-3410`).
+                let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
+                    .iter()
+                    .filter_map(|event| {
+                        let extent = crate::arpeggios::extent(event)?;
+                        let chord = event.chord.as_ref()?;
+                        let lines = chord.notes.iter().map(|note| note.line).collect();
+                        Some((event.voice, extent, lines))
+                    })
+                    .collect();
+                for (voice, extent, lines) in &arpeggios {
+                    if follows_bar_line {
+                        min_deficit = min_deficit
+                            .max(crate::arpeggios::BAR_PADDING + extent - bar_note_distance);
+                    }
+                    for (last_track, last_segment, last_x, last_ink, last_rest, last_lines) in
+                        &last_cr_shapes
+                    {
+                        let kerns = last_track != voice
+                            && !*last_rest
+                            && !lines.iter().any(|line| {
+                                last_lines
+                                    .iter()
+                                    .any(|previous| (line - previous).abs() <= 2)
+                            });
+                        if kerns {
+                            continue;
+                        }
+                        let padding = if *last_rest {
+                            crate::arpeggios::REST_PADDING
+                        } else {
+                            crate::arpeggios::NOTE_PADDING
+                        };
+                        let needed = last_ink + padding + extent;
                         min_deficit = min_deficit.max(needed - (x - last_x));
                         reserve_minimum(
                             &mut segment_minima,
@@ -4978,6 +5097,7 @@ fn compute_staff(
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            glissandos: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final
@@ -5018,6 +5138,7 @@ fn compute_staff(
     crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     crate::hairpins::attach(score, staff_index, &mut atoms);
     crate::lines::attach(score, staff_index, &mut atoms);
+    crate::glissandos::attach(score, staff_index, &mut atoms);
     mark_tuplet_extents(&mut atoms);
     atoms
 }
