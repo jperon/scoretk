@@ -226,6 +226,18 @@ impl Skyline {
     pub fn south(&self) -> &SkylineLine {
         &self.south
     }
+
+    /// Mutable north line, for incremental autoplace
+    /// (`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:197-199`).
+    pub(crate) fn north_mut(&mut self) -> &mut SkylineLine {
+        &mut self.north
+    }
+
+    /// Mutable south line, for incremental autoplace
+    /// (`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:197-199`).
+    pub(crate) fn south_mut(&mut self) -> &mut SkylineLine {
+        &mut self.south
+    }
 }
 
 #[cfg(test)]

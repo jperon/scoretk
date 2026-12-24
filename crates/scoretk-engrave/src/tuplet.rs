@@ -30,6 +30,12 @@
 //! (`tdraw.cpp:3263-3300`). One group is one n-olet of one staff; its elements
 //! are the atoms sharing its id in their tuplet chain.
 //!
+//! Inner n-olets are laid out before their parent and manual `<p1>`/`<p2>`
+//! offsets are applied before `l2l`/`l2r` (`tupletlayout.cpp:94-109`,
+//! `:533-534`); automatic placement against the staff horizon
+//! (`Autoplace::autoplaceMeasureElement`, `:88-90`, `autoplace.cpp:128-202`)
+//! lives in `tuplet_autoplace.rs`.
+//!
 //! Not ported (no page-local equivalent yet, documented as P4 debt):
 //! - a n-olet crossing a system or page break is skipped: the page pass is
 //!   system-local (the marks of `TupletAtom::first`/`last` detect it);
@@ -41,7 +47,8 @@
 //!   `styledef.cpp:734`) is ignored: the number is plain Edwin text;
 //! - cross-staff tuplets: only `isCross` (`tuplet.cpp:228`) is ported; the
 //!   `outOfStaff` rules of `tupletlayout.cpp:259-268` are not;
-//! - `userP1`/`userP2` offsets (`tupletlayout.cpp:533-534`) are not read.
+//! - the legacy `tupletBracketHookHeight` of the 3.x styles is not read:
+//!   the fixed 4.7.4 default 0.75 sp (`styledef.cpp:735`) is used.
 
 use alloc::format;
 use alloc::string::String;
@@ -80,6 +87,7 @@ pub(crate) fn place_system(
     spec: &PageSpec,
     part: usize,
     mag: i32,
+    horizon: &mut crate::skyline::Skyline,
 ) {
     if events.is_empty() {
         return;
@@ -161,6 +169,7 @@ pub(crate) fn place_system(
             i32::from(lines),
             spec,
             mag,
+            horizon,
         );
     }
 }
@@ -453,6 +462,7 @@ fn layout_tuplet(
     lines: i32,
     spec: &PageSpec,
     mag: i32,
+    horizon: &mut crate::skyline::Skyline,
 ) {
     let cr1 = members[0];
     let cr2 = *members.last().unwrap();
@@ -614,10 +624,15 @@ fn layout_tuplet(
                 p2.1 = p1.1 + (TUPLET_MAX_SLOPE * dx as f64) as i32;
             }
         }
-        // Middle-element collisions, `:395-417`.
-        if members.len() >= 3 && dx != 0 {
+        // Middle-element collisions, `:395-417`: `item->elements()` holds
+        // direct elements only, so a nested tuplet in the middle is skipped.
+        let direct = direct_elements(members, events, tuplet.id);
+        if direct.len() >= 3 && dx != 0 {
             let slope = (p2.1 - p1.1) as f64 / dx as f64;
-            for &index in &members[1..members.len() - 1] {
+            for element in &direct[1..direct.len() - 1] {
+                let DirectElement::Chord(index) = *element else {
+                    continue;
+                };
                 if events[index].1.chord.is_none() || stem(index).is_none() {
                     continue;
                 }
@@ -694,9 +709,14 @@ fn layout_tuplet(
                 p1.1 = p2.1 - (TUPLET_MAX_SLOPE * dx as f64) as i32;
             }
         }
-        if members.len() >= 3 && dx != 0 {
+        // Same direct-element walk as the up branch (`:461-490`).
+        let direct = direct_elements(members, events, tuplet.id);
+        if direct.len() >= 3 && dx != 0 {
             let slope = (p2.1 - p1.1) as f64 / dx as f64;
-            for &index in &members[1..members.len() - 1] {
+            for element in &direct[1..direct.len() - 1] {
+                let DirectElement::Chord(index) = *element else {
+                    continue;
+                };
                 if events[index].1.chord.is_none() || stem(index).is_none() {
                     continue;
                 }
@@ -822,10 +842,18 @@ fn layout_tuplet(
 
     // `TDraw::draw(const Tuplet*)` draws the number first, then the bracket
     // (`tdraw.cpp:3274-3298`).
+    let item_start = out.items.len();
     place_number(out, &text, x_number, y_number, em, mag);
     if has_bracket {
         draw_bracket(out, &bracket_l, scale(TUPLET_BRACKET_WIDTH));
         draw_bracket(out, &bracket_r, scale(TUPLET_BRACKET_WIDTH));
+    }
+    if tuplet.autoplace {
+        // `TupletLayout::layout` tail (`tupletlayout.cpp:88-90`):
+        // `Autoplace::autoplaceMeasureElement(item, ldata, isUp, add=true)`.
+        crate::tuplet_autoplace::autoplace(
+            out, item_start, is_up, &bracket_l, &bracket_r, l1, staff_y, mag, horizon,
+        );
     }
 }
 
@@ -992,6 +1020,7 @@ mod tests {
                     placement: None,
                     user_p1: Default::default(),
                     user_p2: Default::default(),
+                    autoplace: true,
                     hooks: 1,
                     first,
                     last,
@@ -1025,6 +1054,7 @@ mod tests {
             placement: None,
             user_p1: Default::default(),
             user_p2: Default::default(),
+            autoplace: true,
             hooks: 1,
             first: true,
             last: true,
@@ -1057,7 +1087,8 @@ mod tests {
         let events: Vec<(i32, &Atom)> = atoms.iter().map(|atom| (atom.x, atom)).collect();
         let stems = vec![Some((true, 3584)); atoms.len()];
         let mut out = DisplayList::new(0);
-        place_system(&mut out, &events, &stems, 0, 5, spec, 0, mag);
+        let mut horizon = crate::skyline::Skyline::new();
+        place_system(&mut out, &events, &stems, 0, 5, spec, 0, mag, &mut horizon);
         out
     }
 

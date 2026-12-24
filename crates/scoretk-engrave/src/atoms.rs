@@ -140,6 +140,8 @@ pub struct TupletAtom {
     /// Manual bracket start/end offsets (`<p1>`/`<p2>`, `tupletlayout.cpp:533-534`).
     pub user_p1: UserOffset,
     pub user_p2: UserOffset,
+    /// Automatic placement (`<autoplace>`, `Pid::AUTOPLACE`), true by default.
+    pub autoplace: bool,
     /// `TDuration::hooks()` of the tuplet's total duration, used by
     /// `Beam::calcBeamBreaks` for beam-embedded tuplets (`beam.cpp:268-279`).
     pub hooks: u8,
@@ -3013,6 +3015,7 @@ fn tuplet_atom(score: &Score, id: TupletId) -> TupletAtom {
         placement: tuplet.placement,
         user_p1: tuplet.user_p1,
         user_p2: tuplet.user_p2,
+        autoplace: tuplet.autoplace,
         hooks: tuplet_hooks(tuplet.len),
         first: false,
         last: false,

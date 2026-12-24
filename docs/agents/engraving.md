@@ -7342,3 +7342,70 @@ Limites :
 - les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
 - la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
 - `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
+
+## 116. N-olets imbriqués : décalages manuels et placement automatique (engrave-tuplet-autoplace, 2026-12-25)
+
+- **Modèle et `.mscx`.** `Tuplet` (`crates/scoretk-core/src/model/layers/metric.rs`)
+  porte `user_p1`/`user_p2` (`UserOffset`, espaces) et `autoplace` (vrai par
+  défaut). Les lecteurs 3.x (`read302/chord.rs`) et 4.x (`read4xx/mod.rs`) lisent
+  `<p1>`/`<p2>` (`TRead::read(Tuplet*)`, `read400/tread.cpp:1469-1472`,
+  `read410:1609-1612`, `read460:1554-1557`) et `<autoplace>`
+  (`read410/tread.cpp:531`). `scoretk-musescore-export` les réécrit seulement
+  s'ils diffèrent du défaut (`write/twrite.cpp:557-560, 3328-3329` : point nul
+  à 1e-4 près) ; aller-retour testé par `tuplet_offsets.rs`. Les exports
+  MusicXML/MIDI/LilyPond sont inchangés.
+- **Ordre et décalages (`tuplet.rs`, `tuplet_autoplace.rs`).**
+  `layoutTupletAndNestedTuplets` (`tupletlayout.cpp:94-109`) pose les n-olets
+  intérieurs avant leur parent, les frères en ordre inverse et les n-olets de
+  premier niveau en ordre inverse d'apparition (`systemlayout.cpp:1745-1759`) ;
+  `TupletAtom` porte `user_p1`/`user_p2`/`autoplace`. Les décalages sont ajoutés
+  après les cas de silence et les pentes, avant `l2l`/`l2r` et le calcul du
+  numéro (`tupletlayout.cpp:533-534`), en 1/1024 sp (`sp * 1024`).
+- **Horizon et placement automatique (`tuplet_autoplace.rs`, câblage
+  `layout.rs`).** À l'appel de `layoutTuplets` (`systemlayout.cpp:1221-1236`),
+  l'horizon contient lignes de portée, barres, métriques, accords/silences
+  (têtes, hampes, ligatures, ornements de grâce, trémolos, arpèges), liaisons
+  (`layoutTiesAndBends`), articulations proches (`chordlayout.cpp:1166`) et
+  doigtés ; les traits de phrase ne sont pas encore posés (`:1242`) et sont
+  exclus. Les ligatures entrent avec leur forme en escalier (`BeamSegment::shape`,
+  `beam.cpp:819-865`), pas leur boîte englobante (qui surélevait les numéros des
+  ligatures pentues). La forme d'un n-olet est celle de `fillTupletShape`
+  (`tlayout.cpp:6402-6437`) : escalier des lignes de crochet à
+  `tupletBracketHookHeight` + boîte du numéro. `Autoplace::autoplaceMeasureElement`
+  (`autoplace.cpp:128-202`) dégage la forme de `tupletMinDistance` = 0,5 sp
+  (`styledef.cpp:1974`, `dom/tuplet.cpp:58`) multiplié par l'échelle de portée,
+  puis l'ajoute au côté choisi de la skyline. `itemsShouldIgnoreEachOther`
+  (`autoplace.cpp:394-443`) n'écarte que l'élément lui-même ; avec
+  `tupletOutOfStaff` vrai (défaut `styledef.cpp:715`, seul cas porté) les
+  n-olets évitent aussi les lignes de portée et les autres n-olets.
+  `<autoplace>0` ne bouge pas et n'entre pas dans l'horizon.
+- **Mesures.** `testTuplets8` : le crochet extérieur de chaque mesure est
+  remonté par `<p1>`/`<p2>` et ne traverse plus le « 5 » intérieur ; la ligne de
+  crochet et son point p1 relatifs à la portée coïncident avec la référence
+  (±3 unités), le crochet vertical restant à 0,75 sp au lieu de 1 sp (style
+  hérité 3.x non modélisé). Les collisions des éléments intermédiaires
+  n'examinent plus que les éléments directs (`Tuplet::elements()`,
+  `tupletlayout.cpp:395-417, 455-490`) : les hampes du n-olet imbriqué ne
+  surélèvent plus le crochet parent. Les « 5 » intérieurs (autoplace vrai)
+  remontent de 0,185–0,217 sp pour atteindre 0,5 sp sous la ligature, soit
+  ~0,55 sp dans la référence (l'écart absolu venant de la ligature elle-même,
+  déjà ~0,2 sp plus haute chez nous). `copypaste_tuplet_01`
+  et les quatre triplets de `moonlight` page 1 montent de 0,151 sp (0,35 sp →
+  0,50 sp sous la ligature ; ~0,55 sp en référence). `voiceswitching` : les
+  crochets imbriqués s'empilent comme dans la référence (déplacements > 0,1 sp
+  attendus, avant ils se chevauchaient). `voices` : aucun n-olet dans le fichier.
+- **Fact 4, `voices.mscx` page 1.** Le « 2 » n'est pas un numéro de n-olet mais
+  un `Fingering` portant `<offset x="1.05809" y="-4.67501"/>` ; le modèle
+  `Fingering` n'a pas de champ décalage et `read_fingering` l'ignore, d'où le
+  placement sous la portée par la règle par défaut. Ce n'est pas le placement
+  des n-olets ; non corrigé ici.
+- **Limites.** `tupletOutOfStaff` < 0,5 sp n'est pas lu (branche fausse de
+  `itemsShouldIgnoreEachOther` non portée) ; la hauteur de crochet des styles
+  hérités 3.x (`tupletBracketHookHeight` = 1 sp dans
+  `legacy-style-defaults-v3.mss:435`, 0,75 sp en 4.7.4) n'est pas modélisée ;
+  les n-olets traversant un système restent non dessinés (`tuplet.rs`) ; les
+  liaisons de phrase, les doigtés décalés par `<offset>` et les ligatures
+  déplacées entre portées restent hors de cet horizon (`merge_moved` garde la
+  boîte des éléments déplacés). Dans `voiceswitching`, le numéro des n-olets
+  4:4 reste « 1 » (ratio réduit) au lieu de « 4 » : écart antérieur, sans
+  rapport avec ce lot.
