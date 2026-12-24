@@ -41,7 +41,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   R1 ^\markup { "Above" } _\markup { "Below" } |
   R1 ^\markup { "Above 2" } _\markup { "Below 2" } |
   R1 |

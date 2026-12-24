@@ -121,6 +121,8 @@ pub(crate) fn render_body(
 
     // Changements de contexte portés par les segments de la portée : ils
     // n'appartiennent qu'à la voix 0 dans les fichiers MuseScore.
+    // `TimeSignature.style` en vigueur à ce point de la sortie.
+    let mut numeric_time = false;
     for (measure_index, measure) in score.measures.iter().enumerate() {
         for segment in &measure.segments {
             if segment.kind.is_bar_line_type() || segment.kind == SegmentType::Invalid {
@@ -162,6 +164,9 @@ pub(crate) fn render_body(
                                 measure.len.numerator(),
                                 measure.len.denominator()
                             ));
+                        }
+                        if let Some(style) = time_style_command(time, &mut numeric_time) {
+                            command.insert_str(0, style);
                         }
                         Some(command)
                     }
@@ -912,6 +917,31 @@ struct MeasurePlan {
     set: bool,
     /// Écrire la barre de contrôle `|`.
     bar_check: bool,
+}
+
+/// `\numericTimeSignature` or `\defaultTimeSignature` to write before a
+/// `\time`, when the style in force would not print the model's symbol. Only
+/// 4/4 and 2/2 depend on it: LilyPond's default style `C` prints them as C and
+/// cut C (`scm/lily/time-signature-settings.scm`).
+fn time_style_command(
+    time: &scoretk_core::model::TimeSig,
+    numeric: &mut bool,
+) -> Option<&'static str> {
+    use scoretk_core::model::TimeSigType;
+    let wanted = match (time.numerator, time.denominator, time.kind) {
+        (4, 4, TimeSigType::Normal) | (2, 2, TimeSigType::Normal) => true,
+        (4, 4, TimeSigType::FourFour) | (2, 2, TimeSigType::AllaBreve) => false,
+        _ => return None,
+    };
+    if *numeric == wanted {
+        return None;
+    }
+    *numeric = wanted;
+    Some(if wanted {
+        "\\numericTimeSignature "
+    } else {
+        "\\defaultTimeSignature "
+    })
 }
 
 /// Planifie la longueur de chaque mesure pour une voix.

@@ -24,7 +24,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   R1 ^\markup { "First system (no frames above)" } |
   \pageBreak
   R1 ^\markup { "After page break" } |

@@ -18,7 +18,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \key c \major \time 4/4
+  \clef treble \key c \major \numericTimeSignature \time 4/4
   R1 |
   \mark \markup { "Segno" } R1 |
   \mark \markup { "D.S." } R1 |
@@ -26,7 +26,7 @@ staffOneVoiceOne = \fixed c' {
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef treble \key c \major \time 4/4
+  \clef treble \key c \major \numericTimeSignature \time 4/4
   R1 |
   \mark \markup { "Segno" } R1 |
   \mark \markup { "D.S." } R1 |

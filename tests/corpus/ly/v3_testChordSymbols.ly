@@ -21,7 +21,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   \once \stemDown ef'4~ ^\markup { "Ebm(add9)/F" } \once \stemDown ef'4. r8
   \once \stemUp af4 \bar "|."
 }

@@ -25,7 +25,7 @@
 
 staffOneVoiceOne = \fixed c' {
   \voiceOne
-  \clef treble \key af \major \time 4/4
+  \clef treble \key af \major \numericTimeSignature \time 4/4
   \set Staff.midiMinimumVolume = #0.259843
   \set Staff.midiMaximumVolume = #0.259843 R1 _\pp |
   R1 |
@@ -62,7 +62,7 @@ staffOneVoiceThree = \fixed c' {
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef bass \time 4/4
+  \clef bass \numericTimeSignature \time 4/4
   R1 |
   R1 |
   g,4 a,4 b,4 r4 |
@@ -77,7 +77,7 @@ staffTwoVoiceOne = \fixed c' {
 
 staffThreeVoiceOne = \fixed c' {
   \voiceOne
-  \clef bass \time 4/4
+  \clef bass \numericTimeSignature \time 4/4
   R1 |
   R1 |
   g,2 g,2 |

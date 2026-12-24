@@ -22,7 +22,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   R1 |
   R1 ^\markup { "VII" } |
   R1 |

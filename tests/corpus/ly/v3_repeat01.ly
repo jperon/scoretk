@@ -27,7 +27,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   \tempo 4 = 400 c1 ^\markup { "1,2,3   2,3,4,5,6" } |
   \repeat volta 2 {
     d1 |

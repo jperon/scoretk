@@ -21,7 +21,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   c'1 |
   d'1 |
   \break
@@ -37,7 +37,7 @@ staffOneVoiceOne = \fixed c' {
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   e'1 |
   f'1 |
   \break
@@ -53,7 +53,7 @@ staffTwoVoiceOne = \fixed c' {
 }
 
 staffThreeVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   c'1 |
   d'1 |
   \break

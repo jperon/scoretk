@@ -54,6 +54,7 @@ use crate::events::{
     InterpretedVoice, MetaEvent, RepeatSection, StaffTarget, VoiceEvent,
 };
 use crate::pitch::{Language, OctaveState};
+use crate::time_style::TimeStyles;
 use crate::warnings::Warnings;
 use crate::Interpreter;
 
@@ -2866,6 +2867,7 @@ fn place_measures(
             names.entry(name).or_default().push(index);
         }
     }
+    let mut time_styles = TimeStyles::default();
     for (staff_index, staff) in staves.iter().enumerate() {
         for voice_index in 0..staff.voices.len() {
             // Un seul avertissement par nom inconnu et par voix, daté du
@@ -2917,6 +2919,15 @@ fn place_measures(
                         );
                     }
                     EventKind::Meta(meta) => {
+                        if let MetaEvent::TimeSigStyle {
+                            score_wide,
+                            numbered,
+                        } = meta
+                        {
+                            let track = staff.voices[voice_index].track;
+                            let scope = (!score_wide).then(|| track.staff().index());
+                            time_styles.record(event.tick, scope, *numbered);
+                        }
                         place_meta(
                             score,
                             slots,
@@ -2930,6 +2941,7 @@ fn place_measures(
             }
         }
     }
+    time_styles.apply(score);
 }
 
 /// Portée cible d'un `\change`, ou `None` si le nom est inconnu (les notes
@@ -3677,6 +3689,7 @@ fn place_meta(
         | MetaEvent::MeasureLength(_)
         | MetaEvent::MeasurePosition(_)
         | MetaEvent::TieWaitForNote(_)
+        | MetaEvent::TimeSigStyle { .. }
         | MetaEvent::Cadenza(_)
         | MetaEvent::Transposition(_) => {}
     }

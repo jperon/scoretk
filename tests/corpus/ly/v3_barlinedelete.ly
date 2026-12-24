@@ -22,7 +22,7 @@
 }
 
 staffOneVoiceOne = \fixed c' {
-  \clef treble \time 4/4
+  \clef treble \numericTimeSignature \time 4/4
   \tempo "Tempo text" 4 = 120 c'4 e'4 g'4 e'4 \bar "||"
   c'4 g4 c'4 e'4 |
   \mark \markup { "1" } g'4 r4 r2 |
