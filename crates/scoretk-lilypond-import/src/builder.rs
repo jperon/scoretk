@@ -3812,7 +3812,11 @@ fn place_spanners(score: &mut Score, staves: &[StaffBuild]) {
                                     start,
                                     tick,
                                     voice.track,
-                                    |spanner| spanner.pedal = Some(PedalInfo::new()),
+                                    |spanner| {
+                                        let mut info = PedalInfo::new();
+                                        info.begin_text = PedalInfo::PED_SYMBOL.to_owned();
+                                        spanner.pedal = Some(info);
+                                    },
                                 );
                             }
                         }

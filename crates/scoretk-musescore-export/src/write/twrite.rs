@@ -1434,18 +1434,21 @@ fn word_font_style(bold: bool, italic: bool) -> &'static str {
 /// Écrit la charge d'une pédale.
 pub(crate) fn write_pedal(xml: &mut XmlWriter, pedal: &PedalInfo, visible: bool) {
     xml.start_element("Pedal", &[]);
-    if !pedal.begin_text.is_empty() {
-        xml.tag("beginText", &pedal.begin_text);
-    }
-    if !pedal.end_text.is_empty() {
-        xml.tag("endText", &pedal.end_text);
-    }
+    // Ordre de `TWrite::write(const Pedal*)` : les crochets et le trait
+    // avant les textes, sinon un crochet de début efface le texte relu.
+    xml.tag("endHookType", &names::hook_type(pedal.end_hook).to_string());
     xml.tag("lineVisible", if pedal.line_visible { "1" } else { "0" });
     xml.tag(
         "beginHookType",
         &names::hook_type(pedal.begin_hook).to_string(),
     );
-    xml.tag("endHookType", &names::hook_type(pedal.end_hook).to_string());
+    // Seul un texte différent du défaut du style est écrit, même vide.
+    if pedal.begin_text != PedalInfo::default_begin_text(pedal.begin_hook) {
+        xml.tag("beginText", &pedal.begin_text);
+    }
+    if pedal.end_text != PedalInfo::default_end_text(pedal.line_visible) {
+        xml.tag("endText", &pedal.end_text);
+    }
     xml.tag("direction", placement_name(pedal.placement));
     if !visible {
         xml.tag("visible", "0");

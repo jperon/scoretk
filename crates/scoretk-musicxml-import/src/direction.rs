@@ -902,6 +902,20 @@ fn read_pedal(
             let mut info = PedalInfo::new();
             info.placement = placement;
             info.line_visible = element.attribute("line") != Some("no");
+            // Texte de début de `MusicXmlParserDirection::pedal` : sans
+            // `sign`, seul un `start` ou un début sans trait porte le signe.
+            let line = element.attribute("line");
+            let signed = match element.attribute("sign").unwrap_or("") {
+                "" => line != Some("yes") || kind == "start",
+                sign => sign == "yes",
+            };
+            if signed || (kind != "change" && !info.line_visible) {
+                info.begin_text = if kind == "sostenuto" {
+                    "<sym>keyboardPedalSost</sym>".to_owned()
+                } else {
+                    PedalInfo::PED_SYMBOL.to_owned()
+                };
+            }
             starts.push(SpannerStart {
                 tag: SpannerTag::Pedal,
                 number,

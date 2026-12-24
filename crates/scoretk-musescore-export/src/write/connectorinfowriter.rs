@@ -96,7 +96,11 @@ fn write_payload(xml: &mut XmlWriter, spanner: &scoretk_core::model::Spanner) {
             // est la pédale dessinée par défaut de MuseScore.
             let pedal = match &spanner.pedal {
                 Some(pedal) => pedal.clone(),
-                None => scoretk_core::model::PedalInfo::new(),
+                None => {
+                    let mut info = scoretk_core::model::PedalInfo::new();
+                    info.begin_text = scoretk_core::model::PedalInfo::PED_SYMBOL.to_owned();
+                    info
+                }
             };
             write_pedal(xml, &pedal, spanner.visible);
         }
