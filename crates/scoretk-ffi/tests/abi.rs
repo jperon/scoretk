@@ -69,7 +69,7 @@ const HEIGHT: u32 = 800;
 /// Then `0104b120b9d0508c` to the current value when the bar line width became
 /// part of the measure (`engraving.md` § 80): same elements, moved in x.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0x55af_efc8_f561_5e00;
+const EXPECTED_PAGE0_FNV1A: u64 = 0x0627_8dcb_6325_f6b6;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

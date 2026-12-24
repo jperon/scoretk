@@ -40,7 +40,7 @@ pub use glyphs::{
     Anchor, Default, Edge, Glyph, ANCHORS, ANCHOR_NAMES, DEFAULTS, EDGES, GLYPHS, SPATIUM_UNITS,
     UPEM,
 };
-pub use text::{TextGlyph, EDWIN_BOLD, EDWIN_ROMAN, TEXT_EDGES};
+pub use text::{TextGlyph, EDWIN_BOLD, EDWIN_BOLD_ITALIC, EDWIN_ITALIC, EDWIN_ROMAN, TEXT_EDGES};
 
 /// Cherche un glyphe par son nom SMuFL (table triée par nom).
 pub fn glyph(name: &str) -> Option<&'static Glyph> {
@@ -81,11 +81,21 @@ pub fn text_symbol_index(name: &str) -> Option<u16> {
         .and_then(|index| u16::try_from(index).ok())
 }
 
-/// Cherche un glyphe de texte Edwin par codepoint Unicode. Les deux styles
-/// livrés (Roman, Bold) couvrent les textes de cadre, paroles, accord et
-/// tempo ; l'italique utilise les avances Roman (P4 groundwork).
-pub fn text_glyph(codepoint: u16, bold: bool) -> Option<&'static TextGlyph> {
-    let table = if bold { &EDWIN_BOLD } else { &EDWIN_ROMAN };
+/// Table and space advance of the Edwin face for a bold/italic style
+/// (`Edwin-Roman`, `-Bold`, `-Italic`, `-BdIta`).
+fn face(bold: bool, italic: bool) -> (&'static [TextGlyph], i32) {
+    match (bold, italic) {
+        (false, false) => (&EDWIN_ROMAN, text::EDWIN_ROMAN_SPACE),
+        (true, false) => (&EDWIN_BOLD, text::EDWIN_BOLD_SPACE),
+        (false, true) => (&EDWIN_ITALIC, text::EDWIN_ITALIC_SPACE),
+        (true, true) => (&EDWIN_BOLD_ITALIC, text::EDWIN_BOLD_ITALIC_SPACE),
+    }
+}
+
+/// Cherche un glyphe de texte Edwin par codepoint Unicode, dans la face
+/// (gras, italique) demandée : métriques et contours de cette face.
+pub fn text_glyph(codepoint: u16, bold: bool, italic: bool) -> Option<&'static TextGlyph> {
+    let (table, _) = face(bold, italic);
     table
         .binary_search_by_key(&codepoint, |glyph| glyph.codepoint)
         .ok()
@@ -94,24 +104,22 @@ pub fn text_glyph(codepoint: u16, bold: bool) -> Option<&'static TextGlyph> {
 
 /// Avance d'un texte Edwin en 1/1024 de portée, pour un em de `em_fixed`
 /// unités (une portée = 1024, un em = 4 portées = 1000 font units).
-pub fn text_advance(codepoint: u16, em_fixed: i32, bold: bool) -> i32 {
-    // Edwin's space is 278 font units in Roman and 287 in Bold; the
-    // generated subset omits the outline-less glyph and the generic fallback
-    // would be half an em.
+pub fn text_advance(codepoint: u16, em_fixed: i32, bold: bool, italic: bool) -> i32 {
+    // The generated subset omits the outline-less space glyph (the generic
+    // fallback would be half an em): its `hmtx` advance is generated apart.
     if codepoint == u16::from(b' ') {
-        let space = if bold { 287 } else { 278 };
-        return space * em_fixed / i32::from(UPEM);
+        return face(bold, italic).1 * em_fixed / i32::from(UPEM);
     }
-    text_glyph(codepoint, bold).map_or(em_fixed / 2, |glyph| {
+    text_glyph(codepoint, bold, italic).map_or(em_fixed / 2, |glyph| {
         i32::from(glyph.advance) * em_fixed / i32::from(UPEM)
     })
 }
 
 /// Largeur d'un texte Edwin en 1/1024 de portée.
-pub fn text_width(text: &str, em_fixed: i32, bold: bool) -> i32 {
+pub fn text_width(text: &str, em_fixed: i32, bold: bool, italic: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .map(|codepoint| text_advance(codepoint, em_fixed, bold))
+        .map(|codepoint| text_advance(codepoint, em_fixed, bold, italic))
         .sum()
 }
 
@@ -184,7 +192,7 @@ mod tests {
         // arc by a straight chord: Edwin's lowercase `o` appeared slashed
         // in titles ("Recreati n"). The first quadratic must end near the
         // top-left on-curve point, not across the whole glyph.
-        let glyph = text_glyph(u32::from(b'o') as u16, false).unwrap();
+        let glyph = text_glyph(u32::from(b'o') as u16, false, false).unwrap();
         let start = usize::from(glyph.edges.0);
         let end = start + usize::from(glyph.edges.1);
         let mut y = 0i32;
@@ -246,11 +254,11 @@ mod tests {
     #[test]
     fn edwin_text_metrics_are_real_advances() {
         // Edwin 0.54 : 'A' avance 722 font units (Roman) et 759 (Bold).
-        let a = text_glyph(b'A' as u16, false).unwrap();
+        let a = text_glyph(b'A' as u16, false, false).unwrap();
         assert_eq!(a.advance, 722);
-        assert_eq!(text_glyph(b'A' as u16, true).unwrap().advance, 759);
-        assert_eq!(text_advance(b'A' as u16, 4096, false), 2957);
-        assert!(text_width("AAA", 4096, false) > text_width("A", 4096, false));
+        assert_eq!(text_glyph(b'A' as u16, true, false).unwrap().advance, 759);
+        assert_eq!(text_advance(b'A' as u16, 4096, false, false), 2957);
+        assert!(text_width("AAA", 4096, false, false) > text_width("A", 4096, false, false));
         let start = usize::from(a.edges.0);
         let end = start + usize::from(a.edges.1);
         assert!(end <= TEXT_EDGES.len());
@@ -258,10 +266,10 @@ mod tests {
 
     #[test]
     fn edwin_space_advance_depends_on_the_face() {
-        assert_eq!(text_advance(b' ' as u16, 1000, false), 278);
-        assert_eq!(text_advance(b' ' as u16, 1000, true), 287);
-        assert_eq!(text_advance(b' ' as u16, 4096, false), 1138);
-        assert_eq!(text_advance(b' ' as u16, 4096, true), 1175);
+        assert_eq!(text_advance(b' ' as u16, 1000, false, false), 278);
+        assert_eq!(text_advance(b' ' as u16, 1000, true, false), 287);
+        assert_eq!(text_advance(b' ' as u16, 4096, false, false), 1138);
+        assert_eq!(text_advance(b' ' as u16, 4096, true, false), 1175);
     }
 
     #[test]

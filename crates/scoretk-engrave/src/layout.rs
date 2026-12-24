@@ -113,6 +113,9 @@ pub struct PageSpec {
     pub placed_frames: Vec<crate::vertical_frames::Placed>,
     /// A screen geometry, which keeps the title frame alone.
     pub screen: bool,
+    /// Page headers and footers, when the `header_footer` engraving option
+    /// is on and the page is in page mode.
+    pub header_footer: Option<crate::header_footer::HeaderFooter>,
     /// Build the skylines that space a system from the frame above it.
     pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
@@ -254,6 +257,8 @@ pub struct PageSpec {
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
     // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
     pub dynamics_size: Option<f64>,
+    /// `expressionFontSize` in points (`styledef.cpp:1129`).
+    pub expression_font_size: f64,
     /// `dynamicsPosAbove` / `dynamicsPosBelow`: baseline of a dynamic from
     /// the top and bottom staff lines.
     pub dynamics_pos_above: i32,
@@ -369,6 +374,7 @@ impl Default for PageSpec {
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
+            header_footer: None,
             frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
@@ -437,6 +443,7 @@ impl Default for PageSpec {
             measure_number_pos_below: 2 * SP,
             measure_number_min_distance: SP / 2,
             dynamics_size: None,
+            expression_font_size: 10.0,
             dynamics_pos_above: DYNAMICS_POS_ABOVE,
             dynamics_pos_below: DYNAMICS_POS_BELOW,
             dynamics_above_vocal_staves: true,
@@ -683,6 +690,7 @@ impl PageSpec {
             measure_number_pos_below: (style.measure_number_pos_below_sp * SP as f64) as i32,
             measure_number_min_distance: (style.measure_number_min_distance_sp * SP as f64) as i32,
             dynamics_size: style.dynamics_size,
+            expression_font_size: style.expression_font_size,
             dynamics_pos_above: (style.dynamics_pos_above_sp * SP as f64) as i32,
             dynamics_pos_below: (style.dynamics_pos_below_sp * SP as f64) as i32,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
@@ -758,6 +766,7 @@ impl PageSpec {
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
+            header_footer: None,
             frame_skyline: false,
         }
     }
@@ -2137,14 +2146,7 @@ pub(crate) fn stretch_budget(atom: &MeasureAtom) -> (i32, i32, i32) {
     for (segment, &base) in bases.iter().enumerate() {
         let next = bases.get(segment + 1).copied().unwrap_or(atom.width);
         let span = next - base;
-        let is_spring = atom.events.iter().any(|event| {
-            usize::from(event.segment) == segment
-                && !event.grace
-                && matches!(
-                    event.kind,
-                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                )
-        });
+        let is_spring = crate::timetick::is_spring(atom, segment);
         if is_spring {
             // The lyric and note demands are already part of this span
             // (`max(note width, lyric demand)`, `horizontalspacing.cpp:
@@ -2253,16 +2255,9 @@ pub fn shared_measures(
                 // scales only the duration spring beyond it: the syllables'
                 // minimum distance is never reduced.
                 let span = next - base;
-                let spring = staves.iter().any(|atom| {
-                    atom.events.iter().any(|event| {
-                        usize::from(event.segment) == segment
-                            && !event.grace
-                            && matches!(
-                                event.kind,
-                                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                            )
-                    })
-                });
+                let spring = staves
+                    .iter()
+                    .any(|atom| crate::timetick::is_spring(atom, segment));
                 if spring {
                     // What a spring keeps and the share it takes of the rest
                     // (`crate::justify`); a compressed one keeps its minimum.
@@ -3110,10 +3105,10 @@ pub fn notation_symbol_em(spec: &PageSpec, style_size: f64) -> i32 {
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
 /// the same item widths to size its segments).
-pub(crate) fn text_run_width(text: &str, em: i32, bold: bool) -> i32 {
+pub(crate) fn text_run_width(text: &str, em: i32, bold: bool, italic: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .map(|codepoint| text_advance(codepoint, em, bold))
+        .map(|codepoint| text_advance(codepoint, em, bold, italic))
         .sum()
 }
 
@@ -3122,7 +3117,7 @@ pub(crate) fn text_run_width(text: &str, em: i32, bold: bool) -> i32 {
 /// (`lyricslayout.cpp:768-770`): a dash starts at the syllable's *shape*
 /// right edge, which includes the Edwin glyph's side bearings. Using the
 /// advance width instead put the hyphen of "No-ël" on top of the "o".
-pub fn text_ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
+pub fn text_ink_bounds(text: &str, em: i32, bold: bool, italic: bool) -> (i32, i32) {
     let mut pen = 0;
     let mut left = i32::MAX;
     let mut right = 0;
@@ -3130,33 +3125,38 @@ pub fn text_ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
-        if let Some(item) = text_glyph(codepoint, bold) {
+        if let Some(item) = text_glyph(codepoint, bold, italic) {
             // The Edwin table uses 250 font units per staff space, i.e.
             // 1000 units = 4 sp; `em` is in 1/1024 sp.
             left = left.min(pen + units_to_fixed(item.bbox[0]) * em / (4 * SP));
             right = right.max(pen + units_to_fixed(item.bbox[2]) * em / (4 * SP));
         }
-        pen += text_advance(codepoint, em, bold);
+        pen += text_advance(codepoint, em, bold, italic);
     }
     (if left == i32::MAX { 0 } else { left }, right)
 }
 
 /// Baseline offset from the top of a text run (Edwin cap height is about
 /// 736 font units; measured on the 4.7.4 title SVG).
+///
+/// Always read on the upright face, italic runs included: this only converts
+/// a top anchor to a baseline, and MuseScore's baseline does not depend on the
+/// ink of the glyphs drawn (italic digits are a few units taller than others,
+/// which would give neighbouring numbers different baselines).
 pub(crate) fn text_cap_height(text: &str, em: i32, bold: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .filter_map(|codepoint| text_glyph(codepoint, bold))
+        .filter_map(|codepoint| text_glyph(codepoint, bold, false))
         .map(|glyph| i32::from(glyph.bbox[3]) * em / i32::from(UPEM))
         .max()
         .unwrap_or(em * 3 / 4)
 }
 
 /// Depth of the lowest ink of a text run under its baseline.
-pub(crate) fn text_descent(text: &str, em: i32) -> i32 {
+pub(crate) fn text_descent(text: &str, em: i32, italic: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .filter_map(|codepoint| text_glyph(codepoint, false))
+        .filter_map(|codepoint| text_glyph(codepoint, false, italic))
         .map(|glyph| -i32::from(glyph.bbox[1]) * em / i32::from(UPEM))
         .max()
         .unwrap_or(0)
@@ -3272,9 +3272,9 @@ pub(crate) fn place_text_kind_styled(
     // Edwin side bearings would otherwise leave the syllable off centre and
     // break the spacing reserved from the same ink bounds.
     let (ink_left, ink_right) = if kind == ItemKind::Lyrics {
-        crate::layout::text_ink_bounds(text, advance_em, bold)
+        crate::layout::text_ink_bounds(text, advance_em, bold, italic)
     } else {
-        (0, text_run_width(text, advance_em, bold))
+        (0, text_run_width(text, advance_em, bold, italic))
     };
     let width = ink_right - ink_left;
     let mut pen = match align {
@@ -3298,12 +3298,12 @@ pub(crate) fn place_text_kind_styled(
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
-        if text_glyph(codepoint, bold).is_some() {
+        if text_glyph(codepoint, bold, italic).is_some() {
             out.push(DisplayItem::text_styled(
                 kind, codepoint, pen, baseline, em, bold, italic,
             ));
         }
-        pen += text_advance(codepoint, advance_em, bold);
+        pen += text_advance(codepoint, advance_em, bold, italic);
     }
 }
 
@@ -3320,11 +3320,12 @@ fn place_text_baseline(
     baseline: i32,
     em: i32,
     bold: bool,
+    italic: bool,
     align: u8,
     mag: i32,
 ) {
     let top = baseline - text_cap_height(text, em, bold);
-    place_text_kind(out, kind, text, x, top, em, bold, align, mag);
+    place_text_kind_styled(out, kind, text, x, top, em, bold, italic, align, mag);
 }
 
 /// Lyrics below their staff, as Edwin text in their own display-list class.
@@ -3440,7 +3441,7 @@ fn place_stanza(
             + below_offsets.get(lyric.verse).copied().unwrap_or(0)
     };
     // `place_lyrics` centres the syllable's ink on `event_x + SP / 2`.
-    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, staff_len(em, mag), false);
+    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, staff_len(em, mag), false, false);
     let syllable_left = event_x + SP / 2 - (ink_right - ink_left) / 2;
     let Some(label) = lyric.stanza.as_deref() else {
         return;
@@ -3452,6 +3453,7 @@ fn place_stanza(
         syllable_left - staff_len(LYRIC_WORD_SPACE, mag),
         baseline,
         em,
+        false,
         false,
         2,
         mag,
@@ -3647,7 +3649,7 @@ fn plan_lyric_lines(
             if lyric.text.is_empty() {
                 continue;
             }
-            let (ink_left, ink_right) = text_ink_bounds(&lyric.text, advance_em, false);
+            let (ink_left, ink_right) = text_ink_bounds(&lyric.text, advance_em, false, false);
             // `place_text_kind` centres lyrics on the ink bbox (not the advance
             // width): `origin - (ink_left + ink_right) / 2 + ink`.
             let ink_center = (ink_left + ink_right) / 2;
@@ -3666,7 +3668,7 @@ fn plan_lyric_lines(
             } else {
                 first_line + line + below_offsets.get(lyric.verse).copied().unwrap_or(0)
             };
-            let x_height = text_glyph(u16::from(b'x'), false)
+            let x_height = text_glyph(u16::from(b'x'), false, false)
                 .map_or(em / 2, |g| i32::from(g.bbox[3]) * em / i32::from(UPEM));
             let y = text_baseline
                 - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
@@ -3802,7 +3804,7 @@ fn plan_lyric_lines(
             let dash_pad = advance_em / 4;
             let start = text_right + dash_pad;
             let end = if let Some((next_x, next_text)) = next {
-                let next_ink = text_ink_bounds(next_text, advance_em, false);
+                let next_ink = text_ink_bounds(next_text, advance_em, false, false);
                 let next_center = (next_ink.0 + next_ink.1) / 2;
                 let next_left = next_x + staff_len(SP / 2, mag) - next_center + next_ink.0;
                 next_left - dash_pad
@@ -4456,7 +4458,7 @@ fn lyric_verse_moves(
             if above != (lyric.placement == Placement::Above) {
                 continue;
             }
-            let width = text_run_width(&lyric.text, em, false);
+            let width = text_run_width(&lyric.text, em, false, false);
             let centre = *x + SP / 2;
             let (x0, x1) = (centre - width / 2, centre + width / 2);
             if above {
@@ -4579,6 +4581,7 @@ fn place_repeat_marks(
                 x,
                 baseline,
                 repeat_text_em,
+                false,
                 false,
                 align,
                 staff_mag,
@@ -4819,7 +4822,7 @@ fn tempo_run_width(
                     staff_mag,
                 )
             }),
-            None => staff_len(text_run_width(text, text_em, true), staff_mag),
+            None => staff_len(text_run_width(text, text_em, true, false), staff_mag),
         })
         .sum()
 }
@@ -4982,6 +4985,7 @@ fn place_directions(
                     *event_x,
                     y + HARMONY_POS_ABOVE,
                     harmony_em,
+                    false,
                     false,
                     0,
                     staff_mag,
@@ -5196,7 +5200,10 @@ fn place_directions(
         let mut drawn_baseline: Option<i32> = None;
         // A figured bass takes room by its line boxes, not by its ink.
         let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-        let x = shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x);
+        let x = match direction.time {
+            Some(anchor) => crate::timetick::shared_x(&grids[measure], &anchor, measure_x),
+            None => shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x),
+        };
         match &direction.kind {
             DirectionKind::Dynamic {
                 glyph: glyph_opt,
@@ -5353,10 +5360,14 @@ fn place_directions(
                     top,
                 });
             }
-            DirectionKind::StaffText { text, style } => {
-                // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
-                // is normal (`styledef.cpp:1316-1319`).
-                let staff_text_em = text_font_em(spec, style.font_size(), true);
+            DirectionKind::StaffText {
+                text,
+                style,
+                italic,
+            } => {
+                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`).
+                let italic = *italic;
+                let staff_text_em = text_font_em(spec, style.font_size(spec), true);
                 let offset =
                     DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
                 let baseline = offset.baseline(y, STAFF_HEIGHT, below);
@@ -5381,11 +5392,12 @@ fn place_directions(
                         logical,
                         staff_text_adv,
                         spec.printable_width,
+                        italic,
                     ));
                 }
                 let widest = lines
                     .iter()
-                    .map(|line| text_run_width(line, staff_text_adv, false))
+                    .map(|line| text_run_width(line, staff_text_adv, false, italic))
                     .max()
                     .unwrap_or(0);
                 let left = spec.margin_left;
@@ -5402,6 +5414,7 @@ fn place_directions(
                         line_baseline,
                         staff_text_em,
                         false,
+                        italic,
                         0,
                         staff_mag,
                     );
@@ -5424,7 +5437,7 @@ fn place_directions(
                 // margin. Like the long StaffText above, keep it readable
                 // inside the printable area by shifting the centred run left.
                 // The advance width bounds the glyph ink on the right.
-                let half = text_run_width(text, rehearsal_em, true).max(0) / 2;
+                let half = text_run_width(text, rehearsal_em, true, false).max(0) / 2;
                 let left = spec.margin_left;
                 let right = spec.margin_left + spec.printable_width;
                 let mut mark_x = x + offset.dx(staff_mag);
@@ -5442,6 +5455,7 @@ fn place_directions(
                     baseline,
                     rehearsal_em,
                     rehearsal_bold,
+                    false,
                     1,
                     staff_mag,
                 );
@@ -5583,6 +5597,7 @@ fn place_directions(
                     offset.baseline(y, STAFF_HEIGHT, below),
                     harmony_em,
                     false,
+                    false,
                     0,
                     staff_mag,
                 );
@@ -5684,10 +5699,11 @@ fn place_directions(
                             baseline,
                             tempo_em,
                             tempo_bold,
+                            false,
                             0,
                             staff_mag,
                         );
-                        pen += staff_len(text_run_width(&text, tempo_em, true), staff_mag);
+                        pen += staff_len(text_run_width(&text, tempo_em, true, false), staff_mag);
                     }
                 }
                 drawn_baseline = Some(baseline);
@@ -5714,6 +5730,7 @@ fn place_directions(
                     start,
                     &attached[index],
                     spec.dynamics_size.unwrap_or(1.0),
+                    spec.expression_font_size,
                     0,
                     staff_mag,
                 );
@@ -5811,7 +5828,7 @@ fn place_directions(
                 &out.items[start..],
                 dynamic,
                 spec.dynamics_size.unwrap_or(1.0),
-                text_font_em(spec, FreeTextStyle::Expression.font_size(), true),
+                text_font_em(spec, spec.expression_font_size, true),
             );
             let Some(centre) = centre else {
                 continue;
@@ -6722,6 +6739,9 @@ pub fn build_page_with_skylines(
     }
     let glissando_em = text_font_em(spec, crate::glissandos::FONT_SIZE, true);
     crate::glissandos::place(&mut out, &glissandos, glissando_em);
+    // Headers/footers are page-level texts, after the systems in
+    // `Page::scanElements` (`dom/page.cpp:95-110`).
+    crate::header_footer::draw(&mut out, spec, page);
     (out, skylines)
 }
 
@@ -6977,7 +6997,7 @@ mod tests {
         for (name, size) in [
             ("dynamics", DYNAMICS_FONT_SIZE),
             ("staff text", STAFF_TEXT_FONT_SIZE),
-            ("expression", EXPRESSION_FONT_SIZE),
+            ("expression", print.expression_font_size),
             ("system text", SYSTEM_TEXT_FONT_SIZE),
             ("tempo", TEMPO_FONT_SIZE),
             ("tempo symbol", TEMPO_SYMBOL_SIZE),
@@ -7798,9 +7818,9 @@ mod tests {
             "hyphen end {} must clear 'ël' ink {el_left}",
             x + w
         );
-        let (_, ink_right) = text_ink_bounds("No", em, false);
+        let (_, ink_right) = text_ink_bounds("No", em, false, false);
         assert!(
-            ink_right > text_run_width("No", em, false) / 2,
+            ink_right > text_run_width("No", em, false, false) / 2,
             "glyph side bearings are part of the lyric shape"
         );
     }
@@ -7836,10 +7856,10 @@ mod tests {
             Geometry::Rect { x, w, .. } => (x, w),
             _ => panic!("a hyphen is a rectangle"),
         };
-        let left = events[0].0 + SP / 2 - text_run_width("Ré", em, false) / 2
-            + text_ink_bounds("Ré", em, false).1;
-        let right = events[1].0 + SP / 2 - text_run_width("dem", em, false) / 2
-            + text_ink_bounds("dem", em, false).0;
+        let left = events[0].0 + SP / 2 - text_run_width("Ré", em, false, false) / 2
+            + text_ink_bounds("Ré", em, false, false).1;
+        let right = events[1].0 + SP / 2 - text_run_width("dem", em, false, false) / 2
+            + text_ink_bounds("dem", em, false, false).0;
         let centre = x + w / 2;
         assert!(
             (centre - (left + right) / 2).abs() <= SP / 10,
@@ -7889,8 +7909,8 @@ mod tests {
             lyrics: vec![lyric("sed", LyricsSyllabic::End)],
             ..Atom::at_segment(0, AtomKind::Chord, 1)
         };
-        let (l1, r1) = text_ink_bounds("bles", em, false);
-        let (l2, r2) = text_ink_bounds("sed", em, false);
+        let (l1, r1) = text_ink_bounds("bles", em, false, false);
+        let (l2, r2) = text_ink_bounds("sed", em, false, false);
         let x1 = 10 * SP;
         let advance_em = em; // mag 1024 in this test
         let pad = advance_em / 4; // visible margin proportional to text size

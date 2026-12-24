@@ -195,6 +195,11 @@ struct Cli {
     #[arg(long, conflicts_with = "page")]
     svg_systems: bool,
 
+    /// Sortie SVG : dessiner les en-têtes, pieds de page, copyright et numéros
+    /// de page du style (mode page ; absent, le SVG reste identique)
+    #[arg(long)]
+    svg_header_footer: bool,
+
     /// Gravure : écrit la description JSON de la page au lieu du SVG
     #[arg(long)]
     layout_json: bool,
@@ -350,8 +355,12 @@ fn main() -> ExitCode {
         }
     };
 
-    if (cli.svg_outlines || cli.svg_no_background || cli.svg_systems) && to != Some(Format::Svg) {
-        usage_error("--svg-outlines, --svg-no-background et --svg-systems exigent une sortie SVG");
+    if (cli.svg_outlines || cli.svg_no_background || cli.svg_systems || cli.svg_header_footer)
+        && to != Some(Format::Svg)
+    {
+        usage_error(
+            "--svg-outlines, --svg-no-background, --svg-systems et --svg-header-footer exigent une sortie SVG",
+        );
     }
     let render = scoretk::SvgOptions {
         text_outlines: cli.svg_outlines,
@@ -478,6 +487,7 @@ fn main() -> ExitCode {
         hide_empty_staves: cli.hide_empty_staves,
         syllabic_beams: !cli.no_syllabic_beams,
         transpose_semitones: cli.transpose_semitones,
+        header_footer: cli.svg_header_footer,
         ..scoretk::EngraveOptions::default()
     };
     if let Some(size) = cli.verovio_lyric_size {

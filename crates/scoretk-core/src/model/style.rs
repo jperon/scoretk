@@ -140,13 +140,66 @@ pub struct StyleSettings {
     pub composer_font_size: f64,
     /// Taille de police du style « lyricist » (`lyricistFontSize`).
     pub lyricist_font_size: f64,
+    /// Expression text size in points (`expressionFontSize`,
+    /// `styledef.cpp:1129`; 11 before MuseScore 3.02).
+    pub expression_font_size: f64,
     /// Taille de police du style « frame » (`frameFontSize`).
     pub frame_font_size: f64,
     /// Taille de police du style « instrument_excerpt ».
     pub instrument_excerpt_font_size: f64,
     /// Taille de police du pied de page (`footerFontSize`), utilisée pour le
-    /// crédit `rights` du copyright.
+    /// crédit `rights` du copyright et pour le texte de pied de page
+    /// (`styledef.cpp:1564`).
     pub footer_font_size: f64,
+    /// Page headers, footers, copyright and page-number styles
+    /// (`styledef.cpp:464-466,593-611,1547-1611`).
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:464-466,593-611,
+    // 1547-1611` and `engraving/rw/compat/compatutils.cpp:773-818`.
+    pub show_header: bool,
+    pub header_first_page: bool,
+    pub header_odd_even: bool,
+    pub even_header_l: String,
+    pub even_header_c: String,
+    pub even_header_r: String,
+    pub odd_header_l: String,
+    pub odd_header_c: String,
+    pub odd_header_r: String,
+    pub header_font_size: f64,
+    pub header_font_style: u8,
+    pub header_line_spacing: f64,
+    pub header_font_spatium_dependent: bool,
+    pub header_offset_x_mm: f64,
+    pub header_offset_y_mm: f64,
+    pub show_footer: bool,
+    pub footer_first_page: bool,
+    pub footer_odd_even: bool,
+    pub even_footer_l: String,
+    pub even_footer_c: String,
+    pub even_footer_r: String,
+    pub odd_footer_l: String,
+    pub odd_footer_c: String,
+    pub odd_footer_r: String,
+    pub footer_font_style: u8,
+    pub footer_line_spacing: f64,
+    pub footer_font_spatium_dependent: bool,
+    pub footer_offset_x_mm: f64,
+    pub footer_offset_y_mm: f64,
+    pub copyright_font_size: f64,
+    pub copyright_font_style: u8,
+    pub copyright_line_spacing: f64,
+    pub copyright_font_spatium_dependent: bool,
+    pub copyright_offset_x_mm: f64,
+    pub copyright_offset_y_mm: f64,
+    pub page_number_font_size: f64,
+    pub page_number_font_style: u8,
+    pub page_number_line_spacing: f64,
+    pub page_number_font_spatium_dependent: bool,
+    pub page_number_offset_x_mm: f64,
+    pub page_number_offset_y_mm: f64,
+    pub show_page_number: bool,
+    pub show_page_number_one: bool,
+    pub page_number_odd_even: bool,
+    pub staff_header_footer_padding_sp: f64,
     /// `y` of `dynamicsPosAbove`, from the top line.
     pub dynamics_pos_above_sp: f64,
     /// `y` of `dynamicsPosBelow`, from the bottom line.
@@ -550,11 +603,83 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
+            expression_font_size: 10.0,
             // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
             // (`styledef.cpp:1433`).
             frame_font_size: if legacy { 12.0 } else { 10.0 },
             instrument_excerpt_font_size: 18.0,
-            footer_font_size: 8.0,
+            // `styledef.cpp:1564`: 9 pt in 4.x; legacy v1-v3 files use 8 pt.
+            footer_font_size: if legacy { 8.0 } else { 9.0 },
+            // `styledef.cpp:464-466,593-611,1547-1611`.
+            show_header: !legacy,
+            header_first_page: false,
+            header_odd_even: true,
+            even_header_l: if legacy {
+                String::new()
+            } else {
+                "$p".to_owned()
+            },
+            even_header_c: String::new(),
+            even_header_r: String::new(),
+            odd_header_l: String::new(),
+            odd_header_c: String::new(),
+            odd_header_r: if legacy {
+                String::new()
+            } else {
+                "$p".to_owned()
+            },
+            header_font_size: if legacy { 8.0 } else { 9.0 },
+            header_font_style: 0,
+            header_line_spacing: 1.0,
+            header_font_spatium_dependent: false,
+            header_offset_x_mm: 0.0,
+            header_offset_y_mm: 0.0,
+            show_footer: true,
+            footer_first_page: true,
+            footer_odd_even: true,
+            even_footer_l: if legacy {
+                "$p".to_owned()
+            } else {
+                String::new()
+            },
+            even_footer_c: if legacy {
+                "$:copyright:".to_owned()
+            } else {
+                "$C".to_owned()
+            },
+            even_footer_r: String::new(),
+            odd_footer_l: String::new(),
+            odd_footer_c: if legacy {
+                "$:copyright:".to_owned()
+            } else {
+                "$C".to_owned()
+            },
+            odd_footer_r: if legacy {
+                "$p".to_owned()
+            } else {
+                String::new()
+            },
+            footer_font_style: 0,
+            footer_line_spacing: 1.0,
+            footer_font_spatium_dependent: false,
+            footer_offset_x_mm: 0.0,
+            footer_offset_y_mm: if legacy { 5.0 } else { 0.0 },
+            copyright_font_size: if legacy { 8.0 } else { 9.0 },
+            copyright_font_style: 0,
+            copyright_line_spacing: 1.0,
+            copyright_font_spatium_dependent: false,
+            copyright_offset_x_mm: 0.0,
+            copyright_offset_y_mm: if legacy { 5.0 } else { 0.0 },
+            page_number_font_size: if legacy { 8.0 } else { 11.0 },
+            page_number_font_style: if legacy { 0 } else { 1 },
+            page_number_line_spacing: 1.0,
+            page_number_font_spatium_dependent: false,
+            page_number_offset_x_mm: 0.0,
+            page_number_offset_y_mm: if legacy { 5.0 } else { 0.0 },
+            show_page_number: true,
+            show_page_number_one: false,
+            page_number_odd_even: true,
+            staff_header_footer_padding_sp: 1.0,
             dynamics_pos_above_sp: -1.0,
             dynamics_pos_below_sp: 2.0,
             hairpin_positions: HairpinPositions::default(),
@@ -753,10 +878,12 @@ impl StyleSettings {
             "composerFontSize" => Self::set_number(&mut self.composer_font_size, value),
             "lyricistFontSize" => Self::set_number(&mut self.lyricist_font_size, value),
             "frameFontSize" => Self::set_number(&mut self.frame_font_size, value),
+            "expressionFontSize" => Self::set_positive(&mut self.expression_font_size, value),
             "instrumentExcerptFontSize" => {
                 Self::set_number(&mut self.instrument_excerpt_font_size, value);
             }
-            "footerFontSize" => Self::set_number(&mut self.footer_font_size, value),
+            // Page headers/footers (`style_header_footer.rs`).
+            _ if self.set_header_footer_value(name, value) => {}
             "hairpinHeight" => Self::set_positive(&mut self.hairpin_height_sp, value),
             "dynamicsSize" => {
                 if let Ok(v) = value.trim().parse::<f64>() {

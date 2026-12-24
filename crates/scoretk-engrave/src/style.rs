@@ -121,7 +121,7 @@ pub const MEASURE_NUMBER_FONT_SIZE: f64 = 8.0;
 /// Multi-measure rest range (`mmRestRangeFontSize` 8 pt and not spatium
 /// dependent, `styledef.cpp:1254-1255`; `mmRestRangeVPlacement` is BELOW,
 /// `:1261`, with `mmRestRangePosBelow` y = 1 sp, `:1259`). The range style is
-/// italic upstream; the Edwin subset only carries upright and bold faces.
+/// italic (`:1256`).
 pub const MM_REST_RANGE_FONT_SIZE: f64 = 8.0;
 pub const MM_REST_RANGE_POS_BELOW: i32 = SP;
 /// Rehearsal marks (`rehearsalMarkFontSize` 14 pt, `styledef.cpp:1363`;
@@ -173,10 +173,8 @@ pub const TEMPO_POS_BELOW: i32 = 3 * SP;
 pub const STAFF_TEXT_FONT_SIZE: f64 = 10.0;
 pub const STAFF_TEXT_POS_ABOVE: i32 = -SP;
 pub const STAFF_TEXT_POS_BELOW: i32 = 5 * SP / 2;
-/// Expression text (`expressionFontSize` 11 pt, `styledef.cpp:1131`) and
-/// system text (`systemTextFontSize` 10 pt, `:1293`): both spatium-dependent
-/// like the staff text above.
-pub const EXPRESSION_FONT_SIZE: f64 = 11.0;
+/// System text (`systemTextFontSize` 10 pt, `styledef.cpp:1291`),
+/// spatium-dependent like the staff text above.
 pub const SYSTEM_TEXT_FONT_SIZE: f64 = 10.0;
 /// Lyric text (`lyricsOddFontSize` 10 pt, `engraving/style/styledef.cpp:878`;
 /// the MuseScore 4.7.4 default lyricist style size). With `harmonyFontSize`

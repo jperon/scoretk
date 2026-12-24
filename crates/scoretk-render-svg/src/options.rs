@@ -53,10 +53,14 @@ impl Default for SvgOptions {
 /// with y downwards. Empty when the subset has no such character.
 ///
 /// Same scaling as the raster backend (`scoretk-render-raster`,
-/// `Geometry::Text`): each delta is truncated on its own, and italic text
-/// keeps the upright outline since the subset carries no italic face.
-pub(crate) fn text_edges(codepoint: u16, size: i32, bold: bool) -> impl Iterator<Item = Edge32> {
-    let edges = text_glyph(codepoint, bold).map_or(&TEXT_EDGES[..0], |glyph| {
+/// `Geometry::Text`): each delta is truncated on its own.
+pub(crate) fn text_edges(
+    codepoint: u16,
+    size: i32,
+    bold: bool,
+    italic: bool,
+) -> impl Iterator<Item = Edge32> {
+    let edges = text_glyph(codepoint, bold, italic).map_or(&TEXT_EDGES[..0], |glyph| {
         let start = usize::from(glyph.edges.0);
         &TEXT_EDGES[start..start + usize::from(glyph.edges.1)]
     });
@@ -97,8 +101,9 @@ pub(crate) fn write_text_outline(
     (x, y): (i32, i32),
     size: i32,
     bold: bool,
+    italic: bool,
 ) {
-    let glyph = text_glyph(codepoint, bold);
+    let glyph = text_glyph(codepoint, bold, italic);
     if glyph.is_none() && is_blank(codepoint) {
         return;
     }
@@ -112,7 +117,7 @@ pub(crate) fn write_text_outline(
     }
     out.push_str(" d=\"");
     let mut drawn = false;
-    for edge in text_edges(codepoint, size, bold) {
+    for edge in text_edges(codepoint, size, bold, italic) {
         drawn = true;
         let _ = match edge {
             Edge32::Move((x, y)) => write!(out, "M{x},{y}"),
@@ -436,7 +441,7 @@ pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
             bold,
             italic,
         } => {
-            // A viewer may slant `<text>`; the outlines stay upright. A third
+            // A viewer without the italic face slants an upright one. A third
             // of the height covers an oblique of up to 18 degrees.
             let slanted = italic && !options.text_outlines;
             let mut add = |(px, py): (i32, i32)| {
@@ -445,7 +450,7 @@ pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
                     ink.point(x + px - py / 3, y + py);
                 }
             };
-            for edge in text_edges(codepoint, size, bold) {
+            for edge in text_edges(codepoint, size, bold, italic) {
                 match edge {
                     Edge32::Move(point) | Edge32::Line(point) => add(point),
                     Edge32::Quad(control, point) => {
@@ -457,7 +462,7 @@ pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
             // A `<text>` character missing from the subset is still drawn by
             // the viewer: reserve the em box of its layout advance.
             if !options.text_outlines
-                && text_glyph(codepoint, bold).is_none()
+                && text_glyph(codepoint, bold, italic).is_none()
                 && !is_blank(codepoint)
             {
                 ink.span((x, x + size / 2), (y - size, y + size / 4));

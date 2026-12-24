@@ -42,7 +42,7 @@ convert_one() {
       continue
     fi
     if ! timeout 10 prlimit --as=2000000000 "$SCORETK" "$src" -o "$dest" \
-        --page "$page" >/dev/null 2>&1 || [[ ! -s "$dest" ]]; then
+        --page "$page" --svg-header-footer >/dev/null 2>&1 || [[ ! -s "$dest" ]]; then
       rm -f "$dest"
       break
     fi

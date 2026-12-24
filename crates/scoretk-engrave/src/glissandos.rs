@@ -531,12 +531,12 @@ fn draw(out: &mut DisplayList, half: &Half, segment: Segment, em: i32) {
         return;
     };
     let em = staff_len(em, half.mag);
-    let (left, right) = text_ink_bounds(text, em, false);
+    let (left, right) = text_ink_bounds(text, em, false, true);
     // Skipped when longer than the line.
     if right - left >= length {
         return;
     }
-    let descender = text_descent(text, em);
+    let descender = text_descent(text, em, true);
     let raise = match half.glissando.kind {
         GlissandoType::Wavy => SP * 4 / 10,
         GlissandoType::Straight(_) => SP / 10,
@@ -555,7 +555,7 @@ fn draw(out: &mut DisplayList, half: &Half, segment: Segment, em: i32) {
             false,
             true,
         ));
-        pen += text_run_width(text_of(codepoint).as_str(), em, false);
+        pen += text_run_width(text_of(codepoint).as_str(), em, false, true);
     }
 }
 

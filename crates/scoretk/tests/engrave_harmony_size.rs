@@ -99,7 +99,8 @@ fn svg_text_runs(svg: &str, class: &str) -> Vec<TextRun> {
             continue;
         };
         let bold = attribute(head, "font-weight").as_deref() == Some("700");
-        let Some(glyph) = text_glyph(u16::try_from(codepoint).unwrap_or(u16::MAX), bold) else {
+        let Some(glyph) = text_glyph(u16::try_from(codepoint).unwrap_or(u16::MAX), bold, false)
+        else {
             continue;
         };
         let scale = size as f64 / f64::from(UPEM);

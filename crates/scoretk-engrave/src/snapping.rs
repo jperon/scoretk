@@ -34,7 +34,7 @@ use scoretk_smufl::text_glyph;
 use crate::display::{DisplayItem, DisplayList, Geometry};
 use crate::hairpins::{Attached, DrawnHairpin, SnapBefore};
 use crate::layout::staff_len;
-use crate::style::{EXPRESSION_FONT_SIZE, SP};
+use crate::style::SP;
 
 /// Half the x-height of a dynamic, at scale 1 (`yOpticalCenter`).
 const DYNAMIC_HALF_X_HEIGHT: f64 = 0.46;
@@ -59,8 +59,8 @@ pub(crate) fn optical_centre(
     let half = if dynamic {
         (DYNAMIC_HALF_X_HEIGHT * dynamics_size * f64::from(SP)) as i32
     } else {
-        // Edwin's upright `x`: the subset has no italic metrics.
-        text_glyph(u16::from(b'x'), false).map_or(0, |glyph| {
+        // `expressionFontStyle` is italic (`styledef.cpp:1132`).
+        text_glyph(u16::from(b'x'), false, true).map_or(0, |glyph| {
             i32::from(glyph.bbox[3]) * expression_em / 1000 / 2
         })
     };
@@ -84,6 +84,7 @@ pub(crate) fn place_beside(
     start: usize,
     dynamic: &Attached,
     symbol_scale: f64,
+    expression_font_size: f64,
     offset_x: i32,
     staff_mag: i32,
 ) {
@@ -94,7 +95,7 @@ pub(crate) fn place_beside(
         return;
     };
     let distance = if dynamic.forte { 0.2 } else { 0.5 };
-    let scale = 0.5 * (symbol_scale + EXPRESSION_FONT_SIZE / 10.0);
+    let scale = 0.5 * (symbol_scale + expression_font_size / 10.0);
     let padding = staff_len((distance * scale * f64::from(SP)) as i32, staff_mag);
     let dx = right + padding - (left + offset_x);
     for item in &mut out.items[start..] {

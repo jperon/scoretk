@@ -327,20 +327,20 @@ fn marker_text(kind: MarkerType, text: &str) -> String {
 /// differ only by their point size (all spatium-dependent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FreeTextStyle {
-    /// `staffTextFontSize` 10 pt (`styledef.cpp:1313`).
+    /// `staffTextFontSize` 10 pt (`styledef.cpp:1311`).
     Staff,
-    /// `expressionFontSize` 11 pt (`styledef.cpp:1131`).
+    /// `expressionFontSize`, 10 pt by default (`styledef.cpp:1129`).
     Expression,
-    /// `systemTextFontSize` 10 pt (`styledef.cpp:1293`).
+    /// `systemTextFontSize` 10 pt (`styledef.cpp:1291`).
     System,
 }
 
 impl FreeTextStyle {
     /// Point size of the MuseScore text style, spatium-dependent in every case.
-    pub(crate) fn font_size(self) -> f64 {
+    pub(crate) fn font_size(self, spec: &PageSpec) -> f64 {
         match self {
             Self::Staff => crate::style::STAFF_TEXT_FONT_SIZE,
-            Self::Expression => crate::style::EXPRESSION_FONT_SIZE,
+            Self::Expression => spec.expression_font_size,
             Self::System => crate::style::SYSTEM_TEXT_FONT_SIZE,
         }
     }
@@ -380,9 +380,14 @@ pub enum DirectionKind {
     FiguredBass(FiguredBass, i32),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
-    /// MuseScore style that sets its point size (10, 11 or 10 pt,
-    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent.
-    StaffText { text: String, style: FreeTextStyle },
+    /// MuseScore style that sets its point size (10 pt by default,
+    /// `styledef.cpp:1311,1129,1291`), all spatium-dependent.
+    StaffText {
+        text: String,
+        style: FreeTextStyle,
+        /// Drawn and measured with the italic face.
+        italic: bool,
+    },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
     /// LilyPond `ChordNames` line: those labels share one baseline instead
@@ -432,6 +437,10 @@ pub struct DirectionAtom {
     /// it) and is part of the shape measured by autoplace
     /// (`dom/textbase.cpp:2970`, `autoplace.cpp:76-120`).
     pub offset: Option<(i32, i32)>,
+    /// Position inside a chord/rest span when the annotation hangs on a
+    /// `TimeTick` segment (`MeasureLayout::layoutTimeTickAnchors`,
+    /// `measurelayout.cpp:3038-3082`).
+    pub time: Option<crate::timetick::Anchor>,
 }
 
 /// Converts a model offset in staff spaces to fixed units of a staff space.
@@ -645,6 +654,7 @@ impl Default for MeasureAtom {
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
             segment_text_minima: Vec::new(),
+            timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
             repeat_marks: Vec::new(),
             directions: Vec::new(),
@@ -794,6 +804,9 @@ pub struct MeasureAtom {
     /// system (`SystemPlan::min_scale`) may shrink the note demand but never
     /// this one, so two syllables or two chord names can never touch.
     pub segment_text_minima: Vec<i32>,
+    /// Timing of segments anchored at an instant without a chord/rest
+    /// (`crate::timetick`); empty for an ordinary measure.
+    pub timing: crate::timetick::SegmentTiming,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
     /// Key change at the measure start: a system header takes it over (see
@@ -2377,7 +2390,7 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
                 continue;
             };
             for lyrics in &chord_rest.lyrics {
-                widths[0] = widths[0].max(text_width(&lyrics.text, lyric_em, false));
+                widths[0] = widths[0].max(text_width(&lyrics.text, lyric_em, false, false));
             }
         }
     }
@@ -2407,10 +2420,10 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
             // the Edwin *ink* box, not the sum of advances. Reserving the
             // advance let 'm' overhang the gap and left two labels touching.
             let width = if index == 1 {
-                let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+                let (left, right) = crate::layout::text_ink_bounds(text, em, false, false);
                 (right - left).max(0)
             } else {
-                text_width(text, em, false)
+                text_width(text, em, false, false)
             };
             widths[index] = widths[index].max(width);
         }
@@ -2432,7 +2445,7 @@ fn harmony_annotation_width(segment: &scoretk_core::model::Segment, em: i32) -> 
             } else {
                 harmony.text.as_str()
             };
-            let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+            let (left, right) = crate::layout::text_ink_bounds(text, em, false, false);
             width = width.max((right - left).max(0));
         }
     }
@@ -2595,8 +2608,8 @@ fn stanza_shape_extra(stanza: Option<&str>, em: i32) -> i32 {
     if label.is_empty() {
         return 0;
     }
-    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false);
-    (LYRIC_WORD_SPACE + text_width(label, em, false) - ink_left).max(0)
+    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false, false);
+    (LYRIC_WORD_SPACE + text_width(label, em, false, false) - ink_left).max(0)
 }
 
 /// Width of one verse's syllable on a segment, measured with the real Edwin
@@ -2612,7 +2625,7 @@ fn lyric_shape_widths(
     let mut shapes: Vec<(usize, i32, i32, LyricsSyllabic, i32)> = Vec::new();
     for event in events {
         for lyric in &event.lyrics {
-            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
+            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false, false);
             let width = (right - left).max(0);
             let extra = stanza_shape_extra(lyric.stanza.as_deref(), lyric_em);
             if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
@@ -3527,6 +3540,8 @@ fn compute_staff(
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
         let mut segment_minima = Vec::with_capacity(measure.segments.len());
         let mut segment_text_minima = Vec::with_capacity(measure.segments.len());
+        let mut timing = crate::timetick::SegmentTiming::default();
+        let boundaries = crate::timetick::measure_boundaries(score, measure);
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
@@ -3750,6 +3765,14 @@ fn compute_staff(
             // shared x and it belongs to the staff of its track
             // (`engraving/dom/segment.h`, `horizontalspacing.cpp:262-327`).
             // Invisible annotations are not drawn (`ExportMusicXml::canWrite`).
+            // A TimeTick segment carries no width (`Segment::isActive`,
+            // `dom/segment.h:135`); `MeasureLayout::layoutTimeTickAnchors`
+            // (`measurelayout.cpp:3038-3082`) places its items inside the
+            // reference chord/rest segment's span.
+            let time_anchor = (segment.kind == SegmentType::TimeTick)
+                .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
+                .flatten();
+            let directions_before = directions.len();
             for annotation in &segment.annotations {
                 if annotation.track().staff().index() != staff_index
                     || !annotation.annotation.visible()
@@ -3791,6 +3814,7 @@ fn compute_staff(
                                 placement: dynamic.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3819,6 +3843,7 @@ fn compute_staff(
                                 placement: tempo.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3838,6 +3863,9 @@ fn compute_staff(
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: String::from(text),
+                                    italic: crate::italic_text::drawn_italic(
+                                        &annotation.annotation,
+                                    ),
                                     style,
                                 },
                                 x,
@@ -3845,6 +3873,7 @@ fn compute_staff(
                                 placement: annotation.annotation.placement(),
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3863,6 +3892,7 @@ fn compute_staff(
                                 placement: mark.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3913,6 +3943,7 @@ fn compute_staff(
                             placement: fermata.placement,
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
+                            time: None,
                         });
                     }
                     // MuseScore draws a Harmony through `TLayout::layoutHarmony`
@@ -3936,6 +3967,7 @@ fn compute_staff(
                                 placement: harmony.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
+                                time: None,
                             });
                         }
                     }
@@ -3950,10 +3982,28 @@ fn compute_staff(
                             placement: annotation.annotation.placement(),
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
+                            time: None,
                         });
                     }
                     _ => {}
                 }
+            }
+            if let Some(anchor) = time_anchor {
+                let reference_base = segment_bases
+                    .get(usize::from(anchor.reference))
+                    .copied()
+                    .unwrap_or(x);
+                let time_x = crate::timetick::interpolated_x(reference_base, x, &anchor);
+                for direction in &mut directions[directions_before..] {
+                    direction.time = Some(anchor);
+                    direction.x = time_x;
+                }
+                timing.time_ticks.push(seg);
+                continue;
+            }
+            if segment.kind == SegmentType::TimeTick {
+                timing.time_ticks.push(seg);
+                continue;
             }
             if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
                 repeat_placed = true;
@@ -4037,8 +4087,17 @@ fn compute_staff(
                 let has_shown_chord_rest = segment.iter_elements().any(|(track, item)| {
                     staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
                 });
+                // An annotation-only `ChordRest` segment is active in
+                // MuseScore: `Segment::allElementsInvisible` is always false
+                // for a ChordRest segment (`dom/segment.cpp:1360-1368`), so
+                // `HorizontalSpacing` keeps it and gives it a duration spring
+                // (`horizontalspacing.cpp:262-331`). A segment with neither a
+                // shown chord/rest nor an annotation keeps its old behaviour.
                 if !has_shown_chord_rest {
-                    continue;
+                    if segment.annotations.is_empty() {
+                        continue;
+                    }
+                    timing.annotation_chords.push(seg);
                 }
                 // // Port of `computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:748-781`): one stretch per
@@ -4056,12 +4115,7 @@ fn compute_staff(
                 let next_tick = measure
                     .segments
                     .iter()
-                    .filter(|segment| segment.kind == SegmentType::ChordRest)
-                    .filter(|segment| {
-                        segment.iter_elements().any(|(track, item)| {
-                            staff_shown(track) && matches!(item, SegmentItem::ChordRest(_))
-                        })
-                    })
+                    .filter(|segment| crate::timetick::is_duration_boundary(segment, score))
                     .map(|segment| (segment.tick - measure.start_tick).ticks(1920) as i32)
                     .filter(|&next| next > tick)
                     .min()
@@ -4090,7 +4144,36 @@ fn compute_staff(
                     .min()
                     .unwrap_or(measure_ticks);
                 let slope = style.measure_spacing;
-                let seg_stretch = if shortest == seg_ticks {
+                // An annotation-only segment has no chord/rest, so
+                // `shortestChordRest()` is the measure duration and the
+                // polyrhythm branch of `computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:748-781`) compares the previous
+                // chord/rest. An ordinary segment keeps its existing rule.
+                let annotation_only = !has_shown_chord_rest;
+                let seg_stretch = if annotation_only {
+                    let prev = measure.segments[..segment_number]
+                        .iter()
+                        .rev()
+                        .find(|segment| segment.kind == SegmentType::ChordRest);
+                    if shortest == seg_ticks {
+                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
+                    } else if let Some(prev) = prev {
+                        let prev_shortest =
+                            crate::timetick::shortest_chord_rest(score, prev, measure_ticks);
+                        let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
+                        let prev_has_adjacent = prev_shortest == prev_ticks;
+                        if !prev_has_adjacent && prev_shortest < shortest {
+                            crate::spacing::duration_stretch(slope, prev_shortest, 480) * seg_ticks
+                                / prev_shortest
+                        } else {
+                            crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                                / shortest
+                        }
+                    } else {
+                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                            / shortest
+                    }
+                } else if shortest == seg_ticks {
                     crate::spacing::duration_stretch(slope, seg_ticks, 480)
                 } else {
                     crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
@@ -5384,6 +5467,7 @@ fn compute_staff(
                                 placement: breath.placement,
                                 measure: ordinal,
                                 offset: None,
+                                time: None,
                             });
                         }
                     }
@@ -5558,6 +5642,7 @@ fn compute_staff(
             segment_bases,
             segment_minima,
             segment_text_minima,
+            timing,
             header_width: 0,
             repeat_marks: Vec::new(),
             directions,
@@ -5697,9 +5782,13 @@ pub(crate) fn inject_system_directions(
             let Some(measure) = score.measures.get(atom.ordinal) else {
                 continue;
             };
+            let boundaries = crate::timetick::measure_boundaries(score, measure);
             for (number, segment) in measure.segments.iter().enumerate() {
                 let seg = number as u16;
                 let x = atom.segment_bases.get(number).copied().unwrap_or(0);
+                let time = (segment.kind == SegmentType::TimeTick)
+                    .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
+                    .flatten();
                 for annotation in &segment.annotations {
                     let staff = annotation.track().staff();
                     // `visible_staves` holds positions in the engraver's staff
@@ -5735,6 +5824,7 @@ pub(crate) fn inject_system_directions(
                             placement,
                             measure: atom.ordinal,
                             offset: None,
+                            time,
                         });
                     }
                 }
@@ -6298,8 +6388,8 @@ mod tests {
         // with them, not with the style's fixed 10 pt em as before.
         let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
         let em = crate::layout::lyric_em(&spec);
-        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false, false);
         let needed = lyric_pair_distance(
             LyricsSyllabic::Single,
             r1 - l1,
@@ -6497,8 +6587,8 @@ mod tests {
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
         let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
         let natural = lyric_pair_distance(
             LyricsSyllabic::Single,
             r1 - l1,
@@ -6547,8 +6637,8 @@ mod tests {
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
         let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
         let one_space = (r1 - l1 + r2 - l2) / 2 + SP;
         let minimum = atoms[0].segment_minima.last().copied().unwrap_or(0);
         assert!(
@@ -6623,8 +6713,8 @@ mod tests {
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false, false);
         let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style, 1.0, em);
         assert!(
             lyric_gap >= needed,

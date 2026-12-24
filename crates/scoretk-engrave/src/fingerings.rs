@@ -62,7 +62,7 @@ fn characters(fingering: &Fingering) -> Option<String> {
         && text.chars().all(|c| {
             u16::try_from(c)
                 .ok()
-                .and_then(|codepoint| text_glyph(codepoint, false))
+                .and_then(|codepoint| text_glyph(codepoint, false, false))
                 .is_some()
         });
     drawable.then_some(text)
@@ -109,11 +109,11 @@ struct Pending<'a> {
 /// The ink of a text around its origin: `(left, right, height, shift)`,
 /// `shift` going from the centre of the ink down to the baseline.
 fn ink(text: &str, em_x: i32, em: i32) -> (i32, i32, i32, i32) {
-    let (left, right) = crate::layout::text_ink_bounds(text, em_x, false);
+    let (left, right) = crate::layout::text_ink_bounds(text, em_x, false, false);
     let glyphs = text
         .chars()
         .filter_map(|c| u16::try_from(c).ok())
-        .filter_map(|c| text_glyph(c, false));
+        .filter_map(|c| text_glyph(c, false, false));
     let (mut top, mut bottom) = (i32::MIN, i32::MAX);
     for glyph in glyphs {
         top = top.max(units_to_fixed(glyph.bbox[3]) * em / (4 * SP));
@@ -280,7 +280,7 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
             false,
             false,
         ));
-        pen += text_advance(codepoint, em_x, false);
+        pen += text_advance(codepoint, em_x, false, false);
     }
     out.set_note(None);
 }

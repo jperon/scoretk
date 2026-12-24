@@ -149,7 +149,7 @@ fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
             // element per glyph keeps the pen positions and widths identical
             // to the display list (no kerning or ligatures are applied).
             if options.text_outlines {
-                options::write_text_outline(out, class, codepoint, (x, y), size, bold);
+                options::write_text_outline(out, class, codepoint, (x, y), size, bold, italic);
             } else if let Some(character) = char::from_u32(u32::from(codepoint)) {
                 let _ = write!(
                     out,

@@ -328,7 +328,7 @@ mod tests {
         let scaled = (em as f64 * screen.text_scale) as i32;
         let title = "A rather long title with several words";
         assert!(
-            crate::layout::text_run_width(title, scaled, false) < screen.printable_width,
+            crate::layout::text_run_width(title, scaled, false, false) < screen.printable_width,
             "title still wider than the screen"
         );
     }
