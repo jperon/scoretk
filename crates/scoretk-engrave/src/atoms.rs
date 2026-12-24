@@ -36,8 +36,9 @@ use scoretk_core::model::{
     AccidentalState, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, BreathType,
     ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering, Fraction,
     GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType, Ornament,
-    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection,
-    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
+    Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType, StaffId,
+    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -360,7 +361,7 @@ impl FreeTextStyle {
 /// The other families are added by their own steps; all share the segment
 /// anchor, so one tick has one x for every direction as for every note
 /// (`horizontalspacing.cpp:262-327`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DirectionKind {
     /// A `<dynamics>` direction: a simple SMuFL glyph, or custom text markup.
     Dynamic {
@@ -389,9 +390,10 @@ pub enum DirectionKind {
     /// MuseScore style that sets its point size (10 pt by default,
     /// `styledef.cpp:1311,1129,1291`), all spatium-dependent.
     StaffText {
-        text: String,
+        text: RichText,
         style: FreeTextStyle,
-        /// Drawn and measured with the italic face.
+        /// Base italic of the annotation style (the fragments already carry
+        /// their own `<i>`/`</i>` state).
         italic: bool,
     },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
@@ -426,7 +428,7 @@ pub enum FermataAnchor {
 }
 
 /// One direction of a measure atom.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DirectionAtom {
     pub kind: DirectionKind,
     /// x offset from the beginning of the measure, in fixed staff spaces.
@@ -717,7 +719,7 @@ impl Atom {
 pub struct BarCode(pub u8);
 
 /// One measure, reduced to numbers and glyph names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MeasureAtom {
     pub number: usize,
     /// Measure number as MuseScore counts it (0-based, `Measure::no()`):
@@ -3699,8 +3701,14 @@ fn compute_staff(
                     Annotation::StaffText(_)
                     | Annotation::Expression(_)
                     | Annotation::SystemText(_) => {
-                        let text = annotation.annotation.text();
-                        if !text.is_empty() {
+                        let rich = match &annotation.annotation {
+                            Annotation::StaffText(value) | Annotation::Expression(value) => {
+                                &value.text
+                            }
+                            Annotation::SystemText(value) => &value.text,
+                            _ => unreachable!(),
+                        };
+                        if !rich.is_empty() {
                             let style = match &annotation.annotation {
                                 Annotation::Expression(_) => FreeTextStyle::Expression,
                                 Annotation::SystemText(_) => FreeTextStyle::System,
@@ -3708,7 +3716,7 @@ fn compute_staff(
                             };
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
-                                    text: String::from(text),
+                                    text: rich.clone(),
                                     italic: crate::italic_text::drawn_italic(
                                         &annotation.annotation,
                                     ),

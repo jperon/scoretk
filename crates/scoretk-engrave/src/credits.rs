@@ -34,17 +34,17 @@
 //! least one em. The returned boxes drive both the drawing pass and the
 //! height reserved for the frame.
 
-use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use scoretk_core::model::{Credit, CreditJustify, CreditStyle};
 
-use crate::layout::{text_cap_height, text_em, text_ink_bounds, text_run_width, PageSpec};
+use crate::layout::{text_cap_height, text_em, PageSpec};
 use crate::style::SP;
 
 /// One drawn line of a credit, in page coordinates (1/1024 staff space).
 pub(crate) struct CreditLine {
-    pub text: String,
+    /// Styled glyph runs, advances and ink box of the line.
+    pub line: crate::rich_text::Line,
     /// Left edge, centre or right edge of the line, according to `align`.
     pub x: i32,
     /// Top of the text box; the baseline is `y + cap height`.
@@ -52,7 +52,6 @@ pub(crate) struct CreditLine {
     pub em: i32,
     /// 0 = left, 1 = centre, 2 = right (same convention as `place_text`).
     pub align: u8,
-    pub bold: bool,
 }
 
 /// One bottom-aligned credit that had to be moved below a top-aligned one.
@@ -89,7 +88,7 @@ pub(crate) fn frame_text_em(spec: &PageSpec, font_size: f64) -> i32 {
 
 /// One wrapped line of a block, `y` below the block's top.
 struct BlockLine {
-    text: String,
+    line: crate::rich_text::Line,
     em: i32,
     y: i32,
 }
@@ -110,7 +109,6 @@ struct Block {
     /// independently from the frame top (`yoff = topMargin - bb.top()`), so
     /// it must not be pushed below a preceding title.
     own_top: bool,
-    bold: bool,
 }
 
 impl Block {
@@ -122,14 +120,13 @@ impl Block {
     fn line_x_range(&self, line: &BlockLine, spec: &PageSpec) -> (i32, i32) {
         let centre = spec.margin_left + spec.printable_width / 2;
         let right = spec.margin_left + spec.printable_width;
-        let width = text_run_width(&line.text, line.em, self.bold, false);
+        let width = line.line.advance;
         let pen = match self.align {
             1 => centre - width / 2,
             2 => right - width,
             _ => spec.margin_left,
         };
-        let (ink_left, ink_right) = text_ink_bounds(&line.text, line.em, self.bold, false);
-        (pen + ink_left, pen + ink_right)
+        (pen + line.line.ink_left, pen + line.line.ink_right)
     }
 
     /// Horizontal ink interval of the whole block, at the page's margins.
@@ -157,123 +154,29 @@ fn justify_align(justify: CreditJustify) -> u8 {
     }
 }
 
-/// Splits one logical line so that every output line fits `max_width`.
-/// Also used by the staff-text placement to keep a long annotation inside
-/// the page (`layout.rs`).
-pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32, italic: bool) -> Vec<String> {
-    wrap_line_weighted(line, em, max_width, false, italic)
-}
-
-fn wrap_line_weighted(
-    line: &str,
-    em: i32,
-    max_width: i32,
-    bold: bool,
-    italic: bool,
-) -> Vec<String> {
-    let line = line.trim_end();
-    if line.trim().is_empty() {
-        return Vec::new();
-    }
-    if max_width <= 0 || text_run_width(line, em, bold, italic) <= max_width {
-        return alloc::vec![line.to_string()];
-    }
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for word in line.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            let mut candidate = current.clone();
-            candidate.push(' ');
-            candidate.push_str(word);
-            candidate
-        };
-        if text_run_width(&candidate, em, bold, italic) <= max_width {
-            current = candidate;
-            continue;
-        }
-        if !current.is_empty() {
-            out.push(core::mem::take(&mut current));
-        }
-        if text_run_width(word, em, bold, italic) <= max_width {
-            current = word.to_string();
-            continue;
-        }
-        // A single word longer than the page: break it on a character
-        // boundary so no line can overflow the printable width.
-        let mut chunk = String::new();
-        for character in word.chars() {
-            let mut candidate = chunk.clone();
-            candidate.push(character);
-            if !chunk.is_empty() && text_run_width(&candidate, em, bold, italic) > max_width {
-                out.push(core::mem::take(&mut chunk));
-            }
-            chunk.push(character);
-        }
-        current = chunk;
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    if out.is_empty() {
-        out.push(line.to_string());
-    }
-    out
-}
-
 /// The logical lines of a credit with the point size of each.
-///
-/// MuseScore sizes every fragment on its own (`TextLayout::layoutTextBlock`);
-/// here a line takes the size in effect at its start, so a change in the
-/// middle of a line is not drawn.
-fn sized_lines(credit: &Credit) -> Vec<(String, f64)> {
-    let base = credit
+fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Block> {
+    let size = credit
         .font_size
         .unwrap_or_else(|| credit.style.default_font_size());
-    let mut lines: Vec<(String, Option<f64>)> = alloc::vec![(String::new(), None)];
-    for fragment in credit.text.fragments() {
-        let size = fragment.format.font_size.unwrap_or(base);
-        for (index, part) in fragment.text.split('\n').enumerate() {
-            if index > 0 {
-                lines.push((String::new(), None));
-            }
-            if let Some((text, line_size)) = lines.last_mut() {
-                if !part.is_empty() {
-                    line_size.get_or_insert(size);
-                    text.push_str(part);
-                }
-            }
-        }
-    }
-    lines
-        .into_iter()
-        .map(|(text, size)| (text, size.unwrap_or(base)))
-        .collect()
-}
-
-fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Block> {
-    let bold = spec.credit_bold_runs
-        && credit
-            .text
-            .fragments()
-            .iter()
-            .all(|fragment| fragment.format.bold);
+    let base = crate::rich_text::BaseStyle::new(size);
     let mut lines: Vec<BlockLine> = Vec::new();
-    for (line, size) in sized_lines(credit) {
-        let em = frame_text_em(spec, size);
-        if em <= 0 {
-            continue;
-        }
-        for text in wrap_line_weighted(&line, em, spec.printable_width, bold, false) {
+    for raw in crate::rich_text::split_lines(
+        &credit.text,
+        base,
+        crate::rich_text::Sizing::Frame(spec),
+        1024,
+    ) {
+        for line in crate::rich_text::wrap_line(raw, spec.printable_width, 1024) {
+            let em = line.em.max(1);
             // Baselines are one em of the lower line apart
             // (`layoutBaseTextBase1`, `y += t.lineSpacing()`); the run is
             // placed by its top, hence the difference of cap heights.
             let y = lines.last().map_or(0, |previous| {
-                previous.y + em + text_cap_height("M", previous.em, bold)
-                    - text_cap_height("M", em, bold)
+                previous.y + em + text_cap_height("M", previous.em, false)
+                    - text_cap_height("M", em, false)
             });
-            lines.push(BlockLine { text, em, y });
+            lines.push(BlockLine { line, em, y });
         }
     }
     let last = lines.last()?;
@@ -293,8 +196,26 @@ fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Bloc
         height,
         bottom_aligned: credit.valign == scoretk_core::model::CreditValign::Bottom,
         own_top: matches!(credit.style, CreditStyle::Other(_)),
-        bold,
     })
+}
+
+fn first_line_size(credit: &Credit) -> f64 {
+    let base = credit
+        .font_size
+        .unwrap_or_else(|| credit.style.default_font_size());
+    let mut line_size = None;
+    for fragment in credit.text.fragments() {
+        let size = fragment.format.font_size.unwrap_or(base);
+        for (index, part) in fragment.text.split('\n').enumerate() {
+            if index > 0 {
+                return line_size.unwrap_or(base);
+            }
+            if !part.is_empty() {
+                line_size.get_or_insert(size);
+            }
+        }
+    }
+    line_size.unwrap_or(base)
 }
 
 fn build_blocks(credits: &[Credit], spec: &PageSpec, page: usize) -> Vec<Block> {
@@ -307,10 +228,7 @@ fn build_blocks(credits: &[Credit], spec: &PageSpec, page: usize) -> Vec<Block> 
     let title_em = visible
         .iter()
         .find(|credit| matches!(credit.style, CreditStyle::Title))
-        .map(|credit| {
-            let size = sized_lines(credit).first().map_or(0.0, |line| line.1);
-            frame_text_em(spec, size)
-        })
+        .map(|credit| frame_text_em(spec, first_line_size(credit)))
         .unwrap_or(SP * 4);
     let subtitle_top = spec.margin_top + title_em + SP / 2;
     visible
@@ -486,7 +404,7 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
     for block in &blocks {
         for line in &block.lines {
             lines.push(CreditLine {
-                text: line.text.clone(),
+                line: line.line.clone(),
                 x: match block.align {
                     1 => spec.margin_left + spec.printable_width / 2,
                     2 => spec.margin_left + spec.printable_width,
@@ -494,7 +412,6 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
                 },
                 y: block.top + line.y,
                 em: line.em,
-                bold: block.bold,
                 align: block.align,
             });
         }

@@ -100,6 +100,7 @@ pub mod options;
 mod ornaments;
 pub mod parts;
 mod rests;
+mod rich_text;
 pub mod screen;
 mod side_shapes;
 pub mod skyline;

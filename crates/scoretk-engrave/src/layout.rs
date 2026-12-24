@@ -3207,6 +3207,7 @@ pub(crate) fn display_text(text: &str) -> String {
 /// Emits one Edwin glyph per character. `align` is 0 (left), 1 (centre) or
 /// 2 (right); the pen starts at `x` with a top at `y` (not the baseline).
 #[allow(clippy::too_many_arguments)] // page-local helper: list, run, style and staff magnitude
+#[allow(dead_code)] // kept as the byte-exact plain-text helper used by tests
 pub(crate) fn place_text(
     out: &mut DisplayList,
     text: &str,
@@ -3823,8 +3824,14 @@ pub(crate) fn place_credits(
     page: usize,
 ) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
-        place_text(
-            out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
+        crate::rich_text::place_top(
+            out,
+            ItemKind::Text,
+            &line.line,
+            line.x,
+            line.y,
+            line.align,
+            1024,
         );
     }
 }
@@ -5344,12 +5351,10 @@ fn place_directions(
                 italic,
             } => {
                 // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`).
-                let italic = *italic;
                 let staff_text_em = text_font_em(spec, style.font_size(spec), true);
                 let offset =
                     DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
                 let baseline = offset.baseline(y, STAFF_HEIGHT, below);
-                let text = display_text(text);
                 if text.is_empty() {
                     continue;
                 }
@@ -5363,37 +5368,41 @@ fn place_directions(
                 // the left margin when needed and wrap it to the
                 // printable width, stacking extra lines above the
                 // anchored one.
-                let mut lines = Vec::new();
-                let staff_text_adv = staff_len(staff_text_em, staff_mag);
-                for logical in text.split('\n') {
-                    lines.extend(crate::credits::wrap_line(
+                let base = crate::rich_text::BaseStyle {
+                    size_pt: style.font_size(spec),
+                    bold: false,
+                    italic: *italic,
+                    underline: false,
+                    strike: false,
+                };
+                let sizing = crate::rich_text::Sizing::Notation {
+                    spec,
+                    spatium_dependent: true,
+                };
+                let mut lines: Vec<crate::rich_text::Line> = Vec::new();
+                for logical in crate::rich_text::split_lines(text, base, sizing, staff_mag) {
+                    lines.extend(crate::rich_text::wrap_line(
                         logical,
-                        staff_text_adv,
                         spec.printable_width,
-                        italic,
+                        staff_mag,
                     ));
                 }
-                let widest = lines
-                    .iter()
-                    .map(|line| text_run_width(line, staff_text_adv, false, italic))
-                    .max()
-                    .unwrap_or(0);
+                if lines.is_empty() {
+                    continue;
+                }
+                let widest = lines.iter().map(|line| line.advance).max().unwrap_or(0);
                 let left = spec.margin_left;
                 let right = spec.margin_left + spec.printable_width;
                 let text_x = (x + offset.dx(staff_mag)).clamp(left, right.saturating_sub(widest));
                 let step = staff_text_em.max(1);
                 for (index, line) in lines.iter().enumerate() {
                     let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
-                    place_text_baseline(
+                    crate::rich_text::place_at_baseline(
                         out,
                         ItemKind::StaffText,
                         line,
                         text_x,
                         line_baseline,
-                        staff_text_em,
-                        false,
-                        italic,
-                        0,
                         staff_mag,
                     );
                 }

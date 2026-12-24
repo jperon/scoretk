@@ -6784,3 +6784,71 @@ nulle car l'offset v3 de 5 mm dépasse la hauteur du texte de 8 pt). L'effet
 de la réservation est vérifié synthétiquement : un score 4.x à deux systèmes
 qui tient avec 64 unités de marge passe de 1 à 2 pages quand le copyright
 de pied (extension + 1 sp de padding) est activé.
+
+## 109. Première portée sans cadre, textes de cadre et mise en forme partielle (engrave-rich-text)
+
+**Première portée sans cadre** (`scoretk-engrave/src/breaking.rs`, test
+`tests/first_staff.rs`). Règle : `PageLayout::collectPage`
+(`pagelayout.cpp:186-203`) place le premier système d'une page sans cadre à
+`margin_top + max(staffUpperBorder, minTop [+ headerExtension +
+headerPadding])` ; c'était déjà le cas des pages suivantes, la page 0 partait
+sans le plancher `staffUpperBorder`. `assign_pages` applique le plancher avec
+`minTop = 0` (avant les skylines), `repaginate` avec le `minTop` mesuré ; pour
+`header_footer` l'en-tête n'est ajouté qu'au `minTop` avant le `max`
+(`max(staffUpperBorder, minTop + header_extra)`), jamais au plancher. Rien ne
+change avec un cadre de titre (`title_frame_height > 0`), en géométrie écran
+(`spec.screen`, plancher déjà nul) ni en mode horizontal
+(`one_system_per_page`, qui réécrit ensuite `margin_top + max(titleFrame,
+minTop)` pour le contrat client). Mesures (première ligne de portée, sp) :
+`timesig-05` 12,669 (réf 12,67), `barlinedelete` 12,669 (12,67),
+`expression-1` 15,572 (15,57). SVG changés : le premier système de toute page
+0 imprimée sans cadre de titre descend au plancher `staffUpperBorder` (les
+témoins `timesig-05`, `barlinedelete`, `expression-1`, `moonlight`, `repeat*`,
+etc. remontaient jusqu'ici de 7 − `minTop` sp) ; aucun changement avec un
+cadre, en écran ou en mode horizontal.
+
+**Texte de cadre** (`credits.rs`). `TextLayout::layoutBaseTextBase1`
+(`textlayout.cpp:88-97,111-119`) aligne chaque `Text` enfant d'un `VBox`
+indépendamment depuis le haut du cadre (`yoff = topMargin - bb.top()` pour
+`AlignV::TOP`) : les styles `Frame` et `instrument_excerpt` ont leur propre
+sommet et ne sont plus empilés sous un titre. Sur `testTboxWords1` page 2,
+« Text on page 2 » (style `Frame`) et le titre commencent tous deux à
+5,67 sp (réf 5,68) ; page 3 le texte `instrument_excerpt` a le même sommet que
+le titre ; `layout_elements` place `instrument_excerpt` en haut et, faute de
+fausse collision avec ce texte, les crédits bas (compositeur/parolier)
+reviennent au bas du cadre (plus proches de la référence). Les autres crédits
+ne reculent pas.
+
+**Mise en forme partielle** (`scoretk-engrave/src/rich_text.rs`, test
+`tests/rich_text.rs`). Un module unique transforme les fragments `RichText`
+(face, taille explicite, souligné, barré) et le style de base en lignes de
+runs positionnés, avec avance, boîte d'encre (`ink_left/right`, `top/bottom`,
+`ink_width`, `ink_height`, `ink_box`) et `cap`/`descent` pour les ancrages et
+hauteurs existants. Il emploie les mêmes tables et fonctions que le texte
+simple (`text_glyph(cp, bold, italic)`, `text_run_width`, `text_ink_bounds`,
+`text_cap_height`, `text_descent`) : un texte sans balisage émet exactement
+les mêmes glyphes, aux mêmes x/y/taille, sans item supplémentaire.
+`TDraw::draw(const TextFragment&, ...)` (`tdraw.cpp:1732-1766`) peint le texte
+avec les attributs de police (`TextFragment::font`, `dom/textbase.cpp:
+859-927`, `font.setUnderline/setStrike`) : le souligné et le barré couvrent
+l'avance du run ; sur `expression-1` mesure 4 (`<u>text</u>`), la référence
+SVG donne un centre à 21,688 sp, une épaisseur de 0,1233 sp (em = 2,016 sp),
+notre rendu 21,684 sp et 0,1221 sp, x = avance exacte du run. Les décalages et
+épaisseurs en 1/1000 em, mesurés sur `expression-1` et sur un témoin 4.7.4
+synthétique des quatre faces, sont : souligné 109/109/111/123 (Roman/Italique/
+Gras/Gras-italique) et épaisseur 61/61/90/90 ; barré 246 au-dessus de la ligne
+de base et même épaisseur (tables `post`/`OS/2` Edwin). Le module est employé
+par les textes de portée, système et expression (`layout.rs`), les crédits et
+les `TBox` (`credits.rs`, `vertical_frames.rs`) et les textes de ligne
+(`text_lines.rs`) ; `header_footer.rs` partage `Run` et `run_metrics`. Les
+tailles explicites des fragments sont désormais appliquées (`layout_elements`
+`Expression` 11 pt hérité, `moonlight` texte de portée 10,1503 pt).
+
+Limites : les tempos gardent leur chemin `<sym>`/Leland Text (texte déjà
+gras par le style ; un gras/italique partiel dans des mots de tempo n'est pas
+gravé) et les dynamiques personnalisées gardent `dynamic_text.rs` ; pas de
+crénage, seule Edwin est embarquée, `<sub>`/`<sup>` restent ignorés ; les
+filets sont des rectangles remplis (`Geometry::Beam`) et non des polylignes
+tracées ; dans un crédit, la hauteur de ligne d'un fragment de taille mixte
+suit le plus grand em de la ligne ; `credit_bold_runs` ne gate plus le gras
+des crédits (les fragments `bold` de LilyPond le portent déjà).
