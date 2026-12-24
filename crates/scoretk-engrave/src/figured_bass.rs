@@ -27,9 +27,9 @@ use alloc::vec::Vec;
 use scoretk_core::model::{FiguredBass, FiguredBassContLine, FiguredBassItem, FiguredBassModifier};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
-use crate::atoms::{Atom, DirectionAtom, DirectionKind};
+use crate::atoms::{Atom, AtomKind, DirectionKind, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::layout::{notation_text_em, text_em, PageSpec};
+use crate::layout::{notation_text_em, staff_len, text_em, PageSpec, SharedMeasure};
 use crate::style::SP;
 
 const FONT_SIZE: f64 = 8.0;
@@ -212,175 +212,301 @@ pub(crate) fn draws(fb: &FiguredBass) -> bool {
     })
 }
 
+/// Horizontal layout of one `FiguredBassItem`, in full-size units: every
+/// offset is reduced once, at placement, with `staff_len`.
+struct Line {
+    glyphs: Vec<&'static str>,
+    advances: Vec<i32>,
+    /// Middle of the `[x1, x2]` interval.
+    centre: i32,
+    text_width: i32,
+}
+
+impl Line {
+    /// `ldata()->pos().x()`: from the segment to the text (`tlayout.cpp:2090`).
+    /// The text follows the staff magnitude; `symWidth(noteheadBlack)` does
+    /// not, as measured on a small staff in MuseScore 4.7.4.
+    fn string_left(&self, staff_mag: i32) -> i32 {
+        if self.glyphs.is_empty() {
+            return 0;
+        }
+        let head = glyph("noteheadBlack")
+            .map(|g| units_to_fixed(g.bbox[2]) / 2)
+            .unwrap_or(SP / 2);
+        head - staff_len(self.centre, staff_mag)
+    }
+}
+
+fn mag_of(spec: &PageSpec) -> i32 {
+    (em(spec) / 4).max(1)
+}
+
+fn line_layout(item: &FiguredBassItem, spec: &PageSpec) -> Line {
+    let (glyphs, x1_marker, x2_marker) = item_glyphs(item);
+    let mag = mag_of(spec);
+    let advances: Vec<i32> = glyphs
+        .iter()
+        .map(|name| {
+            glyph(name)
+                .map(|g| units_to_fixed(g.advance) * mag / 1024)
+                .unwrap_or(0)
+        })
+        .collect();
+    let x1: i32 = advances.iter().take(x1_marker).sum();
+    let x2: i32 = advances.iter().take(x2_marker).sum();
+    Line {
+        text_width: advances.iter().sum(),
+        centre: (x1 + x2) / 2,
+        glyphs,
+        advances,
+    }
+}
+
+/// MuseScore raster units (1/360 inch) in staff-space units: they do not
+/// follow the staff magnitude.
+fn raster(spec: &PageSpec, units: f64) -> i32 {
+    (units * 25.4 / 360.0 / spec.spatium_mm * f64::from(SP)).round() as i32
+}
+
+/// The measures of one staff in one system.
+pub(crate) struct StaffSystem<'a> {
+    pub atoms: &'a [MeasureAtom],
+    pub events: &'a [(i32, &'a Atom)],
+    pub event_offsets: &'a [usize],
+    pub grids: &'a [SharedMeasure],
+    pub measure_xs: &'a [i32],
+}
+
+impl StaffSystem<'_> {
+    fn events_of(&self, measure: usize) -> &[(i32, &Atom)] {
+        let start = self.event_offsets[measure];
+        &self.events[start..start + self.atoms[measure].events.len()]
+    }
+
+    fn length(&self, measure: usize) -> i32 {
+        self.atoms[measure]
+            .events
+            .iter()
+            .map(|a| a.tick + a.ticks)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The measure holding the tick `end` counted from the start of `measure`
+    /// (`tick2measure(nextTick - eps)`, `tlayout.cpp:2133`), and the tick in
+    /// it. Clamped to the system: cross-system lines are not ported.
+    fn end_of(&self, mut measure: usize, mut end: i32) -> (usize, i32) {
+        while end > self.length(measure) && measure + 1 < self.atoms.len() {
+            end -= self.length(measure);
+            measure += 1;
+        }
+        (measure, end)
+    }
+
+    /// `FiguredBass::nextFiguredBass` (`figuredbass.cpp:804-830`).
+    fn next_figured_bass(&self, measure: usize, end: i32) -> Option<(usize, usize)> {
+        let (mut measure, mut tick) = self.end_of(measure, end);
+        if tick >= self.length(measure) && measure + 1 < self.atoms.len() {
+            tick -= self.length(measure);
+            measure += 1;
+        }
+        self.atoms[measure]
+            .directions
+            .iter()
+            .position(|d| matches!(&d.kind, DirectionKind::FiguredBass(_, t) if *t == tick))
+            .map(|index| (measure, index))
+    }
+
+    /// The printed length and the duration length of a line, from the segment
+    /// of the figured bass (`layoutLines`, `tlayout.cpp:2114-2210`).
+    fn line_lengths(
+        &self,
+        measure: usize,
+        end: i32,
+        x: i32,
+        staff_mag: i32,
+        spec: &PageSpec,
+    ) -> (i32, i32) {
+        let (measure, end) = self.end_of(measure, end);
+        let events = self.events_of(measure);
+        let printed = events
+            .iter()
+            .filter(|(_, a)| {
+                a.tick < end && matches!(a.kind, AtomKind::Chord | AtomKind::Rest { .. })
+            })
+            .max_by_key(|(xx, a)| (a.tick, *xx))
+            .map_or(staff_len(3 * SP, staff_mag), |(last, _)| {
+                last - x + staff_len(SP * 3 / 2, staff_mag)
+            });
+        let next_x = events
+            .iter()
+            .filter(|(_, a)| a.tick >= end)
+            .map(|(xx, _)| *xx)
+            .min()
+            .unwrap_or(self.measure_xs[measure] + self.grids[measure].end());
+        (printed, next_x - x - raster(spec, 4.0))
+    }
+}
+
+/// One figured bass whose text is placed; its lines wait for its neighbours.
+pub(crate) struct Placed {
+    pub measure: usize,
+    pub direction: usize,
+    /// Segment x, user offset included.
+    pub x: i32,
+    /// Top of the first line, autoplace and user offset included.
+    pub top: i32,
+}
+
+/// Draws the text of a figured bass at `x`, `y` being the top staff line, and
+/// returns its shape: one box per item, as wide as its text or its line
+/// (`layoutFiguredBassItem`, `tlayout.cpp:2095-2112`), and the top of the
+/// first one.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn place(
+pub(crate) fn place_text(
     out: &mut DisplayList,
+    system: &StaffSystem,
     fb: &FiguredBass,
+    measure: usize,
+    tick: i32,
     x: i32,
     y: i32,
     below: bool,
-    spec: &PageSpec,
-    events: &[(i32, &Atom)],
-    segment: u16,
-    measure: usize,
-    grids: &[crate::layout::SharedMeasure],
-    measure_x: i32,
     staff_mag: i32,
-    directions: &[DirectionAtom],
-) {
+    spec: &PageSpec,
+) -> (Vec<(i32, i32, i32, i32)>, i32) {
     let emv = em(spec);
-    let mag = (emv / 4).max(1);
-    let base_y = if below { y + 6 * SP } else { y - 6 * SP };
-    for (item_index, item) in fb.items.iter().enumerate() {
-        let (glyphs, x1_marker, x2_marker) = item_glyphs(item);
-        // advance widths
-        let mut advances: Vec<i32> = Vec::with_capacity(glyphs.len());
-        for name in &glyphs {
-            let adv = glyph(name)
-                .map(|g| units_to_fixed(g.advance) * mag / 1024)
-                .unwrap_or(0);
-            advances.push(adv);
-        }
-        let total_width: i32 = advances.iter().sum();
-        // x1/x2 widths
-        let x1w: i32 = advances.iter().take(x1_marker).sum();
-        let x2w: i32 = advances.iter().take(x2_marker).sum();
-        let notehead_centre = scoretk_smufl::glyph("noteheadBlack")
-            .map(|g| crate::layout::staff_len(units_to_fixed(g.bbox[2]) / 2, staff_mag))
-            .unwrap_or(crate::layout::staff_len(SP / 2, staff_mag));
-        let interval_centre = (x1w + x2w) / 2;
-        let string_left = notehead_centre - interval_centre;
-        // if no glyphs, x=0
-        let string_left = if glyphs.is_empty() { 0 } else { string_left };
-
-        let item_y = base_y + (item_index as i32) * emv;
-        let ascent = emv * 820 / 1024;
-        let baseline = item_y + ascent;
-
-        // draw glyphs
-        let mut pen = x + string_left;
-        for (i, name) in glyphs.iter().enumerate() {
-            if let Some(idx) = glyph_index(name) {
+    let mag = mag_of(spec);
+    let top = if below { y + 6 * SP } else { y - 6 * SP };
+    let end = tick + fb.ticks.ticks(1920) as i32;
+    let (_, duration) = system.line_lengths(measure, end, x, staff_mag, spec);
+    let mut boxes = Vec::with_capacity(fb.items.len());
+    for (ord, item) in fb.items.iter().enumerate() {
+        let line = line_layout(item, spec);
+        let item_y = top + ord as i32 * emv;
+        let baseline = item_y + emv * 820 / 1024;
+        let left = x + line.string_left(staff_mag);
+        let mut pen = 0;
+        for (name, advance) in line.glyphs.iter().zip(&line.advances) {
+            if let Some(index) = glyph_index(name) {
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::FiguredBass,
-                    idx,
-                    pen,
+                    index,
+                    left + staff_len(pen, staff_mag),
                     baseline,
                     mag,
                 ));
             }
-            pen += advances[i];
+            pen += advance;
         }
-
-        // Full line height for autoplace, even for empty items (MuseScore's
-        // item bbox is (0, 0, w, h) with h = lineSpacing).
-        out.push(DisplayItem::rect(
-            ItemKind::FiguredBass,
-            x + string_left,
-            item_y,
-            0,
-            emv,
-        ));
-
-        // cont line
+        let mut width = staff_len(line.text_width, staff_mag);
         if item.cont_line != FiguredBassContLine::None {
-            let text_width = total_width;
-            let start_tick = events
-                .iter()
-                .find(|(xx, a)| *xx >= x && a.segment == segment)
-                .map(|(_, a)| a.tick)
-                .unwrap_or(0);
-            let fb_ticks = fb.ticks.ticks(1920) as i32;
-            let end_tick = start_tick + fb_ticks;
-            // printed line length: last chord/rest beginning before end tick
-            let last_x = events
-                .iter()
-                .filter(|(xx, a)| {
-                    *xx >= measure_x
-                        && *xx < measure_x + grids.get(measure).map(|g| g.end()).unwrap_or(i32::MAX)
-                        && a.tick < end_tick
-                })
-                .map(|(xx, _)| *xx)
-                .max();
-            let mut line_end = match last_x {
-                Some(lx) => lx - x + crate::layout::staff_len((SP * 3) / 2, staff_mag), // +1.5 sp
-                None => 3 * SP,
-            };
-            let line_start = if text_width > 0 {
-                text_width + crate::layout::staff_len(SP * 3 / 16, staff_mag)
-            } else {
-                0
-            };
-            let parenth5 = item.brackets[4];
-            // extended cont line without closing parenthesis: join contiguous FB
-            let next_suitable = if item.cont_line == FiguredBassContLine::Extended && parenth5 == 0
-            {
-                let end_tick = start_tick + fb.ticks.ticks(1920) as i32;
-                let next_seg = events
-                    .iter()
-                    .find(|(xx, a)| *xx >= x && a.tick >= end_tick)
-                    .map(|(_, a)| a.segment);
-                next_seg
-                    .and_then(|seg| directions.iter().find(|d| d.segment == seg))
-                    .map(|d| {
-                        if let DirectionKind::FiguredBass(nfb) = &d.kind {
-                            nfb.items.get(item_index).is_some_and(|it| {
-                                it.cont_line != FiguredBassContLine::None
-                                    && it.digit.is_none()
-                                    && it.prefix.is_none()
-                                    && it.suffix.is_none()
-                                    && it.brackets[3] == 0
-                                    && (it.brackets[0] == 0) // same rank approximated by index
-                            })
-                        } else {
-                            false
-                        }
-                    })
-                    .unwrap_or(false)
-            } else {
-                false
-            };
-            if item.cont_line == FiguredBassContLine::Extended && parenth5 == 0 && next_suitable {
-                let next_x = events
-                    .iter()
-                    .filter(|(xx, a)| *xx >= x && a.tick >= end_tick)
-                    .map(|(xx, _)| *xx)
-                    .min();
-                if let Some(nx) = next_x {
-                    line_end = nx - x + crate::layout::staff_len(SP / 8, staff_mag);
-                    // +0.125 sp overlap
+            width = width.max(duration);
+        }
+        boxes.push((left, item_y, left + width, item_y + emv));
+    }
+    (boxes, top)
+}
+
+/// Draws the continuation lines and their closing parentheses
+/// (`TDraw::draw(FiguredBassItem*)`, `tdraw.cpp:1278-1323`), once every
+/// figured bass of the system has its final position.
+pub(crate) fn place_lines(
+    out: &mut DisplayList,
+    system: &StaffSystem,
+    placed: &[Placed],
+    part: usize,
+    staff_mag: i32,
+    spec: &PageSpec,
+) {
+    let emv = em(spec);
+    let mag = mag_of(spec);
+    let scaled = |value| staff_len(value, staff_mag);
+    // `scale_staff_range` reduces the width of a rectangle afterwards.
+    let unscaled = |value: i32| (value * 1024 + staff_mag - 1) / staff_mag.max(1);
+    for this in placed {
+        let atom = &system.atoms[this.measure];
+        let DirectionKind::FiguredBass(fb, tick) = &atom.directions[this.direction].kind else {
+            continue;
+        };
+        out.set_measure(atom.ordinal, part);
+        out.set_note(None);
+        let end = tick + fb.ticks.ticks(1920) as i32;
+        let (printed, duration) = system.line_lengths(this.measure, end, this.x, staff_mag, spec);
+        let next = system
+            .next_figured_bass(this.measure, end)
+            .and_then(|at| placed.iter().find(|p| (p.measure, p.direction) == at));
+        for (ord, item) in fb.items.iter().enumerate() {
+            let line = line_layout(item, spec);
+            let item_y = this.top + ord as i32 * emv;
+            let item_x = this.x + line.string_left(staff_mag);
+            let text_width = scaled(line.text_width);
+            // Where the line ends, from the segment; 0 for no line.
+            let mut line_end = 0;
+            if item.cont_line != FiguredBassContLine::None {
+                let start = if line.text_width > 0 {
+                    scaled(line.text_width + SP * 3 / 16)
+                } else {
+                    0
+                };
+                if printed > start {
+                    line_end = printed;
                 }
-            }
-            if line_end <= line_start {
-                line_end = 0;
-            }
-            if line_end > 0 {
-                let h = emv * 875 / 1000;
-                let thickness = SP * 3 / 32; // 0.09375 sp
-                out.push(DisplayItem::rect(
-                    ItemKind::FiguredBass,
-                    x + string_left + line_start,
-                    item_y + h - thickness / 2,
-                    line_end - line_start,
-                    thickness,
-                ));
-            }
-            // closing parenthesis of an extended cont line
-            if parenth5 != 0 {
-                let px = if line_end > 0 { line_end } else { text_width };
-                if let Some(name) = paren_glyph(parenth5) {
-                    if let Some(idx) = glyph_index(name) {
-                        let ascent = emv * 820 / 1024;
-                        out.push(DisplayItem::glyph_mag(
-                            ItemKind::FiguredBass,
-                            idx,
-                            x + string_left + px,
-                            item_y + ascent,
-                            mag,
-                        ));
+                if item.cont_line == FiguredBassContLine::Extended && item.brackets[4] == 0 {
+                    if let Some(next) = next {
+                        line_end = next_line_x(system, next, item_y, spec, staff_mag)
+                            .map_or(duration, |next_x| next_x - item_x + scaled(SP / 8));
                     }
                 }
+                let from = item_x + start;
+                let to = this.x + line_end;
+                if line_end > 0 && to > from {
+                    let thickness = SP * 3 / 32;
+                    out.push(DisplayItem::rect(
+                        ItemKind::FiguredBass,
+                        from,
+                        item_y + emv * 875 / 1000 - thickness / 2,
+                        unscaled(to - from),
+                        thickness,
+                    ));
+                }
+            }
+            if let Some(index) = paren_glyph(item.brackets[4]).and_then(glyph_index) {
+                let px = if line_end > 0 { line_end } else { text_width };
+                out.push(DisplayItem::glyph_mag(
+                    ItemKind::FiguredBass,
+                    index,
+                    item_x + px,
+                    item_y + emv * 820 / 1024,
+                    mag,
+                ));
             }
         }
     }
+}
+
+/// `FiguredBass::additionalContLineX` (`figuredbass.cpp:840-857`): the x of a
+/// line of `next` that has no signs and sits at the height `y`.
+fn next_line_x(
+    system: &StaffSystem,
+    next: &Placed,
+    y: i32,
+    spec: &PageSpec,
+    staff_mag: i32,
+) -> Option<i32> {
+    let DirectionKind::FiguredBass(fb, _) =
+        &system.atoms[next.measure].directions[next.direction].kind
+    else {
+        return None;
+    };
+    let emv = em(spec);
+    fb.items.iter().enumerate().find_map(|(ord, item)| {
+        let bare = item.cont_line != FiguredBassContLine::None
+            && item.digit.is_none()
+            && item.prefix.is_none()
+            && item.suffix.is_none()
+            && item.brackets[3] == 0;
+        let level = (next.top + ord as i32 * emv - y).abs() <= raster(spec, 0.05);
+        (bare && level).then(|| next.x + line_layout(item, spec).string_left(staff_mag))
+    })
 }
