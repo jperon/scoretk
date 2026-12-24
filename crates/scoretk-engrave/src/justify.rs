@@ -35,6 +35,7 @@
 
 use alloc::vec::Vec;
 
+use crate::atoms::{AtomKind, MeasureAtom};
 use crate::layout::SharedMeasure;
 
 /// One stretchable segment of a system.
@@ -49,6 +50,40 @@ pub(crate) struct Spring {
     pub minimum: i32,
     /// Duration stretch (`Segment::stretch`); zero when unknown.
     pub stretch: i32,
+    /// Width of the right-aligned segments that follow, covered by this
+    /// spring and taken back once it is stretched (`right_aligned_width`).
+    pub inside: i32,
+}
+
+/// Width of the mid-measure clefs between `segment` and the next spring.
+/// A clef segment is right aligned, and its width is subtracted from the
+/// preceding chord/rest segment's `widthOffset`
+/// (`horizontalspacing.cpp:634-678`; `Segment::isRightAligned`,
+/// `dom/segment.h:325`), so that segment's spring covers the whole distance to
+/// the next chord/rest (`:205`) and the clef is taken out of it afterwards
+/// (`:1109`).
+pub(crate) fn right_aligned_width(
+    staves: &[&MeasureAtom],
+    segment: usize,
+    bases: &[i32],
+    width: i32,
+) -> i32 {
+    let has = |index: usize, wanted: fn(&AtomKind) -> bool| {
+        staves.iter().any(|atom| {
+            atom.events
+                .iter()
+                .any(|event| usize::from(event.segment) == index && wanted(&event.kind))
+        })
+    };
+    (segment + 1..bases.len())
+        .take_while(|&index| {
+            !staves
+                .iter()
+                .any(|atom| crate::timetick::is_spring(atom, index))
+        })
+        .filter(|&index| has(index, |kind| matches!(kind, AtomKind::Clef { .. })))
+        .map(|index| bases.get(index + 1).copied().unwrap_or(width) - bases[index])
+        .sum()
 }
 
 /// Remaining duration width, in percent, of the successive passes of
@@ -69,7 +104,7 @@ pub(crate) fn fill(grids: &mut [SharedMeasure], springs: &[Spring], target: i32)
         .iter()
         .map(|spring| {
             let xs = &grids[spring.measure].xs;
-            i64::from(xs[spring.segment + 1] - xs[spring.segment])
+            i64::from(xs[spring.segment + 1] - xs[spring.segment] + spring.inside)
         })
         .sum();
     let available = i64::from(target) - (width - elastic);
@@ -87,7 +122,7 @@ pub(crate) fn fill(grids: &mut [SharedMeasure], springs: &[Spring], target: i32)
         for (segment, old) in old.into_iter().enumerate() {
             let width = springs
                 .next_if(|(spring, _)| (spring.measure, spring.segment) == (measure, segment))
-                .map_or(old, |(_, width)| width);
+                .map_or(old, |(spring, width)| width - spring.inside);
             grid.xs[segment + 1] = grid.xs[segment] + width;
         }
     }
@@ -101,6 +136,7 @@ fn stretched(springs: &[Spring], available: i64) -> Option<Vec<i32>> {
             .iter()
             .map(|spring| {
                 (i64::from(spring.natural) * percent / 100).max(i64::from(spring.minimum))
+                    + i64::from(spring.inside)
             })
             .collect();
         (floors.iter().sum::<i64>() <= available).then_some(floors)

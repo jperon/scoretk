@@ -55,3 +55,37 @@ fn justified_widths_follow_the_duration_stretch() {
     let ratio = quarter / sixteenth;
     assert!((2.5..2.62).contains(&ratio), "{ratio}");
 }
+
+/// A mid-measure clef is taken out of the spring of the chord before it
+/// (`Segment::widthOffset`, `horizontalspacing.cpp:676, 1109`): on a justified
+/// system, equal durations stay equally spaced across the clef.
+#[test]
+fn a_mid_measure_clef_stays_inside_the_preceding_spring() {
+    // The second measure is too long to share the first system, which is
+    // therefore stretched far beyond the clef's natural room.
+    let source = format!(
+        "{{ {} {} }}",
+        r"\clef treble c''4 c'' \clef bass c c | \time 20/4",
+        "c16 ".repeat(80)
+    );
+    let score = scoretk_lilypond_import::read_lilypond(&source).expect("read");
+    let list = Engraver::new(&score, PageSpec::default())
+        .expect("engrave")
+        .page(0);
+    let mut heads: Vec<i32> = list
+        .items
+        .iter()
+        .filter(|item: &&DisplayItem| {
+            item.kind == ItemKind::Notehead && item.source.measure_ordinal() == Some(0)
+        })
+        .filter_map(|item| match item.geometry {
+            Geometry::Path { x, .. } => Some(x),
+            _ => None,
+        })
+        .collect();
+    heads.sort_unstable();
+    assert_eq!(heads.len(), 4);
+    let before = heads[1] - heads[0];
+    let across = heads[2] - heads[1];
+    assert!((across - before).abs() <= 2, "{before} {across}");
+}

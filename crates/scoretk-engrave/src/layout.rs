@@ -2296,6 +2296,11 @@ pub fn shared_measures(
                         natural: span,
                         minimum,
                         stretch,
+                        inside: if stretch > 0 {
+                            crate::justify::right_aligned_width(&staves, segment, &bases, width)
+                        } else {
+                            0
+                        },
                     });
                 }
                 let advance = if !spring {

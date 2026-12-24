@@ -7161,3 +7161,45 @@ la largeur (`available == 0`) est maintenant comprimé au maximum, comme les
 autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
 systèmes sans segment élastique et les silences multi-mesures ne changent pas.
 Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
+
+## 115. Loi des ressorts à la justification (engrave-spring-law)
+
+Règle : un système justifié étire chaque segment selon son ressort, et non au
+prorata de la largeur naturelle. Largeur finale = `max(plancher, F × stretch)`,
+où `stretch` est l'étirement de durée du segment et `F` la force commune qui
+remplit exactement le système ; la constante du ressort est `1/stretch`, la
+prétension `plancher × (1/stretch)` (`horizontalspacing.cpp:185-227`
+`justifySystem`, `:1087-1115` `stretchSegmentsToWidth`). Sur un système
+comprimé, le plancher est `max(minimum, naturel réduit)` avec
+`stretchReduction` 0,67 puis 0,34, 0,01, 0 (`:135-182`
+`squeezeSystemToFit`, `systemlayout.cpp:415-421`).
+
+Clef au milieu d'une mesure (`:634-680` `moveRightAlignedSegments`, `:1109`,
+`dom/segment.h:325`) : le ressort de l'accord précédent couvre toute la
+distance jusqu'à l'accord suivant, clef comprise ; la largeur de la clef est
+retirée après l'étirement (`justify::right_aligned_width`). Le calcul reste en
+entiers, avec un tri stable, et le système finit exactement à la largeur visée.
+Tests : `tests/spring_law.rs`.
+
+Mesures (largeurs en sp, référence → avant → après) :
+
+- testTuplets8 : [40,0 33,2 33,2] → [41,4 32,7 32,7] → [40,2 33,3 33,3] ;
+- copypaste_tuplet_01 : [55,1 51,3] → [55,8 50,9] → [55,4 51,4] ;
+- barline01 (quatre premières) : [52,8 46,1 52,9 48,3] → [52,4 45,3 52,8 47,9]
+  après, plus loin de la référence d'au plus 0,8 sp ;
+- clef-1 : [28,0 16,0 12,5] → [26,7 16,4 12,7], inchangé par la règle de clef ;
+- moonlight, mesures autour d'une clef : 42 à 65,8 en référence, 67,3 → 66,6 ;
+  63 (65,9 ; 66,0) et 64 (55,6 ; 55,4) inchangées ; 65 à 49,1, 50,3 → 50,3 ;
+- partExclusion-1 : [33,6 36,4 26,9] en référence, [32,3 38,9 25,6] sans la
+  règle de clef, [33,3 37,0 26,6] avec ; copypaste_parts-1, mesures 2 et 3,
+  s'écarte de 0,4 et 0,3 sp de plus.
+
+Limites :
+
+- la réduction des marges de forme par `squeezeFactor` n'est pas modélisée ;
+- le modèle ne porte pas `userStretch` ;
+- dans notre largeur naturelle, la clef s'ajoute à l'accord précédent, alors
+  que MuseScore la loge dans sa largeur quand il y a la place (`:262-430`) ;
+- les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
+- la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
+- `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
