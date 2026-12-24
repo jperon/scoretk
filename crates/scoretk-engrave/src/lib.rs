@@ -58,6 +58,7 @@ mod arpeggios;
 mod articulations;
 pub mod atoms;
 mod barline_width;
+mod beam_up;
 pub mod breaking;
 mod centering;
 mod clef;

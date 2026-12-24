@@ -959,6 +959,19 @@ fn set_valid_beam_positions(
 /// (LilyPond `auto-beam-engraver.cc` `set_beaming`, `lyrics_.size() == 1`).
 pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -> Vec<bool> {
     let mut result = vec![false; events.len()];
+    for group in beamed_index_groups(events) {
+        for index in group {
+            result[index] = true;
+        }
+    }
+    result
+}
+
+/// The groups behind [`beamed_flags`]: indices into `events` of each beam
+/// holding at least two chords.
+pub(crate) fn beamed_index_groups(
+    events: &[(u8, BeamMode, bool, usize, bool, bool)],
+) -> Vec<Vec<usize>> {
     // Group indices (into `events`) that belong to the same beam group.
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
@@ -1013,21 +1026,17 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -
     if current.len() > 1 {
         groups.push(current);
     }
-    for group in groups {
-        // A group with at least two chords is beamed (no flags). Rests ride
-        // along in a group but never make a lone chord "beamed": counting
-        // them hid the flag width of an isolated eighth followed by rests.
-        let chord_count = group
+    // A group with at least two chords is beamed (no flags). Rests ride
+    // along in a group but never make a lone chord "beamed": counting
+    // them hid the flag width of an isolated eighth followed by rests.
+    groups.retain(|group| {
+        group
             .iter()
             .filter(|&&index| events[index].0 > 0 && !events[index].4)
-            .count();
-        if chord_count >= 2 {
-            for &index in &group {
-                result[index] = true;
-            }
-        }
-    }
-    result
+            .count()
+            >= 2
+    });
+    groups
 }
 
 fn beam_no_continue(mode: BeamMode) -> bool {

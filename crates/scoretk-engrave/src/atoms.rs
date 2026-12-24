@@ -3532,6 +3532,12 @@ fn compute_staff(
                 }
             }
         }
+        let beam_ups = crate::beam_up::explicit_directions(
+            measure,
+            staff_index,
+            &per_track_events,
+            &per_track_segments,
+        );
 
         let mut seen_chordrest = false;
         let mut last_stem_up: Option<bool> = None;
@@ -4348,7 +4354,15 @@ fn compute_staff(
                                 tick,
                                 tick + chord_len,
                             );
-                            let up = stem_up(&lines, chord.engraving.stem, multi_voice, track);
+                            // A beamed chord takes its beam's direction
+                            // before `layoutChords1` weighs it
+                            // (`crate::beam_up`).
+                            let up = beam_ups
+                                .get(track as usize)
+                                .and_then(|ups| ups[segment_number])
+                                .unwrap_or_else(|| {
+                                    stem_up(&lines, chord.engraving.stem, multi_voice, track)
+                                });
                             record_note_places(
                                 &mut note_places,
                                 chord,

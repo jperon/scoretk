@@ -5624,6 +5624,40 @@ Contrôle rendu : moonlight/timesig-05/voices centrés comme
 `oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
 comme les références 4.7.4.
 
+## 89. Beam direction before voice collisions
+
+Why measures 4-6 of `moonlight` did not fit on one system: measure 5 was
+2.57 sp wider than in MuseScore 4.7.4 (39.45 against 36.89, natural width).
+Neither minimum widths nor polyrhythm: the whole chord of voice 1 was shifted
+by head + 0.15 sp against the beamed triplet of voice 2, taken as down-stem
+by voice parity although its `<Beam>` says `up`.
+
+Rule: a beamed chord takes its beam's direction (`computeUp`,
+`chordlayout.cpp:1564-1599`; `computeUpBeamCase`, `:1276-1285`;
+`beamlayout.cpp:247-248`), and beams are built (`measurelayout.cpp:1041`)
+before `layoutChords1` (`:1070`) compares the voices. Code:
+`scoretk-engrave/src/beam_up.rs`, read by the atom stage. Test:
+`scoretk-engrave/tests/beam_up.rs`.
+
+Measures (oracle, 56 files): page 1 of `moonlight` breaks as MuseScore does
+(1-2, 3, 4-6, 7, 8-10, 11); measure width mean error 2.100 → 1.728 sp, within
+0.1 sp 148 → 150 of 365; pages with identical breaks 59/62 before and after.
+
+Exposed by the change (the spurious shift hid them):
+
+- No horizontal room is reserved for accidentals: in `moonlight` they are
+  drawn on the bar line, and measures 6, 11, 12, 24, 25 are now 0.5-1.5 sp
+  narrower than MuseScore's. So page 2 takes measure 25 on the system of
+  23-24, which MuseScore does not: one page goes from identical breaks to
+  different (page 1 goes the other way). Not ported
+  (`accidentalslayout.cpp`).
+- A shifted head widens its segment by the whole offset, even before a head
+  that does not collide with it: measures 63 and 65 are 1.2 sp wider than
+  before (3.0 sp off MuseScore).
+
+Limits: only a written beam direction, within one measure; a beam without one
+keeps the per-chord direction, and cross-measure beams are not resolved.
+
 ## 90. Vertical and text frames (engrave-vframe)
 
 `<VBox>` and `<TBox>` are recorded in `Engraving::vertical_frames` (readers
