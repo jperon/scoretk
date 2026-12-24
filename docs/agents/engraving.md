@@ -7162,6 +7162,55 @@ autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
 systèmes sans segment élastique et les silences multi-mesures ne changent pas.
 Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
 
+## 111. Lignes et soufflets dans les silences multi-mesures repliés (engrave-mmrest-spans, 2026-12-24)
+
+- **Ancres des lignes dans un silence replié.** Un silence multi-mesures
+  replié est un atome `MeasureAtom` d'ordinal = première mesure source et de
+  `mm_rest_count` mesures ; les helpers communs sont dans
+  `crates/scoretk-engrave/src/folded_measures.rs` (`atom_last_measure`,
+  `atom_containing`, `atom_span`, `atom_at_tick`, `atom_ending_at_tick`,
+  `atom_covers_span`, `begins_on_system`, `ends_on_system`) et servent à
+  `volta.rs`, `text_lines.rs`, `hairpins.rs` et `lines.rs`. Une ancre dont le
+  tick tombe dans une mesure source repliée (y compris sur une frontière
+  intérieure) se résout comme dans le C++ au segment de la mesure repliée :
+  `Spanner::startSegment` / `endSegment` (`dom/spanner.cpp:1062-1130`) via
+  `Score::tick2segmentMM` (`dom/utils.cpp:143-171`, qui force le tick au début
+  de la mesure MMRest sauf à sa fin) et `Score::tick2measureMM` (`:101-119`) ;
+  une fin sur la frontière de fin réelle de l'atome (dernière mesure source
+  couverte) reste la barre de mesure de l'atome. `SLine::linePos`
+  (`dom/line.cpp:908-940`) et `Score::findChordRestEndingBeforeTickInStaff`
+  (`dom/score.cpp:4588-4648`, `tick - eps`, repli sur le premier silence du
+  MMRest) donnent la même règle pour l'ottava. Les listes d'atomes portées
+  (`atom_covers_span`) et les comparaisons de système (`begins_on_system`,
+  `ends_on_system` sur la dernière mesure couverte, pas le seul ordinal)
+  emploient ces helpers.
+- **Rupture des séries par les lignes.** `scoretk_core::model::derived_mmrest_runs`
+  applique `MeasureLayout::breakMultiMeasureRest`
+  (`rendering/score/measurelayout.cpp:662-712`) : une volta, un changement
+  graduel de tempo ou une ligne de texte **visible** qui commence ou finit
+  dans la mesure (`début ∈ [mesure, fin[` ou `fin ∈ [mesure, fin[`), ou
+  strictement à l'intérieur de la mesure précédente, ouvre un nouveau
+  silence. Le changement graduel de tempo n'a pas encore de variante dédiée
+  dans `SpannerType` ; il est reconnu sous `SpannerType::Other("GradualTempoChange")`
+  (nom MuseScore conservé par le lecteur 3.x ; le lecteur 4.x ignore encore
+  les spanners inconnus). Appelants de `derived_mmrest_runs` : `atoms.rs`
+  (graveur) et `scoretk-musicxml-export` (`exportmusicxml.rs`, `measureStyle`)
+  ; les tests ciblés `scoretk-musicxml-export --test noyau_export` passent
+  (l'export peut désormais scinder un `<multiple-rest>` là où MuseScore le
+  fait).
+- **Tests.** `crates/scoretk-engrave/tests/mmrest_spans.rs` (partition
+  1 mesure de notes + 4 mesures vides repliées + 1 mesure de notes) : fin à la
+  fin de la 3e mesure vide, début à la 3e, traversée complète pour soufflet,
+  pédale et ottava, et coupure de système après le silence ; la même partition
+  sans repliement garde le rendu des tests existants (`hairpins`, `lines`,
+  `text_lines`, `voltas`, `mmrest_*`, `timetick`). Tests unitaires
+  `scoretk-core` (`model::mmrest::tests`) : volta, tempo graduel, ligne de
+  texte, ligne invisible sans effet, soufflet sans effet.
+- **Limites.** `text_lines.rs` garde son absence d'ancre `TimeTick` (premier
+  `ChordRest` de la mesure) ; la résolution ne distingue pas les spanners
+  par voix. `GradualTempoChange` n'est pas encore lu en 4.x ni dessiné,
+  seule la rupture de série est portée.
+
 ## 112. Dernier système et segments sans élément visible (engrave-last-system, 2026-12-24)
 
 **Remplissage du dernier système** — `crates/scoretk-engrave/src/breaking.rs`.
