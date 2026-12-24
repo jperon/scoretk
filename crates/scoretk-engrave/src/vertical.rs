@@ -461,7 +461,7 @@ pub fn apply_skylines(
     }
 }
 
-/// // Port of `PageLayout::layoutPage` (`pagelayout.cpp:524-613`) for the
+/// Port of `PageLayout::layoutPage` (`pagelayout.cpp:524-613`) for the
 /// case `enableVerticalSpread == false`: normalise the distances between
 /// systems with the free page height, but never exceed `maxSystemDistance`.
 /// Systems with a VBox or a fixed down distance are left untouched
@@ -472,13 +472,6 @@ fn distribute_without_spread(
     spec: &PageSpec,
     page: usize,
 ) {
-    // // Port of `PageLayout::layoutPage` (`pagelayout.cpp:548-558`): when
-    // vertical spread is disabled the last page is left as-is (no
-    // justification). Only non-last pages get the free height distributed.
-    let last_page = systems.last().map_or(0, |system| system.page);
-    if page == last_page {
-        return;
-    }
     let on_page: alloc::vec::Vec<usize> = systems
         .iter()
         .enumerate()
@@ -1044,15 +1037,13 @@ mod tests {
     }
 
     #[test]
-    fn last_page_is_not_justified_when_vertical_spread_is_disabled() {
-        // Port of MuseScore `PageLayout::layoutPage`
-        // (`pagelayout.cpp:548-558`): with vertical spread disabled, the last
-        // page is not justified.
+    fn the_last_page_is_justified_like_the_others() {
+        // `PageLayout::collectPage` calls `layoutPage` at every page break,
+        // the end of the score included (`pagelayout.cpp:227-275`).
         let spec = PageSpec {
             enable_vertical_spread: false,
             min_system_distance: 8 * SP,
             max_system_distance: 15 * SP,
-            max_page_fill_spread: 6 * SP,
             page_height: 120 * SP,
             margin_top: 10 * SP,
             margin_bottom: 10 * SP,
@@ -1060,26 +1051,22 @@ mod tests {
             staff_lower_border: 0,
             ..PageSpec::default()
         };
-        // Three systems on the only (hence last) page, with lots of free room.
         let mut systems = vec![
             plan(10 * SP, vec![0]),
             plan(26 * SP, vec![0]),
             plan(42 * SP, vec![0]),
         ];
-        let before: alloc::vec::Vec<i32> = systems.iter().map(|s| s.y).collect();
         distribute_all(&mut systems, &[], &spec);
-        let after: alloc::vec::Vec<i32> = systems.iter().map(|s| s.y).collect();
-        assert_eq!(
-            before, after,
-            "last page must keep natural gaps when vertical spread is disabled"
-        );
+        for pair in systems.windows(2) {
+            assert_eq!(pair[1].y - pair[0].y - pair[0].height, 15 * SP);
+        }
     }
 
     #[test]
-    fn non_last_page_is_justified_when_vertical_spread_is_disabled() {
+    fn a_page_is_justified_up_to_the_maximum_system_distance() {
         // Port of MuseScore `PageLayout::layoutPage`
         // (`pagelayout.cpp:524-613`): with vertical spread disabled, non-last
-        // pages are justified up to `maxSystemDistance`.
+        // pages are justified up to `maxSystemDistance`, the last one too.
         let spec = PageSpec {
             enable_vertical_spread: false,
             min_system_distance: 8 * SP,
@@ -1103,7 +1090,7 @@ mod tests {
             },
         ];
         distribute_all(&mut systems, &[], &spec);
-        // Page 0 is not the last page: it should be justified (gaps grow).
+        // Page 0 is justified (gaps grow).
         let gap01 = systems[1].y - systems[0].y;
         let gap12 = systems[2].y - systems[1].y;
         assert!(gap01 > 16 * SP);
@@ -1113,7 +1100,7 @@ mod tests {
         let bottom1 = systems[1].height;
         assert!(gap01 - bottom0 <= 15 * SP);
         assert!(gap12 - bottom1 <= 15 * SP);
-        // Page 1 is the last page: must stay put.
+        // Page 1 holds a single system, which does not move.
         assert_eq!(systems[3].y, 10 * SP);
     }
 
