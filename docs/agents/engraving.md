@@ -5032,3 +5032,60 @@ Limits:
 - `ExportMusicXml::pedal`'s `change` type and the import's hooks and stop text
   are not ported.
 - A font size changed in the middle of a line is not drawn.
+
+## 77. Arpeggios, tremolos and glissandos (engrave-arpeggio, 2026-12-24)
+
+One file each in `scoretk-engrave/src`: `arpeggios.rs`, `tremolos.rs`,
+`glissandos.rs`. C++ references are MuseScore 4.7.4, `rendering/score/`.
+
+Layout order and what takes room:
+
+- Arpeggios are sized per chord (`tlayout.cpp:763`) and placed before it, so
+  they count in the measure width; those spanning staves are stretched once
+  the staves are placed (`pagelayout.cpp:342`,
+  `arpeggiolayout.cpp:39`). They enter the skyline.
+- Tremolos are laid out with their chords and change the stem length before
+  articulations, dynamics and beams see it (`tremololayout.cpp:41-157`); the
+  strokes between two chords are beams (`beamtremololayout.cpp`,
+  `tremololayout.cpp:327`).
+- Glissandos are lines between notes (`tlayout.cpp:2571`, `4666`, `4756`),
+  drawn after everything else: no skyline.
+
+Glissando rules: the line joins the head centres (a quarter space of slant on
+one staff line), is cut back to the chord's edge at the height of the head
+(only the half facing the line at its end) plus 0.25 sp; across a system break
+the rise is shared in proportion to the widths. Line 0.15 sp, dashes and gaps
+of five line widths. The text (`gliss.`, Edwin italic 8 pt) is left out when
+longer than its segment, else sits 0.1 sp (straight) or 0.4 sp (wavy) above
+the line (`tdraw.cpp:1549`, `styledef.cpp:1487-1510`).
+
+Measured (`scripts/oracle/engrave`, against `dev` 91af0952): signs drawn
+147 -> 169 of 180 in the corpus, 109 -> 127 of 127 in `signe-*`, colliding
+signs unchanged (5/9 and 0/0); stem-length agreement 0.6433 -> 0.6491 and
+0.8220 -> 0.8796. `signe-arpeges`: arpeggios 4/4 and tremolos 11/11 matched;
+glissando ends at MuseScore's distance from the heads and ledger lines (within
+0.05 sp, also across a system break). Its oracle y figures for glissandos are
+0/3: the measures are narrower than MuseScore's and the system breaks differ,
+so the lines are shorter and steeper and their text does not fit.
+`signe-*` `x only` drops 0.1970 -> 0.1884: the arpeggios widen the first measure
+of `signe-arpeges`, whose note x error stays about 117 sp either way.
+
+Limits:
+
+- The model has no arpeggio span, user length or straight variants; grace
+  arpeggios are not drawn and the spacing ignores them; `clearAccidentals`
+  is not ported.
+- The model has no tremolo visibility. Grace tremolos and pairs with their own
+  beams or across staves are not drawn. The spacing ignores the left extent of
+  down-stem tremolos and the tremolo padding. The MSCX reader does not read
+  buzz rolls. Beamed stems already differed from MuseScore, which shows on
+  beamed single-chord tremolos (0.25 sp).
+- The model has no note index for a glissando: the first note of each chord is
+  joined. The minimum glissando length is not in the spacing
+  (`horizontalspacing.cpp:1523-1556`), so lines between close notes are very
+  short. Cross-staff, cross-page and grace-note glissandos are not drawn.
+- Wavy glissandos use Leland's `wiggleTrill` (`wiggleGlissando` is not in
+  Leland), so the number of wiggles may differ. The text characters stay
+  upright on the slanted baseline.
+- The reader expands repeat measures, hence extra signs against MuseScore
+  (`layout_elements`, `testExcludeInvisibleElements`).

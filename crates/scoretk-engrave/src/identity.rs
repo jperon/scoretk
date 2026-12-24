@@ -234,6 +234,20 @@ impl SourceRef {
         debug_assert_eq!(self.note & 3, if id.grace.is_some() { 2 } else { 1 });
     }
 
+    /// Whether this item belongs to the chord of `id`, on any of its notes
+    /// (the measure is not compared).
+    pub(crate) fn same_chord(self, id: &NoteIdentity) -> bool {
+        let kind = if id.grace.is_some() { 2 } else { 1 };
+        self.note & 3 == kind
+            && (self.note >> 2) & 3 == u64::from(id.voice & 3)
+            && (self.note >> 4) & 0x3fff == u64::from(id.chord.min(0x3fff))
+    }
+
+    /// Whether this item belongs to the note `id` of its chord.
+    pub(crate) fn is_note(self, id: &NoteIdentity) -> bool {
+        self.same_chord(id) && (self.note >> 18) & 0x3ff == u64::from(id.note.min(0x3ff))
+    }
+
     pub fn system_index(self) -> Option<usize> {
         let value = self.place & NONE_10;
         (value != NONE_10).then_some(value as usize)

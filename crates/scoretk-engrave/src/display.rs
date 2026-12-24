@@ -107,6 +107,13 @@ pub enum ItemKind {
     Pedal,
     /// One symbol of a trill line (`TDraw::draw(TrillSegment*)`).
     Trill,
+    /// One glyph or stroke of an arpeggio (`TDraw::draw(Arpeggio*)`).
+    Arpeggio,
+    /// One bar of a tremolo through a stem.
+    TremoloSingleChord,
+    /// One stroke of a tremolo between two chords.
+    TremoloTwoChord,
+    GlissandoSegment,
 }
 
 impl ItemKind {
@@ -149,6 +156,10 @@ impl ItemKind {
             Self::Ottava => "OttavaSegment",
             Self::Pedal => "PedalSegment",
             Self::Trill => "TrillSegment",
+            Self::Arpeggio => "Arpeggio",
+            Self::TremoloSingleChord => "TremoloSingleChord",
+            Self::TremoloTwoChord => "TremoloTwoChord",
+            Self::GlissandoSegment => "GlissandoSegment",
         }
     }
 }
@@ -254,6 +265,26 @@ pub enum Geometry {
     },
     /// A filled tie or slur outline.
     Curve(CurvePath),
+    /// A SMuFL glyph turned about its origin, as the `painter->rotate` of
+    /// arpeggios and wavy glissandos (`tdraw.cpp`). `cos`/`sin` are the
+    /// rotation in 1/1024, clockwise on the page (y down).
+    Rotated {
+        glyph: u16,
+        x: i32,
+        y: i32,
+        mag: i32,
+        cos: i32,
+        sin: i32,
+    },
+}
+
+/// Turns a page offset (y down) by a rotation given in 1/1024.
+pub fn rotate((x, y): (i32, i32), cos: i32, sin: i32) -> (i32, i32) {
+    let part = |value: i64| (value / 1024) as i32;
+    (
+        part(i64::from(x) * i64::from(cos) - i64::from(y) * i64::from(sin)),
+        part(i64::from(x) * i64::from(sin) + i64::from(y) * i64::from(cos)),
+    )
 }
 
 /// One drawable element of a page.
@@ -404,6 +435,7 @@ impl DisplayItem {
             | Geometry::Path { x, y, .. }
             | Geometry::Text { x, y, .. }
             | Geometry::Scaled { x, y, .. }
+            | Geometry::Rotated { x, y, .. }
             | Geometry::Rect { x, y, .. } => {
                 *x += dx;
                 *y += dy;
@@ -450,7 +482,9 @@ impl DisplayItem {
         let scaled = |value: i32| value * mag / 1024;
         let at = |value: i32| staff_y + scaled(value - staff_y);
         match &mut self.geometry {
-            Geometry::Glyph { y, mag: m, .. } | Geometry::Path { y, mag: m, .. } => {
+            Geometry::Glyph { y, mag: m, .. }
+            | Geometry::Path { y, mag: m, .. }
+            | Geometry::Rotated { y, mag: m, .. } => {
                 *y = at(*y);
                 *m = scaled(*m);
             }
@@ -499,7 +533,8 @@ impl DisplayItem {
             Geometry::Glyph { x, y, .. }
             | Geometry::Path { x, y, .. }
             | Geometry::Text { x, y, .. }
-            | Geometry::Scaled { x, y, .. } => (x, y),
+            | Geometry::Scaled { x, y, .. }
+            | Geometry::Rotated { x, y, .. } => (x, y),
             Geometry::Rect { x, y, .. } | Geometry::Beam { x1: x, y1: y, .. } => (x, y),
             Geometry::Curve(path) => path.start,
         }
@@ -530,6 +565,33 @@ impl DisplayItem {
                     y - scaled(b[3]),
                     x + scaled(b[2]),
                     y - scaled(b[1]),
+                ))
+            }
+            Geometry::Rotated {
+                x,
+                y,
+                mag,
+                cos,
+                sin,
+                ..
+            } => {
+                let g = list.glyph_name(self).and_then(scoretk_smufl::glyph)?;
+                let [left, bottom, right, top] =
+                    g.bbox.map(|units| units_to_fixed(units) * mag / 1024);
+                let corners = [
+                    (left, -top),
+                    (right, -top),
+                    (left, -bottom),
+                    (right, -bottom),
+                ]
+                .map(|corner| rotate(corner, cos, sin));
+                let xs = corners.map(|c| c.0);
+                let ys = corners.map(|c| c.1);
+                Some((
+                    x + xs.into_iter().min()?,
+                    y + ys.into_iter().min()?,
+                    x + xs.into_iter().max()?,
+                    y + ys.into_iter().max()?,
                 ))
             }
             Geometry::Scaled {
@@ -673,9 +735,9 @@ impl DisplayList {
     /// Name of the SMuFL glyph referenced by an item, if any.
     pub fn glyph_name(&self, item: &DisplayItem) -> Option<&'static str> {
         match item.geometry {
-            Geometry::Glyph { glyph, .. } | Geometry::Path { glyph, .. } => {
-                GLYPHS.get(usize::from(glyph)).map(|g| g.name)
-            }
+            Geometry::Glyph { glyph, .. }
+            | Geometry::Path { glyph, .. }
+            | Geometry::Rotated { glyph, .. } => GLYPHS.get(usize::from(glyph)).map(|g| g.name),
             Geometry::Rect { .. }
             | Geometry::Beam { .. }
             | Geometry::Text { .. }

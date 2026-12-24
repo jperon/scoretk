@@ -187,6 +187,49 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             path.close();
             buf.fill_path(&path, ink);
         }
+        Geometry::Rotated {
+            glyph,
+            x,
+            y,
+            mag,
+            cos,
+            sin,
+        } => {
+            let Some(g) = GLYPHS.get(usize::from(glyph)) else {
+                return;
+            };
+            let fixed = |units: i16| units_to_fixed(units) * mag / 1024;
+            // The outline point (y up) turned about the glyph origin.
+            let at = |(px, py): (i32, i32)| {
+                let (dx, dy) = scoretk_engrave::display::rotate((px, -py), cos, sin);
+                Point::new(
+                    origin.x + to_pixels(x + dx, staff_px),
+                    origin.y + to_pixels(y + dy, staff_px),
+                )
+            };
+            let mut path = Path::new();
+            let mut cursor = (0, 0);
+            let start = usize::from(g.edges.0);
+            for edge in &scoretk_smufl::EDGES[start..start + usize::from(g.edges.1)] {
+                match *edge {
+                    Edge::Move(x, y) => {
+                        cursor = (fixed(x), fixed(y));
+                        path.move_to(at(cursor));
+                    }
+                    Edge::Line(dx, dy) => {
+                        cursor = (cursor.0 + fixed(dx), cursor.1 + fixed(dy));
+                        path.line_to(at(cursor));
+                    }
+                    Edge::Quad(qx, qy, dx, dy) => {
+                        let control = (cursor.0 + fixed(qx), cursor.1 + fixed(qy));
+                        cursor = (cursor.0 + fixed(dx), cursor.1 + fixed(dy));
+                        path.quad_to(at(control), at(cursor));
+                    }
+                }
+            }
+            path.close();
+            buf.fill_path(&path, ink);
+        }
         Geometry::Scaled {
             glyph,
             x,

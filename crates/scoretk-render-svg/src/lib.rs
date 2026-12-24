@@ -202,6 +202,23 @@ fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
                 path.start.1,
             );
         }
+        Geometry::Rotated {
+            glyph,
+            x,
+            y,
+            mag,
+            cos,
+            sin,
+        } => {
+            let _ = write!(out, "<path class=\"{class}\" transform=\"matrix(");
+            for value in [cos, sin, -sin, cos] {
+                write_ratio(out, value * mag / 1024);
+                out.push(' ');
+            }
+            let _ = write!(out, "{x} {y})\" d=\"");
+            write_outline(out, glyph);
+            out.push_str("\"/>");
+        }
         Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
             if mag == 1024 {
                 let _ = write!(
