@@ -63,6 +63,7 @@ fn a_brace_fills_the_height_of_its_group_at_every_display_scale() {
         first_system: true,
         scale: 1024,
         min_scale: 1024,
+        justify_to: None,
         y,
         page: 0,
         height: 10 * SP + STAFF_HEIGHT,

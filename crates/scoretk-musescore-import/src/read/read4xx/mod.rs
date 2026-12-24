@@ -51,6 +51,7 @@ mod pedals;
 mod repeats;
 mod style;
 mod textlines;
+mod vframe;
 
 use dom::Element;
 
@@ -792,10 +793,19 @@ impl Reader {
                         section_pause = Self::section_break_pause(child);
                     }
                     if staff_index == 0 {
+                        let mut frame = vframe::read_frame(child, measure_index);
+                        frame.first_credit = self.score.engraving.credits.len();
                         self.read_vbox(child, page);
+                        frame.credit_count =
+                            self.score.engraving.credits.len() - frame.first_credit;
+                        self.score.engraving.vertical_frames.push(frame);
                     }
                 }
                 "TBox" => {
+                    if staff_index == 0 {
+                        let frame = vframe::read_frame(child, measure_index);
+                        self.score.engraving.vertical_frames.push(frame);
+                    }
                     if Self::has_section_break(child) {
                         section_break = true;
                         section_keeps_numbering = !Self::section_break_starts_at_one(child);

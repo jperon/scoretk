@@ -235,6 +235,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
     // `styledef.cpp:140,143,186`.
     number_if_changed(
         xml,
+        "systemFrameDistance",
+        style.system_frame_distance_sp,
+        defaults.system_frame_distance_sp,
+    );
+    number_if_changed(
+        xml,
         "frameSystemDistance",
         style.frame_system_distance_sp,
         defaults.frame_system_distance_sp,

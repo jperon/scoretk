@@ -103,6 +103,7 @@ mod style_legacy;
 pub mod text;
 pub mod tremolo_bar;
 pub mod tuplet;
+pub mod vertical_frames;
 
 pub use accidentals::{apply_accidentals, key_alter, AccidentalState};
 pub use annotation::{
@@ -169,6 +170,7 @@ pub use text::{
     TextFormat, TextFragment, DEFAULT_TEXT_FONT, DEFAULT_TEXT_SIZE, MUSICAL_TEXT_FONT,
 };
 pub use tremolo_bar::{TremoloBar, TremoloBarPoint, TremoloBarType};
+pub use vertical_frames::{FrameText, VerticalFrame, VerticalFrameKind, DEFAULT_VBOX_HEIGHT};
 
 #[cfg(test)]
 mod tests;

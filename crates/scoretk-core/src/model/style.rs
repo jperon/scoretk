@@ -227,6 +227,9 @@ pub struct StyleSettings {
     pub staff_upper_border_sp: f64,
     pub staff_lower_border_sp: f64,
     pub frame_system_distance_sp: f64,
+    /// `systemFrameDistance`: the default gap above a vertical frame
+    /// (`styledef.cpp:139`, `box.cpp:51`).
+    pub system_frame_distance_sp: f64,
     /// Gap between an instrument name and the staff (`Sid::instrumentNameOffset`).
     pub instrument_name_offset_sp: f64,
     /// Font sizes of the long and short instrument names
@@ -415,7 +418,9 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
-            frame_font_size: 12.0,
+            // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
+            // (`styledef.cpp:1433`).
+            frame_font_size: if legacy { 12.0 } else { 10.0 },
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
             dynamics_pos_above_sp: -1.0,
@@ -465,6 +470,7 @@ impl StyleSettings {
             staff_upper_border_sp: 7.0,
             staff_lower_border_sp: 7.0,
             frame_system_distance_sp: 7.0,
+            system_frame_distance_sp: 7.0,
             instrument_name_offset_sp: 1.0,
             long_instrument_font_size: 10.0,
             short_instrument_font_size: 10.0,
@@ -626,6 +632,7 @@ impl StyleSettings {
             }
             "staffUpperBorder" => Self::set_positive(&mut self.staff_upper_border_sp, value),
             "staffLowerBorder" => Self::set_positive(&mut self.staff_lower_border_sp, value),
+            "systemFrameDistance" => Self::set_number(&mut self.system_frame_distance_sp, value),
             "frameSystemDistance" => Self::set_positive(&mut self.frame_system_distance_sp, value),
             "instrumentNameOffset" => {
                 Self::set_positive(&mut self.instrument_name_offset_sp, value);
