@@ -104,27 +104,19 @@ pub fn is_duration_boundary(segment: &Segment, score: &Score) -> bool {
 }
 
 /// `Segment::shortestChordRest()` (`dom/segment.cpp:2905-2922`): the shortest
-/// sounding chord/rest of a segment on a visible staff, or the measure's
-/// duration when the segment carries none (an annotation-only segment).
-/// The atom pass uses a repeat-aware local copy (`atoms.rs`), so this
-/// standalone helper remains for other callers.
+/// counted chord/rest of a segment on a visible staff, or the measure's
+/// duration when the segment carries none (an annotation-only segment, gap
+/// rests or invisible elements under a voice 2..4). Delegates to
+/// [`crate::inactive_segments::shortest_chord_rest`], the same rule the atom
+/// pass uses with its repeat-aware track filter.
 #[allow(dead_code)]
-pub fn shortest_chord_rest(score: &Score, segment: &Segment, measure_ticks: i32) -> i32 {
-    let mut shortest = measure_ticks;
-    for (track, item) in segment.iter_elements() {
-        if score
-            .staves
-            .get(track.staff().index())
-            .is_some_and(|staff| !staff.visible)
-        {
-            continue;
-        }
-        if let SegmentItem::ChordRest(chord_rest) = item {
-            shortest =
-                shortest.min(crate::voices::model_ticks(score, chord_rest, measure_ticks).max(1));
-        }
-    }
-    shortest
+pub fn shortest_chord_rest(
+    score: &Score,
+    measure: &Measure,
+    segment: &Segment,
+    measure_ticks: i32,
+) -> i32 {
+    crate::inactive_segments::shortest_chord_rest(score, measure, segment, measure_ticks, |_| false)
 }
 
 /// Boundary flags of every source segment of a measure.

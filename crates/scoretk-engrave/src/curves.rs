@@ -717,14 +717,14 @@ fn place_curve(
     // `slurPos` (`slurtielayout.cpp:568, 704`): the head-side anchor is the
     // notehead centre, `hw * .5 + bboxXShift` (`Note::bboxXShift`,
     // `dom/note.cpp:1102-1106`), not its outer edge. Ties keep their edges.
-    let head_mid = |head: &str| (head_right(head) + head_left(head)) / 2;
+    let head_mid = |head: &str| head_width(head) / 2;
     let mut start_x = start.stem.map_or_else(
         || {
             if start.inside {
                 start.x
                     + match curve.kind {
                         CurveKind::Slur => head_mid(start.head),
-                        CurveKind::Tie => head_right(start.head),
+                        CurveKind::Tie => head_width(start.head),
                     }
             } else {
                 start.x
@@ -738,7 +738,7 @@ fn place_curve(
                 end.x
                     + match curve.kind {
                         CurveKind::Slur => head_mid(end.head),
-                        CurveKind::Tie => head_left(end.head),
+                        CurveKind::Tie => 0,
                     }
             } else {
                 end.x
@@ -868,11 +868,9 @@ fn drawn_up(placed_events: &[PlacedEvent], index: usize) -> Option<bool> {
 /// (`tlayout.cpp:5180-5187`, `StemLayout::stemPos`).
 fn stem_x(event: &PlacedEvent, stem_up: bool) -> i32 {
     let head = event.notes.first().map_or("noteheadBlack", |note| note.2);
-    if stem_up {
-        event.x + head_right(head) - STEM_WIDTH / 2
-    } else {
-        event.x - STEM_WIDTH / 2
-    }
+    let left =
+        scoretk_smufl::glyph(head).map_or(0, |glyph| scoretk_smufl::units_to_fixed(glyph.bbox[0]));
+    event.x - left + crate::layout::stem_anchor_x(head, stem_up) - STEM_WIDTH / 2
 }
 
 /// y of a cubic at the parameter whose x is closest to `target`.
@@ -1021,14 +1019,11 @@ fn find_event(events: &[PlacedEvent], end: CurveEnd) -> Option<&PlacedEvent> {
         .min_by_key(|event| (i32::from(event.segment) - i32::from(end.segment)).abs())
 }
 
-/// Right edge of a notehead relative to the glyph origin.
-fn head_right(head: &str) -> i32 {
-    scoretk_smufl::glyph(head).map_or(SP, |glyph| scoretk_smufl::units_to_fixed(glyph.bbox[2]))
-}
-
-/// Left edge of a notehead relative to the glyph origin.
-fn head_left(head: &str) -> i32 {
-    scoretk_smufl::glyph(head).map_or(0, |glyph| scoretk_smufl::units_to_fixed(glyph.bbox[0]))
+/// Width of a notehead's ink box.
+fn head_width(head: &str) -> i32 {
+    scoretk_smufl::glyph(head).map_or(SP, |glyph| {
+        scoretk_smufl::units_to_fixed(glyph.bbox[2] - glyph.bbox[0])
+    })
 }
 
 /// Filled outline of a tie between two points.
@@ -1289,7 +1284,7 @@ mod tests {
         let tip = 1000 + 4 * HALF_SP - 3072;
         assert_eq!(path.start.1, tip + HALF_SP);
         assert_eq!(path.end.1, tip + HALF_SP);
-        let stem = 100 + head_right("noteheadBlack") - STEM_WIDTH / 2;
+        let stem = 100 + head_width("noteheadBlack") - STEM_WIDTH / 2;
         assert_eq!(path.start.0, stem + STEM_OFFSET);
         assert_eq!(path.end.0, stem + 2400 - STEM_OFFSET);
     }
@@ -1315,7 +1310,7 @@ mod tests {
         let clear = BEAM_WIDTH / 2 + BEAM_CLEARANCE;
         assert_eq!(path.start.1, tip - clear);
         assert_eq!(path.end.1, tip - clear);
-        let stem = 100 + head_right("noteheadBlack") - STEM_WIDTH / 2;
+        let stem = 100 + head_width("noteheadBlack") - STEM_WIDTH / 2;
         assert_eq!(path.start.0, stem - STEM_WIDTH / 2 + BEAM_ANCHOR_INSET);
         assert_eq!(path.end.0, stem + 2400 - STEM_WIDTH / 2 - BEAM_ANCHOR_INSET);
         // The curve stays above the beam between the anchors.
@@ -1373,10 +1368,7 @@ mod tests {
         let margin = 0.175 + 0.5 * (crate::style::STAFF_LINE_WIDTH as f64 / SP as f64);
         let snapped = 1000 - (margin * f64::from(SP)).round() as i32;
         assert_eq!(path.start.1, snapped);
-        assert_eq!(
-            path.start.0,
-            100 + (head_right("noteheadBlack") + head_left("noteheadBlack")) / 2
-        );
+        assert_eq!(path.start.0, 100 + head_width("noteheadBlack") / 2);
         assert_eq!(path.end.1, snapped);
     }
 
@@ -1395,7 +1387,7 @@ mod tests {
             &[Some((true, 1536)), Some((true, 3584)), Some((true, 1536))],
             &[],
         );
-        let stem = 1300 + head_right("noteheadBlack") - STEM_WIDTH / 2;
+        let stem = 1300 + head_width("noteheadBlack") - STEM_WIDTH / 2;
         let tip = 1000 + 4 * HALF_SP - 3584;
         let y = cubic_y_at(
             path.start,

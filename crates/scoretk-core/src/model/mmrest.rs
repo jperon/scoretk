@@ -32,6 +32,7 @@ use super::ids::{StaffId, Track, VOICES};
 use super::repeat::RepeatMark;
 use super::score::Score;
 use super::segment::{BarLineType, SegmentType};
+use super::spanner::SpannerType;
 
 /// Nombre de mesures regroupées par un silence multi-mesures, par portée.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -257,6 +258,62 @@ pub fn valid_mmrest_measure(score: &Score, index: usize) -> bool {
     true
 }
 
+/// Lignes visibles qui coupent un silence multi-mesures
+/// (`MeasureLayout::breakMultiMeasureRest`, `measurelayout.cpp:649-675`) :
+/// `breakSpannerTypes` = `VOLTA`, `GRADUAL_TEMPO_CHANGE`, `TEXTLINE`. Le
+/// changement graduel de tempo n'a pas encore de variante dédiée dans
+/// [`SpannerType`] ; le lecteur 3.x conserve son nom MuseScore dans
+/// `SpannerType::Other`.
+fn is_mmrest_break_spanner(kind: &SpannerType) -> bool {
+    match kind {
+        SpannerType::Volta | SpannerType::TextLine => true,
+        SpannerType::Other(name) => name == "GradualTempoChange",
+        _ => false,
+    }
+}
+
+/// `MeasureLayout::breakMultiMeasureRest` (`measurelayout.cpp:662-712`) :
+/// une volta, un changement graduel de tempo ou une ligne de texte visible
+/// qui commence ou finit dans la mesure (`début ∈ [mesure, fin[` ou
+/// `fin ∈ [mesure, fin[`), ou strictement à l'intérieur de la mesure
+/// précédente, commence un nouveau silence.
+fn breaks_by_spanner(score: &Score, index: usize) -> bool {
+    let measure = &score.measures[index];
+    let (measure_start, measure_end) = (measure.start_tick, measure.end_tick());
+    let visible_break = || {
+        score
+            .spanners
+            .iter()
+            .filter(|spanner| spanner.visible && is_mmrest_break_spanner(&spanner.kind))
+    };
+    let starts_or_ends_inside =
+        |start: Fraction, end: Fraction, left: Fraction, right: Fraction| {
+            (start >= left && start < right) || (end >= left && end < right)
+        };
+    if visible_break().any(|spanner| {
+        starts_or_ends_inside(
+            spanner.start.tick,
+            spanner.end.tick,
+            measure_start,
+            measure_end,
+        )
+    }) {
+        return true;
+    }
+    let Some(previous) = index
+        .checked_sub(1)
+        .map(|previous| &score.measures[previous])
+    else {
+        return false;
+    };
+    let (previous_start, previous_end) = (previous.start_tick, previous.end_tick());
+    visible_break().any(|spanner| {
+        let (start, end) = (spanner.start.tick, spanner.end.tick);
+        (start > previous_start && start < previous_end)
+            || (end > previous_start && end < previous_end)
+    })
+}
+
 /// `MeasureLayout::breakMultiMeasureRest` (`measurelayout.cpp:649-822`),
 /// limité aux conditions que le modèle porte.
 fn break_mmrest(score: &Score, index: usize) -> bool {
@@ -282,6 +339,11 @@ fn break_mmrest(score: &Score, index: usize) -> bool {
         previous.end_bar_line,
         BarLineType::Normal | BarLineType::Broken | BarLineType::Dotted
     ) {
+        return true;
+    }
+    // Rupture par les lignes (`MeasureLayout::breakMultiMeasureRest`,
+    // `measurelayout.cpp:662-712`).
+    if breaks_by_spanner(score, index) {
         return true;
     }
     // Annotation qui coupe le multi-repos, à n'importe quel tick.
@@ -343,7 +405,8 @@ fn break_mmrest(score: &Score, index: usize) -> bool {
 mod tests {
     use super::*;
     use crate::model::{
-        ChordRest, Duration, Fraction, Measure, Part, Score, Segment, SegmentItem, StyleSettings,
+        ChordRest, Duration, Fraction, Measure, Part, Score, Segment, SegmentItem, Spanner,
+        SpannerAnchor, SpannerType, StyleSettings, Track,
     };
 
     /// Partition à `measures` mesures de 4/4, une par `(portée, contenu)`.
@@ -505,6 +568,88 @@ mod tests {
         let mut score = partition(&[(true, true)], 5, &[1, 2, 3], false);
         score.measures[1].mmrests.set(StaffId::from_index(0), 2);
         assert_eq!(derived_mmrest_runs(&score), vec![None; 5]);
+    }
+
+    /// Partition de 6 mesures 4/4 : 0 et 5 avec un accord, 1 à 4 vides et
+    /// regroupables (`minEmptyMeasures` = 1).
+    fn folded_partition() -> Score {
+        let mut score = partition(&[(true, true)], 6, &[1, 2, 3, 4], false);
+        score.engraving.style.min_empty_measures = 1;
+        score
+    }
+
+    /// Ajoute un spanner dans la mesure 2 (ticks 5/2 à 11/4).
+    fn add_spanner(score: &mut Score, kind: SpannerType, visible: bool) {
+        let start = Fraction::new(5, 2);
+        let end = Fraction::new(11, 4);
+        let mut spanner = Spanner::new(
+            kind,
+            SpannerAnchor::new(start, Track::from_raw(0)),
+            SpannerAnchor::new(end, Track::from_raw(0)),
+        );
+        spanner.visible = visible;
+        score.add_spanner(spanner);
+    }
+
+    /// La ligne coupe la mesure 2 (où elle commence et finit) et la mesure 3
+    /// (où elle est strictement à l'intérieur de la précédente) : les groupes
+    /// sont 1, 2, puis 3..=4.
+    #[test]
+    fn une_volta_visible_coupe_le_groupe() {
+        let mut score = folded_partition();
+        add_spanner(&mut score, SpannerType::Volta, true);
+        assert_eq!(
+            derived_mmrest_runs(&score),
+            vec![None, Some(1), Some(1), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn un_changement_graduel_de_tempo_visible_coupe_le_groupe() {
+        let mut score = folded_partition();
+        add_spanner(
+            &mut score,
+            SpannerType::Other("GradualTempoChange".to_owned()),
+            true,
+        );
+        assert_eq!(
+            derived_mmrest_runs(&score),
+            vec![None, Some(1), Some(1), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn une_ligne_de_texte_visible_coupe_le_groupe() {
+        let mut score = folded_partition();
+        add_spanner(&mut score, SpannerType::TextLine, true);
+        assert_eq!(
+            derived_mmrest_runs(&score),
+            vec![None, Some(1), Some(1), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn une_ligne_invisible_ne_coupe_pas_le_groupe() {
+        let mut score = folded_partition();
+        add_spanner(&mut score, SpannerType::TextLine, false);
+        assert_eq!(
+            derived_mmrest_runs(&score),
+            vec![None, Some(4), None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn un_soufflet_ne_coupe_pas_le_groupe() {
+        let mut score = folded_partition();
+        add_spanner(
+            &mut score,
+            SpannerType::Hairpin(crate::model::HairpinType::Crescendo),
+            true,
+        );
+        assert_eq!(
+            derived_mmrest_runs(&score),
+            vec![None, Some(4), None, None, None, None]
+        );
     }
 
     #[test]

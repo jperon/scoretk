@@ -7162,6 +7162,221 @@ autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
 systèmes sans segment élastique et les silences multi-mesures ne changent pas.
 Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
 
+## 111. Lignes et soufflets dans les silences multi-mesures repliés (engrave-mmrest-spans, 2026-12-24)
+
+- **Ancres des lignes dans un silence replié.** Un silence multi-mesures
+  replié est un atome `MeasureAtom` d'ordinal = première mesure source et de
+  `mm_rest_count` mesures ; les helpers communs sont dans
+  `crates/scoretk-engrave/src/folded_measures.rs` (`atom_last_measure`,
+  `atom_containing`, `atom_span`, `atom_at_tick`, `atom_ending_at_tick`,
+  `atom_covers_span`, `begins_on_system`, `ends_on_system`) et servent à
+  `volta.rs`, `text_lines.rs`, `hairpins.rs` et `lines.rs`. Une ancre dont le
+  tick tombe dans une mesure source repliée (y compris sur une frontière
+  intérieure) se résout comme dans le C++ au segment de la mesure repliée :
+  `Spanner::startSegment` / `endSegment` (`dom/spanner.cpp:1062-1130`) via
+  `Score::tick2segmentMM` (`dom/utils.cpp:143-171`, qui force le tick au début
+  de la mesure MMRest sauf à sa fin) et `Score::tick2measureMM` (`:101-119`) ;
+  une fin sur la frontière de fin réelle de l'atome (dernière mesure source
+  couverte) reste la barre de mesure de l'atome. `SLine::linePos`
+  (`dom/line.cpp:908-940`) et `Score::findChordRestEndingBeforeTickInStaff`
+  (`dom/score.cpp:4588-4648`, `tick - eps`, repli sur le premier silence du
+  MMRest) donnent la même règle pour l'ottava. Les listes d'atomes portées
+  (`atom_covers_span`) et les comparaisons de système (`begins_on_system`,
+  `ends_on_system` sur la dernière mesure couverte, pas le seul ordinal)
+  emploient ces helpers.
+- **Rupture des séries par les lignes.** `scoretk_core::model::derived_mmrest_runs`
+  applique `MeasureLayout::breakMultiMeasureRest`
+  (`rendering/score/measurelayout.cpp:662-712`) : une volta, un changement
+  graduel de tempo ou une ligne de texte **visible** qui commence ou finit
+  dans la mesure (`début ∈ [mesure, fin[` ou `fin ∈ [mesure, fin[`), ou
+  strictement à l'intérieur de la mesure précédente, ouvre un nouveau
+  silence. Le changement graduel de tempo n'a pas encore de variante dédiée
+  dans `SpannerType` ; il est reconnu sous `SpannerType::Other("GradualTempoChange")`
+  (nom MuseScore conservé par le lecteur 3.x ; le lecteur 4.x ignore encore
+  les spanners inconnus). Appelants de `derived_mmrest_runs` : `atoms.rs`
+  (graveur) et `scoretk-musicxml-export` (`exportmusicxml.rs`, `measureStyle`)
+  ; les tests ciblés `scoretk-musicxml-export --test noyau_export` passent
+  (l'export peut désormais scinder un `<multiple-rest>` là où MuseScore le
+  fait).
+- **Tests.** `crates/scoretk-engrave/tests/mmrest_spans.rs` (partition
+  1 mesure de notes + 4 mesures vides repliées + 1 mesure de notes) : fin à la
+  fin de la 3e mesure vide, début à la 3e, traversée complète pour soufflet,
+  pédale et ottava, et coupure de système après le silence ; la même partition
+  sans repliement garde le rendu des tests existants (`hairpins`, `lines`,
+  `text_lines`, `voltas`, `mmrest_*`, `timetick`). Tests unitaires
+  `scoretk-core` (`model::mmrest::tests`) : volta, tempo graduel, ligne de
+  texte, ligne invisible sans effet, soufflet sans effet.
+- **Limites.** `text_lines.rs` garde son absence d'ancre `TimeTick` (premier
+  `ChordRest` de la mesure) ; la résolution ne distingue pas les spanners
+  par voix. `GradualTempoChange` n'est pas encore lu en 4.x ni dessiné,
+  seule la rupture de série est portée.
+
+## 112. Dernier système et segments sans élément visible (engrave-last-system, 2026-12-24)
+
+**Remplissage du dernier système** — `crates/scoretk-engrave/src/breaking.rs`.
+`SystemLayout::shouldBeJustified` (`systemlayout.cpp:459-489`) compare
+`curSysWidth` à `targetSystemWidth` : `HorizontalSpacing::
+computeSpacingForFullSystem` (`horizontalspacing.cpp:47-89`) démarre le
+curseur à `system->leftMargin()`, donc `curSysWidth` inclut l'indentation
+gauche, tandis que `targetSystemWidth` est toute la largeur imprimable
+(`systemlayout.cpp:136-138`). Le rapport de `breaking.rs` est désormais
+`(width + indent) * 1024 / spec.printable_width` ; le choix des mesures du
+système reste `width > printable` (les deux formes sont équivalentes) et les
+sources LilyPond (`ragged_lines`) ne passent toujours pas par ce rapport.
+Test unitaire : `a_last_system_whose_fill_including_indent_passes_the_limit_is_justified`.
+`testTempoPrecision` (largeurs de mesures [51,8 ; 45,1] sp dans la référence)
+passe de [16,0 ; 9,3] sp à [51,7 ; 45,1] sp : le système est étiré comme chez
+MuseScore.
+
+**Segments sans élément visible** — nouveau fichier
+`crates/scoretk-engrave/src/inactive_segments.rs`, câblé depuis `atoms.rs` et
+`timetick.rs`. `Segment::createShape` (`dom/segment.cpp:2571-2670`) met le
+segment visible dès qu'il a un élément sur une portée montrée, même un silence
+invisible ou « gap » ; `Segment::allElementsInvisible`
+(`dom/segment.cpp:1360-1382`) renvoie toujours `false` pour `ChordRest` ;
+`Segment::isActive` (`dom/segment.h:135`) reste donc vrai,
+`Measure::computeTicks` (`dom/measure.cpp:3423-3429`) garde ces segments comme
+bornes de durée et `HorizontalSpacing::ignoreSegmentForSpacing`
+(`horizontalspacing.cpp:328-331`) ne les ignore pas : ils gardent leur ressort
+de durée. Seul `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`)
+change : il saute les silences « gap » et, quand
+`Measure::hasVoices(staff, tick, ticks, /*considerInvisible*/ true)`
+(`dom/measure.cpp:2360-2415`) trouve un élément en voix 2..4 sur la portée,
+saute aussi les accords/silences invisibles. Un `Chord` ne peut pas être
+invisible (`Chord::getProperty(Pid::VISIBLE)`, `dom/chord.cpp:1670`) : un
+accord aux notes invisibles compte donc. Pour un segment sans accord/silence
+compté, `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`)
+prend la branche polyrythmique avec le plus court du segment précédent, ce qui
+donne à chaque noire d'un segment invisible la moitié de l'étirement d'une
+blanche ; un segment avec un accord/silence compté garde la règle ordinaire
+existante (l'appliquer aussi aux tuplets de `voiceswitching` déplaçait ses
+mesures de 1,3 sp par rapport à la référence). Vérifié avec `mscore` sur
+`testWedge4` à page doublée (non justifié) : silences invisibles en voix 2
+sous des blanches = [18,51 ; 11,66] sp, sans les soufflets = [18,51 ; 11,66]
+sp (les soufflets ne changent rien), silences visibles = [18,51 ; 15,25] sp.
+Accord aux notes invisibles seul (demi-silence et accord invisibles, voix 2
+présente) : [18,51 ; 9,19] sp, soit le calcul où l'accord compte. Sur
+`testWedge4`, les largeurs rendues passent de [62,4 ; 44,3] sp (système étiré)
+à [18,6 ; 11,7] sp contre [18,5 ; 11,7] sp dans la référence ; les trois
+soufflets restent ancrés aux segments des silences invisibles (abscisses
+relatives comparées à ±0,15 sp de la référence). Tests unitaires :
+`invisible_voice_two_rests_under_half_notes_are_skipped`,
+`an_invisible_rest_alone_in_voice_one_is_counted`,
+`gap_rests_are_skipped_even_alone_in_voice_one`,
+`a_chord_with_invisible_notes_still_counts`,
+`segment_duration_stretch_matches_compute_segment_duration_stretch`.
+
+Limites : le modèle ne porte pas de `<visible>` au niveau du `Chord` (MuseScore
+ne peut l'écrire, seuls notes et tiges le portent) ; `Measure::hasVoices` est
+évalué sur les éléments du modèle hors contenu copié d'une répétition de
+mesure ; `copypaste_parts` reste chez nous un système unique où la dernière
+mesure est comprimée (départ assumé de `breaking.rs` sur le dernier système,
+antérieur à ce lot), alors que la référence la place seule sur un système
+court non étiré.
+
+## 113. Têtes de note : table complète et repli Bravura (engrave-noteheads, 2026-12-24)
+
+**Table** — `crates/scoretk-engrave/src/notehead.rs`.
+
+- `NOTE_HEADS` porte la table `noteHeads[2][int(NoteHeadGroup::HEAD_GROUPS) - 1]
+  [int(NoteHeadType::HEAD_TYPES)]` de `dom/note.cpp:89-318` (4.7.4), soit
+  2 directions × 74 groupes × 4 colonnes (ronde, blanche, noire, brève). Les
+  148 lignes ont été comparées à la source C++ ; les 592 cellules non vides
+  pointent vers un glyphe du sous-ensemble SMuFL.
+- `head_name(head, group, duration, stem_up)` suit `Note::noteHead`
+  (`dom/note.cpp:916-979`) : `Auto` prend la colonne de `duration.head_type()`
+  (`TDuration::headType`), une cellule vide (`noSym`) retombe sur la tête
+  normale de la même colonne (`:972-976`), et les variantes historiques de
+  `NoteHeadType` dessinent une noire tout en restant signalées par
+  `omitted.rs` (`head_drawn` ne classe plus comme omis les groupes qui ont
+  désormais leur glyphe).
+- Les groupes absents de l'énumération du pivot (Walker, Funk, noms de note,
+  rudiments suisses) arrivent par `NoteHeadGroup::Other(nom)` et sont rangés
+  par leur nom XML `TConv::fromXml` (`types/typesconv.cpp:1145-1235`) ; les
+  autres valeurs retombent sur `Normal`. `Fa` change de sens avec la hampe
+  (`noteShapeTriangleRight*` hampe en bas, `noteShapeTriangleLeft*` en haut) ;
+  `BrevisAlt` en noire donne `noteheadBlack`. Le lecteur 3.x lit désormais
+  `<head>` comme un `NoteHeadGroup` (nom ou entier de compatibilité
+  `TConv::fromXml`, `:1252-1270`) et non comme un `NoteHeadType`
+  (`read302/chord.rs`, `notation_names::note_head_group`) ; le lecteur 4.x
+  partage la même conversion.
+
+**Glyphes** — `scoretk-smufl` / `scripts/gen-smufl-subset.py` (jalon A,
+`b0c7c77b`).
+
+- La commande reste `python3 -I scripts/gen-smufl-subset.py
+  crates/scoretk-smufl/fonts/leland crates/scoretk-smufl/src/glyphs.rs` ; le
+  script lit en voisin `../bravura` (`Bravura.otf`, `bravura_metadata.json`)
+  pour les 213 glyphes de têtes absents de Leland (mappage explicite des noms
+  SMuFL, les contours CFF de Bravura étant nommés `uniXXXX`). Les 420
+  enregistrements Leland précédents sont conservés à l'identique ; le
+  générateur produit 633 glyphes, 32 686 arêtes et 631 ancres, dont
+  `noteheadOrigin`.
+- `glyphs.rs` passe de 811 763 à 1 114 586 octets (+302 823) ; les fichiers
+  Bravura livrés sous `crates/scoretk-smufl/fonts/bravura/` pèsent 1 251 536
+  octets. La police n'est pas embarquée dans le binaire, seuls les glyphes
+  générés le sont. `Bravura.otf`, `bravura_metadata.json`, `OFL.txt` et
+  `README.md` sont déclarés dans `NOTICE` et `docs/licences-tierces.md` ; le
+  nom réservé « Bravura » n'est employé dans aucun identifiant.
+
+**Géométrie** — `atoms.rs`, `layout.rs` et consommateurs.
+
+- Les atomes normalisent `event.x` sur le bord gauche de l'encre de la tête
+  (`place_chord` recule l'origine du glyphe de `bbox.left`) ; la largeur vient
+  du glyphe réel et non plus de `noteheadBlack`. La hampe suit l'ancre SMuFL
+  `stemUpSE` / `stemDownNW` (`stem_anchor_x`), les lignes supplémentaires et
+  les points utilisent la boîte d'encre et `headBodyWidth = bbox.right +
+  bbox.left` (`dom/note.cpp:988-998`, `chordlayout.cpp:1363-1419,
+  2754`). `head_shape_left` / `segment_shape_left` reproduisent le centrage
+  `centreChords` (`chordlayout.cpp:1839-1868`) : une tête plus large que la
+  noire nominale est centrée (décalage de la moitié de l'excédent) et une tête
+  plus étroite est décalée à droite ; les cellules `Normal` gardent leurs noms
+  et, Leland ayant un bord gauche nul, la sortie d'une noire normale reste
+  inchangée. Pour une blanche/ronde de Leland (largeur 373 contre 325 pour la
+  noire), l'extension vaut 0,096 sp, d'où la mise à jour des tests
+  `a_measure_rest_in_12_8_lasts_the_whole_measure` et
+  `an_empty_staff_advances_by_the_shared_segment_width`.
+- `align_staves` conserve la portée des segments par portée en utilisant la
+  base commune alignée du segment précédent (et non plus la base du seul
+  premier segment de la première portée, qui disparaissait quand une portée
+  avait moins de segments).
+- `segment_bases` porte l'origine de l'accord (encre moins
+  `segment_shape_left`) ; `start_repeat_chord_x`, que
+  `system_header::drop_start_key` compare à ces bases, suit la même
+  convention.
+- Les consommateurs de largeur/boîte de tête ont été alignés sur la nouvelle
+  convention : accidentales (`chords_shape`, dièses/altérations empilées),
+  collisions de silences (`rests::chord_ink`), liaisons et slurs
+  (`curves.rs` : centre, bords, hampe), têtes couchées/arpèges, liasses
+  (`layout::beam_stem_x`, `tuplet.rs`), trémolos, doigtés et collisions de
+  slurs. Les tests unitaires de la caisse passent (359 tests) ainsi que
+  `tests/omitted.rs`, `tests/noteheads.rs` et les tests d'import
+  `note_head_group.rs` / `note_head_type.rs`.
+
+**Mesure** sur `tests/corpus/v4/testNoteheads2.mscx` :
+
+- Les 26 mesures de têtes (systèmes 1 et 2) ont la bonne géométrie de glyphe
+  (largeur/hauteur à 0,001–0,011 sp de la référence SVG, écart d'arrondi de
+  la mesure des contours), les premières notes sont à 1,340–1,347 sp de la
+  barre contre 1,340 sp, et les secondes notes des mesures 2 à 10 sont à
+  0,007 sp près de la référence.
+- Les largeurs des mesures 2 à 10 sont `[9.076, 8.933, 8.945, 9.274, 8.937,
+  9.135, 9.076, 9.486, 9.147]` sp contre `[9.080, 8.936, 8.948, 9.278, 8.940,
+  9.138, 9.080, 9.490, 9.150]` sp (écart ≤ 0,004 sp).
+- Le dernier système (mesures 11–13) garde l'écart préexistant de largeur
+  (`breaking.rs`, remplissage du dernier système) : les têtes y sont à
+  ±0,071 sp ; il n'est pas corrigé ici.
+- `crates/scoretk-engrave/tests/noteheads.rs` vérifie les 8 cellules des 26
+  groupes du modèle, les 48 noms `Other`, les replis de colonne vide, `Fa` et
+  `BrevisAlt`, et l'existence de chaque glyphe dans `scoretk_smufl`.
+
+Limites : les têtes de batterie (`HEAD_CUSTOM` du `Drumset`), les schémas de
+têtes (`NoteHeadScheme`) et les têtes de tablature ne sont pas modélisés ; le
+`NoteHeadType` historique hors Auto/Ronde/Blanche/Noire/Brève reste signalé
+omis même s'il dessine une noire ; les réserves de grâces et certains
+espacements de secondes gardent la largeur nominale noire comme approximation
+préexistante.
+
 ## 114. Éléments `<visible>0</visible>` : point d'orgue, armure, métrique, tête de note
 
 Logique dans `invisible_items.rs`, tests dans `tests/invisible_items.rs`.
@@ -7188,6 +7403,48 @@ Limites : `<Stem>`/`<Hook>` `<visible>0` ne sont pas lus par les importeurs
 compte encore dans l'espacement et la skyline. Repéré à la lecture, non
 corrigé : `mirrored_heads` garde le côté opposé après une seconde, alors que
 `chordlayout.cpp:2367-2380` y ramène la note suivante non conflictuelle.
+
+## 115. Loi des ressorts à la justification (engrave-spring-law)
+
+Règle : un système justifié étire chaque segment selon son ressort, et non au
+prorata de la largeur naturelle. Largeur finale = `max(plancher, F × stretch)`,
+où `stretch` est l'étirement de durée du segment et `F` la force commune qui
+remplit exactement le système ; la constante du ressort est `1/stretch`, la
+prétension `plancher × (1/stretch)` (`horizontalspacing.cpp:185-227`
+`justifySystem`, `:1087-1115` `stretchSegmentsToWidth`). Sur un système
+comprimé, le plancher est `max(minimum, naturel réduit)` avec
+`stretchReduction` 0,67 puis 0,34, 0,01, 0 (`:135-182`
+`squeezeSystemToFit`, `systemlayout.cpp:415-421`).
+
+Clef au milieu d'une mesure (`:634-680` `moveRightAlignedSegments`, `:1109`,
+`dom/segment.h:325`) : le ressort de l'accord précédent couvre toute la
+distance jusqu'à l'accord suivant, clef comprise ; la largeur de la clef est
+retirée après l'étirement (`justify::right_aligned_width`). Le calcul reste en
+entiers, avec un tri stable, et le système finit exactement à la largeur visée.
+Tests : `tests/spring_law.rs`.
+
+Mesures (largeurs en sp, référence → avant → après) :
+
+- testTuplets8 : [40,0 33,2 33,2] → [41,4 32,7 32,7] → [40,2 33,3 33,3] ;
+- copypaste_tuplet_01 : [55,1 51,3] → [55,8 50,9] → [55,4 51,4] ;
+- barline01 (quatre premières) : [52,8 46,1 52,9 48,3] → [52,4 45,3 52,8 47,9]
+  après, plus loin de la référence d'au plus 0,8 sp ;
+- clef-1 : [28,0 16,0 12,5] → [26,7 16,4 12,7], inchangé par la règle de clef ;
+- moonlight, mesures autour d'une clef : 42 à 65,8 en référence, 67,3 → 66,6 ;
+  63 (65,9 ; 66,0) et 64 (55,6 ; 55,4) inchangées ; 65 à 49,1, 50,3 → 50,3 ;
+- partExclusion-1 : [33,6 36,4 26,9] en référence, [32,3 38,9 25,6] sans la
+  règle de clef, [33,3 37,0 26,6] avec ; copypaste_parts-1, mesures 2 et 3,
+  s'écarte de 0,4 et 0,3 sp de plus.
+
+Limites :
+
+- la réduction des marges de forme par `squeezeFactor` n'est pas modélisée ;
+- le modèle ne porte pas `userStretch` ;
+- dans notre largeur naturelle, la clef s'ajoute à l'accord précédent, alors
+  que MuseScore la loge dans sa largeur quand il y a la place (`:262-430`) ;
+- les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
+- la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
+- `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
 
 ## 117. Secondes : les têtes du bon côté de la hampe (engrave-seconds)
 

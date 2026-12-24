@@ -36,12 +36,15 @@
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    AlignH, AlignV, HookType, Placement, RichText, Score, SegmentType, SpannerType, TextAlign,
-    TextLineInfo, TextLineStyle,
+    AlignH, AlignV, HookType, Placement, RichText, Score, SpannerType, TextAlign, TextLineInfo,
+    TextLineStyle,
 };
 
 use crate::atoms::MeasureAtom;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
+use crate::folded_measures::{
+    atom_covers_span, begins_on_system, ends_on_system, visual_end_anchor, visual_start_anchor,
+};
 use crate::hairpins::{HairpinAnchor, HairpinPage};
 use crate::layout::{staff_len, PageSpec};
 use crate::lines::autoplace;
@@ -180,82 +183,6 @@ fn atom_from_info(
     }
 }
 
-fn span(
-    score: &Score,
-    atom: &MeasureAtom,
-) -> Option<(
-    scoretk_core::model::Fraction,
-    scoretk_core::model::Fraction,
-    usize,
-)> {
-    let count = usize::from(atom.mm_rest_count.max(1));
-    let last = atom.ordinal.checked_add(count - 1)?;
-    let start = score.measures.get(atom.ordinal)?.start_tick;
-    let end = score
-        .measures
-        .get(last.min(score.measures.len().saturating_sub(1)))?
-        .end_tick();
-    Some((start, end, last))
-}
-
-/// `SLine::linePos(Grip::START)` for a visual atom: the chord/rest segment of
-/// the measure at `tick`.
-fn visual_start_anchor(
-    score: &Score,
-    atoms: &[MeasureAtom],
-    tick: scoretk_core::model::Tick,
-) -> Option<HairpinAnchor> {
-    for atom in atoms {
-        let (start, end, _) = span(score, atom)?;
-        if tick < start || tick >= end {
-            continue;
-        }
-        let measure = score.measures.get(atom.ordinal)?;
-        let segment = measure
-            .segments
-            .iter()
-            .position(|segment| segment.kind == SegmentType::ChordRest && segment.tick >= tick)
-            .or_else(|| {
-                measure
-                    .segments
-                    .iter()
-                    .position(|segment| segment.kind == SegmentType::ChordRest)
-            })?;
-        return Some(HairpinAnchor {
-            measure: atom.ordinal,
-            segment: Some(u16::try_from(segment).ok()?),
-            time: None,
-        });
-    }
-    None
-}
-
-/// `SLine::linePos(Grip::END)`: at a measure boundary the segment is the end
-/// bar line of the measure that ends at `tick`, which may be the end of a
-/// folded multi-measure rest.
-fn visual_end_anchor(
-    score: &Score,
-    atoms: &[MeasureAtom],
-    tick: scoretk_core::model::Tick,
-) -> Option<HairpinAnchor> {
-    if let Some(index) = score
-        .measures
-        .iter()
-        .position(|measure| measure.end_tick() == tick)
-    {
-        let atom = atoms.iter().find(|atom| {
-            let count = usize::from(atom.mm_rest_count.max(1));
-            index >= atom.ordinal && index < atom.ordinal + count
-        })?;
-        return Some(HairpinAnchor {
-            measure: atom.ordinal,
-            segment: None,
-            time: None,
-        });
-    }
-    visual_start_anchor(score, atoms, tick)
-}
-
 /// Resolves the text lines of one staff into the measures they span.
 pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
     let mut id = 0;
@@ -279,7 +206,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         let line = atom_from_info(id, start, end, info);
         id += 1;
         for atom in atoms.iter_mut() {
-            if atom.ordinal >= start.measure && atom.ordinal <= end.measure {
+            if atom_covers_span(atom, start.measure, end.measure) {
                 atom.text_lines.push(line.clone());
             }
         }
@@ -667,8 +594,8 @@ pub(crate) fn place_system(
     };
     let mut segments = Vec::new();
     for line in lines {
-        let begins = line.start.measure >= first.ordinal;
-        let ends = line.end.measure <= last.ordinal;
+        let begins = begins_on_system(first, line.start.measure);
+        let ends = ends_on_system(last, line.end.measure);
         let Some(segment) = build_segment(page, line, begins, ends, skyline) else {
             continue;
         };

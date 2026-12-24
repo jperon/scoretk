@@ -1436,16 +1436,14 @@ pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool) -> i32 {
     let Some(chord) = event.chord.as_ref() else {
         return x;
     };
-    let head = chord
-        .notes
-        .first()
-        .map_or("noteheadBlack", |note| note.head);
-    let head_w = glyph(head).map(|g| units_to_fixed(g.bbox[2])).unwrap_or(SP);
-    if up {
-        x + head_w - STEM_WIDTH / 2
+    let anchor = if up {
+        chord.notes.first()
     } else {
-        x - STEM_WIDTH / 2
-    }
+        chord.notes.last()
+    };
+    let head = anchor.map_or("noteheadBlack", |note| note.head);
+    let left = glyph(head).map_or(0, |g| units_to_fixed(g.bbox[0]));
+    x - left + stem_anchor_x(head, up) - STEM_WIDTH / 2
 }
 
 pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<DrawnBeam> {
@@ -2273,24 +2271,34 @@ pub fn shared_measures(
                     .iter()
                     .any(|atom| crate::timetick::is_spring(atom, segment));
                 if spring {
-                    // What a spring keeps and the share it takes of the rest
-                    // (`crate::justify`); a compressed one keeps its minimum.
-                    let floor = if system.scale < 1024 {
+                    // The spring of this segment (`crate::justify`).
+                    let largest = |table: fn(&MeasureAtom) -> &Vec<i32>| {
                         staves
                             .iter()
-                            .filter_map(|atom| atom.segment_minima.get(segment))
+                            .filter_map(|atom| table(atom).get(segment))
                             .copied()
                             .max()
                             .unwrap_or(0)
-                            .clamp(0, span)
+                    };
+                    let stretch = largest(|atom| &atom.segment_stretch);
+                    // Without a stretch table, only a squeezed span has a
+                    // minimum to keep.
+                    let minimum = if stretch > 0 || system.scale < 1024 {
+                        largest(|atom| &atom.segment_minima).clamp(0, span)
                     } else {
                         0
                     };
                     springs.push(crate::justify::Spring {
                         measure: measure - system.first,
                         segment,
-                        floor,
-                        weight: span - floor,
+                        natural: span,
+                        minimum,
+                        stretch,
+                        inside: if stretch > 0 {
+                            crate::justify::right_aligned_width(&staves, segment, &bases, width)
+                        } else {
+                            0
+                        },
                     });
                 }
                 let advance = if !spring {
@@ -3735,22 +3743,31 @@ pub(crate) fn place_credits(
 /// the note and the staff, extended by `ledgerLineLength` on both sides.
 fn place_ledger_lines(
     out: &mut DisplayList,
+    head: &str,
     head_x: i32,
-    head_w: i32,
     line: i32,
     y: i32,
     own: i32,
     hidden: &[i32],
 ) {
+    // `chordlayout.cpp:1363-1419`: the line spans `bboxXShift` to
+    // `bboxXShift + headWidth`, i.e. the glyph's ink box, extended on both
+    // sides by `ledgerLineLength`.
+    let (left, width) = glyph(head).map_or((0, SP), |g| {
+        (
+            units_to_fixed(g.bbox[0]),
+            units_to_fixed(g.bbox[2] - g.bbox[0]),
+        )
+    });
     // `chordlayout.cpp` scales the extension by the note's magnitude and
     // `tlayout.cpp:3708` the thickness by the chord's.
     let thickness = scaled(LEDGER_WIDTH, own);
     for ledger in ledger_lines(line).filter(|ledger| !hidden.contains(ledger)) {
         out.push(DisplayItem::rect(
             ItemKind::LedgerLine,
-            head_x - scaled(LEDGER_EXTENSION, own),
+            head_x + scaled(left, own) - scaled(LEDGER_EXTENSION, own),
             y + ledger * HALF_SP - thickness / 2,
-            scaled(head_w + 2 * LEDGER_EXTENSION, own),
+            scaled(width + 2 * LEDGER_EXTENSION, own),
             thickness,
         ));
     }
@@ -3779,6 +3796,25 @@ pub(crate) fn stem_anchor_offset(head: &str, up: bool) -> i32 {
     }
 }
 
+/// x of a head's SMuFL stem anchor, in fixed staff spaces from the glyph
+/// origin. `dom/note.cpp:1158-1177`, `stemlayout.cpp:220-228`: the stem sits
+/// on `stemUpSE` / `stemDownNW`; an absent anchor keeps the right edge (up)
+/// or the origin (down).
+pub(crate) fn stem_anchor_x(head: &str, up: bool) -> i32 {
+    let name = if up { "stemUpSE" } else { "stemDownNW" };
+    glyph(head)
+        .and_then(|g| {
+            anchor(g, name)
+                .map(|a| units_to_fixed(a.0))
+                .or_else(|| up.then(|| units_to_fixed(g.bbox[2])))
+        })
+        .unwrap_or(if up {
+            units_to_fixed(glyph("noteheadBlack").map_or(325, |g| g.bbox[2]))
+        } else {
+            0
+        })
+}
+
 fn place_chord(
     out: &mut DisplayList,
     chord: &ChordAtom,
@@ -3798,13 +3834,35 @@ fn place_chord(
     // Seconds (`crate::seconds`): the heads across the stem, and the dots of
     // the whole chord after the rightmost head (`chordlayout.cpp:2754-2759`).
     let shifts = crate::seconds::head_shifts(&chord.notes, up, size);
+    // The atoms' x is the ink left edge of the heads in place, and a glyph box
+    // can extend left of its own origin (Bravura shape heads,
+    // `noteheadSlashHorizontalEnds`…): the glyph origin is shifted back by the
+    // left bearing. A mirrored head is placed from the origin of the head it
+    // conflicts with, which is the anchor note's.
+    let left_bearing =
+        |name: &str| glyph(name).map_or(0, |g| staff_len(units_to_fixed(g.bbox[0]), size));
+    let in_place = if up {
+        chord.notes.last()
+    } else {
+        chord.notes.first()
+    };
+    let reference_left = in_place.map_or(0, |note| left_bearing(note.head));
+    let origin = |note: &crate::atoms::NoteAtom, shift: i32| {
+        if shift == 0 {
+            x - left_bearing(note.head)
+        } else {
+            x - reference_left + shift
+        }
+    };
     let dot_origin = chord
         .notes
         .iter()
         .zip(&shifts)
         .filter_map(|(note, &shift)| {
-            let width = units_to_fixed(glyph(note.head)?.bbox[2]);
-            Some(x + shift + staff_len(width, size))
+            // `Note::headBodyWidth` (`dom/note.cpp:992-999`): right + left.
+            let head = glyph(note.head)?;
+            let body = units_to_fixed(head.bbox[2] + head.bbox[0]);
+            Some(origin(note, shift) + staff_len(body, size))
         })
         .max()
         .unwrap_or(x);
@@ -3817,9 +3875,7 @@ fn place_chord(
         // `chordlayout.cpp:2064`, "formerly we hid noteheads..."), so it must
         // still carry this note's stable identity. Only the duplicate dots are
         // suppressed for the down-stem voice.
-        let head = glyph(note.head).unwrap();
-        let head_width = units_to_fixed(head.bbox[2]);
-        let head_x = x + shifts[note_index];
+        let head_x = origin(note, shifts[note_index]);
         let ny = y + note.line * HALF_SP;
         // // Port of `AccidentalsLayout` (`accidentalslayout.cpp`): the
         // position comes from the stacking of every accidental of the tick
@@ -3849,13 +3905,12 @@ fn place_chord(
                 );
             }
         }
-        let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
         // left edge of the head, vertically centred on its staff line.
         if !note.hidden {
             push_path(out, ItemKind::Notehead, note.head, head_x, ny, own);
         }
-        place_ledger_lines(out, head_x, head_w, note.line, y, own, &hidden_ledgers);
+        place_ledger_lines(out, note.head, head_x, note.line, y, own, &hidden_ledgers);
 
         // Dots: // Port of `chordlayout.cpp:2490-2562` (`placeDots`) — a note
         // on a line moves its dot into the adjacent space, up for an up stem.
@@ -3890,31 +3945,39 @@ fn place_chord(
     }
     let top = chord.notes.iter().map(|n| n.line).min().unwrap();
     let bottom = chord.notes.iter().map(|n| n.line).max().unwrap();
-    let head = glyph(chord.notes[0].head).unwrap();
-    let head_w = units_to_fixed(head.bbox[2]);
+    let anchor_head = if up {
+        chord.notes.first()
+    } else {
+        chord.notes.last()
+    };
+    let head = anchor_head
+        .and_then(|n| glyph(n.head))
+        .or_else(|| chord.notes.first().and_then(|n| glyph(n.head)))
+        .unwrap();
+    let head_left = staff_len(units_to_fixed(head.bbox[0]), size);
+    let head_w = units_to_fixed(head.bbox[2] - head.bbox[0]);
     let stem_len = beam.map_or(chord.stem_len, |(_, length)| length);
     let anchor_line = if up { bottom } else { top };
     let ny = y + anchor_line * HALF_SP;
     // A grace stem sits where `grace.rs` reserves it; ordinary stems keep
-    // their position, centred on the head's edge.
+    // their position on the head's SMuFL stem anchor (`StemLayout::stemPosX`,
+    // `stemlayout.cpp:187-205`).
+    let anchor_x = anchor_head.map_or_else(
+        || stem_anchor_x("noteheadBlack", up),
+        |note| stem_anchor_x(note.head, up),
+    );
     let stem_x = if chord.grace {
         stem_left(x, head_w, up, size)
-    } else if up {
-        x + staff_len(head_w - STEM_WIDTH / 2, mag)
     } else {
-        x + staff_len(-STEM_WIDTH / 2, mag)
+        x - head_left + staff_len(anchor_x - STEM_WIDTH / 2, mag)
     };
     // // Port of `tlayout.cpp:5180-5187` (`TLayout::layoutStem`): the drawn
     // stem starts at the notehead's SMuFL stem anchor, not at the note's
     // centre. SMuFL anchor y is up-positive; our page coordinates are
     // down-positive, hence the sign flip. `stemlayout.cpp:227-242`
     // (`StemLayout::stemPos`) supplies the horizontal side of the stem.
-    let anchor_head = if up {
-        chord.notes.first()
-    } else {
-        chord.notes.last()
-    };
-    let anchor_y = stem_anchor_offset(anchor_head.map_or("noteheadBlack", |note| note.head), up);
+    let anchor_y = anchor_head.map_or("noteheadBlack", |note| note.head);
+    let anchor_y = stem_anchor_offset(anchor_y, up);
     // `graceNoteMag` 0.7 scales the head and its stem anchor
     // (`beamlayout.cpp:339-341`, `styledef.cpp:474`).
     let anchor_y = scaled(anchor_y, own);

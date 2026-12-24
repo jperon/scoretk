@@ -287,7 +287,9 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
         let offsets = head_offsets(chord);
         for (note, &offset) in chord.notes.iter().zip(&offsets) {
             let x = chord_x + offset;
-            let head_w = glyph_box(note.head).right;
+            let bbox = glyph_box(note.head);
+            let head_w = bbox.right - bbox.left;
+            let head_left = staff_len(bbox.left, mag);
             let thickness = staff_len(LEDGER_WIDTH, mag);
             for line in crate::grace::ledger_lines(note.line) {
                 let y = line * HALF_SP;
@@ -304,7 +306,7 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
             for rect in glyph_shape(note.head) {
                 shape.push(Element {
                     item: Item::Note,
-                    rect: rect.scaled(mag).moved(x, y),
+                    rect: rect.scaled(mag).moved(x - head_left, y),
                     y,
                     mag,
                 });
@@ -321,12 +323,18 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
         };
         let Some(anchor) = anchor else { continue };
         let width = staff_len(STEM_WIDTH, mag);
-        let head_w = staff_len(glyph_box(chord.notes[0].head).right, mag);
-        let left = if up {
-            chord_x + head_w - width
+        let stem_head = if up {
+            chord.notes.first()
         } else {
-            chord_x
-        };
+            chord.notes.last()
+        }
+        .map_or("noteheadBlack", |note| note.head);
+        let stem_left_offset = -staff_len(glyph_box(stem_head).left, mag)
+            + staff_len(
+                crate::layout::stem_anchor_x(stem_head, up) - STEM_WIDTH / 2,
+                mag,
+            );
+        let left = chord_x + stem_left_offset;
         let y = anchor.line * HALF_SP;
         let near = y + staff_len(stem_anchor_offset(anchor.head, up), mag);
         let far = if up {

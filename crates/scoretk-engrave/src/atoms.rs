@@ -41,7 +41,6 @@ use scoretk_core::model::{
     TupletNumberType, UserOffset,
 };
 
-use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
 use crate::accidental_glyph::AccidentalBracket;
@@ -72,6 +71,32 @@ fn glyph_centre(name: &str) -> i32 {
     glyph(name)
         .map(|g| (units_to_fixed(g.bbox[0]) + units_to_fixed(g.bbox[2])) / 2)
         .unwrap_or(SP / 2)
+}
+
+/// Local left edge of a chord's shape in `ChordLayout::layoutChords3`
+/// (`chordlayout.cpp:2728-2758`): for an up stem the note is shifted so its
+/// right edge sits at the nominal head width (`chord->noteHeadWidth()`), for a
+/// down stem it stays at the chord origin. Used to convert between the chord
+/// origin and our normalized ink-left coordinate.
+fn head_shape_left(name: &str, up: bool) -> i32 {
+    let nominal = glyph_width("noteheadBlack");
+    glyph(name).map_or(0, |g| {
+        let left = units_to_fixed(g.bbox[0]);
+        let right = units_to_fixed(g.bbox[2]);
+        if up {
+            // `centreChords` (`chordlayout.cpp:1839-1868`): a head wider
+            // than the nominal width is centred, moving its origin by half
+            // the excess; a narrower head is only shifted by `noteX`.
+            let excess = nominal - right;
+            if excess < 0 {
+                excess / 2
+            } else {
+                excess
+            }
+        } else {
+            left
+        }
+    })
 }
 
 /// A note inside a chord atom: position in half-spaces (top line = 0) and
@@ -674,6 +699,7 @@ impl Default for MeasureAtom {
             mm_rest_one: false,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
+            segment_stretch: Vec::new(),
             segment_text_minima: Vec::new(),
             timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
@@ -823,6 +849,10 @@ pub struct MeasureAtom {
     /// spring, which a squeezed system may reduce; a span is never reduced
     /// below this value. Zero for a span with no recorded demand.
     pub segment_minima: Vec<i32>,
+    /// Duration stretch of each segment (`Segment::stretch`,
+    /// `horizontalspacing.cpp:730-738`), parallel to `segment_bases`: the
+    /// spring of `justifySystem` (`:185-212`). Zero where unknown.
+    pub segment_stretch: Vec<i32>,
     /// The part of `segment_minima` that comes from text: lyric and
     /// chord-symbol distances. The second compression level of an overfull
     /// system (`SystemPlan::min_scale`) may shrink the note demand but never
@@ -1087,92 +1117,6 @@ fn clef_name(clef: ClefType) -> &'static str {
         ClefType::FBaritone | ClefType::FSubbass => "fClef",
         ClefType::C1 | ClefType::C2 | ClefType::C3 | ClefType::C4 | ClefType::C5 => "cClef",
         _ => "gClef",
-    }
-}
-
-/// // Port of `engraving/dom/note.cpp`'s `headGroup`/`headType` → SMuFL
-/// `SymId` table (`noteheadXBlack`, `noteheadDiamondBlack`, …). The pivot
-/// model keeps the group and the fill separately (`NoteHeadGroup`,
-/// `NoteHeadType`); MuseScore's `Note::sym()` combines them.
-fn head_name(head: NoteHeadType, group: &NoteHeadGroup, duration: DurationType) -> &'static str {
-    let effective = if head == NoteHeadType::Auto {
-        duration.head_type()
-    } else {
-        head
-    };
-    let filled = !matches!(
-        effective,
-        NoteHeadType::Breve | NoteHeadType::Whole | NoteHeadType::Half
-    );
-    let base = match group {
-        NoteHeadGroup::Normal => match effective {
-            NoteHeadType::Breve => "noteheadDoubleWhole",
-            NoteHeadType::Whole => "noteheadWhole",
-            NoteHeadType::Half => "noteheadHalf",
-            _ => "noteheadBlack",
-        },
-        NoteHeadGroup::Cross => "noteheadXBlack",
-        NoteHeadGroup::Plus => "noteheadPlusBlack",
-        NoteHeadGroup::XCircle => "noteheadCircleX",
-        NoteHeadGroup::WithX => "noteheadRoundWhiteDoubleSlashed",
-        NoteHeadGroup::BrevisAlt => "noteheadDoubleWholeSquare",
-        NoteHeadGroup::TriangleUp => {
-            if filled {
-                "noteheadTriangleUpBlack"
-            } else {
-                "noteheadTriangleUpWhite"
-            }
-        }
-        NoteHeadGroup::TriangleDown => {
-            if filled {
-                "noteheadTriangleRoundDownBlack"
-            } else {
-                "noteheadTriangleRoundDownWhite"
-            }
-        }
-        NoteHeadGroup::Slashed1 => {
-            if filled {
-                "noteheadSlashedBlack1"
-            } else {
-                "noteheadSlashedHalf1"
-            }
-        }
-        NoteHeadGroup::Slashed2 => {
-            if filled {
-                "noteheadSlashedBlack2"
-            } else {
-                "noteheadSlashedHalf2"
-            }
-        }
-        NoteHeadGroup::Diamond | NoteHeadGroup::DiamondOld => match effective {
-            NoteHeadType::Breve => "noteheadDiamondDoubleWhole",
-            NoteHeadType::Whole => "noteheadDiamondWhole",
-            NoteHeadType::Half => "noteheadDiamondHalf",
-            _ => "noteheadDiamondBlack",
-        },
-        NoteHeadGroup::Circled | NoteHeadGroup::CircledLarge => "noteheadCircledXLarge",
-        NoteHeadGroup::LargeArrow | NoteHeadGroup::LargeDiamond => "noteheadTriangleRightBlack",
-        NoteHeadGroup::HeavyCross | NoteHeadGroup::HeavyCrossHat => "noteheadClusterSquareBlack",
-        NoteHeadGroup::Slash => "noteheadSlashedBlack1",
-        NoteHeadGroup::Do
-        | NoteHeadGroup::Re
-        | NoteHeadGroup::Mi
-        | NoteHeadGroup::Fa
-        | NoteHeadGroup::Sol
-        | NoteHeadGroup::La
-        | NoteHeadGroup::Ti => {
-            if filled {
-                "noteheadTriangleUpBlack"
-            } else {
-                "noteheadTriangleUpWhite"
-            }
-        }
-        NoteHeadGroup::Other(_) => "noteheadBlack",
-    };
-    if glyph(base).is_some() {
-        base
-    } else {
-        "noteheadBlack"
     }
 }
 
@@ -2260,6 +2204,7 @@ fn note_atoms(
     // transposed render: the printed sign depends on both, exactly like the
     // key signature drawn next to it. `None` keeps the source's own signs.
     accidentals: Option<&mut AccidentalState>,
+    stem_up: bool,
     identity: NoteIdentity,
 ) -> Vec<NoteAtom> {
     let mut accidentals = accidentals;
@@ -2268,7 +2213,7 @@ fn note_atoms(
         let Some(note) = score.notes.get(id.index()) else {
             continue;
         };
-        let head = head_name(note.head, &note.head_group, duration);
+        let head = crate::notehead::head_name(note.head, &note.head_group, duration, stem_up);
         // Written note of the staff, then `EngraveOptions::transpose_semitones`:
         // the model's `transpose_tpc` (`engraving/dom/transpose.cpp`) takes the
         // diatonic interval that keeps the key signature simplest (see
@@ -3411,19 +3356,6 @@ fn compute_staff(
                 })
                 .map_or(0, |(chord, cr, tick, voice)| {
                     let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
-                    let notes = note_atoms(
-                        chord,
-                        score,
-                        cr.duration.kind,
-                        bottom,
-                        inverse,
-                        extra,
-                        None,
-                        NoteIdentity::default(),
-                    );
-                    if !has_seconds(&notes) {
-                        return 0;
-                    }
                     let up = chord_stem_up(
                         chord,
                         cr,
@@ -3435,6 +3367,20 @@ fn compute_staff(
                         inverse,
                         extra,
                     );
+                    let notes = note_atoms(
+                        chord,
+                        score,
+                        cr.duration.kind,
+                        bottom,
+                        inverse,
+                        extra,
+                        None,
+                        up,
+                        NoteIdentity::default(),
+                    );
+                    if !has_seconds(&notes) {
+                        return 0;
+                    }
                     crate::seconds::extents(&notes, up, 1024).0
                 })
         };
@@ -3613,6 +3559,7 @@ fn compute_staff(
             .rposition(|segment| segment.kind == SegmentType::ChordRest);
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
         let mut segment_minima = Vec::with_capacity(measure.segments.len());
+        let mut segment_stretch = Vec::with_capacity(measure.segments.len());
         let mut segment_text_minima = Vec::with_capacity(measure.segments.len());
         let mut timing = crate::timetick::SegmentTiming::default();
         let boundaries = crate::timetick::measure_boundaries(score, measure);
@@ -3740,6 +3687,62 @@ fn compute_staff(
         // *existing* shapes, never inside a segment that has nothing on this
         // staff in the neighbouring segment.
         let mut last_cr_shapes: Vec<(u32, u16, i32, i32, bool, Vec<i32>)> = Vec::new();
+        // Shape left edge of the previous chord/rest segment of this measure
+        // (`chordlayout.cpp:2728-2758`), to keep the chord-origin cursor in
+        // step with our ink-left coordinates.
+        let mut previous_chordrest_shape_left: Option<i32> = None;
+        let mut current_segment_shape_left = 0i32;
+        let segment_shape_left =
+            |segment: &scoretk_core::model::Segment, segment_number: usize, bottom: i32| -> i32 {
+                let mut left = i32::MAX;
+                for (track, item) in segment.iter_elements() {
+                    if track.staff().index() != staff_index {
+                        continue;
+                    }
+                    let SegmentItem::ChordRest(cr) = item else {
+                        continue;
+                    };
+                    let ChordRestKind::Chord(chord) = &cr.kind else {
+                        continue;
+                    };
+                    let inverse =
+                        crate::written_pitch::staff_inverse(score, staff_index, segment.tick);
+                    let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                    let up = beam_ups
+                        .get(track.voice() as usize)
+                        .and_then(|ups| ups.get(segment_number).copied().flatten())
+                        .unwrap_or_else(|| {
+                            chord_stem_up(
+                                chord,
+                                cr,
+                                score,
+                                bottom,
+                                tick,
+                                u32::from(track.voice()),
+                                &voice_spans,
+                                inverse,
+                                extra,
+                            )
+                        });
+                    for id in &chord.notes {
+                        let Some(note) = score.notes.get(id.index()) else {
+                            continue;
+                        };
+                        let name = crate::notehead::head_name(
+                            note.head,
+                            &note.head_group,
+                            cr.duration.kind,
+                            up,
+                        );
+                        left = left.min(head_shape_left(name, up));
+                    }
+                }
+                if left == i32::MAX {
+                    0
+                } else {
+                    left
+                }
+            };
         // The same, height by height: `(voice, segment, x, boxes)`.
         let mut last_parts: Vec<(u32, u16, i32, Vec<crate::side_shapes::Part>)> = Vec::new();
         // Clef in force at the measure start, which is what a system header
@@ -3808,25 +3811,24 @@ fn compute_staff(
                 .get(track.staff().index())
                 .is_none_or(|staff| staff.visible)
         };
-        let shortest_in = |segment: &scoretk_core::model::Segment| -> i32 {
-            segment
-                .iter_elements()
-                .filter(|(track, _)| {
-                    staff_shown(*track)
-                        && !crate::measure_repeat::is_one_bar_repeat(
-                            score,
-                            measure_index,
-                            track.staff().index(),
-                        )
-                })
-                .filter_map(|(_, item)| match item {
-                    SegmentItem::ChordRest(cr) => {
-                        Some(crate::voices::model_ticks(score, cr, measure_ticks_all).max(1))
-                    }
-                    _ => None,
-                })
-                .min()
-                .unwrap_or(measure_ticks_all)
+        // `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`, see
+        // `crate::inactive_segments`): the shortest counted chord/rest of a
+        // segment; gap rests and invisible elements under a voice 2..4 are
+        // skipped. Copied one-bar repeat content is model-only and ignored.
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> (i32, bool) {
+            crate::inactive_segments::shortest_chord_rest_with_counted(
+                score,
+                measure,
+                segment,
+                measure_ticks_all,
+                |track| {
+                    crate::measure_repeat::is_one_bar_repeat(
+                        score,
+                        measure_index,
+                        track.staff().index(),
+                    )
+                },
+            )
         };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
@@ -3848,6 +3850,7 @@ fn compute_staff(
                 // consuming any width.
                 segment_bases.push(x);
                 segment_minima.push(0);
+                segment_stretch.push(0);
                 segment_text_minima.push(0);
                 continue;
             }
@@ -3889,11 +3892,17 @@ fn compute_staff(
                         }
                         if let Some((key_segment, keyless_x, keyless_anchor)) = keyless_repeat {
                             if segment_number == usize::from(key_segment) + 1 {
-                                start_repeat_chord_x = Some(keyless_x.max(after_repeat_x(
+                                // Same convention as `segment_bases`, which
+                                // consumers compare it with: the chord origin,
+                                // not the ink left edge (engraving.md §113).
+                                let ink_left = keyless_x.max(after_repeat_x(
                                     keyless_anchor,
                                     code,
                                     bar_note_distance,
-                                )));
+                                ));
+                                start_repeat_chord_x = Some(
+                                    ink_left - segment_shape_left(segment, segment_number, bottom),
+                                );
                                 keyless_repeat = None;
                             }
                         }
@@ -3929,8 +3938,21 @@ fn compute_staff(
                     seen_chordrest = true;
                     header_state = None;
                 }
-                segment_bases.push(x);
+                if segment.kind == SegmentType::ChordRest {
+                    let left = segment_shape_left(segment, segment_number, bottom);
+                    if let Some(previous) = previous_chordrest_shape_left {
+                        x += left - previous;
+                    }
+                    previous_chordrest_shape_left = Some(left);
+                    current_segment_shape_left = left;
+                } else if segment.kind != SegmentType::TimeTick {
+                    previous_chordrest_shape_left = None;
+                }
+                // The atom grid stores `chord.x` (before the note's own
+                // shape offset); events keep our ink-left coordinate.
+                segment_bases.push(x - current_segment_shape_left);
                 segment_minima.push(0);
+                segment_stretch.push(0);
                 segment_text_minima.push(0);
             }
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
@@ -4116,10 +4138,30 @@ fn compute_staff(
                                         .first()
                                         .map(|id| {
                                             let note = score.note(*id);
-                                            glyph_centre(head_name(
+                                            let inverse = crate::written_pitch::staff_inverse(
+                                                score,
+                                                staff_index,
+                                                segment.tick,
+                                            );
+                                            let tick = (segment.tick - measure.start_tick)
+                                                .ticks(1920)
+                                                as i32;
+                                            let up = chord_stem_up(
+                                                chord,
+                                                cr,
+                                                score,
+                                                bottom,
+                                                tick,
+                                                u32::from(annotation.track().voice()),
+                                                &voice_spans,
+                                                inverse,
+                                                extra,
+                                            );
+                                            glyph_centre(crate::notehead::head_name(
                                                 note.head,
                                                 &note.head_group,
                                                 cr.duration.kind,
+                                                up,
                                             ))
                                         })
                                         .unwrap_or(SP / 2),
@@ -4236,7 +4278,7 @@ fn compute_staff(
                     .min()
                     .unwrap_or(measure_ticks_all);
                 let seg_ticks = (next_tick - tick).max(1);
-                let shortest = shortest_in(segment);
+                let (shortest, _) = shortest_in(segment);
                 let seg_stretch = if shortest == seg_ticks {
                     crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
                 } else {
@@ -4244,6 +4286,9 @@ fn compute_staff(
                         * seg_ticks
                         / shortest
                 };
+                if let Some(last) = segment_stretch.last_mut() {
+                    *last = seg_stretch;
+                }
                 let natural_width = QUARTER_NOTE_SPACE * seg_stretch
                     / ((style.spacing_density * SP as f64) as i32).max(1);
                 events.push(crate::measure_repeat::atom(
@@ -4363,22 +4408,35 @@ fn compute_staff(
                 // `HorizontalSpacing::computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:755-787`): one staff's full-measure
                 // rest must not widen a segment that carries sixteenths on
-                // another staff. With no chord/rest at all, the measure's
-                // length is the initial value of that function.
+                // another staff. With no counted chord/rest at all (an
+                // annotation-only segment or one whose elements are all
+                // invisible in a measure with voices), the measure's length is
+                // the initial value of that function.
                 // // Port of `Segment::shortestChordRest`
-                // (`segment.cpp:2905-2921`): `actualTicks()`, so a tuplet
-                // member counts for its sounding length; copied one-bar repeat
-                // content is replaced by the repeat sign and ignored.
-                let shortest = shortest_in(segment);
+                // (`segment.cpp:2905-2922`): `actualTicks()`, so a tuplet
+                // member counts for its sounding length; gap rests and
+                // invisible elements under a voice 2..4 are skipped; copied
+                // one-bar repeat content is replaced by the repeat sign.
+                let (shortest, counted) = shortest_in(segment);
                 let slope = style.measure_spacing;
-                // An annotation-only segment has no chord/rest, so
-                // `shortestChordRest()` is the measure duration and the
-                // polyrhythm branch of `computeSegmentDurationStretch`
-                // (`horizontalspacing.cpp:748-781`) compares the previous
-                // chord/rest. An ordinary segment keeps its existing rule.
-                let annotation_only = !has_shown_chord_rest;
-                let seg_stretch = if annotation_only {
-                    let prev = measure.segments[..segment_number]
+                // // Port of `computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:748-781`, `inactive_segments.rs`):
+                // when the segment counts no chord/rest (annotation-only,
+                // gap-only or invisible-only), its shortest is the measure
+                // duration and the polyrhythm branch compares the previous
+                // chord/rest to borrow its shortest duration. A segment with a
+                // counted chord/rest keeps the existing ordinary rule: applying
+                // the polyrhythm branch there moved `voiceswitching`'s tuplet
+                // measures away from the 4.7.4 reference.
+                let seg_stretch = if counted {
+                    if shortest == seg_ticks {
+                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
+                    } else {
+                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                            / shortest
+                    }
+                } else {
+                    let prev_stretch = measure.segments[..segment_number]
                         .iter()
                         .enumerate()
                         .rev()
@@ -4386,29 +4444,27 @@ fn compute_staff(
                             !ghost_flags.get(*index).copied().unwrap_or(false)
                                 && segment.kind == SegmentType::ChordRest
                         })
-                        .map(|(_, segment)| segment);
-                    if shortest == seg_ticks {
-                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                    } else if let Some(prev) = prev {
-                        let prev_shortest = shortest_in(prev);
-                        let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
-                        let prev_has_adjacent = prev_shortest == prev_ticks;
-                        if !prev_has_adjacent && prev_shortest < shortest {
-                            crate::spacing::duration_stretch(slope, prev_shortest, 480) * seg_ticks
-                                / prev_shortest
-                        } else {
-                            crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                                / shortest
-                        }
-                    } else {
-                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                            / shortest
-                    }
-                } else if shortest == seg_ticks {
-                    crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                } else {
-                    crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
+                        .map(|(_, prev_seg)| {
+                            let (prev_shortest, _) = shortest_in(prev_seg);
+                            let prev_ticks = (segment.tick - prev_seg.tick).ticks(1920) as i32;
+                            (prev_ticks, prev_shortest)
+                        });
+                    crate::inactive_segments::segment_duration_stretch(
+                        slope,
+                        seg_ticks,
+                        shortest,
+                        prev_stretch,
+                    )
                 };
+                // `segment->setStretch` (`horizontalspacing.cpp:730-738`);
+                // MMRest segments take their own stretch (`:750-752`).
+                if let Some(last) = segment_stretch.last_mut() {
+                    *last = if mm_stretch > 0 {
+                        mm_stretch
+                    } else {
+                        seg_stretch
+                    };
+                }
                 // // Port of `chordRestSegmentNaturalWidth`
                 // (`horizontalspacing.cpp:730-745`): `3.5 sp * stretch /
                 // spacingDensity`, bounded below by the notehead, accidental,
@@ -4479,11 +4535,59 @@ fn compute_staff(
                     } else {
                         seg_stretch
                     };
+                    // Stem direction of this chord (beam override included),
+                    // needed for the notehead table and the chord shape.
+                    let chord_up = match &cr.kind {
+                        ChordRestKind::Chord(chord) => beam_ups
+                            .get(track as usize)
+                            .and_then(|ups| ups[segment_number])
+                            .unwrap_or_else(|| {
+                                chord_stem_up(
+                                    chord,
+                                    cr,
+                                    score,
+                                    bottom,
+                                    tick,
+                                    track,
+                                    &voice_spans,
+                                    inverse,
+                                    extra,
+                                )
+                            }),
+                        ChordRestKind::Rest(_) => false,
+                    };
                     // Right edge of the chord/rest shape, `Shape::right()`
                     // (`chordlayout.cpp:3283-3298, 3352-3469`): the head,
                     // then the dots that extend to its right. Accidentals
-                    // are on the left side (`crate::side_shapes`).
-                    let mut ink_right = glyph_width("noteheadBlack");
+                    // are on the left side (`crate::side_shapes`). The head
+                    // width is the real glyph width, not the nominal black
+                    // head (`dom/note.cpp:983-986`, `:1092-1095`).
+                    let head_width = match &cr.kind {
+                        ChordRestKind::Chord(chord) => {
+                            let mut width = 0;
+                            let mut any = false;
+                            for id in &chord.notes {
+                                let Some(note) = score.notes.get(id.index()) else {
+                                    continue;
+                                };
+                                let name = crate::notehead::head_name(
+                                    note.head,
+                                    &note.head_group,
+                                    cr.duration.kind,
+                                    chord_up,
+                                );
+                                width = width.max(glyph_width(name));
+                                any = true;
+                            }
+                            if any {
+                                width
+                            } else {
+                                glyph_width("noteheadBlack")
+                            }
+                        }
+                        ChordRestKind::Rest(_) => glyph_width("noteheadBlack"),
+                    };
+                    let mut ink_right = head_width;
                     if cr.duration.dots > 0 {
                         ink_right += cr.duration.dots as i32
                             * (glyph_width("augmentationDot")
@@ -4501,21 +4605,11 @@ fn compute_staff(
                                 inverse,
                                 extra,
                                 None,
+                                chord_up,
                                 NoteIdentity::default(),
                             );
                             if has_seconds(&notes) {
-                                let up = chord_stem_up(
-                                    chord,
-                                    cr,
-                                    score,
-                                    bottom,
-                                    tick,
-                                    track,
-                                    &voice_spans,
-                                    inverse,
-                                    extra,
-                                );
-                                crate::seconds::extents(&notes, up, 1024)
+                                crate::seconds::extents(&notes, chord_up, 1024)
                             } else {
                                 (0, 0)
                             }
@@ -4541,61 +4635,26 @@ fn compute_staff(
                     // A rest draws a rest glyph, never a chord flag.
                     let flag_drawn =
                         beams > 0 && !beamed && matches!(cr.kind, ChordRestKind::Chord(_));
-                    if flag_drawn {
-                        // Only an up-stem hook extends the chord to the
-                        // right: a down-stem hook sits left of the stem
-                        // (`ChordLayout` places it at `stem->flagPosition()`,
-                        // `chordlayout.cpp:483-501`), so it cannot widen the
-                        // advance. The glyph is the one of the actual stem
-                        // direction, not the widest of both.
-                        let up = if let ChordRestKind::Chord(chord) = &cr.kind {
-                            chord_stem_up(
-                                chord,
-                                cr,
-                                score,
-                                bottom,
-                                tick,
-                                track,
-                                &voice_spans,
-                                inverse,
-                                extra,
-                            )
-                        } else {
-                            false
-                        };
-                        if up {
-                            let flag_w = crate::atoms::flag_name(duration, true)
-                                .map(glyph_width)
-                                .unwrap_or(0);
-                            // // Port of `horizontalspacing.cpp`
-                            // (`shape.right()` + `minNoteDistance`): the hook
-                            // is part of the chord's right shape, anchored on
-                            // the stem (`chordlayout.cpp:483-501`), whose axis
-                            // sits `STEM_WIDTH` inside the head's right edge.
-                            // Without that inset the reserve was one stem too
-                            // wide (Douce nuit, Conducteur: 17 pages with it).
-                            ink_right =
-                                ink_right.max(glyph_width("noteheadBlack") - STEM_WIDTH + flag_w);
-                        }
+                    if flag_drawn && chord_up {
+                        let flag_w = crate::atoms::flag_name(duration, true)
+                            .map(glyph_width)
+                            .unwrap_or(0);
+                        // // Port of `horizontalspacing.cpp`
+                        // (`shape.right()` + `minNoteDistance`): the hook
+                        // is part of the chord's right shape, anchored on
+                        // the stem (`chordlayout.cpp:483-501`), whose axis
+                        // sits `STEM_WIDTH` inside the head's right edge.
+                        // Without that inset the reserve was one stem too
+                        // wide (Douce nuit, Conducteur: 17 pages with it).
+                        ink_right = ink_right.max(head_width - STEM_WIDTH + flag_w);
                     }
                     // The tremolo bars of an up stem reach past the head.
                     if let ChordRestKind::Chord(chord) = &cr.kind {
                         if let Some(tremolo) = chord.tremolo {
-                            let up = chord_stem_up(
-                                chord,
-                                cr,
-                                score,
-                                bottom,
-                                tick,
-                                track,
-                                &voice_spans,
-                                inverse,
-                                extra,
-                            );
                             ink_right = crate::tremolos::right_extent(
                                 Some((tremolo, chord.tremolo_two_chord)),
-                                up,
-                                glyph_width("noteheadBlack"),
+                                chord_up,
+                                head_width,
                             )
                             .map_or(ink_right, |right| ink_right.max(right));
                         }
@@ -4728,6 +4787,25 @@ fn compute_staff(
                                     0,
                                     before,
                                 );
+                                let g_duration = duration_code(grace.duration.kind);
+                                // // Port of `ChordLayout::computeUp`
+                                // (`chordlayout.cpp:1584-1595`): a grace note
+                                // points up unless the staff has voices. Its
+                                // interval starts on the main chord
+                                // (`engravingitem.cpp:578-590`) and lasts its
+                                // own duration.
+                                let grace_len =
+                                    duration_ticks(g_duration, grace.duration.dots).max(1);
+                                let multi_voice = crate::voices::has_voices(
+                                    voice_spans.iter().copied(),
+                                    tick,
+                                    tick + grace_len,
+                                );
+                                let g_up = match grace.chord.engraving.stem {
+                                    StemDirection::Up => true,
+                                    StemDirection::Down => false,
+                                    StemDirection::Auto => !multi_voice || track.is_multiple_of(2),
+                                };
                                 let notes = note_atoms(
                                     &grace.chord,
                                     score,
@@ -4736,6 +4814,7 @@ fn compute_staff(
                                     inverse,
                                     extra,
                                     extra.is_some().then_some(&mut accidental_state),
+                                    g_up,
                                     grace_identity,
                                 );
                                 if !notes.is_empty() {
@@ -4743,27 +4822,6 @@ fn compute_staff(
                                         notes.iter().map(|note| note.line).collect();
                                     let heads: Vec<&str> =
                                         notes.iter().map(|note| note.head).collect();
-                                    let g_duration = duration_code(grace.duration.kind);
-                                    // // Port of `ChordLayout::computeUp`
-                                    // (`chordlayout.cpp:1584-1595`): a grace
-                                    // note points up unless the staff has
-                                    // voices. Its interval starts on the main
-                                    // chord (`engravingitem.cpp:578-590`) and
-                                    // lasts its own duration.
-                                    let grace_len =
-                                        duration_ticks(g_duration, grace.duration.dots).max(1);
-                                    let multi_voice = crate::voices::has_voices(
-                                        voice_spans.iter().copied(),
-                                        tick,
-                                        tick + grace_len,
-                                    );
-                                    let g_up = match grace.chord.engraving.stem {
-                                        StemDirection::Up => true,
-                                        StemDirection::Down => false,
-                                        StemDirection::Auto => {
-                                            !multi_voice || track.is_multiple_of(2)
-                                        }
-                                    };
                                     record_note_places(
                                         &mut note_places,
                                         &grace.chord,
@@ -4826,20 +4884,10 @@ fn compute_staff(
                             }
                             let chord_identity =
                                 NoteIdentity::note(ordinal, staff_raw, track as u8, chord_rank, 0);
-                            let notes = note_atoms(
-                                chord,
-                                score,
-                                cr.duration.kind,
-                                bottom,
-                                inverse,
-                                extra,
-                                extra.is_some().then_some(&mut accidental_state),
-                                chord_identity,
+                            let mut lines = crate::written_pitch::written_lines(
+                                chord, score, bottom, inverse, extra,
                             );
-
-                            let lines: Vec<i32> = notes.iter().map(|n| n.line).collect();
-                            let chord_x = x;
-                            let heads: Vec<&str> = notes.iter().map(|n| n.head).collect();
+                            lines.sort_unstable();
                             let chord_len = crate::voices::model_ticks(score, cr, 0);
                             let multi_voice = crate::voices::has_voices(
                                 voice_spans.iter().copied(),
@@ -4855,6 +4903,19 @@ fn compute_staff(
                                 .unwrap_or_else(|| {
                                     stem_up(&lines, chord.engraving.stem, multi_voice, track)
                                 });
+                            let notes = note_atoms(
+                                chord,
+                                score,
+                                cr.duration.kind,
+                                bottom,
+                                inverse,
+                                extra,
+                                extra.is_some().then_some(&mut accidental_state),
+                                up,
+                                chord_identity,
+                            );
+                            let chord_x = x;
+                            let heads: Vec<&str> = notes.iter().map(|n| n.head).collect();
                             record_note_places(
                                 &mut note_places,
                                 chord,
@@ -5337,7 +5398,7 @@ fn compute_staff(
                             .and_then(|flags| flags.get(segment_number))
                             .copied()
                             .unwrap_or(false);
-                    let offset = event.x - segment_bases.last().copied().unwrap_or(event.x);
+                    let offset = event.x - x;
                     let parts = crate::side_shapes::right_parts(event, offset, flagged, style);
                     match parts_now.iter_mut().find(|now| now.0 == event.voice) {
                         Some(now) => now.1.extend(parts),
@@ -5351,8 +5412,13 @@ fn compute_staff(
                         None => last_parts.push(now),
                     }
                 }
-                let mut final_width = max_segment_width;
-                if last_cr_segment == Some(segment_number) {
+                let is_last_cr = last_cr_segment == Some(segment_number);
+                let mut final_width = if is_last_cr {
+                    max_segment_width - current_segment_shape_left
+                } else {
+                    max_segment_width
+                };
+                if is_last_cr {
                     let mut shape_min = 0;
                     // `max_ink_right` is the chord's ink right edge; the
                     // bar-line padding is measured from the ink edge itself
@@ -5829,6 +5895,7 @@ fn compute_staff(
             let seg = u16::try_from(segment_bases.len()).unwrap_or(u16::MAX);
             segment_bases.push(x);
             segment_minima.push(0);
+            segment_stretch.push(seg_stretch);
             segment_text_minima.push(0);
             events.push(crate::measure_repeat::atom(
                 measure,
@@ -5851,6 +5918,7 @@ fn compute_staff(
             // line stays after it.
             let base = x;
             segment_bases.push(base);
+            segment_stretch.resize(segment_bases.len(), 0);
             let seg = u16::try_from(segment_bases.len() - 1).unwrap_or(u16::MAX);
             if new_clef != clef {
                 let name = clef_name(new_clef);
@@ -5959,6 +6027,7 @@ fn compute_staff(
             mm_rest_one,
             segment_bases,
             segment_minima,
+            segment_stretch,
             segment_text_minima,
             timing,
             header_width: 0,
@@ -6387,6 +6456,7 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
             .iter()
             .map(|atoms| atoms[measure].segment_bases.clone())
             .collect();
+        let mut previous_common = 0i32;
         for segment in 0..count {
             let mut common = all
                 .iter()
@@ -6398,12 +6468,7 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                 // `spaceAgainstPreviousSegments` accumulates the largest span
                 // of the segments at the same tick (`:343-417`), so a fixed
                 // lyric width must survive the cross-stave alignment too.
-                let previous = all[0][measure]
-                    .segment_bases
-                    .get(segment - 1)
-                    .copied()
-                    .unwrap_or(0);
-                for (_staff, natural_staff) in natural.iter().enumerate().take(all.len()) {
+                for natural_staff in natural.iter().take(all.len()) {
                     let (Some(now), Some(before)) = (
                         natural_staff.get(segment).copied(),
                         natural_staff.get(segment - 1).copied(),
@@ -6419,7 +6484,7 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                     // was done only for segments carrying a lyric offset; doing
                     // it for every segment fixes the note-bar gap on multi-staff
                     // systems (Morandi: noteBarDistance).
-                    common = common.max(previous + (now - before).max(0));
+                    common = common.max(previous_common + (now - before).max(0));
                 }
             }
             for atoms in &mut all {
@@ -6436,6 +6501,7 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                     }
                 }
             }
+            previous_common = common;
         }
         // The measure ends where the last (possibly shifted) segment ends.
         for (staff, atoms) in all.iter_mut().enumerate() {
@@ -8411,8 +8477,22 @@ mod tests {
         .segment_bases
         .clone();
         assert!(sparse_bases.len() > 1);
+        // The sparse staff's whole head is centred on the nominal width, so
+        // its chord origin starts half the excess to the right
+        // (`centreChords`, `chordlayout.cpp:1839-1868`); its later empty
+        // segments keep the same gaps as the running staff.
+        let centring = (glyph_width("noteheadWhole") - glyph_width("noteheadBlack")) / 2;
+        assert_eq!(sparse_bases[0], running_bases[0] + centring);
+        let sparse_gaps: Vec<i32> = sparse_bases
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        let running_gaps: Vec<i32> = running_bases
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
         assert_eq!(
-            sparse_bases, running_bases,
+            sparse_gaps, running_gaps,
             "an empty staff must keep the shared segment gap"
         );
     }
@@ -8530,8 +8610,14 @@ mod tests {
         let whole = build(false);
         let rest = compute_with_metrics(&rest, &EngraveOptions::default(), metrics(&rest));
         let whole = compute_with_metrics(&whole, &EngraveOptions::default(), metrics(&whole));
+        // The dotted whole note centres a one-width wider head on the
+        // nominal width, extending 24 units further right
+        // (`centreChords`, `chordlayout.cpp:1839-1868`): its segment is that
+        // much wider than a measure rest, but the duration stretch is the same.
+        let centring = (glyph_width("noteheadWhole") - glyph_width("noteheadBlack")) / 2;
         assert_eq!(
-            rest[0][0].width, whole[0][0].width,
+            whole[0][0].width,
+            rest[0][0].width + centring,
             "a 12/8 measure rest must space as a full measure"
         );
     }

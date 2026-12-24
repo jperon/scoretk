@@ -32,8 +32,8 @@ use super::{Reader, VoiceCtx};
 use scoretk_core::model::{
     tpc, transpose_tpc, Accidental, BeamMode, Chord, ChordEngraving, ChordLineType, ChordRest,
     ChordRestEngraving, ChordRestKind, Duration, DurationType, Fraction, GraceType, Lyrics,
-    LyricsSyllabic, Note, NoteHeadType, NoteId, Placement, Rest, Score, StemDirection, Transpose,
-    Tuplet, TupletId, TupletNumberType,
+    LyricsSyllabic, Note, NoteHeadGroup, NoteHeadType, NoteId, Placement, Rest, Score,
+    StemDirection, Transpose, Tuplet, TupletId, TupletNumberType,
 };
 
 /// Lit un `<Chord>` ou un `<Rest>`.
@@ -303,6 +303,7 @@ fn read_note(
     let mut tpc2_from_file = false;
     let mut accidental = None;
     let mut head = NoteHeadType::Auto;
+    let mut head_group = NoteHeadGroup::Normal;
     let mut ghost = false;
     let mut small = false;
     let mut play = true;
@@ -323,10 +324,15 @@ fn read_note(
                 tpc2_from_file = true;
             }
             "Accidental" => accidental = Some(read_accidental(child)),
-            "head" => head = tables::note_head(child.int_text()),
-            // MuseScore 3.6 écrit aussi le type résolu en clair
-            // (`<headType>whole</headType>`, `TConv::toXml`) : il l'emporte
-            // sur l'entier `<head>` quand les deux sont présents.
+            "head" => {
+                if let Some(group) =
+                    crate::read::notation_names::note_head_group(&child.trimmed_text())
+                {
+                    head_group = group;
+                }
+            }
+            // `TRead::readProperty` lit `<headType>` par `TConv::fromXml`
+            // (`rw/read400/tread.cpp:242-243`), un nom résolu.
             "headType" => {
                 if let Some(value) = child
                     .trimmed_text()
@@ -398,6 +404,7 @@ fn read_note(
     note.tpc_transposed = tpc2;
     note.accidental = accidental;
     note.head = head;
+    note.head_group = head_group;
     note.ghost = ghost;
     note.small = small;
     note.visible = visible;

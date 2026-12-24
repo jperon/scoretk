@@ -395,14 +395,17 @@ fn chord_ink(event: &Atom, x: i32, staff_y: i32, stem: Option<(bool, i32)>) -> V
             (anchor_y, anchor_y + length)
         };
         // Same horizontal position as `place_chord`: an up stem stands on the
-        // right of the head (`StemLayout::stemPosX`, `stemlayout.cpp:187`).
-        let head_w = units_to_fixed(head.bbox[2]);
+        // SMuFL stem anchor (`StemLayout::stemPosX`, `stemlayout.cpp:187`).
+        let head_w = units_to_fixed(head.bbox[2] - head.bbox[0]);
         let x0 = if chord.grace {
             stem_left(x, head_w, up, mag)
-        } else if up {
-            x + head_w - STEM_WIDTH / 2
         } else {
-            x - STEM_WIDTH / 2
+            let left = units_to_fixed(head.bbox[0]);
+            x - scaled(left, mag)
+                + scaled(
+                    crate::layout::stem_anchor_x(head.name, up) - STEM_WIDTH / 2,
+                    mag,
+                )
         };
         shape.push(InkBox {
             x0,
@@ -419,8 +422,8 @@ fn head_box(note: &NoteAtom, x: i32, staff_y: i32, mag: i32) -> Option<InkBox> {
     let head = glyph(note.head)?;
     let centre = staff_y + note.line * HALF_SP;
     Some(InkBox {
-        x0: x + scaled(units_to_fixed(head.bbox[0]), mag),
-        x1: x + scaled(units_to_fixed(head.bbox[2]), mag),
+        x0: x,
+        x1: x + scaled(units_to_fixed(head.bbox[2] - head.bbox[0]), mag),
         top: centre - scaled(units_to_fixed(head.bbox[3]), mag),
         bottom: centre - scaled(units_to_fixed(head.bbox[1]), mag),
     })

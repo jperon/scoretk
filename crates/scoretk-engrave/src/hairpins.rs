@@ -42,6 +42,10 @@ use scoretk_core::model::{Placement, Score, SegmentType, SpannerType, Tick};
 
 use crate::atoms::MeasureAtom;
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
+use crate::folded_measures::{
+    atom_containing, atom_covers_span, atom_ending_at_tick, begins_on_system, ends_on_system,
+    folded_chord_anchor, segment_before_anchor,
+};
 use crate::hairpin_lines::HairpinLine;
 use crate::hairpin_text::{HairpinText, WedgeTexts};
 use crate::layout::{shared_segment_x, staff_len, PageSpec, SharedMeasure};
@@ -164,10 +168,10 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         {
             continue;
         }
-        let Some(start) = start_anchor(score, spanner.start.tick) else {
+        let Some(start) = start_anchor_in(score, atoms, spanner.start.tick) else {
             continue;
         };
-        let Some(end) = end_anchor(score, spanner.end.tick) else {
+        let Some(end) = end_anchor_in(score, atoms, spanner.end.tick) else {
             continue;
         };
         let hairpin = HairpinAtom {
@@ -187,7 +191,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         };
         id += 1;
         for atom in atoms.iter_mut() {
-            if atom.ordinal >= start.measure && atom.ordinal <= end.measure {
+            if atom_covers_span(atom, start.measure, end.measure) {
                 atom.hairpins.push(hairpin.clone());
             }
         }
@@ -258,24 +262,19 @@ pub(crate) fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
     None
 }
 
-/// The last chord/rest segment before `tick`.
-pub(crate) fn segment_before(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
-    score
-        .measures
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(ordinal, measure)| {
-            let segment = measure
-                .segments
-                .iter()
-                .rposition(|s| s.kind == SegmentType::ChordRest && s.tick < tick)?;
-            Some(HairpinAnchor {
-                measure: ordinal,
-                segment: Some(segment as u16),
-                time: None,
-            })
-        })
+/// Start anchor resolved against the displayed atoms: a tick inside a folded
+/// multi-measure rest attaches to the first rest of the folded measure
+/// (`Spanner::startSegment`, `dom/spanner.cpp:1073-1095`, through
+/// `Score::tick2segmentMM`, `dom/utils.cpp:143-171`).
+pub(crate) fn start_anchor_in(
+    score: &Score,
+    atoms: &[MeasureAtom],
+    tick: Tick,
+) -> Option<HairpinAnchor> {
+    if let Some(anchor) = folded_chord_anchor(score, atoms, tick) {
+        return Some(anchor);
+    }
+    start_anchor(score, tick)
 }
 
 /// The chord/rest segment exactly at `tick`, where annotations sit.
@@ -286,17 +285,34 @@ fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
         .then_some((anchor.measure, segment))
 }
 
-/// `Hairpin::linePos(Grip::END)` (`hairpin.cpp`): a hairpin ending on a
-/// measure boundary ends on the bar line before it.
-pub(crate) fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
-    if let Some(ordinal) = score.measures.iter().position(|m| m.end_tick() == tick) {
+/// `Hairpin::linePos(Grip::END)` (`hairpin.cpp:802-825`): a hairpin ending
+/// on a measure boundary ends on the bar line before it. An end inside a
+/// folded rest resolves like `Spanner::endSegment` (`dom/spanner.cpp:1101-
+/// 1130`) to the folded measure's first rest, but only at the end of the
+/// displayed atom, not at an interior source-measure boundary.
+pub(crate) fn end_anchor_in(
+    score: &Score,
+    atoms: &[MeasureAtom],
+    tick: Tick,
+) -> Option<HairpinAnchor> {
+    if let Some(index) = atom_ending_at_tick(atoms, score, tick) {
         return Some(HairpinAnchor {
-            measure: ordinal,
+            measure: atoms[index].ordinal,
             segment: None,
             time: None,
         });
     }
-    start_anchor(score, tick)
+    start_anchor_in(score, atoms, tick)
+}
+
+/// Last chord/rest segment before `tick`, mapped onto the displayed atoms
+/// (`Score::findChordRestEndingBeforeTickInStaff`, `dom/score.cpp:4588-4648`).
+pub(crate) fn segment_before_in(
+    score: &Score,
+    atoms: &[MeasureAtom],
+    tick: Tick,
+) -> Option<HairpinAnchor> {
+    segment_before_anchor(score, atoms, tick)
 }
 
 /// What a drawn hairpin snapped to on its start side.
@@ -347,10 +363,8 @@ pub(crate) struct HairpinPage<'a> {
 impl HairpinPage<'_> {
     /// x of an anchor on this system; `None` when it is on another one.
     pub(crate) fn x(&self, anchor: HairpinAnchor) -> Option<i32> {
-        let measure = self
-            .atoms
-            .iter()
-            .position(|atom| atom.ordinal == anchor.measure)?;
+        let index = atom_containing(self.atoms, anchor.measure)?;
+        let measure = index;
         let left = self.measure_xs[measure];
         let grid = &self.grids[measure];
         if let Some(time) = anchor.time {
@@ -403,8 +417,8 @@ pub(crate) fn place_system(
         let (Some(first), Some(last)) = (page.atoms.first(), page.atoms.last()) else {
             break;
         };
-        let begins = hairpin.start.measure >= first.ordinal;
-        let ends = hairpin.end.measure <= last.ordinal;
+        let begins = begins_on_system(first, hairpin.start.measure);
+        let ends = ends_on_system(last, hairpin.end.measure);
         let x = if begins {
             page.x(hairpin.start)
         } else {
