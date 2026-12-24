@@ -2369,7 +2369,6 @@ fn actual_ticks(base: Fraction, tuplets: &[(TupletId, Fraction)], stretch: Fract
     ticks
 }
 
-/// Lecture d'une indication de mesure (indépendante de la version).
 /// `Pid::SHOW_COURTESY` (`showCourtesySig`) and `showCourtesyClef`
 /// (`rw/read460/tread.cpp:2706, 3081, 4350`), true when absent.
 fn shows_courtesy(element: &Element, name: &str) -> bool {
@@ -2379,6 +2378,7 @@ fn shows_courtesy(element: &Element, name: &str) -> bool {
         .is_none_or(|value| value != 0)
 }
 
+/// Lecture d'une indication de mesure (indépendante de la version).
 fn read_time_sig(element: &Element) -> TimeSig {
     let numerator = element.child("sigN").and_then(Element::int).unwrap_or(4) as i32;
     let denominator = element.child("sigD").and_then(Element::int).unwrap_or(4) as i32;

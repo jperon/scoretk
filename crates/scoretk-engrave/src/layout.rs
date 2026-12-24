@@ -2743,12 +2743,6 @@ fn time_sig_rect(value: u32) -> (i32, i32) {
     (width, height)
 }
 
-/// // Port of `TLayout::layoutTimeSig` (`tlayout.cpp:6044-6185`) and
-/// `TDraw::draw(const TimeSig*)` (`tdraw.cpp:3137-3153`): every decimal digit
-/// becomes its own SMuFL symbol, the two runs are centred on one another, and
-/// their origins sit symmetrically around the middle staff line. `numDist`
-/// (`timeSigNormalNumDist`) is zero by default (`styledef.cpp:203`).
-/// The old code skipped values above 9, leaving a lone "8" for 12/8.
 /// Room the courtesy signs of a measure take, on any staff.
 fn trailer_width(staves: &[&MeasureAtom]) -> i32 {
     staves
@@ -2799,6 +2793,12 @@ fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32
     }
 }
 
+/// // Port of `TLayout::layoutTimeSig` (`tlayout.cpp:6044-6185`) and
+/// `TDraw::draw(const TimeSig*)` (`tdraw.cpp:3137-3153`): every decimal digit
+/// becomes its own SMuFL symbol, the two runs are centred on one another, and
+/// their origins sit symmetrically around the middle staff line. `numDist`
+/// (`timeSigNormalNumDist`) is zero by default (`styledef.cpp:203`).
+/// The old code skipped values above 9, leaving a lone "8" for 12/8.
 fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32, y: i32) {
     let (num_width, num_height) = time_sig_rect(u32::from(numerator));
     let (den_width, den_height) = time_sig_rect(u32::from(denominator));
