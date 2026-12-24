@@ -963,6 +963,11 @@ pub fn inventory(score: &Score) -> LayerInventory {
             default.instrument_excerpt_font_size,
         ),
         (
+            "expression_font_size",
+            style.expression_font_size,
+            default.expression_font_size,
+        ),
+        (
             "footer_font_size",
             style.footer_font_size,
             default.footer_font_size,

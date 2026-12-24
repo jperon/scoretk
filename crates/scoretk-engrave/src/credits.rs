@@ -116,13 +116,13 @@ impl Block {
     fn line_x_range(&self, line: &BlockLine, spec: &PageSpec) -> (i32, i32) {
         let centre = spec.margin_left + spec.printable_width / 2;
         let right = spec.margin_left + spec.printable_width;
-        let width = text_run_width(&line.text, line.em, self.bold);
+        let width = text_run_width(&line.text, line.em, self.bold, false);
         let pen = match self.align {
             1 => centre - width / 2,
             2 => right - width,
             _ => spec.margin_left,
         };
-        let (ink_left, ink_right) = text_ink_bounds(&line.text, line.em, self.bold);
+        let (ink_left, ink_right) = text_ink_bounds(&line.text, line.em, self.bold, false);
         (pen + ink_left, pen + ink_right)
     }
 
@@ -154,16 +154,22 @@ fn justify_align(justify: CreditJustify) -> u8 {
 /// Splits one logical line so that every output line fits `max_width`.
 /// Also used by the staff-text placement to keep a long annotation inside
 /// the page (`layout.rs`).
-pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32) -> Vec<String> {
-    wrap_line_weighted(line, em, max_width, false)
+pub(crate) fn wrap_line(line: &str, em: i32, max_width: i32, italic: bool) -> Vec<String> {
+    wrap_line_weighted(line, em, max_width, false, italic)
 }
 
-fn wrap_line_weighted(line: &str, em: i32, max_width: i32, bold: bool) -> Vec<String> {
+fn wrap_line_weighted(
+    line: &str,
+    em: i32,
+    max_width: i32,
+    bold: bool,
+    italic: bool,
+) -> Vec<String> {
     let line = line.trim_end();
     if line.trim().is_empty() {
         return Vec::new();
     }
-    if max_width <= 0 || text_run_width(line, em, bold) <= max_width {
+    if max_width <= 0 || text_run_width(line, em, bold, italic) <= max_width {
         return alloc::vec![line.to_string()];
     }
     let mut out = Vec::new();
@@ -177,14 +183,14 @@ fn wrap_line_weighted(line: &str, em: i32, max_width: i32, bold: bool) -> Vec<St
             candidate.push_str(word);
             candidate
         };
-        if text_run_width(&candidate, em, bold) <= max_width {
+        if text_run_width(&candidate, em, bold, italic) <= max_width {
             current = candidate;
             continue;
         }
         if !current.is_empty() {
             out.push(core::mem::take(&mut current));
         }
-        if text_run_width(word, em, bold) <= max_width {
+        if text_run_width(word, em, bold, italic) <= max_width {
             current = word.to_string();
             continue;
         }
@@ -194,7 +200,7 @@ fn wrap_line_weighted(line: &str, em: i32, max_width: i32, bold: bool) -> Vec<St
         for character in word.chars() {
             let mut candidate = chunk.clone();
             candidate.push(character);
-            if !chunk.is_empty() && text_run_width(&candidate, em, bold) > max_width {
+            if !chunk.is_empty() && text_run_width(&candidate, em, bold, italic) > max_width {
                 out.push(core::mem::take(&mut chunk));
             }
             chunk.push(character);
@@ -253,7 +259,7 @@ fn block_for(credit: &Credit, spec: &PageSpec, subtitle_top: i32) -> Option<Bloc
         if em <= 0 {
             continue;
         }
-        for text in wrap_line_weighted(&line, em, spec.printable_width, bold) {
+        for text in wrap_line_weighted(&line, em, spec.printable_width, bold, false) {
             // Baselines are one em of the lower line apart
             // (`layoutBaseTextBase1`, `y += t.lineSpacing()`); the run is
             // placed by its top, hence the difference of cap heights.

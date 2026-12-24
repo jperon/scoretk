@@ -353,7 +353,7 @@ impl HeaderFooter {
                             let Some(codepoint) = u16::try_from(character).ok() else {
                                 continue;
                             };
-                            if text_glyph(codepoint, run.bold).is_some() {
+                            if text_glyph(codepoint, run.bold, run.italic).is_some() {
                                 out.items.push(DisplayItem::text_styled(
                                     ItemKind::Text,
                                     codepoint,
@@ -364,7 +364,7 @@ impl HeaderFooter {
                                     run.italic,
                                 ));
                             }
-                            pen += text_advance(codepoint, run.em, run.bold);
+                            pen += text_advance(codepoint, run.em, run.bold, run.italic);
                         }
                     }
                 }
@@ -400,13 +400,14 @@ impl HeaderFooter {
             let mut ink_bottom = i32::MIN;
             let mut line_spacing = 0;
             for run in &runs {
-                let width = crate::layout::text_run_width(&run.text, run.em, run.bold);
-                let (left, right) = crate::layout::text_ink_bounds(&run.text, run.em, run.bold);
+                let width = crate::layout::text_run_width(&run.text, run.em, run.bold, run.italic);
+                let (left, right) =
+                    crate::layout::text_ink_bounds(&run.text, run.em, run.bold, run.italic);
                 if left != 0 || right != 0 {
                     ink_left = ink_left.min(pen + left);
                     ink_right = ink_right.max(pen + right);
                 }
-                let (run_top, run_bottom) = run_ink_y(&run.text, run.em, run.bold);
+                let (run_top, run_bottom) = run_ink_y(&run.text, run.em, run.bold, run.italic);
                 if let (Some(run_top), Some(run_bottom)) = (run_top, run_bottom) {
                     ink_top = ink_top.min(run_top);
                     ink_bottom = ink_bottom.max(run_bottom);
@@ -641,14 +642,14 @@ impl HeaderFooter {
 }
 
 /// Vertical ink extent of one run relative to its baseline (negative above).
-fn run_ink_y(text: &str, em: i32, bold: bool) -> (Option<i32>, Option<i32>) {
+fn run_ink_y(text: &str, em: i32, bold: bool, italic: bool) -> (Option<i32>, Option<i32>) {
     let mut top: Option<i32> = None;
     let mut bottom: Option<i32> = None;
     for character in text.chars() {
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
-        let Some(glyph) = text_glyph(codepoint, bold) else {
+        let Some(glyph) = text_glyph(codepoint, bold, italic) else {
             continue;
         };
         let up = -i32::from(glyph.bbox[3]) * em / i32::from(UPEM);

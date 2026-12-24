@@ -137,3 +137,30 @@ fn only_markup_not_drawn_is_reported_as_omitted() {
         assert_eq!(listed, omitted, "{text}");
     }
 }
+
+/// `hairpinFontStyle` is italic (`styledef.cpp:293`); a font set on the
+/// hairpin wins.
+#[test]
+fn a_wedge_text_is_drawn_in_the_italic_face() {
+    let faces = |score: &Score| -> Vec<bool> {
+        Engraver::new(score, PageSpec::from_score(score))
+            .expect("engrave")
+            .page(0)
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Hairpin)
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { italic, .. } => Some(italic),
+                _ => None,
+            })
+            .collect()
+    };
+    let by_style = faces(&witness(|h| h.begin_text = "cresc.".into()));
+    assert_eq!(by_style, [true; 6]);
+    let own = faces(&witness(|h| {
+        h.begin_text = "cresc.".into();
+        h.begin_font.italic = false;
+        h.begin_font.size = 11.0;
+    }));
+    assert_eq!(own, [false; 6]);
+}

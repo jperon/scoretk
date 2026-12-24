@@ -63,13 +63,13 @@ fn footer_chars(list: &DisplayList, spec: &PageSpec) -> Vec<(i32, i32, i32, i32,
             y,
             size,
             bold,
-            ..
+            italic,
         } = item.geometry
         {
             let Some(character) = char::from_u32(u32::from(codepoint)) else {
                 continue;
             };
-            let (left, right, bottom) = match text_glyph(codepoint, bold) {
+            let (left, right, bottom) = match text_glyph(codepoint, bold, italic) {
                 Some(glyph) => {
                     let scale = |value: i16| i32::from(value) * size / i32::from(UPEM);
                     (

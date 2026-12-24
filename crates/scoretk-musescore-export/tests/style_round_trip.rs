@@ -70,6 +70,9 @@ const NEW_KEYS: &[&str] = &[
     "systemFrameDistance",
     "minMeasureWidth",
     "systemHeaderTimeSigDistance",
+    "systemHeaderDistance",
+    "endBarWidth",
+    "endBarDistance",
     "minNoteDistance",
     "barNoteDistance",
     "headerToLineStartDistance",
@@ -94,6 +97,7 @@ const NEW_KEYS: &[&str] = &[
     "minVerticalDistance",
     "skylineMinHorizontalClearance",
     "dynamicsSize",
+    "expressionFontSize",
     "dynamicsPosAbove",
     "dynamicsPosBelow",
     "longInstrumentFontSize",
@@ -266,6 +270,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.system_frame_distance_sp = 6.5;
     style.min_measure_width_sp = 9.5;
     style.system_header_time_sig_distance_sp = 2.5;
+    style.system_header_distance_sp = 2.75;
+    style.end_bar_width_sp = 0.6;
+    style.end_bar_distance_sp = 0.4;
     style.min_note_distance_sp = 0.4;
     style.bar_note_distance_sp = 1.4;
     style.header_to_line_start_distance_sp = 1.3;
@@ -284,11 +291,14 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.mm_rest_number_pos_sp = -0.75;
     style.mm_rest_between_staves = false;
     style.mm_rest_number_mask_h_bar = false;
+    style.single_measure_mm_rest_use_normal_rest = false;
+    style.single_measure_mm_rest_show_number = false;
     style.enable_indentation_on_first_system = false;
     style.first_system_indentation_sp = 3.5;
     style.min_vertical_distance_sp = 0.6;
     style.skyline_min_horizontal_clearance_sp = 0.3;
     style.dynamics_size = Some(1.25);
+    style.expression_font_size = 13.0;
     style.dynamics_pos_above_sp = -1.5;
     style.dynamics_pos_below_sp = 3.5;
     style.long_instrument_font_size = 11.0;
@@ -430,6 +440,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         system_frame_distance_sp,
         min_measure_width_sp,
         system_header_time_sig_distance_sp,
+        system_header_distance_sp,
+        end_bar_width_sp,
+        end_bar_distance_sp,
         min_note_distance_sp,
         bar_note_distance_sp,
         header_to_line_start_distance_sp,
@@ -492,6 +505,8 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         lyrics_dash_force,
         mm_rest_between_staves,
         mm_rest_number_mask_h_bar,
+        single_measure_mm_rest_use_normal_rest,
+        single_measure_mm_rest_show_number,
         enable_indentation_on_first_system,
         measure_number_font_spatium_dependent,
         mm_rest_show_measure_number_range,

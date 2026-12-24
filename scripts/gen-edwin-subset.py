@@ -24,7 +24,8 @@
 
 Usage : python3 -I scripts/gen-edwin-subset.py <dossier-fonts> <dst.rs>
 
-`<dossier-fonts>` contient `Edwin-Roman.otf` et `Edwin-Bold.otf` tels que
+`<dossier-fonts>` contient `Edwin-Roman.otf`, `Edwin-Bold.otf`,
+`Edwin-Italic.otf` et `Edwin-BdIta.otf` tels que
 livrés par MuseScore 4.7.4 dans `fonts/edwin/`. Comme `gen-smufl-subset.py`,
 le script n'utilise que la bibliothèque standard Python : il réutilise son
 lecteur CFF/Type2 (cmap, hmtx, charstrings) et sa conversion cubique →
@@ -141,6 +142,43 @@ def parse_font(path: str) -> dict:
     return result
 
 
+# (table name, font file), in emission order.
+FACES = [
+    ("EDWIN_ROMAN", "Edwin-Roman.otf"),
+    ("EDWIN_BOLD", "Edwin-Bold.otf"),
+    ("EDWIN_ITALIC", "Edwin-Italic.otf"),
+    ("EDWIN_BOLD_ITALIC", "Edwin-BdIta.otf"),
+]
+
+
+def space_advance(path: str) -> int:
+    """`hmtx` advance of U+0020, whose glyph has no outline to subset."""
+    font = open(path, "rb").read()
+    tables = GEN.sfnt_tables(font)
+    cff = tables["CFF "][0]
+    _, pos = GEN.read_index(font, cff + 4)
+    tops, pos = GEN.read_index(font, pos)
+    strings, _ = GEN.read_index(font, pos)
+    strings = [value.decode("latin-1") for value in strings]
+    top = GEN.read_dict(tops[0], strings)
+    charstrings, _ = GEN.read_index(font, cff + int(top.get(17, [0])[0]))
+    charset_offset = int(top.get(15, [0])[0])
+    names = [".notdef"]
+    pos = cff + charset_offset + 1
+    fmt = GEN.u8(font, cff + charset_offset)
+    while len(names) < len(charstrings):
+        sid = GEN.u16(font, pos)
+        pos += 2
+        n_left = 0
+        if fmt:
+            n_left = GEN.u8(font, pos) if fmt == 1 else GEN.u16(font, pos)
+            pos += 1 if fmt == 1 else 2
+        names.extend(GEN.sid_name(sid + i, strings) for i in range(n_left + 1))
+    by_name = GEN.read_cmap(font, tables["cmap"][0], names)
+    name = next(n for n, code in by_name.items() if code == 0x20)
+    return GEN.read_advances(font, tables["hmtx"][0], len(names))[names.index(name)]
+
+
 def esc(text):
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -149,8 +187,10 @@ def main():
     if len(sys.argv) != 3:
         sys.exit("usage : gen-edwin-subset.py <dossier-fonts> <dst.rs>")
     font_dir, destination = sys.argv[1], sys.argv[2]
-    roman = parse_font(os.path.join(font_dir, "Edwin-Roman.otf"))
-    bold = parse_font(os.path.join(font_dir, "Edwin-Bold.otf"))
+    faces = [
+        (name, parse_font(os.path.join(font_dir, file)))
+        for name, file in FACES
+    ]
 
     edge_lines = []
     edge_start = 0
@@ -186,8 +226,12 @@ def main():
             )
         return lines
 
-    roman_lines = emit(roman)
-    bold_lines = emit(bold)
+    # Roman and Bold come first, so that their tables and edge offsets do
+    # not depend on the italic faces appended after them.
+    tables = [(name, style, emit(style)) for name, style in faces]
+    spaces = [
+        space_advance(os.path.join(font_dir, file)) for _, file in FACES
+    ]
 
     header = '''// SPDX-License-Identifier: GPL-3.0-only
 //
@@ -235,18 +279,21 @@ pub struct TextGlyph {
 '''
     with open(destination, "w", encoding="utf-8") as out:
         out.write(header)
-        out.write("#[rustfmt::skip]\n")
-        out.write("pub const EDWIN_ROMAN: [TextGlyph; %d] = [\n" % len(roman))
-        out.write("\n".join(roman_lines) + "\n];\n\n")
-        out.write("#[rustfmt::skip]\n")
-        out.write("pub const EDWIN_BOLD: [TextGlyph; %d] = [\n" % len(bold))
-        out.write("\n".join(bold_lines) + "\n];\n\n")
+        for (name, style, lines), space in zip(tables, spaces):
+            out.write("/// Space advance of the face, in font units.\n")
+            out.write("pub const %s_SPACE: i32 = %d;\n\n" % (name, space))
+            out.write("#[rustfmt::skip]\n")
+            out.write("pub const %s: [TextGlyph; %d] = [\n" % (name, len(style)))
+            out.write("\n".join(lines) + "\n];\n\n")
         out.write("#[allow(clippy::large_const_arrays)]\n#[rustfmt::skip]\n")
         out.write("pub const TEXT_EDGES: [Edge; %d] = [\n" % len(edge_lines))
         out.write("\n".join(edge_lines) + "\n];\n")
     print(
-        "Edwin : %d glyphes romains, %d gras, %d arêtes"
-        % (len(roman), len(bold), len(edge_lines))
+        "Edwin : %s, %d arêtes"
+        % (
+            ", ".join("%s %d glyphes" % (n, len(t)) for n, t in faces),
+            len(edge_lines),
+        )
     )
 
 

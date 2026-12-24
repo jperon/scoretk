@@ -301,6 +301,25 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.system_header_time_sig_distance_sp,
         defaults.system_header_time_sig_distance_sp,
     );
+    // `styledef.cpp:147,149,185`.
+    number_if_changed(
+        xml,
+        "endBarWidth",
+        style.end_bar_width_sp,
+        defaults.end_bar_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "endBarDistance",
+        style.end_bar_distance_sp,
+        defaults.end_bar_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "systemHeaderDistance",
+        style.system_header_distance_sp,
+        defaults.system_header_distance_sp,
+    );
     // `styledef.cpp:224-230,244,264,266`.
     number_if_changed(
         xml,
@@ -419,6 +438,19 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.mm_rest_number_mask_h_bar,
         defaults.mm_rest_number_mask_h_bar,
     );
+    // `styledef.cpp:521-522`.
+    bool_if_changed(
+        xml,
+        "singleMeasureMMRestUseNormalRest",
+        style.single_measure_mm_rest_use_normal_rest,
+        defaults.single_measure_mm_rest_use_normal_rest,
+    );
+    bool_if_changed(
+        xml,
+        "singleMeasureMMRestShowNumber",
+        style.single_measure_mm_rest_show_number,
+        defaults.single_measure_mm_rest_show_number,
+    );
     bool_if_changed(
         xml,
         "enableIndentationOnFirstSystem",
@@ -443,6 +475,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         "skylineMinHorizontalClearance",
         style.skyline_min_horizontal_clearance_sp,
         defaults.skyline_min_horizontal_clearance_sp,
+    );
+    number_if_changed(
+        xml,
+        "expressionFontSize",
+        style.expression_font_size,
+        defaults.expression_font_size,
     );
     if style.dynamics_size != defaults.dynamics_size {
         if let Some(value) = style.dynamics_size {

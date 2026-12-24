@@ -724,13 +724,20 @@ pub fn compute_with_atoms(
     // Generated header of every measure if it opened a system, widest staff
     // at each measure: `addSystemHeader` runs for every staff
     // (`measurelayout.cpp:2680-2745`) and `align_headers` gives them all the
-    // same width afterwards.
+    // same width afterwards. A measure opening with a start repeat needs the
+    // header-width plus the start-repeat bar line position
+    // (`horizontalspacing.cpp:1348-1362`).
+    let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
     let headers: Vec<i32> = (0..all[0].len())
         .map(|measure| {
-            all.iter()
-                .map(|atoms| atoms[measure].system_header_width())
-                .max()
-                .unwrap_or(0)
+            crate::start_repeat::opening_width(all, measure, start_repeat_style).unwrap_or_else(
+                || {
+                    all.iter()
+                        .map(|atoms| atoms[measure].system_header_width())
+                        .max()
+                        .unwrap_or(0)
+                },
+            )
         })
         .collect();
     // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:153-225`):
@@ -767,6 +774,7 @@ pub fn compute_with_atoms(
                 }
             }
             align_headers(&mut augmented, measure);
+            crate::start_repeat::adjust_system_opening(&mut augmented, measure, start_repeat_style);
         }
         if system.first > 0 && system.first < all[0].len() {
             // Each staff keeps its own clef/key header, built from its
@@ -786,6 +794,11 @@ pub fn compute_with_atoms(
                 }
             }
             align_headers(&mut augmented, system.first);
+            crate::start_repeat::adjust_system_opening(
+                &mut augmented,
+                system.first,
+                start_repeat_style,
+            );
         }
     }
     for system in &systems {
@@ -1061,6 +1074,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         }
     }

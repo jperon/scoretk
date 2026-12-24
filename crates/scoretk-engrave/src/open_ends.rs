@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 use crate::atoms::{glyph_width, Atom, AtomKind, MeasureAtom};
 use crate::breaking::SystemPlan;
 use crate::layout::{time_sig_rect, PageSpec, SharedMeasure};
-use crate::style::{THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH};
+use crate::style::THIN_BARLINE_WIDTH;
 
 /// The two open ends of a system, in absolute page x.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +63,10 @@ pub(crate) struct Context<'a> {
     pub grids: &'a [SharedMeasure],
     /// Absolute left x of every measure of the system.
     pub measure_xs: &'a [i32],
+    /// Left edge of the system-start repeat bar line, already computed by
+    /// `crate::start_repeat::start_repeat_x` in `layout.rs` (the same value
+    /// that is drawn).
+    pub start_repeat_left: Option<i32>,
 }
 
 /// Computes both open ends of one system.
@@ -221,40 +225,39 @@ fn header_right(ctx: &Context<'_>, key: SegmentKey) -> i32 {
     right
 }
 
-/// `StartRepeatBarLine` segment's left edge at the system start
-/// (`measurelayout.cpp:1102-1113` and `layout.rs`'s `start_repeat_x`).
-fn repeat_bar_left(ctx: &Context<'_>) -> Option<i32> {
+/// Bar code of the system's first measure when it opens with a repeat: 4 for
+/// a start repeat (whose left edge is supplied by `layout.rs`), 6 for an
+/// end-start repeat (anchored on the system's left edge).
+fn repeat_bar_code(ctx: &Context<'_>) -> u8 {
+    if ctx.start_repeat_left.is_some() {
+        return 4;
+    }
     if ctx.system.count == 0 || ctx.grids.is_empty() || ctx.measure_xs.is_empty() {
-        return None;
+        return 0;
     }
     let measure = ctx.system.first;
-    let bar = ctx
-        .atoms
-        .iter()
-        .find_map(|staff| staff.get(measure))
-        .map_or(0, |atom| atom.start_bar.0);
-    if bar != 4 && bar != 6 {
-        return None;
+    for &staff_index in ctx.visible {
+        if ctx
+            .atoms
+            .get(staff_index)
+            .and_then(|staff| staff.get(measure))
+            .is_some_and(|atom| atom.start_bar.0 == 6)
+        {
+            return 6;
+        }
     }
-    if bar == 4 {
-        // A start repeat at a system start is drawn after the first visible
-        // staff's header (`layout.rs`, `start_repeat_x`), whose width comes
-        // from `measure_header_end` (`Measure::firstNoteRestSegmentX` uses
-        // the `StartRepeatBarLine` segment position, `measure.cpp:3354-3358`).
-        let staff_index = *ctx.visible.first()?;
-        let atom = ctx.atoms.get(staff_index)?.get(measure)?;
-        let grid = &ctx.grids[0];
-        let measure_x = ctx.measure_xs[0];
-        let placed: Vec<(i32, &Atom)> = atom
-            .events
-            .iter()
-            .map(|event| (crate::layout::shared_event_x(event, grid, measure_x), event))
-            .collect();
-        let header = crate::layout::measure_header_end(atom, &placed, 0, measure_x).max(measure_x);
-        Some(header - THICK_BARLINE_WIDTH / 2)
-    } else {
-        // Other start bars are anchored on the system's left edge.
-        Some(ctx.measure_xs[0] - THIN_BARLINE_WIDTH / 2)
+    0
+}
+
+/// `StartRepeatBarLine` segment's left edge at the system start
+/// (`measurelayout.cpp:1102-1113`), exactly the value drawn by `layout.rs`:
+/// `start_repeat_left` for a `|:` (from `crate::start_repeat::start_repeat_x`),
+/// or the system's left edge for a `:|:`.
+fn repeat_bar_left(ctx: &Context<'_>) -> Option<i32> {
+    match repeat_bar_code(ctx) {
+        4 => ctx.start_repeat_left,
+        6 => Some(ctx.measure_xs[0] - THIN_BARLINE_WIDTH / 2),
+        _ => None,
     }
 }
 
@@ -273,12 +276,7 @@ pub(crate) fn first_note_rest_segment_x(ctx: &Context<'_>, spec: &PageSpec, lead
     // (`measurelayout.cpp:1102-1113`) and is the active segment immediately
     // before it.
     if let Some(left) = repeat_bar_left(ctx) {
-        let bar = ctx
-            .atoms
-            .iter()
-            .find_map(|staff| staff.get(ctx.system.first))
-            .map_or(0, |atom| atom.start_bar.0);
-        let width = if bar == 6 {
+        let width = if repeat_bar_code(ctx) == 6 {
             crate::barline_width::width(crate::atoms::BarCode(6))
         } else {
             crate::barline_width::width(crate::atoms::BarCode(4))
@@ -363,6 +361,7 @@ mod tests {
             system,
             grids,
             measure_xs,
+            start_repeat_left: None,
         }
     }
 
@@ -502,14 +501,18 @@ mod tests {
             lead: 0,
         }];
         let xs = alloc::vec![0];
-        let c = ctx(&atoms, &visible, &system, &grids, &xs);
+        let left = 777;
+        let c = Context {
+            atoms: &atoms,
+            visible: &visible,
+            system: &system,
+            grids: &grids,
+            measure_xs: &xs,
+            start_repeat_left: Some(left),
+        };
         let start = first_note_rest_segment_x(&c, &spec(), true);
-        let atom = &atoms[0][0];
-        let placed: Vec<(i32, &Atom)> = atom.events.iter().map(|event| (event.x, event)).collect();
-        let header = crate::layout::measure_header_end(atom, &placed, 0, 0);
-        let expected = header - THICK_BARLINE_WIDTH / 2
-            + crate::barline_width::width(BarCode(4))
-            + spec().line_end_to_barline_distance;
+        let expected =
+            left + crate::barline_width::width(BarCode(4)) + spec().line_end_to_barline_distance;
         assert_eq!(start, expected);
     }
 

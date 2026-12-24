@@ -6185,9 +6185,12 @@ Rules:
   (hairpins, ottavas, pedals, trills), `glissandos.rs`, `text_lines.rs` and
   `volta.rs` (`voltaMidEndSegmentStartX` fallback and open segment ends)
   consume the same precomputed `OpenEnds` instead of their former per-staff
-  duplicates. The start-repeat bar line's left edge calls
-  `layout.rs::measure_header_end` as `start_repeat_x` does, so re-entry after
-  a repeat starts at the drawn repeat bar's right edge. The former glissando
+  duplicates. The start-repeat bar line's left edge is computed once by
+  `layout.rs` through `crate::start_repeat::start_repeat_x` and passed to
+  `open_ends::Context::start_repeat_left` (the same x that is drawn), so
+  re-entry after a repeat starts at the drawn repeat bar's right edge, without
+  a second calculation. `header_element_width` is shared with
+  `measure_header_end`. The former glissando
   open end (`end_x - thin/2 - 0.25 sp`) was wrong by half a thin bar line
   and now uses the last bar line's left edge.
 - **Half-tie ordinate checked** (`slurtielayout.cpp:1557-1560, 1623-1627,
@@ -6277,6 +6280,38 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
 
+## 97. Real Edwin italic faces
+
+**Source.** `Edwin-Italic.otf` and `Edwin-BdIta.otf`, tag v4.7.4, OFL 1.1;
+`scripts/gen-edwin-subset.py` emits one `const` table per face into
+`scoretk-smufl/src/text.rs` (same code points, shared edge table).
+
+**Rule.** Text lookup takes `(bold, italic)`: a text drawn in italic is
+measured in italic, and the raster backend and SVG outlines draw that face.
+Italic defaults come from `style/styledef.cpp`: hairpin `:293`, tuplet `:731`,
+dynamics text `:1117`, expression `:1132`, measure number `:1213`, multimeasure
+rest range `:1256`, glissando `:1491`. A segment text is italic when its style
+is Expression or all its non-blank fragments are (`italic_text.rs`), which
+covers `<StaffText><style>expression</style>`.
+Text lines take italic from their font or from a wholly italic markup
+(`textLineFontStyle` is normal, `:1452`), and the texts of wedge hairpins from
+their markup fragments (italic by default) or the hairpin's own font; both are
+measured with the face they are drawn in.
+
+The cap height turning a top anchor into a baseline stays on the upright face:
+italic digits are a few units taller, which gave neighbouring measure numbers
+different baselines.
+
+**Limits.** Mixed rich text (`<i>` on part of a string) is drawn with the face
+of its element style; file overrides of `expressionFontStyle`, and the italic
+bit of the volta, tempo, rehearsal and staff text styles, are not applied; no
+kerning. `tests/corpus/v4/expression-1.mscx` measure 4 (mixed text) stays
+upright.
+
+**Expression size.** `StyleSettings::expression_font_size` is 10 pt
+(`styledef.cpp:1129`), 11 pt for files older than 3.02
+(`legacy-style-defaults-v{1,2,3}.mss`); `<expressionFontSize>` wins.
+
 ## 98. Soufflets en coin portant un texte (engrave-hairpin-text)
 
 `crates/scoretk-engrave/src/hairpin_text.rs` ; test
@@ -6306,8 +6341,7 @@ Limites :
 - pas de crénage (GPOS) entre glyphes, d'où l'écart de 0,06 sp ci-dessus ;
 - « MScore Text » (fichiers 1.x à 3.0x) n'est pas embarquée : Leland Text la
   remplace (« mf » 2,81 sp au lieu de 2,65) ;
-- la police de texte demandée n'est pas embarquée (Edwin) et l'italique garde
-  les avances romaines ;
+- la police de texte demandée n'est pas embarquée (Edwin la remplace) ;
 - pas de texte de continuation sur un soufflet coupé : le modèle ne porte pas
   `continueText` pour un coin ;
 - un balisage autre que `sym`, `b`, `i` reste non gravé et déclaré ;
@@ -6329,18 +6363,331 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
 
 **Limites constatées**
 
-- L'armure gravée reste `concert_key` : sur une portée transpositrice lue d'un
-  `.mscx` 3.x (`testMultiInstrumentPart3`, référence à 3 bémols), l'armure
-  écrite manque. Avant la 4.10 le lecteur 4.x range la valeur écrite dans
-  `concert_key` (`part-textlines`), d'où un rendu juste : corriger les deux
-  ensemble.
+- L'armure écrite des portées transpositrices est traitée au § 103.
 - La transposition est celle de la partie, pas `instrument(tick)` : après un
   changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
 - La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
-  issue de LilyPond) suit maintenant les hampes écrites ; sur
-  `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
+  issue de LilyPond, retirée en §102) suivait les hampes écrites ; sur
+  `hairpin_dynamic_jump` l'écart moyen en x à la référence passait de 1,7 à
   3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.
 
+## 100. Espace entre l'en-tête du système et la barre de reprise initiale (engrave-start-repeat)
+
+Règle (`src/start_repeat.rs`) : quand une mesure ouvre le système (ou suit
+un HBox) et que la barre de reprise initiale suit un élément d'en-tête
+(clef, armure ou chiffrage au temps 0), `HorizontalSpacing::
+minHorizontalDistance(const Segment*, const Segment*, double)`
+(`horizontalspacing.cpp:1320-1371`, cas `needsHeaderSpacingExceptions`,
+`:1404-1417`) pose :
+- `w = max(w, f->minRight() + dist)`, `dist` = `systemHeaderTimeSigDistance`
+  pour un chiffrage, `systemHeaderDistance` sinon (`:1348-1354`) ; le terme
+  de forme (`:1330`, `paddingtable.cpp:145,156`) est plus petit pour les
+  trois en-têtes (`keyBarlineDistance` 1 sp, `clefBarlineDistance` et
+  `timesigBarlineDistance` 0,5 sp, `styledef.cpp:184,190-191`) ;
+- `w -= endBarWidth + endBarDistance` : la barre fine du `|:` s'aligne sur
+  l'en-tête (`:1355-1358`) ;
+- si `diff = w - f->minRight() - ns->minLeft()` (0 pour une barre de reprise,
+  son bord gauche est son x de segment, `tlayout.cpp:1070-1101`) est sous
+  `1,5 sp` (`absoluteMinHeaderDist`, `:1346`), relever `w` à ce minimum
+  (`:1359-1362`).
+Le bord gauche de la barre est donc `header_right + max(dist - (endBarWidth
++ endBarDistance), 1,5 sp)`. La première note reste à `bar_left + width(|:)
++ barNoteDistance` (`paddingtable.cpp:127-131`), la barre étant le segment
+`StartRepeatBarLine` posé par `measurelayout.cpp:1102-1117`.
+
+Mise en œuvre :
+- `src/start_repeat.rs` : `start_repeat_x` (règle unique), `header_end` /
+  `header_end_of_events` (largeur via `open_ends::header_element_width`,
+  partagée avec `measure_header_end`), `StartRepeatStyle` (valeurs de style).
+  `layout.rs` calcule une fois le bord gauche de la reprise initiale et le
+  transmet à `open_ends::Context::start_repeat_left` ; `open_ends` et `volta.rs`
+  (`start_x`, `mid_end_start_x`) emploient cette valeur sans second calcul.
+  Les trois valeurs manquantes de `StyleSettings` (`systemHeaderDistance` 2,5 sp,
+  `endBarWidth` 0,55 sp, `endBarDistance` 0,37 sp) sont lues
+  (`style.rs::set_value`), écrites (`stylewrite.rs`) et testées
+  (`style_round_trip.rs`) ; `style_legacy.rs` porte les valeurs 1.x–3.01
+  (`endBarWidth` 0,5 ; `endBarDistance` 0,73, 0,63 en 2.x) et 3.02
+  (`endBarDistance` 0,7).
+- Réservation : au premier système, `atoms.rs` place le premier
+  accord/silence avec `start_repeat_x` ; pour les systèmes suivants et les
+  en-têtes générés après un cadre, `breaking.rs` calcule la largeur d'ouverture
+  (`opening_width`) puis décale le contenu après l'en-tête
+  (`adjust_system_opening`, `with_system_header` + `align_headers`). La
+  position est commune aux portées (plus grand `minRight` d'en-tête).
+- Dessin : `layout.rs` calcule une fois `common_start_repeat` avec la même
+  fonction et passe son bord gauche à `place_barline` ; `volta.rs`
+  (`start_x`, `mid_end_start_x`) l'emploie aussi. Les noms
+  `measure_header_end` et `start_repeat_x` sont conservés.
+- Une barre au milieu d'un système garde son ancien calcul (`after_repeat_x`).
+
+Mesures sur les témoins, en espaces depuis le bord gauche du système
+(barre épaisse / barre fine / points / première note après la reprise) :
+
+| témoin | référence | avant | après |
+| --- | --- | --- | --- |
+| `part-textlines` | 10,525 / 11,445 / 11,995 / 13,661 | 9,197 / 10,116 / 10,666 / 12,242 | 10,972 / 11,891 / 12,440 / 14,107 |
+| `repeat65` | 23,712 / 24,632 / 25,182 / 26,848 | 23,699 / 24,618 / 25,168 / 26,835 | 23,699 / 24,618 / 25,168 / 26,835 |
+| `repeat66` (1er système) | 23,712 / 24,632 / 25,182 / 26,848 | 23,699 / 24,618 / 25,168 / 26,835 | 23,699 / 24,618 / 25,168 / 26,835 |
+| `repeat66` (2e système) | 21,942 / 22,862 / 23,412 / 25,078 | 21,730 / 22,649 / 23,199 / 24,866 | 21,730 / 22,649 / 23,199 / 24,866 |
+| `hairpins_and_repeats` | 35,646 / 36,568 / 37,121 / 38,776 | 35,442 / 36,361 / 36,911 / 38,578 | 35,442 / 36,361 / 36,911 / 38,578 |
+| `repeat01` | 22,496 / 23,726 / 24,516 / 25,968 | 22,822 / 23,741 / 24,291 / 25,708 | 22,822 / 23,741 / 24,291 / 25,708 |
+| `repeat06` | 22,496 / 23,726 / 24,516 / 25,968 | 22,822 / 23,741 / 24,291 / 25,708 | 22,822 / 23,741 / 24,291 / 25,708 |
+| `repeat11` | 18,502 / 19,732 / 20,522 / 21,974 | 18,918 / 19,837 / 20,387 / 21,804 | 18,918 / 19,837 / 20,387 / 21,804 |
+| `repeat39` | 22,110 / 23,340 / 24,130 / 25,582 | 22,539 / 23,458 / 24,008 / 25,425 | 22,539 / 23,458 / 24,008 / 25,425 |
+
+Sur `part-textlines`, l'écart barre–en-tête passe de −0,274 sp (recouvrement)
+à +1,50 sp (référence 1,50 sp), et la note est à `largeur(|:) +
+barNoteDistance` = 3,136 sp du bord gauche de la barre (référence 3,136 sp).
+L'écart absolu restant de +0,447 sp vient de l'en-tête lui-même : notre
+chiffrage est déjà tracé 0,447 sp à droite de la référence (armure et marge
+clef→armure préexistantes, hors de ce lot). Les reprises au milieu d'un
+système et la mesure initiale sans reprise sont identiques à l'octet avant et
+après.
+
+Tests : `crates/scoretk-engrave/tests/start_repeat.rs` (reprise après
+chiffrage, système suivant avec en-tête clef ou armure généré, reprise au
+milieu d'un système, mesure initiale sans reprise, valeurs du style, liaison
+coupée entrant sur une reprise initiale) et `start_repeat.rs` (`start_repeat_x`,
+défauts 4.x et 3.02) ; `open_ends.rs` unitaire et `tests/open_ends.rs` pour le
+même bord de liaison. Limites : les
+armures personnalisées et les en-têtes `StartRepeatAnnounce` ne sont pas
+portés ; le dessin des traits de barre garde les largeurs SMuFL alors que le
+calcul de position lit `endBarWidth`/`endBarDistance` du style (écarts
+préexistants sur les fichiers 3.x).
+
+## 101. Silences multi-mesures : volta, nombre « 1 » et barre finale (engrave-mmrest-one, 2026-12-24)
+
+- **Crochet de fin de volta sur un silence replié.** `MeasureAtom` d'un
+  multi-repos porte l'ordinal de sa **première** mesure source et
+  `mm_rest_count` mesures (`Measure::mmRestCount`, `measurelayout.cpp:196-208,
+  238`). `volta::attach` retient donc un atome si
+  `[ordinal, ordinal + mm_rest_count - 1]` rencontre `[start_measure,
+  end_measure]`, et `volta::place_system` retrouve l'atome qui contient la
+  mesure de début et celle de fin au lieu de soustraire des ordinaux
+  (`atom_containing`) : une mesure repliée n'a pas d'atome à son ordinal et un
+  repli précédent décalerait tous les indices suivants. Limite signalée : les
+  mêmes comparaisons `atom.ordinal >= start.measure && atom.ordinal <=
+  end.measure` et `ordinal - first.ordinal` subsistent dans `text_lines.rs`,
+  `hairpins.rs` et `lines.rs` (fonctions distinctes, non modifiées ici).
+- **Nombre « 1 » d'un multi-repos d'une mesure.** La mesure 1 de
+  `v4/mmrest.mscx` n'a pas de marqueur `<multiMeasureRest>` dans le fichier ;
+  le lecteur la marque `Some(1)` (partition entièrement silencieuse), et
+  `atoms.rs` préfère toujours `Measure::multi_measure_rest` puis retombe sur
+  `derived_mmrest_runs`. Un booléen `MeasureAtom::mm_rest_one` distingue ce
+  multi-repos de une mesure d'une mesure ordinaire (`mm_rest_count` vaut 1
+  dans les deux cas). Il n'est vrai que sous `createMultiMeasureRests`, avec
+  `minEmptyMeasures <= 1`, et si `validMMRestMeasure` (`measurelayout.cpp:
+  580-641`, rendu public dans `scoretk-core`) confirme une mesure réduite à
+  un silence : jamais de « 1 » sans le style, sur une mesure contenant autre
+  chose qu'un silence, ou quand le nombre est masqué. `TLayout::layoutMMRest`
+  (`tlayout.cpp:3990-4031`) et `TDraw::draw(const MMRest*)`
+  (`tdraw.cpp:2268-2276`) dessinent alors `restWhole` à
+  `y = -spatium` sous l'origine médiane ; le placement centré dans l'espace
+  libre avec `multiMeasureRestMargin` est celui de `measurelayout.cpp:
+  1477-1492` (la pause n'est pas laissée à sa place de mesure ordinaire :
+  elle se décale de 384 unités dans le témoin, à 0,08 sp de la référence).
+  `singleMeasureMMRestUseNormalRest` (vrai) et `singleMeasureMMRestShowNumber`
+  (vrai) sont ajoutés à `StyleSettings`/`PageSpec` (`styledef.cpp:521-522` ;
+  absents des `.mss` hérités v1–v302, donc défaut vrai par `MStyle::value`,
+  écrits à 1 dans `legacy-style-defaults-v450.mss:412-413`), lus/écrits par
+  `style.rs`/`stylewrite.rs` et couverts par `style_round_trip.rs`. Avec
+  `singleMeasureMMRestUseNormalRest = false`, la mesure suit la barre épaisse
+  moderne et garde son nombre ; `mmRestBetweenStaves` masque le nombre sur la
+  première portée et le centre entre les portées (`dom/mmrest.cpp:57-80`).
+- **Barre finale après un repli.** `MeasureLayout::createMMRest`
+  (`measurelayout.cpp:243-275`) copie la barre de fin de la **dernière**
+  mesure repliée et hérite `repeatStart`/`repeatEnd` du premier **ou** du
+  dernier (`:303-304`) ; `createEndBarLines` (`:1591-1730`, `:1673`) génère en
+  outre la barre finale sur la dernière mesure affichée. La condition
+  `atoms.rs` comparait le numéro de l'atome au numéro de la dernière mesure
+  du modèle, faux pour un multi-repos (ordinal de la première mesure) : elle
+  teste désormais la fin de la plage source consommée (`position >=
+  indices.len()`), ce qui couvre aussi les extraits. `end_bar` d'un multi-repos
+  vient de `measure_end_bar` de la dernière mesure, `start_bar`/`end_bar`
+  appliquent le OU des reprises, et `SharedMeasure.bar` suit
+  automatiquement (`barline_width.rs`) : largeur finale 1126 (0,55 + 0,37 +
+  0,18 sp), double 747 (2 × 0,18 + 0,37 sp).
+
+Mesures sur `v4/mmrest.mscx` page 1 (SVG avant/après, référence 4.7.4 à
+l'échelle 12,28797) : la volta fermée a deux crochets au lieu d'un et finit à
+`bar_right - half`, soit 116051 contre 116050,4 de référence ; le « 1 » et sa
+pause sont à 78–80 unités (0,08 sp) de la référence, écart de largeur de
+système préexistant ; la barre finale fine/épaisse tombe à 0,6 unité près.
+La barre du dernier multi-repos et son « 4 » reculent de 471 unités (demi-
+largeur de barre finale ajoutée) comme dans la référence (470,6) ; les nombres
+« 3 » et les « 4 » des systèmes précédents et leurs barres épaisses sont
+inchangés. Seuls `v4/mmrest.mscx` et `v3/testTboxWords1.mscx` portent
+`createMultiMeasureRests` : le second (3.01, minimum 2, groupe marqué de 2)
+n'affiche aucun « 1 », conforme à sa référence (`multiple-rest 2` seulement).
+
+Limites : pas de multi-repos ancien empilé (`oldStyleMultiMeasureRests`,
+`mmRestOldStyleMaxMeasures`) ni de `numberVisible` de portée/modèle ; les
+marqueurs/sauts copiés par `createMMRest` (`measurelayout.cpp:310-316`) restent
+lus sur la première mesure seule ; un fichier 4.x à marqueurs explicites dont
+une mesure vide isolée n'est pas marquée par le lecteur (partition non
+entièrement silencieuse) n'est pas complété par `derived_mmrest_runs` ; enfin
+les lignes et soufflets cités ci-dessus gardent leur recherche par ordinal.
+
+## 102. Correction d'espacement des hampes opposées retirée (engrave-stem-spacing, 2026-12-24)
+
+**Règle** (MuseScore 4.7.4) : l'espacement horizontal entre deux segments
+`ChordRest` successifs ne dépend pas du sens de leurs hampes.
+`rendering/score/horizontalspacing.cpp` calcule la largeur d'un segment par
+`chordRestSegmentNaturalWidth` (`:730-745`) et `spaceAgainstPreviousSegments`
+(`:343-417`) ne lit que les formes (`minHorizontalDistance`) ; aucun décalage
+n'est ajouté selon `up()`. Dans `rendering/score/chordlayout.cpp`,
+`ChordLayout::computeUp` (`:1536-1606`) ne détermine le sens que par la
+hauteur, la voix, la ligature, le tremolo ou `staffMove` ; l'état du segment
+précédent n'y entre pas. La seule règle dépendant de sens opposés est
+`HorizontalSpacing::computeCrossBeamSpacing`
+(`horizontalspacing.cpp:918-1010`, comparaison `thisCR->up() == nextCR->up()`
+à `:986`, `upDown`/`downUp` à `:989-997`) : elle exige que les deux accords
+appartiennent à la **même ligature** (`nextCR->beam() == beam`, `:983`), donc
+elle ne concerne pas deux accords successifs non ligaturés. Elle reste non
+portée (limite déjà notée au §71).
+
+`crates/scoretk-engrave/src/atoms.rs` ne porte donc plus
+`STEM_SPACING_CORRECTION` (`SP / 4`), ni `first_chord_stem_up`,
+`last_stem_up` et `last_beamed`, qui n'existaient que pour elle. Les trois
+tests voisins de `stem_gap` vérifient désormais que les écarts sont égaux pour
+des hampes de même sens et de sens opposés (deux d'entre eux testaient
+l'ancienne correction en attendant l'inégalité ; ce sont les seuls tests
+modifiés).
+
+**Mesures** (écart moyen |x| des têtes appariées à la référence,
+`scripts/oracle/engrave/compare.py`, largeur 1100 px) :
+
+- `hairpin_dynamic_jump` : 0,1847 sp (1,693 px) → 0,0467 sp (0,428 px) ;
+  têtes à moins de 0,1 sp en x : 3/10 → 9/10 ;
+- `hairpin_dynamic_inside` : 0,0768 sp (0,704 px), inchangé ;
+- `voiceswitching` (croches isolées) : 1,6042 sp (14,702 px) → 1,3456 sp
+  (12,332 px) ;
+- `changevisibility` (12 croches isolées) : 5,0194 sp (46,000 px), inchangé ;
+- `linked-ties` (2 croches isolées) : 2,0535 sp (18,820 px), inchangé.
+
+**Limites** : `computeCrossBeamSpacing` reste non portée (§71) ; les écarts
+des deux derniers témoins viennent d'autres causes d'espacement, que ce
+changement ne touche pas.
+
+## 103. Armure écrite des instruments transpositeurs (engrave-written-key)
+
+**Règle** (4.7.4) : le graveur dessine `KeySigEvent::key()`, l'armure écrite.
+`TLayout::layoutKeySig` prend `t1 = item->key()` (`tlayout.cpp:3442`) et annule
+`prevKsEvent.key()` (`:3536`, `:3542` au rappel) ; l'en-tête de système répète
+`staff->keySigEvent(tick)` (`measurelayout.cpp:2606-2648`). Dans le modèle
+c'est `transposed_key`. `written_key.rs::written_fifths` est le seul lecteur de
+cette valeur dans le graveur : armures de mesure, rappels, bécarres, en-têtes,
+volta, et point de départ de `transpose_semitones`.
+
+**Contenu des deux champs par lecteur**, comparé au C++ (`rw/read400`,
+`read410`, `read460` `/tread.cpp`, choisis par `rw/rwregister.cpp:48-56` ;
+`dom/keysig.cpp:109-133`, `dom/key.cpp:195-210`)
+
+| Lecteur | `concert_key` | `transposed_key` (écrite) | Écart au C++ |
+|---|---|---|---|
+| `read302` (et `read206`, qui passe par lui) | `<accidental>` décalée de l'intervalle chromatique | `<accidental>` | partition en sons réels : le C++ garde concert = `<accidental>` (`read400/tread.cpp:1225-1235`) |
+| `read4xx`, `<accidental>` seule (< 4.10 et fichiers 4.10) | `<accidental>` | `<accidental>` | **`concert_key` faux** sur portée transpositrice (`read400/tread.cpp:1225-1235`, `read410/tread.cpp:1343-1353`) |
+| `read4xx`, `<concertKey>` / `<actualKey>` | `<concertKey>` | `<actualKey>`, sinon concert (omise si égale, `twrite.cpp:2157-2160`) | aucun |
+| MusicXML | `<fifths>` décalée par `<transpose>` | `<fifths>` | aucun constaté |
+| MIDI | armure du fichier | la même | pas de transposition à l'import |
+| ABC, MEI, LilyPond, Capella, Finale | armure lue | la même | non comparé |
+
+**Limites**
+
+- Le lecteur 4.x n'est pas corrigé : changer `concert_key` des fichiers à
+  `<accidental>` seule modifierait les sorties qui l'emploient (`.mscx`, MIDI,
+  LilyPond, MEI, Capella, MusicXML en sons réels ou sans perte). Le graveur
+  n'en dépend pas.
+- Comme pour les notes (§ 99), le style `concertPitch` est ignoré : on grave
+  toujours l'armure écrite du modèle.
+- Une armure identique à celle en vigueur n'est pas redessinée
+  (`testMultiInstrumentPart3`, mesure 3, au changement d'instrument : la
+  référence la répète et coupe le système après la mesure 7).
+- L'intervalle de `transpose_semitones`, unique pour la partition, est choisi
+  d'après la première armure écrite rencontrée.
+
+## 104. Annotations à un instant sans note (engrave-timetick-annotations)
+
+`crates/scoretk-engrave/src/timetick.rs` ; tests `tests/timetick.rs`.
+
+Constat : `tests/corpus/v3/timesig-05.mscx`, mesure 10 (ordinal 9), blanche
+pointée au temps 1 et accord `G7` à `<location><fractions>-1/4</fractions>`
+(tick 1/2, soit les 2/3 de la mesure 3/4), sans note ni silence à ce tick.
+Le lecteur est juste (`<offset>2</offset>` en MusicXML) ; la perte venait de
+`atoms.rs` : le segment `ChordRest` vide portant `G7` existait dans la grille,
+mais le filtre `next_tick` ne regardait que les segments avec un accord/silence,
+si bien que le segment du début courait jusqu'à la fin de mesure et que la base
+de `G7` valait la fin de mesure (le symbole se dessinait sur la barre).
+
+Règle portée du C++ 4.7.4 (`timetick.rs`) :
+
+- **Segment `ChordRest` vide portant des annotations** (ce que créent les
+  lecteurs 3.x/4.x à `<location>` avant une annotation) : c'est un segment
+  actif pour MuseScore (`Measure::computeTicks`,
+  `dom/measure.cpp:3423-3429` ; `Segment::isActive`, `dom/segment.h:135` ;
+  `Segment::allElementsInvisible` renvoie toujours faux pour un `ChordRest`,
+  `dom/segment.cpp:1360-1368`). `HorizontalSpacing` le garde
+  (`horizontalspacing.cpp:262-331`) et lui donne une durée : il coupe la durée
+  du segment précédent, ce qui distribue la largeur de la mesure par ticks
+  (pas de changement de largeur totale) ; un tel segment sans élément est un
+  ressort (`shared_measures`, `stretch_budget`) et sa largeur suit
+  `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`, y compris
+  la branche « polyrythmie » `prevShortestCR < shortestCR` avec
+  `Segment::shortestChordRest`, `dom/segment.cpp:2905-2922`).
+- **Segment `TimeTick`** (Capella/Finale, `capella-import/src/convert.rs:952`,
+  `finale-import/src/reader.rs:1024`) : non actif (`dom/segment.h:135`),
+  `HorizontalSpacing::ignoreSegmentForSpacing` l'ignore
+  (`horizontalspacing.cpp:328-331`) ; `MeasureLayout::layoutTimeTickAnchors`
+  (`measurelayout.cpp:3038-3082`) le place dans le segment `ChordRest` de
+  référence : `ref.x + width * (relativeTick / refSegDuration)`, `width` étant
+  `nextSeg.x - ref.x` (prochain `ChordRest` actif, sinon barline, sinon la
+  largeur du segment de référence). `SharedMeasure::xs` ayant déjà subi la
+  justification, `timetick::shared_x` applique la même fraction aux `xs`
+  justifiés (`reference` et `next`).
+- **Soufflets et lignes** : `Spanner::startSegment`/`endSegment`
+  (`dom/spanner.cpp:1073-1124`) crée un `TimeTick` à un tick sans
+  `ChordRest` ; `start_anchor`/`end_anchor` de `hairpins.rs` calculent donc un
+  `Anchor` pour un tick situé dans une durée (et `HairpinPage::x` passe par
+  `timetick::shared_x`). Les mêmes ancres servent aux ottavas, pédales et
+  trilles (`lines.rs`), et aux directions (`DirectionAtom::time` dans
+  `layout.rs`).
+
+Câblage : `MeasureAtom::timing` (`SegmentTiming`: indices des `TimeTick` et des
+`ChordRest` à annotations seuls), `DirectionAtom::time`, `HairpinAnchor::time`,
+`start_anchor` (`hairpins.rs`), `shared_measures`/`stretch_budget`
+(`layout.rs`), `inject_system_directions` (`atoms.rs`). Les segments sans
+annotation gardent exactement leur ancienne règle : une mesure sans annotation
+n'a ni `time_ticks` ni `annotation_chords` et sa largeur ne change pas.
+
+Tests (`tests/timetick.rs`, 4 tests) : accord `G7` au milieu d'une blanche
+pointée en 3/4 (X = 2/3 du segment, largeur égale à la mesure sans
+annotation) ; nuance `mf` au milieu d'une ronde (X = milieu, largeur égale) ;
+`TimeTick` + nuance au milieu d'une ronde (même X dessiné que le segment
+`ChordRest` vide) ; soufflet `1/2 -> 3/4` dans une ronde (deux ancres
+temporelles, trait dans la mesure). Vérifiés : `cargo test -p
+scoretk-engrave --lib` (331), `timetick` (4), `hairpins` (23), `lines` (22),
+`justification` (1), `text_lines` (5), `directions_dynamics` (6),
+`squeeze_system` (4).
+
+Témoin `timesig-05` face à `timesig-05-1.svg` (rendu 1100 px, 9,24 px/sp,
+écart d'encre mesuré entre les symboles `C` et `G7`) : avant 25,44 sp contre
+16,78 sp dans la référence (+8,66 sp) ; après 17,00 sp (+0,22 sp). Les
+positions de barres de la mesure 10 sont identiques avant/après (x SVG 45410
+et 72680) : aucune largeur de mesure n'a changé.
+
+Corpus : seuls deux fichiers `.mscx` v3/v4 ont une annotation précédée d'un
+`<location>` (`layout_elements.mscx` et `timesig-05.mscx`) ; aucun fichier du
+corpus ne porte `<timeTick>`. `layout_elements` : le `RehearsalMark` B de la
+mesure 7 (au milieu d'un silence) passe de la fin de mesure à 0,844 de la
+mesure, contre 0,838 dans la référence ; l'accord (`Harmony`) de la mesure 8
+passe aussi dans la mesure (0,37 contre 0,235 dans la référence, écart dû au
+modèle importé de cette mesure multi-portées qui mélange les segments des
+deux portées, hors de ce correctif).
+
+Limites : `text_lines.rs` choisit encore le premier `ChordRest` à partir du
+tick (pas d'ancre `TimeTick` pour les lignes de texte) ; les ancres
+temporelles de `timetick.rs` résolvent le tick dans les segments du modèle, pas
+pour un éventuel `TimeTick` virtuel d'un tick situé après le dernier segment.
 
 ## 105. En-têtes et pieds de page (engrave-header-footer)
 
@@ -6412,8 +6759,7 @@ SVG identique octet pour octet (tests `engrave_header_footer.rs`,
   (`$t`), comme la branche par défaut ;
 - pas d'horloge ni de chemin de fichier (bibliothèque portable) ;
 - les polices de texte demandées ne sont pas embarquées : Edwin remplace
-  FreeSerif/les faces absentes, l'italique garde les avances et contours
-  romains ; les attributs de cadre, couleur, alignement et le balisage riche
+  FreeSerif/les faces absentes ; les attributs de cadre, couleur, alignement et le balisage riche
   de l'en-tête ne sont pas gravés ;
 - `<page-offset>` (`Score::pageNumberOffset`) n'est pas porté par le modèle
   (`pageNumberOffset` reste 0) ;
