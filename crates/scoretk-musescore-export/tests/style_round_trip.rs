@@ -249,6 +249,8 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.mm_rest_number_pos_sp = -0.75;
     style.mm_rest_between_staves = false;
     style.mm_rest_number_mask_h_bar = false;
+    style.single_measure_mm_rest_use_normal_rest = false;
+    style.single_measure_mm_rest_show_number = false;
     style.enable_indentation_on_first_system = false;
     style.first_system_indentation_sp = 3.5;
     style.min_vertical_distance_sp = 0.6;
@@ -397,6 +399,8 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         lyrics_dash_force,
         mm_rest_between_staves,
         mm_rest_number_mask_h_bar,
+        single_measure_mm_rest_use_normal_rest,
+        single_measure_mm_rest_show_number,
         enable_indentation_on_first_system,
         measure_number_font_spatium_dependent,
         mm_rest_show_measure_number_range,

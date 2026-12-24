@@ -85,6 +85,22 @@ fn model_bar_code(kind: BarLineType) -> u8 {
     bar_code(kind).0
 }
 
+/// Last source measure covered by one displayed atom. A folded multi-measure
+/// rest is represented by its first measure's atom, with `mm_rest_count`
+/// source measures (`Measure::mmRestCount`, `measurelayout.cpp:196-208, 238`),
+/// so the atom spans `ordinal .. ordinal + mm_rest_count - 1`.
+fn atom_last_measure(atom: &MeasureAtom) -> usize {
+    let count = usize::from(atom.mm_rest_count.max(1));
+    atom.ordinal.saturating_add(count - 1)
+}
+
+/// Index of the atom whose folded source measures contain `measure`.
+fn atom_containing(atoms: &[MeasureAtom], measure: usize) -> Option<usize> {
+    atoms
+        .iter()
+        .position(|atom| measure >= atom.ordinal && measure <= atom_last_measure(atom))
+}
+
 /// Segment types `Score::tick2leftSegment` queries for a volta.
 fn is_volta_anchor(kind: SegmentType) -> bool {
     matches!(
@@ -193,7 +209,7 @@ pub(crate) fn attach(score: &Score, atoms: &mut [MeasureAtom]) {
                 let fifths = measure.segments[index]
                     .iter_elements()
                     .find_map(|(_, item)| match item {
-                        SegmentItem::KeySig(key) => Some(key.transposed_key.fifths()),
+                        SegmentItem::KeySig(key) => Some(crate::written_key::written_fifths(key)),
                         _ => None,
                     })
                     .unwrap_or(0);
@@ -267,7 +283,10 @@ pub(crate) fn attach(score: &Score, atoms: &mut [MeasureAtom]) {
         }
         id += 1;
         for atom in atoms.iter_mut() {
-            if atom.ordinal >= start_measure && atom.ordinal <= end_measure {
+            // A folded multi-measure rest atom covers several source measures:
+            // the volta belongs to it whenever its range meets the spanner
+            // (`MeasureLayout::createMMRest`, `measurelayout.cpp:196-208`).
+            if atom.ordinal <= end_measure && atom_last_measure(atom) >= start_measure {
                 atom.voltas.push(volta.clone());
             }
         }
@@ -505,10 +524,11 @@ pub(crate) fn place_system(
     let last_atom = page.atoms.last().expect("non-empty atoms");
     // Collect each volta once, in measure order.
     let mut voltas: Vec<&VoltaAtom> = Vec::new();
+    let last_measure = atom_last_measure(last_atom);
     for atom in page.atoms {
         for volta in &atom.voltas {
             if !voltas.iter().any(|prior| prior.id == volta.id)
-                && volta.start_measure <= last_atom.ordinal
+                && volta.start_measure <= last_measure
                 && volta.end_measure >= first_atom.ordinal
             {
                 voltas.push(volta);
@@ -542,18 +562,16 @@ pub(crate) fn place_system(
     let bold = spec.volta_font_style & 1 != 0;
     let mut segments = Vec::new();
     for volta in &voltas {
-        let begins = volta.start_measure >= first_atom.ordinal;
-        let ends = volta.end_measure <= last_atom.ordinal;
-        let local_start = volta
-            .start_measure
-            .checked_sub(first_atom.ordinal)
-            .filter(|_| begins)
-            .unwrap_or(0);
-        let local_end = volta
-            .end_measure
-            .checked_sub(first_atom.ordinal)
-            .filter(|_| ends)
-            .unwrap_or(page.atoms.len() - 1);
+        let start_atom = atom_containing(page.atoms, volta.start_measure);
+        let end_atom = atom_containing(page.atoms, volta.end_measure);
+        let begins = start_atom.is_some();
+        let ends = end_atom.is_some();
+        // Locate the displayed atom that holds the boundary: a folded
+        // multi-measure rest has the ordinal of its *first* source measure, so
+        // subtracting ordinals would miss measures inside it and, after a
+        // preceding fold, shift every following index.
+        let local_start = start_atom.unwrap_or(0);
+        let local_end = end_atom.unwrap_or(page.atoms.len() - 1);
         let (from, to) = match (begins, ends) {
             (true, true) => {
                 let from = start_x(page, volta, local_start);

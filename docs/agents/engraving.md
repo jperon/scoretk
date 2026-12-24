@@ -6332,16 +6332,12 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
 
 **Limites constatées**
 
-- L'armure gravée reste `concert_key` : sur une portée transpositrice lue d'un
-  `.mscx` 3.x (`testMultiInstrumentPart3`, référence à 3 bémols), l'armure
-  écrite manque. Avant la 4.10 le lecteur 4.x range la valeur écrite dans
-  `concert_key` (`part-textlines`), d'où un rendu juste : corriger les deux
-  ensemble.
+- L'armure écrite des portées transpositrices est traitée au § 103.
 - La transposition est celle de la partie, pas `instrument(tick)` : après un
   changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
 - La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
-  issue de LilyPond) suit maintenant les hampes écrites ; sur
-  `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
+  issue de LilyPond, retirée en §102) suivait les hampes écrites ; sur
+  `hairpin_dynamic_jump` l'écart moyen en x à la référence passait de 1,7 à
   3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.
 
 ## 100. Espace entre l'en-tête du système et la barre de reprise initiale (engrave-start-repeat)
@@ -6427,3 +6423,154 @@ armures personnalisées et les en-têtes `StartRepeatAnnounce` ne sont pas
 portés ; le dessin des traits de barre garde les largeurs SMuFL alors que le
 calcul de position lit `endBarWidth`/`endBarDistance` du style (écarts
 préexistants sur les fichiers 3.x).
+
+## 101. Silences multi-mesures : volta, nombre « 1 » et barre finale (engrave-mmrest-one, 2026-12-24)
+
+- **Crochet de fin de volta sur un silence replié.** `MeasureAtom` d'un
+  multi-repos porte l'ordinal de sa **première** mesure source et
+  `mm_rest_count` mesures (`Measure::mmRestCount`, `measurelayout.cpp:196-208,
+  238`). `volta::attach` retient donc un atome si
+  `[ordinal, ordinal + mm_rest_count - 1]` rencontre `[start_measure,
+  end_measure]`, et `volta::place_system` retrouve l'atome qui contient la
+  mesure de début et celle de fin au lieu de soustraire des ordinaux
+  (`atom_containing`) : une mesure repliée n'a pas d'atome à son ordinal et un
+  repli précédent décalerait tous les indices suivants. Limite signalée : les
+  mêmes comparaisons `atom.ordinal >= start.measure && atom.ordinal <=
+  end.measure` et `ordinal - first.ordinal` subsistent dans `text_lines.rs`,
+  `hairpins.rs` et `lines.rs` (fonctions distinctes, non modifiées ici).
+- **Nombre « 1 » d'un multi-repos d'une mesure.** La mesure 1 de
+  `v4/mmrest.mscx` n'a pas de marqueur `<multiMeasureRest>` dans le fichier ;
+  le lecteur la marque `Some(1)` (partition entièrement silencieuse), et
+  `atoms.rs` préfère toujours `Measure::multi_measure_rest` puis retombe sur
+  `derived_mmrest_runs`. Un booléen `MeasureAtom::mm_rest_one` distingue ce
+  multi-repos de une mesure d'une mesure ordinaire (`mm_rest_count` vaut 1
+  dans les deux cas). Il n'est vrai que sous `createMultiMeasureRests`, avec
+  `minEmptyMeasures <= 1`, et si `validMMRestMeasure` (`measurelayout.cpp:
+  580-641`, rendu public dans `scoretk-core`) confirme une mesure réduite à
+  un silence : jamais de « 1 » sans le style, sur une mesure contenant autre
+  chose qu'un silence, ou quand le nombre est masqué. `TLayout::layoutMMRest`
+  (`tlayout.cpp:3990-4031`) et `TDraw::draw(const MMRest*)`
+  (`tdraw.cpp:2268-2276`) dessinent alors `restWhole` à
+  `y = -spatium` sous l'origine médiane ; le placement centré dans l'espace
+  libre avec `multiMeasureRestMargin` est celui de `measurelayout.cpp:
+  1477-1492` (la pause n'est pas laissée à sa place de mesure ordinaire :
+  elle se décale de 384 unités dans le témoin, à 0,08 sp de la référence).
+  `singleMeasureMMRestUseNormalRest` (vrai) et `singleMeasureMMRestShowNumber`
+  (vrai) sont ajoutés à `StyleSettings`/`PageSpec` (`styledef.cpp:521-522` ;
+  absents des `.mss` hérités v1–v302, donc défaut vrai par `MStyle::value`,
+  écrits à 1 dans `legacy-style-defaults-v450.mss:412-413`), lus/écrits par
+  `style.rs`/`stylewrite.rs` et couverts par `style_round_trip.rs`. Avec
+  `singleMeasureMMRestUseNormalRest = false`, la mesure suit la barre épaisse
+  moderne et garde son nombre ; `mmRestBetweenStaves` masque le nombre sur la
+  première portée et le centre entre les portées (`dom/mmrest.cpp:57-80`).
+- **Barre finale après un repli.** `MeasureLayout::createMMRest`
+  (`measurelayout.cpp:243-275`) copie la barre de fin de la **dernière**
+  mesure repliée et hérite `repeatStart`/`repeatEnd` du premier **ou** du
+  dernier (`:303-304`) ; `createEndBarLines` (`:1591-1730`, `:1673`) génère en
+  outre la barre finale sur la dernière mesure affichée. La condition
+  `atoms.rs` comparait le numéro de l'atome au numéro de la dernière mesure
+  du modèle, faux pour un multi-repos (ordinal de la première mesure) : elle
+  teste désormais la fin de la plage source consommée (`position >=
+  indices.len()`), ce qui couvre aussi les extraits. `end_bar` d'un multi-repos
+  vient de `measure_end_bar` de la dernière mesure, `start_bar`/`end_bar`
+  appliquent le OU des reprises, et `SharedMeasure.bar` suit
+  automatiquement (`barline_width.rs`) : largeur finale 1126 (0,55 + 0,37 +
+  0,18 sp), double 747 (2 × 0,18 + 0,37 sp).
+
+Mesures sur `v4/mmrest.mscx` page 1 (SVG avant/après, référence 4.7.4 à
+l'échelle 12,28797) : la volta fermée a deux crochets au lieu d'un et finit à
+`bar_right - half`, soit 116051 contre 116050,4 de référence ; le « 1 » et sa
+pause sont à 78–80 unités (0,08 sp) de la référence, écart de largeur de
+système préexistant ; la barre finale fine/épaisse tombe à 0,6 unité près.
+La barre du dernier multi-repos et son « 4 » reculent de 471 unités (demi-
+largeur de barre finale ajoutée) comme dans la référence (470,6) ; les nombres
+« 3 » et les « 4 » des systèmes précédents et leurs barres épaisses sont
+inchangés. Seuls `v4/mmrest.mscx` et `v3/testTboxWords1.mscx` portent
+`createMultiMeasureRests` : le second (3.01, minimum 2, groupe marqué de 2)
+n'affiche aucun « 1 », conforme à sa référence (`multiple-rest 2` seulement).
+
+Limites : pas de multi-repos ancien empilé (`oldStyleMultiMeasureRests`,
+`mmRestOldStyleMaxMeasures`) ni de `numberVisible` de portée/modèle ; les
+marqueurs/sauts copiés par `createMMRest` (`measurelayout.cpp:310-316`) restent
+lus sur la première mesure seule ; un fichier 4.x à marqueurs explicites dont
+une mesure vide isolée n'est pas marquée par le lecteur (partition non
+entièrement silencieuse) n'est pas complété par `derived_mmrest_runs` ; enfin
+les lignes et soufflets cités ci-dessus gardent leur recherche par ordinal.
+
+## 102. Correction d'espacement des hampes opposées retirée (engrave-stem-spacing, 2026-12-24)
+
+**Règle** (MuseScore 4.7.4) : l'espacement horizontal entre deux segments
+`ChordRest` successifs ne dépend pas du sens de leurs hampes.
+`rendering/score/horizontalspacing.cpp` calcule la largeur d'un segment par
+`chordRestSegmentNaturalWidth` (`:730-745`) et `spaceAgainstPreviousSegments`
+(`:343-417`) ne lit que les formes (`minHorizontalDistance`) ; aucun décalage
+n'est ajouté selon `up()`. Dans `rendering/score/chordlayout.cpp`,
+`ChordLayout::computeUp` (`:1536-1606`) ne détermine le sens que par la
+hauteur, la voix, la ligature, le tremolo ou `staffMove` ; l'état du segment
+précédent n'y entre pas. La seule règle dépendant de sens opposés est
+`HorizontalSpacing::computeCrossBeamSpacing`
+(`horizontalspacing.cpp:918-1010`, comparaison `thisCR->up() == nextCR->up()`
+à `:986`, `upDown`/`downUp` à `:989-997`) : elle exige que les deux accords
+appartiennent à la **même ligature** (`nextCR->beam() == beam`, `:983`), donc
+elle ne concerne pas deux accords successifs non ligaturés. Elle reste non
+portée (limite déjà notée au §71).
+
+`crates/scoretk-engrave/src/atoms.rs` ne porte donc plus
+`STEM_SPACING_CORRECTION` (`SP / 4`), ni `first_chord_stem_up`,
+`last_stem_up` et `last_beamed`, qui n'existaient que pour elle. Les trois
+tests voisins de `stem_gap` vérifient désormais que les écarts sont égaux pour
+des hampes de même sens et de sens opposés (deux d'entre eux testaient
+l'ancienne correction en attendant l'inégalité ; ce sont les seuls tests
+modifiés).
+
+**Mesures** (écart moyen |x| des têtes appariées à la référence,
+`scripts/oracle/engrave/compare.py`, largeur 1100 px) :
+
+- `hairpin_dynamic_jump` : 0,1847 sp (1,693 px) → 0,0467 sp (0,428 px) ;
+  têtes à moins de 0,1 sp en x : 3/10 → 9/10 ;
+- `hairpin_dynamic_inside` : 0,0768 sp (0,704 px), inchangé ;
+- `voiceswitching` (croches isolées) : 1,6042 sp (14,702 px) → 1,3456 sp
+  (12,332 px) ;
+- `changevisibility` (12 croches isolées) : 5,0194 sp (46,000 px), inchangé ;
+- `linked-ties` (2 croches isolées) : 2,0535 sp (18,820 px), inchangé.
+
+**Limites** : `computeCrossBeamSpacing` reste non portée (§71) ; les écarts
+des deux derniers témoins viennent d'autres causes d'espacement, que ce
+changement ne touche pas.
+
+## 103. Armure écrite des instruments transpositeurs (engrave-written-key)
+
+**Règle** (4.7.4) : le graveur dessine `KeySigEvent::key()`, l'armure écrite.
+`TLayout::layoutKeySig` prend `t1 = item->key()` (`tlayout.cpp:3442`) et annule
+`prevKsEvent.key()` (`:3536`, `:3542` au rappel) ; l'en-tête de système répète
+`staff->keySigEvent(tick)` (`measurelayout.cpp:2606-2648`). Dans le modèle
+c'est `transposed_key`. `written_key.rs::written_fifths` est le seul lecteur de
+cette valeur dans le graveur : armures de mesure, rappels, bécarres, en-têtes,
+volta, et point de départ de `transpose_semitones`.
+
+**Contenu des deux champs par lecteur**, comparé au C++ (`rw/read400`,
+`read410`, `read460` `/tread.cpp`, choisis par `rw/rwregister.cpp:48-56` ;
+`dom/keysig.cpp:109-133`, `dom/key.cpp:195-210`)
+
+| Lecteur | `concert_key` | `transposed_key` (écrite) | Écart au C++ |
+|---|---|---|---|
+| `read302` (et `read206`, qui passe par lui) | `<accidental>` décalée de l'intervalle chromatique | `<accidental>` | partition en sons réels : le C++ garde concert = `<accidental>` (`read400/tread.cpp:1225-1235`) |
+| `read4xx`, `<accidental>` seule (< 4.10 et fichiers 4.10) | `<accidental>` | `<accidental>` | **`concert_key` faux** sur portée transpositrice (`read400/tread.cpp:1225-1235`, `read410/tread.cpp:1343-1353`) |
+| `read4xx`, `<concertKey>` / `<actualKey>` | `<concertKey>` | `<actualKey>`, sinon concert (omise si égale, `twrite.cpp:2157-2160`) | aucun |
+| MusicXML | `<fifths>` décalée par `<transpose>` | `<fifths>` | aucun constaté |
+| MIDI | armure du fichier | la même | pas de transposition à l'import |
+| ABC, MEI, LilyPond, Capella, Finale | armure lue | la même | non comparé |
+
+**Limites**
+
+- Le lecteur 4.x n'est pas corrigé : changer `concert_key` des fichiers à
+  `<accidental>` seule modifierait les sorties qui l'emploient (`.mscx`, MIDI,
+  LilyPond, MEI, Capella, MusicXML en sons réels ou sans perte). Le graveur
+  n'en dépend pas.
+- Comme pour les notes (§ 99), le style `concertPitch` est ignoré : on grave
+  toujours l'armure écrite du modèle.
+- Une armure identique à celle en vigueur n'est pas redessinée
+  (`testMultiInstrumentPart3`, mesure 3, au changement d'instrument : la
+  référence la répète et coupe le système après la mesure 7).
+- L'intervalle de `transpose_semitones`, unique pour la partition, est choisi
+  d'après la première armure écrite rencontrée.

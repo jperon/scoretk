@@ -434,6 +434,16 @@ pub struct StyleSettings {
     /// part (`Sid::mmRestBetweenStaves`, true by default,
     /// `dom/mmrest.cpp:49-60`, `systemlayout.cpp:3269-3290`).
     pub mm_rest_between_staves: bool,
+    /// `Sid::singleMeasureMMRestUseNormalRest` (`styledef.cpp:521`, true
+    /// by default): a one-measure multi-measure rest is drawn as a normal
+    /// whole rest instead of the modern thick bar (`MMRest::isOldStyle`,
+    /// `dom/mmrest.cpp:75-80`).
+    pub single_measure_mm_rest_use_normal_rest: bool,
+    /// `Sid::singleMeasureMMRestShowNumber` (`styledef.cpp:522`, true by
+    /// default): the number `1` of a one-measure old-style multi-measure rest
+    /// is drawn unless this is false (`MMRest::shouldShowNumberByDefault`,
+    /// `dom/mmrest.cpp:57-68`).
+    pub single_measure_mm_rest_show_number: bool,
     /// `Sid::mmRestShowMeasureNumberRange` (`styledef.cpp`, MM rest range
     /// group): when false the covered-measure range is not drawn. The
     /// Magnificat witness (`score_style.mss`) sets it to 0 and MuseScore
@@ -630,10 +640,15 @@ impl StyleSettings {
             lyrics_dash_line_thickness_sp: 0.1,
             lyrics_melisma_pad_sp: 0.2,
             // 4.7.4 defaults (`styledef.cpp:224, 229-230, 243-244, 264, 266,
-            // 527-528, 529, 1251, 1256`).
+            // 520-529, 1251, 1256`). The legacy 1.x–3.x `.mss` files omit the
+            // two single-measure keys; `MStyle::value` falls back to the same
+            // `styledef.cpp:521-522` defaults (true), and v450 writes them as
+            // 1 (`legacy-style-defaults-v450.mss:412-413`).
             mm_rest_number_pos_sp: -0.5,
             mm_rest_number_mask_h_bar: true,
             mm_rest_between_staves: true,
+            single_measure_mm_rest_use_normal_rest: true,
+            single_measure_mm_rest_show_number: true,
             mm_rest_show_measure_number_range: false,
             mm_rest_range_bracket_type: 0,
             mm_rest_range_font_style: 2,
@@ -965,6 +980,12 @@ impl StyleSettings {
             "mmRestNumberPos" => Self::set_signed(&mut self.mm_rest_number_pos_sp, value),
             "mmRestNumberMaskHBar" => self.mm_rest_number_mask_h_bar = flag(value),
             "mmRestBetweenStaves" => self.mm_rest_between_staves = flag(value),
+            "singleMeasureMMRestUseNormalRest" => {
+                self.single_measure_mm_rest_use_normal_rest = flag(value);
+            }
+            "singleMeasureMMRestShowNumber" => {
+                self.single_measure_mm_rest_show_number = flag(value);
+            }
             "mmRestShowMeasureNumberRange" | "mmRestShowRange" => {
                 self.mm_rest_show_measure_number_range = flag(value)
             }
