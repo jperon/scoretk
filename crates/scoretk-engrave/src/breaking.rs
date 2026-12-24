@@ -1025,6 +1025,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         }
     }

@@ -652,6 +652,7 @@ impl Default for MeasureAtom {
             header_naturals: None,
             header_naturals_plan: KeyNaturals::NONE,
             mm_rest_count: 1,
+            mm_rest_one: false,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
             segment_text_minima: Vec::new(),
@@ -778,6 +779,13 @@ pub struct MeasureAtom {
     /// this is an ordinary measure). // Port of `Measure::isMMRest` and
     /// `MeasureLayout::layoutMeasure`'s centring step (`:1486-1491`).
     pub mm_rest_count: u16,
+    /// True when this atom is a one-measure multi-measure rest
+    /// (`<multiMeasureRest>1</multiMeasureRest>` or a single measure deduced
+    /// by `createMultiMeasureRests`), as opposed to an ordinary measure:
+    /// `mm_rest_count` is 1 in both cases. // Port of `Measure::isMMRest`
+    /// (`dom/measure.h:314`) and `MeasureLayout::createMultiMeasureRestsIfNeed`
+    /// (`measurelayout.cpp:855-901`).
+    pub mm_rest_one: bool,
     /// Cursor x at the beginning of each source segment, indexed by segment
     /// number. Shared between staves by `align_staves` so a tick has one x
     /// for the whole system (`horizontalspacing.cpp:262-327`). The gap to the
@@ -2980,6 +2988,10 @@ fn compute_staff(
     syllabic_beams: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
+    // Groups MuseScore itself builds when `<createMultiMeasureRests>` is on;
+    // the explicit `<multiMeasureRest>` markers of the file (kept on
+    // `Measure::multi_measure_rest` by the reader) take precedence below.
+    let derived_mmrests = scoretk_core::model::derived_mmrest_runs(score);
     let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
     let inherited = range
         .filter(|range| range.start > 0 && !range.is_empty())
@@ -3125,9 +3137,23 @@ fn compute_staff(
         let mut chord_ranks = [0usize; 4];
         // A `<multiMeasureRest>N</multiMeasureRest>` folds N source measures
         // into one displayed measure (`measurelayout.cpp:194-524`). It never
-        // reaches past the end of the engraved range.
-        let mm_count = usize::from(measure.multi_measure_rest.unwrap_or(1).max(1))
-            .min(indices.len() - position);
+        // reaches past the end of the engraved range. The file's marker wins;
+        // otherwise the rules of `createMultiMeasureRestsIfNeed`
+        // (`measurelayout.cpp:855-901`) may produce a deduced group.
+        let mmrest_count = measure
+            .multi_measure_rest
+            .filter(|&count| count > 0)
+            .or_else(|| derived_mmrests.get(measure_index).copied().flatten());
+        let mm_count = usize::from(mmrest_count.unwrap_or(1).max(1)).min(indices.len() - position);
+        // A one-measure MMRest is only drawn as such when the style asks for
+        // multi-measure rests, `minEmptyMeasures` admits one measure, and the
+        // measure really holds nothing but a rest (`validMMRestMeasure`,
+        // `measurelayout.cpp:580-641`). Otherwise an ordinary measure must
+        // never show the number "1".
+        let mm_rest_one = mmrest_count == Some(1)
+            && style.create_multi_measure_rests
+            && style.min_empty_measures <= 1
+            && scoretk_core::model::valid_mmrest_measure(score, measure_index);
         // The MMRest takes the breaks of its last underlying measure only
         // (`MeasureLayout::createMMRest`, `measurelayout.cpp:235-236`:
         // `mmrMeasure->setPageBreak(lastMeasure->pageBreak());
@@ -5305,6 +5331,7 @@ fn compute_staff(
             header_naturals_plan: KeyNaturals::NONE,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
+            mm_rest_one,
             segment_bases,
             segment_minima,
             segment_text_minima,

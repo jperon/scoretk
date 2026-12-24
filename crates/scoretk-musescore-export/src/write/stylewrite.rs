@@ -394,6 +394,19 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.mm_rest_number_mask_h_bar,
         defaults.mm_rest_number_mask_h_bar,
     );
+    // `styledef.cpp:521-522`.
+    bool_if_changed(
+        xml,
+        "singleMeasureMMRestUseNormalRest",
+        style.single_measure_mm_rest_use_normal_rest,
+        defaults.single_measure_mm_rest_use_normal_rest,
+    );
+    bool_if_changed(
+        xml,
+        "singleMeasureMMRestShowNumber",
+        style.single_measure_mm_rest_show_number,
+        defaults.single_measure_mm_rest_show_number,
+    );
     bool_if_changed(
         xml,
         "enableIndentationOnFirstSystem",
