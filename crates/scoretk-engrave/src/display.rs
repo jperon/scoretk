@@ -109,6 +109,10 @@ pub enum ItemKind {
     Trill,
     /// One glyph or stroke of an arpeggio (`TDraw::draw(Arpeggio*)`).
     Arpeggio,
+    /// One bar of a tremolo through a stem.
+    TremoloSingleChord,
+    /// One stroke of a tremolo between two chords.
+    TremoloTwoChord,
 }
 
 impl ItemKind {
@@ -152,6 +156,8 @@ impl ItemKind {
             Self::Pedal => "PedalSegment",
             Self::Trill => "TrillSegment",
             Self::Arpeggio => "Arpeggio",
+            Self::TremoloSingleChord => "TremoloSingleChord",
+            Self::TremoloTwoChord => "TremoloTwoChord",
         }
     }
 }

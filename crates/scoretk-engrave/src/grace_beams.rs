@@ -114,6 +114,7 @@ pub(crate) fn drawn(events: &[(i32, &Atom)]) -> Vec<DrawnBeam> {
                 chords: group.clone(),
                 group,
                 up,
+                tremolo: false,
             });
         }
     }

@@ -89,6 +89,7 @@ pub mod staffs;
 pub mod style;
 mod tie_direction;
 mod timesig;
+mod tremolos;
 pub mod tuplet;
 pub mod vertical;
 mod voices;

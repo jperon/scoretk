@@ -595,6 +595,9 @@ pub struct Atom {
     pub fingerings: Vec<(usize, Fingering)>,
     /// Visible arpeggio of the chord (`crate::arpeggios`).
     pub arpeggio: Option<scoretk_core::model::ArpeggioType>,
+    /// Tremolo of the chord and whether it joins two chords
+    /// (`crate::tremolos`).
+    pub tremolo: crate::tremolos::Sign,
 }
 
 impl Default for Atom {
@@ -673,6 +676,7 @@ impl Atom {
             ornaments: Vec::new(),
             fingerings: Vec::new(),
             arpeggio: None,
+            tremolo: None,
         }
     }
 }
@@ -1782,6 +1786,20 @@ pub(crate) fn stem_length(
     beams: u8,
     beamed: bool,
 ) -> i32 {
+    stem_length_at_least(lines, heads, up, duration, beams, beamed, 0)
+}
+
+/// [`stem_length`] with a further minimum in quarter spaces, the one a
+/// single-chord tremolo asks of `calcMinStemLength` (`crate::tremolos`).
+pub(crate) fn stem_length_at_least(
+    lines: &[i32],
+    heads: &[&str],
+    up: bool,
+    duration: u8,
+    beams: u8,
+    beamed: bool,
+    minimum: i32,
+) -> i32 {
     if lines.is_empty() {
         return 3584;
     }
@@ -1860,7 +1878,9 @@ pub(crate) fn stem_length(
     if beamed {
         const INNER: [i32; 4] = [10, 9, 8, 7];
         let beams_height = 3 * i32::from(beams) - 1;
-        min_qs = min_qs.max(INNER[usize::from(beams).min(3)] + beams_height);
+        min_qs = min_qs.max(INNER[usize::from(beams).min(3)].max(minimum) + beams_height);
+    } else {
+        min_qs = min_qs.max(minimum);
     }
     stem_qs = stem_qs.max(min_qs);
     let mut final_qs = chord_height_qs + stem_qs;
@@ -3950,6 +3970,19 @@ fn compute_staff(
                                 ink_right.max(glyph_width("noteheadBlack") - STEM_WIDTH + flag_w);
                         }
                     }
+                    // The tremolo bars of an up stem reach past the head.
+                    if let ChordRestKind::Chord(chord) = &cr.kind {
+                        if let Some(tremolo) = chord.tremolo {
+                            let up =
+                                chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans);
+                            ink_right = crate::tremolos::right_extent(
+                                Some((tremolo, chord.tremolo_two_chord)),
+                                up,
+                                glyph_width("noteheadBlack"),
+                            )
+                            .map_or(ink_right, |right| ink_right.max(right));
+                        }
+                    }
                     max_ink_right = max_ink_right.max(ink_right);
                     // // Port of `spaceAgainstPreviousSegments`
                     // (`horizontalspacing.cpp:343-417`) and
@@ -4215,12 +4248,18 @@ fn compute_staff(
                             let event_identity =
                                 notes.first().map_or(chord_identity, |note| note.id);
                             let fingerings = crate::fingerings::of_notes(chord, &notes, score);
+                            let tremolo = chord
+                                .tremolo
+                                .filter(|_| chord.grace.is_none())
+                                .map(|tremolo| (tremolo, chord.tremolo_two_chord));
                             let chord_atom = ChordAtom {
                                 duration,
                                 dots: cr.duration.dots,
                                 grace: false,
                                 stem_up: up,
-                                stem_len: stem_length(&lines, &heads, up, duration, beams, beamed),
+                                stem_len: crate::tremolos::stem_length(
+                                    tremolo, &lines, &heads, up, duration, beams, beamed,
+                                ),
                                 notes,
                                 shared_head: false,
                             };
@@ -4279,6 +4318,7 @@ fn compute_staff(
                                     .as_ref()
                                     .filter(|a| a.visible && chord.grace.is_none())
                                     .map(|a| a.kind),
+                                tremolo,
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,

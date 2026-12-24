@@ -1186,6 +1186,8 @@ pub(crate) struct DrawnBeam {
     pub(crate) group: Vec<usize>,
     pub(crate) chords: Vec<usize>,
     pub(crate) up: bool,
+    /// Two chords joined by a tremolo, laid out as a beam.
+    pub(crate) tremolo: bool,
 }
 
 /// The beams of one staff and their directions. Shared by `plan_beams` and by
@@ -1319,8 +1321,49 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
                     }
                 }
             };
-            beams.push(DrawnBeam { group, chords, up });
+            beams.push(DrawnBeam {
+                group,
+                chords,
+                up,
+                tremolo: false,
+            });
         }
+    }
+    // // Port of `TremoloLayout::calcIsUp` (`tremololayout.cpp:200-222`): the
+    // two chords of a tremolo share a direction.
+    for first in 0..events.len() {
+        let Some(second) = crate::tremolos::pair(events, first) else {
+            continue;
+        };
+        let chords = alloc::vec![first, second];
+        let (start, stop) = (events[first].1, events[second].1);
+        let multi_voice = events.iter().any(|(_, event)| {
+            event.measure == start.measure
+                && event.voice != 0
+                && event.tick < stop.tick + stop.ticks
+                && event.tick + event.ticks > start.tick
+        });
+        let explicit = start.stem_dir.or(stop.stem_dir);
+        let up = match explicit {
+            Some(direction) => direction == StemDirection::Up,
+            None if multi_voice => start.voice.is_multiple_of(2),
+            None => {
+                let mut positions: Vec<i32> = chords
+                    .iter()
+                    .filter_map(|&index| events[index].1.chord.as_ref())
+                    .flat_map(|chord| chord.notes.iter().map(|note| note.line))
+                    .collect();
+                positions.sort_unstable();
+                positions.dedup();
+                crate::atoms::auto_stem_up(&positions)
+            }
+        };
+        beams.push(DrawnBeam {
+            group: chords.clone(),
+            chords,
+            up,
+            tremolo: true,
+        });
     }
     beams.extend(crate::grace_beams::drawn(events));
     beams
@@ -1340,7 +1383,17 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         floors: Vec::new(),
         beam_ends: vec![None; events.len()],
     };
-    for DrawnBeam { group, chords, up } in drawn_beams(events, syllabic_beams) {
+    for beam in drawn_beams(events, syllabic_beams) {
+        let DrawnBeam {
+            group,
+            chords,
+            up,
+            tremolo,
+        } = beam;
+        // A tremolo's strokes count as beams (`strokeCount`).
+        let strokes = |index: usize| {
+            events[index].1.beams + crate::tremolos::strokes(events[index].1.tremolo)
+        };
         let first = chords[0];
         let last = chords[chords.len() - 1];
         if !events[first].1.grace && crate::cross_staff::is_between(events, &chords) {
@@ -1390,7 +1443,8 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             if let Some(chord) = &events[index].1.chord {
                 let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
                 let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
-                let length = crate::atoms::stem_length(
+                let length = crate::tremolos::stem_length(
+                    events[index].1.tremolo,
                     &lines,
                     &heads,
                     up,
@@ -1431,7 +1485,15 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             } else {
                 note_y + stem_len
             };
-            round_quarter(tip)
+            // The anchor of a two-chord tremolo is the middle of its
+            // stroke, half a beam inside the stem tip
+            // (`chordBeamAnchorY`, `beamtremololayout.cpp:1343-1366`).
+            let inset = match (tremolo, up) {
+                (false, _) => 0,
+                (true, true) => BEAM_WIDTH / 2,
+                (true, false) => -BEAM_WIDTH / 2,
+            };
+            round_quarter(tip + inset)
         };
         let start_y = anchor(first);
         let end_y = anchor(last);
@@ -1440,15 +1502,23 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         // last one, not from their notehead origins. The old notehead x
         // left both ends one notehead width (~1.25 sp) short of the stems.
         let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up);
-        let x1 = stem_x(first);
-        let x2 = stem_x(last);
+        let end_x = |index: usize, start: bool| {
+            if tremolo {
+                events[index].0 + crate::tremolos::anchor_x(events[index].1, up, start)
+            } else {
+                stem_x(index)
+            }
+        };
+        let x1 = end_x(first, true);
+        let x2 = end_x(last, false);
         if x2 <= x1 {
             continue;
         }
         // The beam is drawn: its first and last elements are the outer
         // limits a slur anchor must clear (`SlurTieLayout::slurPos`,
         // `slurtielayout.cpp:459-462, 1400-1426`).
-        for &index in &group {
+        // The chords of a tremolo are not beamed.
+        for &index in group.iter().filter(|_| !tremolo) {
             plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
         }
         let width_sp = (x2 - x1) / SP;
@@ -1604,14 +1674,14 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         // staff line. Quantisation operates in quarter spaces, hence the
         // /256 scaling; the outer staff has 5 lines.
         let beam_count_d = if start_dictator {
-            i32::from(events[first].1.beams)
+            i32::from(strokes(first))
         } else {
-            i32::from(events[last].1.beams)
+            i32::from(strokes(last))
         };
         let beam_count_p = if start_dictator {
-            i32::from(events[last].1.beams)
+            i32::from(strokes(last))
         } else {
-            i32::from(events[first].1.beams)
+            i32::from(strokes(first))
         };
         let mut d_q = dictator / 256;
         let mut p_q = pointer / 256;
@@ -1638,6 +1708,26 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             .map(|&index| usize::from(events[index].1.beams))
             .max()
             .unwrap_or(0);
+        if tremolo {
+            for &index in &chords {
+                let note_y = anchor_line(index) * HALF_SP;
+                // `extendStem` takes the stem to the outer edge of the
+                // stroke.
+                let length = (beam_y(stem_x(index)) - note_y).abs() + BEAM_WIDTH / 2;
+                plan.stems[index] = Some((up, length));
+            }
+            for stroke in crate::tremolos::pair_strokes(x1, y1, x2, y2, up, strokes(first)) {
+                plan.items.push(DisplayItem::beam(
+                    ItemKind::TremoloTwoChord,
+                    staff_x(events[first].0, stroke.x1, mag),
+                    system_y + stroke.y1 - stroke.width / 2,
+                    staff_x(events[last].0, stroke.x2, mag),
+                    system_y + stroke.y2 - stroke.width / 2,
+                    stroke.width,
+                ));
+            }
+            continue;
+        }
         for level in 0..max_beams {
             // One beam segment per maximal run of chords carrying this
             // level; a run of one chord becomes a beamlet
@@ -5713,6 +5803,17 @@ pub fn build_page_with_skylines(
                     signs,
                 )
             };
+            // The bars of a tremolo, part of the chord shape too.
+            crate::tremolos::place_system(
+                &mut out,
+                &events,
+                &plan.stems,
+                &plan.beam_ends,
+                y,
+                i32::from(lines),
+                staff_mag,
+                part,
+            );
             // Before the skylines: the arpeggio is part of its chord's shape.
             crate::arpeggios::place_system(
                 &mut out,

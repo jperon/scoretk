@@ -470,12 +470,12 @@ impl Walk<'_> {
         tick: Fraction,
         track: Track,
     ) {
-        self.chord_marks(chord, tick, track);
+        self.chord_marks(chord, duration, tick, track);
         for id in &chord.notes {
             self.note(*id, duration, fate, tick, track);
         }
         for grace in &chord.grace_chords {
-            self.chord_marks(&grace.chord, tick, track);
+            self.chord_marks(&grace.chord, grace.duration.kind, tick, track);
             for id in &grace.chord.notes {
                 self.note(*id, grace.duration.kind, fate, tick, track);
             }
@@ -484,7 +484,7 @@ impl Walk<'_> {
 
     /// Signs carried by a chord or grace chord. Articulations and ornaments
     /// are drawn, but not all of them.
-    fn chord_marks(&mut self, chord: &Chord, tick: Fraction, track: Track) {
+    fn chord_marks(&mut self, chord: &Chord, duration: DurationType, tick: Fraction, track: Track) {
         for articulation in chord
             .articulations
             .iter()
@@ -507,9 +507,22 @@ impl Walk<'_> {
         if !self.any_visible(chord) {
             return;
         }
-        // A two-chord tremolo is one sign, reported on its first chord.
+        // Drawn on main chords; a two-chord one only between two chords
+        // without beams on their own staff, and is one sign, reported on its
+        // first chord (`crate::tremolos`).
         if chord.tremolo.as_ref().is_some_and(|tremolo| {
-            !(chord.tremolo_two_chord && tremolo.kind == scoretk_core::model::TremoloKind::Stop)
+            chord.grace.is_some()
+                || (chord.tremolo_two_chord
+                    && tremolo.kind == scoretk_core::model::TremoloKind::Start
+                    && !(chord.staff_move == 0
+                        && matches!(
+                            duration,
+                            DurationType::Long
+                                | DurationType::Breve
+                                | DurationType::Whole
+                                | DurationType::Half
+                                | DurationType::Quarter
+                        )))
         }) {
             self.lose(Layers::EVENTS, "tremolo", tick, track);
         }

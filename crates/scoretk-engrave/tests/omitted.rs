@@ -75,6 +75,7 @@ fn marked(chord: &mut Chord, note: &mut Note) {
     chord.ornaments.push(Ornament::new(OrnamentType::TrillMark));
     // Drawn, so not listed.
     chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
+    // Drawn, so not listed.
     chord.tremolo = Some(Tremolo {
         kind: TremoloKind::Single,
         count: 3,
@@ -112,7 +113,6 @@ fn one_loss_per_omitted_element() {
             "fingering",
             "ornament",
             "text-line",
-            "tremolo",
         ]
     );
     for loss in omitted_elements(&score, &EngraveOptions::default()).losses {
@@ -328,4 +328,21 @@ fn only_the_line_forms_of_a_hairpin_are_listed() {
     let mut text = Hairpin::new();
     text.begin_text = "cresc.".into();
     assert_eq!(listed(text), ["hairpin"]);
+}
+
+#[test]
+fn a_tremolo_across_staves_is_not_drawn() {
+    // Only two chords on their own staff take strokes.
+    let score = score(
+        |chord, _| {
+            chord.tremolo = Some(Tremolo {
+                kind: TremoloKind::Start,
+                count: 2,
+            });
+            chord.tremolo_two_chord = true;
+            chord.staff_move = 1;
+        },
+        Vec::new(),
+    );
+    assert!(items(&score, &EngraveOptions::default()).contains(&String::from("tremolo")));
 }
