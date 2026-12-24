@@ -307,6 +307,14 @@ pub struct PageSpec {
     /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
     /// `Volta::linePos` at a system start.
     pub bar_note_distance: i32,
+    /// `systemHeaderDistance` (2.5 sp), `systemHeaderTimeSigDistance` (2 sp),
+    /// `endBarWidth` (0.55 sp) and `endBarDistance` (0.37 sp): the spacing of
+    /// a start-repeat bar line after a system header
+    /// (`horizontalspacing.cpp:1348-1362`).
+    pub system_header_distance: i32,
+    pub system_header_time_sig_distance: i32,
+    pub end_bar_width: i32,
+    pub end_bar_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -420,6 +428,10 @@ impl Default for PageSpec {
             volta_align_end_left_of_barline: false,
             volta_min_distance: SP,
             bar_note_distance: 5 * SP / 4,
+            system_header_distance: 5 * SP / 2,
+            system_header_time_sig_distance: 2 * SP,
+            end_bar_width: 563,    // 0.55 sp, `styledef.cpp:147`
+            end_bar_distance: 379, // 0.37 sp, `styledef.cpp:149`
         }
     }
 }
@@ -674,6 +686,11 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            system_header_distance: (style.system_header_distance_sp * SP as f64).round() as i32,
+            system_header_time_sig_distance: (style.system_header_time_sig_distance_sp * SP as f64)
+                .round() as i32,
+            end_bar_width: (style.end_bar_width_sp * SP as f64).round() as i32,
+            end_bar_distance: (style.end_bar_distance_sp * SP as f64).round() as i32,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -2324,34 +2341,7 @@ pub(crate) fn measure_header_end(
         let x = events
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
-        let width = match event.kind {
-            AtomKind::Clef { name, small, .. } => {
-                let width = glyph(name)
-                    .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                    .unwrap_or(SP);
-                width * crate::courtesy::clef_mag(small) / 1024
-            }
-            AtomKind::KeySig {
-                fifths, naturals, ..
-            } => {
-                let width = crate::key_naturals::key_width(fifths, naturals);
-                if width > 0 {
-                    width + KEYSIG_ACCIDENTAL_DISTANCE
-                } else {
-                    0
-                }
-            }
-            AtomKind::TimeSig {
-                numerator,
-                denominator,
-                time_type,
-            } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
-                time_sig_rect(u32::from(numerator))
-                    .0
-                    .max(time_sig_rect(u32::from(denominator)).0)
-            }),
-            _ => 0,
-        };
+        let width = crate::start_repeat::event_width(&event.kind);
         end = end.max(x + width);
     }
     end
@@ -2726,7 +2716,7 @@ fn glyph_advance(name: &str) -> i32 {
 /// `font->bbox(SymIdList, mag)` does (`tlayout.cpp:6154-6172`): the run's
 /// width is the advances of all but the last glyph plus that glyph's own ink
 /// width; its height is the tallest digit's ink height.
-fn time_sig_rect(value: u32) -> (i32, i32) {
+pub(crate) fn time_sig_rect(value: u32) -> (i32, i32) {
     let digits = decimal_digits(value);
     let mut width = 0;
     let mut height = 0;
@@ -5873,8 +5863,34 @@ pub fn build_page_with_skylines(
             &grids,
             left,
         );
-        // The start-repeat bar line follows the header of the group's first
-        // staff; every staff then draws its dots at that same x.
+        // The start-repeat bar line follows the widest header of the system:
+        // `HorizontalSpacing::minHorizontalDistance` (`horizontalspacing.cpp:
+        // 1348-1362`) uses `f->minRight()`, the largest shape of every staff,
+        // so all staves draw their dots at that common left edge.
+        let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
+        let common_start_repeat = if visible.iter().any(|&staff_index| {
+            atoms
+                .get(staff_index)
+                .and_then(|all| all.get(system.first))
+                .is_some_and(|atom| atom.start_bar.0 == 4)
+        }) {
+            let mut header_end = 0;
+            let mut time_sig = false;
+            for &staff_index in visible {
+                if let Some(atom) = atoms.get(staff_index).and_then(|all| all.get(system.first)) {
+                    let (end, is_time) = crate::start_repeat::header_end(atom);
+                    header_end = header_end.max(end);
+                    time_sig |= is_time;
+                }
+            }
+            Some(crate::start_repeat::start_repeat_x(
+                music_left + header_end,
+                time_sig,
+                start_repeat_style,
+            ))
+        } else {
+            None
+        };
         let mut start_repeat_x = alloc::vec![None; visible.len()];
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2477-2582`):
         // each visible staff of the system is laid out in turn, with its own
@@ -5961,10 +5977,12 @@ pub fn build_page_with_skylines(
             }
             let events = system_events(staff_atoms, system, left, &grids);
             if staff_atoms[system.first].start_bar.0 == 4 {
-                start_repeat_x[position] = Some(
-                    measure_header_end(&staff_atoms[system.first], &events, 0, music_left)
-                        .max(music_left),
-                );
+                start_repeat_x[position] = common_start_repeat.or_else(|| {
+                    Some(
+                        measure_header_end(&staff_atoms[system.first], &events, 0, music_left)
+                            .max(music_left),
+                    )
+                });
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
             let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
@@ -6492,6 +6510,10 @@ pub fn build_page_with_skylines(
                 // 3124. Drawing the sign at the bare staff edge put its dots
                 // on top of the clef glyph. The group shares the first
                 // staff's x, then each staff draws its own pair of dots.
+                // `start_repeat_x` is the left edge of the bar line (the
+                // thick stroke of `|:`), shared by the widest header of the
+                // system (`horizontalspacing.cpp:1348-1362`); the other start
+                // bars stay at the staff edge.
                 let group_first = span.map_or(position, |&(first, _)| first);
                 let start_x = if start_bar.0 == 4 {
                     start_repeat_x[group_first]
@@ -6505,7 +6527,7 @@ pub fn build_page_with_skylines(
                     &mut out,
                     start_bar,
                     if start_bar.0 == 4 {
-                        start_x - THICK_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
+                        start_x + crate::barline_width::width(start_bar)
                     } else {
                         start_x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
                     },

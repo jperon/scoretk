@@ -3032,6 +3032,7 @@ fn compute_staff(
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
+    let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_style(style);
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
     // page-local atom keeps the effective beam mode of each event instead.
@@ -3566,13 +3567,41 @@ fn compute_staff(
                     && segment.kind == SegmentType::ChordRest
                     && measure.start_bar_line.is_repeat_start()
                 {
-                    let inc = after_repeat_x(
-                        repeat_anchor,
-                        bar_code(measure.start_bar_line).0,
-                        bar_note_distance,
-                    );
-                    if inc > x {
-                        x = inc;
+                    if first {
+                        // `HorizontalSpacing::minHorizontalDistance`
+                        // (`horizontalspacing.cpp:1348-1362`) puts the
+                        // start-repeat bar line after the last header segment
+                        // with `systemHeaderDistance` /
+                        // `systemHeaderTimeSigDistance` and the 1.5 sp floor;
+                        // the first chord follows its full bar width plus
+                        // `barNoteDistance`. The same `start_repeat_x`
+                        // function positions the drawn bar in `layout.rs`.
+                        let code = bar_code(measure.start_bar_line).0;
+                        let (header_right, time_sig) =
+                            crate::start_repeat::header_end_of_events(&events);
+                        let bar_left = crate::start_repeat::start_repeat_x(
+                            header_right,
+                            time_sig,
+                            start_repeat_style,
+                        );
+                        let head_extra = if first_seconds {
+                            glyph_width("noteheadBlack")
+                        } else {
+                            0
+                        };
+                        x = bar_left
+                            + crate::barline_width::width(BarCode(code))
+                            + bar_note_distance
+                            + head_extra;
+                    } else {
+                        let inc = after_repeat_x(
+                            repeat_anchor,
+                            bar_code(measure.start_bar_line).0,
+                            bar_note_distance,
+                        );
+                        if inc > x {
+                            x = inc;
+                        }
                     }
                 }
                 if segment.kind == SegmentType::ChordRest {

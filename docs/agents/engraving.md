@@ -6128,3 +6128,81 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 `line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
+
+## 100. Espace entre l'en-tête du système et la barre de reprise initiale (engrave-start-repeat)
+
+Règle (`src/start_repeat.rs`) : quand une mesure ouvre le système (ou suit
+un HBox) et que la barre de reprise initiale suit un élément d'en-tête
+(clef, armure ou chiffrage au temps 0), `HorizontalSpacing::
+minHorizontalDistance(const Segment*, const Segment*, double)`
+(`horizontalspacing.cpp:1320-1371`, cas `needsHeaderSpacingExceptions`,
+`:1404-1417`) pose :
+- `w = max(w, f->minRight() + dist)`, `dist` = `systemHeaderTimeSigDistance`
+  pour un chiffrage, `systemHeaderDistance` sinon (`:1348-1354`) ; le terme
+  de forme (`:1330`, `paddingtable.cpp:145,156`) est plus petit pour les
+  trois en-têtes (`keyBarlineDistance` 1 sp, `clefBarlineDistance` et
+  `timesigBarlineDistance` 0,5 sp, `styledef.cpp:184,190-191`) ;
+- `w -= endBarWidth + endBarDistance` : la barre fine du `|:` s'aligne sur
+  l'en-tête (`:1355-1358`) ;
+- si `diff = w - f->minRight() - ns->minLeft()` (0 pour une barre de reprise,
+  son bord gauche est son x de segment, `tlayout.cpp:1070-1101`) est sous
+  `1,5 sp` (`absoluteMinHeaderDist`, `:1346`), relever `w` à ce minimum
+  (`:1359-1362`).
+Le bord gauche de la barre est donc `header_right + max(dist - (endBarWidth
++ endBarDistance), 1,5 sp)`. La première note reste à `bar_left + width(|:)
++ barNoteDistance` (`paddingtable.cpp:127-131`), la barre étant le segment
+`StartRepeatBarLine` posé par `measurelayout.cpp:1102-1117`.
+
+Mise en œuvre :
+- `src/start_repeat.rs` : `start_repeat_x` (règle unique), `header_end` /
+  `header_end_of_events`, `StartRepeatStyle` (valeurs de style). Les trois
+  valeurs manquantes de `StyleSettings` (`systemHeaderDistance` 2,5 sp,
+  `endBarWidth` 0,55 sp, `endBarDistance` 0,37 sp) sont lues
+  (`style.rs::set_value`), écrites (`stylewrite.rs`) et testées
+  (`style_round_trip.rs`) ; `style_legacy.rs` porte les valeurs 1.x–3.01
+  (`endBarWidth` 0,5 ; `endBarDistance` 0,73, 0,63 en 2.x) et 3.02
+  (`endBarDistance` 0,7).
+- Réservation : au premier système, `atoms.rs` place le premier
+  accord/silence avec `start_repeat_x` ; pour les systèmes suivants et les
+  en-têtes générés après un cadre, `breaking.rs` calcule la largeur d'ouverture
+  (`opening_width`) puis décale le contenu après l'en-tête
+  (`adjust_system_opening`, `with_system_header` + `align_headers`). La
+  position est commune aux portées (plus grand `minRight` d'en-tête).
+- Dessin : `layout.rs` calcule une fois `common_start_repeat` avec la même
+  fonction et passe son bord gauche à `place_barline` ; `volta.rs`
+  (`start_x`, `mid_end_start_x`) l'emploie aussi. Les noms
+  `measure_header_end` et `start_repeat_x` sont conservés.
+- Une barre au milieu d'un système garde son ancien calcul (`after_repeat_x`).
+
+Mesures sur les témoins, en espaces depuis le bord gauche du système
+(barre épaisse / barre fine / points / première note après la reprise) :
+
+| témoin | référence | avant | après |
+| --- | --- | --- | --- |
+| `part-textlines` | 10,525 / 11,445 / 11,995 / 13,661 | 9,197 / 10,116 / 10,666 / 12,242 | 10,972 / 11,891 / 12,440 / 14,107 |
+| `repeat65` | 23,712 / 24,632 / 25,182 / 26,848 | 23,699 / 24,618 / 25,168 / 26,835 | 23,699 / 24,618 / 25,168 / 26,835 |
+| `repeat66` (1er système) | 23,712 / 24,632 / 25,182 / 26,848 | 23,699 / 24,618 / 25,168 / 26,835 | 23,699 / 24,618 / 25,168 / 26,835 |
+| `repeat66` (2e système) | 21,942 / 22,862 / 23,412 / 25,078 | 21,730 / 22,649 / 23,199 / 24,866 | 21,730 / 22,649 / 23,199 / 24,866 |
+| `hairpins_and_repeats` | 35,646 / 36,568 / 37,121 / 38,776 | 35,442 / 36,361 / 36,911 / 38,578 | 35,442 / 36,361 / 36,911 / 38,578 |
+| `repeat01` | 22,496 / 23,726 / 24,516 / 25,968 | 22,822 / 23,741 / 24,291 / 25,708 | 22,822 / 23,741 / 24,291 / 25,708 |
+| `repeat06` | 22,496 / 23,726 / 24,516 / 25,968 | 22,822 / 23,741 / 24,291 / 25,708 | 22,822 / 23,741 / 24,291 / 25,708 |
+| `repeat11` | 18,502 / 19,732 / 20,522 / 21,974 | 18,918 / 19,837 / 20,387 / 21,804 | 18,918 / 19,837 / 20,387 / 21,804 |
+| `repeat39` | 22,110 / 23,340 / 24,130 / 25,582 | 22,539 / 23,458 / 24,008 / 25,425 | 22,539 / 23,458 / 24,008 / 25,425 |
+
+Sur `part-textlines`, l'écart barre–en-tête passe de −0,274 sp (recouvrement)
+à +1,50 sp (référence 1,50 sp), et la note est à `largeur(|:) +
+barNoteDistance` = 3,136 sp du bord gauche de la barre (référence 3,136 sp).
+L'écart absolu restant de +0,447 sp vient de l'en-tête lui-même : notre
+chiffrage est déjà tracé 0,447 sp à droite de la référence (armure et marge
+clef→armure préexistantes, hors de ce lot). Les reprises au milieu d'un
+système et la mesure initiale sans reprise sont identiques à l'octet avant et
+après.
+
+Tests : `crates/scoretk-engrave/tests/start_repeat.rs` (reprise après
+chiffrage, système suivant avec en-tête clef ou armure généré, reprise au
+milieu d'un système, mesure initiale sans reprise, valeurs du style) et
+`start_repeat.rs` (`start_repeat_x`, défauts 4.x et 3.02). Limites : les
+armures personnalisées et les en-têtes `StartRepeatAnnounce` ne sont pas
+portés ; le dessin des traits de barre garde les largeurs SMuFL alors que le
+calcul de position lit `endBarWidth`/`endBarDistance` du style (écarts
+préexistants sur les fichiers 3.x).

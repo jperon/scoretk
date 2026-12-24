@@ -301,6 +301,25 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.system_header_time_sig_distance_sp,
         defaults.system_header_time_sig_distance_sp,
     );
+    // `styledef.cpp:147,149,185`.
+    number_if_changed(
+        xml,
+        "endBarWidth",
+        style.end_bar_width_sp,
+        defaults.end_bar_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "endBarDistance",
+        style.end_bar_distance_sp,
+        defaults.end_bar_distance_sp,
+    );
+    number_if_changed(
+        xml,
+        "systemHeaderDistance",
+        style.system_header_distance_sp,
+        defaults.system_header_distance_sp,
+    );
     // `styledef.cpp:224-230,244,264,266`.
     number_if_changed(
         xml,

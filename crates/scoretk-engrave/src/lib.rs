@@ -103,6 +103,7 @@ mod slur_direction;
 mod snapping;
 pub mod spacing;
 pub mod staffs;
+mod start_repeat;
 pub mod style;
 mod system_header;
 mod text_lines;

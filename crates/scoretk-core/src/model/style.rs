@@ -227,6 +227,15 @@ pub struct StyleSettings {
     /// Gap after a time signature at the start of a system
     /// (`Sid::systemHeaderTimeSigDistance`, 2 sp).
     pub system_header_time_sig_distance_sp: f64,
+    /// Gap after any other system header element (clef, key signature)
+    /// (`Sid::systemHeaderDistance`, 2.5 sp).
+    pub system_header_distance_sp: f64,
+    /// Width of the thick end/repeat bar-line stroke (`Sid::endBarWidth`,
+    /// 0.55 sp).
+    pub end_bar_width_sp: f64,
+    /// Edge-to-edge gap between the thick bar-line stroke and the thin one
+    /// (`Sid::endBarDistance`, 0.37 sp).
+    pub end_bar_distance_sp: f64,
     /// Printable width in inches (`pagePrintableWidth`, 180 mm by default;
     /// 190 mm with the legacy margins). The pages of some corpus files
     /// override it independently of the margins.
@@ -521,6 +530,10 @@ impl StyleSettings {
             bar_accidental_distance_sp: 0.65,
             min_measure_width_sp: 8.0,
             system_header_time_sig_distance_sp: 2.0,
+            // `engraving/style/styledef.cpp:147,149,185`.
+            system_header_distance_sp: 2.5,
+            end_bar_width_sp: 0.55,
+            end_bar_distance_sp: 0.37,
             page_printable_width_in: if legacy { 190.0 / 25.4 } else { 180.0 / 25.4 },
             enable_indentation_on_first_system: !legacy,
             first_system_indentation_sp: 5.0,
@@ -721,6 +734,11 @@ impl StyleSettings {
             "systemHeaderTimeSigDistance" => {
                 Self::set_positive(&mut self.system_header_time_sig_distance_sp, value);
             }
+            "systemHeaderDistance" => {
+                Self::set_positive(&mut self.system_header_distance_sp, value);
+            }
+            "endBarWidth" => Self::set_positive(&mut self.end_bar_width_sp, value),
+            "endBarDistance" => Self::set_positive(&mut self.end_bar_distance_sp, value),
             "staffDistance" => Self::set_positive(&mut self.staff_distance_sp, value),
             "akkoladeDistance" => Self::set_positive(&mut self.akkolade_distance_sp, value),
             "minSystemDistance" => Self::set_positive(&mut self.min_system_distance_sp, value),

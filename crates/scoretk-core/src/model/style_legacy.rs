@@ -43,6 +43,8 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("accidentalDistance", "0.22"),
     ("accidentalNoteDistance", "0.22"),
     ("barAccidentalDistance", "0.3"),
+    ("endBarWidth", "0.5"),
+    ("endBarDistance", "0.73"),
     ("noteBarDistance", "1"),
     ("dotNoteDistance", "0.35"),
     ("dotDotDistance", "0.5"),
@@ -74,6 +76,7 @@ const V1: &[(&str, &str)] = &[
 /// `legacy-style-defaults-v2.mss` (1.15–2.06), over [`UP_TO_301`].
 const V2: &[(&str, &str)] = &[
     ("barNoteDistance", "1.2"),
+    ("endBarDistance", "0.63"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.25"),
 ];
@@ -110,6 +113,7 @@ const V302: &[(&str, &str)] = &[
     ("footerFontSize", "9"),
     ("hairpinHeight", "1.15"),
     ("barNoteDistance", "1.3"),
+    ("endBarDistance", "0.7"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.2"),
     ("measureNumberFontSpatiumDependent", "0"),
@@ -168,6 +172,13 @@ mod tests {
         assert_eq!(style(206).bar_note_distance_sp, 1.2);
         assert_eq!(style(301).bar_note_distance_sp, 1.0);
         assert_eq!(style(302).bar_note_distance_sp, 1.3);
+        assert_eq!(style(301).end_bar_width_sp, 0.5);
+        assert_eq!(style(301).end_bar_distance_sp, 0.73);
+        assert_eq!(style(206).end_bar_distance_sp, 0.63);
+        assert_eq!(style(302).end_bar_width_sp, 0.55);
+        assert_eq!(style(302).end_bar_distance_sp, 0.7);
+        assert_eq!(style(400).end_bar_distance_sp, 0.37);
+        assert_eq!(style(301).system_header_distance_sp, 2.5);
         assert_eq!(style(301).title_font_size, 24.0);
         assert_eq!(style(302).title_font_size, 22.0);
         assert!(!style(302).measure_number_font_spatium_dependent);

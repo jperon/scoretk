@@ -341,7 +341,12 @@ fn start_x(page: &VoltaPage<'_>, volta: &VoltaAtom, local: usize) -> i32 {
                 let header =
                     measure_header_end(atom, page.events, page.event_offsets[local], measure_x)
                         .max(measure_x);
-                header - THICK_BARLINE_WIDTH / 2
+                let (_, time_sig) = crate::start_repeat::header_end(atom);
+                crate::start_repeat::start_repeat_x(
+                    header,
+                    time_sig,
+                    crate::start_repeat::StartRepeatStyle::from_page(spec),
+                )
             } else {
                 measure_x - THIN_BARLINE_WIDTH / 2
             };
@@ -417,7 +422,12 @@ fn mid_end_start_x(page: &VoltaPage<'_>) -> i32 {
         let bar_left = if code == 4 {
             let header = measure_header_end(first, page.events, page.event_offsets[0], measure_x)
                 .max(measure_x);
-            header - THICK_BARLINE_WIDTH / 2
+            let (_, time_sig) = crate::start_repeat::header_end(first);
+            crate::start_repeat::start_repeat_x(
+                header,
+                time_sig,
+                crate::start_repeat::StartRepeatStyle::from_page(spec),
+            )
         } else {
             measure_x - THIN_BARLINE_WIDTH / 2
         };

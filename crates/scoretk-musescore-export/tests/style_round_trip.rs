@@ -70,6 +70,9 @@ const NEW_KEYS: &[&str] = &[
     "systemFrameDistance",
     "minMeasureWidth",
     "systemHeaderTimeSigDistance",
+    "systemHeaderDistance",
+    "endBarWidth",
+    "endBarDistance",
     "minNoteDistance",
     "barNoteDistance",
     "barAccidentalDistance",
@@ -221,6 +224,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.system_frame_distance_sp = 6.5;
     style.min_measure_width_sp = 9.5;
     style.system_header_time_sig_distance_sp = 2.5;
+    style.system_header_distance_sp = 2.75;
+    style.end_bar_width_sp = 0.6;
+    style.end_bar_distance_sp = 0.4;
     style.min_note_distance_sp = 0.4;
     style.bar_note_distance_sp = 1.4;
     style.bar_accidental_distance_sp = 0.8;
@@ -332,6 +338,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         system_frame_distance_sp,
         min_measure_width_sp,
         system_header_time_sig_distance_sp,
+        system_header_distance_sp,
+        end_bar_width_sp,
+        end_bar_distance_sp,
         min_note_distance_sp,
         bar_note_distance_sp,
         bar_accidental_distance_sp,
