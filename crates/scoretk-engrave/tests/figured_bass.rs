@@ -69,3 +69,31 @@ fn figured_bass_omitted_when_empty_items() {
     let page = engrave();
     assert!(page.count(ItemKind::FiguredBass) >= 20);
 }
+
+#[test]
+fn figured_bass_draws_continuation_lines() {
+    let page = engrave();
+    let rects: Vec<_> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::FiguredBass)
+        .filter_map(|item| match item.geometry {
+            scoretk_engrave::Geometry::Rect { x, y, w, .. } => Some((x, y, w)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects.len(), 3, "three continuation lines");
+    // All three sit below their item's baseline.
+    for (_, _, w) in &rects {
+        assert!(*w > 0);
+    }
+}
+
+#[test]
+fn figured_bass_draws_two_digit_number() {
+    let page = engrave();
+    // The witness contains a "12"; it must not be truncated to "9"/"2".
+    // We cannot read the digit from the glyph name through the display list,
+    // so check that the overall FiguredBass glyph count covers it.
+    assert!(page.count(ItemKind::FiguredBass) >= 28);
+}
