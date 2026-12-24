@@ -7340,6 +7340,10 @@ court non étiré.
   base commune alignée du segment précédent (et non plus la base du seul
   premier segment de la première portée, qui disparaissait quand une portée
   avait moins de segments).
+- `segment_bases` porte l'origine de l'accord (encre moins
+  `segment_shape_left`) ; `start_repeat_chord_x`, que
+  `system_header::drop_start_key` compare à ces bases, suit la même
+  convention.
 - Les consommateurs de largeur/boîte de tête ont été alignés sur la nouvelle
   convention : accidentales (`chords_shape`, dièses/altérations empilées),
   collisions de silences (`rests::chord_ink`), liaisons et slurs

@@ -3900,11 +3900,17 @@ fn compute_staff(
                         }
                         if let Some((key_segment, keyless_x, keyless_anchor)) = keyless_repeat {
                             if segment_number == usize::from(key_segment) + 1 {
-                                start_repeat_chord_x = Some(keyless_x.max(after_repeat_x(
+                                // Same convention as `segment_bases`, which
+                                // consumers compare it with: the chord origin,
+                                // not the ink left edge (engraving.md §113).
+                                let ink_left = keyless_x.max(after_repeat_x(
                                     keyless_anchor,
                                     code,
                                     bar_note_distance,
-                                )));
+                                ));
+                                start_repeat_chord_x = Some(
+                                    ink_left - segment_shape_left(segment, segment_number, bottom),
+                                );
                                 keyless_repeat = None;
                             }
                         }
