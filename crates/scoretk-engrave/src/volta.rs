@@ -193,7 +193,7 @@ pub(crate) fn attach(score: &Score, atoms: &mut [MeasureAtom]) {
                 let fifths = measure.segments[index]
                     .iter_elements()
                     .find_map(|(_, item)| match item {
-                        SegmentItem::KeySig(key) => Some(key.transposed_key.fifths()),
+                        SegmentItem::KeySig(key) => Some(crate::written_key::written_fifths(key)),
                         _ => None,
                     })
                     .unwrap_or(0);

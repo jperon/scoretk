@@ -56,6 +56,7 @@ use crate::style::{
     LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
     SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
+use crate::written_key::written_fifths;
 
 /// Optical correction between two successive notes according to stem
 /// directions. LilyPond `lily/note-spacing.cc` `stem_dir_correction`,
@@ -2670,7 +2671,7 @@ pub(crate) fn state_before(score: &Score, staff_index: usize, measure_index: usi
                 }
                 match item {
                     SegmentItem::Clef(clef) => state.clef = Some(shown_clef(*clef)),
-                    SegmentItem::KeySig(key) => state.key_fifths = key.concert_key.fifths(),
+                    SegmentItem::KeySig(key) => state.key_fifths = written_fifths(key),
                     SegmentItem::TimeSig(time) => state.time = Some(time.clone()),
                     _ => {}
                 }
@@ -5097,7 +5098,7 @@ fn compute_staff(
                     }
                     SegmentItem::KeySig(key) if segment.kind == SegmentType::KeySig && !has_key => {
                         let fifths =
-                            (i32::from(key.concert_key.fifths()) + key_shift).clamp(-7, 7) as i8;
+                            (i32::from(written_fifths(key)) + key_shift).clamp(-7, 7) as i8;
                         // `prev_fifths` is already the transposed key in
                         // force: shifting it again drew naturals cancelling a
                         // key that was never there.
@@ -5567,7 +5568,7 @@ fn first_key_fifths(score: &Score) -> i8 {
             }
             for (_, item) in segment.iter_elements() {
                 if let SegmentItem::KeySig(key) = item {
-                    return key.concert_key.fifths();
+                    return written_fifths(key);
                 }
             }
         }

@@ -6329,14 +6329,47 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
 
 **Limites constatées**
 
-- L'armure gravée reste `concert_key` : sur une portée transpositrice lue d'un
-  `.mscx` 3.x (`testMultiInstrumentPart3`, référence à 3 bémols), l'armure
-  écrite manque. Avant la 4.10 le lecteur 4.x range la valeur écrite dans
-  `concert_key` (`part-textlines`), d'où un rendu juste : corriger les deux
-  ensemble.
+- L'armure écrite des portées transpositrices est traitée au § 103.
 - La transposition est celle de la partie, pas `instrument(tick)` : après un
   changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
 - La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
   issue de LilyPond) suit maintenant les hampes écrites ; sur
   `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
   3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.
+
+## 103. Armure écrite des instruments transpositeurs (engrave-written-key)
+
+**Règle** (4.7.4) : le graveur dessine `KeySigEvent::key()`, l'armure écrite.
+`TLayout::layoutKeySig` prend `t1 = item->key()` (`tlayout.cpp:3442`) et annule
+`prevKsEvent.key()` (`:3536`, `:3542` au rappel) ; l'en-tête de système répète
+`staff->keySigEvent(tick)` (`measurelayout.cpp:2606-2648`). Dans le modèle
+c'est `transposed_key`. `written_key.rs::written_fifths` est le seul lecteur de
+cette valeur dans le graveur : armures de mesure, rappels, bécarres, en-têtes,
+volta, et point de départ de `transpose_semitones`.
+
+**Contenu des deux champs par lecteur**, comparé au C++ (`rw/read400`,
+`read410`, `read460` `/tread.cpp`, choisis par `rw/rwregister.cpp:48-56` ;
+`dom/keysig.cpp:109-133`, `dom/key.cpp:195-210`)
+
+| Lecteur | `concert_key` | `transposed_key` (écrite) | Écart au C++ |
+|---|---|---|---|
+| `read302` (et `read206`, qui passe par lui) | `<accidental>` décalée de l'intervalle chromatique | `<accidental>` | partition en sons réels : le C++ garde concert = `<accidental>` (`read400/tread.cpp:1225-1235`) |
+| `read4xx`, `<accidental>` seule (< 4.10 et fichiers 4.10) | `<accidental>` | `<accidental>` | **`concert_key` faux** sur portée transpositrice (`read400/tread.cpp:1225-1235`, `read410/tread.cpp:1343-1353`) |
+| `read4xx`, `<concertKey>` / `<actualKey>` | `<concertKey>` | `<actualKey>`, sinon concert (omise si égale, `twrite.cpp:2157-2160`) | aucun |
+| MusicXML | `<fifths>` décalée par `<transpose>` | `<fifths>` | aucun constaté |
+| MIDI | armure du fichier | la même | pas de transposition à l'import |
+| ABC, MEI, LilyPond, Capella, Finale | armure lue | la même | non comparé |
+
+**Limites**
+
+- Le lecteur 4.x n'est pas corrigé : changer `concert_key` des fichiers à
+  `<accidental>` seule modifierait les sorties qui l'emploient (`.mscx`, MIDI,
+  LilyPond, MEI, Capella, MusicXML en sons réels ou sans perte). Le graveur
+  n'en dépend pas.
+- Comme pour les notes (§ 99), le style `concertPitch` est ignoré : on grave
+  toujours l'armure écrite du modèle.
+- Une armure identique à celle en vigueur n'est pas redessinée
+  (`testMultiInstrumentPart3`, mesure 3, au changement d'instrument : la
+  référence la répète et coupe le système après la mesure 7).
+- L'intervalle de `transpose_semitones`, unique pour la partition, est choisi
+  d'après la première armure écrite rencontrée.
