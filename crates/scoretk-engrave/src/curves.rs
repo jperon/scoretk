@@ -1188,6 +1188,7 @@ mod tests {
             notes: lines
                 .iter()
                 .map(|&line| NoteAtom {
+                    hidden: false,
                     spelling: (14, 60),
                     line,
                     head: "noteheadBlack",

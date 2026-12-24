@@ -281,6 +281,7 @@ mod tests {
                 stem_up,
                 stem_len: 0,
                 notes: alloc::vec![NoteAtom {
+                    hidden: false,
                     spelling: (14, 60),
                     line: 4,
                     head: "noteheadBlack",

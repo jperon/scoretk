@@ -226,12 +226,9 @@ fn chord_shapes(
         .first()
         .and_then(|note| glyph(note.head))
         .map_or(SP, |g| units_to_fixed(g.bbox[2]));
-    let mut mirrored = false;
-    for (index, note) in chord.notes.iter().enumerate() {
-        // `layoutChords2`, on the side `place_chord` draws it.
-        if index > 0 && note.line - chord.notes[index - 1].line <= 1 {
-            mirrored = !mirrored;
-        }
+    // `layoutChords2`, on the side `place_chord` draws it.
+    let mirrored_heads = crate::layout::mirrored_heads(chord);
+    for (note, &mirrored) in chord.notes.iter().zip(&mirrored_heads) {
         let (left, right, top, bottom) = bbox(note.head, mag);
         let width = right - left;
         let head_x = match (mirrored, chord.stem_up) {

@@ -3389,12 +3389,7 @@ fn melisma_end_right(event: &Atom, x: i32, mag: i32) -> i32 {
         // a second from the previous one moves to the other side of the
         // stem. `place_chord` follows the beam's direction there; only the
         // chord's own direction is known here.
-        let mut mirrored = false;
-        for pair in chord.notes[..=index].windows(2) {
-            if pair[1].line - pair[0].line <= 1 {
-                mirrored = !mirrored;
-            }
-        }
+        let mirrored = mirrored_heads(chord)[index];
         let head_x = if mirrored {
             let width = staff_len(units_to_fixed(head.bbox[2] - head.bbox[0]), mag);
             if chord.stem_up {
@@ -3757,11 +3752,12 @@ fn place_ledger_lines(
     line: i32,
     y: i32,
     own: i32,
+    hidden: &[i32],
 ) {
     // `chordlayout.cpp` scales the extension by the note's magnitude and
     // `tlayout.cpp:3708` the thickness by the chord's.
     let thickness = scaled(LEDGER_WIDTH, own);
-    for ledger in ledger_lines(line) {
+    for ledger in ledger_lines(line).filter(|ledger| !hidden.contains(ledger)) {
         out.push(DisplayItem::rect(
             ItemKind::LedgerLine,
             head_x - scaled(LEDGER_EXTENSION, own),
@@ -3801,7 +3797,11 @@ pub(crate) fn mirrored_heads(chord: &ChordAtom) -> Vec<bool> {
     let mut mirror = false;
     let mut mirrored = Vec::new();
     for (index, note) in chord.notes.iter().enumerate() {
-        if index > 0 && note.line - chord.notes[index - 1].line <= 1 {
+        // A hidden note neither conflicts nor is mirrored
+        // (`chordlayout.cpp:2367`).
+        if note.hidden || (index > 0 && chord.notes[index - 1].hidden) {
+            mirror = false;
+        } else if index > 0 && note.line - chord.notes[index - 1].line <= 1 {
             mirror = !mirror;
         }
         mirrored.push(mirror);
@@ -3827,6 +3827,8 @@ fn place_chord(
     // which `scale_staff` then scales again; `size` scales the x offsets.
     let own = intrinsic_mag(chord);
     let size = staff_len(own, mag);
+    let lines: Vec<_> = chord.notes.iter().map(|n| (n.line, n.hidden)).collect();
+    let hidden_ledgers = crate::invisible_items::hidden_ledger_lines(&lines);
     for (note_index, note) in chord.notes.iter().enumerate() {
         // Notehead, accidental, ledger lines and dots all carry this note's
         // stable identity; the string id is only built by the backends.
@@ -3885,14 +3887,16 @@ fn place_chord(
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
         // left edge of the head, vertically centred on its staff line.
-        push_path(out, ItemKind::Notehead, note.head, head_x, ny, own);
-        place_ledger_lines(out, head_x, head_w, note.line, y, own);
+        if !note.hidden {
+            push_path(out, ItemKind::Notehead, note.head, head_x, ny, own);
+        }
+        place_ledger_lines(out, head_x, head_w, note.line, y, own, &hidden_ledgers);
 
         // Dots: // Port of `chordlayout.cpp:2490-2562` (`placeDots`) — a note
         // on a line moves its dot into the adjacent space, up for an up stem.
         // Shared unison: the down-stem voice's dots are already drawn by the
         // up-stem voice, so suppress them here.
-        if chord.dots > 0 && !chord.shared_head {
+        if chord.dots > 0 && !chord.shared_head && !note.hidden {
             let dot_offset = if note.line % 2 == 0 {
                 if chord.stem_up {
                     -1
@@ -7001,6 +7005,7 @@ mod tests {
                     stem_up: true,
                     stem_len: 3584,
                     notes: vec![NoteAtom {
+                        hidden: false,
                         spelling: (14, 60),
                         line,
                         head: "noteheadBlack",
@@ -7464,6 +7469,7 @@ mod tests {
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
+                    hidden: false,
                     spelling: (14, 60),
                     line: 4,
                     head: "noteheadBlack",
@@ -7509,6 +7515,7 @@ mod tests {
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
+                    hidden: false,
                     spelling: (14, 60),
                     line: 4,
                     head: "noteheadBlack",
@@ -8231,6 +8238,7 @@ mod tests {
         // `minRestToChordClearance` (0.35 sp) is met. The organ's two-voice
         // measures put a voice-2 rest on the voice-1 chord otherwise.
         let note = |line| crate::atoms::NoteAtom {
+            hidden: false,
             spelling: (14, 60),
             line,
             head: "noteheadBlack",
@@ -8291,6 +8299,7 @@ mod tests {
         // collision pass. Only its extreme notehead is then used, with no
         // minimum clearance (`restlayout.cpp:242-249`).
         let note = |line| crate::atoms::NoteAtom {
+            hidden: false,
             spelling: (14, 60),
             line,
             head: "noteheadBlack",
@@ -9338,6 +9347,7 @@ mod tests {
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {
+                            hidden: false,
                             spelling: (14, 60),
                             line: 4,
                             head: "noteheadBlack",
@@ -9413,6 +9423,7 @@ mod tests {
                     stem_up: true,
                     stem_len: 3072,
                     notes: vec![NoteAtom {
+                        hidden: false,
                         spelling: (14, 60),
                         line: 4,
                         head: "noteheadBlack",

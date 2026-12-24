@@ -334,10 +334,7 @@ pub(crate) fn place_system(
         } else {
             // No stem: centred on the head, on the side a stem would take.
             let note = if up { top } else { bottom };
-            let mirrored = chord
-                .notes
-                .windows(2)
-                .any(|pair| pair[1].line - pair[0].line <= 1);
+            let mirrored = crate::layout::mirrored_heads(chord).contains(&true);
             let center = match (mirrored, up) {
                 (false, _) => head_width / 2,
                 (true, true) => head_width,

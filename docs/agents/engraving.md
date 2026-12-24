@@ -7224,3 +7224,30 @@ mesure ; `copypaste_parts` reste chez nous un système unique où la dernière
 mesure est comprimée (départ assumé de `breaking.rs` sur le dernier système,
 antérieur à ce lot), alors que la référence la place seule sur un système
 court non étiré.
+
+## 114. Éléments `<visible>0</visible>` : point d'orgue, armure, métrique, tête de note
+
+Logique dans `invisible_items.rs`, tests dans `tests/invisible_items.rs`.
+
+- **Point d'orgue** : `Annotation::visible` répond `true` (les exports s'en
+  servent) ; le graveur et le relevé des omissions lisent `Fermata::visible`
+  (`engravingitem.cpp:273`).
+- **Armure et métrique** : restent en vigueur (altérations, ligatures, en-têtes
+  suivants). Un segment dont toutes les signatures sur les portées affichées
+  sont invisibles ne prend aucune place (`dom/segment.cpp:1360-1398`,
+  `horizontalspacing.cpp:330`). L'en-tête de système réutilise l'élément caché
+  et n'en dessine donc pas (`measurelayout.cpp:2630-2700`). Le rappel en fin de
+  système est un élément neuf, qui ne copie pas le drapeau (`:1811-2040`) : il
+  reste dessiné. Vérifié avec MuseScore 4.7.4, en milieu et en tête de système.
+- **Note** : plus de tête ni de points (`dom/note.cpp:2092`) ; la hampe, le
+  crochet et la ligature restent. L'altération lue garde sa visibilité, une
+  altération calculée prend celle de la note (`:2193`). Lignes supplémentaires
+  selon `chordlayout.cpp:1310-1430` ; pas de conflit de seconde avec une note
+  cachée (`:2367`) ; à l'unisson, une seule tête cachée force le partage
+  (`:1997-2006`).
+
+Limites : `<Stem>`/`<Hook>` `<visible>0` ne sont pas lus par les importeurs
+(TODO dans `read4xx/mod.rs` et `read302/chord.rs`). La forme d'une tête cachée
+compte encore dans l'espacement et la skyline. Repéré à la lecture, non
+corrigé : `mirrored_heads` garde le côté opposé après une seconde, alors que
+`chordlayout.cpp:2367-2380` y ramène la note suivante non conflictuelle.

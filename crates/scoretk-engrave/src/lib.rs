@@ -88,6 +88,7 @@ mod header_layout;
 pub mod identity;
 mod inactive_segments;
 mod instrument_change;
+mod invisible_items;
 mod italic_text;
 mod justify;
 mod key_layout;
