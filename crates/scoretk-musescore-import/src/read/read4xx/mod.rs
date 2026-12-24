@@ -1355,7 +1355,12 @@ impl Reader {
                     );
                 }
                 "Expression" => {
-                    let text = read_text_base(child);
+                    let mut text = read_text_base(child);
+                    // `expressionPlacement` (`styledef.cpp:1135`): below,
+                    // unlike the other texts of the element.
+                    if !child.has_child("placement") && !child.has_child("style") {
+                        text.placement = Placement::Below;
+                    }
                     self.add_annotation(
                         child,
                         measure_index,

@@ -71,6 +71,7 @@ pub mod hairpins;
 pub mod identity;
 pub mod layout;
 pub mod layout_data;
+pub mod lines;
 pub mod lyrics_audit;
 pub mod omitted;
 pub mod options;

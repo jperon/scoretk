@@ -643,10 +643,24 @@ impl Walk<'_> {
                     }
                     (Layers::EVENTS, "hairpin")
                 }
-                SpannerType::Ottava(_) => (Layers::EVENTS, "ottava"),
-                SpannerType::Pedal => (Layers::EVENTS, "pedal"),
+                SpannerType::Ottava(_) => continue,
+                // Text written out and arrow ends are not drawn.
+                SpannerType::Pedal => {
+                    if spanner.pedal.as_ref().is_none_or(crate::lines::pedal_drawn) {
+                        continue;
+                    }
+                    (Layers::EVENTS, "pedal")
+                }
                 SpannerType::TextLine => (Layers::EVENTS, "text-line"),
-                SpannerType::Trill => (Layers::EVENTS, "trill"),
+                SpannerType::Trill => {
+                    if matches!(&spanner.notation,
+                        Some(SpannerNotation::Trill(trill)) if !crate::lines::trill_drawn(trill.kind))
+                    {
+                        (Layers::EVENTS, "trill")
+                    } else {
+                        continue;
+                    }
+                }
                 SpannerType::Glissando => {
                     if matches!(&spanner.notation,
                         Some(SpannerNotation::Glissando(glissando)) if !glissando.visible)

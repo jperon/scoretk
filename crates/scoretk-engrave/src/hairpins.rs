@@ -163,7 +163,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
 }
 
 /// First chord/rest segment at or after `tick` (`Score::tick2rightSegment`).
-fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
+pub(crate) fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
     score
         .measures
         .iter()
@@ -183,6 +183,25 @@ fn start_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
         })
 }
 
+/// The last chord/rest segment before `tick`.
+pub(crate) fn segment_before(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
+    score
+        .measures
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(ordinal, measure)| {
+            let segment = measure
+                .segments
+                .iter()
+                .rposition(|s| s.kind == SegmentType::ChordRest && s.tick < tick)?;
+            Some(HairpinAnchor {
+                measure: ordinal,
+                segment: Some(segment as u16),
+            })
+        })
+}
+
 /// The chord/rest segment exactly at `tick`, where annotations sit.
 fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
     let anchor = start_anchor(score, tick)?;
@@ -193,7 +212,7 @@ fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
 
 /// `Hairpin::linePos(Grip::END)` (`hairpin.cpp`): a hairpin ending on a
 /// measure boundary ends on the bar line before it.
-fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
+pub(crate) fn end_anchor(score: &Score, tick: Tick) -> Option<HairpinAnchor> {
     if let Some(ordinal) = score.measures.iter().position(|m| m.end_tick() == tick) {
         return Some(HairpinAnchor {
             measure: ordinal,
@@ -248,7 +267,7 @@ pub(crate) struct HairpinPage<'a> {
 
 impl HairpinPage<'_> {
     /// x of an anchor on this system; `None` when it is on another one.
-    fn x(&self, anchor: HairpinAnchor) -> Option<i32> {
+    pub(crate) fn x(&self, anchor: HairpinAnchor) -> Option<i32> {
         let measure = self
             .atoms
             .iter()
@@ -267,7 +286,7 @@ impl HairpinPage<'_> {
 
     /// Where a hairpin going on to the next system stops
     /// (`Measure::endingXForOpenEndedLines`).
-    fn open_end_x(&self) -> i32 {
+    pub(crate) fn open_end_x(&self) -> i32 {
         let last = self.grids.len() - 1;
         self.measure_xs[last] + self.grids[last].end() - THIN_BARLINE_WIDTH / 2 - LINE_END_DISTANCE
     }

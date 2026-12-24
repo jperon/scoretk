@@ -4749,8 +4749,67 @@ Limits:
 - Mid-score instrument changes are ignored.
 - Bar lines are left out of both staff skylines.
 - Multimeasure rests and whammy bar segments are not centred.
-- The 4.x reader places an `<Expression>` without `<placement>` above (the
-  MuseScore default is below), so such a one is not centred under staff 1.
+
+## 70. Ottava, pedal and trill lines (engrave-lines)
+
+`lines.rs` draws them as MuseScore 4.7.4 does (`TLayout::layoutOttavaSegment`,
+`layoutPedalSegment`, `layoutTrillSegment`, `layoutTextLineBaseSegment`,
+`layoutSystemSLine`; `linePos` and `symbolLine` of `ottava.cpp`, `pedal.cpp`,
+`trill.cpp`). Hooks, text continuation and line breaking are shared.
+
+Rules:
+
+- Order (`SystemLayout::layoutSystemElements`): trills first, before the
+  dynamics and hairpins (`systemlayout.cpp:1261`), then ottavas and pedals after
+  the hairpins (`systemlayout.cpp:1294-1295`). Each is autoplaced against the
+  staff skyline and added to it.
+- Pedal segments of a system are aligned on the outermost one, per side.
+- Ottava: 8va, 8vb, 15ma and 15mb symbols; above or below from the type; the
+  end hook points to the staff; a continued segment repeats the symbol.
+- Pedal: `Ped` and star symbols, plain line and hooks; a continued segment of a
+  `Ped` pedal shows `(Ped)`.
+- Trill: `tr` or a wiggle from the start, repeated wiggle up to one spatium
+  before the end, the accidental at 0.6 over the first symbol; below for the
+  second and fourth voices. `trill` and `prallprall` kinds only.
+- The staff's `mag` scales the vertical values and glyphs, and the horizontal
+  lengths of the lines.
+- What is not drawn stays in the `omitted` report: arrow ends and written-out
+  texts of pedals, `upprall` and `downprall` lines, a trill kind that draws
+  nothing.
+
+Measures against MuseScore 4.7.4, y of the line segments (tolerance 0.1 sp):
+
+| Set | Ottava | Pedal | Trill |
+|---|---|---|---|
+| `signe-*` (witnesses) | 5 of 5 | 7 of 7 | 4 of 4 |
+| corpus | 2 of 4 | 0 of 3 | 0 of 1 |
+
+No new colliding pair. In x the measure widths still differ from MuseScore's.
+The corpus misses:
+
+- `layout_elements` (3.01), ottava and pedal: MuseScore applies the 3.x style
+  defaults (`data/styles/legacy-style-defaults-v3.mss`: ottava -3/3 sp, pedal
+  -4/4 sp); the engraver uses the 4.x ones.
+- `copypaste_parts` (4.40), pedal (0.77 sp): from version 4.20 a pedal without
+  `<beginText>` shows `Ped` (`read410/tread.cpp`, `TRead::read(Pedal*)`); the 4.x
+  reader leaves the text empty.
+- `copypaste_parts`, trill (0.93 sp): the accidental under `<Ornament>` and the
+  cue note are not read, so the trill sits lower.
+- `testExcludeInvisibleElements`, pedal (0.53 sp): the slur above it is 0.49 sp
+  shallower than MuseScore's.
+- `partExclusion`, ottava (0.70 sp): the first stem meets the symbol by 0.03 sp
+  in MuseScore and misses it by 0.02 sp here (horizontal spacing).
+
+Limits:
+
+- Not in the model: explicit ottava placement, invisible ottava line, ottava and
+  pedal continuation texts, 22ma.
+- Score style overrides and the `Ornament` anchor of a trill are ignored.
+- A trill does not stop before a clef or grace notes.
+- Staff texts are placed before these lines; MuseScore places them after ottavas
+  and pedals.
+- An `<Expression>` without `<style>` is not set in italics, and a style override
+  of `expressionPlacement` is not applied.
 
 ## 71. Cross-staff chords (engrave-cross)
 
