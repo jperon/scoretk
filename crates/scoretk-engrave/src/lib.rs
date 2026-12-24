@@ -95,6 +95,7 @@ mod snapping;
 pub mod spacing;
 pub mod staffs;
 pub mod style;
+mod system_header;
 mod tie_direction;
 mod timesig;
 mod tremolos;

@@ -645,6 +645,7 @@ impl Default for MeasureAtom {
             clef_name: "gClef",
             clef: ClefType::G,
             key_fifths: 0,
+            start_key: None,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
@@ -779,6 +780,9 @@ pub struct MeasureAtom {
     pub segment_text_minima: Vec<i32>,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
+    /// Segment of the key signature standing at the measure start, which a
+    /// system header takes over (see `system_header`).
+    pub start_key: Option<u16>,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
@@ -3530,6 +3534,7 @@ fn compute_staff(
         // generated on this measure must draw; a later change in the measure
         // (or at an MMRest end) updates the running clef, not this one.
         let clef_at_start = clef;
+        let mut start_key = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
@@ -4976,6 +4981,9 @@ fn compute_staff(
                         prev_fifths = fifths;
                         accidental_state.set_key(fifths);
                         if fifths != previous {
+                            if segment.tick == measure.start_tick {
+                                start_key = Some(seg);
+                            }
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::KeySig {
@@ -5178,6 +5186,7 @@ fn compute_staff(
             section_break,
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
+            start_key,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,

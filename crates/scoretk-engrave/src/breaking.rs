@@ -157,8 +157,18 @@ fn collect_systems(
         let mut fixed_extra = 0;
         let mut minimum_sum = 0;
         let mut stretch_sum = 0;
+        // The generated header takes over a key signature standing at the
+        // start of the measure that opens the system.
+        let opening = atoms[first].start_key.filter(|_| first > 0).map(|segment| {
+            let mut atom = atoms[first].clone();
+            crate::system_header::drop_start_key(&mut atom, segment);
+            atom
+        });
         while first + count < atoms.len() {
-            let atom = &atoms[first + count];
+            let atom = match &opening {
+                Some(opening) if count == 0 => opening,
+                _ => &atoms[first + count],
+            };
             // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:
             // 153-225`): append measures until the measured width reaches
             // the printable width. The former 3/5 discount for multi-staff
@@ -538,6 +548,7 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.page_break |= atom.page_break;
         merged.section_break |= atom.section_break;
         merged.header_width = merged.header_width.max(atom.header_width);
+        merged.start_key = merged.start_key.or(atom.start_key);
     }
     merged
 }
@@ -610,9 +621,14 @@ pub fn compute_with_atoms(
         if system.first > 0 && system.first < all[0].len() {
             // Each staff keeps its own clef/key header, built from its
             // own default clef and key (`measurelayout.cpp:2530-2660`).
+            let start_key = all.iter().find_map(|atoms| atoms[system.first].start_key);
             for (staff, atoms) in augmented.iter_mut().enumerate() {
                 if let Some(source) = all.get(staff) {
-                    atoms[system.first] = source[system.first].with_system_header();
+                    let mut source = source[system.first].clone();
+                    if let Some(segment) = start_key {
+                        crate::system_header::drop_start_key(&mut source, segment);
+                    }
+                    atoms[system.first] = source.with_system_header();
                 }
             }
             align_headers(&mut augmented, system.first);
