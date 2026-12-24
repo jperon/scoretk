@@ -58,6 +58,7 @@ mod arpeggios;
 mod articulations;
 pub mod atoms;
 mod barline_width;
+mod beam_up;
 pub mod breaking;
 mod centering;
 mod clef;
@@ -82,6 +83,7 @@ pub mod layout;
 pub mod layout_data;
 pub mod lines;
 pub mod lyrics_audit;
+mod measure_number;
 mod measure_repeat;
 mod mmrest_timesig;
 pub mod omitted;
@@ -101,6 +103,7 @@ mod timesig;
 mod tremolos;
 pub mod tuplet;
 pub mod vertical;
+mod vertical_frames;
 mod voices;
 mod volta;
 
@@ -262,6 +265,15 @@ impl Engraver {
         // first system has to stay clear of their final boxes, so publish
         // them on the spec for the skyline pass.
         spec.descended_credits = credits::layout_credits(&credits, &spec, 0).descended;
+        spec.vertical_frames = vertical_frames::prepare(score, &spec, &atoms, &staffs, options);
+        let mut credits = credits;
+        if !spec.vertical_frames.is_empty() {
+            // Every frame is placed on its own: nothing is left to the title
+            // frame.
+            credits.clear();
+            spec.title_frame_height = 0;
+            spec.descended_credits = Vec::new();
+        }
         // Visibility and the resulting system heights are decided once in
         // `breaking::compute_with_atoms`, before pages are assigned; the
         // skylines below can only widen them.
@@ -282,6 +294,19 @@ impl Engraver {
         let skylines =
             layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits, &canonical_pages);
         vertical::apply_skylines(&mut systems, &skylines, &staffs, &spec);
+        if !spec.vertical_frames.is_empty() {
+            let mut below = spec.clone();
+            below.frame_skyline = true;
+            let skylines = layout::all_skylines(
+                &atoms,
+                &below,
+                &systems,
+                &staffs,
+                &credits,
+                &canonical_pages,
+            );
+            vertical_frames::set_min_tops(&mut systems, &spec, &skylines, &canonical_pages);
+        }
         breaking::repaginate(&mut systems, &spec);
         vertical::distribute_all(&mut systems, &staffs, &spec);
         if options.one_system_per_page {
@@ -293,7 +318,9 @@ impl Engraver {
             spec.page_height = breaking::content_height(&systems, &spec)
                 .clamp(spec.margin_top * 2, spec.page_height);
         }
-        let pages = breaking::page_ranges(&systems, &spec, options.overlap);
+        let mut pages = breaking::page_ranges(&systems, &spec, options.overlap);
+        spec.placed_frames = vertical_frames::place(&spec, &systems);
+        vertical_frames::add_frame_pages(&mut pages, &spec);
         Ok((atoms, systems, pages, spec, staffs, credits))
     }
 

@@ -314,6 +314,8 @@ pub struct Engraving {
     pub tbox_texts: Vec<TboxText>,
     /// Horizontal frames, in score order.
     pub horizontal_frames: Vec<HorizontalFrame>,
+    /// Vertical and text frames, in score order.
+    pub vertical_frames: Vec<super::VerticalFrame>,
 }
 
 /// L5 engraving flags attached to a [`super::ChordRest`].

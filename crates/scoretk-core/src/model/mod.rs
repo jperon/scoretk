@@ -87,6 +87,7 @@ pub mod inventory;
 pub mod layers;
 pub mod lyrics;
 pub mod measure;
+pub mod measure_number;
 pub mod mmrest;
 pub mod notation;
 pub mod note;
@@ -102,6 +103,7 @@ mod style_legacy;
 pub mod text;
 pub mod tremolo_bar;
 pub mod tuplet;
+pub mod vertical_frames;
 
 pub use accidentals::{apply_accidentals, key_alter, AccidentalState};
 pub use annotation::{
@@ -139,6 +141,7 @@ pub use layers::{
 };
 pub use lyrics::{Lyrics, LyricsSyllabic};
 pub use measure::{Measure, MeasureRepeatMark};
+pub use measure_number::{AlignH, MeasureNumberMode, MeasureNumberPlacement};
 pub use mmrest::{derived_mmrest_runs, MultiMeasureRests};
 pub use notation::{
     Arpeggio, ArpeggioType, ChordLineType, Fermata, FermataType, Fingering, Glissando,
@@ -167,6 +170,7 @@ pub use text::{
     TextFormat, TextFragment, DEFAULT_TEXT_FONT, DEFAULT_TEXT_SIZE, MUSICAL_TEXT_FONT,
 };
 pub use tremolo_bar::{TremoloBar, TremoloBarPoint, TremoloBarType};
+pub use vertical_frames::{FrameText, VerticalFrame, VerticalFrameKind, DEFAULT_VBOX_HEIGHT};
 
 #[cfg(test)]
 mod tests;

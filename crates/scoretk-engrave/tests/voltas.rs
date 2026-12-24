@@ -367,6 +367,38 @@ fn repeat68_places_the_open_bracket_at_the_style_and_staff_horizon() {
 }
 
 #[test]
+fn repeat68_tempo_clears_the_volta_bracket() {
+    // `SystemLayout::layoutSystemElements` (`systemlayout.cpp:1328-1338`)
+    // lays the voltas out before the rehearsal marks and tempo texts, so the
+    // metronome marking of measure 1 autoplaces above the bracket instead of
+    // being overprinted by it.
+    let score = witness(include_bytes!("../../../tests/corpus/v4/repeat68.mscx"));
+    let list = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let bracket_top = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Volta)
+        .filter_map(|item| item.bbox(&list))
+        .map(|(_, y0, _, _)| y0)
+        .min()
+        .expect("volta ink");
+    let tempo_bottom = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Tempo)
+        .filter_map(|item| item.bbox(&list))
+        .map(|(_, _, _, y1)| y1)
+        .max()
+        .expect("tempo ink");
+    assert!(
+        tempo_bottom < bracket_top,
+        "the tempo ink must end above the volta bracket: tempo bottom {tempo_bottom}, bracket top {bracket_top}"
+    );
+}
+
+#[test]
 fn repeat66_ends_its_voltas_on_the_repeat_bar_and_the_system_end() {
     let score = witness(include_bytes!("../../../tests/corpus/v4/repeat66.mscx"));
     let list = Engraver::new(&score, PageSpec::from_score(&score))

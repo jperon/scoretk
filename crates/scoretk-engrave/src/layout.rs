@@ -31,8 +31,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    BeamMode, ClefType, Credit, LyricsSyllabic, Placement, RaggedLines, RehearsalFrame, Score,
-    StemDirection,
+    AlignH, BeamMode, ClefType, Credit, LyricsSyllabic, MeasureNumberPlacement, Placement,
+    RaggedLines, RehearsalFrame, Score, StemDirection,
 };
 use scoretk_smufl::{
     anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, text_symbol,
@@ -101,6 +101,15 @@ pub struct PageSpec {
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
     pub descended_credits: Vec<crate::credits::DescendedCredit>,
+    /// Vertical and text frames placed one by one; empty when the score has a
+    /// title frame at most.
+    pub vertical_frames: Vec<crate::vertical_frames::FrameBox>,
+    /// Final positions of `vertical_frames`.
+    pub placed_frames: Vec<crate::vertical_frames::Placed>,
+    /// A screen geometry, which keeps the title frame alone.
+    pub screen: bool,
+    /// Build the skylines that space a system from the frame above it.
+    pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
     pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
@@ -213,6 +222,19 @@ pub struct PageSpec {
     /// `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default italic):
     /// bit 1 of the `FontStyle` mask is italic (`types.h`).
     pub measure_number_font_italic: bool,
+    /// Measure-number selection and layout rules (`styledef.cpp:467-471,
+    /// 1215-1231`; `measure.cpp:556-625`; `measurenumberlayout.cpp`).
+    pub show_measure_number: bool,
+    pub show_measure_number_one: bool,
+    pub measure_number_interval: i32,
+    pub measure_number_system: bool,
+    pub measure_number_placement_mode: MeasureNumberPlacement,
+    pub measure_number_below: bool,
+    pub measure_number_h_placement: AlignH,
+    pub measure_number_align_to_barline: bool,
+    pub measure_number_pos_above: i32,
+    pub measure_number_pos_below: i32,
+    pub measure_number_min_distance: i32,
     /// SMuFL dynamic glyph scale (`dynamicsSize`, 1.0 = natural size). When
     /// present (read from a MuseScore style) the glyph mag is this value
     /// instead of the point-size em formula.
@@ -305,6 +327,10 @@ impl Default for PageSpec {
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
             title_frame_height: 0,
+            vertical_frames: Vec::new(),
+            placed_frames: Vec::new(),
+            screen: false,
+            frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
             staff_distance: 6656,
@@ -357,6 +383,18 @@ impl Default for PageSpec {
             measure_number_font_spatium_dependent: false,
             // `styledef.cpp:1214` (4.7.4): italic.
             measure_number_font_italic: true,
+            // `styledef.cpp:467-471, 1215-1219, 1231`.
+            show_measure_number: true,
+            show_measure_number_one: false,
+            measure_number_interval: 5,
+            measure_number_system: true,
+            measure_number_placement_mode: MeasureNumberPlacement::AboveSystem,
+            measure_number_below: false,
+            measure_number_h_placement: AlignH::Left,
+            measure_number_align_to_barline: true,
+            measure_number_pos_above: -2 * SP,
+            measure_number_pos_below: 2 * SP,
+            measure_number_min_distance: SP / 2,
             dynamics_size: None,
             dynamics_pos_above: DYNAMICS_POS_ABOVE,
             dynamics_pos_below: DYNAMICS_POS_BELOW,
@@ -572,6 +610,17 @@ impl PageSpec {
             rehearsal_mark_font_style: style.rehearsal_mark_font_style,
             measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
             measure_number_font_italic: style.measure_number_font_style & 2 != 0,
+            show_measure_number: style.show_measure_number,
+            show_measure_number_one: style.show_measure_number_one,
+            measure_number_interval: style.measure_number_interval,
+            measure_number_system: style.measure_number_system,
+            measure_number_placement_mode: style.measure_number_placement_mode,
+            measure_number_below: style.measure_number_v_placement == Placement::Below,
+            measure_number_h_placement: style.measure_number_h_placement,
+            measure_number_align_to_barline: style.measure_number_align_to_barline,
+            measure_number_pos_above: (style.measure_number_pos_above_sp * SP as f64) as i32,
+            measure_number_pos_below: (style.measure_number_pos_below_sp * SP as f64) as i32,
+            measure_number_min_distance: (style.measure_number_min_distance_sp * SP as f64) as i32,
             dynamics_size: style.dynamics_size,
             dynamics_pos_above: (style.dynamics_pos_above_sp * SP as f64) as i32,
             dynamics_pos_below: (style.dynamics_pos_below_sp * SP as f64) as i32,
@@ -625,6 +674,10 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            vertical_frames: Vec::new(),
+            placed_frames: Vec::new(),
+            screen: false,
+            frame_skyline: false,
         }
     }
 
@@ -943,6 +996,19 @@ fn set_valid_beam_positions(
 /// (LilyPond `auto-beam-engraver.cc` `set_beaming`, `lyrics_.size() == 1`).
 pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -> Vec<bool> {
     let mut result = vec![false; events.len()];
+    for group in beamed_index_groups(events) {
+        for index in group {
+            result[index] = true;
+        }
+    }
+    result
+}
+
+/// The groups behind [`beamed_flags`]: indices into `events` of each beam
+/// holding at least two chords.
+pub(crate) fn beamed_index_groups(
+    events: &[(u8, BeamMode, bool, usize, bool, bool)],
+) -> Vec<Vec<usize>> {
     // Group indices (into `events`) that belong to the same beam group.
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
@@ -997,21 +1063,17 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -
     if current.len() > 1 {
         groups.push(current);
     }
-    for group in groups {
-        // A group with at least two chords is beamed (no flags). Rests ride
-        // along in a group but never make a lone chord "beamed": counting
-        // them hid the flag width of an isolated eighth followed by rests.
-        let chord_count = group
+    // A group with at least two chords is beamed (no flags). Rests ride
+    // along in a group but never make a lone chord "beamed": counting
+    // them hid the flag width of an isolated eighth followed by rests.
+    groups.retain(|group| {
+        group
             .iter()
             .filter(|&&index| events[index].0 > 0 && !events[index].4)
-            .count();
-        if chord_count >= 2 {
-            for &index in &group {
-                result[index] = true;
-            }
-        }
-    }
-    result
+            .count()
+            >= 2
+    });
+    groups
 }
 
 fn beam_no_continue(mode: BeamMode) -> bool {
@@ -3644,7 +3706,12 @@ fn plan_lyric_lines(
 /// pivot model), laid out at the top of the page.
 /// // Port of `boxlayout.cpp` and `textlayout.cpp`, with the style defaults
 /// of `styledef.cpp` (title centred, subtitle centred, composer right).
-fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
+pub(crate) fn place_credits(
+    out: &mut DisplayList,
+    credits: &[Credit],
+    spec: &PageSpec,
+    page: usize,
+) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
         place_text(
             out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
@@ -4103,6 +4170,9 @@ pub(crate) fn skyline_from_items(
     let mut skyline = Skyline::new();
     for item in items {
         if !include_lyrics && item.kind == ItemKind::Lyrics {
+            continue;
+        }
+        if spec.frame_skyline && crate::vertical_frames::ignored_below_frame(item.kind) {
             continue;
         }
         // Choir brackets, piano braces and instrument names are drawn by
@@ -4580,6 +4650,35 @@ fn is_vocal_instrument(instrument: &scoretk_core::model::Instrument) -> bool {
     }
 }
 
+/// Which directions are laid out in one `place_directions` call. The C++
+/// order (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1276-1362`)
+/// puts rehearsals and tempo texts after the volta brackets, so they must
+/// autoplace against a skyline that already contains the voltas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectionPhase {
+    /// No volta on this staff's system: every direction is laid out in one
+    /// pass before the lyrics, as before. Keeping this path unchanged also
+    /// keeps a score without voltas byte-identical.
+    All,
+    /// Dynamics, expression/staff/system text, harmony, figured bass and the
+    /// hairpin pass, before lyrics and voltas.
+    BeforeVolta,
+    /// Rehearsal marks and tempo texts, after voltas and before markers/jumps.
+    AfterVolta,
+}
+
+fn in_direction_phase(kind: &DirectionKind, phase: DirectionPhase) -> bool {
+    let late = matches!(
+        kind,
+        DirectionKind::Tempo { .. } | DirectionKind::RehearsalMark { .. }
+    );
+    match phase {
+        DirectionPhase::All => true,
+        DirectionPhase::BeforeVolta => !late,
+        DirectionPhase::AfterVolta => late,
+    }
+}
+
 /// Emits the segment annotations of one staff: dynamics below the staff,
 /// centred on the notehead (`dynamicsPlacement` and `centerOnNotehead`,
 /// `styledef.cpp:763,768`), tempo above it (`tempoPlacement`, `:1156`).
@@ -4599,6 +4698,7 @@ fn place_directions(
     base: &Skyline,
     staff_mag: i32,
     staff_start: usize,
+    phase: DirectionPhase,
 ) -> Vec<crate::snapping::Node> {
     // Most text families go through `text_font_em`: with cantus' `lyricSize`
     // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
@@ -4658,38 +4758,44 @@ fn place_directions(
     // always printed. The reader dropped the repeated events from the model,
     // so recover the last label from the preceding measures and draw it at
     // the first event of this system when no new label is printed there.
-    let carried = atoms[..system.first].iter().rev().find_map(|atom| {
-        atom.directions
-            .iter()
-            .rev()
-            .find_map(|direction| match &direction.kind {
-                DirectionKind::Harmony {
+    let carried = if phase != DirectionPhase::AfterVolta {
+        atoms[..system.first].iter().rev().find_map(|atom| {
+            atom.directions
+                .iter()
+                .rev()
+                .find_map(|direction| match &direction.kind {
+                    DirectionKind::Harmony {
+                        text,
+                        grid: true,
+                        chord_changes: true,
+                    } => Some(text.clone()),
+                    _ => None,
+                })
+        })
+    } else {
+        None
+    };
+    if phase != DirectionPhase::AfterVolta {
+        if let (Some(text), Some((event_x, first_event))) = (carried.as_deref(), events.first()) {
+            let first_has_label = atoms[system.first].directions.iter().any(|direction| {
+                direction.segment == first_event.segment
+                    && matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. })
+            });
+            if !first_has_label {
+                out.set_measure(atoms[system.first].ordinal, part);
+                out.set_note(None);
+                place_text_baseline(
+                    out,
+                    ItemKind::Harmony,
                     text,
-                    grid: true,
-                    chord_changes: true,
-                } => Some(text.clone()),
-                _ => None,
-            })
-    });
-    if let (Some(text), Some((event_x, first_event))) = (carried.as_deref(), events.first()) {
-        let first_has_label = atoms[system.first].directions.iter().any(|direction| {
-            direction.segment == first_event.segment
-                && matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. })
-        });
-        if !first_has_label {
-            out.set_measure(atoms[system.first].ordinal, part);
-            out.set_note(None);
-            place_text_baseline(
-                out,
-                ItemKind::Harmony,
-                text,
-                *event_x,
-                y + HARMONY_POS_ABOVE,
-                harmony_em,
-                false,
-                0,
-                staff_mag,
-            );
+                    *event_x,
+                    y + HARMONY_POS_ABOVE,
+                    harmony_em,
+                    false,
+                    0,
+                    staff_mag,
+                );
+            }
         }
     }
     // MuseScore lays out the segment annotations of every measure first
@@ -4725,7 +4831,9 @@ fn place_directions(
     {
         // Stable key: dynamic (0); rehearsal mark sharing a segment with a tempo,
         // so layoutTempoText aligns right of it (tlayout.cpp:5580-5598) (1); rest (2).
-        let mut indices: Vec<usize> = (0..atom.directions.len()).collect();
+        let mut indices: Vec<usize> = (0..atom.directions.len())
+            .filter(|&i| in_direction_phase(&atom.directions[i].kind, phase))
+            .collect();
         indices.sort_by_key(|&i| {
             let d = &atom.directions[i];
             match &d.kind {
@@ -4811,25 +4919,28 @@ fn place_directions(
             }),
     };
     // Trill lines come before every direction
-    // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`).
-    let trills = crate::lines::place_trills(out, &hairpin_page, &base);
-    for skyline in [&mut base, &mut hairpin_base, &mut figured_bass_base] {
-        skyline.merge(skyline_from_items(
-            &out.items[trills.clone()],
-            out,
-            y,
-            spec,
-            true,
-        ));
+    // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`), and
+    // only once: the AfterVolta call finds them already in `out`.
+    if phase != DirectionPhase::AfterVolta {
+        let trills = crate::lines::place_trills(out, &hairpin_page, &base);
+        for skyline in [&mut base, &mut hairpin_base, &mut figured_bass_base] {
+            skyline.merge(skyline_from_items(
+                &out.items[trills.clone()],
+                out,
+                y,
+                spec,
+                true,
+            ));
+        }
     }
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     let mut snapped_nodes = Vec::new();
     // The end of the list is a step of its own, for a system without tempo.
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
-        if at == lines_at {
+        if phase != DirectionPhase::AfterVolta && at == lines_at {
             crate::figured_bass::place_lines(out, &figured, &placed_figures, part, staff_mag, spec);
         }
-        if at == hairpins_at {
+        if phase != DirectionPhase::AfterVolta && at == hairpins_at {
             let start = out.items.len();
             let drawn = crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
             let end = out.items.len();
@@ -5560,6 +5671,7 @@ pub fn build_page_with_skylines(
         .unwrap_or(&[]);
     let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; drawn.len()];
     place_credits(&mut out, credits, spec, page);
+    crate::vertical_frames::draw(&mut out, spec, page);
     let (staff_y, _) = crate::staffs::system_geometry(staffs, spec);
     let lyrics_em = lyric_em(spec);
     // Glissandos are drawn once every system they cross is laid out.
@@ -5608,53 +5720,23 @@ pub fn build_page_with_skylines(
         // bar line right (`setBracketsXPosition(measure->x())`,
         // `systemlayout.cpp:420-442`); instrument names stay.
         let music_left = left + grids.first().map_or(0, |grid| grid.lead);
-        // // Port of `MeasureLayout`/`Measure::showsMeasureNumber`
-        // (`measure.cpp`, `measurelayout.cpp:1327`): irregular measures are
-        // excluded from numbering and do not display a number; the
-        // system-start number (MeasureNumberMode system) goes on the first
-        // *numbered* measure of the system, at its left edge. A normal
-        // first measure starts at `left`; an irregular pickup at system
-        // start shifts the number to the following numbered measure.
-        // `showMeasureNumberOne` is false by default (`styledef.cpp`), so
-        // numbering 0 (the first counted measure of the score or a section)
-        // is suppressed; a negative offset can move later systems to a
-        // negative or zero `Measure::no()`, which must render as its own
-        // `no()+1` value rather than be rejected by a `usize` comparison.
-        let mut number_x = left;
-        let mut measure_x = left;
-        let mut number_atom: Option<&MeasureAtom> = None;
-        for (mi, grid) in grids.iter().enumerate() {
-            let atom = &atoms[0][system.first + mi];
-            if !atom.exclude_from_numbering {
-                number_x = measure_x + grid.lead;
-                number_atom = Some(atom);
-                break;
-            }
-            measure_x += grid.lead + grid.end();
-        }
-        if let Some(atom) = number_atom {
-            if atom.numbering != 0 {
-                let label = alloc::format!("{}", atom.numbering.saturating_add(1));
-                // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
-                // italic): bit 1 of the `FontStyle` mask.
-                place_text_kind_styled(
-                    &mut out,
-                    ItemKind::Text,
-                    &label,
-                    number_x,
-                    sy - 3 * SP,
-                    text_font_em(
-                        spec,
-                        MEASURE_NUMBER_FONT_SIZE,
-                        spec.measure_number_font_spatium_dependent,
-                    ),
-                    false,
-                    spec.measure_number_font_italic,
-                    1,
-                    1024,
-                );
-            }
-        }
+        // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
+        // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
+        // `measurenumberlayout.cpp:33-118`): style rules select every shown
+        // measure of the system and place it over its own measure.
+        crate::measure_number::place_system(
+            &mut out,
+            &crate::measure_number::MeasureNumberLayout {
+                atoms: &atoms[0],
+                system,
+                grids: &grids,
+                spec,
+                staffs,
+                visible,
+                left,
+                sy,
+            },
+        );
         // Decor is defined on the score's staves, not on this system's
         // visible subset: a bracket or spanning bar line whose carrier staff
         // is condensed still belongs to the group of the remaining staves.
@@ -6011,6 +6093,10 @@ pub fn build_page_with_skylines(
                     false,
                 ));
             }
+            let has_volta = position == 0
+                && atoms[0][system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| !atom.voltas.is_empty());
             let nodes = place_directions(
                 &mut out,
                 staff_atoms,
@@ -6024,6 +6110,11 @@ pub fn build_page_with_skylines(
                 &base,
                 staff_mag,
                 staff_start,
+                if has_volta {
+                    DirectionPhase::BeforeVolta
+                } else {
+                    DirectionPhase::All
+                },
             );
             staff_nodes.push(nodes);
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
@@ -6111,11 +6202,7 @@ pub fn build_page_with_skylines(
             // Volta brackets (`SystemLayout::layoutVoltas`,
             // `systemlayout.cpp:952-983`, called at `:1328` before rehearsal
             // marks and tempo texts). `volta.rs` owns the geometry.
-            if position == 0
-                && atoms[0][system.first..system.first + system.count]
-                    .iter()
-                    .any(|atom| !atom.voltas.is_empty())
-            {
+            if has_volta {
                 let measure_xs: Vec<i32> = {
                     let mut x = left;
                     grids
@@ -6150,6 +6237,68 @@ pub fn build_page_with_skylines(
                     spec,
                 };
                 crate::volta::place_system(&mut out, &page, staff_start, Some(system_start));
+            }
+            // Rehearsal marks and tempo texts follow the volta brackets
+            // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1328-1338`):
+            // they autoplace against a skyline that contains the voltas.
+            // Repeating the main directions here would draw them twice, so
+            // this pass only handles tempo and rehearsal marks.
+            let has_late_directions = has_volta
+                && staff_atoms[system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| {
+                        atom.directions.iter().any(|direction| {
+                            in_direction_phase(&direction.kind, DirectionPhase::AfterVolta)
+                        })
+                    });
+            if has_late_directions {
+                let mut late_base = skyline_from_items(
+                    &crate::cross_staff::own_items(
+                        &out.items,
+                        staff_start..out.items.len(),
+                        &moved,
+                    ),
+                    &out,
+                    y,
+                    spec,
+                    true,
+                );
+                crate::cross_staff::merge_moved(
+                    &mut late_base,
+                    &out,
+                    &moved,
+                    position,
+                    y,
+                    spec,
+                    true,
+                );
+                if position == 0 {
+                    late_base.merge(skyline_from_items(
+                        &out.items[system_start..staff_start],
+                        &out,
+                        y,
+                        spec,
+                        false,
+                    ));
+                }
+                let late_nodes = place_directions(
+                    &mut out,
+                    staff_atoms,
+                    system,
+                    &events,
+                    &grids,
+                    left,
+                    y,
+                    part,
+                    spec,
+                    &late_base,
+                    staff_mag,
+                    staff_start,
+                    DirectionPhase::AfterVolta,
+                );
+                if let Some(nodes) = staff_nodes.last_mut() {
+                    nodes.extend(late_nodes);
+                }
             }
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
