@@ -112,6 +112,9 @@ pub struct PageSpec {
     pub placed_frames: Vec<crate::vertical_frames::Placed>,
     /// A screen geometry, which keeps the title frame alone.
     pub screen: bool,
+    /// Page headers and footers, when the `header_footer` engraving option
+    /// is on and the page is in page mode.
+    pub header_footer: Option<crate::header_footer::HeaderFooter>,
     /// Build the skylines that space a system from the frame above it.
     pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
@@ -340,6 +343,7 @@ impl Default for PageSpec {
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
+            header_footer: None,
             frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
@@ -695,6 +699,7 @@ impl PageSpec {
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
+            header_footer: None,
             frame_skyline: false,
         }
     }
@@ -6589,6 +6594,9 @@ pub fn build_page_with_skylines(
     }
     let glissando_em = text_font_em(spec, crate::glissandos::FONT_SIZE, true);
     crate::glissandos::place(&mut out, &glissandos, glissando_em);
+    // Headers/footers are page-level texts, after the systems in
+    // `Page::scanElements` (`dom/page.cpp:95-110`).
+    crate::header_footer::draw(&mut out, spec, page);
     (out, skylines)
 }
 

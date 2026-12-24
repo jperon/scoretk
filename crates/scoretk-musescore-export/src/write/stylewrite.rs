@@ -684,6 +684,9 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         defaults.volta_min_distance_sp,
     );
 
+    // Header/footer/copyright/page-number styles (`style_header_footer.rs`).
+    super::style_header_footer::write_header_footer_properties(xml, style);
+
     // `musicalTextFont` (`styledef.cpp:591`) is not written: see the function
     // documentation.
 }

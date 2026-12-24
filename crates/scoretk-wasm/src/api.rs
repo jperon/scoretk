@@ -186,6 +186,8 @@ export interface EngraveOptions {
   systemMaxPerPage?: number;
   /** Transposition Verovio en demi-tons signés. */
   transpose?: number;
+  /** En-têtes, pieds de page, copyright et numéros de page du style (mode page). Absent : SVG identique. */
+  headerFooter?: boolean;
 }
 
 /** Partition gravée : une seule lecture, plusieurs pages, reprise en place. */

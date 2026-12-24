@@ -111,6 +111,46 @@ const V302: &[(&str, &str)] = &[
     ("lyricistFontSize", "10"),
     ("frameFontSize", "10"),
     ("footerFontSize", "9"),
+    // `legacy-style-defaults-v302.mss:355-370,937-992`: unlike v1-v3 the
+    // page number is in the header (11 pt bold), the footer keeps only the
+    // copyright (9 pt) and both offsets differ.
+    ("showHeader", "1"),
+    ("headerFirstPage", "0"),
+    ("headerOddEven", "1"),
+    ("evenHeaderL", "$p"),
+    ("evenHeaderC", ""),
+    ("evenHeaderR", ""),
+    ("oddHeaderL", ""),
+    ("oddHeaderC", ""),
+    ("oddHeaderR", "$p"),
+    ("showFooter", "1"),
+    ("footerFirstPage", "1"),
+    ("footerOddEven", "1"),
+    ("evenFooterL", ""),
+    ("evenFooterC", "$:copyright:"),
+    ("evenFooterR", ""),
+    ("oddFooterL", ""),
+    ("oddFooterC", "$:copyright:"),
+    ("oddFooterR", ""),
+    ("headerFontSize", "11"),
+    ("headerFontStyle", "1"),
+    ("headerLineSpacing", "1"),
+    ("headerFontSpatiumDependent", "0"),
+    ("headerOffset", "0,0"),
+    ("footerFontStyle", "0"),
+    ("footerLineSpacing", "1"),
+    ("footerFontSpatiumDependent", "0"),
+    ("footerOffset", "0,5"),
+    ("copyrightFontSize", "9"),
+    ("copyrightFontStyle", "0"),
+    ("copyrightLineSpacing", "1"),
+    ("copyrightFontSpatiumDependent", "0"),
+    ("copyrightOffset", "0,5"),
+    ("pageNumberFontSize", "11"),
+    ("pageNumberFontStyle", "1"),
+    ("pageNumberLineSpacing", "1"),
+    ("pageNumberFontSpatiumDependent", "0"),
+    ("pageNumberOffset", "0,0"),
     ("hairpinHeight", "1.15"),
     ("barNoteDistance", "1.3"),
     ("minMeasureWidth", "5"),
@@ -131,19 +171,27 @@ impl StyleSettings {
     /// by [`super::HairpinPositions::for_msc_version`].
     pub fn for_msc_version(version: u32) -> Self {
         let major = version / 100;
-        if major >= 4 {
-            return Self::for_version(major);
-        }
-        let layers: &[&[(&str, &str)]] = match version {
-            0..=114 => &[UP_TO_301, V1],
-            115..=206 => &[UP_TO_301, V2],
-            207..=301 => &[UP_TO_301, V3],
-            _ => &[V302],
+        let mut style = if major >= 4 {
+            Self::for_version(major)
+        } else {
+            let layers: &[&[(&str, &str)]] = match version {
+                0..=114 => &[UP_TO_301, V1],
+                115..=206 => &[UP_TO_301, V2],
+                207..=301 => &[UP_TO_301, V3],
+                _ => &[V302],
+            };
+            let mut style = Self::for_version(3);
+            for (name, value) in layers.iter().flat_map(|layer| layer.iter()) {
+                style.set_value(name, value);
+            }
+            style
         };
-        let mut style = Self::for_version(3);
-        for (name, value) in layers.iter().flat_map(|layer| layer.iter()) {
-            style.set_value(name, value);
+        // `rw/compat/compatutils.cpp:180-181`: before 4.4 the copyright and
+        // page-number styles follow the header/footer styles.
+        if version < 440 {
+            style.map_header_footer_styles();
         }
+        style.apply_legacy_page_number_rules(version);
         style
     }
 }
