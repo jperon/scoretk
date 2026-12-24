@@ -158,3 +158,44 @@ pub(crate) fn layout(main: &'static str, bracket: AccidentalBracket, padding: i3
         bbox,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accidentals::{glyph_box, glyph_shape};
+
+    #[test]
+    fn a_plain_accidental_keeps_the_same_shape_and_bbox_as_before() {
+        for name in [
+            "accidentalFlat",
+            "accidentalNatural",
+            "accidentalSharp",
+            "accidentalDoubleFlat",
+            "accidentalDoubleSharp",
+            "accidentalNaturalFlat",
+            "accidentalNaturalSharp",
+            "accidentalTripleFlat",
+            "accidentalTripleSharp",
+        ] {
+            let layout = layout(name, AccidentalBracket::None, 179);
+            assert_eq!(layout.shape, glyph_shape(name), "{name}");
+            assert_eq!(layout.bbox, glyph_box(name), "{name}");
+            assert_eq!(layout.glyphs, [PlacedGlyph { name, x: 0 }], "{name}");
+        }
+    }
+
+    #[test]
+    fn brackets_follow_the_tlayout_advances_and_padding() {
+        let padding = 179;
+        let layout = layout("accidentalFlat", AccidentalBracket::Parenthesis, padding);
+        let left = layout.glyphs[0];
+        let main = layout.glyphs[1];
+        let right = layout.glyphs[2];
+        assert_eq!(left.name, "accidentalParensLeft");
+        assert_eq!(main.name, "accidentalFlat");
+        assert_eq!(right.name, "accidentalParensRight");
+        assert_eq!(left.x, 0);
+        assert_eq!(main.x, advance("accidentalParensLeft") + padding);
+        assert_eq!(right.x, main.x + advance("accidentalFlat") + padding);
+    }
+}

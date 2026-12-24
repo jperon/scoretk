@@ -5903,8 +5903,9 @@ Remaining gaps and limits:
   their mid-measure clef change, not their accidentals or offset head.
 - Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
   `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
-  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
-  stacking offsets; clef, key and time signature → accidental paddings.
+  `alignOffsetOctaveAccidentals`; microtones; user stacking offsets; clef, key
+  and time signature → accidental paddings. Parentheses and brackets are drawn
+  since section 94.
 - Approximations: stem length taken as 3.5 sp and rests at their default line
   in the shapes. Chords moved to another staff take no part in the spacing.
   Offset heads on the left side are not compared by height.
@@ -5923,3 +5924,58 @@ natural or overflowing are unchanged. On the six pages of `moonlight` every
 staff ends at x + width = 130984 (before: 130861 to 130981). The springs
 keep their proportional stretch: MuseScore's pre-tension ordering is still not
 ported.
+
+## 94. Composite accidentals, brackets and parentheses
+
+- **Glyphes** : `accidentalNaturalFlat`, `accidentalNaturalSharp`,
+  `accidentalTripleFlat`, `accidentalTripleSharp`, `accidentalParensLeft/Right`
+  et `accidentalBracketLeft/Right` sont dans le sous-ensemble SMuFL (sélection
+  par la famille `accidental`, cités expressément dans
+  `scripts/gen-smufl-subset.py`). Noms vérifiés dans `dom/accidental.cpp:58-61`
+  et `rendering/score/tlayout.cpp:553-558` ; les huit glyphes existent dans
+  Leland 4.7.4. Les variantes composées `accidentalFlatParens` &c. sont des
+  ligatures de la police, absentes de la table CFF autonome : MuseScore ne les
+  trouve pas et passe lui aussi par trois glyphes.
+- **Empilement** (`src/accidentals.rs`) : `accidental_name` rend désormais les
+  types composés et triples ; `Kind` distingue les neuf types dessinés et chaque
+  règle de `rendering/score/accidentalslayout.cpp` compare le type exact
+  (`FLAT`/`FLAT2` pour les biseaux de bémol `:779-786`, `SHARP` seul pour le
+  dégagement des lignes supplémentaires `:789-793`, `NATURAL`/`SHARP` pour
+  `kerningLimitationsIntoChord` `:775-782`, `SHARP`/`SHARP` pour
+  `verticalPadding` `:1153-1157`, etc.). `isExceptionOfFourth` renonce au
+  kerning de quarte si l'un des signes est un crochet carré à taille pleine
+  (`:883-886`) ; `additionalPaddingForVerticals` exige un bécarre sans
+  parenthèse ni crochet (`:930-936`).
+- **Parenthèses et crochets** (`src/accidental_glyph.rs`, portage de
+  `TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:521-618`) : un
+  accidentale devient jusqu'à trois glyphes, crochet gauche à x=0, signe à
+  `advance(gauche) + bracketedAccidentalPadding`, crochet droit à
+  `advance(signe) + bracketedAccidentalPadding` (`:575-615`). La forme de
+  collision réserve le signe avec ses découpes et les crochets par leur boîte
+  (`:585, 600-604`), donc la largeur réservée en découpe (placements, gravures
+  `side_shapes.rs`, `grace.rs`, `arpeggios.rs` et `PageSpec`) inclut les
+  parenthèses. `bracketedAccidentalPadding` (0.175 sp, `styledef.cpp:245`,
+  0 dans les défauts hérités v1–v301, 0.175 dès v302) est lu, écrit et testé
+  dans `StyleSettings`, `stylewrite.rs` et `style_round_trip.rs`. Le modèle
+  sépare `bracket` et `parentheses` là où MuseScore a un seul
+  `AccidentalBracket` (`dom/accidental.h:218-223`) ; `<bracket>` du `.mscx`
+  est relu selon l'énumération (1 = parenthèses, 2 = crochets,
+  `rw/read410/tread.cpp:1742-1746`) et réécrit de même.
+- **`omitted.rs`** : les altérations composées, triples et leurs
+  parenthèses/crochets ne sont plus déclarés perdus ; `Other(_)` reste perdu et
+  signalé, avec ses crochets.
+- **Limites** : `AccidentalBracket::BRACE` (déprécié en amont) n'est pas
+  représenté ; les parenthèses autour de la tête de note ne sont pas dessinées
+  et n'éteignent donc pas les crochets de l'altération
+  (`parentNoteHasParentheses`, `tlayout.cpp:580`) ; les altérations des
+  ornements et des trilles gardent le seul glyphe principal ; les microtones
+  restent hors sous-ensemble.
+- **Contrôles** : `tests/accidentals.rs` couvre les quatre genres composés et
+  triples, les parenthèses et crochets (trois glyphes ordonnés) et un
+  empilement de bémols à la quarte entre parenthèses ; les tests unitaires de
+  `accidental_glyph.rs` vérifient que sans crochet la forme et la boîte des
+  neuf signes sont identiques à l'octet près (`glyph_shape`/`glyph_box`), ce qui
+  conserve l'empilement des autres altérations de `moonlight`. Rendu comparé à
+  `moonlight-3.svg` (mesure 35, premier `accidentalNaturalSharp` visible, même
+  empilement) et à un fichier d'essai parenthèses/crochets rendu par `mscore`
+  4.7.4.

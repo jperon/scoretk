@@ -179,6 +179,10 @@ mod tests {
         assert_eq!(style(301).volta_offset_y_sp, 1.9);
         assert_eq!(style(302).volta_hook_sp, 2.2);
         assert_eq!(style(302).volta_line_width_sp, 0.11);
+        // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
+        // and the 4.x defaults write 0.175.
+        assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);
+        assert_eq!(style(302).bracketed_accidental_padding_sp, 0.175);
     }
 
     #[test]
