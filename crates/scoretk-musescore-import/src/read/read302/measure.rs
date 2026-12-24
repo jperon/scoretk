@@ -369,6 +369,7 @@ fn read_clef(reader: &mut Reader, ctx: &VoiceCtx, node: &Node) {
     } else if clef.transposed == ClefType::Invalid {
         clef.transposed = clef.concert;
     }
+    clef.show_courtesy = shows_courtesy(node, "showCourtesyClef");
 
     // Avant 4.1, l'en-tête de mesure est deviné (`readVoice`) : au début de la
     // mesure, la première clef d'une voix est une clef d'en-tête même si une
@@ -411,6 +412,14 @@ fn read_clef(reader: &mut Reader, ctx: &VoiceCtx, node: &Node) {
         .set_element(ctx.track, SegmentItem::Clef(clef));
 }
 
+/// `Pid::SHOW_COURTESY` (`showCourtesySig`) and `showCourtesyClef`
+/// (`rw/read400/tread.cpp:1222, 2572, 4070`), true when absent.
+fn shows_courtesy(node: &Node, name: &str) -> bool {
+    node.child(name)
+        .and_then(Node::int_text)
+        .is_none_or(|value| value != 0)
+}
+
 fn read_key_sig(reader: &mut Reader, ctx: &VoiceCtx, node: &Node) {
     let key_visible = node
         .child("visible")
@@ -420,6 +429,7 @@ fn read_key_sig(reader: &mut Reader, ctx: &VoiceCtx, node: &Node) {
     let mut mode = KeyMode::Unknown;
     let mut valid = false;
     let mut courtesy = false;
+    let show_courtesy = shows_courtesy(node, "showCourtesySig");
 
     for child in node.children() {
         match child.name() {
@@ -460,6 +470,7 @@ fn read_key_sig(reader: &mut Reader, ctx: &VoiceCtx, node: &Node) {
         transposed_key: written,
         mode,
         courtesy: announce,
+        show_courtesy,
         visible: key_visible,
     };
     segment_mut(&mut reader.score.measures[ctx.measure], kind, ctx.tick)
@@ -468,6 +479,7 @@ fn read_key_sig(reader: &mut Reader, ctx: &VoiceCtx, node: &Node) {
 
 fn read_time_sig(reader: &mut Reader, ctx: &VoiceCtx, node: &Node, irregular: bool) {
     let mut time_sig = TimeSig::new(4, 4);
+    time_sig.show_courtesy = shows_courtesy(node, "showCourtesySig");
     let mut subtype = None;
     let mut stretch_numerator = None;
     let mut stretch_denominator = None;

@@ -185,8 +185,18 @@ fn collect_systems_leading(
         let mut fixed_extra = 0;
         let mut minimum_sum = 0;
         let mut stretch_sum = 0;
+        // The generated header takes over a key signature standing at the
+        // start of the measure that opens the system.
+        let opening = atoms[first].start_key.filter(|_| first > 0).map(|key| {
+            let mut atom = atoms[first].clone();
+            crate::system_header::drop_start_key(&mut atom, key.segment);
+            atom
+        });
         while first + count < atoms.len() {
-            let atom = &atoms[first + count];
+            let atom = match &opening {
+                Some(opening) if count == 0 => opening,
+                _ => &atoms[first + count],
+            };
             // A frame is a measure base of its own (`collectSystem`,
             // `systemlayout.cpp:165-206`): in front of the next measure it
             // stays in this system if it fits, even when that measure does
@@ -265,13 +275,17 @@ fn collect_systems_leading(
             // incompressible minima must still fit, and the scale needed on
             // the remaining springs must stay `>= SQUEEZE_FLOOR`: a measure
             // that only fits by crushing the lyrics does not join.
-            let over = width + break_width > printable;
+            // A candidate last measure also carries its courtesy signs,
+            // removed again when another measure joins (`systemlayout.cpp:
+            // 176-190, 225-240`).
+            let tail = crate::courtesy::system_end_extra(atom);
+            let over = width + break_width + tail > printable;
             let (fixed, minimum, spring) = crate::layout::stretch_budget(atom);
             let proj_fixed_extra =
                 fixed_extra + (fixed + header).max(0) + bar + lead + atom.frame_after;
             let proj_minimum_sum = minimum_sum + minimum;
             let proj_stretch_sum = stretch_sum + spring;
-            let proj_available = printable - proj_fixed_extra - proj_minimum_sum;
+            let proj_available = printable - proj_fixed_extra - proj_minimum_sum - tail;
             let last_measure = first + count == atoms.len() - 1;
             let squeezable = last_measure
                 && proj_available >= 0
@@ -295,6 +309,9 @@ fn collect_systems_leading(
                 break;
             }
         }
+        let tail = crate::courtesy::system_end_extra(&atoms[first + count - 1]);
+        width += tail;
+        fixed_extra += tail;
         // // Port of `SystemLayout::shouldBeJustified`
         // (`systemlayout.cpp:459-489`): a system whose natural width is
         // below `lastSystemFillLimit` of the target width is justified
@@ -627,6 +644,10 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.page_break |= atom.page_break;
         merged.section_break |= atom.section_break;
         merged.header_width = merged.header_width.max(atom.header_width);
+        merged.start_key = merged.start_key.or(atom.start_key);
+        merged.trailer = atom.trailer;
+        merged.end_clef = merged.end_clef.or(atom.end_clef);
+        merged.hidden_clef = merged.hidden_clef.or(atom.hidden_clef);
     }
     merged
 }
@@ -720,13 +741,31 @@ pub fn compute_with_atoms(
         if system.first > 0 && system.first < all[0].len() {
             // Each staff keeps its own clef/key header, built from its
             // own default clef and key (`measurelayout.cpp:2530-2660`).
+            let start_key = all
+                .iter()
+                .find_map(|atoms| atoms[system.first].start_key)
+                .map(|key| key.segment);
             for (staff, atoms) in augmented.iter_mut().enumerate() {
                 if let Some(source) = all.get(staff) {
-                    atoms[system.first] = source[system.first].with_system_header();
+                    let mut source = source[system.first].clone();
+                    if let Some(segment) = start_key {
+                        crate::system_header::drop_start_key(&mut source, segment);
+                    }
+                    atoms[system.first] = source.with_system_header();
                     atoms[system.first].frame_lead = leads[system.first];
                 }
             }
             align_headers(&mut augmented, system.first);
+        }
+    }
+    for system in &systems {
+        for measure in system.first..system.first + system.count {
+            for atoms in augmented.iter_mut() {
+                crate::courtesy::settle(
+                    &mut atoms[measure],
+                    measure + 1 == system.first + system.count,
+                );
+            }
         }
     }
     // Share every staff's segment grid: a lyric spacing demand added on

@@ -34,6 +34,8 @@ pub(super) fn read_frame(element: &Element, measure: usize) -> VerticalFrame {
     };
     if element.name == "TBox" {
         frame.kind = VerticalFrameKind::Text;
+        // `TBox::propertyDefault(BOX_HEIGHT)` is 1_sp (`dom/box.cpp:1052-1060`).
+        frame.height = 1.0;
     }
     for child in &element.children {
         let value = || child.text().trim().parse::<f64>().ok();

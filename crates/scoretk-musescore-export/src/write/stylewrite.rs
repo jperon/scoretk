@@ -55,6 +55,50 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.page_printable_width_in,
         defaults.page_printable_width_in,
     );
+    // `styledef.cpp:483-487`.
+    bool_if_changed(
+        xml,
+        "genCourtesyTimesig",
+        style.gen_courtesy_timesig,
+        defaults.gen_courtesy_timesig,
+    );
+    bool_if_changed(
+        xml,
+        "genCourtesyKeysig",
+        style.gen_courtesy_keysig,
+        defaults.gen_courtesy_keysig,
+    );
+    bool_if_changed(
+        xml,
+        "genCourtesyClef",
+        style.gen_courtesy_clef,
+        defaults.gen_courtesy_clef,
+    );
+    int_if_changed(
+        xml,
+        "keySigCourtesyBarlineMode",
+        style.keysig_courtesy_barline_mode,
+        defaults.keysig_courtesy_barline_mode,
+    );
+    int_if_changed(
+        xml,
+        "timeSigCourtesyBarlineMode",
+        style.timesig_courtesy_barline_mode,
+        defaults.timesig_courtesy_barline_mode,
+    );
+    // `styledef.cpp:711-712`.
+    int_if_changed(
+        xml,
+        "keySigNaturals",
+        style.keysig_naturals.value(),
+        defaults.keysig_naturals.value(),
+    );
+    bool_if_changed(
+        xml,
+        "keySigShowNaturalsChangingSharpsFlats",
+        style.keysig_show_naturals_changing_sharps_flats,
+        defaults.keysig_show_naturals_changing_sharps_flats,
+    );
     // `styledef.cpp:52-59`.
     number_if_changed(
         xml,

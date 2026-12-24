@@ -5461,6 +5461,73 @@ Tests : `breaking::tests::a_section_break_ends_the_system`,
 `layout::tests::negative_measure_number_is_drawn_with_its_sign`, et
 `tests::a_system_after_a_section_break_uses_long_instrument_names` (lib.rs).
 
+## 85. Signes de rappel en fin de système, armure non redoublée
+
+Règles portées (MuseScore 4.7.4, `src/engraving/`) :
+
+- **En-tête** (`measurelayout.cpp:2597-2685`, `addHeaderKeySig`) : l'armure
+  placée au début de la mesure qui ouvre un système *devient* celle de
+  l'en-tête, elle n'est plus redessinée dans la mesure (`system_header.rs`).
+  La métrique n'est pas générée en en-tête, donc pas de doublement pour elle.
+- **Rappel d'armure et de métrique** (`measurelayout.cpp:1591-1749`,
+  `2774-2810`, module `courtesy.rs`) : après la barre de la dernière mesure du
+  système, armure puis métrique de la mesure suivante. Conditions :
+  `genCourtesyKeysig` / `genCourtesyTimesig`, `showCourtesy` du signe
+  (`<showCourtesySig>`), pas de saut de section (`LayoutBreak::showCourtesy`
+  faux par défaut, `layoutbreak.cpp:55`), une mesure suivante. Barre double
+  selon `keySigCourtesyBarlineMode` (défaut : double avant un rappel) et
+  `timeSigCourtesyBarlineMode` (défaut : simple), seulement à la place d'une
+  barre simple. Marge finale `systemTrailerRightMargin` 0,5 sp
+  (`styledef.cpp:188`).
+- **Bécarres** (`tlayout.cpp:3503-3606`, `key_naturals.rs`) : affichés si
+  `keySigNaturals != NONE` ou si la nouvelle armure est do majeur / la mineur
+  (`t1 == 0`), et si l'ancienne armure n'est pas vide et que les deux armures
+  gardent le même signe ou que `keySigShowNaturalsChangingSharpsFlats` est
+  vrai. Ce sont les altérations de l'ancienne armure moins celles déjà
+  employées par la nouvelle du même signe (`key2accidentals`). Ordre : avant
+  la nouvelle armure si `BEFORE` ou changement de signe, après si `AFTER` et
+  même signe. La règle vaut pour l'armure de mesure, l'en-tête et le rappel ;
+  l'en-tête ne dessine des bécarres que si aucun rappel ne les a annoncés
+  (`prevTrailerCourtesy`). `keySigNaturals` vaut NONE par défaut
+  (`styledef.cpp:711`, enum `types.h:1013-1017`),
+  `keySigShowNaturalsChangingSharpsFlats` vrai (`styledef.cpp:712`) ; les
+  fichiers 1.x reçoivent BEFORE (`legacy-style-defaults-v1.mss:418`), les
+  suivants NONE. Dessin et largeurs (mesure, en-tête, rappel) passent par
+  `key_naturals::Rule::plan` et `key_naturals::key_width`.
+  Témoins : `voices` mesure 7 (un dièse vers trois bémols) ne dessine plus que
+  trois bémols comme la référence ; `copypaste_parts` mesure 3 garde ses
+  quatre bécarres ; `keysig_78216` aucun bécarre ; `layout_elements` garde
+  son rappel d'armure.
+- **Clefs** (`segmentlayout.cpp:42-48`, `clef.cpp:110-117`) : tout changement
+  de clef est à `smallClefMag` 0,8 ; la clef de fin de système est retirée
+  sans `genCourtesyClef` / `<showCourtesyClef>`, et toujours après la dernière
+  mesure ou avant un saut de section (`setClefSegVisibility`,
+  `measurelayout.cpp:1751-1809`).
+
+La largeur du rappel (ou la place rendue par une clef retirée) entre dans le
+choix de la coupure pour la seule mesure candidate à terminer le système
+(`systemlayout.cpp:176-190, 225-240, 400-408`).
+
+`keysig_78216` n'a aucun rappel en référence : les sauts de section sont portés
+par les `<HBox>` qui suivent, et `Measure::sectionBreakElement()`
+(`dom/measure.cpp:2082-2095`) les inclut.
+
+Limites :
+
+- une métrique identique à celle en vigueur n'est pas regravée par le
+  graveur, donc pas rappelée non plus ;
+- une clef placée au tick 0 de la mesure suivante (et non à la fin de la
+  précédente) n'est pas traitée comme rappel (`clefSeg` de repli,
+  `measurelayout.cpp:1762-1764`) ;
+- `clef-1` : MuseScore dessine la clef d'en-tête puis la petite clef placée au
+  tick 0 ; nous ne dessinons que la seconde, en en-tête et en grand
+  (`initial_clef`, antérieur à ce lot) ;
+- la lecture 3.x (`read302`, armure) traite une balise `showCourtesy` comme
+  `isCourtesy`, que 4.7.4 ne lit pas ; non modifié ;
+- les armures personnalisées (`KeySig::isCustom`, `tlayout.cpp:3494-3600`)
+  ne sont pas portées par le graveur ; seuls les bécarres des armures
+  tonales suivent la règle.
+
 ## 86. Cadres horizontaux (`<HBox>`, engrave-hbox)
 
 Règle (C++ 4.7.4) :
@@ -5804,61 +5871,6 @@ Measures (top staff line in sp, MuseScore / ours): `repeat01` 26.81/26.93,
 Tests: `crates/scoretk-engrave/tests/vertical_frames.rs`, and the unit tests of
 `read302/vframe.rs` and `read4xx/vframe.rs`.
 
-## 93. Accidental stacking and spacing (engrave-accidentals)
-
-Rule, in two parts (MuseScore 4.7.4):
-
-- Stacking (`src/accidentals.rs`, `rendering/score/accidentalslayout.cpp`): the
-  accidentals of all chords of one tick on a staff are ordered and stacked into
-  columns, kerning on the SMuFL cut-outs. `accidentalDistance` is read from the
-  style (0.25 sp, 0.22 in legacy defaults).
-- Spacing (`src/side_shapes.rs`, `horizontalspacing.cpp:1216-1283`,
-  `paddingtable.cpp:57-152, 246`): accidentals are on the left side of their
-  segment and count only against what precedes at the same height (0.1 sp
-  vertical clearance). Their width is no longer added to the right of the head.
-  A measure opening on a sign puts its left edge `barAccidentalDistance` after
-  the bar line (`horizontalspacing.cpp:1185-1215`). A head offset by a voice
-  collision widens its own shape instead of the whole segment. Minimum and drawn
-  widths go through the same atoms.
-
-Measures on `moonlight` (sp): page 1 system widths are all within 0.3 of the
-reference; page 2 measures 1-10 within 0.5 (they were up to 1.5 off). Witness
-oracle (3 files), before stacking/after spacing: measure widths within 0.1 sp
-5/27 → 7/27, mean error 1.108 → 1.071 sp, note x mean error 1.022 → 0.981 sp.
-The staff-gap figures of `compare.py` moved (2.1 → 6.4 sp) although the staff
-tops are identical outside page 2: it groups systems by their right end rounded
-to 0.1 sp, and ours vary by up to 0.1 sp from one system to another.
-
-Remaining gaps and limits:
-
-- Measure 25 of `moonlight` still shares the system of 23-24: the three natural
-  widths sum to about 119.9 sp for 121.5 printable, so MuseScore's are larger.
-  Cause not identified.
-- Measures 38, 63 and 65 are still 2.3-2.5 sp too wide: the excess is around
-  their mid-measure clef change, not their accidentals or offset head.
-- Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
-  `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
-  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
-  stacking offsets; clef, key and time signature → accidental paddings.
-- Approximations: stem length taken as 3.5 sp and rests at their default line
-  in the shapes. Chords moved to another staff take no part in the spacing.
-  Offset heads on the left side are not compared by height.
-
-### Exact width of justified systems
-
-`justifySystem` (`horizontalspacing.cpp:185-212`) shares
-`targetSystemWidth - curSysWidth` among the springs in floating point
-(`stretchSegmentsToWidth`, `:1087-1111`): every justified system ends at the
-same x. Here the truncated scale and the per-segment truncation lost up to
-120/1024 sp, different from one system to the next, which split the systems
-`compare.py` groups by their right end (the staff-gap jump noted above).
-`src/justify.rs` now hands out the remainder from running totals, up to
-`SystemPlan::justify_to` (printable width less trailing frames); systems left
-natural or overflowing are unchanged. On the six pages of `moonlight` every
-staff ends at x + width = 130984 (before: 130861 to 130981). The springs
-keep their proportional stretch: MuseScore's pre-tension ordering is still not
-ported.
-
 ## 91. Text lines
 
 Port of MuseScore 4.7.4 `TLayout::layoutLine` (`tlayout.cpp:4666-4754`),
@@ -5942,3 +5954,177 @@ Limits:
   measures are 0.16 sp wider than the reference, so a start point spanning
   two measures is 0.37 sp from the reference relative to the *end* bar
   (0.13 sp relative to its own start bar).
+
+## 92. Slur collision avoidance
+
+Port complet de l'évitement de collisions des liaisons d'expression
+(`SlurTieLayout::computeBezier(SlurSegment*)`, `avoidCollisions` et leurs
+auxiliaires) dans `crates/scoretk-engrave/src/slur_collisions.rs`.
+
+- **Source** (`rendering/score/slurtielayout.cpp:888-1476, 2723-2887`) :
+  `adjustEndPoints` (recadrage des extrémités hors des marges de lignes de
+  portée) avant et après la boucle ; repère tourné, `computeShoulderHeight`,
+  points de contrôle par défaut ; `avoidCollisions` : 20 points le long de la
+  Bézier de dégagement (`computeArcClearance`), 19 rectangles en sections
+  gauche/milieu/droite, 30 itérations au plus, itérations paires qui
+  déplacent les points de contrôle (`SHAPE_PREFER_CENTER_FACTOR` 2),
+  impaires qui déplacent les extrémités (`computeAdjustmentBalance`,
+  `computeAdjustmentStep`, réduction d'inclinaison à 5° au-delà de 8 sp),
+  puis les deux règles « non-ugliness » (hauteur relative et tangente).
+  `getSegmentShapes`/`getSegmentShape` : segments de la liaison (premier
+  `ChordRest` du système si l'extrémité est coupée par un saut de système,
+  dernier segment sinon), exclusions (éléments du `startCR`, articulations du
+  `endCR`, autres voix au même tick, voix intérieures, altérations
+  d'ornement des extrémités, éléments déplacés sur une autre portée),
+  `addMinClearanceToShapes` (note 0,4 sp, articulation/ornement 0,2 sp, reste
+  0,1 sp, sans marge sur les éléments dont le parent est le `ChordRest`
+  d'extrémité) et `hasArticulationAbove` (signe non proche ou ornement du
+  côté de la liaison). L'arithmétique est en `f64` avec seulement
+  `+ - × ÷` (racine par Newton), donc identique sur toutes les plateformes.
+- **Ancres** (`slurPos`, `slurtielayout.cpp:568, 704`) : le curseur de
+  `resolve` (`curves.rs`) plaçait les extrémités côté tête au bord du
+  glyphe (`head_right`/`head_left`) et à 0,5 sp du centre ; il les place
+  maintenant au centre de la tête (`hw / 2 + bboxXShift`,
+  `dom/note.cpp:1102-1106`) et à 0,9 sp, comme la référence 4.7.4. Les
+  liaisons de prolongation gardent leur code (bords et 0 sp) et restent
+  inchangées à l'octet.
+- **Obstacles** : les boîtes viennent des `DisplayItem` déjà posés pour le
+  système (têtes, altérations, points, hampes à leur largeur, crochets,
+  silences, trémolos) et des signes déjà placés (`EventSigns`, articulations
+  et ornements) ; les hampes déplacées sur une autre portée sont ignorées
+  comme dans `Segment::createShape(staffIdx)`. Les ligatures ne sont pas
+  dans `Segment::staffShape` en 4.7.4 : elles ne sont volontairement pas
+  ajoutées. Quand la liste d'affichage est vide (tests unitaires directs de
+  `place_system`), têtes et hampes sont reconstruites depuis les atomes.
+  Le résultat est rendu dans le `DisplayItem::Curve` de la liaison : la
+  ligne d'horizon, le dégagement des articulations (`clear_slurs`) et
+  `PlacedSlur` voient donc les extrémités déplacées.
+- **Limites** : les liaisons (formes de `Tie` de `getSegmentShape`), la
+  seconde portée des liaisons croisées (`crossStaffSlur`), les boîtes des
+  clefs/chiffres de mesure/armures et la magnitude de portée ne sont pas
+  prises en compte ; `stemFloated` et `isEndPointsEdited` sont supposés
+  faux (pas de poignées éditées dans le modèle). L'inclinaison des hampes
+  est celle du graveur : sur les arpèges cross-staff des mesures 31, 32 et 34
+  de `moonlight`, nos hampes/ligatures sont plus hautes que celles de
+  MuseScore 4.7.4, ce qui décale un peu la courbe.
+- **Mesures** (`arcs.py`, témoins moonlight pages 1-5, signe-articulations,
+  timesig-05) : médiane d'écart de profondeur 0,09 sp (contre 0,73 avant) ;
+  sur les liaisons de longueur concordante à 2 sp près, il reste trois
+  écarts > 0,5 sp : mesures 31 et 32 de `moonlight-3` (1,00 et 0,78 sp) et
+  la longue liaison de la mesure 34 (0,68 sp), tous dus aux hampes/ligatures
+  plus hautes ci-dessus ; `signe-articulations` 1,09/1,06 et -1,32/-1,33 sp,
+  `timesig-05` 2,70/2,79 sp. Les `Tie` sont inchangées à l'octet.
+- **Tests** : `crates/scoretk-engrave/tests/slur_collisions.rs` (liaison
+  sans obstacle à l'octet, obstacle au milieu qui approfondit la courbe,
+  obstacle à gauche qui relève l'extrémité, liaison vers le bas symétrique) ;
+  `curves.rs` : ancres côté tête et dégagement d'une hampe intermédiaire
+  adaptés aux règles citées.
+
+## 93. Accidental stacking and spacing (engrave-accidentals)
+
+Rule, in two parts (MuseScore 4.7.4):
+
+- Stacking (`src/accidentals.rs`, `rendering/score/accidentalslayout.cpp`): the
+  accidentals of all chords of one tick on a staff are ordered and stacked into
+  columns, kerning on the SMuFL cut-outs. `accidentalDistance` is read from the
+  style (0.25 sp, 0.22 in legacy defaults).
+- Spacing (`src/side_shapes.rs`, `horizontalspacing.cpp:1216-1283`,
+  `paddingtable.cpp:57-152, 246`): accidentals are on the left side of their
+  segment and count only against what precedes at the same height (0.1 sp
+  vertical clearance). Their width is no longer added to the right of the head.
+  A measure opening on a sign puts its left edge `barAccidentalDistance` after
+  the bar line (`horizontalspacing.cpp:1185-1215`). A head offset by a voice
+  collision widens its own shape instead of the whole segment. Minimum and drawn
+  widths go through the same atoms.
+
+Measures on `moonlight` (sp): page 1 system widths are all within 0.3 of the
+reference; page 2 measures 1-10 within 0.5 (they were up to 1.5 off). Witness
+oracle (3 files), before stacking/after spacing: measure widths within 0.1 sp
+5/27 → 7/27, mean error 1.108 → 1.071 sp, note x mean error 1.022 → 0.981 sp.
+The staff-gap figures of `compare.py` moved (2.1 → 6.4 sp) although the staff
+tops are identical outside page 2: it groups systems by their right end rounded
+to 0.1 sp, and ours vary by up to 0.1 sp from one system to another.
+
+Remaining gaps and limits:
+
+- Measure 25 of `moonlight` still shares the system of 23-24: the three natural
+  widths sum to about 119.9 sp for 121.5 printable, so MuseScore's are larger.
+  Cause not identified.
+- Measures 38, 63 and 65 are still 2.3-2.5 sp too wide: the excess is around
+  their mid-measure clef change, not their accidentals or offset head.
+- Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
+  `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
+  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
+  stacking offsets; clef, key and time signature → accidental paddings.
+- Approximations: stem length taken as 3.5 sp and rests at their default line
+  in the shapes. Chords moved to another staff take no part in the spacing.
+  Offset heads on the left side are not compared by height.
+
+### Exact width of justified systems
+
+`justifySystem` (`horizontalspacing.cpp:185-212`) shares
+`targetSystemWidth - curSysWidth` among the springs in floating point
+(`stretchSegmentsToWidth`, `:1087-1111`): every justified system ends at the
+same x. Here the truncated scale and the per-segment truncation lost up to
+120/1024 sp, different from one system to the next, which split the systems
+`compare.py` groups by their right end (the staff-gap jump noted above).
+`src/justify.rs` now hands out the remainder from running totals, up to
+`SystemPlan::justify_to` (printable width less trailing frames); systems left
+natural or overflowing are unchanged. On the six pages of `moonlight` every
+staff ends at x + width = 130984 (before: 130861 to 130981). The springs
+keep their proportional stretch: MuseScore's pre-tension ordering is still not
+ported.
+
+## 96. Lignes des clefs de fa 3e, fa 5e et sol 1re (engrave-clef-lines)
+
+`ClefInfo::clefTable` (`engraving/dom/clef.cpp:50-91`) porte, pour chaque
+`ClefType`, la ligne du glyphe (`line`), `pOff` et les quatorze lignes d'armure
+(`lines`). `src/clef.rs` réunit maintenant ces trois colonnes dans `ClefInfo`,
+une entrée par variante du modèle (`G8Vb`, `G15Ma`, `F8Vb`, `FBaritone`,
+`FSubbass`, etc. ont leur propre `p_off`), et `atoms.rs::bottom_line_note` en
+dérive `p_off - 15` : `pOff` est le degré diatonique de la ligne du haut dans
+la numérotation `absStep` de MuseScore (do4 = 35, `utils.cpp:685-724`), notre
+`diatonic` cote do0 = 0 (do4 = 28), et la ligne du bas est 8 demi-temps plus
+bas, donc `p_off - 7 - 8`. Il n'y a plus de seconde table de références par
+famille.
+
+Auparavant `bottom_line_note` groupait `FBaritone` et `FSubbass` avec `F`
+(pOff 33) et `G1` avec `G` (pOff 45) : la clef était dessinée sur la bonne
+ligne (`origin_line`), mais les notes étaient posées comme en clef de fa 4e
+(ou sol 2e). Témoin `tests/corpus/v3/layout_elements.mscx`, mesure 7 (ordinal 6),
+clef `F3` : le do2 (pitch 48) était en 3e interligne (ligne 5, 2,5 sp sous la
+ligne du haut) et passe au premier interligne au-dessus de la ligne du bas
+(ligne 7, 3,5 sp) ; dans `layout_elements-1.svg` de MuseScore 4.7.4 la tête est
+à y = 4543,39 pour une ligne du haut à 4284,77 et un espace de 73,89, soit
+258,62 / 73,89 = 3,5 sp. Les clefs d'ut, G, F et leurs variantes d'octave
+gardent exactement leurs `pOff` précédents (31 à 59 dans la table). Percussion,
+tablature et `Invalid` gardent pOff 45 (toujours la ligne du bas mi4) et les
+lignes d'armure G ; `origin_line` centre toujours leur glyphe sur la ligne 3
+(`tlayout.cpp:1705-1717`).
+
+Tests (`crates/scoretk-engrave/tests/clef_lines.rs`) : les 25 variantes de
+`ClefType` sont vérifiées contre les `pOff` du C++ (un do4 gravé donne la ligne
+`pOff - 35`) ; la mesure 7 de `layout_elements` est vérifiée dans les atomes
+(`do` à la ligne 7) et dans la liste d'affichage (centre de la tête à 3,5 sp
+sous la ligne du haut à un 1/1024 sp près de l'arrondi d'empreinte).
+`clef_octave.rs` reste vert.
+
+Vérifié sans changement : `rests.rs` place les silences sur la ligne médiane
+de la portée (`natural_line`), sans dépendre de la clef ; `grace.rs` reçoit les
+lignes déjà calculées par `atoms.rs` avec le `bottom` courant (changement de
+clef en cours de mesure compris) ; `cross_staff.rs` passe par
+`bottom_line_note(clef_at(...))` et donc par la table corrigée ; les rappels de
+clef (en-tête de système, fin de mesure à mesure multiple, changement en cours
+de mesure) recalculent tous `bottom` par `bottom_line_note` ; les ottavas
+(`lines.rs`) et le mode écran (`screen.rs`, marges en espaces) ne supposent
+aucune ligne de clef.
+
+Limites : le modèle ne porte pas les variantes exotiques de `clefTable`
+(`G8_VB_O`, `C_19C`, `C4_8VB`, …) ; `Invalid` n'a pas de ligne C++ et garde le
+repli historique sur la ligne G. Hors périmètre, `scoretk-musicxml-export/src/
+stems.rs:303-326` garde une copie de `pOff` (valeurs justes, dont G1 47, `F_B`
+35, `F_C` 31). Exporteurs vérifiés sur un fichier à clef G1, F3 puis F5 :
+MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écrit
+`line="1"`, `line="3"`, `line="5"` ; LilyPond et ABC n'écrivent pas de `line`
+numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
+conformes à leurs tables.
