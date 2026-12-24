@@ -54,6 +54,7 @@ mod nuances;
 mod part;
 mod repeats;
 mod spanner;
+mod style_206;
 mod tables;
 mod textlines;
 mod xml;
@@ -88,7 +89,7 @@ pub(crate) fn read_with_origin(
     // la lecture.
     let text = String::from_utf8_lossy(mscx);
     let document = xml::parse(&text)?;
-    let mut reader = Reader::new(version, origin.major());
+    let mut reader = Reader::new(version, origin);
     let score_node = match document.name() {
         "museScore" => document.child("Score"),
         "Score" => Some(&document),
@@ -104,6 +105,8 @@ pub(crate) fn read_with_origin(
 pub(crate) struct Reader {
     /// Version du format.
     pub(crate) version: MscVersion,
+    /// Version du fichier d'origine, qui choisit les défauts de style.
+    pub(crate) origin: MscVersion,
     /// Version majeure du fichier d'origine (2 pour un `.mscx` 2.x adapté).
     pub(crate) origin_major: u32,
     /// Partition en construction.
@@ -139,12 +142,13 @@ pub(crate) struct VoiceCtx {
 }
 
 impl Reader {
-    fn new(version: MscVersion, origin_major: u32) -> Self {
+    fn new(version: MscVersion, origin: MscVersion) -> Self {
         let mut score = Score::new();
-        score.engraving.style = StyleSettings::for_version(version.major());
+        score.engraving.style = StyleSettings::for_msc_version(origin.as_u32());
         Self {
             version,
-            origin_major,
+            origin,
+            origin_major: origin.major(),
             score,
             file_division: scoretk_core::model::DEFAULT_DIVISION,
             connectors: Vec::new(),
@@ -185,7 +189,7 @@ impl Reader {
                 "source" => self.score.metadata.source = child.trimmed_text(),
                 "Part" => part::read_part(self, child),
                 "Style" => {
-                    self.score.engraving.style = credits::read_style(child, self.version);
+                    self.score.engraving.style = credits::read_style(child, self.origin);
                     self.create_multi_measure_rests = child
                         .child("createMultiMeasureRests")
                         .and_then(Node::int_text)

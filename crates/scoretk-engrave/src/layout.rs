@@ -218,6 +218,10 @@ pub struct PageSpec {
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
     // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
     pub dynamics_size: Option<f64>,
+    /// `dynamicsPosAbove` / `dynamicsPosBelow`: baseline of a dynamic from
+    /// the top and bottom staff lines.
+    pub dynamics_pos_above: i32,
+    pub dynamics_pos_below: i32,
     /// Place dynamics above vocal staves.
     // Source: MuseScore 4.7.4 `styledef.cpp` Sid::dynamicsHairpinsAboveForVocalStaves.
     pub dynamics_above_vocal_staves: bool,
@@ -338,6 +342,8 @@ impl Default for PageSpec {
             // `styledef.cpp:1214` (4.7.4): italic.
             measure_number_font_italic: true,
             dynamics_size: None,
+            dynamics_pos_above: DYNAMICS_POS_ABOVE,
+            dynamics_pos_below: DYNAMICS_POS_BELOW,
             dynamics_above_vocal_staves: true,
             vocal_parts_mask: 0,
             multi_staff_parts_mask: 0,
@@ -540,6 +546,8 @@ impl PageSpec {
             measure_number_font_spatium_dependent: style.measure_number_font_spatium_dependent,
             measure_number_font_italic: style.measure_number_font_style & 2 != 0,
             dynamics_size: style.dynamics_size,
+            dynamics_pos_above: (style.dynamics_pos_above_sp * SP as f64) as i32,
+            dynamics_pos_below: (style.dynamics_pos_below_sp * SP as f64) as i32,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
             vocal_parts_mask: score
                 .parts
@@ -4794,9 +4802,9 @@ fn place_directions(
                         units_to_fixed(outline.bbox[0] + outline.bbox[2]) * mag / 2048
                     });
                 let origin_y = if below {
-                    y + STAFF_HEIGHT + DYNAMICS_POS_BELOW
+                    y + STAFF_HEIGHT + spec.dynamics_pos_below
                 } else {
-                    y + DYNAMICS_POS_ABOVE
+                    y + spec.dynamics_pos_above
                 };
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::Dynamic,
