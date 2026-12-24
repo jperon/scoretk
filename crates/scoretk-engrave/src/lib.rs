@@ -83,6 +83,7 @@ pub mod layout;
 pub mod layout_data;
 pub mod lines;
 pub mod lyrics_audit;
+mod measure_number;
 mod measure_repeat;
 mod mmrest_timesig;
 pub mod omitted;

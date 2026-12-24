@@ -105,6 +105,15 @@ pub(crate) fn write_measure(
         if measure.end_bar_line.is_repeat_end() {
             xml.tag("endRepeat", &measure.repeat_count.to_string());
         }
+        // `TWrite::writeProperty(measure, xml, Pid::MEASURE_NUMBER_MODE)`
+        // (`write/measurewrite.cpp:70`) writes only a non-default mode, because
+        // `AUTO` is `Measure::propertyDefault` (`dom/measure.cpp:2945-2946`).
+        if measure.measure_number_mode != scoretk_core::model::MeasureNumberMode::Auto {
+            xml.tag(
+                "measureNumberMode",
+                &measure.measure_number_mode.as_int().to_string(),
+            );
+        }
         // Le premier `<LayoutBreak>` est celui que `readStaff` consulte pour le
         // saut de section ; `readMeasure` parcourt tous les enfants pour le
         // saut de ligne. Le saut de section qui précède *cette* mesure est

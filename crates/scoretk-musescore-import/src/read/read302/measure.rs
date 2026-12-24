@@ -114,6 +114,14 @@ pub(crate) fn read_measure(
                     reader.score.measures[index].number_offset = offset;
                 }
             }
+            // `Measure::setMeasureNumberMode` (`read206.cpp:3065-3066`,
+            // `read400/measurerw.cpp:131-132`).
+            "measureNumberMode" => {
+                if let Some(mode) = child.int_text() {
+                    reader.score.measures[index].measure_number_mode =
+                        scoretk_core::model::MeasureNumberMode::from_int(mode);
+                }
+            }
             // TODO(parité): `<stretch>` (ignoré avant 4.0),
             // `<irregular>`, `<measureRepeatCount>`, `<vspacer*>`,
             // `<visible>`, `<SystemDivider>`, `<MeasureNumber>` et

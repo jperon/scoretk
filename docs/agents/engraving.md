@@ -5448,11 +5448,9 @@ deux systèmes de 5 mesures. Largeurs en sp (nous / référence MuseScore
 
 La mesure qui suit le saut porte maintenant `numbering = 0` (numéro 1),
 comme la référence (`repeat66.ref.musicxml:222`, `<measure number="1">`). Le
-dessin reste limité au premier numéro de système et masque le numéro 0 quand
-`showMeasureNumberOne` est faux (défaut `styledef.cpp:467-471`) ; le style
-`showMeasureNumberOne=1` de `repeat66.mscx` n'est pas conservé dans le
-modèle, donc le « 1 » de ce style n'est pas dessiné ici (limite de rendu,
-hors calcul).
+style `showMeasureNumberOne=1` de `repeat66.mscx` et le choix des mesures
+numérotées sont portés depuis § 87 (les règles de numérotation ci-dessus ne
+changent pas).
 
 Tests : `breaking::tests::a_section_break_ends_the_system`,
 `::a_short_system_ended_by_a_section_is_not_justified`,
@@ -5506,6 +5504,125 @@ jamais seul un système ; un cadre à saut qui déborde reste dans le système ;
 
 Tests : `crates/scoretk-engrave/tests/frames.rs`,
 `crates/scoretk-musescore-export/tests/hbox.rs`.
+
+## 87. Numéros de mesure selon le style (engrave-measure-numbers)
+
+Règles portées de MuseScore 4.7.4 :
+
+- **Style** (`style/styledef.cpp:467-471, 1215-1231`) :
+  `showMeasureNumber` (vrai), `showMeasureNumberOne` (faux),
+  `measureNumberInterval` (5), `measureNumberSystem` (vrai),
+  `measureNumberPlacementMode` (`ABOVE_SYSTEM`, noms XML `above-system`,
+  `below-system`, `on-so-staves`, `on-all-staves`, `types/typesconv.cpp:
+  3382-3397`), `measureNumberHPlacement` (`LEFT`, `AlignH` en 4.6+),
+  `measureNumberVPlacement` (`ABOVE`), `measureNumberAlignToBarline` (vrai),
+  `measureNumberPosAbove` `(0,-2 sp)`, `measureNumberPosBelow` `(0,2 sp)` et
+  `measureNumberMinDistance` (0.5 sp). Lues dans `StyleSettings::set_value`,
+  écrites par `stylewrite.rs`, couvertes par `style_round_trip.rs`. Lecture
+  des clés héritées (`style/style.cpp:461-464, 601-612, 620-622, 656-664`) :
+  `measureNumberOffset` (avant 4.4) = `measureNumberPosAbove`,
+  `measureNumberAllStaves`/`measureNumberAllStaffs` = `ON_ALL_STAVES` ou
+  `ABOVE_SYSTEM`, `measureNumberHPlacement` entier avant 4.6 (0 gauche,
+  1 centre, 2 droite ; non-gauche désactive `alignToBarline`).
+  **Alignement horizontal avant 4.60** : `measureNumberAlign`
+  (`center,baseline` dans v1/v2/v3, `left,baseline` dans v302/v450 et
+  `styledef.cpp:1221`) devient `measureNumberPosition` par
+  `compat::CompatUtils::setPositionStylesFromAlign`
+  (`rw/compat/compatutils.cpp:970-983`) puis, si cette position est
+  `HCENTER`, `measureNumberHPlacement` devient `HCENTER`
+  (`style/style.cpp:656-664`), **après** toutes les clés et sans toucher
+  `measureNumberAlignToBarline`. D'où les défauts hérités HCenter pour les
+  versions qui emploient `legacy-style-defaults-v1/v2/v3` (≤ 3.01) et Left
+  pour v302 et au-delà ; `style_legacy.rs` porte `measureNumberAlign`
+  `center,baseline` dans `UP_TO_301`. À partir de 4.60 `measureNumberAlign`
+  et `measureNumberPosition` n'ont plus d'effet sur le placement. Un fichier
+  3.01 relu puis écrit en 4.x garde `measureNumberHPlacement` centré.
+- **Mode propre à la mesure** (`dom/measure.cpp:615-625`) :
+  `<measureNumberMode>` (0 `AUTO`, 1 `SHOW`, 2 `HIDE`, lu par
+  `read460/measureread.cpp:122-123`, `read400/measurerw.cpp:131-132`, écrit
+  par `write/measurewrite.cpp:70` seulement s'il diffère d'`AUTO`). Le champ
+  `Measure::measure_number_mode` est recopié dans `MeasureAtom` ; le
+  calculateur MusicXML n'en dépend pas.
+- **Sélection** (`Measure::showMeasureNumberInAutoMode`,
+  `dom/measure.cpp:556-599`, `showMeasureNumber`, `:615-625`) :
+  `SHOW` affiche toujours, `HIDE` jamais ; `AUTO` donne faux si
+  `showMeasureNumber` est faux ou si la mesure est irrégulière
+  (`exclude_from_numbering`, `<irregular>`), puis :
+  première mesure de section (`isFirstInSection`) → `showMeasureNumberOne` ;
+  si `measureNumberSystem`, première mesure du système (ou mesure après une
+  mesure irrégulière en tête de système) ; sinon intervalle : toutes si 1,
+  sinon `(no()+1) % interval == (showOne ? 1 : 0)`. Le calcul de
+  `numbering` reste celui de § 84 (saut de section, `noOffset`, mesures
+  exclues) ; rien n'est refait ici. Dans le graveur à atomes,
+  `section_break` d'un atome porte le saut de la mesure suivante, et
+  `MeasureAtom::measure_number_mode` porte le mode.
+  Limite de représentation : un extrait d'un seul atome non numéroté
+  (`numbering != 0`) est traité comme appartenant à un système ultérieur (les
+  tests historiques du graveur passent un atome isolé), et la suppression
+  `prevMeasure->irregular() && prevMeasure->isFirstInSection() && interval != 1`
+  n'est appliquée que hors `measureNumberSystem` pour conserver le défaut
+  « numéro en tête de chaque système sauf la mesure 1 » (un anacrouse en tête
+  de partition ne fait pas disparaître le numéro du système suivant).
+- **Portée porteuse** (`MeasureLayout::layoutMeasureNumber`,
+  `rendering/score/measurelayout.cpp:1323-1353` et
+  `Staff::shouldShowMeasureNumbers`, `dom/staff.cpp:235-253`,
+  `MeasureNumber::isSystemObjectBelowBottomStaff`, `dom/measurenumber.cpp:
+  62-66`) : `ABOVE_SYSTEM` pose le numéro sur la première portée visible,
+  `BELOW_SYSTEM` sur la dernière visible, en dessous,
+  `ON_SYSTEM_OBJECT_STAVES` comme `ABOVE_SYSTEM` (le drapeau par portée
+  `m_showMeasureNumbers` n'est pas dans le modèle), `ON_ALL_STAVES` sur chaque
+  portée visible avec `measureNumberVPlacement` (au-dessus ou au-dessous).
+- **Position** (`MeasureNumberLayout::layoutMeasureNumber`,
+  `rendering/score/measurenumberlayout.cpp:33-154`) : ancrage horizontal
+  `LEFT`/`HCENTER`/`RIGHT` sur l'origine de la mesure quand
+  `alignToBarline` est vrai (la barre de début explicite n'étant pas un
+  segment de l'atome, on prend le repli C++ `setPosX(0)`), sinon gauche =
+  début du premier accord/silence (après l'en-tête de système), centre =
+  milieu de `getMeasureStartEndPos`, droite = fin de la zone avant la barre.
+  Verticalement : au-dessus, ancre calée pour que le défaut historique
+  (`measureNumberPosAbove` = -2 sp → haut d'encre à `staff_y - 3 sp`, soit une
+  base ~1.82 sp au lieu de -2 sp dans la référence) reste **identique**, les
+  autres valeurs décalant de `posAbove - (-2 sp)` ; au-dessous,
+  `staff_top + staff_height + posBelow`, plus 2 sp sur une portée à une ligne.
+  Le test `measureNumberHPlacement=1`/`center` avec
+  `alignToBarline=false` et le test `(on-all-staves, v=1)` confrontés à
+  MuseScore 4.7.4 donnent les mêmes abscisses/oronnées à 0.1 sp près.
+- **Limites** : `refBarlineSegment` (barre de début de mesure) et
+  `checkBarlineCollisions` ne sont pas modélisés (pas d'atome de barre de
+  début) ; `Autoplace::autoplaceMeasureElement` (collision verticale avec la
+  notation et les voltes, `measureNumberMinDistance`) n'est pas porté : la
+  référence de `repeat66`/`repeat65` relève de 0.72 sp le dernier numéro de
+  système qui chevauche une volte ; notre numéro reste à la position par
+  défaut. `measureNumberMinDistance` est lu/écrit mais inutilisé.
+
+Mesures sur les témoins (page 0, coordonnées en espaces par rapport au bord
+de portée ; nous vs MuseScore 4.7.4) :
+
+| Fichier | Numéros (nous / réf.) | Abscisses des débuts de mesure (nous / réf.) |
+| --- | --- | --- |
+| `v4/repeat66.mscx` | 10 / 10 (`1..5` par système) | 1er système 0, 23.69, 42.78, 59.98, 78.89 / 0.01, 23.71, 42.64, 59.86, 77.07 |
+| `v4/repeat65.mscx` | 5 / 5 (`1..5`) | 0, 23.69, 42.78, 59.98, 78.89 / 0.01, 23.71, 42.64, 59.86, 77.07 |
+| `v3/repeat01.mscx` | 6 / 6 (`1..6`) | 0, 22.82, 40.78, 58.56, 74.63, 90.71 / -0.22, 23.37, 40.43, 57.37, 74.42, 90.24 |
+
+Écarts restants : largeurs cumulées de mesures déjà connues (§ 84, ~0.1 à
+1.8 sp sur le 5e numéro), base verticale par défaut à -1.82 sp au lieu de
+-2 sp (calage historique conservé), autoplace des collisions non porté.
+
+Tests : `crates/scoretk-engrave/tests/measure_number_style.rs`
+(`default_draws_each_system_start_except_measure_one`,
+`interval_one_without_system_numbers_every_measure`,
+`interval_five_without_system_numbers_every_fifth_measure`,
+`show_measure_number_zero_hides_automatic_numbers_only`,
+`show_measure_number_one_prints_the_first_measure`,
+`measure_mode_show_and_hide_override_the_style`),
+`style_legacy.rs::measure_number_rules_match_the_legacy_defaults`,
+`read4xx::style::tests::measure_number_align_before_460_centres_the_placement`,
+`read302::credits::tests::measure_number_align_des_fichiers_3x`,
+`style_round_trip.rs::le_mode_de_numero_de_mesure_survit_a_l_aller_retour` et
+`style_round_trip.rs::un_fichier_301_relu_puis_ecrit_en_4x_garde_le_numero_centre`.
+Contrôle rendu : moonlight/timesig-05/voices centrés comme
+`oracle-base10/ours/<nom>-<page>.svg`, signe-trilles et repeat66 à gauche
+comme les références 4.7.4.
 
 ## 89. Beam direction before voice collisions
 
