@@ -4338,6 +4338,7 @@ fn place_directions(
     base: &Skyline,
     credit_boxes: &[(i32, i32, i32, i32)],
     staff_mag: i32,
+    staff_start: usize,
 ) -> Vec<crate::snapping::Node> {
     // Most text families go through `text_font_em`: with cantus' `lyricSize`
     // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
@@ -4556,6 +4557,10 @@ fn place_directions(
                     true,
                 ));
             }
+            // Ottavas follow the hairpins of the whole system
+            // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294`).
+            let lines = crate::lines::place_system(out, &hairpin_page, &base, staff_start);
+            base.merge(skyline_from_items(&out.items[lines], out, y, spec, true));
         }
         let Some(&(measure, index)) = entry else {
             continue;
@@ -5639,6 +5644,7 @@ pub fn build_page_with_skylines(
                 &base,
                 &credit_boxes,
                 staff_mag,
+                staff_start,
             );
             staff_nodes.push(nodes);
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):

@@ -69,6 +69,8 @@ EXPLICIT = frozenset((
     "stringsDownBowTurned", "brassMuteOpen", "brassMuteClosed",
     "pluckedSnapPizzicatoAbove", "pluckedSnapPizzicatoBelow",
     "stringsHarmonic",
+    # Line symbols (ottava).
+    "ottava", "quindicesima",
 ))
 
 

@@ -46,6 +46,7 @@ use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::layout::PageSpec;
+use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
 use crate::style::{
     CLEF_KEY_RIGHT_MARGIN, CLEF_LEFT_MARGIN, KEYSIG_ACCIDENTAL_DISTANCE, KEY_TIME_DISTANCE,
@@ -623,6 +624,7 @@ impl Default for MeasureAtom {
             mid_bars: Vec::new(),
             curves: Vec::new(),
             hairpins: Vec::new(),
+            lines: Vec::new(),
         }
     }
 }
@@ -747,6 +749,8 @@ pub struct MeasureAtom {
     pub curves: Vec<Curve>,
     /// Hairpins spanning this measure, like `curves`.
     pub hairpins: Vec<HairpinAtom>,
+    /// Ottavas spanning this measure.
+    pub lines: Vec<LineAtom>,
 }
 
 impl MeasureAtom {
@@ -4930,6 +4934,7 @@ fn compute_staff(
             mid_bars,
             curves: Vec::new(),
             hairpins: Vec::new(),
+            lines: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
         // (`MeasureLayout::createEndBarLines`): MuseScore generates a final
@@ -4969,6 +4974,7 @@ fn compute_staff(
     }
     crate::curves::attach(score, staff_index, &mut atoms, &note_places, syllabic_beams);
     crate::hairpins::attach(score, staff_index, &mut atoms);
+    crate::lines::attach(score, staff_index, &mut atoms);
     mark_tuplet_extents(&mut atoms);
     atoms
 }

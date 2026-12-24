@@ -96,6 +96,8 @@ pub enum ItemKind {
     Tuplet,
     /// One stroke or tip of a hairpin (`TDraw::draw(HairpinSegment*)`).
     Hairpin,
+    /// One glyph or stroke of an ottava (`TDraw::draw(OttavaSegment*)`).
+    Ottava,
 }
 
 impl ItemKind {
@@ -133,6 +135,7 @@ impl ItemKind {
             Self::Articulation => "Articulation",
             Self::Tuplet => "Tuplet",
             Self::Hairpin => "HairpinSegment",
+            Self::Ottava => "OttavaSegment",
         }
     }
 }

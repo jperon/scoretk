@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Port of `src/engraving/rendering/score/tlayout.cpp` of MuseScore Studio
+// 4.7.4 (tag v4.7.4), Copyright (C) MuseScore Limited and others, modified
+// (rewritten in Rust) in 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Ottava lines: one test per rule. Expected values come from the 4.7.4
+//! sources (`styledef.cpp`, `tlayout.cpp`, `tdraw.cpp`, `ottava.cpp`,
+//! `autoplace.cpp`), as each test says.
+
+use scoretk_core::model::{
+    Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note, OttavaType,
+    Part, Score, Segment, SegmentItem, SegmentType, Spanner, SpannerAnchor, SpannerType, Staff,
+    Track,
+};
+use scoretk_engrave::{DisplayItem, DisplayList, Engraver, Geometry, ItemKind, PageSpec};
+
+const SP: i32 = 1024;
+/// `ottavaLineWidth` 0.11 sp.
+const WIDTH: i32 = SP * 11 / 100;
+/// Height of the `ottava` symbol of Leland (1.596 sp).
+const SYMBOL: i32 = 1596 * SP / 1000;
+/// Half the width of a staff line (`staffLineWidth` 0.11 sp).
+const STAFF_INK: i32 = SP * 11 / 200;
+/// `ottavaMinDistance` 0.7 sp.
+const DISTANCE: i32 = SP * 7 / 10;
+/// The axis of an 8va on a free staff: at -2 sp the symbol would come closer
+/// than 0.7 sp to the top line, so it is pushed to -2.3 sp (-2.31 sp in the
+/// 4.7.4 SVG of `signe-octaves`).
+const ABOVE: i32 = -STAFF_INK - DISTANCE - SYMBOL + WIDTH / 2;
+/// A3 (stems up, under the staff) and A5 (stems down, over it).
+const LOW: (u8, i8) = (57, 17);
+const HIGH: (u8, i8) = (81, 17);
+
+/// `measures` 4/4 measures of four quarters of one pitch.
+fn score(measures: i64, (pitch, tpc): (u8, i8)) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    for index in 0..measures {
+        let start = Fraction::new(index * 4, 4);
+        let mut measure = Measure::new(index as usize, start, Fraction::new(4, 4));
+        if index == 0 {
+            let mut clef = Segment::new(SegmentType::HeaderClef, start, 1);
+            clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+            measure.add_segment(clef);
+        }
+        for beat in 0..4 {
+            let note = score.add_note(Note::new(pitch, tpc));
+            let mut chord = Chord::default();
+            chord.notes.push(note);
+            let mut chord_rest = ChordRest::chord(Duration::quarter());
+            chord_rest.kind = ChordRestKind::Chord(chord);
+            let mut segment = Segment::new(
+                SegmentType::ChordRest,
+                Fraction::new(index * 4 + beat, 4),
+                1,
+            );
+            segment.set_element(track, SegmentItem::ChordRest(chord_rest));
+            measure.add_segment(segment);
+        }
+        score.add_measure(measure);
+    }
+    score
+}
+
+/// Adds an ottava from quarter `from` to quarter `to`.
+fn ottava(score: &mut Score, kind: OttavaType, from: i64, to: i64) -> &mut Spanner {
+    let track = Track::from_raw(0);
+    let spanner = Spanner::new(
+        SpannerType::Ottava(kind),
+        SpannerAnchor::new(Fraction::new(from, 4), track),
+        SpannerAnchor::new(Fraction::new(to, 4), track),
+    );
+    let id = score.add_spanner(spanner);
+    score.spanner_mut(id)
+}
+
+fn engrave(score: &Score) -> DisplayList {
+    Engraver::new(score, PageSpec::from_score(score))
+        .expect("engrave")
+        .page(0)
+}
+
+fn staff_top(list: &DisplayList) -> i32 {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::StaffLine)
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { y, h, .. } => Some(y + h / 2),
+            _ => None,
+        })
+        .expect("staff lines")
+}
+
+fn of_kind(list: &DisplayList) -> impl Iterator<Item = &DisplayItem> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Ottava)
+}
+
+/// Dashes as `(x1, x2, centre y from the top line)`.
+fn dashes(list: &DisplayList) -> Vec<(i32, i32, i32)> {
+    let top = staff_top(list);
+    of_kind(list)
+        .filter_map(|item| match item.geometry {
+            Geometry::Beam {
+                x1, y1, x2, width, ..
+            } => Some((x1, x2, y1 + width / 2 - top)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Hooks as `(centre x, top, bottom)`, y from the top line.
+fn hooks(list: &DisplayList) -> Vec<(i32, i32, i32)> {
+    let top = staff_top(list);
+    of_kind(list)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, y, w, h } => Some((x + w / 2, y - top, y + h - top)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The symbols as `(name, x0, y0, x1, y1)`, y from the top line.
+fn symbols(list: &DisplayList) -> Vec<(&'static str, i32, i32, i32, i32)> {
+    let top = staff_top(list);
+    of_kind(list)
+        .filter_map(|item| {
+            let name = list.glyph_name(item)?;
+            let (x0, y0, x1, y1) = item.bbox(list)?;
+            Some((name, x0, y0 - top, x1, y1 - top))
+        })
+        .collect()
+}
+
+/// Boxes of the noteheads, in order.
+fn heads(list: &DisplayList) -> Vec<(i32, i32, i32, i32)> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead)
+        .filter_map(|item| item.bbox(list))
+        .collect()
+}
+
+#[track_caller]
+fn near(a: i32, b: i32) {
+    assert!((a - b).abs() <= 4, "{a} != {b}");
+}
+
+/// `autoplaceSpannerSegment`, `ottavaHookAbove` 1 sp, `ottavaTextAlignAbove` TOP
+/// (`styledef.cpp:671-688`), `gapBetweenTextAndLine` 0.5 sp, and
+/// `Ottava::linePos`: the end is one spatium after the last chord, less half
+/// the line width.
+#[test]
+fn an_8va_goes_above_with_its_hook_down() {
+    let mut score = score(1, LOW);
+    ottava(&mut score, OttavaType::OctaveUp, 0, 4);
+    let page = engrave(&score);
+    let heads = heads(&page);
+    let symbols = symbols(&page);
+    let (name, x0, y0, x1, _) = symbols[0];
+    assert_eq!(name, "ottava");
+    near(x0, heads[0].0);
+    near(y0, ABOVE - WIDTH / 2);
+    let dashes = dashes(&page);
+    near(dashes[0].0, x1 + SP / 2);
+    assert!(dashes.iter().all(|d| d.2 == dashes[0].2), "{dashes:?}");
+    near(dashes[0].2, ABOVE);
+    let (x, top, bottom) = hooks(&page)[0];
+    near(x, heads[3].2 + SP - WIDTH / 2);
+    near(top, ABOVE - WIDTH / 2);
+    near(bottom, ABOVE + SP);
+    near(dashes.last().unwrap().1, x + WIDTH / 2);
+}
+
+/// `ottavaTextAlignBelow` BASELINE, the hook going up; the symbol clears the
+/// bottom line by 0.7 sp.
+#[test]
+fn an_8vb_goes_below_with_its_hook_up() {
+    let mut score = score(1, HIGH);
+    ottava(&mut score, OttavaType::OctaveDown, 0, 4);
+    let page = engrave(&score);
+    let (name, .., y1) = symbols(&page)[0];
+    assert_eq!(name, "ottava");
+    // The glyph has no descender: its box stands on the baseline.
+    let axis = 4 * SP + STAFF_INK + DISTANCE + SYMBOL - WIDTH / 2;
+    near(y1, axis + WIDTH / 2);
+    near(dashes(&page)[0].2, axis);
+    let (_, top, bottom) = hooks(&page)[0];
+    near(top, axis - SP);
+    near(bottom, axis + WIDTH / 2);
+}
+
+/// `ottavaNumbersOnly`: 15ma and 15mb draw `quindicesima`.
+#[test]
+fn a_fifteenth_draws_its_number() {
+    let mut score = score(1, LOW);
+    ottava(&mut score, OttavaType::FifteenthUp, 0, 4);
+    assert_eq!(symbols(&engrave(&score))[0].0, "quindicesima");
+}
+
+/// `Ottava::linePos`: the line does not overlap the following segment.
+#[test]
+fn an_ottava_stops_at_the_following_note() {
+    let mut score = score(1, LOW);
+    ottava(&mut score, OttavaType::OctaveUp, 0, 2);
+    let page = engrave(&score);
+    let heads = heads(&page);
+    near(
+        hooks(&page)[0].0,
+        (heads[1].2 + SP).min(heads[2].0) - WIDTH / 2,
+    );
+}
+
+/// `distributedDashPattern` (`tdraw.cpp`): dashes of six line widths, a dash
+/// at each end.
+#[test]
+fn the_line_is_dashed() {
+    let mut score = score(1, LOW);
+    ottava(&mut score, OttavaType::OctaveUp, 0, 4);
+    let dashes = dashes(&engrave(&score));
+    assert!(dashes.len() > 3, "{dashes:?}");
+    for dash in &dashes[..dashes.len() - 1] {
+        near(dash.1 - dash.0, 6 * WIDTH);
+    }
+    let gap = dashes[1].0 - dashes[0].1;
+    assert!((gap - 6 * WIDTH).abs() < 2 * WIDTH, "{gap}");
+}
+
+/// `layoutSystemSLine` and `layoutTextLineBaseSegment`: each system repeats
+/// the symbol, only the last one has the hook.
+#[test]
+fn a_broken_ottava_repeats_its_symbol() {
+    let mut score = score(2, LOW);
+    score.measures[0].line_break = true;
+    ottava(&mut score, OttavaType::OctaveUp, 0, 8);
+    let page = engrave(&score);
+    let symbols = symbols(&page);
+    assert_eq!(symbols.len(), 2, "{symbols:?}");
+    assert_eq!(symbols[1].0, "ottava");
+    assert_eq!(hooks(&page).len(), 1);
+    // The second system resumes at or before its first note.
+    assert!(symbols[1].1 <= heads(&page)[4].0);
+}
+
+/// `autoplaceSpannerSegment`: the box of the segment clears the skyline by
+/// `ottavaMinDistance` (0.7 sp).
+#[test]
+fn a_high_note_pushes_the_ottava_up() {
+    let mut score = score(1, HIGH);
+    ottava(&mut score, OttavaType::OctaveUp, 0, 4);
+    let page = engrave(&score);
+    let top = staff_top(&page);
+    let highest = page
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::Notehead | ItemKind::Stem))
+        .filter_map(|item| item.bbox(&page))
+        .map(|b| b.1 - top)
+        .min()
+        .unwrap();
+    // The symbol reaches lowest.
+    near(symbols(&page)[0].4, highest - DISTANCE);
+}
+
+/// `Staff::staffMag`: every length follows the staff's spatium.
+#[test]
+fn a_small_staff_scales_the_ottava() {
+    let mut score = score(1, LOW);
+    score.staves[0].small = true;
+    ottava(&mut score, OttavaType::OctaveUp, 0, 4);
+    let page = engrave(&score);
+    let scaled = |v: i32| v * 716 / 1024;
+    near(dashes(&page)[0].2, scaled(ABOVE));
+    let (_, top, bottom) = hooks(&page)[0];
+    near(bottom - top, scaled(SP + WIDTH / 2));
+}
+
+#[test]
+fn an_invisible_ottava_is_not_drawn() {
+    let plain = score(1, LOW);
+    let mut hidden = plain.clone();
+    ottava(&mut hidden, OttavaType::OctaveUp, 0, 4).visible = false;
+    assert_eq!(engrave(&hidden).items, engrave(&plain).items);
+}
