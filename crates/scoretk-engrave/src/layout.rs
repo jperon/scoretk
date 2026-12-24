@@ -3766,27 +3766,21 @@ fn place_chord(
             x
         };
         let ny = y + note.line * HALF_SP;
-        // // Port of `accidentalslayout.cpp:286-305` (`stackAccidental`) and
-        // `:745-767` (`minAccidentalToChordDistance`): the accidental's right
-        // edge is separated from the notehead's left edge by
-        // `accidentalDistance`, so it is drawn immediately **before** its
-        // head. The previous 3.5 sp offset placed it after the preceding
-        // notehead of the system (`copypaste_parts`, measure 1).
+        // // Port of `AccidentalsLayout` (`accidentalslayout.cpp`): the
+        // position comes from the stacking of every accidental of the tick
+        // (`crate::accidentals`). A chord that was not stacked puts its sign
+        // just before its head.
         if let Some(name) = note.accidental {
-            let width = staff_len(
-                glyph(name)
-                    .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-                    .unwrap_or(SP),
-                size,
+            let accidental_x = note.accidental_x.map_or_else(
+                || {
+                    let width = glyph(name)
+                        .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
+                        .unwrap_or(SP);
+                    head_x - staff_len(width, size) - staff_len(ACCIDENTAL_DISTANCE, size)
+                },
+                |offset| x + staff_len(offset, mag),
             );
-            push_glyph(
-                out,
-                ItemKind::Accidental,
-                name,
-                head_x - width - staff_len(ACCIDENTAL_DISTANCE, size),
-                ny,
-                own,
-            );
+            push_glyph(out, ItemKind::Accidental, name, accidental_x, ny, own);
         }
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
@@ -6755,6 +6749,7 @@ mod tests {
                         line,
                         head: "noteheadBlack",
                         accidental: None,
+                        accidental_x: None,
                         id: NoteIdentity::default(),
                     }],
                     shared_head: false,
@@ -7215,6 +7210,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
                 shared_head: false,
@@ -7258,6 +7254,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
                 shared_head: false,
@@ -7975,6 +7972,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_x: None,
             id: NoteIdentity::default(),
         };
         let chord_atom = ChordAtom {
@@ -8033,6 +8031,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_x: None,
             id: NoteIdentity::default(),
         };
         let chord = Atom {
@@ -9065,6 +9064,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
                         shared_head: false,
@@ -9137,6 +9137,7 @@ mod tests {
                         line: 4,
                         head: "noteheadBlack",
                         accidental: Some("accidentalSharp"),
+                        accidental_x: None,
                         id: NoteIdentity::default(),
                     }],
                     shared_head: false,

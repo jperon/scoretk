@@ -372,6 +372,9 @@ pub struct StyleSettings {
     /// and the padding table (`paddingtable.cpp:55-64, 94-104, 215-216`).
     pub min_note_distance_sp: f64,
     pub accidental_note_distance_sp: f64,
+    /// Between two stacked accidentals (`Sid::accidentalDistance`,
+    /// `styledef.cpp:243`).
+    pub accidental_distance_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
 }
@@ -526,6 +529,7 @@ impl StyleSettings {
             measure_spacing: 1.5,
             min_note_distance_sp: 0.35,
             accidental_note_distance_sp: 0.25,
+            accidental_distance_sp: 0.25,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
         }
@@ -815,6 +819,9 @@ impl StyleSettings {
             "spacingDensity" => Self::set_positive(&mut self.spacing_density, value),
             "measureSpacing" => Self::set_positive(&mut self.measure_spacing, value),
             "minNoteDistance" => Self::set_number(&mut self.min_note_distance_sp, value),
+            "accidentalDistance" => {
+                Self::set_number(&mut self.accidental_distance_sp, value);
+            }
             "accidentalNoteDistance" => {
                 Self::set_number(&mut self.accidental_note_distance_sp, value);
             }

@@ -67,6 +67,7 @@ const NEW_KEYS: &[&str] = &[
     "noteBarDistance",
     "spacingDensity",
     "measureSpacing",
+    "accidentalDistance",
     "accidentalNoteDistance",
     "dotNoteDistance",
     "dotDotDistance",

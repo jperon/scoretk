@@ -935,6 +935,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
                         shared_head: false,

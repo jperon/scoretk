@@ -92,6 +92,9 @@ pub struct NoteAtom {
     pub line: i32,
     pub head: &'static str,
     pub accidental: Option<&'static str>,
+    /// The sign's origin from the chord's x, once stacked with the other
+    /// accidentals of the staff at that tick (`crate::accidentals`).
+    pub accidental_x: Option<i32>,
     /// Written `(tpc, pitch)`, to redo the accidentals of a moved chord.
     pub spelling: (i8, u8),
     /// Stable MusicXML identity of the source note (or rest).
@@ -2148,6 +2151,7 @@ fn note_atoms(
             line: note_line(written_tpc, written_pitch, bottom),
             head,
             accidental,
+            accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
         });
@@ -4630,6 +4634,31 @@ fn compute_staff(
                                 chord.shared_head = true;
                             }
                         }
+                    }
+                }
+                // // Port of `ChordLayout::layoutChords1`
+                // (`chordlayout.cpp:2262-2295`): the chords of every voice of
+                // the staff stack their accidentals together, after their
+                // offsets; grace chords one by one.
+                let found = {
+                    let chords: Vec<(i32, &ChordAtom)> = colliding
+                        .iter()
+                        .zip(&offsets)
+                        .filter_map(|(&(index, _), &offset)| {
+                            events[index].chord.as_ref().map(|chord| (offset, chord))
+                        })
+                        .collect();
+                    crate::accidentals::positions(&chords, style)
+                };
+                for (&(index, _), positions) in colliding.iter().zip(&found) {
+                    if let Some(chord) = events[index].chord.as_mut() {
+                        crate::accidentals::apply(chord, positions);
+                    }
+                }
+                for event in events.iter_mut().skip(segment_start) {
+                    if let Some(chord) = event.chord.as_mut().filter(|chord| chord.grace) {
+                        let found = crate::accidentals::positions(&[(0, chord)], style);
+                        crate::accidentals::apply(chord, &found[0]);
                     }
                 }
                 // One spring per segment, as `justifySystem` collects one
