@@ -5462,3 +5462,51 @@ Tests : `breaking::tests::a_section_break_ends_the_system`,
 `::measure_number_offset_is_added_and_can_be_negative`,
 `layout::tests::negative_measure_number_is_drawn_with_its_sign`, et
 `tests::a_system_after_a_section_break_uses_long_instrument_names` (lib.rs).
+
+## 85. Signes de rappel en fin de système, armure non redoublée
+
+Règles portées (MuseScore 4.7.4, `src/engraving/`) :
+
+- **En-tête** (`measurelayout.cpp:2597-2685`, `addHeaderKeySig`) : l'armure
+  placée au début de la mesure qui ouvre un système *devient* celle de
+  l'en-tête, elle n'est plus redessinée dans la mesure (`system_header.rs`).
+  La métrique n'est pas générée en en-tête, donc pas de doublement pour elle.
+- **Rappel d'armure et de métrique** (`measurelayout.cpp:1591-1749`,
+  `2774-2810`, module `courtesy.rs`) : après la barre de la dernière mesure du
+  système, armure puis métrique de la mesure suivante. Conditions :
+  `genCourtesyKeysig` / `genCourtesyTimesig`, `showCourtesy` du signe
+  (`<showCourtesySig>`), pas de saut de section (`LayoutBreak::showCourtesy`
+  faux par défaut, `layoutbreak.cpp:55`), une mesure suivante. Barre double
+  selon `keySigCourtesyBarlineMode` (défaut : double avant un rappel) et
+  `timeSigCourtesyBarlineMode` (défaut : simple), seulement à la place d'une
+  barre simple. Marge finale `systemTrailerRightMargin` 0,5 sp
+  (`styledef.cpp:188`).
+- **Bécarres** (`tlayout.cpp`, `layoutKeySig`, `keySigNaturals` NONE) : un
+  rappel vers do majeur dessine des bécarres ; l'en-tête ne les dessine que
+  si aucun rappel ne les a annoncés.
+- **Clefs** (`segmentlayout.cpp:42-48`, `clef.cpp:110-117`) : tout changement
+  de clef est à `smallClefMag` 0,8 ; la clef de fin de système est retirée
+  sans `genCourtesyClef` / `<showCourtesyClef>`, et toujours après la dernière
+  mesure ou avant un saut de section (`setClefSegVisibility`,
+  `measurelayout.cpp:1751-1809`).
+
+La largeur du rappel (ou la place rendue par une clef retirée) entre dans le
+choix de la coupure pour la seule mesure candidate à terminer le système
+(`systemlayout.cpp:176-190, 225-240, 400-408`).
+
+`keysig_78216` n'a aucun rappel en référence : les sauts de section sont portés
+par les `<HBox>` qui suivent, et `Measure::sectionBreakElement()`
+(`dom/measure.cpp:2082-2095`) les inclut.
+
+Limites :
+
+- une métrique identique à celle en vigueur n'est pas regravée par le
+  graveur, donc pas rappelée non plus ;
+- une clef placée au tick 0 de la mesure suivante (et non à la fin de la
+  précédente) n'est pas traitée comme rappel (`clefSeg` de repli,
+  `measurelayout.cpp:1762-1764`) ;
+- `clef-1` : MuseScore dessine la clef d'en-tête puis la petite clef placée au
+  tick 0 ; nous ne dessinons que la seconde, en en-tête et en grand
+  (`initial_clef`, antérieur à ce lot) ;
+- la lecture 3.x (`read302`, armure) traite une balise `showCourtesy` comme
+  `isCourtesy`, que 4.7.4 ne lit pas ; non modifié.
