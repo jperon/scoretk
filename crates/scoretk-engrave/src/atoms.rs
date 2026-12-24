@@ -656,6 +656,7 @@ impl Default for MeasureAtom {
             header_naturals: None,
             header_naturals_plan: KeyNaturals::NONE,
             mm_rest_count: 1,
+            mm_rest_one: false,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
             segment_text_minima: Vec::new(),
@@ -782,6 +783,13 @@ pub struct MeasureAtom {
     /// this is an ordinary measure). // Port of `Measure::isMMRest` and
     /// `MeasureLayout::layoutMeasure`'s centring step (`:1486-1491`).
     pub mm_rest_count: u16,
+    /// True when this atom is a one-measure multi-measure rest
+    /// (`<multiMeasureRest>1</multiMeasureRest>` or a single measure deduced
+    /// by `createMultiMeasureRests`), as opposed to an ordinary measure:
+    /// `mm_rest_count` is 1 in both cases. // Port of `Measure::isMMRest`
+    /// (`dom/measure.h:314`) and `MeasureLayout::createMultiMeasureRestsIfNeed`
+    /// (`measurelayout.cpp:855-901`).
+    pub mm_rest_one: bool,
     /// Cursor x at the beginning of each source segment, indexed by segment
     /// number. Shared between staves by `align_staves` so a tick has one x
     /// for the whole system (`horizontalspacing.cpp:262-327`). The gap to the
@@ -2987,6 +2995,10 @@ fn compute_staff(
     syllabic_beams: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
+    // Groups MuseScore itself builds when `<createMultiMeasureRests>` is on;
+    // the explicit `<multiMeasureRest>` markers of the file (kept on
+    // `Measure::multi_measure_rest` by the reader) take precedence below.
+    let derived_mmrests = scoretk_core::model::derived_mmrest_runs(score);
     let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
     let inherited = range
         .filter(|range| range.start > 0 && !range.is_empty())
@@ -3129,9 +3141,23 @@ fn compute_staff(
         let mut chord_ranks = [0usize; 4];
         // A `<multiMeasureRest>N</multiMeasureRest>` folds N source measures
         // into one displayed measure (`measurelayout.cpp:194-524`). It never
-        // reaches past the end of the engraved range.
-        let mm_count = usize::from(measure.multi_measure_rest.unwrap_or(1).max(1))
-            .min(indices.len() - position);
+        // reaches past the end of the engraved range. The file's marker wins;
+        // otherwise the rules of `createMultiMeasureRestsIfNeed`
+        // (`measurelayout.cpp:855-901`) may produce a deduced group.
+        let mmrest_count = measure
+            .multi_measure_rest
+            .filter(|&count| count > 0)
+            .or_else(|| derived_mmrests.get(measure_index).copied().flatten());
+        let mm_count = usize::from(mmrest_count.unwrap_or(1).max(1)).min(indices.len() - position);
+        // A one-measure MMRest is only drawn as such when the style asks for
+        // multi-measure rests, `minEmptyMeasures` admits one measure, and the
+        // measure really holds nothing but a rest (`validMMRestMeasure`,
+        // `measurelayout.cpp:580-641`). Otherwise an ordinary measure must
+        // never show the number "1".
+        let mm_rest_one = mmrest_count == Some(1)
+            && style.create_multi_measure_rests
+            && style.min_empty_measures <= 1
+            && scoretk_core::model::valid_mmrest_measure(score, measure_index);
         // The MMRest takes the breaks of its last underlying measure only
         // (`MeasureLayout::createMMRest`, `measurelayout.cpp:235-236`:
         // `mmrMeasure->setPageBreak(lastMeasure->pageBreak());
@@ -5310,12 +5336,27 @@ fn compute_staff(
 
         // An MMRest ends with the bar line of its last underlying measure
         // (`MeasureLayout::createMMRest`, `measurelayout.cpp:243-275`);
-        // `position` was already advanced past the folded measures.
-        let end_bar = if mm_count > 1 {
-            measure_end_bar(&score.measures[indices[position - 1]])
+        // `position` was already advanced past the folded measures. It also
+        // takes `repeatStart` and `repeatEnd` from the first or the last
+        // measure (`measurelayout.cpp:303-304`), which `createEndBarLines`
+        // turns into the end-repeat bar line (`:1699-1702`).
+        let repeat_start =
+            measure.start_bar_line.is_repeat_start() || last.start_bar_line.is_repeat_start();
+        let repeat_end = measure.end_bar_line.is_repeat_end() || last.end_bar_line.is_repeat_end();
+        let mut start_bar = bar_code(measure.start_bar_line);
+        let mut end_bar = if mm_count > 1 || mm_rest_one {
+            measure_end_bar(last)
         } else {
             closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
         };
+        if mm_count > 1 || mm_rest_one {
+            if repeat_end && end_bar.0 != 5 && end_bar.0 != 6 {
+                end_bar = BarCode(5);
+            }
+            if repeat_start && !matches!(start_bar.0, 4 | 6) {
+                start_bar = BarCode(4);
+            }
+        }
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
@@ -5325,7 +5366,7 @@ fn compute_staff(
             width: x + text_extra,
             spring,
             events,
-            start_bar: bar_code(measure.start_bar_line),
+            start_bar,
             end_bar,
             line_break,
             page_break,
@@ -5345,6 +5386,7 @@ fn compute_staff(
             header_naturals_plan: KeyNaturals::NONE,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
+            mm_rest_one,
             segment_bases,
             segment_minima,
             segment_text_minima,
@@ -5365,17 +5407,12 @@ fn compute_staff(
         // two strokes are drawn to the left of the measure's right edge, so
         // the system's last fixed width is `endBarWidth + endBarDistance`
         // (styledef.cpp:147,149).
-        // An excerpt also ends at the range's last measure, even when it is
-        // not the last measure of the source score.
-        let ends_excerpt =
-            range.is_some_and(|range| position >= range.end.min(score.measures.len()));
-        if (ends_excerpt
-            || score
-                .measures
-                .last()
-                .is_some_and(|last| last.number == measure.number))
-            && atom.end_bar.0 == 1
-        {
+        // The last displayed atom may be a multi-measure rest whose ordinal
+        // is the first underlying measure, so test the consumed source range
+        // (`position` now counts all folded measures) rather than the
+        // atom's number. An excerpt also ends at its last measure.
+        let ends_range = position >= indices.len();
+        if ends_range && atom.end_bar.0 == 1 {
             atom.end_bar = BarCode(3);
         }
         crate::frames::attach(

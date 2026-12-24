@@ -6337,6 +6337,79 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
   `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
   3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.
 
+## 101. Silences multi-mesures : volta, nombre « 1 » et barre finale (engrave-mmrest-one, 2026-12-24)
+
+- **Crochet de fin de volta sur un silence replié.** `MeasureAtom` d'un
+  multi-repos porte l'ordinal de sa **première** mesure source et
+  `mm_rest_count` mesures (`Measure::mmRestCount`, `measurelayout.cpp:196-208,
+  238`). `volta::attach` retient donc un atome si
+  `[ordinal, ordinal + mm_rest_count - 1]` rencontre `[start_measure,
+  end_measure]`, et `volta::place_system` retrouve l'atome qui contient la
+  mesure de début et celle de fin au lieu de soustraire des ordinaux
+  (`atom_containing`) : une mesure repliée n'a pas d'atome à son ordinal et un
+  repli précédent décalerait tous les indices suivants. Limite signalée : les
+  mêmes comparaisons `atom.ordinal >= start.measure && atom.ordinal <=
+  end.measure` et `ordinal - first.ordinal` subsistent dans `text_lines.rs`,
+  `hairpins.rs` et `lines.rs` (fonctions distinctes, non modifiées ici).
+- **Nombre « 1 » d'un multi-repos d'une mesure.** La mesure 1 de
+  `v4/mmrest.mscx` n'a pas de marqueur `<multiMeasureRest>` dans le fichier ;
+  le lecteur la marque `Some(1)` (partition entièrement silencieuse), et
+  `atoms.rs` préfère toujours `Measure::multi_measure_rest` puis retombe sur
+  `derived_mmrest_runs`. Un booléen `MeasureAtom::mm_rest_one` distingue ce
+  multi-repos de une mesure d'une mesure ordinaire (`mm_rest_count` vaut 1
+  dans les deux cas). Il n'est vrai que sous `createMultiMeasureRests`, avec
+  `minEmptyMeasures <= 1`, et si `validMMRestMeasure` (`measurelayout.cpp:
+  580-641`, rendu public dans `scoretk-core`) confirme une mesure réduite à
+  un silence : jamais de « 1 » sans le style, sur une mesure contenant autre
+  chose qu'un silence, ou quand le nombre est masqué. `TLayout::layoutMMRest`
+  (`tlayout.cpp:3990-4031`) et `TDraw::draw(const MMRest*)`
+  (`tdraw.cpp:2268-2276`) dessinent alors `restWhole` à
+  `y = -spatium` sous l'origine médiane ; le placement centré dans l'espace
+  libre avec `multiMeasureRestMargin` est celui de `measurelayout.cpp:
+  1477-1492` (la pause n'est pas laissée à sa place de mesure ordinaire :
+  elle se décale de 384 unités dans le témoin, à 0,08 sp de la référence).
+  `singleMeasureMMRestUseNormalRest` (vrai) et `singleMeasureMMRestShowNumber`
+  (vrai) sont ajoutés à `StyleSettings`/`PageSpec` (`styledef.cpp:521-522` ;
+  absents des `.mss` hérités v1–v302, donc défaut vrai par `MStyle::value`,
+  écrits à 1 dans `legacy-style-defaults-v450.mss:412-413`), lus/écrits par
+  `style.rs`/`stylewrite.rs` et couverts par `style_round_trip.rs`. Avec
+  `singleMeasureMMRestUseNormalRest = false`, la mesure suit la barre épaisse
+  moderne et garde son nombre ; `mmRestBetweenStaves` masque le nombre sur la
+  première portée et le centre entre les portées (`dom/mmrest.cpp:57-80`).
+- **Barre finale après un repli.** `MeasureLayout::createMMRest`
+  (`measurelayout.cpp:243-275`) copie la barre de fin de la **dernière**
+  mesure repliée et hérite `repeatStart`/`repeatEnd` du premier **ou** du
+  dernier (`:303-304`) ; `createEndBarLines` (`:1591-1730`, `:1673`) génère en
+  outre la barre finale sur la dernière mesure affichée. La condition
+  `atoms.rs` comparait le numéro de l'atome au numéro de la dernière mesure
+  du modèle, faux pour un multi-repos (ordinal de la première mesure) : elle
+  teste désormais la fin de la plage source consommée (`position >=
+  indices.len()`), ce qui couvre aussi les extraits. `end_bar` d'un multi-repos
+  vient de `measure_end_bar` de la dernière mesure, `start_bar`/`end_bar`
+  appliquent le OU des reprises, et `SharedMeasure.bar` suit
+  automatiquement (`barline_width.rs`) : largeur finale 1126 (0,55 + 0,37 +
+  0,18 sp), double 747 (2 × 0,18 + 0,37 sp).
+
+Mesures sur `v4/mmrest.mscx` page 1 (SVG avant/après, référence 4.7.4 à
+l'échelle 12,28797) : la volta fermée a deux crochets au lieu d'un et finit à
+`bar_right - half`, soit 116051 contre 116050,4 de référence ; le « 1 » et sa
+pause sont à 78–80 unités (0,08 sp) de la référence, écart de largeur de
+système préexistant ; la barre finale fine/épaisse tombe à 0,6 unité près.
+La barre du dernier multi-repos et son « 4 » reculent de 471 unités (demi-
+largeur de barre finale ajoutée) comme dans la référence (470,6) ; les nombres
+« 3 » et les « 4 » des systèmes précédents et leurs barres épaisses sont
+inchangés. Seuls `v4/mmrest.mscx` et `v3/testTboxWords1.mscx` portent
+`createMultiMeasureRests` : le second (3.01, minimum 2, groupe marqué de 2)
+n'affiche aucun « 1 », conforme à sa référence (`multiple-rest 2` seulement).
+
+Limites : pas de multi-repos ancien empilé (`oldStyleMultiMeasureRests`,
+`mmRestOldStyleMaxMeasures`) ni de `numberVisible` de portée/modèle ; les
+marqueurs/sauts copiés par `createMMRest` (`measurelayout.cpp:310-316`) restent
+lus sur la première mesure seule ; un fichier 4.x à marqueurs explicites dont
+une mesure vide isolée n'est pas marquée par le lecteur (partition non
+entièrement silencieuse) n'est pas complété par `derived_mmrest_runs` ; enfin
+les lignes et soufflets cités ci-dessus gardent leur recherche par ordinal.
+
 ## 103. Armure écrite des instruments transpositeurs (engrave-written-key)
 
 **Règle** (4.7.4) : le graveur dessine `KeySigEvent::key()`, l'armure écrite.

@@ -164,6 +164,14 @@ pub struct PageSpec {
     /// it above the first one (`dom/mmrest.cpp:49-60`,
     /// `systemlayout.cpp:3269-3290`).
     pub mm_rest_between_staves: bool,
+    /// // Port of `styledef.cpp:521` (`singleMeasureMMRestUseNormalRest`,
+    /// true): a one-measure MMRest is drawn as a normal whole rest instead of
+    /// the modern thick bar (`MMRest::isOldStyle`, `dom/mmrest.cpp:75-80`).
+    pub single_measure_mm_rest_use_normal_rest: bool,
+    /// // Port of `styledef.cpp:522` (`singleMeasureMMRestShowNumber`, true):
+    /// whether the number "1" of an old-style one-measure MMRest is shown
+    /// (`MMRest::shouldShowNumberByDefault`, `dom/mmrest.cpp:57-68`).
+    pub single_measure_mm_rest_show_number: bool,
     /// // Port of `styledef.cpp` (`mmRestShowMeasureNumberRange`): draw the
     /// covered-measure range under the bar. The Magnificat style sets it to 0
     /// and the MuseScore 4.7.4 reference shows no range.
@@ -368,6 +376,8 @@ impl Default for PageSpec {
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
             mm_rest_between_staves: true,    // styledef.cpp:528
+            single_measure_mm_rest_use_normal_rest: true, // styledef.cpp:521
+            single_measure_mm_rest_show_number: true, // styledef.cpp:522
             mm_rest_show_measure_number_range: false, // styledef.cpp (MM rest range): off by default
             mm_rest_range_bracket_type: 0,            // styledef.cpp:1251 (BRACKETS)
             mm_rest_range_italic: true,               // styledef.cpp:1256 (Italic)
@@ -600,6 +610,8 @@ impl PageSpec {
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
             mm_rest_between_staves: style.mm_rest_between_staves,
+            single_measure_mm_rest_use_normal_rest: style.single_measure_mm_rest_use_normal_rest,
+            single_measure_mm_rest_show_number: style.single_measure_mm_rest_show_number,
             mm_rest_show_measure_number_range: style.mm_rest_show_measure_number_range,
             mm_rest_range_bracket_type: style.mm_rest_range_bracket_type,
             mm_rest_range_italic: style.mm_rest_range_font_style & 2 != 0,
@@ -2429,6 +2441,7 @@ fn place_measure(
             left + grid.end() - grid.bar,
             system_y,
             atom.mm_rest_count,
+            atom.mm_rest_one,
             atom.numbering,
             mm_rest_number,
             plan.stems.get(event_offset + index).copied().flatten(),
@@ -4039,6 +4052,7 @@ fn place_event(
     measure_end: i32,
     y: i32,
     mm_rest_count: u16,
+    mm_rest_one: bool,
     measure_numbering: i32,
     mm_rest_number: MmRestNumber,
     beam: Option<(bool, i32)>,
@@ -4110,16 +4124,52 @@ fn place_event(
             // `getMeasureStartEndPos` (`measurelayout.cpp:1435-1440`): x1 is
             // the first chord/rest segment x minus `barNoteDistance`.
             let x1 = x - BAR_NOTE_DISTANCE;
-            if mm_rest_count > 1 {
+            let old_style_single = mm_rest_one && spec.single_measure_mm_rest_use_normal_rest;
+            if mm_rest_count > 1 || mm_rest_one {
                 // // Port of `MeasureLayout::layoutMeasure`
                 // (`measurelayout.cpp:1477-1492`, `:2997-3005`): an MMRest
-                // is a thick bar centred vertically in the staff, inset by
-                // `multiMeasureRestMargin` (1.25 sp) on both sides, with
-                // vertical strokes of `mmRestHBarVStrokeHeight` (2 sp).
+                // is centred in the free space, inset by
+                // `multiMeasureRestMargin` (1.25 sp) on both sides.
                 let margin = 5 * SP / 4;
                 let left = x1 + margin;
                 let width = (right - x1 - 2 * margin).max(SP / 2);
                 let mid = y + 2 * SP;
+                // `MMRest::shouldShowNumberByDefault` (`dom/mmrest.cpp:57-68`):
+                // an old-style one-measure MMRest obeys
+                // `singleMeasureMMRestShowNumber`; every other MMRest shows
+                // its number. `mm_rest_number` already hides it on the top
+                // staff of a multi-staff part under `mmRestBetweenStaves`.
+                let show_number = !(old_style_single && !spec.single_measure_mm_rest_show_number);
+                let number_placement = if show_number {
+                    mm_rest_number
+                } else {
+                    MmRestNumber::Hidden
+                };
+                if old_style_single {
+                    // // Port of `TLayout::layoutMMRest` (`tlayout.cpp:3990-
+                    // 4019`) and `TDraw::draw(const MMRest*)` (`tdraw.cpp:
+                    // 2268-2276`): a one-measure old-style MMRest draws
+                    // `restWhole` at `x = (restWidth - symsWidth) / 2`,
+                    // `y = -spatium` below its middle-line origin, and its
+                    // number at `MMRest::numberPos` (`dom/mmrest.cpp:82-98`).
+                    if event.voice == 0 {
+                        place_mmrest_number(
+                            out,
+                            mm_rest_count,
+                            left,
+                            width,
+                            mid,
+                            spec,
+                            number_placement,
+                        );
+                    }
+                    let rest_width = glyph("restWhole")
+                        .map_or(SP, |item| units_to_fixed(item.bbox[2] - item.bbox[0]));
+                    let rest_x = left + (width - rest_width) / 2;
+                    out.glyph(ItemKind::Rest, "restWhole", rest_x, y + SP);
+                    out.set_note(None);
+                    return;
+                }
                 let bar_y = mid - 7 * SP / 20;
                 let bar_height = 7 * SP / 10;
                 // // Port of `TDraw::draw(const MMRest*)` (`tdraw.cpp:2247-
@@ -4128,7 +4178,15 @@ fn place_event(
                 // the bar when its ink overlaps it (`numberBox.bottom() >=
                 // -halfThickness && numberBox.top() <= halfThickness`).
                 let number = if event.voice == 0 {
-                    place_mmrest_number(out, mm_rest_count, left, width, mid, spec, mm_rest_number)
+                    place_mmrest_number(
+                        out,
+                        mm_rest_count,
+                        left,
+                        width,
+                        mid,
+                        spec,
+                        number_placement,
+                    )
                 } else {
                     None
                 };
@@ -6044,7 +6102,7 @@ pub fn build_page_with_skylines(
                         draw_bar_strokes,
                     );
                 }
-                if atom.mm_rest_count <= 1 {
+                if atom.mm_rest_count <= 1 && !atom.mm_rest_one {
                     crate::rests::plan_full_measure_rest(
                         &events,
                         event_offset..event_offset + atom.events.len(),
@@ -6958,6 +7016,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         }
     }
@@ -8327,6 +8386,7 @@ mod tests {
             2 * SP,
             y,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -8346,6 +8406,7 @@ mod tests {
             4 * SP,
             y,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -8370,6 +8431,7 @@ mod tests {
             SP,
             y,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -8414,6 +8476,7 @@ mod tests {
             4 * SP,
             5 * SP,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -9285,6 +9348,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         };
         let list = page(&[atom], &PageSpec::default(), 0);
@@ -9358,6 +9422,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         };
         let list = page(&[atom], &PageSpec::default(), 0);
