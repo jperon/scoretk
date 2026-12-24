@@ -43,6 +43,7 @@ use crate::atoms::{
     flag_name, rest_name, Atom, AtomKind, ChordAtom, DirectionKind, FreeTextStyle, LyricAtom,
     MeasureAtom, MelismaEnd, RepeatClass,
 };
+use crate::direction_offset::{free_text_style_y, DirectionOffset};
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
 use crate::rests::{plan_rest_merges, plan_rest_offsets};
@@ -4789,17 +4790,19 @@ fn place_directions(
                 markup,
                 subtype,
             } => {
-                let origin_y = if below {
-                    y + STAFF_HEIGHT + spec.dynamics_pos_below
+                let style_y = if below {
+                    spec.dynamics_pos_below
                 } else {
-                    y + spec.dynamics_pos_above
+                    spec.dynamics_pos_above
                 };
+                let offset = DirectionOffset::resolve(direction.offset, style_y);
+                let origin_y = offset.baseline(y, STAFF_HEIGHT, below);
                 if let Some(markup) = markup.as_deref() {
                     if !crate::dynamic_text::place_dynamic(
                         out,
                         markup,
                         subtype.as_deref(),
-                        x,
+                        x + offset.dx(staff_mag),
                         origin_y,
                         spec,
                         staff_mag,
@@ -4836,7 +4839,7 @@ fn place_directions(
                     out.push(DisplayItem::glyph_mag(
                         ItemKind::Dynamic,
                         index,
-                        staff_x(x, x + head_centre - optical, staff_mag),
+                        staff_x(x, x + head_centre - optical, staff_mag) + offset.dx(staff_mag),
                         origin_y,
                         mag,
                     ));
@@ -4854,17 +4857,19 @@ fn place_directions(
                 };
                 let height = units_to_fixed(outline.bbox[3] - outline.bbox[1]);
                 let caesura = name.starts_with("caesura");
+                let offset = DirectionOffset::resolve(direction.offset, 0);
                 let origin_y = if caesura {
-                    y + if below { STAFF_HEIGHT } else { 0 } + height / 2
+                    offset.baseline(y, STAFF_HEIGHT, below) + height / 2
                 } else if below {
-                    y + STAFF_HEIGHT + SP / 2 + height
+                    offset.baseline(y, STAFF_HEIGHT, true) + SP / 2 + height
                 } else {
-                    y - SP / 2
+                    offset.baseline(y, STAFF_HEIGHT, false) - SP / 2
                 };
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::Breath,
                     index,
-                    staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag),
+                    staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag)
+                        + offset.dx(staff_mag),
                     origin_y,
                     1024,
                 ));
@@ -4882,6 +4887,8 @@ fn place_directions(
                 let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
                     continue;
                 };
+                let style_y = if below { SP / 2 } else { -SP / 2 };
+                let offset = DirectionOffset::resolve(direction.offset, style_y);
                 let centre = match anchor {
                     crate::atoms::FermataAnchor::Offset(dx) => x + staff_len(*dx, staff_mag),
                     crate::atoms::FermataAnchor::MeasureRest => {
@@ -4889,14 +4896,10 @@ fn place_directions(
                             .max(measure_x);
                         (header + measure_x + grids[measure].end()) / 2
                     }
-                };
+                } + offset.dx(staff_mag);
                 let half =
                     staff_len(units_to_fixed(outline.bbox[2] - outline.bbox[0]), staff_mag) / 2;
-                let origin_y = if below {
-                    y + STAFF_HEIGHT + SP / 2
-                } else {
-                    y - SP / 2
-                };
+                let origin_y = offset.baseline(y, STAFF_HEIGHT, below);
                 out.push(DisplayItem::glyph_mag(
                     ItemKind::Fermata,
                     index,
@@ -4909,11 +4912,9 @@ fn place_directions(
                 // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
                 // is normal (`styledef.cpp:1316-1319`).
                 let staff_text_em = text_font_em(spec, style.font_size(), true);
-                let baseline = if below {
-                    y + STAFF_HEIGHT + STAFF_TEXT_POS_BELOW
-                } else {
-                    y + STAFF_TEXT_POS_ABOVE
-                };
+                let offset =
+                    DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
+                let baseline = offset.baseline(y, STAFF_HEIGHT, below);
                 let text = display_text(text);
                 if text.is_empty() {
                     continue;
@@ -4944,7 +4945,7 @@ fn place_directions(
                     .unwrap_or(0);
                 let left = spec.margin_left;
                 let right = spec.margin_left + spec.printable_width;
-                let text_x = x.clamp(left, right.saturating_sub(widest));
+                let text_x = (x + offset.dx(staff_mag)).clamp(left, right.saturating_sub(widest));
                 let step = staff_text_em.max(1);
                 for (index, line) in lines.iter().enumerate() {
                     let line_baseline = baseline - ((lines.len() - 1 - index) as i32) * step;
@@ -4965,11 +4966,13 @@ fn place_directions(
                 // `rehearsalMarkAlign` is HCENTER/BASELINE and
                 // `rehearsalMarkFontStyle` is BOLD
                 // (`styledef.cpp:1366,1368`, `tlayout.cpp:4436`).
-                let baseline = if below {
-                    y + STAFF_HEIGHT + REHEARSAL_MARK_POS_BELOW
+                let style_y = if below {
+                    REHEARSAL_MARK_POS_BELOW
                 } else {
-                    y + REHEARSAL_MARK_POS_ABOVE
+                    REHEARSAL_MARK_POS_ABOVE
                 };
+                let offset = DirectionOffset::resolve(direction.offset, style_y);
+                let baseline = offset.baseline(y, STAFF_HEIGHT, below);
                 // A mark wider than the space left of the page edge is clipped
                 // by MuseScore; on a narrow screen a label like "Strophe 2"
                 // (about 16 sp) centred on a late segment passes the right
@@ -4979,7 +4982,7 @@ fn place_directions(
                 let half = text_run_width(text, rehearsal_em, true).max(0) / 2;
                 let left = spec.margin_left;
                 let right = spec.margin_left + spec.printable_width;
-                let mut mark_x = x;
+                let mut mark_x = x + offset.dx(staff_mag);
                 if mark_x + half > right {
                     mark_x = right - half;
                 }
@@ -5092,20 +5095,16 @@ fn place_directions(
                         // mark shifted left by a negative offset can start
                         // left of the tempo and still run under it, so the
                         // left edges are not ordered.
-                        let dx = direction
-                            .offset
-                            .map_or(0, |(dx, _)| staff_len(dx, staff_mag));
                         if tempo_measure <= direction.measure
                             && x0 < tempo_x1
                             && tempo_x0 < x1
                             && y0 < tempo_y1
                             && tempo_y0 < y1
                         {
-                            // The user offset is applied after this slide (see
-                            // below): aim the final ink, offset included, just
-                            // after the tempo.
-                            let wanted = tempo_x1 + spec.rehearsal_mark_min_distance - x0 - dx;
-                            if wanted > 0 && x1 + wanted + dx <= right {
+                            // The mark's user offset is already part of its
+                            // ink; aim that final ink just after the tempo.
+                            let wanted = tempo_x1 + spec.rehearsal_mark_min_distance - x0;
+                            if wanted > 0 && x1 + wanted <= right {
                                 // Same line as the tempo, not a staircase.
                                 let down = tempo_baseline - baseline;
                                 for item in &mut out.items[start..] {
@@ -5241,17 +5240,18 @@ fn place_directions(
             DirectionKind::Harmony { text, .. } => {
                 // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
                 // chord-symbol style uses its own 12 pt size and position.
-                let baseline = if below {
-                    y + STAFF_HEIGHT + HARMONY_POS_BELOW
+                let style_y = if below {
+                    HARMONY_POS_BELOW
                 } else {
-                    y + HARMONY_POS_ABOVE
+                    HARMONY_POS_ABOVE
                 };
+                let offset = DirectionOffset::resolve(direction.offset, style_y);
                 place_text_baseline(
                     out,
                     ItemKind::Harmony,
                     text,
-                    x,
-                    baseline,
+                    x + offset.dx(staff_mag),
+                    offset.baseline(y, STAFF_HEIGHT, below),
                     harmony_em,
                     false,
                     0,
@@ -5261,12 +5261,35 @@ fn place_directions(
             DirectionKind::Tempo { text } => {
                 // `tempoAlign` is LEFT/BASELINE and `tempoFontStyle` is
                 // BOLD (`styledef.cpp:1146,1152`).
-                let mut baseline = if below {
-                    y + STAFF_HEIGHT + TEMPO_POS_BELOW
+                let style_y = if below {
+                    TEMPO_POS_BELOW
                 } else {
-                    y + TEMPO_POS_ABOVE
+                    TEMPO_POS_ABOVE
                 };
+                let offset = DirectionOffset::resolve(direction.offset, style_y);
+                let baseline = offset.baseline(y, STAFF_HEIGHT, below);
                 let mut pen = x;
+                // `TLayout::layoutTempoText` (`tlayout.cpp:5565-5576`): a tempo
+                // on the first chord/rest of a measure moves over the measure's
+                // time signature (a preceding TimeSig segment).
+                let at_measure_start = atom.events.iter().any(|event| {
+                    event.segment == direction.segment
+                        && event.tick == 0
+                        && matches!(event.kind, AtomKind::Chord | AtomKind::Rest { .. })
+                });
+                if at_measure_start {
+                    if let Some(time_sig) = atom.events.iter().rev().find(|event| {
+                        event.segment < direction.segment
+                            && matches!(event.kind, AtomKind::TimeSig { .. })
+                    }) {
+                        pen = shared_segment_x(
+                            time_sig.x,
+                            time_sig.segment,
+                            &grids[measure],
+                            measure_x,
+                        );
+                    }
+                }
                 // Beside a rehearsal mark of the SAME segment:
                 // `TLayout::layoutTempoText` (`tlayout.cpp:5580-5598`)
                 // moves the tempo to the right of the mark's box (with
@@ -5290,15 +5313,18 @@ fn place_directions(
                             measure == direction.measure && segment == direction.segment
                         })
                         .map(|(_, _, right, mark_baseline)| (right, mark_baseline));
-                    if let Some((right, mark_baseline)) = beside {
-                        // Half a spatium of padding, as in the 4.7.4 reference.
-                        let start = right + spec.rehearsal_mark_min_distance;
+                    if let Some((right, _)) = beside {
+                        // Half a spatium of padding, as in the 4.7.4 reference:
+                        // `ldata->setPosX(max(curX, rightEdge + padding))`, the
+                        // tempo's own offset then still shifts it (`tlayout.cpp:
+                        // 5591-5595`).
+                        let start = pen.max(right + spec.rehearsal_mark_min_distance);
                         if start + width <= spec.margin_left + spec.printable_width {
                             pen = start;
-                            baseline = mark_baseline;
                         }
                     }
                 }
+                pen += offset.dx(staff_mag);
                 for (symbol, text) in tempo_parts(text, spec.tempo_symbol_text_font) {
                     if let Some(name) = symbol {
                         if let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) {
@@ -5348,15 +5374,15 @@ fn place_directions(
                 .iter()
                 .position(|a| a.dynamic && a.at == (atom.ordinal, direction.segment));
             if let Some(index) = dynamic.filter(|&i| attached[i].below == below) {
-                let offset_x = direction
-                    .offset
-                    .map_or(0, |(dx, _)| staff_len(dx, staff_mag));
+                // Both runs already include their user offsets; the expression
+                // snaps so its left ink meets the dynamic's right ink, as
+                // `layoutExpression` does from `dynamic->pos()` / `item->pos()`.
                 crate::snapping::place_beside(
                     out,
                     start,
                     &attached[index],
                     spec.dynamics_size.unwrap_or(1.0),
-                    offset_x,
+                    0,
                     staff_mag,
                 );
                 snapped_to = Some(index);
@@ -5406,35 +5432,11 @@ fn place_directions(
                 }
             }
         }
-        // `EngravingItem::pos()` is `ldata()->pos() + m_offset`
-        // (`engraving/dom/engravingitem.h`) : le décalage utilisateur
-        // s'ajoute après le placement automatique. L'autoplace mesure la
-        // forme sans ce décalage (`systemPos() - offset()`,
-        // `autoplace.cpp:210` de 5.0) et le remet dans l'entrée de skyline
-        // (`:219`). 4.7.4 le laisse dans la forme mesurée et ajoutée
-        // (`autoplace.cpp:78,121-123`), mais le témoin Adeste ne collisionne
-        // pas : les deux versions donnent la même position ici.
-        if let Some((dx, dy)) = direction.offset {
-            let (dx, dy) = (staff_len(dx, staff_mag), staff_len(dy, staff_mag));
-            for item in &mut out.items[start..] {
-                item.translate(dx, dy);
-            }
-        }
         if matches!(&direction.kind, DirectionKind::Tempo { .. }) && atom.mm_rest_count > 1 {
             if let (Some(baseline), Some((x0, y0, x1, y1))) =
                 (drawn_baseline, bbox_of_items(&out.items[start..], out))
             {
-                let offset_y = direction
-                    .offset
-                    .map_or(0, |(_, dy)| staff_len(dy, staff_mag));
-                mmrest_tempo = Some((
-                    direction.measure,
-                    x0,
-                    y0,
-                    x1,
-                    y1,
-                    baseline + moved + offset_y,
-                ));
+                mmrest_tempo = Some((direction.measure, x0, y0, x1, y1, baseline + moved));
             }
         }
         // The centred placement of a rehearsal mark only knows its advance

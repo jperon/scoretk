@@ -437,9 +437,10 @@ pub struct DirectionAtom {
     /// Index of the source measure.
     pub measure: usize,
     /// User offset from the `.mscx` (`<offset x="…" y="…"/>`), in fixed units
-    /// of a staff space: `x` to the right, `y` down. It is applied after the
-    /// automatic placement, as `EngravingItem::pos()` adds `m_offset` to
-    /// `ldata()->pos()` (`engraving/dom/engravingitem.h`).
+    /// of a staff space: `x` to the right, `y` down. For a text direction it
+    /// replaces the style's `<style>PosAbove/Below</style>` value (not adds to
+    /// it) and is part of the shape measured by autoplace
+    /// (`dom/textbase.cpp:2970`, `autoplace.cpp:76-120`).
     pub offset: Option<(i32, i32)>,
 }
 

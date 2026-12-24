@@ -95,6 +95,11 @@ pub fn text_glyph(codepoint: u16, bold: bool) -> Option<&'static TextGlyph> {
 /// Avance d'un texte Edwin en 1/1024 de portée, pour un em de `em_fixed`
 /// unités (une portée = 1024, un em = 4 portées = 1000 font units).
 pub fn text_advance(codepoint: u16, em_fixed: i32, bold: bool) -> i32 {
+    // Edwin's space is 278 font units; the generated subset omits the
+    // outline-less glyph and the generic fallback would be half an em.
+    if codepoint == u16::from(b' ') {
+        return 278 * em_fixed / i32::from(UPEM);
+    }
     text_glyph(codepoint, bold).map_or(em_fixed / 2, |glyph| {
         i32::from(glyph.advance) * em_fixed / i32::from(UPEM)
     })

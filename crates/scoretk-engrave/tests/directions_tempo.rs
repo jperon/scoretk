@@ -351,10 +351,13 @@ fn a_mark_after_an_mmrest_tempo_sits_beside_it() {
 
 #[test]
 fn a_mark_with_a_negative_offset_still_slides_beside_an_mmrest_tempo() {
-    // The Douce nuit witness carries `<offset x="-3.7">` on the mark: its
+    // The Douce nuit witness carries a negative x offset on the mark: its
     // ink starts left of the tempo's while running under it. The overlap
     // test must not require the tempo to start left of the mark, and the
-    // slide must account for the offset applied afterwards.
+    // slide must account for the offset applied before the drawn ink.
+    // MuseScore's `XmlReader::readPoint` defaults a missing y to 0, which now
+    // replaces rehearsalMarkPosAbove (-2 sp) and lifts the mark off the tempo
+    // line; y = -2 sp is the style value, isolating the horizontal offset.
     let mut score = score_with_tempo("\u{ECA5} = 100");
     score.measures[0].multi_measure_rest = Some(4);
     let track = Track::from_raw(0);
@@ -373,7 +376,7 @@ fn a_mark_with_a_negative_offset_still_slides_beside_an_mmrest_tempo() {
         track,
         Annotation::RehearsalMark(RehearsalMark::new("Strophe 1")),
     );
-    segment.annotations.last_mut().expect("mark").offset = Some(UserOffset { x: -3.7, y: 0.0 });
+    segment.annotations.last_mut().expect("mark").offset = Some(UserOffset { x: -3.7, y: -2.0 });
     score.measures[0].add_segment(segment);
 
     let page = Engraver::new(&score, PageSpec::for_px(1200, 400, 1.0))
@@ -455,12 +458,18 @@ fn a_metronome_is_bold_text_with_a_note_symbol_above_the_staff() {
         bottom < top,
         "tempo must sit above the staff: bottom={bottom}, staff top={top}"
     );
-    let head = page
+    // `TLayout::layoutTempoText` (`tlayout.cpp:5565-5576`): a tempo on the
+    // first chord/rest of a measure moves over the preceding TimeSig segment,
+    // as MuseScore 4.7.4 does (the old expectation of the notehead x was
+    // contradicted by the 4.7.4 reference).
+    let time_sig_left = page
         .items
         .iter()
-        .find(|item| item.kind == ItemKind::Notehead)
-        .and_then(|item| item.bbox(&page))
-        .expect("the notehead");
+        .filter(|item| item.kind == ItemKind::TimeSig)
+        .filter_map(|item| item.bbox(&page))
+        .map(|box_| box_.0)
+        .min()
+        .expect("the time signature");
     let left = tempo
         .iter()
         .filter_map(|item| item.bbox(&page))
@@ -468,9 +477,8 @@ fn a_metronome_is_bold_text_with_a_note_symbol_above_the_staff() {
         .min()
         .expect("tempo left edge");
     assert!(
-        (left - head.0).abs() <= 512,
-        "tempo text must start at its segment (the note): left={left}, note={}",
-        head.0
+        (left - time_sig_left).abs() <= 1024,
+        "tempo text must start over the time signature: left={left}, time sign={time_sig_left}"
     );
 }
 

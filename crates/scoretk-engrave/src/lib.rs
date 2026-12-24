@@ -65,6 +65,7 @@ mod cross_staff;
 mod curve_shape;
 pub mod curves;
 pub mod decor;
+mod direction_offset;
 pub mod display;
 mod dynamic_text;
 mod fingerings;
