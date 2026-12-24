@@ -28,6 +28,7 @@
 //! borrows the `Score`. This is stage 1 of the plan (§4) with fixed
 //! proportional spacing: the real `HorizontalSpacing` springs arrive in P2.
 
+use crate::courtesy::{StartKey, StartTime, Trailer};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -646,6 +647,9 @@ impl Default for MeasureAtom {
             clef: ClefType::G,
             key_fifths: 0,
             start_key: None,
+            start_time: None,
+            trailer: None,
+            header_naturals: None,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
@@ -780,9 +784,15 @@ pub struct MeasureAtom {
     pub segment_text_minima: Vec<i32>,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
-    /// Segment of the key signature standing at the measure start, which a
-    /// system header takes over (see `system_header`).
-    pub start_key: Option<u16>,
+    /// Key change at the measure start: a system header takes it over (see
+    /// `system_header`) and the previous system announces it (`courtesy`).
+    pub start_key: Option<StartKey>,
+    /// Time signature change at the measure start.
+    pub start_time: Option<StartTime>,
+    /// Courtesy signs after the bar line, when this measure ends a system.
+    pub trailer: Option<Trailer>,
+    /// Previous key a system header cancels with naturals.
+    pub header_naturals: Option<i8>,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
@@ -826,6 +836,12 @@ impl MeasureAtom {
             width += self.key_fifths.unsigned_abs().min(7) as i32
                 * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
                 + KEY_TIME_DISTANCE;
+        } else if let Some(previous) = self.header_naturals {
+            width += crate::courtesy::accidentals_width(
+                "accidentalNatural",
+                i32::from(previous.unsigned_abs().min(7)),
+            ) + KEYSIG_ACCIDENTAL_DISTANCE
+                + KEY_TIME_DISTANCE;
         }
         width
     }
@@ -848,13 +864,16 @@ impl MeasureAtom {
                 clef: self.clef,
             },
         ));
-        if self.key_fifths != 0 {
+        if self.key_fifths != 0 || self.header_naturals.is_some() {
             let key_x = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
             events.push(Atom::simple(
                 key_x,
                 AtomKind::KeySig {
                     fifths: self.key_fifths,
-                    prev_fifths: self.key_fifths,
+                    prev_fifths: match self.header_naturals {
+                        Some(previous) if self.key_fifths == 0 => previous,
+                        _ => self.key_fifths,
+                    },
                     clef: self.clef,
                 },
             ));
@@ -3535,6 +3554,7 @@ fn compute_staff(
         // (or at an MMRest end) updates the running clef, not this one.
         let clef_at_start = clef;
         let mut start_key = None;
+        let mut start_time = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
@@ -4982,7 +5002,13 @@ fn compute_staff(
                         accidental_state.set_key(fifths);
                         if fifths != previous {
                             if segment.tick == measure.start_tick {
-                                start_key = Some(seg);
+                                start_key = Some(StartKey {
+                                    segment: seg,
+                                    fifths,
+                                    prev_fifths: previous,
+                                    clef,
+                                    show_courtesy: key.show_courtesy,
+                                });
                             }
                             events.push(Atom::at_segment(
                                 x,
@@ -5021,6 +5047,14 @@ fn compute_staff(
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
                         time_denominator = denominator;
                         if time_in_force != Some((numerator, denominator, time.kind)) {
+                            if segment.tick == measure.start_tick {
+                                start_time = Some(StartTime {
+                                    numerator,
+                                    denominator,
+                                    time_type: time.kind,
+                                    show_courtesy: time.show_courtesy,
+                                });
+                            }
                             events.push(Atom::at_segment(
                                 x,
                                 AtomKind::TimeSig {
@@ -5187,6 +5221,9 @@ fn compute_staff(
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             start_key,
+            start_time,
+            trailer: None,
+            header_naturals: None,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,
@@ -5657,7 +5694,9 @@ pub fn compute_with_metrics(
         }
     }
     crate::cross_staff::resolve(score, &staffs, &mut all);
-    align_staves(all)
+    let mut all = align_staves(all);
+    crate::courtesy::prepare(&mut all, &score.engraving.style);
+    all
 }
 
 /// Aligns every source segment to one x per tick across the staves of a

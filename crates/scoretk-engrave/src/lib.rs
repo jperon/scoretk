@@ -61,6 +61,7 @@ mod barline_width;
 pub mod breaking;
 mod centering;
 mod clef;
+pub mod courtesy;
 mod credits;
 mod cross_staff;
 mod curve_shape;

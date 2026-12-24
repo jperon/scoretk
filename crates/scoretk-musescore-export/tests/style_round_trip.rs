@@ -26,6 +26,11 @@ use scoretk_core::model::{Score, StyleSettings};
 use scoretk_musescore_import::MsczContainer;
 
 const NEW_KEYS: &[&str] = &[
+    "genCourtesyTimesig",
+    "genCourtesyKeysig",
+    "genCourtesyClef",
+    "keySigCourtesyBarlineMode",
+    "timeSigCourtesyBarlineMode",
     "pagePrintableWidth",
     "staffUpperBorder",
     "staffLowerBorder",
@@ -313,6 +318,28 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         mm_rest_range_font_style,
         rehearsal_mark_font_style,
         dynamics_size,
+    );
+}
+
+#[test]
+fn les_rappels_de_fin_de_systeme_survivent_a_l_aller_retour() {
+    let mut avant = partition_4x();
+    let style = &mut avant.engraving.style;
+    style.gen_courtesy_timesig = false;
+    style.gen_courtesy_keysig = false;
+    style.gen_courtesy_clef = false;
+    style.keysig_courtesy_barline_mode = 0;
+    style.timesig_courtesy_barline_mode = 1;
+    let ecrit = scoretk_musescore_export::write_mscx(&avant).expect("écriture");
+    let apres = lire(ecrit.as_bytes());
+    same_eq!(
+        avant,
+        apres,
+        gen_courtesy_timesig,
+        gen_courtesy_keysig,
+        gen_courtesy_clef,
+        keysig_courtesy_barline_mode,
+        timesig_courtesy_barline_mode,
     );
 }
 

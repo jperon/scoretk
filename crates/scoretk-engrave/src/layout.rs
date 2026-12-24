@@ -2126,10 +2126,11 @@ pub fn shared_measures(
                 .max()
                 .unwrap_or(0);
             let end_bar = staves.iter().map(|atom| atom.end_bar.0).max().unwrap_or(0);
+            // Courtesy signs stand after the bar line, inside the measure.
             let bar = crate::barline_width::end_width(
                 crate::atoms::BarCode(end_bar),
                 crate::atoms::BarCode(next_start),
-            );
+            ) + trailer_width(&staves);
             SharedMeasure { bases, xs, bar }
         })
         .collect()
@@ -2326,8 +2327,10 @@ fn place_measure(
     // double lines are separated by `barlineSeparation` (SMuFL).
     // // Port of `horizontalspacing.cpp:1148-1152`: a measure ends at the
     // last segment's right edge, shared by all staves of the system.
-    let bar_x = left + grid.end();
+    let trailer_width = atom.trailer.map_or(0, |trailer| trailer.width);
+    let bar_x = left + grid.end() - trailer_width;
     if lines > 0 {
+        place_trailer(out, atom, lines, bar_x, system_y);
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
@@ -2606,6 +2609,56 @@ fn time_sig_rect(value: u32) -> (i32, i32) {
 /// their origins sit symmetrically around the middle staff line. `numDist`
 /// (`timeSigNormalNumDist`) is zero by default (`styledef.cpp:203`).
 /// The old code skipped values above 9, leaving a lone "8" for 12/8.
+/// Room the courtesy signs of a measure take, on any staff.
+fn trailer_width(staves: &[&MeasureAtom]) -> i32 {
+    staves
+        .iter()
+        .filter_map(|atom| atom.trailer.map(|trailer| trailer.width))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Ink width of a time signature, symbol or digits.
+pub(crate) fn time_sig_ink_width(time: crate::courtesy::StartTime) -> i32 {
+    crate::timesig::symbol_width(time.time_type).unwrap_or_else(|| {
+        time_sig_rect(u32::from(time.numerator))
+            .0
+            .max(time_sig_rect(u32::from(time.denominator)).0)
+    })
+}
+
+/// Courtesy key and time signatures, `left` being the right edge of the bar
+/// line (see `courtesy`).
+fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32, y: i32) {
+    let Some(trailer) = atom.trailer else {
+        return;
+    };
+    out.set_note(None);
+    if let Some(key) = trailer.key {
+        // A courtesy key shows naturals only for a key without accidentals
+        // (`keySigNaturals` NONE, `tlayout.cpp`, `layoutKeySig`).
+        let previous = if key.fifths == 0 {
+            key.prev_fifths
+        } else {
+            key.fifths
+        };
+        place_key_sig(
+            out,
+            key.fifths,
+            previous,
+            key.clef,
+            left + crate::style::KEYSIG_LEFT_MARGIN,
+            y,
+        );
+    }
+    if let Some(time) = trailer.time {
+        let x = left + trailer.time_x;
+        if !crate::timesig::place_symbol(out, time.time_type, lines, x, y) {
+            place_time_sig(out, time.numerator, time.denominator, x, y);
+        }
+    }
+}
+
 fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32, y: i32) {
     let (num_width, num_height) = time_sig_rect(u32::from(numerator));
     let (den_width, den_height) = time_sig_rect(u32::from(denominator));
@@ -6198,7 +6251,8 @@ pub fn build_page_with_skylines(
                             atom,
                             &grids[measure],
                             mark_x,
-                            mark_x + grids[measure].end(),
+                            mark_x + grids[measure].end()
+                                - atom.trailer.map_or(0, |trailer| trailer.width),
                             y,
                             part,
                             spec,

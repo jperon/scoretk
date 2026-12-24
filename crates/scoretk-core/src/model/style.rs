@@ -144,6 +144,21 @@ pub struct StyleSettings {
     pub concert_pitch: bool,
     /// Reconstruire les multi-repos à la mise en page (`Sid::createMultiMeasureRests`).
     pub create_multi_measure_rests: bool,
+    /// Annoncer en fin de système la métrique qui change au système suivant
+    /// (`Sid::genCourtesyTimesig`, `styledef.cpp:483`).
+    pub gen_courtesy_timesig: bool,
+    /// Idem pour l'armure (`Sid::genCourtesyKeysig`, `styledef.cpp:484`).
+    pub gen_courtesy_keysig: bool,
+    /// Idem pour la clef (`Sid::genCourtesyClef`, `styledef.cpp:485`).
+    pub gen_courtesy_clef: bool,
+    /// Barre double devant une armure de rappel
+    /// (`Sid::keySigCourtesyBarlineMode`, `styledef.cpp:486` ; valeurs de
+    /// `CourtesyBarlineMode`, `types.h:1020-1024` : 0 toujours simple, 1
+    /// toujours double, 2 double devant un rappel).
+    pub keysig_courtesy_barline_mode: u8,
+    /// Idem pour la métrique (`Sid::timeSigCourtesyBarlineMode`,
+    /// `styledef.cpp:487`).
+    pub timesig_courtesy_barline_mode: u8,
     /// Nombre minimal de mesures vides regroupées en un silence multi-mesures
     /// (`Sid::minEmptyMeasures`).
     ///
@@ -406,6 +421,11 @@ impl StyleSettings {
             dont_hide_staves_in_first_system: true,
             concert_pitch: false,
             create_multi_measure_rests: false,
+            gen_courtesy_timesig: true,
+            gen_courtesy_keysig: true,
+            gen_courtesy_clef: true,
+            keysig_courtesy_barline_mode: 2,
+            timesig_courtesy_barline_mode: 0,
             min_empty_measures: if legacy { 2 } else { 1 },
             small_staff_mag: 0.7,
             // 4.7.4 defaults (`engraving/style/styledef.cpp:143,186,225,227`).
@@ -551,6 +571,19 @@ impl StyleSettings {
             }
             "concertPitch" | "displayInConcertPitch" => self.concert_pitch = flag(value),
             "createMultiMeasureRests" => self.create_multi_measure_rests = flag(value),
+            "genCourtesyTimesig" => self.gen_courtesy_timesig = flag(value),
+            "genCourtesyKeysig" => self.gen_courtesy_keysig = flag(value),
+            "genCourtesyClef" => self.gen_courtesy_clef = flag(value),
+            "keySigCourtesyBarlineMode" => {
+                if let Ok(mode) = value.parse::<u8>() {
+                    self.keysig_courtesy_barline_mode = mode;
+                }
+            }
+            "timeSigCourtesyBarlineMode" => {
+                if let Ok(mode) = value.parse::<u8>() {
+                    self.timesig_courtesy_barline_mode = mode;
+                }
+            }
             "minEmptyMeasures" => {
                 if let Ok(count) = value.trim().parse::<usize>() {
                     self.min_empty_measures = count.max(1);
