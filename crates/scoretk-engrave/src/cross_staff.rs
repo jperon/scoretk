@@ -686,10 +686,8 @@ pub(crate) fn plan_between(
     mag: i32,
     items: &mut Vec<DisplayItem>,
     stems: &mut [Option<(bool, i32)>],
-) {
-    let Some(cross) = cross_index(events, chords) else {
-        return;
-    };
+) -> Option<BeamFloor> {
+    let cross = cross_index(events, chords)?;
     let members: Vec<Member> = chords
         .iter()
         .filter_map(|&index| member(events, index, cross))
@@ -705,7 +703,7 @@ pub(crate) fn plan_between(
     let x1 = stem_x(chords[0]);
     let x2 = stem_x(chords[chords.len() - 1]);
     if x2 <= x1 {
-        return;
+        return None;
     }
     let segments = segments(events, group, beam_up, &up_of, &stem_x);
 
@@ -717,13 +715,12 @@ pub(crate) fn plan_between(
             .filter(move |m| m.up == up)
             .map(|m| anchor_y(events, m))
     };
-    let (Some(lowest), Some(highest)) = (tips(true).min(), tips(false).max()) else {
-        return;
-    };
+    let (lowest, highest) = (tips(true).min()?, tips(false).max()?);
     let mut middle = (lowest + highest) / 2;
     // Then centred between the outer beams facing the two chords that decide
     // the staff distance.
     let (above, below) = limiting_chords(events, &members);
+    let floor = beam_floor(events, group, &segments, (above, below), mag);
     if let (Some(above), Some(below)) = (above, below) {
         let outer = |index: usize| {
             let position = group.iter().position(|&i| i == index).unwrap_or(0);
@@ -767,6 +764,44 @@ pub(crate) fn plan_between(
         length += extension(&segments, position, member.up);
         stems[member.index] = Some((member.up, length));
     }
+    floor
+}
+
+/// The least distance, from staff top to staff top, between the two staves
+/// of a beam: `upper` and `lower` are staff offsets from the staff the beam
+/// is written on.
+pub(crate) struct BeamFloor {
+    pub upper: i8,
+    pub lower: i8,
+    pub distance: i32,
+}
+
+/// `minVertSpaceForCrossStaffBeams` (`systemlayout.cpp:2601-2680`): the two
+/// limiting stems at their minimum length, less the beam they both cross.
+/// `beamWidth` alone is not scaled by the staff's mag.
+fn beam_floor(
+    events: &[(i32, &Atom)],
+    group: &[usize],
+    segments: &[Segment],
+    limits: (Limit, Limit),
+    mag: i32,
+) -> Option<BeamFloor> {
+    let (above, below) = (limits.0?, limits.1?);
+    let event = |index: usize| events[index].1;
+    let side = |index: usize| {
+        let position = group.iter().position(|&i| i == index)?;
+        Some(top_segment(segments, position)?.above)
+    };
+    let mut distance = (above.1 - below.1) * mag / 1024;
+    if side(above.0) == side(below.0) {
+        let strokes = i32::from(event(above.0).beams.min(event(below.0).beams));
+        distance -= BEAM_WIDTH + (strokes - 1) * BEAM_DIST * mag / 1024;
+    }
+    Some(BeamFloor {
+        upper: event(above.0).staff_move,
+        lower: event(below.0).staff_move,
+        distance,
+    })
 }
 
 /// `createBeamSegments` (`beamlayout.cpp:947-1057`): level by level, each

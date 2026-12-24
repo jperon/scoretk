@@ -592,6 +592,8 @@ struct BeamPlan {
     stems: Vec<Option<(bool, i32)>>,
     /// Items drawn for another staff (beams of moved chords).
     moved: Vec<crate::cross_staff::Moved>,
+    /// What beams between two staves require of the distance between them.
+    floors: Vec<crate::cross_staff::BeamFloor>,
     /// `Some((is_first, is_last))` for an event of a drawn beam group, in
     /// time order: the slur anchor needs the ends of the beam
     /// (`Beam::elements()` in `SlurTieLayout::slurPos`).
@@ -1308,6 +1310,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         items: Vec::new(),
         stems: vec![None; events.len()],
         moved: Vec::new(),
+        floors: Vec::new(),
         beam_ends: vec![None; events.len()],
     };
     for DrawnBeam { group, chords, up } in drawn_beams(events, syllabic_beams) {
@@ -1318,7 +1321,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
             }
             let items_start = plan.items.len();
-            crate::cross_staff::plan_between(
+            plan.floors.extend(crate::cross_staff::plan_between(
                 events,
                 &group,
                 &chords,
@@ -1327,7 +1330,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 mag,
                 &mut plan.items,
                 &mut plan.stems,
-            );
+            ));
             plan.moved.push(crate::cross_staff::Moved {
                 items: items_start..plan.items.len(),
                 move_by: None,
@@ -5360,6 +5363,7 @@ pub fn build_page_with_skylines(
         // offset pass is needed here.
         let visible = &system.visible_staves;
         let staff_offsets_local = &system.staff_offsets;
+        let mut floors: Vec<(usize, i32)> = Vec::new();
         // Brackets, braces and instrument names read `system.y`: a repeated
         // system must place them at its new top-of-page position too.
         let decor_system = if sy != system.y {
@@ -5538,6 +5542,15 @@ pub fn build_page_with_skylines(
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
             let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
+            // Only two staves adjacent on the page constrain each other.
+            for floor in &plan.floors {
+                let index = |offset: i8| staff_index.checked_add_signed(offset.into());
+                if let Some(upper) = visible.windows(2).position(|pair| {
+                    Some(pair[0]) == index(floor.upper) && Some(pair[1]) == index(floor.lower)
+                }) {
+                    floors.push((upper, floor.distance));
+                }
+            }
             // `RestLayout::computeVoiceOffset` (`restlayout.cpp:694-765`) is
             // decided per rest: a second voice elsewhere in the system does
             // not offset a rest whose own measure is monophonic.
@@ -5921,6 +5934,9 @@ pub fn build_page_with_skylines(
             let decorations =
                 skyline_from_items(&out.items[system_start..first_start], &out, sy, spec, true);
             first.merge(decorations);
+        }
+        for &(position, distance) in &floors {
+            skylines[system_index][position].require_next_staff(distance);
         }
         // After the skylines: centring changes neither the staff distances
         // nor the pagination (`pagelayout.cpp:401`).

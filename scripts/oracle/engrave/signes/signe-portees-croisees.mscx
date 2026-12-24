@@ -22,7 +22,7 @@ the other staff of a piano (`staffMove`).
 -->
 <museScore version="4.60">
   <Score>
-    <Division>480</Division>
+    <Division>480</Division><Style><enableVerticalSpread>0</enableVerticalSpread></Style>
     <Part id="1">
       <Staff id="1">
         <StaffType group="pitched">

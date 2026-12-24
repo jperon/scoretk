@@ -349,3 +349,22 @@ fn second_beam_across_staves_lengthens_the_stems_it_lies_beyond() {
         "{stems:?} {beams:?}"
     );
 }
+
+#[test]
+fn a_beam_between_two_staves_keeps_both_stems_at_their_minimum_length() {
+    // `minVertSpaceForCrossStaffBeams` (`systemlayout.cpp:2601-2680`): C3
+    // under the treble staff (line 17) with a stem of 11 quarter spaces, C5
+    // over the bass one (line -9) with another, less the beam both cross:
+    // 8.5 + 2.75 + 4.5 + 2.75 - 0.5 = 18 sp between the staff tops.
+    let events = [
+        beamed(&[("eighth", 48, 14, 0), ("eighth", 72, 14, 1)]),
+        rest("half"),
+        rest("quarter"),
+    ];
+    let score = piano(&voice(&events), &voice(&[rest("whole")])).replace(
+        "</Division>",
+        "</Division><Style><enableVerticalSpread>0</enableVerticalSpread></Style>",
+    );
+    let (upper, lower) = tops(&engrave(&score));
+    assert_eq!(lower - upper, 18 * SP);
+}
