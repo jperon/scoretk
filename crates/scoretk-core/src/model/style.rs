@@ -415,7 +415,9 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
-            frame_font_size: 12.0,
+            // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
+            // (`styledef.cpp:1433`).
+            frame_font_size: if legacy { 12.0 } else { 10.0 },
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
             dynamics_pos_above_sp: -1.0,

@@ -101,6 +101,15 @@ pub struct PageSpec {
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
     pub descended_credits: Vec<crate::credits::DescendedCredit>,
+    /// Vertical and text frames placed one by one; empty when the score has a
+    /// title frame at most.
+    pub vertical_frames: Vec<crate::vertical_frames::FrameBox>,
+    /// Final positions of `vertical_frames`.
+    pub placed_frames: Vec<crate::vertical_frames::Placed>,
+    /// A screen geometry, which keeps the title frame alone.
+    pub screen: bool,
+    /// Build the skylines that space a system from the frame above it.
+    pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
     pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
@@ -303,6 +312,10 @@ impl Default for PageSpec {
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
             title_frame_height: 0,
+            vertical_frames: Vec::new(),
+            placed_frames: Vec::new(),
+            screen: false,
+            frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
             staff_distance: 6656,
@@ -624,6 +637,10 @@ impl PageSpec {
             syllabic_beams: true,
             descended_credits: Vec::new(),
             credit_bold_runs: style.credit_bold_runs,
+            vertical_frames: Vec::new(),
+            placed_frames: Vec::new(),
+            screen: false,
+            frame_skyline: false,
         }
     }
 
@@ -3643,7 +3660,12 @@ fn plan_lyric_lines(
 /// pivot model), laid out at the top of the page.
 /// // Port of `boxlayout.cpp` and `textlayout.cpp`, with the style defaults
 /// of `styledef.cpp` (title centred, subtitle centred, composer right).
-fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
+pub(crate) fn place_credits(
+    out: &mut DisplayList,
+    credits: &[Credit],
+    spec: &PageSpec,
+    page: usize,
+) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
         place_text(
             out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
@@ -4102,6 +4124,9 @@ pub(crate) fn skyline_from_items(
     let mut skyline = Skyline::new();
     for item in items {
         if !include_lyrics && item.kind == ItemKind::Lyrics {
+            continue;
+        }
+        if spec.frame_skyline && crate::vertical_frames::ignored_below_frame(item.kind) {
             continue;
         }
         // Choir brackets, piano braces and instrument names are drawn by
@@ -5704,6 +5729,7 @@ pub fn build_page_with_skylines(
         .unwrap_or(&[]);
     let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; drawn.len()];
     place_credits(&mut out, credits, spec, page);
+    crate::vertical_frames::draw(&mut out, spec, page);
     // Page-frame ink precedes every system: a bracket may need to clear it,
     // but it is not part of any staff's skyline.
     let credit_boxes: Vec<(i32, i32, i32, i32)> = out

@@ -46,6 +46,7 @@ fn units(sp: f64) -> i32 {
 /// `None` for the last one.
 pub(crate) fn attach(score: &Score, atom: &mut MeasureAtom, first: usize, next: Option<usize>) {
     let count = score.measures.len();
+    crate::vertical_frames::attach(score, atom, next);
     for frame in &score.engraving.horizontal_frames {
         let width = units(frame.total_width());
         // A break before the very first measure has no system to close.

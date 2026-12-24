@@ -151,6 +151,25 @@ fn page_gaps(
                 });
                 continue;
             }
+            if position == 0 {
+                let here = systems
+                    .iter()
+                    .position(|other| core::ptr::eq(other, *system));
+                if here.is_some_and(|here| crate::vertical_frames::separated(spec, systems, here)) {
+                    let previous = on_page[index - 1];
+                    let distance = system.y - previous.y - previous.height;
+                    gaps.push(Gap {
+                        normalised: distance,
+                        factor: 1024,
+                        maximum: distance,
+                        added: 0,
+                        last_step: 0,
+                        fill: 0,
+                        fixed: true,
+                    });
+                    continue;
+                }
+            }
             let bracket = crate::decor::bracket_at(staffs, &system.visible_staves, position);
             // The gap is the *measured* one, after the skyline pass. Spreading
             // only ever adds space: a skyline-forced distance is never shrunk
@@ -496,18 +515,26 @@ fn distribute_without_spread(
         .last()
         .and_then(|&index| staffs.get(index))
         .map_or(STAFF_HEIGHT, StaffInfo::height);
-    let last_clearance = systems[last].min_bottom.max(spec.staff_lower_border);
-    let mut remaining = bottom
-        - (systems[last].y
-            + systems[last].staff_offsets.last().copied().unwrap_or(0)
-            + last_staff_height)
-        - last_clearance;
+    let (last_bottom, last_clearance) = crate::vertical_frames::trailing(spec, systems, last)
+        .unwrap_or((
+            systems[last].y
+                + systems[last].staff_offsets.last().copied().unwrap_or(0)
+                + last_staff_height,
+            systems[last].min_bottom.max(spec.staff_lower_border),
+        ));
+    let mut remaining = bottom - last_bottom - last_clearance;
     if remaining <= 0 {
         return;
     }
     // `pagelayout.cpp:564`: shortest bottom-to-top gap first.
     let mut order: alloc::vec::Vec<usize> = (0..distances.len()).collect();
+    // `pagelayout.cpp:535-541`: no stretch next to a frame.
+    order.retain(|&index| !crate::vertical_frames::separated(spec, systems, on_page[index + 1]));
+    if order.is_empty() {
+        return;
+    }
     order.sort_by_key(|&index| distances[index] - heights[index]);
+    let stretched = order.clone();
     for position in 1..order.len() {
         let (shortest, taller) = (order[position - 1], order[position]);
         let normal = distances[shortest] - heights[shortest];
@@ -535,8 +562,8 @@ fn distribute_without_spread(
         }
     }
     if remaining > 0 {
-        let step = remaining / distances.len() as i32;
-        for index in 0..distances.len() {
+        let step = remaining / stretched.len() as i32;
+        for &index in &stretched {
             let candidate = distances[index] + step;
             distances[index] = if candidate - heights[index] > spec.max_system_distance {
                 (spec.max_system_distance + heights[index]).max(distances[index])
@@ -572,11 +599,11 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
     // `pagelayout.cpp:139,257-264`: bottom margin, then the larger of the
     // system's lyric ink and `staffLowerBorder`.
     let bottom = spec.page_height - spec.margin_bottom;
-    spread(
-        &mut gaps,
-        bottom - last_bottom - last.min_bottom.max(spec.staff_lower_border),
-        spec,
-    );
+    let last_index = systems.iter().rposition(|system| system.page == page);
+    let (last_bottom, clearance) = last_index
+        .and_then(|index| crate::vertical_frames::trailing(spec, systems, index))
+        .unwrap_or((last_bottom, last.min_bottom.max(spec.staff_lower_border)));
+    spread(&mut gaps, bottom - last_bottom - clearance, spec);
 
     let mut gap_index = 0;
     let mut y = 0;
@@ -592,6 +619,9 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
         gap_index += 1;
         if !top_gap.fixed {
             y += top_gap.distance();
+        } else if gap_index > 1 {
+            // Frames stand above: the distance is kept.
+            y += top_gap.normalised;
         }
         system.y = y;
         system.staff_offsets[0] = 0;

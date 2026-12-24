@@ -443,6 +443,9 @@ fn visible_staves(system: &SystemPlan, all: &[Vec<MeasureAtom>], spec: &PageSpec
 /// (`systemlayout.cpp:2900-2991`: 8.5 sp for one staff with no spacers) and
 /// a page break once the next system would cross the bottom margin.
 fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
+    if !spec.vertical_frames.is_empty() {
+        return crate::vertical_frames::arrange(systems, spec, &[]);
+    }
     let mut page = 0;
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
@@ -503,6 +506,10 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     // fit test reserves `max(minBottom, staffLowerBorder)` below the incoming
     // system (`:262`).
     let bottom = spec.page_height - spec.margin_bottom;
+    if !spec.vertical_frames.is_empty() {
+        crate::vertical_frames::arrange(systems, spec, &gaps);
+        return;
+    }
     let forced: alloc::vec::Vec<bool> = systems.iter().map(|system| system.page_break).collect();
     let mut page = 0;
     // Keep the first system where the skyline pass put it: the distance below
