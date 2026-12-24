@@ -5296,12 +5296,27 @@ fn compute_staff(
 
         // An MMRest ends with the bar line of its last underlying measure
         // (`MeasureLayout::createMMRest`, `measurelayout.cpp:243-275`);
-        // `position` was already advanced past the folded measures.
-        let end_bar = if mm_count > 1 {
-            measure_end_bar(&score.measures[indices[position - 1]])
+        // `position` was already advanced past the folded measures. It also
+        // takes `repeatStart` and `repeatEnd` from the first or the last
+        // measure (`measurelayout.cpp:303-304`), which `createEndBarLines`
+        // turns into the end-repeat bar line (`:1699-1702`).
+        let repeat_start =
+            measure.start_bar_line.is_repeat_start() || last.start_bar_line.is_repeat_start();
+        let repeat_end = measure.end_bar_line.is_repeat_end() || last.end_bar_line.is_repeat_end();
+        let mut start_bar = bar_code(measure.start_bar_line);
+        let mut end_bar = if mm_count > 1 || mm_rest_one {
+            measure_end_bar(last)
         } else {
             closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
         };
+        if mm_count > 1 || mm_rest_one {
+            if repeat_end && end_bar.0 != 5 && end_bar.0 != 6 {
+                end_bar = BarCode(5);
+            }
+            if repeat_start && !matches!(start_bar.0, 4 | 6) {
+                start_bar = BarCode(4);
+            }
+        }
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
@@ -5311,7 +5326,7 @@ fn compute_staff(
             width: x + text_extra,
             spring,
             events,
-            start_bar: bar_code(measure.start_bar_line),
+            start_bar,
             end_bar,
             line_break,
             page_break,
@@ -5352,17 +5367,12 @@ fn compute_staff(
         // two strokes are drawn to the left of the measure's right edge, so
         // the system's last fixed width is `endBarWidth + endBarDistance`
         // (styledef.cpp:147,149).
-        // An excerpt also ends at the range's last measure, even when it is
-        // not the last measure of the source score.
-        let ends_excerpt =
-            range.is_some_and(|range| position >= range.end.min(score.measures.len()));
-        if (ends_excerpt
-            || score
-                .measures
-                .last()
-                .is_some_and(|last| last.number == measure.number))
-            && atom.end_bar.0 == 1
-        {
+        // The last displayed atom may be a multi-measure rest whose ordinal
+        // is the first underlying measure, so test the consumed source range
+        // (`position` now counts all folded measures) rather than the
+        // atom's number. An excerpt also ends at its last measure.
+        let ends_range = position >= indices.len();
+        if ends_range && atom.end_bar.0 == 1 {
             atom.end_bar = BarCode(3);
         }
         crate::frames::attach(
