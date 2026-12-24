@@ -264,6 +264,9 @@ pub(crate) fn write_staff_music(xml: &mut XmlWriter, ctx: &WriteContext<'_>, sta
             // Cadres de texte placés au-dessus de la mesure.
             write_tboxes(xml, ctx, measure_index, Placement::Above);
         }
+        if staff_index == 0 {
+            write_hboxes(xml, ctx, measure_index);
+        }
         write_measure(xml, ctx, measure_index, staff_index);
         if staff_index == 0 {
             // Cadres placés au-dessous de la mesure.
@@ -271,6 +274,7 @@ pub(crate) fn write_staff_music(xml: &mut XmlWriter, ctx: &WriteContext<'_>, sta
         }
     }
     if staff_index == 0 {
+        write_hboxes(xml, ctx, ctx.score.measures.len());
         // Les sauts explicites portés par une mesure sont réécrits dans cette
         // mesure (`<LayoutBreak><subtype>page`>) : les décompter ici évite un
         // `<VBox>` de page en double, tout en conservant le numéro de page
@@ -281,6 +285,14 @@ pub(crate) fn write_staff_music(xml: &mut XmlWriter, ctx: &WriteContext<'_>, sta
             .iter()
             .filter(|measure| measure.page_break)
             .count()
+            .saturating_add(
+                ctx.score
+                    .engraving
+                    .horizontal_frames
+                    .iter()
+                    .filter(|frame| frame.page_break)
+                    .count(),
+            )
             .min(u32::MAX as usize) as u32;
         let page_count = ctx
             .score
@@ -292,6 +304,48 @@ pub(crate) fn write_staff_music(xml: &mut XmlWriter, ctx: &WriteContext<'_>, sta
         write_page_count(xml, ctx, page_count);
     }
     xml.end_element();
+}
+
+/// Écrit les cadres horizontaux (`<HBox>`) placés devant la mesure
+/// `measure_index`.
+// Portage de `TWrite::write(const HBox*)` (`engraving/rw/write/twrite.cpp`),
+// modifié (réécrit en Rust) en 2026.
+fn write_hboxes(xml: &mut XmlWriter, ctx: &WriteContext<'_>, measure_index: usize) {
+    let frames = &ctx.score.engraving.horizontal_frames;
+    for frame in frames.iter().filter(|frame| frame.measure == measure_index) {
+        xml.start_element("HBox", &[]);
+        xml.tag("width", &number(frame.width));
+        if frame.top_gap != 0.0 {
+            xml.tag("topGap", &number(frame.top_gap));
+        }
+        if frame.bottom_gap != 0.0 {
+            xml.tag("bottomGap", &number(frame.bottom_gap));
+        }
+        if !frame.create_system_header {
+            xml.tag("createSystemHeader", "0");
+        }
+        for (set, subtype) in [
+            (frame.line_break, "line"),
+            (frame.page_break, "page"),
+            (frame.section_break, "section"),
+        ] {
+            if set {
+                xml.start_element("LayoutBreak", &[]);
+                xml.tag("subtype", subtype);
+                if subtype == "section"
+                    && ctx
+                        .score
+                        .measures
+                        .get(measure_index)
+                        .is_some_and(|next| next.section_keeps_numbering)
+                {
+                    xml.tag("startWithMeasureOne", "0");
+                }
+                xml.end_element();
+            }
+        }
+        xml.end_element();
+    }
 }
 
 /// Écrit les crédits (`<VBox>`) et les sauts de page qui les séparent.

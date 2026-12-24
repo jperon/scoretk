@@ -42,6 +42,7 @@
 mod dom;
 mod figures;
 mod fret;
+mod hbox;
 mod names;
 mod notations;
 mod nuances;
@@ -730,7 +731,10 @@ impl Reader {
         let mut section_break = false;
         let mut section_keeps_numbering = false;
         let mut section_pause: Option<f64> = None;
+        let mut vertical_frame = false;
         for child in &element.children {
+            let after_vertical_frame = vertical_frame;
+            vertical_frame = matches!(child.name.as_str(), "VBox" | "TBox" | "FBox");
             match child.name.as_str() {
                 "Measure" => {
                     // Une mesure de multi-repos est un marqueur de mise en
@@ -810,6 +814,11 @@ impl Reader {
                     }
                 }
                 "HBox" | "FBox" => {
+                    if child.name == "HBox" && staff_index == 0 {
+                        let mut frame = hbox::read_hbox(child, measure_index);
+                        frame.after_vertical_frame = after_vertical_frame;
+                        self.score.engraving.horizontal_frames.push(frame);
+                    }
                     if Self::has_section_break(child) {
                         section_break = true;
                         section_keeps_numbering = !Self::section_break_starts_at_one(child);

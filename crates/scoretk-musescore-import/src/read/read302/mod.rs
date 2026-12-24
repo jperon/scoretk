@@ -48,6 +48,7 @@
 mod annotations;
 mod chord;
 mod credits;
+mod hbox;
 mod measure;
 mod notations;
 mod nuances;
@@ -263,7 +264,10 @@ impl Reader {
         let mut section_break = false;
         let mut section_keeps_numbering = false;
         let mut section_pause: Option<f64> = None;
+        let mut vertical_frame = false;
         for child in node.children() {
+            let after_vertical_frame = vertical_frame;
+            vertical_frame = matches!(child.name(), "VBox" | "TBox" | "FBox");
             match child.name() {
                 "Measure" => {
                     // Une mesure de multi-repos est un marqueur de mise en
@@ -340,14 +344,20 @@ impl Reader {
                         credits::read_vbox(&mut self.score, child, page);
                     }
                 }
-                // TODO(parité): `<HBox>` et `<FBox>` ne portent pas de texte ;
-                // seuls leurs sauts de page et de section comptent.
-                "HBox" | "FBox" if Self::has_section_break(child) => {
-                    section_break = true;
-                    section_keeps_numbering = !Self::section_break_starts_at_one(child);
-                    section_pause = Self::section_break_pause(child);
+                // Seuls les sauts de section et la largeur d'un cadre
+                // horizontal comptent ; `<FBox>` n'est pas géré.
+                "HBox" | "FBox" => {
+                    if child.name() == "HBox" && staff == 0 {
+                        let mut frame = hbox::read_hbox(child, index);
+                        frame.after_vertical_frame = after_vertical_frame;
+                        self.score.engraving.horizontal_frames.push(frame);
+                    }
+                    if Self::has_section_break(child) {
+                        section_break = true;
+                        section_keeps_numbering = !Self::section_break_starts_at_one(child);
+                        section_pause = Self::section_break_pause(child);
+                    }
                 }
-                "HBox" | "FBox" => {}
                 _ => {}
             }
             // Un saut de page s'applique après l'élément qui le porte : le

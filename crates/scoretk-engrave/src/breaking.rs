@@ -111,6 +111,26 @@ pub struct SystemPlan {
     pub visible_staves: Vec<usize>,
 }
 
+/// [`collect_systems_leading`] for atoms without horizontal frames.
+#[cfg(test)]
+fn collect_systems(
+    atoms: &[MeasureAtom],
+    headers: &[i32],
+    spec: &PageSpec,
+    staffs: &[crate::staffs::StaffInfo],
+    ignore_encoded_breaks: bool,
+) -> Vec<SystemPlan> {
+    let mut leads = alloc::vec![0; atoms.len()];
+    collect_systems_leading(
+        atoms,
+        headers,
+        spec,
+        staffs,
+        ignore_encoded_breaks,
+        &mut leads,
+    )
+}
+
 /// // Port of `SystemLayout::collectSystem` (`:206-225`): append measures
 /// until the system's natural width exceeds the printable width, or a line
 /// break ends it. At least one measure is kept even if it is too wide.
@@ -130,15 +150,19 @@ pub struct SystemPlan {
 /// others. Deciding the header together with the break avoids the
 /// oscillation of a fixed-point pass: a header that pushes a measure to the
 /// next system must not stay on the measure it left behind.
-fn collect_systems(
+fn collect_systems_leading(
     atoms: &[MeasureAtom],
     headers: &[i32],
     spec: &PageSpec,
     staffs: &[crate::staffs::StaffInfo],
     ignore_encoded_breaks: bool,
+    leads: &mut [i32],
 ) -> Vec<SystemPlan> {
     let mut systems = Vec::new();
     let mut first = 0;
+    // Index of a measure whose leading frame already stayed at the end of the
+    // previous system.
+    let mut frame_taken = usize::MAX;
     while first < atoms.len() {
         // `collectSystem` (`systemlayout.cpp:109-122`) sets `firstSystem` for
         // the system it is about to build from the preceding measure's
@@ -159,6 +183,29 @@ fn collect_systems(
         let mut stretch_sum = 0;
         while first + count < atoms.len() {
             let atom = &atoms[first + count];
+            // A frame is a measure base of its own (`collectSystem`,
+            // `systemlayout.cpp:165-206`): in front of the next measure it
+            // stays in this system if it fits, even when that measure does
+            // not; after a break it opens the next system.
+            let previous_break = count > 0
+                && (atoms[first + count - 1].line_break
+                    || atoms[first + count - 1].page_break
+                    || atoms[first + count - 1].section_break)
+                && !ignore_encoded_breaks;
+            let frame = if frame_taken == first + count {
+                0
+            } else {
+                atom.frame_before
+            };
+            if count > 0 && frame > 0 {
+                if previous_break || width + frame > printable {
+                    break;
+                }
+                width += frame;
+                fixed_extra += frame;
+                frame_taken = first + count;
+            }
+            let inside = count > 0 && frame > 0;
             // // Port of `SystemLayout::collectSystem` (`systemlayout.cpp:
             // 153-225`): append measures until the measured width reaches
             // the printable width. The former 3/5 discount for multi-staff
@@ -180,17 +227,25 @@ fn collect_systems(
                     0
                 }
             } else {
-                -atom.header_width
+                // The measure after a frame draws clef and key again
+                // (`systemlayout.cpp:210-215`, `addSystemHeader`).
+                if inside && atom.frame_header {
+                    headers.get(first + count).copied().unwrap_or(0) - atom.header_width
+                } else {
+                    -atom.header_width
+                }
             };
+            // A leading frame is part of the system it opens.
+            let lead = if count == 0 { frame } else { 0 };
             // The end bar line is a rigid part of the measure; a start repeat
             // here takes over the previous measure's plain one.
             let mut bar = crate::barline_width::width(atom.end_bar);
-            if count > 0 {
+            if count > 0 && !inside {
                 let previous = atoms[first + count - 1].end_bar;
                 bar -= crate::barline_width::width(previous)
                     - crate::barline_width::end_width(previous, atom.start_bar);
             }
-            let break_width = atom.width + bar + header;
+            let break_width = lead + atom.width + bar + header + atom.frame_after;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -208,7 +263,8 @@ fn collect_systems(
             // that only fits by crushing the lyrics does not join.
             let over = width + break_width > printable;
             let (fixed, minimum, spring) = crate::layout::stretch_budget(atom);
-            let proj_fixed_extra = fixed_extra + (fixed + header).max(0) + bar;
+            let proj_fixed_extra =
+                fixed_extra + (fixed + header).max(0) + bar + lead + atom.frame_after;
             let proj_minimum_sum = minimum_sum + minimum;
             let proj_stretch_sum = stretch_sum + spring;
             let proj_available = printable - proj_fixed_extra - proj_minimum_sum;
@@ -220,6 +276,9 @@ fn collect_systems(
             if count > 0 && (encoded_break || (over && !squeezable)) {
                 break;
             }
+            // Recorded for `shared_measures`; a frame left at the end of the
+            // previous system takes no room here.
+            leads[first + count] = if count == 0 { lead } else { frame };
             fixed_extra = proj_fixed_extra;
             minimum_sum = proj_minimum_sum;
             stretch_sum = proj_stretch_sum;
@@ -598,21 +657,43 @@ pub fn compute_with_atoms(
     // that measure opens the system being measured. No fixed-point pass is
     // needed: the decision is made while the system is built, so a measure
     // that is pushed to the next system cannot leave its header behind.
-    let mut systems = collect_systems(
+    let mut leads = alloc::vec![0; all[0].len()];
+    let mut systems = collect_systems_leading(
         &merged_score(all),
         &headers,
         spec,
         staffs,
         ignore_encoded_breaks,
+        &mut leads,
     );
     let mut augmented = all.to_vec();
+    for atoms in &mut augmented {
+        for (atom, &lead) in atoms.iter_mut().zip(&leads) {
+            atom.frame_lead = lead;
+        }
+    }
     for system in &systems {
+        // Clef and key again after a frame standing inside the system
+        // (`systemlayout.cpp:210-215`).
+        for measure in system.first + 1..system.first + system.count {
+            if leads[measure] == 0 || !all[0][measure].frame_header {
+                continue;
+            }
+            for (staff, atoms) in augmented.iter_mut().enumerate() {
+                if let Some(source) = all.get(staff) {
+                    atoms[measure] = source[measure].with_system_header();
+                    atoms[measure].frame_lead = leads[measure];
+                }
+            }
+            align_headers(&mut augmented, measure);
+        }
         if system.first > 0 && system.first < all[0].len() {
             // Each staff keeps its own clef/key header, built from its
             // own default clef and key (`measurelayout.cpp:2530-2660`).
             for (staff, atoms) in augmented.iter_mut().enumerate() {
                 if let Some(source) = all.get(staff) {
                     atoms[system.first] = source[system.first].with_system_header();
+                    atoms[system.first].frame_lead = leads[system.first];
                 }
             }
             align_headers(&mut augmented, system.first);

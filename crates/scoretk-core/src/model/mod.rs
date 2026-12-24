@@ -77,6 +77,7 @@ pub mod chord;
 pub mod duration;
 pub mod figured_bass;
 pub mod fraction;
+pub mod frames;
 pub mod fret_diagram;
 pub mod gregorian;
 pub mod hairpin;
@@ -115,6 +116,7 @@ pub use chord::{
 pub use duration::{Duration, DurationType};
 pub use figured_bass::{FiguredBass, FiguredBassContLine, FiguredBassItem, FiguredBassModifier};
 pub use fraction::{Fraction, Tick};
+pub use frames::{HorizontalFrame, DEFAULT_HBOX_WIDTH};
 pub use fret_diagram::{FretBarre, FretDiagram, FretDot, FretDotType, FretMarker, FretMarkerType};
 pub use gregorian::{
     BarKind, Gregorian, GregorianHeader, GregorianHeaderItem, GregorianNote, GroupToken,
