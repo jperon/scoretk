@@ -38,6 +38,7 @@ fn staff(part: usize, bracket: Option<(i8, usize)>) -> StaffInfo {
         part,
         long_name: "Piano".into(),
         short_name: "Pno.".into(),
+        instrument_names: Vec::new(),
         brackets: bracket
             .map(|(kind, span)| {
                 vec![scoretk_core::model::StaffBracket {

@@ -74,6 +74,9 @@ pub enum ItemKind {
     /// Free `<words>` text (`StaffText`, `Expression` or `SystemText`),
     /// drawn as Edwin text (`TDraw::drawTextBase`, `tdraw.cpp:1221-1224`).
     StaffText,
+    /// Instrument-change marking (`InstrumentChange`), drawn as Edwin text
+    /// (`TDraw::drawTextBase`, `tdraw.cpp:1221-1224`).
+    InstrumentChange,
     /// Chord symbol (`Harmony`), drawn above the staff in the chord-symbol
     /// font (`TDraw::draw(Harmony*)`, `tdraw.cpp:1234-1240`).
     Harmony,
@@ -146,6 +149,7 @@ impl ItemKind {
             Self::Breath => "Breath",
             Self::Fermata => "Fermata",
             Self::StaffText => "StaffText",
+            Self::InstrumentChange => "InstrumentChange",
             Self::Harmony => "Harmony",
             Self::Stanza => "Stanza",
             Self::RehearsalMark => "RehearsalMark",

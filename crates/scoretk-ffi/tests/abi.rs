@@ -66,10 +66,14 @@ const HEIGHT: u32 = 800;
 /// 649..670); the Piano name (which owns the bracket) and all notes, staves
 /// and brackets are unchanged. Verified by rendering page 0 before and after
 /// that commit and comparing the images.
-/// Then `0104b120b9d0508c` to the current value when the bar line width became
+/// Then `0104b120b9d0508c` to `06278dcb6325f6b6` when the bar line width became
 /// part of the measure (`engraving.md` § 80): same elements, moved in x.
+/// The passage from `06278dcb6325f6b6` to the current value comes from the
+/// engraving batches described in `docs/agents/engraving.md` § 81 to § 110
+/// (header margins, accidental and stem spacing, exact justification, measure
+/// numbers, text sizes); not re-run on a device.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0x0627_8dcb_6325_f6b6;
+const EXPECTED_PAGE0_FNV1A: u64 = 0x67c8_5884_afa6_b280;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

@@ -36,8 +36,8 @@ use scoretk_core::model::{
     AccidentalState, AccidentalType, Annotation, Articulation, BarLine, BarLineType, BeamMode,
     BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
     Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
-    Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId,
-    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    Ornament, Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType,
+    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
     TupletNumberType, UserOffset,
 };
 
@@ -116,6 +116,9 @@ pub struct NoteAtom {
     pub spelling: (i8, u8),
     /// Stable MusicXML identity of the source note (or rest).
     pub id: NoteIdentity,
+    /// `<visible>0</visible>`: no head nor dots, but the note still sets the
+    /// stem and keeps its own accidental (`crate::invisible_items`).
+    pub hidden: bool,
 }
 
 /// A chord with everything the page pass needs.
@@ -380,7 +383,7 @@ impl FreeTextStyle {
 /// The other families are added by their own steps; all share the segment
 /// anchor, so one tick has one x for every direction as for every note
 /// (`horizontalspacing.cpp:262-327`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DirectionKind {
     /// A `<dynamics>` direction: a simple SMuFL glyph, or custom text markup.
     Dynamic {
@@ -406,13 +409,23 @@ pub enum DirectionKind {
     FiguredBass(FiguredBass, i32),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
-    /// MuseScore style that sets its point size (10 pt by default,
-    /// `styledef.cpp:1311,1129,1291`), all spatium-dependent.
+    /// MuseScore style that sets its point size (10, 11 or 10 pt,
+    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent. The
+    /// fragments carry their own size and faces when they override the style.
     StaffText {
-        text: String,
+        text: RichText,
         style: FreeTextStyle,
-        /// Drawn and measured with the italic face.
+        /// Base italic of the annotation style (the fragments already carry
+        /// their own `<i>`/`</i>` state).
         italic: bool,
+    },
+    /// Instrument-change marking (`Annotation::InstrumentChange`,
+    /// `InstrumentChange` in `dom/instrchange.h`): a free left/baseline text
+    /// in the instrument-change style (`styledef.cpp:1613-1631`).
+    InstrumentChange {
+        text: RichText,
+        /// Size of the style; the fragments override it.
+        size_pt: f64,
     },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
@@ -446,7 +459,7 @@ pub enum FermataAnchor {
 }
 
 /// One direction of a measure atom.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DirectionAtom {
     pub kind: DirectionKind,
     /// x offset from the beginning of the measure, in fixed staff spaces.
@@ -675,6 +688,7 @@ impl Default for MeasureAtom {
             clef: ClefType::G,
             key_fifths: 0,
             start_key: None,
+            start_repeat_chord_x: None,
             start_time: None,
             trailer: None,
             end_clef: None,
@@ -685,6 +699,7 @@ impl Default for MeasureAtom {
             mm_rest_one: false,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
+            segment_stretch: Vec::new(),
             segment_text_minima: Vec::new(),
             timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
@@ -743,7 +758,7 @@ impl Atom {
 pub struct BarCode(pub u8);
 
 /// One measure, reduced to numbers and glyph names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MeasureAtom {
     pub number: usize,
     /// Measure number as MuseScore counts it (0-based, `Measure::no()`):
@@ -834,6 +849,10 @@ pub struct MeasureAtom {
     /// spring, which a squeezed system may reduce; a span is never reduced
     /// below this value. Zero for a span with no recorded demand.
     pub segment_minima: Vec<i32>,
+    /// Duration stretch of each segment (`Segment::stretch`,
+    /// `horizontalspacing.cpp:730-738`), parallel to `segment_bases`: the
+    /// spring of `justifySystem` (`:185-212`). Zero where unknown.
+    pub segment_stretch: Vec<i32>,
     /// The part of `segment_minima` that comes from text: lyric and
     /// chord-symbol distances. The second compression level of an overfull
     /// system (`SystemPlan::min_scale`) may shrink the note demand but never
@@ -847,6 +866,13 @@ pub struct MeasureAtom {
     /// Key change at the measure start: a system header takes it over (see
     /// `system_header`) and the previous system announces it (`courtesy`).
     pub start_key: Option<StartKey>,
+    /// First chord/rest x of a measure that opens with a start repeat when
+    /// its explicit key signature at the start is not written: the repeat
+    /// bar line and its `barNoteDistance` stay reserved
+    /// (`measurelayout.cpp:1102-1117`, `paddingtable.cpp:127,131`). Shared by
+    /// all staves in `align_staves`; `system_header::drop_start_key` keeps
+    /// the following chord at this x instead of removing the repeat room too.
+    pub start_repeat_chord_x: Option<i32>,
     /// Time signature change at the measure start.
     pub start_time: Option<StartTime>,
     /// Courtesy signs after the bar line, when this measure ends a system.
@@ -903,7 +929,8 @@ impl MeasureAtom {
     ) -> (i32, Option<i32>, i32, i32) {
         let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
         let clef_right = clef_x + header_layout::glyph_width(self.clef_name);
-        let has_key = self.key_fifths != 0 || self.header_naturals.is_some();
+        let has_key = (self.key_fifths != 0 || self.header_naturals.is_some())
+            && !self.start_key.is_some_and(|key| key.hidden);
         let key_x = clef_right + style.clef_key_distance;
         let key_right = if has_key {
             key_x
@@ -1640,6 +1667,8 @@ pub(crate) struct CollisionChord {
     pub(crate) dots: u8,
     pub(crate) duration: u8,
     pub(crate) notes: usize,
+    /// A single-note chord whose head is hidden.
+    pub(crate) hidden: bool,
     /// Widest notehead of the chord, as returned by `layoutChords2`
     /// (`chordlayout.cpp:2316-2426`, `maxWidth`): a whole note is wider than
     /// a black head, and `maxUpWidth`/`maxDownWidth` use the real width.
@@ -1656,6 +1685,7 @@ pub(crate) fn collision_chord(chord: &ChordAtom) -> CollisionChord {
         dots: chord.dots,
         duration: chord.duration,
         notes: chord.notes.len(),
+        hidden: matches!(chord.notes.as_slice(), [note] if note.hidden),
         // `layoutChords2` returns the widest head of the chord
         // (`chordlayout.cpp:2316-2426`), used by
         // `maxUpWidth`/`maxDownWidth` (`:1727-1752`).
@@ -1689,10 +1719,13 @@ fn duration_head_type(duration: u8) -> NoteHeadType {
 fn shareable_heads(a: CollisionChord, b: CollisionChord) -> bool {
     a.notes == 1
         && b.notes == 1
-        && a.dots == b.dots
-        && has_stem(a.duration)
-        && has_stem(b.duration)
-        && duration_head_type(a.duration) == duration_head_type(b.duration)
+        // Exactly one invisible head forces the sharing
+        // (`chordlayout.cpp:1997-2006`).
+        && (a.hidden != b.hidden
+            || (a.dots == b.dots
+                && has_stem(a.duration)
+                && has_stem(b.duration)
+                && duration_head_type(a.duration) == duration_head_type(b.duration)))
 }
 
 /// Widest notehead of one stem direction, as `maxUpWidth`/`maxDownWidth`
@@ -2117,13 +2150,27 @@ fn after_repeat_x(anchor: i32, code: u8, bar_note_distance: i32) -> i32 {
     anchor + repeat_bar_right_extent(code) + (bar_note_distance - THIN_BARLINE_WIDTH / 2)
 }
 
-/// Note atoms of one chord, with the written pitch (transposed back to the
-/// written spelling) and the SMuFL head for its duration.
 /// Whether a chord has notes on the same or adjacent lines: `layoutChords2`
 /// (`chordlayout.cpp:2309-2410`) mirrors such a head to the other side of the
 /// stem, extending its shape by one head width.
-fn has_seconds(lines: &[i32]) -> bool {
-    let mut lines = lines.to_vec();
+fn has_seconds(
+    chord: &scoretk_core::model::Chord,
+    score: &Score,
+    bottom: i32,
+    inverse: Option<Transpose>,
+    extra: Option<Transpose>,
+) -> bool {
+    let lines = crate::written_pitch::written_lines(chord, score, bottom, inverse, extra);
+    let notes = chord
+        .notes
+        .iter()
+        .filter_map(|id| score.notes.get(id.index()));
+    // Hidden notes do not conflict (`chordlayout.cpp:2367`).
+    let mut lines: Vec<i32> = notes
+        .zip(lines)
+        .filter(|(note, _)| note.visible)
+        .map(|(_, line)| line)
+        .collect();
     lines.sort_unstable();
     lines.windows(2).any(|pair| pair[1] - pair[0] <= 1)
 }
@@ -2156,6 +2203,8 @@ fn record_note_places(
     }
 }
 
+/// Note atoms of one chord, with the written pitch (transposed back to the
+/// written spelling) and the SMuFL head for its duration.
 #[allow(clippy::too_many_arguments)] // chord, context, two transpositions, accidental state, identity
 fn note_atoms(
     chord: &scoretk_core::model::Chord,
@@ -2177,9 +2226,6 @@ fn note_atoms(
         let Some(note) = score.notes.get(id.index()) else {
             continue;
         };
-        if !note.visible {
-            continue;
-        }
         let head = crate::notehead::head_name(note.head, &note.head_group, duration, stem_up);
         // Written note of the staff, then `EngraveOptions::transpose_semitones`:
         // the model's `transpose_tpc` (`engraving/dom/transpose.cpp`) takes the
@@ -2194,6 +2240,9 @@ fn note_atoms(
             (Some(_), Some(state)) => (
                 state
                     .check(written_tpc, written_pitch)
+                    // A generated sign takes the note's visibility
+                    // (`dom/note.cpp:2193`).
+                    .filter(|_| note.visible)
                     .and_then(accidental_name),
                 AccidentalBracket::None,
             ),
@@ -2226,6 +2275,7 @@ fn note_atoms(
             accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
+            hidden: !note.visible,
         });
     }
     notes.sort_by_key(|note| note.line);
@@ -2792,6 +2842,7 @@ pub(crate) fn chord_stem_up(
 /// Next header-content element for padding-table spacing after a header
 /// element inside a measure (`paddingtable.cpp:116-160`).
 fn next_element_after(
+    score: &Score,
     measure: &scoretk_core::model::Measure,
     segment_number: usize,
     staff_index: usize,
@@ -2800,6 +2851,7 @@ fn next_element_after(
         if !segment
             .iter_elements()
             .any(|(track, _)| track.staff().index() == staff_index)
+            || crate::invisible_items::hidden_signature_segment(score, segment)
         {
             continue;
         }
@@ -3087,8 +3139,9 @@ fn compute_staff(
     let key_rule = Rule::from_style(&score.engraving.style);
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
-    // instrument's transposition (`engraving/dom/transpose.cpp`).
-    let inverse = crate::written_pitch::staff_inverse(score, staff_index);
+    // instrument's transposition (`engraving/dom/transpose.cpp`). The
+    // interval follows the instrument in force at each segment's tick
+    // (`Note::transposition`, `note.cpp:1604-1610`).
     // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the distance
     // from a bar line to the first chord is `barNoteDistance` (the style
     // value, e.g. 0.6 sp in 3.x files with an explicit
@@ -3285,16 +3338,17 @@ fn compute_staff(
                         .filter(|(track, _)| track.staff().index() == staff_index)
                         .find_map(|(_, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                ChordRestKind::Chord(chord) => {
+                                    Some((chord, cr.duration.kind, segment.tick))
+                                }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, _)| {
-                    has_seconds(&crate::written_pitch::written_lines(
-                        chord, score, bottom, inverse, extra,
-                    ))
+                .is_some_and(|(chord, _, tick)| {
+                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
+                    has_seconds(chord, score, bottom, inverse, extra)
                 });
         // A repeat bar sitting at this measure's left edge (a start repeat
         // drawn as the previous measure's end bar, or an end repeat carried
@@ -3338,16 +3392,17 @@ fn compute_staff(
                         .filter(|(track, _)| track.staff().index() == staff_index)
                         .find_map(|(_, item)| match item {
                             SegmentItem::ChordRest(cr) => match &cr.kind {
-                                ChordRestKind::Chord(chord) => Some((chord, cr.duration.kind)),
+                                ChordRestKind::Chord(chord) => {
+                                    Some((chord, cr.duration.kind, segment.tick))
+                                }
                                 _ => None,
                             },
                             _ => None,
                         })
                 })
-                .is_some_and(|(chord, _)| {
-                    has_seconds(&crate::written_pitch::written_lines(
-                        chord, score, bottom, inverse, extra,
-                    ))
+                .is_some_and(|(chord, _, tick)| {
+                    let inverse = crate::written_pitch::staff_inverse(score, staff_index, tick);
+                    has_seconds(chord, score, bottom, inverse, extra)
                 });
         let mut events = Vec::new();
         let mut repeat_anchor = 0i32;
@@ -3507,6 +3562,7 @@ fn compute_staff(
             .rposition(|segment| segment.kind == SegmentType::ChordRest);
         let mut segment_bases = Vec::with_capacity(measure.segments.len());
         let mut segment_minima = Vec::with_capacity(measure.segments.len());
+        let mut segment_stretch = Vec::with_capacity(measure.segments.len());
         let mut segment_text_minima = Vec::with_capacity(measure.segments.len());
         let mut timing = crate::timetick::SegmentTiming::default();
         let boundaries = crate::timetick::measure_boundaries(score, measure);
@@ -3652,6 +3708,8 @@ fn compute_staff(
                     let ChordRestKind::Chord(chord) = &cr.kind else {
                         continue;
                     };
+                    let inverse =
+                        crate::written_pitch::staff_inverse(score, staff_index, segment.tick);
                     let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
                     let up = beam_ups
                         .get(track.voice() as usize)
@@ -3673,9 +3731,6 @@ fn compute_staff(
                         let Some(note) = score.notes.get(id.index()) else {
                             continue;
                         };
-                        if !note.visible {
-                            continue;
-                        }
                         let name = crate::notehead::head_name(
                             note.head,
                             &note.head_group,
@@ -3700,6 +3755,11 @@ fn compute_staff(
         let mut start_key = None;
         let mut start_time = None;
         let mut end_clef = None;
+        // State before a key signature standing at the measure start, used to
+        // record where the first chord/rest of a start-repeat measure would
+        // stand without that key signature.
+        let mut keyless_repeat: Option<(u16, i32, i32)> = None;
+        let mut start_repeat_chord_x = None;
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
@@ -3754,34 +3814,46 @@ fn compute_staff(
                 .get(track.staff().index())
                 .is_none_or(|staff| staff.visible)
         };
-        let shortest_in = |segment: &scoretk_core::model::Segment| -> i32 {
-            segment
-                .iter_elements()
-                .filter(|(track, _)| {
-                    staff_shown(*track)
-                        && !crate::measure_repeat::is_one_bar_repeat(
-                            score,
-                            measure_index,
-                            track.staff().index(),
-                        )
-                })
-                .filter_map(|(_, item)| match item {
-                    SegmentItem::ChordRest(cr) => {
-                        Some(crate::voices::model_ticks(score, cr, measure_ticks_all).max(1))
-                    }
-                    _ => None,
-                })
-                .min()
-                .unwrap_or(measure_ticks_all)
+        // `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`, see
+        // `crate::inactive_segments`): the shortest counted chord/rest of a
+        // segment; gap rests and invisible elements under a voice 2..4 are
+        // skipped. Copied one-bar repeat content is model-only and ignored.
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> (i32, bool) {
+            crate::inactive_segments::shortest_chord_rest_with_counted(
+                score,
+                measure,
+                segment,
+                measure_ticks_all,
+                |track| {
+                    crate::measure_repeat::is_one_bar_repeat(
+                        score,
+                        measure_index,
+                        track.staff().index(),
+                    )
+                },
+            )
         };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            if !first
+                && !seen_chordrest
+                && measure.start_bar_line.is_repeat_start()
+                && segment.kind == SegmentType::KeySig
+                && segment.tick == measure.start_tick
+                && measure
+                    .segments
+                    .get(segment_number + 1)
+                    .is_some_and(|next| next.kind == SegmentType::ChordRest)
+            {
+                keyless_repeat = Some((seg, x, repeat_anchor));
+            }
             if !repeat_one_bar && ghost_flags.get(segment_number).copied().unwrap_or(false) {
                 // Keep the source segment slot aligned with the other staff's
                 // events (their `event.segment` index must not shift) without
                 // consuming any width.
                 segment_bases.push(x);
                 segment_minima.push(0);
+                segment_stretch.push(0);
                 segment_text_minima.push(0);
                 continue;
             }
@@ -3821,13 +3893,20 @@ fn compute_staff(
                             + bar_note_distance
                             + head_extra;
                     } else {
-                        let inc = after_repeat_x(
-                            repeat_anchor,
-                            bar_code(measure.start_bar_line).0,
-                            bar_note_distance,
-                        );
+                        let code = bar_code(measure.start_bar_line).0;
+                        let inc = after_repeat_x(repeat_anchor, code, bar_note_distance);
                         if inc > x {
                             x = inc;
+                        }
+                        if let Some((key_segment, keyless_x, keyless_anchor)) = keyless_repeat {
+                            if segment_number == usize::from(key_segment) + 1 {
+                                start_repeat_chord_x = Some(keyless_x.max(after_repeat_x(
+                                    keyless_anchor,
+                                    code,
+                                    bar_note_distance,
+                                )));
+                                keyless_repeat = None;
+                            }
                         }
                     }
                 }
@@ -3875,6 +3954,7 @@ fn compute_staff(
                 // shape offset); events keep our ink-left coordinate.
                 segment_bases.push(x - current_segment_shape_left);
                 segment_minima.push(0);
+                segment_stretch.push(0);
                 segment_text_minima.push(0);
             }
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
@@ -3893,6 +3973,7 @@ fn compute_staff(
             for annotation in &segment.annotations {
                 if annotation.track().staff().index() != staff_index
                     || !annotation.annotation.visible()
+                    || crate::invisible_items::hidden_fermata(&annotation.annotation)
                 {
                     continue;
                 }
@@ -3972,8 +4053,14 @@ fn compute_staff(
                     Annotation::StaffText(_)
                     | Annotation::Expression(_)
                     | Annotation::SystemText(_) => {
-                        let text = annotation.annotation.text();
-                        if !text.is_empty() {
+                        let rich = match &annotation.annotation {
+                            Annotation::StaffText(value) | Annotation::Expression(value) => {
+                                &value.text
+                            }
+                            Annotation::SystemText(value) => &value.text,
+                            _ => unreachable!(),
+                        };
+                        if !rich.is_empty() {
                             let style = match &annotation.annotation {
                                 Annotation::Expression(_) => FreeTextStyle::Expression,
                                 Annotation::SystemText(_) => FreeTextStyle::System,
@@ -3981,7 +4068,7 @@ fn compute_staff(
                             };
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
-                                    text: String::from(text),
+                                    text: rich.clone(),
                                     italic: crate::italic_text::drawn_italic(
                                         &annotation.annotation,
                                     ),
@@ -3991,6 +4078,27 @@ fn compute_staff(
                                 segment: seg,
                                 tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: annotation.annotation.placement(),
+                                measure: ordinal,
+                                offset: direction_offset(annotation.offset),
+                                time: None,
+                            });
+                        }
+                    }
+                    // An instrument change is a segment `TextBase` laid out
+                    // by `TLayout::layoutInstrumentChange`
+                    // (`tlayout.cpp:3295-3310`) in the instrument-change
+                    // style (`styledef.cpp:1613-1631`).
+                    Annotation::InstrumentChange(change) => {
+                        if !change.text.is_empty() {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::InstrumentChange {
+                                    text: change.text.clone(),
+                                    size_pt: style.instrument_change_font_size,
+                                },
+                                x,
+                                segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
+                                placement: change.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
                                 time: None,
@@ -4032,6 +4140,11 @@ fn compute_staff(
                                         .first()
                                         .map(|id| {
                                             let note = score.note(*id);
+                                            let inverse = crate::written_pitch::staff_inverse(
+                                                score,
+                                                staff_index,
+                                                segment.tick,
+                                            );
                                             let tick = (segment.tick - measure.start_tick)
                                                 .ticks(1920)
                                                 as i32;
@@ -4167,7 +4280,7 @@ fn compute_staff(
                     .min()
                     .unwrap_or(measure_ticks_all);
                 let seg_ticks = (next_tick - tick).max(1);
-                let shortest = shortest_in(segment);
+                let (shortest, _) = shortest_in(segment);
                 let seg_stretch = if shortest == seg_ticks {
                     crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
                 } else {
@@ -4175,6 +4288,9 @@ fn compute_staff(
                         * seg_ticks
                         / shortest
                 };
+                if let Some(last) = segment_stretch.last_mut() {
+                    *last = seg_stretch;
+                }
                 let natural_width = QUARTER_NOTE_SPACE * seg_stretch
                     / ((style.spacing_density * SP as f64) as i32).max(1);
                 events.push(crate::measure_repeat::atom(
@@ -4193,6 +4309,7 @@ fn compute_staff(
                 continue;
             }
             let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+            let inverse = crate::written_pitch::staff_inverse(score, staff_index, segment.tick);
             // // Port of `MeasureLayout::barLinesSetSpan` (`measurelayout.cpp:
             // 1552-1583`): a segment of type BarLine inside the measure is a
             // real bar line; `TDraw::draw(BarLine*)` draws it at its segment x.
@@ -4293,22 +4410,35 @@ fn compute_staff(
                 // `HorizontalSpacing::computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:755-787`): one staff's full-measure
                 // rest must not widen a segment that carries sixteenths on
-                // another staff. With no chord/rest at all, the measure's
-                // length is the initial value of that function.
+                // another staff. With no counted chord/rest at all (an
+                // annotation-only segment or one whose elements are all
+                // invisible in a measure with voices), the measure's length is
+                // the initial value of that function.
                 // // Port of `Segment::shortestChordRest`
-                // (`segment.cpp:2905-2921`): `actualTicks()`, so a tuplet
-                // member counts for its sounding length; copied one-bar repeat
-                // content is replaced by the repeat sign and ignored.
-                let shortest = shortest_in(segment);
+                // (`segment.cpp:2905-2922`): `actualTicks()`, so a tuplet
+                // member counts for its sounding length; gap rests and
+                // invisible elements under a voice 2..4 are skipped; copied
+                // one-bar repeat content is replaced by the repeat sign.
+                let (shortest, counted) = shortest_in(segment);
                 let slope = style.measure_spacing;
-                // An annotation-only segment has no chord/rest, so
-                // `shortestChordRest()` is the measure duration and the
-                // polyrhythm branch of `computeSegmentDurationStretch`
-                // (`horizontalspacing.cpp:748-781`) compares the previous
-                // chord/rest. An ordinary segment keeps its existing rule.
-                let annotation_only = !has_shown_chord_rest;
-                let seg_stretch = if annotation_only {
-                    let prev = measure.segments[..segment_number]
+                // // Port of `computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:748-781`, `inactive_segments.rs`):
+                // when the segment counts no chord/rest (annotation-only,
+                // gap-only or invisible-only), its shortest is the measure
+                // duration and the polyrhythm branch compares the previous
+                // chord/rest to borrow its shortest duration. A segment with a
+                // counted chord/rest keeps the existing ordinary rule: applying
+                // the polyrhythm branch there moved `voiceswitching`'s tuplet
+                // measures away from the 4.7.4 reference.
+                let seg_stretch = if counted {
+                    if shortest == seg_ticks {
+                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
+                    } else {
+                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
+                            / shortest
+                    }
+                } else {
+                    let prev_stretch = measure.segments[..segment_number]
                         .iter()
                         .enumerate()
                         .rev()
@@ -4316,29 +4446,27 @@ fn compute_staff(
                             !ghost_flags.get(*index).copied().unwrap_or(false)
                                 && segment.kind == SegmentType::ChordRest
                         })
-                        .map(|(_, segment)| segment);
-                    if shortest == seg_ticks {
-                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                    } else if let Some(prev) = prev {
-                        let prev_shortest = shortest_in(prev);
-                        let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
-                        let prev_has_adjacent = prev_shortest == prev_ticks;
-                        if !prev_has_adjacent && prev_shortest < shortest {
-                            crate::spacing::duration_stretch(slope, prev_shortest, 480) * seg_ticks
-                                / prev_shortest
-                        } else {
-                            crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                                / shortest
-                        }
-                    } else {
-                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                            / shortest
-                    }
-                } else if shortest == seg_ticks {
-                    crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                } else {
-                    crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
+                        .map(|(_, prev_seg)| {
+                            let (prev_shortest, _) = shortest_in(prev_seg);
+                            let prev_ticks = (segment.tick - prev_seg.tick).ticks(1920) as i32;
+                            (prev_ticks, prev_shortest)
+                        });
+                    crate::inactive_segments::segment_duration_stretch(
+                        slope,
+                        seg_ticks,
+                        shortest,
+                        prev_stretch,
+                    )
                 };
+                // `segment->setStretch` (`horizontalspacing.cpp:730-738`);
+                // MMRest segments take their own stretch (`:750-752`).
+                if let Some(last) = segment_stretch.last_mut() {
+                    *last = if mm_stretch > 0 {
+                        mm_stretch
+                    } else {
+                        seg_stretch
+                    };
+                }
                 // // Port of `chordRestSegmentNaturalWidth`
                 // (`horizontalspacing.cpp:730-745`): `3.5 sp * stretch /
                 // spacingDensity`, bounded below by the notehead, accidental,
@@ -4444,9 +4572,6 @@ fn compute_staff(
                                 let Some(note) = score.notes.get(id.index()) else {
                                     continue;
                                 };
-                                if !note.visible {
-                                    continue;
-                                }
                                 let name = crate::notehead::head_name(
                                     note.head,
                                     &note.head_group,
@@ -4734,17 +4859,9 @@ fn compute_staff(
                             }
                             let chord_identity =
                                 NoteIdentity::note(ordinal, staff_raw, track as u8, chord_rank, 0);
-                            let mut lines: Vec<i32> = chord
-                                .notes
-                                .iter()
-                                .filter_map(|id| score.notes.get(id.index()))
-                                .filter(|note| note.visible)
-                                .map(|note| {
-                                    let (written_tpc, written_pitch) =
-                                        crate::written_pitch::written_pitch(note, inverse, extra);
-                                    note_line(written_tpc, written_pitch, bottom)
-                                })
-                                .collect();
+                            let mut lines = crate::written_pitch::written_lines(
+                                chord, score, bottom, inverse, extra,
+                            );
                             lines.sort_unstable();
                             let chord_len = crate::voices::model_ticks(score, cr, 0);
                             let multi_voice = crate::voices::has_voices(
@@ -5036,7 +5153,9 @@ fn compute_staff(
                     // Shared unison: the down-stem voice's head (and dot) are
                     // already drawn by the up-stem voice, so suppress them here.
                     // `chordlayout.cpp:1946-2004` (`shareHeads`).
-                    if unison_shared {
+                    // With a hidden head there is nothing to suppress: its
+                    // dots are not drawn and the visible chord keeps its own.
+                    if unison_shared && !info.iter().any(|chord| chord.hidden) {
                         if let Some(chord) = events[*index].chord.as_mut() {
                             if !chord.stem_up {
                                 chord.shared_head = true;
@@ -5495,7 +5614,8 @@ fn compute_staff(
                                 seg,
                             ));
                             let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
-                            let next = next_element_after(measure, segment_number, staff_index);
+                            let next =
+                                next_element_after(score, measure, segment_number, staff_index);
                             x = clef_x + width + header_layout::after_clef_gap(next, &header_style);
                             repeat_anchor = repeat_anchor.max(clef_x + width);
                             if segment.tick == measure.end_tick() {
@@ -5519,42 +5639,62 @@ fn compute_staff(
                         key_fifths = fifths;
                         prev_fifths = fifths;
                         accidental_state.set_key(fifths);
-                        if fifths != previous {
-                            let naturals = key_rule.plan(previous, fifths);
-                            let at_start = segment.tick == measure.start_tick && !seen_chordrest;
-                            if segment.tick == measure.start_tick {
-                                start_key = Some(StartKey {
-                                    segment: seg,
-                                    fifths,
-                                    prev_fifths: previous,
-                                    naturals,
-                                    clef,
-                                    show_courtesy: key.show_courtesy,
-                                });
-                            }
-                            let key_x = if at_start {
-                                if let Some((right, is_time, is_key)) = header_state {
-                                    if is_time {
-                                        right + header_style.key_timesig_distance
-                                    } else if is_key {
-                                        right + SP
-                                    } else {
-                                        right + header_style.clef_key_distance
-                                    }
-                                } else if first {
-                                    x
-                                } else {
-                                    header_style.keysig_left_margin
-                                }
+                        // An explicit key signature is always drawn, even
+                        // when it repeats the key in force
+                        // (`testMultiInstrumentPart3` measure 3): the
+                        // layout loop of `MeasureLayout::addSystemHeader`
+                        // keeps a non-generated `KeySig` segment
+                        // (`measurelayout.cpp:2639-2651`) and `TLayout::
+                        // layoutKeySig` draws `item->key()` (`tlayout.cpp:
+                        // 3442`); only the cancellation naturals depend on a
+                        // change (`key_naturals::Rule::plan`).
+                        let naturals = key_rule.plan(previous, fifths);
+                        // A key without any sign (C major, no naturals) is empty:
+                        // it takes no room and leaves the header as it is.
+                        // A hidden signature keeps its effect but no room.
+                        let key_width =
+                            if crate::invisible_items::hidden_signature_segment(score, segment) {
+                                0
                             } else {
-                                x
+                                header_style.key_width(fifths, previous, naturals, clef)
                             };
-                            if at_start && key_x != x {
-                                if let Some(base) = segment_bases.last_mut() {
-                                    *base = key_x;
+                        let at_start =
+                            segment.tick == measure.start_tick && !seen_chordrest && key_width > 0;
+                        if segment.tick == measure.start_tick {
+                            start_key = Some(StartKey {
+                                segment: seg,
+                                fifths,
+                                prev_fifths: previous,
+                                naturals,
+                                clef,
+                                show_courtesy: key.show_courtesy,
+                                hidden: !key.visible,
+                            });
+                        }
+                        let key_x = if at_start {
+                            if let Some((right, is_time, is_key)) = header_state {
+                                if is_time {
+                                    right + header_style.key_timesig_distance
+                                } else if is_key {
+                                    right + SP
+                                } else {
+                                    right + header_style.clef_key_distance
                                 }
-                                x = key_x;
+                            } else if first {
+                                x
+                            } else {
+                                header_style.keysig_left_margin
                             }
+                        } else {
+                            x
+                        };
+                        if at_start && key_x != x {
+                            if let Some(base) = segment_bases.last_mut() {
+                                *base = key_x;
+                            }
+                            x = key_x;
+                        }
+                        if key.visible {
                             events.push(Atom::at_segment(
                                 key_x,
                                 AtomKind::KeySig {
@@ -5565,20 +5705,18 @@ fn compute_staff(
                                 },
                                 seg,
                             ));
-                            let key_width =
-                                header_style.key_width(fifths, previous, naturals, clef);
-                            if key_width > 0 {
-                                repeat_anchor = repeat_anchor.max(key_x + key_width);
-                                if at_start {
-                                    header_state = Some((key_x + key_width, false, true));
-                                    x = key_x + key_width;
-                                } else {
-                                    let next =
-                                        next_element_after(measure, segment_number, staff_index);
-                                    x = key_x
-                                        + key_width
-                                        + header_layout::after_key_gap(next, &header_style);
-                                }
+                        }
+                        if key_width > 0 {
+                            repeat_anchor = repeat_anchor.max(key_x + key_width);
+                            if at_start {
+                                header_state = Some((key_x + key_width, false, true));
+                                x = key_x + key_width;
+                            } else {
+                                let next =
+                                    next_element_after(score, measure, segment_number, staff_index);
+                                x = key_x
+                                    + key_width
+                                    + header_layout::after_key_gap(next, &header_style);
                             }
                         }
                         has_key = true;
@@ -5600,6 +5738,8 @@ fn compute_staff(
                                     show_courtesy: time.show_courtesy,
                                 });
                             }
+                            let hidden =
+                                crate::invisible_items::hidden_signature_segment(score, segment);
                             let time_x = if at_start {
                                 if let Some((right, is_time, is_key)) = header_state {
                                     if is_time {
@@ -5617,28 +5757,34 @@ fn compute_staff(
                             } else {
                                 x
                             };
-                            if at_start && time_x != x {
+                            if at_start && !hidden && time_x != x {
                                 if let Some(base) = segment_bases.last_mut() {
                                     *base = time_x;
                                 }
                             }
-                            events.push(Atom::at_segment(
-                                time_x,
-                                AtomKind::TimeSig {
-                                    numerator,
-                                    denominator,
-                                    time_type: time.kind,
-                                },
-                                seg,
-                            ));
+                            if time.visible {
+                                events.push(Atom::at_segment(
+                                    time_x,
+                                    AtomKind::TimeSig {
+                                        numerator,
+                                        denominator,
+                                        time_type: time.kind,
+                                    },
+                                    seg,
+                                ));
+                            }
                             let width =
                                 header_layout::time_sig_width(time.kind, numerator, denominator);
-                            repeat_anchor = repeat_anchor.max(time_x + width);
-                            if at_start {
+                            if !hidden {
+                                repeat_anchor = repeat_anchor.max(time_x + width);
+                            }
+                            if hidden {
+                            } else if at_start {
                                 header_state = Some((time_x + width, true, false));
                                 x = time_x + width;
                             } else {
-                                let next = next_element_after(measure, segment_number, staff_index);
+                                let next =
+                                    next_element_after(score, measure, segment_number, staff_index);
                                 x = time_x
                                     + width
                                     + header_layout::after_time_gap(next, &header_style);
@@ -5724,6 +5870,7 @@ fn compute_staff(
             let seg = u16::try_from(segment_bases.len()).unwrap_or(u16::MAX);
             segment_bases.push(x);
             segment_minima.push(0);
+            segment_stretch.push(seg_stretch);
             segment_text_minima.push(0);
             events.push(crate::measure_repeat::atom(
                 measure,
@@ -5746,6 +5893,7 @@ fn compute_staff(
             // line stays after it.
             let base = x;
             segment_bases.push(base);
+            segment_stretch.resize(segment_bases.len(), 0);
             let seg = u16::try_from(segment_bases.len() - 1).unwrap_or(u16::MAX);
             if new_clef != clef {
                 let name = clef_name(new_clef);
@@ -5838,6 +5986,11 @@ fn compute_staff(
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             start_key,
+            start_repeat_chord_x: if start_bar.0 == 4 {
+                start_repeat_chord_x
+            } else {
+                None
+            },
             start_time,
             end_clef,
             trailer: None,
@@ -5849,6 +6002,7 @@ fn compute_staff(
             mm_rest_one,
             segment_bases,
             segment_minima,
+            segment_stretch,
             segment_text_minima,
             timing,
             header_width: 0,
@@ -6329,6 +6483,17 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
             let atom = &mut atoms[measure];
             let last_base = atom.segment_bases.last().copied().unwrap_or(0);
             atom.width = last_base + tails[staff].max(0);
+        }
+        // Same grid for every staff: the keyless start-repeat chord position
+        // is the widest staff's, as the aligned segment bases above.
+        if let Some(common) = all
+            .iter()
+            .filter_map(|atoms| atoms[measure].start_repeat_chord_x)
+            .max()
+        {
+            for atoms in &mut all {
+                atoms[measure].start_repeat_chord_x = Some(common);
+            }
         }
     }
     all
@@ -7579,6 +7744,7 @@ mod tests {
     fn voice_collisions_follow_the_up_down_chord_rules() {
         let head = glyph_width("noteheadBlack");
         let chord = |_voice, up, line, dots| CollisionChord {
+            hidden: false,
             up,
             low: line,
             high: line,
@@ -7653,6 +7819,7 @@ mod tests {
             _ => glyph_width("noteheadBlack"),
         };
         let chord = |_voice, up, line, dots, duration| CollisionChord {
+            hidden: false,
             up,
             low: line,
             high: line,

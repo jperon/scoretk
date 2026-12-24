@@ -33,7 +33,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    Chord, ChordRestKind, NoteId, Placement, Score, SegmentItem, SpannerNotation, SpannerType, Tick,
+    Chord, ChordRestKind, Fraction, NoteId, Placement, Score, SegmentItem, SpannerNotation,
+    SpannerType, Tick,
 };
 
 use crate::articulations::EventSigns;
@@ -260,17 +261,19 @@ fn beamed_stems(atoms: &[MeasureAtom], syllabic_beams: bool) -> BeamedStems {
     stems
 }
 
-/// The chord, grace chords included, holding each note of the score.
-fn chords_by_note(score: &Score) -> Vec<Option<&Chord>> {
-    let mut chords = alloc::vec![None; score.notes.len()];
-    let mut add = |chord| {
-        let chord: &Chord = chord;
+/// The chord, grace chords included, holding each note of the score, with
+/// its segment tick (the tick `Note::transposition()` reads).
+type ChordAt<'a> = Option<(&'a Chord, Fraction)>;
+
+fn chords_by_note(score: &Score) -> Vec<ChordAt<'_>> {
+    fn add<'a>(chords: &mut [ChordAt<'a>], chord: &'a Chord, tick: Fraction) {
         for id in &chord.notes {
             if let Some(slot) = chords.get_mut(id.index()) {
-                *slot = Some(chord);
+                *slot = Some((chord, tick));
             }
         }
-    };
+    }
+    let mut chords = alloc::vec![None; score.notes.len()];
     for measure in &score.measures {
         for segment in &measure.segments {
             for (_, item) in segment.iter_elements() {
@@ -278,9 +281,9 @@ fn chords_by_note(score: &Score) -> Vec<Option<&Chord>> {
                     continue;
                 };
                 if let ChordRestKind::Chord(chord) = &cr.kind {
-                    add(chord);
+                    add(&mut chords, chord, segment.tick);
                     for grace in &chord.grace_chords {
-                        add(grace.chord());
+                        add(&mut chords, grace.chord(), segment.tick);
                     }
                 }
             }
@@ -294,20 +297,26 @@ fn chords_by_note(score: &Score) -> Vec<Option<&Chord>> {
 pub(crate) fn tie_notes(
     score: &Score,
     staff: usize,
-    chords: &[Option<&Chord>],
+    chords: &[ChordAt<'_>],
     id: NoteId,
 ) -> (Vec<TieNote>, usize) {
     let mut ids = chords
         .get(id.index())
         .copied()
         .flatten()
-        .map_or_else(|| alloc::vec![id], |chord| chord.notes.clone());
+        .map_or_else(|| alloc::vec![id], |(chord, _)| chord.notes.clone());
     ids.retain(|id| score.notes.get(id.index()).is_some());
     // Only the differences between lines matter: any bottom line will do, and
     // the render transposition, which shifts them all, is not needed. The
     // written spelling is: two concert spellings may not be a second apart.
-    let inverse = crate::written_pitch::staff_inverse(score, staff);
+    // Each note reads the instrument in force at its chord tick
+    // (`Note::transposition`, `dom/note.cpp:1604-1610`).
     let line = |id: &NoteId| {
+        let tick = chords
+            .get(id.index())
+            .and_then(|entry| *entry)
+            .map_or(Fraction::ZERO, |(_, tick)| tick);
+        let inverse = crate::written_pitch::staff_inverse(score, staff, tick);
         let (spelling, pitch) =
             crate::written_pitch::written_pitch(&score.notes[id.index()], inverse, None);
         crate::atoms::note_line(spelling, pitch, 0)
@@ -1174,6 +1183,7 @@ mod tests {
             notes: lines
                 .iter()
                 .map(|&line| NoteAtom {
+                    hidden: false,
                     spelling: (14, 60),
                     line,
                     head: "noteheadBlack",

@@ -1091,6 +1091,7 @@ mod tests {
 
     fn chord(up: bool, grace: bool) -> Atom {
         let note = |line| crate::atoms::NoteAtom {
+            hidden: false,
             spelling: (14, 60),
             line,
             head: "noteheadBlack",

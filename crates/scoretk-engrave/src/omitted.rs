@@ -357,7 +357,7 @@ impl Walk<'_> {
         tick: Fraction,
         track: Track,
     ) {
-        if !annotation.visible() {
+        if !annotation.visible() || crate::invisible_items::hidden_fermata(annotation) {
             return;
         }
         let staff = track.staff().index();
@@ -413,7 +413,7 @@ impl Walk<'_> {
                     (!empty && !frame).then_some("rehearsal-frame")
                 }
             }
-            Annotation::InstrumentChange(_) => (!empty).then_some("instrument-change"),
+            Annotation::InstrumentChange(_) => (!empty && folded).then_some("instrument-change"),
             Annotation::Harmony(harmony) => {
                 if harmony.fret_diagram.is_some() {
                     self.lose(Layers::TEXT, "fret-diagram", tick, track);
@@ -502,9 +502,6 @@ impl Walk<'_> {
         if chord.grace.is_some() && chord.arpeggio.as_ref().is_some_and(|a| a.visible) {
             self.lose(Layers::EVENTS, "arpeggio", tick, track);
         }
-        if !self.any_visible(chord) {
-            return;
-        }
         // Drawn on main chords; a two-chord one only between two chords
         // without beams on their own staff, and is one sign, reported on its
         // first chord (`crate::tremolos`).
@@ -543,16 +540,12 @@ impl Walk<'_> {
     ) {
         let note = self.score.note(id);
         for fingering in &note.fingerings {
-            // Those of a hidden note are not carried to the page.
             if fingering.visible
                 && !fingering.text.is_empty()
-                && !(note.visible && crate::fingerings::draws(fingering))
+                && !crate::fingerings::draws(fingering)
             {
                 self.lose(Layers::TEXT, "fingering", tick, track);
             }
-        }
-        if !note.visible {
-            return;
         }
         if fate == Fate::Drawn {
             self.drawn_notes.insert(id.index(), track.staff().index());
@@ -562,13 +555,15 @@ impl Walk<'_> {
                 }
             }
         }
-        if !head_drawn(note, duration) {
+        // A hidden head is not missing, but what has its own visibility
+        // still counts (`dom/note.cpp:2272`).
+        if note.visible && !head_drawn(note, duration) {
             self.lose(Layers::ENGRAVING, "note-head", tick, track);
         }
-        if note.parentheses {
+        if note.visible && note.parentheses {
             self.lose(Layers::ENGRAVING, "note-parentheses", tick, track);
         }
-        if note.ghost {
+        if note.visible && note.ghost {
             self.lose(Layers::ENGRAVING, "ghost-note", tick, track);
         }
         if let Some(accidental) = note.accidental.as_ref().filter(|a| a.visible) {

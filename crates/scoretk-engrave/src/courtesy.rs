@@ -50,6 +50,24 @@ pub struct StartKey {
     pub clef: ClefType,
     /// `KeySig::showCourtesy` (`Pid::SHOW_COURTESY`).
     pub show_courtesy: bool,
+    /// The source signature is `<visible>0</visible>`: a system header, which
+    /// reuses that element (`MeasureLayout::addHeaderKeySig`,
+    /// `measurelayout.cpp:2630-2700`), draws none.
+    pub hidden: bool,
+}
+
+impl StartKey {
+    /// Whether the key actually changes at this tick.
+    ///
+    /// // `MeasureLayout::createEndBarLines` skips a key whose value is the
+    /// same before and at the tick (`measurelayout.cpp:1627-1629`:
+    /// `if (key1 == key2) continue;`), because `KeySigEvent::operator==`
+    /// (`dom/key.cpp:229-246`) compares keys and flags, not ticks. An
+    /// explicit repeated key is therefore drawn in the measure but never
+    /// announced as a courtesy at the end of a system.
+    fn is_change(self) -> bool {
+        self.fifths != self.prev_fifths
+    }
 }
 
 /// Time signature change standing at a measure start.
@@ -190,7 +208,9 @@ pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
             continue;
         }
         let next = measure + 1;
-        let has_key = all.iter().any(|staff| staff[next].start_key.is_some());
+        let has_key = all
+            .iter()
+            .any(|staff| staff[next].start_key.is_some_and(StartKey::is_change));
         let has_time = all.iter().any(|staff| staff[next].start_time.is_some());
         if !has_key && !has_time {
             continue;
@@ -198,9 +218,9 @@ pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
         let trailers: Vec<Trailer> = all
             .iter()
             .map(|staff| Trailer {
-                key: staff[next]
-                    .start_key
-                    .filter(|key| style.gen_courtesy_keysig && key.show_courtesy),
+                key: staff[next].start_key.filter(|key| {
+                    key.is_change() && style.gen_courtesy_keysig && key.show_courtesy
+                }),
                 time: staff[next]
                     .start_time
                     .filter(|time| style.gen_courtesy_timesig && time.show_courtesy),
@@ -229,7 +249,7 @@ pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
         if !courtesy_key {
             let rule = Rule::from_style(style);
             for staff in all.iter_mut() {
-                let key = staff[next].start_key;
+                let key = staff[next].start_key.filter(|key| key.is_change());
                 staff[next].header_naturals = key.map(|key| key.prev_fifths);
                 staff[next].header_naturals_plan = key.map_or(KeyNaturals::NONE, |key| {
                     rule.plan(key.prev_fifths, key.fifths)

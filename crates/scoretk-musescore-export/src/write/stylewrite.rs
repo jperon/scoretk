@@ -783,6 +783,27 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         defaults.volta_min_distance_sp,
     );
 
+    // Instrument-change text size (`styledef.cpp:1614`).
+    number_if_changed(
+        xml,
+        "instrumentChangeFontSize",
+        style.instrument_change_font_size,
+        defaults.instrument_change_font_size,
+    );
+    // Staff-text vertical positions (`styledef.cpp:1319-1320`).
+    point_if_changed(
+        xml,
+        "staffTextPosAbove",
+        style.staff_text_pos_above_sp,
+        defaults.staff_text_pos_above_sp,
+    );
+    point_if_changed(
+        xml,
+        "staffTextPosBelow",
+        style.staff_text_pos_below_sp,
+        defaults.staff_text_pos_below_sp,
+    );
+
     // Header/footer/copyright/page-number styles (`style_header_footer.rs`).
     super::style_header_footer::write_header_footer_properties(xml, style);
 

@@ -179,7 +179,8 @@ fn collect_systems_leading(
         // brackets shorten the printable width of every system
         // (`systemlayout.cpp:2082-2127`), with the first-system indentation
         // applied when `firstSystem()` is true (`:115-117, :2115`).
-        let indent = crate::decor::system_left_indent(spec, staffs, first_system);
+        let indent =
+            crate::decor::system_left_indent_at(spec, staffs, first_system, atoms[first].ordinal);
         let printable = spec.printable_width - indent;
         let mut count = 0;
         let mut width = 0;
@@ -323,8 +324,14 @@ fn collect_systems_leading(
         // stays at its natural width. Step 7 justified it unconditionally,
         // a regression from eng2b; `testNoteheads2`'s final system fills
         // more than 0.3 and is still justified.
+        // `curSysWidth` starts at `system->leftMargin()`
+        // (`horizontalspacing.cpp:62-63`, `:79-89`) and
+        // `targetSystemWidth` is the whole `pagePrintableWidth`
+        // (`systemlayout.cpp:136-138`), so the fill ratio includes the
+        // left indent while the measure widths alone are compared against
+        // `printable` above.
         let is_last = first + count >= atoms.len();
-        let fill = width * 1024 / printable.max(1);
+        let fill = (width + indent) * 1024 / spec.printable_width.max(1);
         // A LilyPond source replaces that rule: every system is justified
         // unless ragged, a ragged one only being squeezed when overfull.
         let ragged = spec
@@ -502,10 +509,18 @@ fn assign_pages(systems: &mut [SystemPlan], spec: &PageSpec) -> usize {
     // The first-page title frame (VBox + `frameSystemDistance`) precedes the
     // first system (`boxlayout.cpp`, `systemlayout.cpp:2900-2991`).
     let mut y = spec.margin_top + spec.title_frame_height;
-    if spec.header_footer.is_some() && spec.title_frame_height == 0 {
-        // `pagelayout.cpp:186-203`: a page's first system clears the header
-        // extension and padding.
-        y += spec.header_extra(0);
+    if spec.title_frame_height == 0 && !spec.screen {
+        // `pagelayout.cpp:186-203`: without a frame, the first system of the
+        // page clears `max(staffUpperBorder, minTop() [+ headerExtension +
+        // padding])`. minTop() is zero before the skyline pass; `repaginate`
+        // applies the measured value. Screen geometries and the horizontal
+        // mode keep their top (client contract).
+        let extra = if spec.header_footer.is_some() {
+            spec.header_extra(0)
+        } else {
+            0
+        };
+        y += spec.staff_upper_border.max(extra);
     }
     // `pagelayout.cpp:139`: `endY = page->height() - page->bm()`, less the
     // footer extension and padding (`:258-272`).
@@ -583,16 +598,20 @@ pub fn repaginate(systems: &mut [SystemPlan], spec: &PageSpec) {
     // (`systemlayout.cpp:2906-2913`). Without a frame, the top margin is the
     // floor and the north skyline can still push the system down
     // (`pagelayout.cpp:196-201`). A header adds its extension and padding
-    // (`:199-201`).
-    let mut y = systems[0].y.max(
-        spec.margin_top
-            + systems[0].min_top
-            + if spec.header_footer.is_some() {
-                spec.header_extra(0)
-            } else {
-                0
-            },
-    );
+    // (`:199-201`). Page 0 follows the same rule as the following pages when
+    // there is no title frame (`pagelayout.cpp:186-203`); screen and
+    // one-system-per-page keep the previous top.
+    let extra = if spec.header_footer.is_some() {
+        spec.header_extra(0)
+    } else {
+        0
+    };
+    let first_top = if spec.title_frame_height == 0 && !spec.screen {
+        spec.staff_upper_border.max(systems[0].min_top + extra)
+    } else {
+        systems[0].min_top + extra
+    };
+    let mut y = systems[0].y.max(spec.margin_top + first_top);
     for (index, system) in systems.iter_mut().enumerate() {
         if index > 0 {
             let mut gap = gaps[index - 1];
@@ -669,6 +688,15 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
                     .unwrap_or(0)
             })
             .collect();
+        merged.segment_stretch = (0..merged.segment_bases.len())
+            .map(|index| {
+                all.iter()
+                    .filter_map(|atoms| atoms[measure].segment_stretch.get(index))
+                    .copied()
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
         merged.segment_text_minima = (0..merged.segment_bases.len())
             .map(|index| {
                 all.iter()
@@ -687,6 +715,7 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.section_break |= atom.section_break;
         merged.header_width = merged.header_width.max(atom.header_width);
         merged.start_key = merged.start_key.or(atom.start_key);
+        merged.start_repeat_chord_x = merged.start_repeat_chord_x.max(atom.start_repeat_chord_x);
         merged.trailer = atom.trailer;
         merged.end_clef = merged.end_clef.or(atom.end_clef);
         merged.hidden_clef = merged.hidden_clef.or(atom.hidden_clef);
@@ -1100,6 +1129,7 @@ mod tests {
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {
+                            hidden: false,
                             spelling: (14, 60),
                             line: 4,
                             head: "noteheadBlack",
@@ -1339,6 +1369,35 @@ mod tests {
     }
 
     #[test]
+    fn a_last_system_whose_fill_including_indent_passes_the_limit_is_justified() {
+        // `SystemLayout::shouldBeJustified` compares `curSysWidth` — the
+        // system from its left margin (`horizontalspacing.cpp:62-63`) — with
+        // the entire `pagePrintableWidth` (`systemlayout.cpp:136-138`):
+        // below the limit by measure width alone, the left indent can lift
+        // the fill ratio past it.
+        let spec = PageSpec {
+            printable_width: 100 * SP,
+            first_system_indent: 6 * SP,
+            ..PageSpec::default()
+        };
+        let indent = 6 * SP;
+        let width = 28 * SP;
+        assert!(width * 1024 / (spec.printable_width - indent) < spec.last_system_fill_limit);
+        assert!(
+            (width + indent) * 1024 / spec.printable_width >= spec.last_system_fill_limit,
+            "indent {indent} must push the last system over the limit"
+        );
+        let mut atom = quarter(1280);
+        atom.width = width;
+        let (systems, _) = compute_with_atoms(&[vec![atom]], &spec, &[], false);
+        assert_eq!(systems.len(), 1);
+        assert!(
+            systems[0].scale > 1024,
+            "the last system passes the fill limit once the indent counts"
+        );
+    }
+
+    #[test]
     fn a_short_non_final_system_is_justified() {
         let spec = PageSpec::default();
         // One measure per system (each carries a line break), each below
@@ -1502,7 +1561,7 @@ mod tests {
         // `max(minBottom, staffLowerBorder)`, not their sum. With a small
         // lyric overhang the page still holds the second system.
         let base = PageSpec::default();
-        let first_y = base.margin_top;
+        let first_y = base.margin_top + base.staff_upper_border;
         let second_y = first_y + 4 * SP + base.min_system_distance;
         // Top of the first system, both system heights and the distance
         // between them, plus the larger of the lyric ink and the border.
@@ -1570,7 +1629,7 @@ mod tests {
         // The clearance still counts for the fit test: a system whose bottom
         // ink would cross the margin moves to the next page.
         let base = PageSpec::default();
-        let first_y = base.margin_top;
+        let first_y = base.margin_top + base.staff_upper_border;
         let extent = 4 * SP + base.min_system_distance + 4 * SP; // h + gap + h
                                                                  // Just enough for two systems with only the staff lower border...
         let tight = PageSpec {

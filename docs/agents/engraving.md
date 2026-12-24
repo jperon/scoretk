@@ -6364,8 +6364,8 @@ invalide retombe sur `tpc`, comme l'export MusicXML.
 **Limites constatées**
 
 - L'armure écrite des portées transpositrices est traitée au § 103.
-- La transposition est celle de la partie, pas `instrument(tick)` : après un
-  changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
+- La transposition suit désormais l'instrument en vigueur au tick de la note
+  et du système (§107) ; l'armure écrite reste celle portée par la `KeySig`.
 - La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
   issue de LilyPond, retirée en §102) suivait les hampes écrites ; sur
   `hairpin_dynamic_jump` l'écart moyen en x à la référence passait de 1,7 à
@@ -6600,9 +6600,9 @@ volta, et point de départ de `transpose_semitones`.
   n'en dépend pas.
 - Comme pour les notes (§ 99), le style `concertPitch` est ignoré : on grave
   toujours l'armure écrite du modèle.
-- Une armure identique à celle en vigueur n'est pas redessinée
-  (`testMultiInstrumentPart3`, mesure 3, au changement d'instrument : la
-  référence la répète et coupe le système après la mesure 7).
+- Une armure explicite identique à celle en vigueur est désormais redessinée,
+  sans bécarres et sans rappel de courtoisie (§107) : c'est le cas de
+  `testMultiInstrumentPart3`, mesure 3.
 - L'intervalle de `transpose_semitones`, unique pour la partition, est choisi
   d'après la première armure écrite rencontrée.
 
@@ -6864,6 +6864,131 @@ arpèges, grappes de notes) ; les polices MScore des fichiers 3.x ne sont pas
 embarquées (les glyphes restent ceux de Leland) ; les largeurs de barre et de
 crochets gardent les constantes SMuFL existantes.
 
+## 107. Changement d'instrument : texte, armure répétée, hauteur écrite (engrave-instrument-change, 2026-12-24)
+
+Règles portées (MuseScore 4.7.4, `src/engraving/`), code neuf dans
+`crates/scoretk-engrave/src/instrument_change.rs` :
+
+- **Texte du changement d'instrument.** `Annotation::InstrumentChange` est un
+  `TextBase` de segment, posé par `TLayout::layoutInstrumentChange`
+  (`rendering/score/tlayout.cpp:3295-3310`), après les textes de portée
+  (`systemlayout.cpp:1308-1314`). Style : Edwin, gras, aligné gauche/ligne de
+  base (`styledef.cpp:1613-1631`) ; taille 10 pt en 4.7.4 (`:1614`) et en 3.02+
+  (`legacy-style-defaults-v302.mss:994`), 12 pt dans les styles 3.x hérités
+  v1/v2/v3 (`legacy-style-defaults-v{1,2,3}.mss:864`), portée par
+  `StyleSettings::instrument_change_font_size` (lu, écrit, aller-retour dans
+  `style_round_trip.rs`). Le texte est dessiné en `ItemKind::InstrumentChange`
+  (classe SVG `InstrumentChange`, `omitted.rs` ne le signale plus que replié
+  dans un multi-repos). Position verticale : `TextBase::offsetSid`
+  (`dom/textbase.cpp:2820-2854`) n'a pas de cas `INSTRUMENT_CHANGE`, donc
+  `Pid::OFFSET` résout vers `instrumentChangeOffset` 0 (`style/textstyle.cpp:
+  1212`, `styledef.cpp:1620`), et non vers `instrumentChangePosAbove/Below` ;
+  `TextLayout::layoutBaseTextBase` (`rendering/score/textlayout.cpp:34-46`)
+  part du haut (ou bas si dessous) de la portée, puis
+  `Autoplace::autoplaceSegmentElement` (`autoplace.cpp:39-124`) dégage la
+  forme de `instrumentChangeMinDistance` 0,5 sp (`styledef.cpp:1624`), soit
+  une ligne de base vers -0,5 sp pour un texte au-dessus.
+- **Armure explicite répétée.** `TLayout::layoutKeySig` dessine toujours
+  `item->key()` (`tlayout.cpp:3442`) ; `MeasureLayout::addSystemHeader` garde
+  un `KeySig` non généré au début du système (`measurelayout.cpp:2639-2651`)
+  et l'en-tête généré le reprend. `atoms.rs` émet donc l'événement `KeySig`
+  même si `fifths == prev_fifths`, avec `naturals = Rule::plan` (aucun bécarre
+  pour une armure égale) et `start_key` pour que l'en-tête de système le
+  prenne en charge sans doublon. Rappel de fin de système : `createEndBarLines`
+  compare les événements en vigueur avant et au tick et saute s'ils sont égaux
+  (`measurelayout.cpp:1627-1629`: `if (key1 == key2) continue;`), car
+  `KeySigEvent::operator==` (`dom/key.cpp:229-246`) compare clés et drapeaux,
+  pas les ticks ; `courtesy.rs::StartKey::is_change` ne rappelle donc pas une
+  armure répétée (`start_key` reste posé pour l'en-tête).
+- **Armure de l'en-tête retirée et barre de reprise.** `atoms.rs` garde dans
+  `MeasureAtom::start_repeat_chord_x` le x du premier accord d'une mesure à
+  reprise (`start_bar.0 == 4`) tel qu'il serait sans armure écrite au début
+  (réservation `after_repeat_x`, `atoms.rs:2145`, et réserve de la barre au
+  bord gauche de la mesure) ; `align_staves` l'aligne sur la portée la plus
+  large comme les `segment_bases` et `merged_measure` le propage à la passe de
+  coupure. `system_header::drop_start_key` ne l'emploie que lorsque le segment
+  suivant est le premier `ChordRest` : les segments suivants vont à ce x au lieu
+  de `next - base` (`close_room` garde son effet pour la clef de fin de système,
+  `courtesy.rs:118-177`). Si un chiffrage s'interpose (`KeySig` puis `TimeSig`
+  puis accord), `close_room` déplace le chiffrage à la place de l'armure et
+  l'écart chiffrage → accord ne change pas. Source : MuseScore garde la
+  `StartRepeatBarLine` comme segment propre (`measurelayout.cpp:1102-1117`) et
+  l'armure dans l'en-tête (`measurelayout.cpp:2597-2685`) ; la barre et son
+  `barNoteDistance` restent donc réservés après le retrait de l'armure
+  (`horizontalspacing.cpp:1348-1362`, `paddingtable.cpp:127,131`). Tests :
+  `tests/start_repeat.rs`
+  (`later_system_changed_key_and_repeat_keep_the_repeat_bar_spacing`,
+  `later_system_key_and_time_header_keeps_the_time_signature_in_the_key_place`,
+  `repeated_key_header_and_generated_key_header_put_the_repeat_chord_at_the_same_x`).
+  Limites : seule l'armure au début d'une mesure à reprise est couverte ; le cas
+  d'un chiffrage entre l'armure et l'accord reste le déplacement de
+  `close_room`, sans cible dédiée.
+- **Hauteur écrite par tick.** `Note::transposition()` lit
+  `part()->instrument(chord()->tick())->transpose()` (`dom/note.cpp:1604-1610`)
+  via `Part::instrument(Fraction)` (`dom/part.cpp:395-406`).
+  `instrument_change::staff_inverse(score, staff, tick)` remplace l'ancien
+  `part.instrument.transpose` : `written_pitch.rs::staff_inverse` prend le
+  tick, `atoms.rs` le calcule par segment (têtes, altérations, sens de hampe,
+  lignes d'espacement, accidentales du rendu transposé) et `curves.rs::
+  tie_notes` le calcule par note liée (tick de son accord). Les noms de portée
+  par système suivent `SystemLayout::setInstrumentNames` appelé avec
+  `lcmTick = curMeasure()->tick()` (`systemlayout.cpp:132-134,2820-2895`) :
+  `StaffInfo` garde les changements de noms par mesure (`Part::instrument_at`)
+  et `decor.rs` les lit à la première mesure du système (indentation et
+  dessin).
+- **Texte de portée formaté.** En 3.x, `<size>12</size><bold>1</bold>` d'un
+  `StaffText` est conservé dans le format de base des fragments `RichText`
+  (`read302/annotations.rs`, port de `TRead::readProperties(TextBase*)`,
+  `rw/read400/tread.cpp:4482-4512`) ; le graveur ne lisait que le style
+  (10 pt normal). `instrument_change::text_format` résout taille (centièmes de
+  point) et gras du premier fragment, utilisés par `place_text` (largeur de
+  césure comprise). La position héritée des `StaffText` 3.x vient des anciens
+  noms `staffPosAbove/Below` (`style/style.cpp:518-525`) : -2/3,5 sp en
+  v1/v3, -4/3,5 en v2, -1/2,5 en v302 et 4.7.4 (`styledef.cpp:1319-1320`) ;
+  `StyleSettings::staff_text_pos_above_sp`/`below_sp` (lus, écrits,
+  aller-retour) passent dans `PageSpec` et `staff_text_style_y`.
+
+**Contrôle des lecteurs pour l'armure répétée** (non modifiés) : le lecteur
+ABC crée une `KeySig` explicite pour chaque champ `K:` même inchangé
+(`abc-import/src/reader/build.rs:154-164`, témoin
+`abc_import_key_repetee.rs`) ; le lecteur MusicXML en crée une par
+`<attributes><key>` (`musicxml-import/src/pass2.rs:1096-1129`) ; LilyPond par
+commande `\key` (`lilypond-import/src/builder.rs:3613-3620`, écrasée dans la
+même mesure au même tick) ; MEI n'émet les signatures qu'au premier `scoreDef`
+suivant (`mei-import/src/reader.rs:346-406`). Avec cette règle, ces armures
+explicites répétées sont désormais dessinées comme par MuseScore, sans
+bécarres ni rappels.
+
+**Mesures sur les témoins** (`tests/corpus/v3`, SVG 4.7.4 de référence) :
+
+- `change` : « Instrument » présent en gras 12 pt (`ItemKind::InstrumentChange`) ;
+  base à -0,591 sp du haut de portée contre -0,588 sp déduite de la référence
+  (bas d'encre -0,559 contre -0,542 sp, écart 0,017 sp) ; haut d'encre 0,124 sp
+  plus haut (Edwin embarqué contre FreeSerif hérité).
+- `testMultiInstrumentPart3` : « A Clarinet » en gras 12 pt, base à -2,000 sp
+  contre -2,000 sp (style hérité `staffPosAbove` -2 sp ; bas d'encre -1,954 sp
+  en référence) ; « B♭ Clarinet » présent, base à -1,250 sp contre environ
+  -1,055 sp : Edwin gras est large (~14,0 sp contre ~12,0 sp en FreeSerif) et
+  l'espacement des mesures (autre lot) place la 4e hampe sous le texte, ce qui
+  pousse l'autoplace 0,25 sp plus haut ; les 16 têtes ont exactement les mêmes
+  lignes que la référence (0,5 à 4,0 sp) ; l'armure -3 de la mesure 3 est
+  dessinée (6 bémols = mesures 1 et 3, sans bécarres ; la référence en a 9
+  avec l'en-tête du 2e système).
+- `layout_elements` : « Change Instr. » présent sur la page.
+- `omitted_elements` : plus aucun `instrument-change` pour les trois fichiers
+  (les autres éléments non dessinés restent listés).
+
+**Limites** : la police 3.x FreeSerif n'étant pas embarquée, les textes 3.x
+sont tracés en Edwin (mêmes positions de base, largeurs et hauteurs
+différentes) ; `instrumentChangeOffset` et `instrumentChangeMinDistance` du
+`<Style>` ne sont pas modélisés (valeur par défaut 0 / 0,5 sp, seul
+`<offset>` de l'annotation est lu) ; les fragments `RichText` mixtes prennent
+le format du premier fragment ; l'italique et le formatage explicite des
+fragments ne sont pas appliqués aux annotations hors textes libres
+(`StaffText`/`Expression`/`SystemText`) ; les largeurs de mesure de `change` et
+`testMultiInstrumentPart3` (donc l'x absolu des textes et les coupures de
+système) dépendent d'autres lots et n'ont pas été touchées ici.
+
 ## 108. Types de barre, repères et répétition de mesure (engrave-barline-types, 2026-12-24)
 
 **Types de barre** — `crates/scoretk-engrave/src/barline_types.rs`, tests
@@ -6953,6 +7078,74 @@ crochets gardent les constantes SMuFL existantes.
   `measure_repeat::tests` : portée répétée devant une portée rythmique et
   mesure entièrement répétée.
 
+## 109. Première portée sans cadre, textes de cadre et mise en forme partielle (engrave-rich-text)
+
+**Première portée sans cadre** (`scoretk-engrave/src/breaking.rs`, test
+`tests/first_staff.rs`). Règle : `PageLayout::collectPage`
+(`pagelayout.cpp:186-203`) place le premier système d'une page sans cadre à
+`margin_top + max(staffUpperBorder, minTop [+ headerExtension +
+headerPadding])` ; c'était déjà le cas des pages suivantes, la page 0 partait
+sans le plancher `staffUpperBorder`. `assign_pages` applique le plancher avec
+`minTop = 0` (avant les skylines), `repaginate` avec le `minTop` mesuré ; pour
+`header_footer` l'en-tête n'est ajouté qu'au `minTop` avant le `max`
+(`max(staffUpperBorder, minTop + header_extra)`), jamais au plancher. Rien ne
+change avec un cadre de titre (`title_frame_height > 0`), en géométrie écran
+(`spec.screen`, plancher déjà nul) ni en mode horizontal
+(`one_system_per_page`, qui réécrit ensuite `margin_top + max(titleFrame,
+minTop)` pour le contrat client). Mesures (première ligne de portée, sp) :
+`timesig-05` 12,669 (réf 12,67), `barlinedelete` 12,669 (12,67),
+`expression-1` 15,572 (15,57). SVG changés : le premier système de toute page
+0 imprimée sans cadre de titre descend au plancher `staffUpperBorder` (les
+témoins `timesig-05`, `barlinedelete`, `expression-1`, `moonlight`, `repeat*`,
+etc. remontaient jusqu'ici de 7 − `minTop` sp) ; aucun changement avec un
+cadre, en écran ou en mode horizontal.
+
+**Texte de cadre** (`credits.rs`). `TextLayout::layoutBaseTextBase1`
+(`textlayout.cpp:88-97,111-119`) aligne chaque `Text` enfant d'un `VBox`
+indépendamment depuis le haut du cadre (`yoff = topMargin - bb.top()` pour
+`AlignV::TOP`) : les styles `Frame` et `instrument_excerpt` ont leur propre
+sommet et ne sont plus empilés sous un titre. Sur `testTboxWords1` page 2,
+« Text on page 2 » (style `Frame`) et le titre commencent tous deux à
+5,67 sp (réf 5,68) ; page 3 le texte `instrument_excerpt` a le même sommet que
+le titre ; `layout_elements` place `instrument_excerpt` en haut et, faute de
+fausse collision avec ce texte, les crédits bas (compositeur/parolier)
+reviennent au bas du cadre (plus proches de la référence). Les autres crédits
+ne reculent pas.
+
+**Mise en forme partielle** (`scoretk-engrave/src/rich_text.rs`, test
+`tests/rich_text.rs`). Un module unique transforme les fragments `RichText`
+(face, taille explicite, souligné, barré) et le style de base en lignes de
+runs positionnés, avec avance, boîte d'encre (`ink_left/right`, `top/bottom`,
+`ink_width`, `ink_height`, `ink_box`) et `cap`/`descent` pour les ancrages et
+hauteurs existants. Il emploie les mêmes tables et fonctions que le texte
+simple (`text_glyph(cp, bold, italic)`, `text_run_width`, `text_ink_bounds`,
+`text_cap_height`, `text_descent`) : un texte sans balisage émet exactement
+les mêmes glyphes, aux mêmes x/y/taille, sans item supplémentaire.
+`TDraw::draw(const TextFragment&, ...)` (`tdraw.cpp:1732-1766`) peint le texte
+avec les attributs de police (`TextFragment::font`, `dom/textbase.cpp:
+859-927`, `font.setUnderline/setStrike`) : le souligné et le barré couvrent
+l'avance du run ; sur `expression-1` mesure 4 (`<u>text</u>`), la référence
+SVG donne un centre à 21,688 sp, une épaisseur de 0,1233 sp (em = 2,016 sp),
+notre rendu 21,684 sp et 0,1221 sp, x = avance exacte du run. Les décalages et
+épaisseurs en 1/1000 em, mesurés sur `expression-1` et sur un témoin 4.7.4
+synthétique des quatre faces, sont : souligné 109/109/111/123 (Roman/Italique/
+Gras/Gras-italique) et épaisseur 61/61/90/90 ; barré 246 au-dessus de la ligne
+de base et même épaisseur (tables `post`/`OS/2` Edwin). Le module est employé
+par les textes de portée, système et expression (`layout.rs`), les crédits et
+les `TBox` (`credits.rs`, `vertical_frames.rs`) et les textes de ligne
+(`text_lines.rs`) ; `header_footer.rs` partage `Run` et `run_metrics`. Les
+tailles explicites des fragments sont désormais appliquées (`layout_elements`
+`Expression` 11 pt hérité, `moonlight` texte de portée 10,1503 pt).
+
+Limites : les tempos gardent leur chemin `<sym>`/Leland Text (texte déjà
+gras par le style ; un gras/italique partiel dans des mots de tempo n'est pas
+gravé) et les dynamiques personnalisées gardent `dynamic_text.rs` ; pas de
+crénage, seule Edwin est embarquée, `<sub>`/`<sup>` restent ignorés ; les
+filets sont des rectangles remplis (`Geometry::Beam`) et non des polylignes
+tracées ; dans un crédit, la hauteur de ligne d'un fragment de taille mixte
+suit le plus grand em de la ligne ; `credit_bold_runs` ne gate plus le gras
+des crédits (les fragments `bold` de LilyPond le portent déjà).
+
 ## 110. Écran : pas de retrait d'ouverture, et système trop plein sans place
 
 Sur un écran (`PageSpec::screen`), sans nom d'instrument, un premier système
@@ -6968,6 +7161,118 @@ la largeur (`available == 0`) est maintenant comprimé au maximum, comme les
 autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
 systèmes sans segment élastique et les silences multi-mesures ne changent pas.
 Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
+
+## 111. Lignes et soufflets dans les silences multi-mesures repliés (engrave-mmrest-spans, 2026-12-24)
+
+- **Ancres des lignes dans un silence replié.** Un silence multi-mesures
+  replié est un atome `MeasureAtom` d'ordinal = première mesure source et de
+  `mm_rest_count` mesures ; les helpers communs sont dans
+  `crates/scoretk-engrave/src/folded_measures.rs` (`atom_last_measure`,
+  `atom_containing`, `atom_span`, `atom_at_tick`, `atom_ending_at_tick`,
+  `atom_covers_span`, `begins_on_system`, `ends_on_system`) et servent à
+  `volta.rs`, `text_lines.rs`, `hairpins.rs` et `lines.rs`. Une ancre dont le
+  tick tombe dans une mesure source repliée (y compris sur une frontière
+  intérieure) se résout comme dans le C++ au segment de la mesure repliée :
+  `Spanner::startSegment` / `endSegment` (`dom/spanner.cpp:1062-1130`) via
+  `Score::tick2segmentMM` (`dom/utils.cpp:143-171`, qui force le tick au début
+  de la mesure MMRest sauf à sa fin) et `Score::tick2measureMM` (`:101-119`) ;
+  une fin sur la frontière de fin réelle de l'atome (dernière mesure source
+  couverte) reste la barre de mesure de l'atome. `SLine::linePos`
+  (`dom/line.cpp:908-940`) et `Score::findChordRestEndingBeforeTickInStaff`
+  (`dom/score.cpp:4588-4648`, `tick - eps`, repli sur le premier silence du
+  MMRest) donnent la même règle pour l'ottava. Les listes d'atomes portées
+  (`atom_covers_span`) et les comparaisons de système (`begins_on_system`,
+  `ends_on_system` sur la dernière mesure couverte, pas le seul ordinal)
+  emploient ces helpers.
+- **Rupture des séries par les lignes.** `scoretk_core::model::derived_mmrest_runs`
+  applique `MeasureLayout::breakMultiMeasureRest`
+  (`rendering/score/measurelayout.cpp:662-712`) : une volta, un changement
+  graduel de tempo ou une ligne de texte **visible** qui commence ou finit
+  dans la mesure (`début ∈ [mesure, fin[` ou `fin ∈ [mesure, fin[`), ou
+  strictement à l'intérieur de la mesure précédente, ouvre un nouveau
+  silence. Le changement graduel de tempo n'a pas encore de variante dédiée
+  dans `SpannerType` ; il est reconnu sous `SpannerType::Other("GradualTempoChange")`
+  (nom MuseScore conservé par le lecteur 3.x ; le lecteur 4.x ignore encore
+  les spanners inconnus). Appelants de `derived_mmrest_runs` : `atoms.rs`
+  (graveur) et `scoretk-musicxml-export` (`exportmusicxml.rs`, `measureStyle`)
+  ; les tests ciblés `scoretk-musicxml-export --test noyau_export` passent
+  (l'export peut désormais scinder un `<multiple-rest>` là où MuseScore le
+  fait).
+- **Tests.** `crates/scoretk-engrave/tests/mmrest_spans.rs` (partition
+  1 mesure de notes + 4 mesures vides repliées + 1 mesure de notes) : fin à la
+  fin de la 3e mesure vide, début à la 3e, traversée complète pour soufflet,
+  pédale et ottava, et coupure de système après le silence ; la même partition
+  sans repliement garde le rendu des tests existants (`hairpins`, `lines`,
+  `text_lines`, `voltas`, `mmrest_*`, `timetick`). Tests unitaires
+  `scoretk-core` (`model::mmrest::tests`) : volta, tempo graduel, ligne de
+  texte, ligne invisible sans effet, soufflet sans effet.
+- **Limites.** `text_lines.rs` garde son absence d'ancre `TimeTick` (premier
+  `ChordRest` de la mesure) ; la résolution ne distingue pas les spanners
+  par voix. `GradualTempoChange` n'est pas encore lu en 4.x ni dessiné,
+  seule la rupture de série est portée.
+
+## 112. Dernier système et segments sans élément visible (engrave-last-system, 2026-12-24)
+
+**Remplissage du dernier système** — `crates/scoretk-engrave/src/breaking.rs`.
+`SystemLayout::shouldBeJustified` (`systemlayout.cpp:459-489`) compare
+`curSysWidth` à `targetSystemWidth` : `HorizontalSpacing::
+computeSpacingForFullSystem` (`horizontalspacing.cpp:47-89`) démarre le
+curseur à `system->leftMargin()`, donc `curSysWidth` inclut l'indentation
+gauche, tandis que `targetSystemWidth` est toute la largeur imprimable
+(`systemlayout.cpp:136-138`). Le rapport de `breaking.rs` est désormais
+`(width + indent) * 1024 / spec.printable_width` ; le choix des mesures du
+système reste `width > printable` (les deux formes sont équivalentes) et les
+sources LilyPond (`ragged_lines`) ne passent toujours pas par ce rapport.
+Test unitaire : `a_last_system_whose_fill_including_indent_passes_the_limit_is_justified`.
+`testTempoPrecision` (largeurs de mesures [51,8 ; 45,1] sp dans la référence)
+passe de [16,0 ; 9,3] sp à [51,7 ; 45,1] sp : le système est étiré comme chez
+MuseScore.
+
+**Segments sans élément visible** — nouveau fichier
+`crates/scoretk-engrave/src/inactive_segments.rs`, câblé depuis `atoms.rs` et
+`timetick.rs`. `Segment::createShape` (`dom/segment.cpp:2571-2670`) met le
+segment visible dès qu'il a un élément sur une portée montrée, même un silence
+invisible ou « gap » ; `Segment::allElementsInvisible`
+(`dom/segment.cpp:1360-1382`) renvoie toujours `false` pour `ChordRest` ;
+`Segment::isActive` (`dom/segment.h:135`) reste donc vrai,
+`Measure::computeTicks` (`dom/measure.cpp:3423-3429`) garde ces segments comme
+bornes de durée et `HorizontalSpacing::ignoreSegmentForSpacing`
+(`horizontalspacing.cpp:328-331`) ne les ignore pas : ils gardent leur ressort
+de durée. Seul `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`)
+change : il saute les silences « gap » et, quand
+`Measure::hasVoices(staff, tick, ticks, /*considerInvisible*/ true)`
+(`dom/measure.cpp:2360-2415`) trouve un élément en voix 2..4 sur la portée,
+saute aussi les accords/silences invisibles. Un `Chord` ne peut pas être
+invisible (`Chord::getProperty(Pid::VISIBLE)`, `dom/chord.cpp:1670`) : un
+accord aux notes invisibles compte donc. Pour un segment sans accord/silence
+compté, `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`)
+prend la branche polyrythmique avec le plus court du segment précédent, ce qui
+donne à chaque noire d'un segment invisible la moitié de l'étirement d'une
+blanche ; un segment avec un accord/silence compté garde la règle ordinaire
+existante (l'appliquer aussi aux tuplets de `voiceswitching` déplaçait ses
+mesures de 1,3 sp par rapport à la référence). Vérifié avec `mscore` sur
+`testWedge4` à page doublée (non justifié) : silences invisibles en voix 2
+sous des blanches = [18,51 ; 11,66] sp, sans les soufflets = [18,51 ; 11,66]
+sp (les soufflets ne changent rien), silences visibles = [18,51 ; 15,25] sp.
+Accord aux notes invisibles seul (demi-silence et accord invisibles, voix 2
+présente) : [18,51 ; 9,19] sp, soit le calcul où l'accord compte. Sur
+`testWedge4`, les largeurs rendues passent de [62,4 ; 44,3] sp (système étiré)
+à [18,6 ; 11,7] sp contre [18,5 ; 11,7] sp dans la référence ; les trois
+soufflets restent ancrés aux segments des silences invisibles (abscisses
+relatives comparées à ±0,15 sp de la référence). Tests unitaires :
+`invisible_voice_two_rests_under_half_notes_are_skipped`,
+`an_invisible_rest_alone_in_voice_one_is_counted`,
+`gap_rests_are_skipped_even_alone_in_voice_one`,
+`a_chord_with_invisible_notes_still_counts`,
+`segment_duration_stretch_matches_compute_segment_duration_stretch`.
+
+Limites : le modèle ne porte pas de `<visible>` au niveau du `Chord` (MuseScore
+ne peut l'écrire, seuls notes et tiges le portent) ; `Measure::hasVoices` est
+évalué sur les éléments du modèle hors contenu copié d'une répétition de
+mesure ; `copypaste_parts` reste chez nous un système unique où la dernière
+mesure est comprimée (départ assumé de `breaking.rs` sur le dernier système,
+antérieur à ce lot), alors que la référence la place seule sur un système
+court non étiré.
 
 ## 113. Têtes de note : table complète et repli Bravura (engrave-noteheads, 2026-12-24)
 
@@ -7067,3 +7372,72 @@ têtes (`NoteHeadScheme`) et les têtes de tablature ne sont pas modélisés ; l
 omis même s'il dessine une noire ; les réserves de grâces et certains
 espacements de secondes gardent la largeur nominale noire comme approximation
 préexistante.
+
+## 114. Éléments `<visible>0</visible>` : point d'orgue, armure, métrique, tête de note
+
+Logique dans `invisible_items.rs`, tests dans `tests/invisible_items.rs`.
+
+- **Point d'orgue** : `Annotation::visible` répond `true` (les exports s'en
+  servent) ; le graveur et le relevé des omissions lisent `Fermata::visible`
+  (`engravingitem.cpp:273`).
+- **Armure et métrique** : restent en vigueur (altérations, ligatures, en-têtes
+  suivants). Un segment dont toutes les signatures sur les portées affichées
+  sont invisibles ne prend aucune place (`dom/segment.cpp:1360-1398`,
+  `horizontalspacing.cpp:330`). L'en-tête de système réutilise l'élément caché
+  et n'en dessine donc pas (`measurelayout.cpp:2630-2700`). Le rappel en fin de
+  système est un élément neuf, qui ne copie pas le drapeau (`:1811-2040`) : il
+  reste dessiné. Vérifié avec MuseScore 4.7.4, en milieu et en tête de système.
+- **Note** : plus de tête ni de points (`dom/note.cpp:2092`) ; la hampe, le
+  crochet et la ligature restent. L'altération lue garde sa visibilité, une
+  altération calculée prend celle de la note (`:2193`). Lignes supplémentaires
+  selon `chordlayout.cpp:1310-1430` ; pas de conflit de seconde avec une note
+  cachée (`:2367`) ; à l'unisson, une seule tête cachée force le partage
+  (`:1997-2006`).
+
+Limites : `<Stem>`/`<Hook>` `<visible>0` ne sont pas lus par les importeurs
+(TODO dans `read4xx/mod.rs` et `read302/chord.rs`). La forme d'une tête cachée
+compte encore dans l'espacement et la skyline. Repéré à la lecture, non
+corrigé : `mirrored_heads` garde le côté opposé après une seconde, alors que
+`chordlayout.cpp:2367-2380` y ramène la note suivante non conflictuelle.
+
+## 115. Loi des ressorts à la justification (engrave-spring-law)
+
+Règle : un système justifié étire chaque segment selon son ressort, et non au
+prorata de la largeur naturelle. Largeur finale = `max(plancher, F × stretch)`,
+où `stretch` est l'étirement de durée du segment et `F` la force commune qui
+remplit exactement le système ; la constante du ressort est `1/stretch`, la
+prétension `plancher × (1/stretch)` (`horizontalspacing.cpp:185-227`
+`justifySystem`, `:1087-1115` `stretchSegmentsToWidth`). Sur un système
+comprimé, le plancher est `max(minimum, naturel réduit)` avec
+`stretchReduction` 0,67 puis 0,34, 0,01, 0 (`:135-182`
+`squeezeSystemToFit`, `systemlayout.cpp:415-421`).
+
+Clef au milieu d'une mesure (`:634-680` `moveRightAlignedSegments`, `:1109`,
+`dom/segment.h:325`) : le ressort de l'accord précédent couvre toute la
+distance jusqu'à l'accord suivant, clef comprise ; la largeur de la clef est
+retirée après l'étirement (`justify::right_aligned_width`). Le calcul reste en
+entiers, avec un tri stable, et le système finit exactement à la largeur visée.
+Tests : `tests/spring_law.rs`.
+
+Mesures (largeurs en sp, référence → avant → après) :
+
+- testTuplets8 : [40,0 33,2 33,2] → [41,4 32,7 32,7] → [40,2 33,3 33,3] ;
+- copypaste_tuplet_01 : [55,1 51,3] → [55,8 50,9] → [55,4 51,4] ;
+- barline01 (quatre premières) : [52,8 46,1 52,9 48,3] → [52,4 45,3 52,8 47,9]
+  après, plus loin de la référence d'au plus 0,8 sp ;
+- clef-1 : [28,0 16,0 12,5] → [26,7 16,4 12,7], inchangé par la règle de clef ;
+- moonlight, mesures autour d'une clef : 42 à 65,8 en référence, 67,3 → 66,6 ;
+  63 (65,9 ; 66,0) et 64 (55,6 ; 55,4) inchangées ; 65 à 49,1, 50,3 → 50,3 ;
+- partExclusion-1 : [33,6 36,4 26,9] en référence, [32,3 38,9 25,6] sans la
+  règle de clef, [33,3 37,0 26,6] avec ; copypaste_parts-1, mesures 2 et 3,
+  s'écarte de 0,4 et 0,3 sp de plus.
+
+Limites :
+
+- la réduction des marges de forme par `squeezeFactor` n'est pas modélisée ;
+- le modèle ne porte pas `userStretch` ;
+- dans notre largeur naturelle, la clef s'ajoute à l'accord précédent, alors
+  que MuseScore la loge dans sa largeur quand il y a la place (`:262-430`) ;
+- les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
+- la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
+- `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.

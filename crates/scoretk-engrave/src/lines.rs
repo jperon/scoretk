@@ -43,7 +43,10 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed, Glyph, GLYPHS};
 
 use crate::atoms::{accidental_name, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::hairpins::{end_anchor, segment_before, start_anchor, HairpinAnchor, HairpinPage};
+use crate::folded_measures::{atom_covers_span, begins_on_system, ends_on_system};
+use crate::hairpins::{
+    end_anchor_in, segment_before_in, start_anchor_in, HairpinAnchor, HairpinPage,
+};
 use crate::layout::{skyline_from_items, staff_len};
 use crate::ornaments::ACCIDENTAL_MARGIN;
 use crate::skyline::Skyline;
@@ -173,7 +176,10 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         }
         let tick = spanner.end.tick;
         let (kind, end) = match spanner.kind {
-            SpannerType::Ottava(kind) => (LineKind::Ottava(kind), segment_before(score, tick)),
+            SpannerType::Ottava(kind) => (
+                LineKind::Ottava(kind),
+                segment_before_in(score, atoms, tick),
+            ),
             SpannerType::Pedal => {
                 let info = spanner.pedal.clone().unwrap_or_else(PedalInfo::new);
                 let followed = score.spanners.iter().any(|other| {
@@ -183,7 +189,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
                 });
                 (
                     LineKind::Pedal(pedal_line(&info, followed)),
-                    end_anchor(score, tick),
+                    end_anchor_in(score, atoms, tick),
                 )
             }
             SpannerType::Trill => {
@@ -201,11 +207,12 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
                         .and_then(|accidental| glyph_index(accidental_name(accidental.kind)?)),
                     below: spanner.start.track.voice() % 2 == 1,
                 };
-                (LineKind::Trill(trill), end_anchor(score, tick))
+                (LineKind::Trill(trill), end_anchor_in(score, atoms, tick))
             }
             _ => continue,
         };
-        let (Some(start), Some(end)) = (start_anchor(score, spanner.start.tick), end) else {
+        let (Some(start), Some(end)) = (start_anchor_in(score, atoms, spanner.start.tick), end)
+        else {
             continue;
         };
         let line = LineAtom {
@@ -213,11 +220,11 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             kind,
             start,
             end,
-            next: start_anchor(score, tick),
+            next: start_anchor_in(score, atoms, tick),
         };
         id += 1;
         for atom in atoms.iter_mut() {
-            if atom.ordinal >= start.measure && atom.ordinal <= end.measure {
+            if atom_covers_span(atom, start.measure, end.measure) {
                 atom.lines.push(line.clone());
             }
         }
@@ -332,8 +339,8 @@ pub(crate) fn place_trills(
 /// `TLayout::layoutTrillSegment` and `TrillSegment::symbolLine`).
 fn trill_segment(page: &HairpinPage<'_>, line: &LineAtom, trill: &TrillLine) -> Option<Segment> {
     let (first, last) = (page.atoms.first()?, page.atoms.last()?);
-    let begins = line.start.measure >= first.ordinal;
-    let ends = line.end.measure <= last.ordinal;
+    let begins = begins_on_system(first, line.start.measure);
+    let ends = ends_on_system(last, line.end.measure);
     let mag = page.staff_mag;
     let x = if begins {
         page.x(line.start)?
@@ -547,8 +554,8 @@ fn text_width(symbols: &[u16]) -> i32 {
 /// baseline of its texts.
 fn pedal_segment(page: &HairpinPage<'_>, line: &LineAtom, pedal: &PedalLine) -> Option<Segment> {
     let (first, last) = (page.atoms.first()?, page.atoms.last()?);
-    let begins = line.start.measure >= first.ordinal;
-    let ends = line.end.measure <= last.ordinal;
+    let begins = begins_on_system(first, line.start.measure);
+    let ends = ends_on_system(last, line.end.measure);
     let mag = page.staff_mag;
     let sp = staff_len(SP, mag);
     let width = staff_len(LINE_WIDTH, mag);
@@ -724,8 +731,8 @@ fn ottava(
     staff: core::ops::Range<usize>,
 ) -> Option<Segment> {
     let (first, last) = (page.atoms.first()?, page.atoms.last()?);
-    let begins = line.start.measure >= first.ordinal;
-    let ends = line.end.measure <= last.ordinal;
+    let begins = begins_on_system(first, line.start.measure);
+    let ends = ends_on_system(last, line.end.measure);
     let mag = page.staff_mag;
     let x = if begins {
         page.x(line.start)?

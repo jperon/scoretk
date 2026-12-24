@@ -104,6 +104,10 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
                 | "dynamicsPosBelow"
                 | "measureNumberPosAbove"
                 | "measureNumberPosBelow"
+                | "staffTextPosAbove"
+                | "staffTextPosBelow"
+                | "staffPosAbove"
+                | "staffPosBelow"
                 | "voltaPosAbove"),
                 Some(y),
             ) => {

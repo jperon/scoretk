@@ -52,6 +52,10 @@ pub struct StaffInfo {
     pub long_name: String,
     /// Name on the following systems.
     pub short_name: String,
+    /// Names in force at the start of each measure where they change
+    /// (`measure index`, long name, short name). Empty for a part without
+    /// instrument changes, which keeps `long_name`/`short_name`.
+    pub instrument_names: Vec<(usize, String, String)>,
     /// Brackets starting on this staff, with their span in staves.
     pub brackets: Vec<StaffBracket>,
     /// `Staff::barLineSpan()`: the bar line is shared with the next staff of
@@ -109,6 +113,7 @@ impl StaffInfo {
                     part: staff.part.index(),
                     long_name: clean(&part.long_name),
                     short_name: clean(&part.short_name),
+                    instrument_names: crate::instrument_change::name_changes(score, part),
                     brackets: staff.brackets.clone(),
                     bar_line_span: staff.bar_line_span,
                     merge_matching_rests: staff.merge_matching_rests,
@@ -122,6 +127,36 @@ impl StaffInfo {
     /// its spatium, `staff.cpp:977-985`).
     pub fn height(&self) -> i32 {
         STAFF_HEIGHT * self.mag / 1024
+    }
+
+    /// Long or short name in force at the start of `measure` (`measure`
+    /// ordinal in `Score::measures`).
+    pub fn name_at(&self, measure: usize, long: bool) -> &str {
+        if self.instrument_names.is_empty() {
+            return if long {
+                &self.long_name
+            } else {
+                &self.short_name
+            };
+        }
+        self.instrument_names
+            .iter()
+            .rev()
+            .find(|(index, _, _)| *index <= measure)
+            .map_or(
+                if long {
+                    self.long_name.as_str()
+                } else {
+                    self.short_name.as_str()
+                },
+                |(_, long_name, short_name)| {
+                    if long {
+                        long_name.as_str()
+                    } else {
+                        short_name.as_str()
+                    }
+                },
+            )
     }
 
     /// `true` if a bracket or brace starting on this staff covers `span`
@@ -219,6 +254,7 @@ mod tests {
             part,
             long_name: String::new(),
             short_name: String::new(),
+            instrument_names: Vec::new(),
             brackets: Vec::new(),
             bar_line_span: false,
             merge_matching_rests: false,

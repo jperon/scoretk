@@ -960,6 +960,7 @@ mod tests {
             stem_up: true,
             stem_len: 3584,
             notes: vec![NoteAtom {
+                hidden: false,
                 spelling: (14, 60),
                 line: 4,
                 head: "noteheadBlack",
