@@ -6784,3 +6784,19 @@ nulle car l'offset v3 de 5 mm dépasse la hauteur du texte de 8 pt). L'effet
 de la réservation est vérifié synthétiquement : un score 4.x à deux systèmes
 qui tient avec 64 unités de marge passe de 1 à 2 pages quand le copyright
 de pied (extension + 1 sp de padding) est activé.
+
+## 110. Écran : pas de retrait d'ouverture, et système trop plein sans place
+
+Sur un écran (`PageSpec::screen`), sans nom d'instrument, un premier système
+n'a pas de retrait (`PageSpec::drops_opening_indent`, `screen.rs`) : ni
+`first_system_indent`, ni la place d'un cadre horizontal (`HBox`) qui ouvre le
+système. C'est un choix de scoretk pour les lecteurs à l'écran, pas une règle
+de MuseScore ; la page imprimée et les noms d'instruments sont inchangés.
+Sur `moonlight`, les 5 sp observés venaient d'un `<HBox>` de largeur 5, pas de
+`firstSystemIndentationValue`.
+
+`breaking.rs` : un système `overfull` dont les parties fixes remplissent déjà
+la largeur (`available == 0`) est maintenant comprimé au maximum, comme les
+autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
+systèmes sans segment élastique et les silences multi-mesures ne changent pas.
+Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
