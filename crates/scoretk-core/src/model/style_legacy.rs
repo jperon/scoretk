@@ -176,6 +176,14 @@ mod tests {
         assert_eq!(style(301).volta_offset_y_sp, 1.9);
         assert_eq!(style(302).volta_hook_sp, 2.2);
         assert_eq!(style(302).volta_line_width_sp, 0.11);
+        // The legacy files leave the open-line margins unset, so the 4.7.4
+        // defaults (`styledef.cpp:576-578`) apply to every generation.
+        for version in [114, 206, 207, 301, 302, 366, 400, 470] {
+            let style = style(version);
+            assert_eq!(style.header_to_line_start_distance_sp, 1.0);
+            assert_eq!(style.line_end_to_barline_distance_sp, 0.25);
+            assert_eq!(style.barline_to_line_start_distance_sp, 0.65);
+        }
     }
 
     #[test]

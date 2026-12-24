@@ -64,6 +64,9 @@ const NEW_KEYS: &[&str] = &[
     "systemHeaderTimeSigDistance",
     "minNoteDistance",
     "barNoteDistance",
+    "headerToLineStartDistance",
+    "lineEndToBarlineDistance",
+    "barlineToLineStartDistance",
     "barAccidentalDistance",
     "noteBarDistance",
     "spacingDensity",
@@ -215,6 +218,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.system_header_time_sig_distance_sp = 2.5;
     style.min_note_distance_sp = 0.4;
     style.bar_note_distance_sp = 1.4;
+    style.header_to_line_start_distance_sp = 1.3;
+    style.line_end_to_barline_distance_sp = 0.35;
+    style.barline_to_line_start_distance_sp = 0.75;
     style.bar_accidental_distance_sp = 0.8;
     style.note_bar_distance_sp = 1.7;
     style.spacing_density = 1.2;
@@ -284,6 +290,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
     assert!(ecrit.contains("<dynamicsPosBelow x=\"0\" y=\"3.5\"/>"));
     assert!(ecrit.contains("<voltaPosAbove x=\"0\" y=\"-2.5\"/>"));
     assert!(ecrit.contains("<voltaOffset x=\"0.5\" y=\"1.9\"/>"));
+    assert!(ecrit.contains("<headerToLineStartDistance>1.3</headerToLineStartDistance>"));
+    assert!(ecrit.contains("<lineEndToBarlineDistance>0.35</lineEndToBarlineDistance>"));
+    assert!(ecrit.contains("<barlineToLineStartDistance>0.75</barlineToLineStartDistance>"));
     // No safe font name can be recovered from the boolean field.
     assert!(!ecrit.contains("musicalTextFont"));
 
@@ -324,6 +333,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         system_header_time_sig_distance_sp,
         min_note_distance_sp,
         bar_note_distance_sp,
+        header_to_line_start_distance_sp,
+        line_end_to_barline_distance_sp,
+        barline_to_line_start_distance_sp,
         bar_accidental_distance_sp,
         note_bar_distance_sp,
         spacing_density,

@@ -162,6 +162,18 @@ pub struct StyleSettings {
     /// Distance from a bar line (or a system header) to the first chord or
     /// rest, in staff spaces (`Sid::barNoteDistance`, 1.25 sp).
     pub bar_note_distance_sp: f64,
+    /// Distance from the last system-header segment to an open line start,
+    /// in staff spaces (`Sid::headerToLineStartDistance`, 1 sp,
+    /// `styledef.cpp:576`).
+    pub header_to_line_start_distance_sp: f64,
+    /// Distance from a bar line to the end of an open line, in staff spaces
+    /// (`Sid::lineEndToBarlineDistance`, 0.25 sp, `styledef.cpp:577`; named
+    /// `lineEndToSystemEndDistance` before 4.5, `style/style.cpp:559-560`).
+    pub line_end_to_barline_distance_sp: f64,
+    /// Distance from the previous bar line to the start of an open line, in
+    /// staff spaces (`Sid::barlineToLineStartDistance`, 0.65 sp,
+    /// `styledef.cpp:578`).
+    pub barline_to_line_start_distance_sp: f64,
     /// Distance from the rightmost note (or rest) of a measure to its end
     /// bar line, in staff spaces (`Sid::noteBarDistance`, 1.5 sp).
     pub note_bar_distance_sp: f64,
@@ -456,6 +468,9 @@ impl StyleSettings {
             // The legacy `.mss` compatibility files may override these; the
             // corpus files that need it carry an explicit `<Style>` value.
             bar_note_distance_sp: 1.25,
+            header_to_line_start_distance_sp: 1.0,
+            line_end_to_barline_distance_sp: 0.25,
+            barline_to_line_start_distance_sp: 0.65,
             note_bar_distance_sp: 1.5,
             bar_accidental_distance_sp: 0.65,
             min_measure_width_sp: 8.0,
@@ -631,6 +646,17 @@ impl StyleSettings {
                 self.dont_hide_staves_in_first_system = flag(value);
             }
             "barNoteDistance" => Self::set_positive(&mut self.bar_note_distance_sp, value),
+            // `styledef.cpp:576-578`; the 4.5 rename of the line-end margin
+            // is handled by `style/style.cpp:559-560`.
+            "headerToLineStartDistance" => {
+                Self::set_positive(&mut self.header_to_line_start_distance_sp, value);
+            }
+            "lineEndToBarlineDistance" | "lineEndToSystemEndDistance" => {
+                Self::set_positive(&mut self.line_end_to_barline_distance_sp, value);
+            }
+            "barlineToLineStartDistance" => {
+                Self::set_positive(&mut self.barline_to_line_start_distance_sp, value);
+            }
             "noteBarDistance" => Self::set_positive(&mut self.note_bar_distance_sp, value),
             "barAccidentalDistance" => {
                 Self::set_positive(&mut self.bar_accidental_distance_sp, value);

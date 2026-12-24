@@ -127,8 +127,8 @@ fn a_tie_across_a_system_break_is_two_half_arcs() {
             boxes.iter().map(|bbox| bbox.2).max().unwrap(),
         )
     };
-    let (left0, right0) = staff_span(0);
-    let (left1, right1) = staff_span(1);
+    let (left0, _) = staff_span(0);
+    let (_, right1) = staff_span(1);
     let first: Vec<&DisplayItem> = ties
         .iter()
         .copied()
@@ -141,15 +141,33 @@ fn a_tie_across_a_system_break_is_two_half_arcs() {
         .collect();
     let first_bbox = curve_bbox(&list, first[0]);
     let second_bbox = curve_bbox(&list, second[0]);
+    // `System::endingXForOpenEndedLines`: the last bar line's left edge minus
+    // `lineEndToBarlineDistance` (0.25 sp), not the staff edge.
+    let end_bar_left = items(&list, ItemKind::BarLine)
+        .iter()
+        .filter(|item| item.source.system_index() == Some(0))
+        .filter_map(|item| item.bbox(&list))
+        .map(|bbox| bbox.0)
+        .max()
+        .expect("the system's closing bar line");
     assert!(
-        (first_bbox.2 - right0).abs() <= 4,
-        "the first half arc ends on the system edge: {} vs {right0}",
-        first_bbox.2
+        (first_bbox.2 - (end_bar_left - 256)).abs() <= 4,
+        "the first half arc ends before the bar line: {} vs {}",
+        first_bbox.2,
+        end_bar_left - 256
     );
+    let clef_right = items(&list, ItemKind::Clef)
+        .iter()
+        .filter(|item| item.source.system_index() == Some(1))
+        .filter_map(|item| item.bbox(&list))
+        .map(|bbox| bbox.2)
+        .max()
+        .expect("the next system's header clef");
     assert!(
-        (second_bbox.0 - left1).abs() <= 4,
-        "the second half arc starts on the next system edge: {} vs {left1}",
-        second_bbox.0
+        (second_bbox.0 - (clef_right + 1024)).abs() <= 4,
+        "the second half arc starts after the header: {} vs {}",
+        second_bbox.0,
+        clef_right + 1024
     );
     assert!(
         first_bbox.0 >= left0 && second_bbox.2 <= right1,
@@ -204,11 +222,11 @@ fn a_slur_across_a_system_break_is_cut_in_two() {
         .collect();
     systems.sort_unstable();
     assert_eq!(systems, vec![0, 1]);
-    let right_of_first = items(&list, ItemKind::StaffLine)
+    let end_bar_left = items(&list, ItemKind::BarLine)
         .iter()
         .filter(|item| item.source.system_index() == Some(0))
         .filter_map(|item| item.bbox(&list))
-        .map(|bbox| bbox.2)
+        .map(|bbox| bbox.0)
         .max()
         .unwrap();
     let first = slurs
@@ -217,9 +235,10 @@ fn a_slur_across_a_system_break_is_cut_in_two() {
         .unwrap();
     let first_bbox = curve_bbox(&list, first);
     assert!(
-        (first_bbox.2 - right_of_first).abs() <= 4,
-        "the first half slur ends on the system edge: {} vs {right_of_first}",
-        first_bbox.2
+        (first_bbox.2 - (end_bar_left - 256)).abs() <= 4,
+        "the first half slur ends before the bar line: {} vs {}",
+        first_bbox.2,
+        end_bar_left - 256
     );
 }
 
