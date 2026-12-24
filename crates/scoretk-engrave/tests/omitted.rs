@@ -18,7 +18,7 @@
 use scoretk_core::model::{
     Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
     Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType,
-    Harmony, InstrumentChange, NoteHeadGroup, OttavaType, PedalInfo, RehearsalFrame, RehearsalMark,
+    Harmony, InstrumentChange, NoteHeadType, OttavaType, PedalInfo, RehearsalFrame, RehearsalMark,
     RichText, Segment, SpannerNotation, TboxText, TimeSig, TimeSigType, Track, TremoloBar, Trill,
     TrillType,
 };
@@ -180,7 +180,9 @@ fn every_other_omitted_element_is_listed_once() {
             chord.chord_line = Some(ChordLineType::Fall);
             let grace = GraceChord::new(GraceType::Acciaccatura, Duration::quarter());
             chord.grace_chords.push(grace);
-            note.head_group = NoteHeadGroup::Do;
+            // A legacy head type without a MuseScore 4.7.4 table column is
+            // still drawn as a plain quarter head and reported here.
+            note.head = NoteHeadType::Cross;
             note.parentheses = true;
             note.ghost = true;
             // A raw unknown type is the only accidental kind still omitted;

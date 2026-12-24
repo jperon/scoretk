@@ -6968,3 +6968,102 @@ la largeur (`available == 0`) est maintenant comprimé au maximum, comme les
 autres systèmes trop pleins, au lieu de garder sa largeur naturelle. Les
 systèmes sans segment élastique et les silences multi-mesures ne changent pas.
 Si l'en-tête seul dépasse l'écran, les notes restent hors champ.
+
+## 113. Têtes de note : table complète et repli Bravura (engrave-noteheads, 2026-12-24)
+
+**Table** — `crates/scoretk-engrave/src/notehead.rs`.
+
+- `NOTE_HEADS` porte la table `noteHeads[2][int(NoteHeadGroup::HEAD_GROUPS) - 1]
+  [int(NoteHeadType::HEAD_TYPES)]` de `dom/note.cpp:89-318` (4.7.4), soit
+  2 directions × 74 groupes × 4 colonnes (ronde, blanche, noire, brève). Les
+  148 lignes ont été comparées à la source C++ ; les 592 cellules non vides
+  pointent vers un glyphe du sous-ensemble SMuFL.
+- `head_name(head, group, duration, stem_up)` suit `Note::noteHead`
+  (`dom/note.cpp:916-979`) : `Auto` prend la colonne de `duration.head_type()`
+  (`TDuration::headType`), une cellule vide (`noSym`) retombe sur la tête
+  normale de la même colonne (`:972-976`), et les variantes historiques de
+  `NoteHeadType` dessinent une noire tout en restant signalées par
+  `omitted.rs` (`head_drawn` ne classe plus comme omis les groupes qui ont
+  désormais leur glyphe).
+- Les groupes absents de l'énumération du pivot (Walker, Funk, noms de note,
+  rudiments suisses) arrivent par `NoteHeadGroup::Other(nom)` et sont rangés
+  par leur nom XML `TConv::fromXml` (`types/typesconv.cpp:1145-1235`) ; les
+  autres valeurs retombent sur `Normal`. `Fa` change de sens avec la hampe
+  (`noteShapeTriangleRight*` hampe en bas, `noteShapeTriangleLeft*` en haut) ;
+  `BrevisAlt` en noire donne `noteheadBlack`. Le lecteur 3.x lit désormais
+  `<head>` comme un `NoteHeadGroup` (nom ou entier de compatibilité
+  `TConv::fromXml`, `:1252-1270`) et non comme un `NoteHeadType`
+  (`read302/chord.rs`, `notation_names::note_head_group`) ; le lecteur 4.x
+  partage la même conversion.
+
+**Glyphes** — `scoretk-smufl` / `scripts/gen-smufl-subset.py` (jalon A,
+`b0c7c77b`).
+
+- La commande reste `python3 -I scripts/gen-smufl-subset.py
+  crates/scoretk-smufl/fonts/leland crates/scoretk-smufl/src/glyphs.rs` ; le
+  script lit en voisin `../bravura` (`Bravura.otf`, `bravura_metadata.json`)
+  pour les 213 glyphes de têtes absents de Leland (mappage explicite des noms
+  SMuFL, les contours CFF de Bravura étant nommés `uniXXXX`). Les 420
+  enregistrements Leland précédents sont conservés à l'identique ; le
+  générateur produit 633 glyphes, 32 686 arêtes et 631 ancres, dont
+  `noteheadOrigin`.
+- `glyphs.rs` passe de 811 763 à 1 114 586 octets (+302 823) ; les fichiers
+  Bravura livrés sous `crates/scoretk-smufl/fonts/bravura/` pèsent 1 251 536
+  octets. La police n'est pas embarquée dans le binaire, seuls les glyphes
+  générés le sont. `Bravura.otf`, `bravura_metadata.json`, `OFL.txt` et
+  `README.md` sont déclarés dans `NOTICE` et `docs/licences-tierces.md` ; le
+  nom réservé « Bravura » n'est employé dans aucun identifiant.
+
+**Géométrie** — `atoms.rs`, `layout.rs` et consommateurs.
+
+- Les atomes normalisent `event.x` sur le bord gauche de l'encre de la tête
+  (`place_chord` recule l'origine du glyphe de `bbox.left`) ; la largeur vient
+  du glyphe réel et non plus de `noteheadBlack`. La hampe suit l'ancre SMuFL
+  `stemUpSE` / `stemDownNW` (`stem_anchor_x`), les lignes supplémentaires et
+  les points utilisent la boîte d'encre et `headBodyWidth = bbox.right +
+  bbox.left` (`dom/note.cpp:988-998`, `chordlayout.cpp:1363-1419,
+  2754`). `head_shape_left` / `segment_shape_left` reproduisent le centrage
+  `centreChords` (`chordlayout.cpp:1839-1868`) : une tête plus large que la
+  noire nominale est centrée (décalage de la moitié de l'excédent) et une tête
+  plus étroite est décalée à droite ; les cellules `Normal` gardent leurs noms
+  et, Leland ayant un bord gauche nul, la sortie d'une noire normale reste
+  inchangée. Pour une blanche/ronde de Leland (largeur 373 contre 325 pour la
+  noire), l'extension vaut 0,096 sp, d'où la mise à jour des tests
+  `a_measure_rest_in_12_8_lasts_the_whole_measure` et
+  `an_empty_staff_advances_by_the_shared_segment_width`.
+- `align_staves` conserve la portée des segments par portée en utilisant la
+  base commune alignée du segment précédent (et non plus la base du seul
+  premier segment de la première portée, qui disparaissait quand une portée
+  avait moins de segments).
+- Les consommateurs de largeur/boîte de tête ont été alignés sur la nouvelle
+  convention : accidentales (`chords_shape`, dièses/altérations empilées),
+  collisions de silences (`rests::chord_ink`), liaisons et slurs
+  (`curves.rs` : centre, bords, hampe), têtes couchées/arpèges, liasses
+  (`layout::beam_stem_x`, `tuplet.rs`), trémolos, doigtés et collisions de
+  slurs. Les tests unitaires de la caisse passent (359 tests) ainsi que
+  `tests/omitted.rs`, `tests/noteheads.rs` et les tests d'import
+  `note_head_group.rs` / `note_head_type.rs`.
+
+**Mesure** sur `tests/corpus/v4/testNoteheads2.mscx` :
+
+- Les 26 mesures de têtes (systèmes 1 et 2) ont la bonne géométrie de glyphe
+  (largeur/hauteur à 0,001–0,011 sp de la référence SVG, écart d'arrondi de
+  la mesure des contours), les premières notes sont à 1,340–1,347 sp de la
+  barre contre 1,340 sp, et les secondes notes des mesures 2 à 10 sont à
+  0,007 sp près de la référence.
+- Les largeurs des mesures 2 à 10 sont `[9.076, 8.933, 8.945, 9.274, 8.937,
+  9.135, 9.076, 9.486, 9.147]` sp contre `[9.080, 8.936, 8.948, 9.278, 8.940,
+  9.138, 9.080, 9.490, 9.150]` sp (écart ≤ 0,004 sp).
+- Le dernier système (mesures 11–13) garde l'écart préexistant de largeur
+  (`breaking.rs`, remplissage du dernier système) : les têtes y sont à
+  ±0,071 sp ; il n'est pas corrigé ici.
+- `crates/scoretk-engrave/tests/noteheads.rs` vérifie les 8 cellules des 26
+  groupes du modèle, les 48 noms `Other`, les replis de colonne vide, `Fa` et
+  `BrevisAlt`, et l'existence de chaque glyphe dans `scoretk_smufl`.
+
+Limites : les têtes de batterie (`HEAD_CUSTOM` du `Drumset`), les schémas de
+têtes (`NoteHeadScheme`) et les têtes de tablature ne sont pas modélisés ; le
+`NoteHeadType` historique hors Auto/Ronde/Blanche/Noire/Brève reste signalé
+omis même s'il dessine une noire ; les réserves de grâces et certains
+espacements de secondes gardent la largeur nominale noire comme approximation
+préexistante.

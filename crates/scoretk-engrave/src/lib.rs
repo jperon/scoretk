@@ -97,6 +97,7 @@ pub mod lyrics_audit;
 mod measure_number;
 mod measure_repeat;
 mod mmrest_timesig;
+pub mod notehead;
 pub mod omitted;
 mod open_ends;
 pub mod options;

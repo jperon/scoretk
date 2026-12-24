@@ -206,9 +206,10 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
     let (left, right, height, shift) = ink(&text, em_x, em);
     // `headWidth` is `Note::bboxRightPos()`; a mirrored head does not move
     // the fingering.
-    let head_right = scoretk_smufl::glyph(note.head).map_or(0, |g| units_to_fixed(g.bbox[2]));
+    let head_width =
+        scoretk_smufl::glyph(note.head).map_or(0, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
     let size = scaled(intrinsic_mag(atom), context.mag);
-    let mut center = x + scaled(head_right, size) / 2;
+    let mut center = x + scaled(head_width, size) / 2;
     let note_y = head.line * HALF_SP;
     // `tight`: one note in a voice that is not alone and has no beam.
     let tight = chord.has_voices && atom.notes.len() == 1 && !chord.beamed;

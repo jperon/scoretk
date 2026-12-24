@@ -30,8 +30,8 @@
 use scoretk_core::model::Fraction;
 use scoretk_core::model::{
     note::tpc, AccidentalType, ArticulationAnchor, BarLineType, BeamMode, ClefType, Duration,
-    DurationType, KeyMode, LyricsSyllabic, NoteHeadType, OttavaType, Placement, StemDirection,
-    TimeSigType, TupletNumberType,
+    DurationType, KeyMode, LyricsSyllabic, OttavaType, Placement, StemDirection, TimeSigType,
+    TupletNumberType,
 };
 
 /// Figure de durée à partir du nom écrit dans `<durationType>`.
@@ -258,24 +258,6 @@ pub(crate) fn placement(name: &str) -> Placement {
     match name.trim() {
         "below" => Placement::Below,
         _ => Placement::Above,
-    }
-}
-
-/// Tête de note (`<head>`, entier de `NoteHeadType`).
-pub(crate) fn note_head(value: Option<i32>) -> NoteHeadType {
-    match value {
-        Some(0) | None => NoteHeadType::Auto,
-        Some(1) => NoteHeadType::Breve,
-        Some(2) => NoteHeadType::Whole,
-        Some(3) => NoteHeadType::Half,
-        Some(4) => NoteHeadType::Quarter,
-        Some(5) => NoteHeadType::Cross,
-        Some(6) => NoteHeadType::Diamond,
-        Some(7) => NoteHeadType::Triangle,
-        Some(8) => NoteHeadType::Slash,
-        Some(9) => NoteHeadType::Square,
-        Some(10) => NoteHeadType::X,
-        Some(other) => NoteHeadType::Other(other.clamp(0, 255) as u8),
     }
 }
 

@@ -35,8 +35,8 @@ use alloc::vec::Vec;
 use scoretk_core::model::{
     AccidentalType, Annotation, ArticulationType, BarLineType, BreathType, Chord, ChordRestKind,
     ClefType, ConversionReport, DurationType, Extension, FermataType, Fraction, GraceType, Layers,
-    Measure, Note, NoteHeadGroup, NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem,
-    SegmentType, SignKind, SpannerNotation, SpannerType, StaffId, TimeSigType, Track, VOICES,
+    Measure, Note, NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
+    SignKind, SpannerNotation, SpannerType, StaffId, TimeSigType, Track, VOICES,
 };
 
 use crate::options::EngraveOptions;
@@ -860,55 +860,28 @@ fn bar_drawn(kind: BarLineType) -> bool {
 }
 
 /// Whether the head is drawn with its own shape.
+///
+/// Every `NoteHeadGroup` has its glyph in the table of `notehead.rs`; the
+/// legacy `NoteHeadType` values absent from MuseScore 4.7.4's four head types
+/// still draw a plain quarter head and stay reported.
 fn head_drawn(note: &Note, duration: DurationType) -> bool {
-    match &note.head_group {
-        NoteHeadGroup::Normal => {
-            let head = match note.head {
-                NoteHeadType::Auto => duration.head_type(),
-                head => head,
-            };
-            match head {
-                NoteHeadType::Auto
-                | NoteHeadType::Breve
-                | NoteHeadType::Whole
-                | NoteHeadType::Half
-                | NoteHeadType::Quarter => true,
-                NoteHeadType::Cross
-                | NoteHeadType::Diamond
-                | NoteHeadType::Triangle
-                | NoteHeadType::Slash
-                | NoteHeadType::Square
-                | NoteHeadType::X
-                | NoteHeadType::Other(_) => false,
-            }
-        }
-        NoteHeadGroup::Cross
-        | NoteHeadGroup::Plus
-        | NoteHeadGroup::XCircle
-        | NoteHeadGroup::WithX
-        | NoteHeadGroup::BrevisAlt
-        | NoteHeadGroup::TriangleUp
-        | NoteHeadGroup::TriangleDown
-        | NoteHeadGroup::Slashed1
-        | NoteHeadGroup::Slashed2
-        | NoteHeadGroup::Diamond => true,
-        // Drawn with the glyph of a neighbouring group.
-        NoteHeadGroup::DiamondOld
-        | NoteHeadGroup::Circled
-        | NoteHeadGroup::CircledLarge
-        | NoteHeadGroup::LargeArrow
-        | NoteHeadGroup::LargeDiamond
-        | NoteHeadGroup::HeavyCross
-        | NoteHeadGroup::HeavyCrossHat
-        | NoteHeadGroup::Slash
-        | NoteHeadGroup::Do
-        | NoteHeadGroup::Re
-        | NoteHeadGroup::Mi
-        | NoteHeadGroup::Fa
-        | NoteHeadGroup::Sol
-        | NoteHeadGroup::La
-        | NoteHeadGroup::Ti
-        | NoteHeadGroup::Other(_) => false,
+    let head = match note.head {
+        NoteHeadType::Auto => duration.head_type(),
+        head => head,
+    };
+    match head {
+        NoteHeadType::Auto
+        | NoteHeadType::Breve
+        | NoteHeadType::Whole
+        | NoteHeadType::Half
+        | NoteHeadType::Quarter => true,
+        NoteHeadType::Cross
+        | NoteHeadType::Diamond
+        | NoteHeadType::Triangle
+        | NoteHeadType::Slash
+        | NoteHeadType::Square
+        | NoteHeadType::X
+        | NoteHeadType::Other(_) => false,
     }
 }
 
