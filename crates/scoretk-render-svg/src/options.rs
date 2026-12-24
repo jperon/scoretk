@@ -151,7 +151,7 @@ pub fn render_page_with(list: &DisplayList, spec: &PageSpec, options: &SvgOption
     let width = spec.printable_width + 2 * spec.margin_left;
     let height = spec.page_height;
     let mut out = String::new();
-    write_header(&mut out, (0, 0, width, height), "", options);
+    write_header(&mut out, spec, (0, 0, width, height), "", options);
     // Group without reordering any item inside a (system, measure, staff)
     // bucket: the paths/rects and their coordinates stay byte-identical.
     let systems = split_systems(&list.items, |item| write_item(&mut out, item, options));
@@ -164,15 +164,17 @@ pub fn render_page_with(list: &DisplayList, spec: &PageSpec, options: &SvgOption
 
 /// XML declaration, `<svg>` opening tag showing the box `(x, y, w, h)` of the
 /// page at page scale, and the background if asked for. `attributes` is added
-/// to the opening tag.
+/// to the opening tag. The box is converted to millimetres with the page's own
+/// [`PageSpec::fixed_to_mm`], hence its own staff space.
 fn write_header(
     out: &mut String,
+    spec: &PageSpec,
     (x, y, width, height): (i32, i32, i32, i32),
     attributes: &str,
     options: &SvgOptions,
 ) {
-    let width_mm = PageSpec::fixed_to_mm(width);
-    let height_mm = PageSpec::fixed_to_mm(height);
+    let width_mm = spec.fixed_to_mm(width);
+    let height_mm = spec.fixed_to_mm(height);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let _ = write!(
         out,
@@ -202,7 +204,8 @@ fn write_system(
 }
 
 /// One system of a page as a standalone drawing. Lengths are in the page's
-/// 1/1024 staff space units; [`PageSpec::fixed_to_mm`] converts them.
+/// 1/1024 staff space units; [`PageSpec::fixed_to_mm`] converts them at the
+/// page's display spatium.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemSvg {
     /// Index of the system on its page (`data-system`).
@@ -226,11 +229,7 @@ pub struct SystemSvg {
 ///
 /// The box comes from the embedded outlines. With `<text>` (the default), a
 /// viewer that draws with another font than Edwin may overflow it.
-pub fn render_systems(
-    list: &DisplayList,
-    _spec: &PageSpec,
-    options: &SvgOptions,
-) -> Vec<SystemSvg> {
+pub fn render_systems(list: &DisplayList, spec: &PageSpec, options: &SvgOptions) -> Vec<SystemSvg> {
     let mut drawings = Vec::new();
     let music = &list.items[title_frame_len(list)..];
     for (system, items) in split_systems(music, |_| {}) {
@@ -257,6 +256,7 @@ pub fn render_systems(
         let mut svg = String::new();
         write_header(
             &mut svg,
+            spec,
             (ink.left, ink.top, width, height),
             &attributes,
             options,
