@@ -50,6 +50,11 @@ pub struct HorizontalFrame {
     /// The frame carries a `<LayoutBreak>` section. The model also records it
     /// as `section_break_before` on the following measure.
     pub section_break: bool,
+    /// The frame directly follows a vertical or text frame, which ended the
+    /// system: it does not stand in the system of the previous measure
+    /// (`collectSystem` ends a system on a `VBox`,
+    /// `systemlayout.cpp:199-204, 308`).
+    pub after_vertical_frame: bool,
 }
 
 impl Default for HorizontalFrame {
@@ -63,6 +68,7 @@ impl Default for HorizontalFrame {
             line_break: false,
             page_break: false,
             section_break: false,
+            after_vertical_frame: false,
         }
     }
 }

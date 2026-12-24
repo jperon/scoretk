@@ -264,7 +264,10 @@ impl Reader {
         let mut section_break = false;
         let mut section_keeps_numbering = false;
         let mut section_pause: Option<f64> = None;
+        let mut vertical_frame = false;
         for child in node.children() {
+            let after_vertical_frame = vertical_frame;
+            vertical_frame = matches!(child.name(), "VBox" | "TBox" | "FBox");
             match child.name() {
                 "Measure" => {
                     // Une mesure de multi-repos est un marqueur de mise en
@@ -345,7 +348,8 @@ impl Reader {
                 // horizontal comptent ; `<FBox>` n'est pas géré.
                 "HBox" | "FBox" => {
                     if child.name() == "HBox" && staff == 0 {
-                        let frame = hbox::read_hbox(child, index);
+                        let mut frame = hbox::read_hbox(child, index);
+                        frame.after_vertical_frame = after_vertical_frame;
                         self.score.engraving.horizontal_frames.push(frame);
                     }
                     if Self::has_section_break(child) {

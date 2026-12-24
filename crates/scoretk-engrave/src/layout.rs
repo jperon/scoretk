@@ -1881,6 +1881,7 @@ fn system_events<'a>(
         .enumerate()
     {
         let grid = &grids[measure];
+        measure_x += grid.lead;
         for event in &atom.events {
             events.push((shared_event_x(event, grid, measure_x), event));
         }
@@ -1998,6 +1999,9 @@ pub struct SharedMeasure {
     pub xs: Vec<i32>,
     /// Width of the end bar line: rigid, after the justified springs.
     pub bar: i32,
+    /// Room of the horizontal frames before the measure, not part of
+    /// [`Self::end`]: a measure starts `lead` after the previous one ends.
+    pub lead: i32,
 }
 
 impl SharedMeasure {
@@ -2122,6 +2126,8 @@ pub fn shared_measures(
                 .iter()
                 .filter_map(|all| all.get(measure + 1))
                 .filter(|_| measure + 1 < system.first + system.count)
+                // No shared bar line across a frame.
+                .filter(|atom| atom.frame_lead == 0)
                 .map(|atom| atom.start_bar.0)
                 .max()
                 .unwrap_or(0);
@@ -2130,7 +2136,13 @@ pub fn shared_measures(
                 crate::atoms::BarCode(end_bar),
                 crate::atoms::BarCode(next_start),
             );
-            SharedMeasure { bases, xs, bar }
+            let lead = staves.iter().map(|atom| atom.frame_lead).max().unwrap_or(0);
+            SharedMeasure {
+                bases,
+                xs,
+                bar,
+                lead,
+            }
         })
         .collect()
 }
@@ -4656,6 +4668,7 @@ fn place_directions(
         let mut xs = Vec::with_capacity(system.count);
         let mut x = left;
         for grid in grids.iter().take(system.count) {
+            x += grid.lead;
             xs.push(x);
             x += grid.end();
         }
@@ -4757,9 +4770,9 @@ fn place_directions(
                     AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
                 )
             })
-            .map_or(left, |&(first_note, _)| {
-                let header = measure_header_end(&atoms[system.first], events, 0, left);
-                first_note.min(header.max(left) + SP)
+            .map_or(measure_xs[0], |&(first_note, _)| {
+                let header = measure_header_end(&atoms[system.first], events, 0, measure_xs[0]);
+                first_note.min(header.max(measure_xs[0]) + SP)
             }),
     };
     // Trill lines come before every direction
@@ -5249,13 +5262,9 @@ fn place_directions(
                     // A volta crossing a system ends at that system's
                     // right edge, like MuseScore's split segments, and
                     // has no right hook here.
-                    left + grids.iter().map(|grid| grid.end()).sum::<i32>()
-                        - grids.last().map_or(0, |grid| grid.bar)
+                    measure_xs.last().copied().unwrap_or(left)
+                        + grids.last().map_or(0, |grid| grid.end() - grid.bar)
                 } else {
-                    let prefix = grids[..end_local]
-                        .iter()
-                        .map(|grid| grid.end())
-                        .sum::<i32>();
                     let bar_x = if *end_segment == u16::MAX {
                         grids[end_local].end() - grids[end_local].bar
                     } else {
@@ -5265,7 +5274,7 @@ fn place_directions(
                             .copied()
                             .unwrap_or_else(|| grids[end_local].end() - grids[end_local].bar)
                     };
-                    left + prefix + bar_x
+                    measure_xs[end_local] + bar_x
                 };
                 let end_x = end_bar_x;
                 let width = end_x - start_x;
@@ -5710,6 +5719,10 @@ pub fn build_page_with_skylines(
         let left = spec.margin_left + indent;
         // Instrument names may be wider than a very narrow page.
         let staff_width = (spec.printable_width - indent).max(0);
+        // A leading horizontal frame pushes the staves, brackets and initial
+        // bar line right (`setBracketsXPosition(measure->x())`,
+        // `systemlayout.cpp:420-442`); instrument names stay.
+        let music_left = left + grids.first().map_or(0, |grid| grid.lead);
         // // Port of `MeasureLayout`/`Measure::showsMeasureNumber`
         // (`measure.cpp`, `measurelayout.cpp:1327`): irregular measures are
         // excluded from numbering and do not display a number; the
@@ -5728,11 +5741,11 @@ pub fn build_page_with_skylines(
         for (mi, grid) in grids.iter().enumerate() {
             let atom = &atoms[0][system.first + mi];
             if !atom.exclude_from_numbering {
-                number_x = measure_x;
+                number_x = measure_x + grid.lead;
                 number_atom = Some(atom);
                 break;
             }
-            measure_x += grid.end();
+            measure_x += grid.lead + grid.end();
         }
         if let Some(atom) = number_atom {
             if atom.numbering != 0 {
@@ -5761,7 +5774,7 @@ pub fn build_page_with_skylines(
         // visible subset: a bracket or spanning bar line whose carrier staff
         // is condensed still belongs to the group of the remaining staves.
         let groups = crate::decor::barline_groups(staffs);
-        crate::decor::place_brackets(&mut out, staffs, visible, system_for_decor, left);
+        crate::decor::place_brackets(&mut out, staffs, visible, system_for_decor, music_left);
         // `longNames` (`systemlayout.cpp:133`) is `firstSystem() ?
         // startWithLongNames() : subsSysLongName`; our model takes the
         // `LayoutBreak` defaults `startWithLongNames = true` and
@@ -5776,7 +5789,23 @@ pub fn build_page_with_skylines(
             left,
             system.first_system,
         );
-        crate::decor::place_initial_barline(&mut out, staffs, visible, system_for_decor, left);
+        crate::decor::place_initial_barline(
+            &mut out,
+            staffs,
+            visible,
+            system_for_decor,
+            music_left,
+        );
+        crate::frames::place_restart_decor(
+            &mut out,
+            atoms,
+            system,
+            staffs,
+            visible,
+            system_for_decor,
+            &grids,
+            left,
+        );
         // The start-repeat bar line follows the header of the group's first
         // staff; every staff then draws its dots at that same x.
         let mut start_repeat_x = alloc::vec![None; visible.len()];
@@ -5843,7 +5872,7 @@ pub fn build_page_with_skylines(
             // stretched to the right margin.
             let mut end_x = left;
             for grid in &grids {
-                end_x += grid.end();
+                end_x += grid.lead + grid.end();
             }
             let right = (end_x - left).clamp(0, staff_width);
             // // Port of `tdraw.cpp`'s staff-line drawing: five pixel-snapped
@@ -5851,19 +5880,23 @@ pub fn build_page_with_skylines(
             // keeps the horizontal grid but has no lines to draw.
             if lines > 0 {
                 for line in 0..5 {
-                    out.push(DisplayItem::rect(
-                        ItemKind::StaffLine,
-                        left,
-                        y + line * SP - STAFF_LINE_WIDTH / 2,
-                        right,
-                        STAFF_LINE_WIDTH,
-                    ));
+                    // No staff line under a horizontal frame.
+                    for &(from, to) in &crate::frames::staff_runs(&grids, left, left + right) {
+                        out.push(DisplayItem::rect(
+                            ItemKind::StaffLine,
+                            from,
+                            y + line * SP - STAFF_LINE_WIDTH / 2,
+                            to - from,
+                            STAFF_LINE_WIDTH,
+                        ));
+                    }
                 }
             }
             let events = system_events(staff_atoms, system, left, &grids);
             if staff_atoms[system.first].start_bar.0 == 4 {
                 start_repeat_x[position] = Some(
-                    measure_header_end(&staff_atoms[system.first], &events, 0, left).max(left),
+                    measure_header_end(&staff_atoms[system.first], &events, 0, music_left)
+                        .max(music_left),
                 );
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
@@ -5901,6 +5934,19 @@ pub fn build_page_with_skylines(
                 .enumerate()
             {
                 out.set_measure(atom.ordinal, part);
+                x += grids[measure].lead;
+                // A start repeat after a frame has no preceding bar line to
+                // merge with: draw it at the measure's left edge.
+                if measure > 0 && grids[measure].lead > 0 && atom.start_bar.0 > 1 {
+                    place_barline(
+                        &mut out,
+                        atom.start_bar,
+                        x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(atom.start_bar),
+                        y,
+                        bar_height,
+                        draw_bar_strokes,
+                    );
+                }
                 if atom.mm_rest_count <= 1 {
                     crate::rests::plan_full_measure_rest(
                         &events,
@@ -5934,6 +5980,7 @@ pub fn build_page_with_skylines(
                     staff_atoms
                         .get(system.first + measure + 1)
                         .filter(|_| measure + 1 < system.count)
+                        .filter(|next| next.frame_lead == 0)
                         .map_or(crate::atoms::BarCode(0), |next| next.start_bar),
                     mm_rest_number,
                 );
@@ -5987,7 +6034,7 @@ pub fn build_page_with_skylines(
                     &plan.stems,
                     &plan.beam_ends,
                     y,
-                    left,
+                    music_left,
                     left + right,
                     part,
                     only,
@@ -6166,7 +6213,7 @@ pub fn build_page_with_skylines(
                 &mut out,
                 &events,
                 y,
-                left,
+                music_left,
                 left + right,
                 lyrics_em,
                 spec,
@@ -6192,6 +6239,7 @@ pub fn build_page_with_skylines(
                     .iter()
                     .enumerate()
                 {
+                    mark_x += grids[measure].lead;
                     if !atom.repeat_marks.is_empty() {
                         place_repeat_marks(
                             &mut out,
@@ -6220,7 +6268,7 @@ pub fn build_page_with_skylines(
                 y,
                 staffs.get(staff_index).map_or(1024, |staff| staff.mag),
             );
-            let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, left);
+            let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, music_left);
             let first_note = events
                 .iter()
                 .find(|(_, event)| {
@@ -6229,7 +6277,7 @@ pub fn build_page_with_skylines(
                         AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
                     )
                 })
-                .map_or(left, |&(x, _)| x.min(header_end.max(left) + SP));
+                .map_or(music_left, |&(x, _)| x.min(header_end.max(music_left) + SP));
             crate::glissandos::collect(
                 &out,
                 &crate::glissandos::StaffLines {
@@ -6264,9 +6312,9 @@ pub fn build_page_with_skylines(
                 let start_x = if start_bar.0 == 4 {
                     start_repeat_x[group_first]
                         .or(start_repeat_x[position])
-                        .unwrap_or(left)
+                        .unwrap_or(music_left)
                 } else {
-                    left
+                    music_left
                 };
                 let bar_start = out.items.len();
                 place_barline(

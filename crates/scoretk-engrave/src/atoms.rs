@@ -642,6 +642,10 @@ impl Default for MeasureAtom {
             line_break: false,
             page_break: false,
             section_break: false,
+            frame_before: 0,
+            frame_header: false,
+            frame_after: 0,
+            frame_lead: 0,
             clef_name: "gClef",
             clef: ClefType::G,
             key_fifths: 0,
@@ -744,6 +748,15 @@ pub struct MeasureAtom {
     /// (`systemlayout.cpp:113,252`), copied onto an MMRest from its last
     /// underlying measure (`measurelayout.cpp:277`).
     pub section_break: bool,
+    /// Room of the breakless horizontal frames standing before this measure.
+    pub frame_before: i32,
+    /// Those frames ask for a clef and key again (`createSystemHeader`).
+    pub frame_header: bool,
+    /// Room of the horizontal frames closing the system after this measure.
+    pub frame_after: i32,
+    /// Set by the breaking pass: room left free before this measure in its
+    /// system.
+    pub frame_lead: i32,
     /// Clef in force at this measure, repeated as a system header when the
     /// measure opens a system (`measurelayout.cpp:2530-2590`, `genClef`).
     pub clef_name: &'static str,
@@ -5176,6 +5189,10 @@ fn compute_staff(
             line_break,
             page_break,
             section_break,
+            frame_before: 0,
+            frame_header: false,
+            frame_after: 0,
+            frame_lead: 0,
             clef_name: clef_name(clef_at_start),
             clef: clef_at_start,
             key_fifths,
@@ -5211,6 +5228,13 @@ fn compute_staff(
         {
             atom.end_bar = BarCode(3);
         }
+        crate::frames::attach(
+            score,
+            &mut atom,
+            measure_index,
+            indices.get(position).copied(),
+        );
+        line_break |= atom.line_break;
         system_x += atom.width + crate::barline_width::width(atom.end_bar);
         atoms.push(atom);
         // `HorizontalSpacing` works on one system at a time

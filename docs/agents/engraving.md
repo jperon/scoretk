@@ -5462,3 +5462,47 @@ Tests : `breaking::tests::a_section_break_ends_the_system`,
 `::measure_number_offset_is_added_and_can_be_negative`,
 `layout::tests::negative_measure_number_is_drawn_with_its_sign`, et
 `tests::a_system_after_a_section_break_uses_long_instrument_names` (lib.rs).
+
+## 86. Cadres horizontaux (`<HBox>`, engrave-hbox)
+
+Règle (C++ 4.7.4) :
+
+- largeur d'un cadre = `boxWidth + topGap + bottomGap` en spatium de la
+  partition (`box.cpp:71-74`) ; largeur par défaut 5 sp, 0 pour les fichiers
+  2.x (`read206.cpp:3157-3165`) ; il n'est jamais étiré par la justification
+  (`horizontalspacing.cpp:60-135`) ;
+- les portées, rattachées aux mesures, ne sont pas tracées sous le cadre : en
+  tête de système, portées, crochets et barre initiale sont décalés, les noms
+  d'instruments non ;
+- un cadre portant un saut de ligne, de page ou de section clôt le système de
+  la mesure précédente (`systemlayout.cpp:165-263`) ; un cadre sans saut est
+  placé par la coupure comme une mesure ;
+- après un cadre au milieu d'un système : barre initiale
+  (`systemlayout.cpp:2186`) ; en-tête de système (clef, armure) et crochets
+  seulement si `createSystemHeader`, vrai par défaut
+  (`systemlayout.cpp:165-200, 420-442`) ;
+- un cadre qui suit directement un `VBox`/`TBox` n'entre pas dans le système
+  précédent (`systemlayout.cpp:199-204, 308`) ; s'il porte un saut, il n'ajoute
+  aucune largeur, seuls ses sauts sont gardés.
+
+Modèle : `Engraving::horizontal_frames` (`model/frames.rs`), chaque cadre
+donnant l'indice de la mesure qui le suit ; pas de fausse mesure, exports
+MusicXML/MIDI inchangés. Lecture 2.x, 3.x, 4.x ; l'export `.mscx` réécrit les
+cadres. Graveur : `scoretk-engrave/src/frames.rs`.
+
+Mesures (abscisses des portées, référence MuseScore 4.7.4 en largeur 9924) :
+`moonlight` p. 1-2 et `keysig_78216` p. 1 concordent à une unité près ;
+`layout_elements` : le décalage de tête (842) concorde ; `partExclusion` :
+largeur du cadre exacte (414), position 115 unités plus à gauche, écart de
+répartition des mesures présent aussi sans le cadre. Les 102 rendus (pages 1
+et 2) des fichiers du corpus sans `HBox` sont identiques à l'octet à ceux de
+`8acdcd14`.
+
+Limites : les sauts de page portés par un `VBox` ne sont pas appliqués
+(`testBreaksPage` : 3 pages contre 5) ; `sizeSpatiumDependent = 0` ignoré ;
+cadres à l'intérieur d'un silence multimesure ignorés ; un cadre ne forme
+jamais seul un système ; un cadre à saut qui déborde reste dans le système ;
+`FBox` non traité.
+
+Tests : `crates/scoretk-engrave/tests/frames.rs`,
+`crates/scoretk-musescore-export/tests/hbox.rs`.
