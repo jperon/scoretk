@@ -5226,3 +5226,76 @@ Limits: the generated Edwin subset carries no italic face, so SVG outlines
 stay upright and advances are Roman; `<font>`, sub/sup, underline and strike
 tags are not applied; a custom dynamic imported without markup is drawn as
 one plain text block. Only single-line dynamic text is modelled.
+
+## 82. Décalage `<offset>` des directions (engrave-offset)
+
+Règle portée de MuseScore 4.7.4 (`dom/textbase.cpp:2970-2982`,
+`rendering/score/textlayout.cpp:34-46`, `rw/read400/tread.cpp:329-334`,
+`rendering/score/autoplace.cpp:76-120`, `style/styledef.cpp`) :
+
+- Pour un texte, `<offset x y/>` remplace la position de style
+  (`dynamicsPos*`, `staffTextPos*`, `expressionPos*`, `systemTextPos*`,
+  `tempoPos*`, `rehearsalMarkPos*`, constantes `HARMONY_POS_*`) au lieu de s'y
+  ajouter. `x` part de zéro ; le lecteur d'un attribut absent vaut `0`
+  (`XmlReader::readPoint`, jamais la valeur du style).
+- Le décalage entre dans la forme mesurée par l'autoplace : il est appliqué
+  avant `autoplace_direction_run`, qui ne corrige `y` que si la forme décalée
+  touche encore la skyline.
+- `y` au-dessus se compte depuis la ligne du haut. La mesure contredit la
+  consigne pour les éléments dessous : `TextLayout::layoutBaseTextBase` pose
+  d'abord la base à `staffHeight` (4 sp), donc `<offset y="6"/>` sous la
+  portée donne une ligne de base à 10 sp (encres MuseScore 8,263..10,835 sp),
+  et non à 6 sp. C'est cette règle mesurée qui est portée.
+- Un tempo sur le premier chordrest d'une mesure se déplace au-dessus de la
+  time signature précédente (`TLayout::layoutTempoText`,
+  `tlayout.cpp:5565-5576`) ; sans ce pas, le témoin Byrd plaçait « noire = 72 »
+  sur la note. L'avance d'espace d'Edwin manquait aussi dans le texte général
+  (`text_advance` retombait sur un demi-em), ce qui élargissait le tempo
+  jusqu'au premier `p` ; elle vaut maintenant 278 unités en Edwin-Roman et
+  287 en Edwin-Bold (les deux `hmtx` de `scoretk-smufl/fonts/edwin`).
+- Pour une basse chiffrée, `<offset>` s'ajoute à sa position
+  (`FiguredBass::getPropertyStyle`, `figuredbass.cpp:692`, n'emploie pas la
+  règle des textes) avant l'autoplace, traits de prolongation compris en y.
+
+Témoin `off.mscx` (3 mesures, encres en sp depuis la ligne du haut ; x pour le
+tempo) — `avant` = ancien code, `après` = ce commit, `MuseScore` = rendu 4.7.4
+`refcheck-1.svg` :
+
+| Élément (décalage) | Avant | Après | MuseScore | Écart après |
+| --- | --- | --- | --- | --- |
+| Dynamic `mf` dessous, sans décalage | y 5,454..8,025 | 5,423..7,994 | 4,748..7,320 | +0,675 (autoplace/stem préexistant) |
+| Dynamic `p` dessus, `y=-4` | y -6,285..-4,572 | -5,117..-3,317 | -5,111..-3,311 | -0,006 |
+| Dynamic `f` dessous, `y=6` | y 11,453..14,024 | 8,251..10,822 | 8,263..10,835 | -0,012 |
+| Dynamic `pp` dessus, `y=1.5`, note touchée | y -1,315..0,484 | -2,803..-1,003 | -2,797..-0,996 | -0,006 (autoplace voit le décalage) |
+| Tempo `x=-3.5, y=-3.2` | x 34,514..41,029 ; y -8,085..-5,943 | x 34,514..40,086 ; y -5,117..-2,974 | x 34,526..41,214 ; y -5,540..-2,968 | y bas -0,006 ; haut +0,423 (symbole Leland Text), largeur -1,128 (em lyrique, §50/59) |
+| StaffText `x=1.5, y=-3.5` | y -6,114..-4,400 | -5,031..-3,403 | -5,026..-3,397 | -0,005 |
+| Expression `x=1, y=-4.5` | y -7,057..-5,429 | -6,059..-4,431 | -6,054..-4,426 | -0,005 |
+| SystemText `x=1, y=-5` | y -7,571..-5,943 | -6,574..-4,945 | -6,483..-4,940 | haut -0,091, bas -0,005 |
+| RehearsalMark `A`, `x=1.5, y=-4` | y -13,398..-10,913 | -5,974..-3,489 | -6,740..-3,311 | ligne de base -4 ; cadre plus petit (em lyrique) |
+| RehearsalMark `B`, `x=-1, y=-3` | y -6,971..-4,486 | -4,945..-2,460 | -5,712..-2,282 | cadre plus petit ; centre x +1,13 (espacement) |
+| Tempo `B`, même segment `y=-3` | x 69,743..77,543 ; y -6,971..-4,743 | x 68,714..75,572 ; y -4,945..-2,803 | x 68,134..76,194 ; y -5,283..-2,711 | x gauche +0,58, droite -0,62 (largeur) ; à droite du repère |
+| Byrd, « noire = 72 » `(-3.55, -3.27)` | x 4,514..12,263 ; y -10,338..-8,054 | x 0,759..7,434 ; y -5,559..-3,051 | x 0,792..7,082 ; y -5,977..-3,274 | à gauche du premier `p` (7,564..9,195) de 0,13 sp et sur sa ligne ; largeur +0,35 |
+
+Limites / ce qui reste faux :
+
+- Une nuance dessous sans décalage reste 0,67 sp plus bas qu'en 4.7.4
+  (`mf` du témoin) : écart préexistant d'autoplace/skyline des hampes, non
+  touché par ce changement ; le `p` dessus sans décalage a encore 0,09 sp de
+  bas d'encre.
+- Tempo et repères sont dessinés à l'em lyrique et le symbole de métronome
+  avec le contour « Leland Text » (départ délibéré, §50.1/§59) : leur largeur
+  et leur hauteur diffèrent du style 4.7.4, pas leur ligne de base ni leur x
+  de référence. Le repère `B` reste 1,1 sp à droite du repère MuseScore
+  (espacement horizontal antérieur).
+- `skylineMinHorizontalClearance` (0,25 sp) n'est toujours appliquée qu'aux
+  repères dans `autoplace_direction_run` : une sonde avec un SystemText voisin
+  montre MuseScore empilant un tempo au-dessus alors que le nôtre le laisse
+  sur la ligne. Hors décalage, non corrigé.
+- L'« harmonie » de grille LilyPond reste inchangée (aucun décalage dans ces
+  entrées) ; seule la résolution d'un `<offset>` explicite d'Harmony utilise
+  le même remplacement.
+- Dans `directions_tempo.rs`, le témoin « repère à offset négatif au-dessus
+  d'un silence multi-mesures » portait `y=0` ; comme `readPoint` donne 0 pour
+  un `y` absent et que 0 remplace désormais `rehearsalMarkPosAbove` (-2 sp),
+  le repère quitte la ligne du tempo. Le test fixe maintenant `y=-2` (valeur
+  du style) pour isoler le décalage x ; les valeurs attendues sont inchangées.

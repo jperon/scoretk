@@ -302,3 +302,39 @@ fn small_staff_line_matches_musescore() {
     assert!((sp(x - notes[0].0) - 1.550).abs() <= 0.05);
     assert!((sp(x + w - notes[1].0) - 1.050).abs() <= 0.05);
 }
+
+#[test]
+fn figured_bass_offset_adds_to_its_position_before_autoplace() {
+    // `FiguredBass::getPropertyStyle` (`figuredbass.cpp:692`) does not use
+    // the text rule: `<offset x="1" y="2"/>` adds to the position, including
+    // the continuation lines, without any obstacle to push it.
+    let q = quarter();
+    let make = |offset: &str| {
+        let figured = figure("1/2", &[(6, 1), (5, 0)]).replacen(
+            "<FiguredBass>",
+            &format!("<FiguredBass>{offset}"),
+            1,
+        );
+        let first = format!("{q}{q}{q}{figured}{q}");
+        let second = format!("{q}{q}{q}{q}");
+        draw(&score_of(&[&first, &second]))
+    };
+    let base = make("");
+    let moved = make(r#"<offset x="1" y="2"/>"#);
+    let base_glyphs = glyphs(&base, ItemKind::FiguredBass);
+    let moved_glyphs = glyphs(&moved, ItemKind::FiguredBass);
+    assert!(!base_glyphs.is_empty());
+    assert_eq!(base_glyphs.len(), moved_glyphs.len());
+    for ((bx, by), (mx, my)) in base_glyphs.iter().zip(&moved_glyphs) {
+        assert_eq!(mx - bx, SP, "x adds 1 sp");
+        assert_eq!(my - by, 2 * SP, "y adds 2 sp");
+    }
+    let base_lines = lines(&base);
+    let moved_lines = lines(&moved);
+    assert!(!base_lines.is_empty(), "a continuation line is drawn");
+    assert_eq!(base_lines.len(), moved_lines.len());
+    for ((bx, by, _), (mx, my, _)) in base_lines.iter().zip(&moved_lines) {
+        assert_eq!(mx - bx, SP, "line x adds 1 sp");
+        assert_eq!(my - by, 2 * SP, "line y adds 2 sp");
+    }
+}
