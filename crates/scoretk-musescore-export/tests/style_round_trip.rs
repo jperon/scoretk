@@ -23,7 +23,8 @@ use std::fs;
 use std::path::Path;
 
 use scoretk_core::model::{
-    AlignH, MeasureNumberMode, MeasureNumberPlacement, Placement, Score, StyleSettings,
+    AlignH, KeySigNatural, MeasureNumberMode, MeasureNumberPlacement, Placement, Score,
+    StyleSettings,
 };
 use scoretk_musescore_import::MsczContainer;
 
@@ -33,6 +34,8 @@ const NEW_KEYS: &[&str] = &[
     "genCourtesyClef",
     "keySigCourtesyBarlineMode",
     "timeSigCourtesyBarlineMode",
+    "keySigNaturals",
+    "keySigShowNaturalsChangingSharpsFlats",
     "pagePrintableWidth",
     "staffUpperBorder",
     "staffLowerBorder",
@@ -276,6 +279,8 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.volta_align_start_before_key_sig = true;
     style.volta_align_end_left_of_barline = true;
     style.volta_min_distance_sp = 0.8;
+    style.keysig_naturals = KeySigNatural::After;
+    style.keysig_show_naturals_changing_sharps_flats = false;
 }
 
 #[test]
@@ -380,6 +385,8 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         volta_font_style,
         volta_align_start_before_key_sig,
         volta_align_end_left_of_barline,
+        keysig_naturals,
+        keysig_show_naturals_changing_sharps_flats,
         show_measure_number,
         show_measure_number_one,
         measure_number_interval,

@@ -47,6 +47,7 @@ use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
 use crate::identity::{NoteIdentity, NoteSourceRange};
+use crate::key_naturals::{KeyNaturals, Rule};
 use crate::layout::PageSpec;
 use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
@@ -168,6 +169,9 @@ pub enum AtomKind {
         /// Previous key, used to draw cancellation naturals
         /// (`measurelayout.cpp:2597-2660`, `keysig.cpp`).
         prev_fifths: i8,
+        /// Cancellation naturals resolved from the style
+        /// (`tlayout.cpp:3503-3606`).
+        naturals: KeyNaturals,
         /// Clef in force at this key signature: `TLayout::layout(KeySig*)`
         /// reads its fourteen accidental lines from this type
         /// (`tlayout.cpp:3443`, `ClefInfo::lines`).
@@ -646,6 +650,7 @@ impl Default for MeasureAtom {
             end_clef: None,
             hidden_clef: None,
             header_naturals: None,
+            header_naturals_plan: KeyNaturals::NONE,
             mm_rest_count: 1,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
@@ -806,6 +811,9 @@ pub struct MeasureAtom {
     pub hidden_clef: Option<HiddenClef>,
     /// Previous key a system header cancels with naturals.
     pub header_naturals: Option<i8>,
+    /// Naturals the generated system header draws for that previous key,
+    /// resolved with the score's style by `courtesy::prepare`.
+    pub header_naturals_plan: KeyNaturals,
     /// Repeat markers and jumps attached to the measure (`Measure::repeat_marks`).
     /// Only the top visible staff carries them: they are system decorations
     /// drawn once per system (`MarkerLayout`/`TDraw::draw(Marker*)`).
@@ -842,21 +850,9 @@ impl MeasureAtom {
     pub fn system_header_width(&self) -> i32 {
         let clef_width = glyph_width(self.clef_name);
         let mut width = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
-        if self.key_fifths != 0 {
-            let name = if self.key_fifths > 0 {
-                "accidentalSharp"
-            } else {
-                "accidentalFlat"
-            };
-            width += self.key_fifths.unsigned_abs().min(7) as i32
-                * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
-                + KEY_TIME_DISTANCE;
-        } else if let Some(previous) = self.header_naturals {
-            width += crate::courtesy::accidentals_width(
-                "accidentalNatural",
-                i32::from(previous.unsigned_abs().min(7)),
-            ) + KEYSIG_ACCIDENTAL_DISTANCE
-                + KEY_TIME_DISTANCE;
+        let key_width = crate::key_naturals::key_width(self.key_fifths, self.header_naturals_plan);
+        if key_width > 0 {
+            width += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
         }
         width
     }
@@ -886,10 +882,8 @@ impl MeasureAtom {
                 key_x,
                 AtomKind::KeySig {
                     fifths: self.key_fifths,
-                    prev_fifths: match self.header_naturals {
-                        Some(previous) if self.key_fifths == 0 => previous,
-                        _ => self.key_fifths,
-                    },
+                    prev_fifths: self.header_naturals.unwrap_or(self.key_fifths),
+                    naturals: self.header_naturals_plan,
                     clef: self.clef,
                 },
             ));
@@ -2179,26 +2173,6 @@ fn note_atoms(
     notes
 }
 
-/// Number of naturals MuseScore draws to cancel the previous key before a
-/// new one (`KeySig::layout`, `measurelayout.cpp:2597-2660`).
-pub(crate) fn cancellation_count(previous: i8, next: i8) -> u8 {
-    let removed_sharps = if previous > 0 && next < previous {
-        (previous - next.max(0)).unsigned_abs()
-    } else if previous < 0 && next > 0 {
-        previous.unsigned_abs()
-    } else {
-        0
-    };
-    let removed_flats = if previous < 0 && next > previous {
-        (next.min(0) - previous).unsigned_abs()
-    } else if previous > 0 && next < 0 {
-        previous.unsigned_abs()
-    } else {
-        0
-    };
-    removed_sharps.min(7) + removed_flats.min(7)
-}
-
 /// Whether measured harmony/tempo shapes widen a measure's break width.
 /// Disabled after the P4 measurement campaign (§9.23 of
 /// `docs/agents/engraving.md`): with the faithful Edwin advances the best
@@ -3053,6 +3027,7 @@ fn compute_staff(
     });
     // The key already in force is not a change: no cancellation naturals.
     let mut prev_fifths = key_fifths;
+    let key_rule = Rule::from_style(&score.engraving.style);
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
     // instrument's transposition (`engraving/dom/transpose.cpp`).
@@ -3366,6 +3341,7 @@ fn compute_staff(
                             AtomKind::KeySig {
                                 fifths,
                                 prev_fifths: fifths,
+                                naturals: KeyNaturals::NONE,
                                 clef,
                             },
                             0,
@@ -5107,11 +5083,13 @@ fn compute_staff(
                         prev_fifths = fifths;
                         accidental_state.set_key(fifths);
                         if fifths != previous {
+                            let naturals = key_rule.plan(previous, fifths);
                             if segment.tick == measure.start_tick {
                                 start_key = Some(StartKey {
                                     segment: seg,
                                     fifths,
                                     prev_fifths: previous,
+                                    naturals,
                                     clef,
                                     show_courtesy: key.show_courtesy,
                                 });
@@ -5121,6 +5099,7 @@ fn compute_staff(
                                 AtomKind::KeySig {
                                     fifths,
                                     prev_fifths: previous,
+                                    naturals,
                                     clef,
                                 },
                                 seg,
@@ -5128,20 +5107,14 @@ fn compute_staff(
                             // // Port of `styledef.cpp:241` (`keysigAccidentalDistance`):
                             // consecutive accidentals are one glyph width plus
                             // 0.3 sp apart; `keyTimesigDistance` follows them.
-                            let accidental = if fifths > 0 {
-                                "accidentalSharp"
+                            let key_width = crate::key_naturals::key_width(fifths, naturals);
+                            if key_width > 0 {
+                                repeat_anchor =
+                                    repeat_anchor.max(x + key_width + KEYSIG_ACCIDENTAL_DISTANCE);
+                                x += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
                             } else {
-                                "accidentalFlat"
-                            };
-                            let count = fifths.unsigned_abs().min(7) as i32;
-                            let cancelled = cancellation_count(previous, fifths);
-                            repeat_anchor = repeat_anchor.max(
-                                x + (count + cancelled as i32)
-                                    * (glyph_width(accidental) + KEYSIG_ACCIDENTAL_DISTANCE),
-                            );
-                            x += (count + cancelled as i32)
-                                * (glyph_width(accidental) + KEYSIG_ACCIDENTAL_DISTANCE)
-                                + KEY_TIME_DISTANCE;
+                                x += KEY_TIME_DISTANCE;
+                            }
                         }
                         has_key = true;
                     }
@@ -5345,6 +5318,7 @@ fn compute_staff(
             trailer: None,
             hidden_clef: None,
             header_naturals: None,
+            header_naturals_plan: KeyNaturals::NONE,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
             segment_bases,

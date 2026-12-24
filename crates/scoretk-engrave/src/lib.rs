@@ -82,6 +82,7 @@ pub mod hairpin_lines;
 pub mod hairpins;
 pub mod identity;
 mod justify;
+mod key_naturals;
 pub mod layout;
 pub mod layout_data;
 pub mod lines;

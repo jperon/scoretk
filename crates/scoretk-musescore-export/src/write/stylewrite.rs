@@ -86,6 +86,19 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.timesig_courtesy_barline_mode,
         defaults.timesig_courtesy_barline_mode,
     );
+    // `styledef.cpp:711-712`.
+    int_if_changed(
+        xml,
+        "keySigNaturals",
+        style.keysig_naturals.value(),
+        defaults.keysig_naturals.value(),
+    );
+    bool_if_changed(
+        xml,
+        "keySigShowNaturalsChangingSharpsFlats",
+        style.keysig_show_naturals_changing_sharps_flats,
+        defaults.keysig_show_naturals_changing_sharps_flats,
+    );
     // `styledef.cpp:52-59`.
     number_if_changed(
         xml,

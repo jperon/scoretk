@@ -5479,9 +5479,25 @@ Règles portées (MuseScore 4.7.4, `src/engraving/`) :
   `timeSigCourtesyBarlineMode` (défaut : simple), seulement à la place d'une
   barre simple. Marge finale `systemTrailerRightMargin` 0,5 sp
   (`styledef.cpp:188`).
-- **Bécarres** (`tlayout.cpp`, `layoutKeySig`, `keySigNaturals` NONE) : un
-  rappel vers do majeur dessine des bécarres ; l'en-tête ne les dessine que
-  si aucun rappel ne les a annoncés.
+- **Bécarres** (`tlayout.cpp:3503-3606`, `key_naturals.rs`) : affichés si
+  `keySigNaturals != NONE` ou si la nouvelle armure est do majeur / la mineur
+  (`t1 == 0`), et si l'ancienne armure n'est pas vide et que les deux armures
+  gardent le même signe ou que `keySigShowNaturalsChangingSharpsFlats` est
+  vrai. Ce sont les altérations de l'ancienne armure moins celles déjà
+  employées par la nouvelle du même signe (`key2accidentals`). Ordre : avant
+  la nouvelle armure si `BEFORE` ou changement de signe, après si `AFTER` et
+  même signe. La règle vaut pour l'armure de mesure, l'en-tête et le rappel ;
+  l'en-tête ne dessine des bécarres que si aucun rappel ne les a annoncés
+  (`prevTrailerCourtesy`). `keySigNaturals` vaut NONE par défaut
+  (`styledef.cpp:711`, enum `types.h:1013-1017`),
+  `keySigShowNaturalsChangingSharpsFlats` vrai (`styledef.cpp:712`) ; les
+  fichiers 1.x reçoivent BEFORE (`legacy-style-defaults-v1.mss:418`), les
+  suivants NONE. Dessin et largeurs (mesure, en-tête, rappel) passent par
+  `key_naturals::Rule::plan` et `key_naturals::key_width`.
+  Témoins : `voices` mesure 7 (un dièse vers trois bémols) ne dessine plus que
+  trois bémols comme la référence ; `copypaste_parts` mesure 3 garde ses
+  quatre bécarres ; `keysig_78216` aucun bécarre ; `layout_elements` garde
+  son rappel d'armure.
 - **Clefs** (`segmentlayout.cpp:42-48`, `clef.cpp:110-117`) : tout changement
   de clef est à `smallClefMag` 0,8 ; la clef de fin de système est retirée
   sans `genCourtesyClef` / `<showCourtesyClef>`, et toujours après la dernière
@@ -5507,7 +5523,10 @@ Limites :
   tick 0 ; nous ne dessinons que la seconde, en en-tête et en grand
   (`initial_clef`, antérieur à ce lot) ;
 - la lecture 3.x (`read302`, armure) traite une balise `showCourtesy` comme
-  `isCourtesy`, que 4.7.4 ne lit pas ; non modifié.
+  `isCourtesy`, que 4.7.4 ne lit pas ; non modifié ;
+- les armures personnalisées (`KeySig::isCustom`, `tlayout.cpp:3494-3600`)
+  ne sont pas portées par le graveur ; seuls les bécarres des armures
+  tonales suivent la règle.
 
 ## 86. Cadres horizontaux (`<HBox>`, engrave-hbox)
 

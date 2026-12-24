@@ -34,9 +34,9 @@ use alloc::vec::Vec;
 use scoretk_core::model::{ClefType, StyleSettings, TimeSigType};
 
 use crate::atoms::{AtomKind, BarCode, MeasureAtom};
+use crate::key_naturals::{KeyNaturals, Rule};
 use crate::style::{
-    KEYSIG_ACCIDENTAL_DISTANCE, KEYSIG_LEFT_MARGIN, KEY_TIME_DISTANCE, SYSTEM_TRAILER_RIGHT_MARGIN,
-    TIMESIG_LEFT_MARGIN,
+    KEYSIG_LEFT_MARGIN, KEY_TIME_DISTANCE, SYSTEM_TRAILER_RIGHT_MARGIN, TIMESIG_LEFT_MARGIN,
 };
 
 /// Key change standing at a measure start.
@@ -46,6 +46,8 @@ pub struct StartKey {
     pub segment: u16,
     pub fifths: i8,
     pub prev_fifths: i8,
+    /// Cancellation naturals of this key change, resolved from the style.
+    pub naturals: KeyNaturals,
     pub clef: ClefType,
     /// `KeySig::showCourtesy` (`Pid::SHOW_COURTESY`).
     pub show_courtesy: bool,
@@ -171,30 +173,8 @@ fn hidden_clef_room(atom: &MeasureAtom) -> i32 {
     atom.segment_bases.get(index).map_or(0, |base| next - base)
 }
 
-/// Width of `count` accidentals of one kind.
-pub(crate) fn accidentals_width(name: &str, count: i32) -> i32 {
-    if count == 0 {
-        return 0;
-    }
-    count * (crate::atoms::glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
-        - KEYSIG_ACCIDENTAL_DISTANCE
-}
-
 fn key_width(key: &StartKey) -> i32 {
-    match key.fifths {
-        0 => accidentals_width(
-            "accidentalNatural",
-            i32::from(key.prev_fifths.unsigned_abs().min(7)),
-        ),
-        fifths => accidentals_width(
-            if fifths > 0 {
-                "accidentalSharp"
-            } else {
-                "accidentalFlat"
-            },
-            i32::from(fifths.unsigned_abs().min(7)),
-        ),
-    }
+    crate::key_naturals::key_width(key.fifths, key.naturals)
 }
 
 /// Records the trailer every measure would need, the double bar lines and the
@@ -243,14 +223,17 @@ pub(crate) fn prepare(all: &mut [Vec<MeasureAtom>], style: &StyleSettings) {
             }
         }
 
-        // `prevTrailerCourtesy` (`tlayout.cpp`, `layoutKeySig`): a header
-        // that nothing announced still cancels a key into C.
+        // `prevTrailerCourtesy` (`tlayout.cpp:3531`): a header that nothing
+        // announced still draws the cancellation naturals its key change
+        // calls for, according to the style (`tlayout.cpp:3503-3606`).
         if !courtesy_key {
+            let rule = Rule::from_style(style);
             for staff in all.iter_mut() {
-                staff[next].header_naturals = staff[next]
-                    .start_key
-                    .filter(|key| key.fifths == 0)
-                    .map(|key| key.prev_fifths);
+                let key = staff[next].start_key;
+                staff[next].header_naturals = key.map(|key| key.prev_fifths);
+                staff[next].header_naturals_plan = key.map_or(KeyNaturals::NONE, |key| {
+                    rule.plan(key.prev_fifths, key.fifths)
+                });
             }
         }
 
