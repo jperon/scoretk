@@ -116,6 +116,38 @@ ref_vocal_ids = [
 ]
 
 
+# `Instrument::isNormallyMultiStaveInstrument` (`dom/instrument.cpp:798`).
+MULTI_STAFF_FAMILIES = (
+    'keyboards', 'organs', 'keyboard-percussion', 'harps', 'accordions',
+)
+ref_multi_staff = {
+    instr_id: family_of(instr, ref_by_id, {instr_id}) in MULTI_STAFF_FAMILIES
+    for instr_id, instr in ref_by_id.items()
+}
+ref_multi_staff_ids = [i for i, multi in ref_multi_staff.items() if multi]
+
+
+def sound_of(instr_id, seen):
+    """`<musicXMLid>` of the template, inherited through `init`."""
+    sound = None
+    for child in ref_by_id[instr_id]:
+        if child.tag == 'init' and child.text in ref_by_id and child.text not in seen:
+            sound = sound_of(child.text, seen | {child.text})
+        elif child.tag == 'musicXMLid':
+            sound = child.text
+    return sound
+
+
+# Sound identifiers whose templates all belong to those families: a source
+# without template identifier cannot be given a template of another family.
+sounds = {}
+for instr_id in ref_by_id:
+    sound = sound_of(instr_id, {instr_id})
+    if sound:
+        sounds.setdefault(sound, []).append(ref_multi_staff[instr_id])
+ref_multi_staff_sounds = sorted(s for s, multi in sounds.items() if all(multi))
+
+
 def _pitch_range(text, upper=False):
     """`'36-67'` → 36 ou 67 ; absente ou invalide → `MIN_PITCH`/`MAX_PITCH`."""
     defaut = 127 if upper else 0
@@ -314,6 +346,22 @@ out.append('''/// Identifiants des gabarits de MuseScore **4.7.4** dont la famil
 pub const VOCAL_TEMPLATE_IDS: &[&str] = &[''')
 for vocal_id in ref_vocal_ids:
     out.append(f'    "{esc(vocal_id)}",')
+out.append('];')
+out.append('')
+out.append('''/// Identifiers of the MuseScore **4.7.4** templates of the families
+/// `keyboards`, `organs`, `keyboard-percussion`, `harps` and `accordions`
+/// (`Instrument::isNormallyMultiStaveInstrument`,
+/// `engraving/dom/instrument.cpp:798`).
+pub const MULTI_STAFF_TEMPLATE_IDS: &[&str] = &[''')
+for multi_id in ref_multi_staff_ids:
+    out.append(f'    "{esc(multi_id)}",')
+out.append('];')
+out.append('')
+out.append('''/// MusicXML sound identifiers (`musicXMLid`) carried only by templates of
+/// [`MULTI_STAFF_TEMPLATE_IDS`].
+pub const MULTI_STAFF_SOUND_IDS: &[&str] = &[''')
+for sound in ref_multi_staff_sounds:
+    out.append(f'    "{esc(sound)}",')
 out.append('];')
 out.append('')
 out.append('''/// Vrai si le gabarit porte le programme MIDI donné.

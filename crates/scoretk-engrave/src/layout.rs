@@ -216,6 +216,9 @@ pub struct PageSpec {
     // Source: MuseScore 4.7.4 `dom/engravingitem.cpp`
     // setPlacementBasedOnVoiceAssignment() tests `isVocalInstrument()`.
     pub vocal_parts_mask: u64,
+    /// Bit `i` is set when part `i` is normally written on several staves:
+    /// its dynamics and hairpins are centred between them.
+    pub multi_staff_parts_mask: u64,
     /// Verovio `lyricSize` converted to a fixed em (1/1024 staff space).
     /// Overrides `lyric_font_size` in the lyric em only; `None` keeps the
     /// MuseScore 10 pt style byte for byte.
@@ -325,6 +328,7 @@ impl Default for PageSpec {
             dynamics_size: None,
             dynamics_above_vocal_staves: true,
             vocal_parts_mask: 0,
+            multi_staff_parts_mask: 0,
             lyric_em_override: None,
             lyric_size_mei: None,
             text_scale: 1.0,
@@ -518,6 +522,7 @@ impl PageSpec {
                         mask
                     }
                 }),
+            multi_staff_parts_mask: crate::centering::multi_staff_parts_mask(&score.parts),
             lyric_em_override: None,
             lyric_size_mei: None,
             // // Port of `boxlayout.cpp` and `systemlayout.cpp`: a VBox on
@@ -4333,7 +4338,7 @@ fn place_directions(
     base: &Skyline,
     credit_boxes: &[(i32, i32, i32, i32)],
     staff_mag: i32,
-) {
+) -> Vec<crate::snapping::Node> {
     // Most text families go through `text_font_em`: with cantus' `lyricSize`
     // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
     // dynamics and staff/system text, 11/10 for expression and voltas, 8/10
@@ -4524,13 +4529,14 @@ fn place_directions(
             }),
     };
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
+    let mut snapped_nodes = Vec::new();
     // The end of the list is a step of its own, for a system without tempo.
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
         if at == hairpins_at {
             let start = out.items.len();
             let drawn = crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
             let end = out.items.len();
-            crate::snapping::align(out, &attached, &drawn);
+            snapped_nodes = crate::snapping::align(out, &attached, &drawn);
             // Rebuilt, not completed: the signs just moved must leave no ink
             // at their old place (`SystemLayout::updateSkylineForElement`).
             base = hairpin_base.clone();
@@ -5271,12 +5277,14 @@ fn place_directions(
                 centre,
                 forte,
                 snapped_to,
+                manual: crate::centering::is_moved_by_hand(direction.offset, dynamic, below),
             });
         } else {
             hairpin_base.merge(shape.clone());
         }
         base.merge(shape);
     }
+    snapped_nodes
 }
 
 /// Builds the display list and skylines of one page range. The range may
@@ -5333,6 +5341,7 @@ pub fn build_page_with_skylines(
         // instrument names, initial bar line) belong to that staff's skyline.
         let system_start = out.items.len();
         let mut staff_starts = Vec::new();
+        let mut staff_nodes = Vec::new();
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2082-2127`):
         // the system's left margin reserves the instrument name and bracket
         // widths; the first system also honours `firstSystemIndentationValue`.
@@ -5617,7 +5626,7 @@ pub fn build_page_with_skylines(
                     false,
                 ));
             }
-            place_directions(
+            let nodes = place_directions(
                 &mut out,
                 staff_atoms,
                 system,
@@ -5631,6 +5640,7 @@ pub fn build_page_with_skylines(
                 &credit_boxes,
                 staff_mag,
             );
+            staff_nodes.push(nodes);
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
             // lyrics are attached after the notation and its annotations,
             // so the staff skyline used for autoplace contains both. One
@@ -5804,6 +5814,25 @@ pub fn build_page_with_skylines(
                 skyline_from_items(&out.items[system_start..first_start], &out, sy, spec, true);
             first.merge(decorations);
         }
+        // After the skylines: centring changes neither the staff distances
+        // nor the pagination (`pagelayout.cpp:401`).
+        let centring: Vec<crate::centering::CentringStaff> = visible
+            .iter()
+            .zip(staff_nodes)
+            .enumerate()
+            .map(|(position, (&index, nodes))| {
+                let info = staffs.get(index);
+                let end = staff_starts.get(position + 1).copied();
+                crate::centering::CentringStaff {
+                    items: staff_starts[position]..end.unwrap_or(system_end),
+                    y: sy + staff_offsets_local.get(position).copied().unwrap_or(0),
+                    part: info.map_or(index, |info| info.part),
+                    mag: info.map_or(1024, |info| info.mag),
+                    nodes,
+                }
+            })
+            .collect();
+        crate::centering::center_between_staves(&mut out, spec, centring);
     }
     (out, skylines)
 }

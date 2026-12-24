@@ -4610,7 +4610,6 @@ Not done:
 
 - Line forms (`line`, `begin_text`, `end_text`) need `TextLineBase`; they stay
   in `omitted_elements`.
-- Centring between the staves of a piano (`systemlayout.cpp:3024-3130`).
 - The model has no hairpin style values (3.x legacy defaults: `hairpinPosBelow`
   3.5 sp, height 1.2 sp), segment offsets, `voiceAssignment` or snapping flags.
   An explicit "below" cannot be told from the default. The 2.x and 3.x readers
@@ -4695,3 +4694,60 @@ Not ported: `Instrument::updateInstrumentId`, which deduces a missing `id` from
 `<instrumentId>`; a 4.40+ file without the attribute is taken as not vocal
 (unmeasured). The MSCX writer puts `musescore_id` back in the `id` attribute, so
 the template id survives a round trip.
+
+## 69. Centring between staves (engrave-center)
+
+`centering.rs` ports `centerElementsBetweenStaves`
+(`systemlayout.cpp:3019-3272`) and `alignStaffCenteredItems`
+(`alignmentlayout.cpp:127-160`): dynamics, expressions and hairpins move to the
+middle of the free space between two staves of a grand staff.
+
+Rule:
+
+- The part is a keyboard, organ, keyboard percussion, harp or accordion
+  (`Instrument::isNormallyMultiStaveInstrument`), looked up in
+  `instruments::MULTI_STAFF_TEMPLATE_IDS`. Without a template identifier (the
+  3.x and 4.x readers keep a missing `id` as an empty string), the sound decides
+  (`Instrument::updateInstrumentId`, `dom/instrument.cpp:1246`).
+- The neighbour staff on the element's side is visible and belongs to the same
+  part; an element above the first staff or below the last one stays.
+- An element moved by hand stays: its offset differs from the style position
+  (dynamics -1 sp above and 2 sp below, expressions -1.5 and 2.5 sp).
+- It stays too when something of its own staff lies further out (lyrics, for
+  instance). Otherwise half the difference between the two free spaces is
+  applied, keeping 0.5 sp (text) or 0.7 sp (hairpin); accidentals of its own
+  staff are ignored.
+- A snapping chain then takes the average height of its members, each bounded
+  by its room.
+
+It runs after the staff skylines of `build_page_with_skylines`, so it changes
+neither staff distances nor pagination.
+
+Measures against MuseScore 4.7.4 (y of dynamics and hairpins relative to the
+middle of the two staves, since the staff distance may already differ):
+
+- `signes/signe-centrage.mscx` (4.60, `id="piano"`): all eight dynamics and
+  both hairpins, the expression too, are within 0.01 sp, including the pair
+  under staff 2 which does not move. Without the centring the elements between
+  the staves are off by up to 2 sp.
+- `moonlight` (3.01, no `id`): nine dynamics, mean error 1.68 -> 0.74 sp;
+  twenty hairpins, 1.35 -> 1.33 sp. What remains comes from earlier
+  differences, which change the space to share: cross-staff notes (`<move>`)
+  are drawn on their own staff (mm. 31 and 59-60, 2.5 to 5 sp), and in
+  mm. 16-18 our slurs go deeper and the staff distance is 14.9 sp against
+  11.9 sp, leaving the hairpins 0.5 to 2.1 sp from MuseScore's.
+
+Limits:
+
+- The weighted template search by name of the MusicXML import is not ported:
+  with neither template identifier nor sound, only a track name containing
+  "piano" and not "drum" is centred.
+- The style `dynamicsHairpinsAutoCenterOnGrandStaff` is not in the model (taken
+  as true, its default), nor are `voiceAssignment` and `centerBetweenStaves`
+  (defaults assumed).
+- Hairpins carry no offset in the model, so a hairpin moved by hand is centred.
+- Mid-score instrument changes are ignored.
+- Bar lines are left out of both staff skylines.
+- Multimeasure rests and whammy bar segments are not centred.
+- The 4.x reader places an `<Expression>` without `<placement>` above (the
+  MuseScore default is below), so such a one is not centred under staff 1.

@@ -57,6 +57,7 @@ use scoretk_core::model::{Credit, Score};
 mod articulations;
 pub mod atoms;
 pub mod breaking;
+mod centering;
 mod clef;
 mod credits;
 mod curve_shape;
