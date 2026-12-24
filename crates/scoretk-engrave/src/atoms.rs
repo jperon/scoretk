@@ -33,11 +33,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    AccidentalState, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, BreathType,
-    ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering, Fraction,
-    GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType, Ornament,
-    Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType, StaffId,
-    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    AccidentalState, AccidentalType, Annotation, Articulation, BarLine, BarLineType, BeamMode,
+    BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
+    Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
+    Ornament, Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType,
+    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
     TupletNumberType, UserOffset,
 };
 
@@ -47,13 +47,13 @@ use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 use crate::accidental_glyph::AccidentalBracket;
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
+use crate::header_layout::{self, HeaderStyle, NextElement};
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::key_naturals::{KeyNaturals, Rule};
 use crate::layout::PageSpec;
 use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
 use crate::style::{
-    CLEF_KEY_RIGHT_MARGIN, CLEF_LEFT_MARGIN, KEYSIG_ACCIDENTAL_DISTANCE, KEY_TIME_DISTANCE,
     LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
     SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
@@ -64,12 +64,6 @@ pub(crate) fn glyph_width(name: &str) -> i32 {
     glyph(name)
         .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
         .unwrap_or(1024)
-}
-
-/// Width reserved for a time signature: the symbol's own width, or that of one
-/// `4` for digits.
-fn time_sig_width(kind: TimeSigType) -> i32 {
-    crate::timesig::symbol_width(kind).unwrap_or_else(|| glyph_width("timeSig4"))
 }
 
 /// Horizontal centre of a SMuFL glyph relative to its origin, in fixed staff
@@ -435,6 +429,10 @@ pub struct DirectionAtom {
     pub x: i32,
     /// Index of the source segment, the shared horizontal alignment key.
     pub segment: u16,
+    /// Tick of the source segment from the measure start, in 1/1920 of a
+    /// whole note (`Segment::rtick()`); `0` is the measure start used by
+    /// `TLayout::layoutRehearsalMark`.
+    pub tick: i32,
     /// Vertical placement, from the annotation or the style default.
     pub placement: Placement,
     /// Index of the source measure.
@@ -640,6 +638,8 @@ impl Default for MeasureAtom {
             events: Vec::new(),
             start_bar: BarCode(0),
             end_bar: BarCode(0),
+            start_bar_span: crate::barline_types::BarSpan::FULL,
+            end_bar_span: crate::barline_types::BarSpan::FULL,
             line_break: false,
             page_break: false,
             section_break: false,
@@ -751,6 +751,9 @@ pub struct MeasureAtom {
     pub events: Vec<Atom>,
     pub start_bar: BarCode,
     pub end_bar: BarCode,
+    /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
+    pub start_bar_span: crate::barline_types::BarSpan,
+    pub end_bar_span: crate::barline_types::BarSpan,
     /// A `<LayoutBreak>` line ends the system after this measure.
     pub line_break: bool,
     /// A `<LayoutBreak>` page ends the page after this measure (and implies
@@ -844,7 +847,7 @@ pub struct MeasureAtom {
     /// source segment index and code. MuseScore draws them at the segment's
     /// x, with the same span as the measure-end bar line
     /// (`MeasureLayout::barLinesSetSpan`, `measurelayout.cpp:1552-1583`).
-    pub mid_bars: Vec<(u16, BarCode)>,
+    pub mid_bars: Vec<(u16, BarCode, crate::barline_types::BarSpan)>,
     /// Ties and slurs spanning this measure, copied to every measure they
     /// cross so a page can draw them without the score.
     pub curves: Vec<Curve>,
@@ -861,21 +864,106 @@ pub struct MeasureAtom {
 }
 
 impl MeasureAtom {
-    /// Width the clef/key header generated at a system start adds to this
-    /// measure: the clef, its margins, and a non-C key signature followed by
-    /// `keyTimesigDistance`. // Port of `measurelayout.cpp:2530-2590`
-    /// (`addHeaderClef`) and `:2597-2660` (`addHeaderKeySig`), with the
-    /// style distances of `styledef.cpp` (`clefLeftMargin`,
-    /// `clefKeyRightMargin`, `keysigAccidentalDistance`,
-    /// `keyTimesigDistance`).
-    pub fn system_header_width(&self) -> i32 {
-        let clef_width = glyph_width(self.clef_name);
-        let mut width = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
-        let key_width = crate::key_naturals::key_width(self.key_fifths, self.header_naturals_plan);
-        if key_width > 0 {
-            width += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
+    /// Layout of the clef/key header generated at a system start on this
+    /// staff: `(clef_x, key_x, header_right, shift_of_source_events)`.
+    ///
+    /// // Port of `MeasureLayout::addHeaderClef` / `addHeaderKeySig`
+    /// (`measurelayout.cpp:2530-2660`), `HorizontalSpacing::
+    /// getFirstSegmentXPos` (`horizontalspacing.cpp:1183-1213`), the padding
+    /// table (`paddingtable.cpp:116-160`) and `needsHeaderSpacingExceptions`
+    /// (`horizontalspacing.cpp:1346-1362, 1404-1417`).
+    fn generated_header(
+        &self,
+        style: &HeaderStyle,
+        begin_bar: bool,
+    ) -> (i32, Option<i32>, i32, i32) {
+        let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
+        let clef_right = clef_x + header_layout::glyph_width(self.clef_name);
+        let has_key = self.key_fifths != 0 || self.header_naturals.is_some();
+        let key_x = clef_right + style.clef_key_distance;
+        let key_right = if has_key {
+            key_x
+                + style.key_width(
+                    self.key_fifths,
+                    self.header_naturals.unwrap_or(self.key_fifths),
+                    self.header_naturals_plan,
+                    self.clef,
+                )
+        } else {
+            clef_right
+        };
+        let header_right = key_right;
+        // A source time signature at the measure start stays after the
+        // generated clef/key (`addHeaderKeySig` keeps the tick-0 TimeSig).
+        let mut source_time = None;
+        for event in &self.events {
+            if matches!(
+                event.kind,
+                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+            ) {
+                break;
+            }
+            if matches!(event.kind, AtomKind::TimeSig { .. }) && event.segment != u16::MAX {
+                source_time = Some(event);
+            }
         }
-        width
+        let first_chord = self.events.iter().find(|event| {
+            matches!(
+                event.kind,
+                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+            )
+        });
+        // Left extent of the first chord/rest shape (its accidentals),
+        // relative to the chord segment x (`horizontalSpacing.cpp:1330`,
+        // `paddingtable.cpp:118,146,153`).
+        let mut shape_left = 0;
+        let mut has_accidental = false;
+        if let Some(first_segment) = first_chord.map(|event| event.segment) {
+            for event in &self.events {
+                if event.segment != first_segment {
+                    continue;
+                }
+                let Some(chord) = event.chord.as_ref() else {
+                    continue;
+                };
+                for note in &chord.notes {
+                    if let Some(x) = note.accidental_x {
+                        shape_left = shape_left.min(x);
+                        has_accidental = true;
+                    }
+                }
+            }
+        }
+        let target_right = if source_time.is_some() {
+            let gap = if has_key {
+                style.key_timesig_distance
+            } else {
+                style.clef_timesig_distance
+            };
+            header_right + gap
+        } else {
+            header_right
+                + header_layout::header_to_chord_gap(
+                    false,
+                    has_key,
+                    shape_left,
+                    has_accidental,
+                    style,
+                )
+        };
+        let source_x = if let Some(time) = source_time {
+            time.x
+        } else {
+            first_chord.map_or(0, |event| event.x)
+        };
+        let shift = target_right - source_x;
+        (clef_x, has_key.then_some(key_x), header_right, shift)
+    }
+
+    /// Width the clef/key header generated at a system start adds before the
+    /// source content (the shift the source events receive).
+    pub(crate) fn system_header_width(&self, style: &HeaderStyle, begin_bar: bool) -> i32 {
+        self.generated_header(style, begin_bar).3
     }
 
     /// Returns a copy preceded by the clef/key header MuseScore generates at
@@ -884,21 +972,19 @@ impl MeasureAtom {
     /// clef (and a non-C key) is generated on every system, not only the
     /// first one. The header has fixed width and does not take part in the
     /// spring justification.
-    pub fn with_system_header(&self) -> Self {
+    pub(crate) fn with_system_header(&self, style: &HeaderStyle, begin_bar: bool) -> Self {
         let mut atom = self.clone();
-        let clef_width = glyph_width(self.clef_name);
-        let header_width = self.system_header_width();
+        let (clef_x, key_x, _right, header_width) = self.generated_header(style, begin_bar);
         let mut events = Vec::with_capacity(self.events.len() + 2);
         events.push(Atom::simple(
-            CLEF_LEFT_MARGIN,
+            clef_x,
             AtomKind::Clef {
                 name: self.clef_name,
                 clef: self.clef,
                 small: false,
             },
         ));
-        if self.key_fifths != 0 || self.header_naturals.is_some() {
-            let key_x = CLEF_LEFT_MARGIN + clef_width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+        if let Some(key_x) = key_x {
             events.push(Atom::simple(
                 key_x,
                 AtomKind::KeySig {
@@ -1984,22 +2070,43 @@ pub(crate) fn stem_length_at_least(
 }
 
 pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
-    match kind {
-        BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
-        BarLineType::Double
-        | BarLineType::DoubleShort
-        | BarLineType::Dotted
-        | BarLineType::DoubleDotted
-        | BarLineType::Broken
-        | BarLineType::Dashed => BarCode(2),
-        BarLineType::End => BarCode(3),
-        // A repeat is a heavy/light (or light/heavy) double bar with the dots
-        // on the inside of the repeated passage. Folding it into a plain
-        // double bar loses the repeat sign.
-        BarLineType::StartRepeat => BarCode(4),
-        BarLineType::EndRepeat => BarCode(5),
-        BarLineType::EndStartRepeat => BarCode(6),
+    crate::barline_types::code(kind)
+}
+
+/// First explicit `BarLine` element of `measure` on `staff_index` in a segment
+/// of one of `kinds`, used for its `spanFromOffset`/`spanToOffset`.
+fn bar_element<'a>(
+    measure: &'a Measure,
+    staff_index: usize,
+    kinds: &[SegmentType],
+) -> Option<&'a BarLine> {
+    for segment in measure
+        .segments
+        .iter()
+        .rev()
+        .filter(|segment| kinds.contains(&segment.kind))
+    {
+        for (track, item) in segment.iter_elements() {
+            if let SegmentItem::BarLine(bar) = item {
+                if track.staff().index() == staff_index {
+                    return Some(bar);
+                }
+            }
+        }
     }
+    for segment in measure
+        .segments
+        .iter()
+        .rev()
+        .filter(|segment| kinds.contains(&segment.kind))
+    {
+        for (_, item) in segment.iter_elements() {
+            if let SegmentItem::BarLine(bar) = item {
+                return Some(bar);
+            }
+        }
+    }
+    None
 }
 
 /// End bar line of one source measure as the page draws it: a trailing
@@ -2010,7 +2117,10 @@ pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
 /// (`measurelayout.cpp:243-275`) copies the end bar line segment of the
 /// *last* underlying measure onto the MMRest, while the atom of the rest is
 /// built from the first measure of the group.
-fn measure_end_bar(measure: &Measure) -> BarCode {
+fn measure_end_bar(
+    measure: &Measure,
+    staff_index: usize,
+) -> (BarCode, crate::barline_types::BarSpan) {
     let closing = measure
         .segments
         .iter()
@@ -2028,10 +2138,19 @@ fn measure_end_bar(measure: &Measure) -> BarCode {
                 .iter()
                 .skip(number + 1)
                 .any(|next| next.kind == SegmentType::ChordRest);
-            trailing.then(|| bar_code(bar.kind))
+            trailing.then(|| {
+                (
+                    bar_code(bar.kind),
+                    crate::barline_types::span(bar.kind, Some(bar)),
+                )
+            })
         })
         .next_back();
-    closing.unwrap_or_else(|| bar_code(measure.end_bar_line))
+    closing.unwrap_or_else(|| {
+        let kind = measure.end_bar_line;
+        let bar = bar_element(measure, staff_index, &[SegmentType::EndBarLine]);
+        (bar_code(kind), crate::barline_types::span(kind, bar))
+    })
 }
 
 /// Horizontal extent (in 1/1024 sp) by which a repeat bar's ink reaches to the
@@ -2732,6 +2851,32 @@ pub(crate) fn chord_stem_up(
     stem_up(&lines, chord.engraving.stem, multi_voice, voice)
 }
 
+/// Next header-content element for padding-table spacing after a header
+/// element inside a measure (`paddingtable.cpp:116-160`).
+fn next_element_after(
+    measure: &scoretk_core::model::Measure,
+    segment_number: usize,
+    staff_index: usize,
+) -> NextElement {
+    for segment in measure.segments.iter().skip(segment_number + 1) {
+        if !segment
+            .iter_elements()
+            .any(|(track, _)| track.staff().index() == staff_index)
+        {
+            continue;
+        }
+        return match segment.kind {
+            SegmentType::ChordRest => NextElement::NoteOrRest,
+            SegmentType::KeySig => NextElement::KeySig,
+            SegmentType::TimeSig => NextElement::TimeSig,
+            kind if kind.is_clef_type() => NextElement::Clef,
+            kind if kind.is_bar_line_type() => NextElement::BarLine,
+            _ => NextElement::Other,
+        };
+    }
+    NextElement::Other
+}
+
 /// Last chord/rest segment a melisma spans, as `(measure ordinal, segment
 /// index)`.
 ///
@@ -2954,6 +3099,7 @@ fn syllable_start_ticks(score: &Score, measure: &Measure, staff_index: usize) ->
 /// Computes the measure atoms of the given staff. `range` selects a half-open
 /// slice of `Score::measures`; the atoms keep their source ordinals, numbers
 /// and note identities so they still join the playback time map.
+#[allow(clippy::too_many_arguments)]
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -2962,6 +3108,7 @@ fn compute_staff(
     range: Option<crate::options::MeasureRange>,
     ignore_encoded_breaks: bool,
     syllabic_beams: bool,
+    begin_bar: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
     // Groups MuseScore itself builds when `<createMultiMeasureRests>` is on;
@@ -3012,11 +3159,11 @@ fn compute_staff(
     // `:1244`), never added to the style value: adding it widened every
     // measure by 0.2 sp.
     let style = &score.engraving.style;
+    let header_style = HeaderStyle::from_style(style);
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
     let bracketed_accidental_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
-    let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_style(style);
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
@@ -3288,13 +3435,17 @@ fn compute_staff(
         // it reads the very key drawn above (`key_fifths`, updated by the
         // KeySig segments below) and records each sign as it is printed.
         let mut accidental_state = AccidentalState::new(key_fifths);
+        // Last header element placed before the first chord/rest:
+        // `(right ink edge, is_time_signature, is_key_signature)`.
+        let mut header_state: Option<(i32, bool, bool)> = None;
         if first {
             // // Port of `horizontalspacing.cpp:1199-1207`
             // (`getFirstSegmentXPos`): the header clef starts at
             // `clefLeftMargin`; its width and `clefKeyRightMargin` determine
             // where the key signature segment can start.
             let name = clef_name(clef);
-            let clef_x = CLEF_LEFT_MARGIN;
+            let clef_x =
+                header_style.clef_left_margin + if begin_bar { header_style.bar_width } else { 0 };
             events.push(Atom::at_segment(
                 clef_x,
                 AtomKind::Clef {
@@ -3304,9 +3455,11 @@ fn compute_staff(
                 },
                 0,
             ));
-            x = clef_x + glyph_width(name) + CLEF_KEY_RIGHT_MARGIN + SP / 10;
-            repeat_anchor = repeat_anchor.max(clef_x + glyph_width(name));
+            let clef_right = clef_x + glyph_width(name);
+            x = clef_right + header_style.clef_key_distance;
+            repeat_anchor = repeat_anchor.max(clef_right);
             has_clef = true;
+            header_state = Some((clef_right, false, false));
             // An extracted range starts with the key and time signature in
             // force before it when the first measure does not write them
             // again. // Port of MuseScore's "new score from selection", which
@@ -3315,13 +3468,17 @@ fn compute_staff(
                 if !has_header_at_start(measure, staff_index, SegmentType::KeySig) {
                     let fifths = key_fifths;
                     if fifths != 0 {
-                        let name = if fifths > 0 {
-                            "accidentalSharp"
-                        } else {
-                            "accidentalFlat"
-                        };
+                        let key_x = header_state.map_or(x, |(right, is_time, is_key)| {
+                            if is_key {
+                                right + SP
+                            } else if is_time {
+                                right + header_style.key_timesig_distance
+                            } else {
+                                right + header_style.clef_key_distance
+                            }
+                        });
                         events.push(Atom::at_segment(
-                            x,
+                            key_x,
                             AtomKind::KeySig {
                                 fifths,
                                 prev_fifths: fifths,
@@ -3330,19 +3487,28 @@ fn compute_staff(
                             },
                             0,
                         ));
-                        let count = fifths.unsigned_abs().min(7) as i32;
-                        repeat_anchor = repeat_anchor
-                            .max(x + count * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE));
-                        x += count * (glyph_width(name) + KEYSIG_ACCIDENTAL_DISTANCE)
-                            + KEY_TIME_DISTANCE;
+                        let key_width =
+                            header_style.key_width(fifths, fifths, KeyNaturals::NONE, clef);
+                        repeat_anchor = repeat_anchor.max(key_x + key_width);
+                        x = key_x + key_width;
+                        header_state = Some((x, false, true));
                     }
                 }
                 if !has_header_at_start(measure, staff_index, SegmentType::TimeSig) {
                     if let Some(time) = state.time.as_ref() {
                         let numerator = u8::try_from(time.numerator).unwrap_or(4);
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
+                        let time_x = header_state.map_or(x, |(right, is_time, is_key)| {
+                            if is_time {
+                                right + SP
+                            } else if is_key {
+                                right + header_style.key_timesig_distance
+                            } else {
+                                right + header_style.clef_timesig_distance
+                            }
+                        });
                         events.push(Atom::at_segment(
-                            x,
+                            time_x,
                             AtomKind::TimeSig {
                                 numerator,
                                 denominator,
@@ -3351,8 +3517,11 @@ fn compute_staff(
                             0,
                         ));
                         time_in_force = Some((numerator, denominator, time.kind));
-                        repeat_anchor = repeat_anchor.max(x + time_sig_width(time.kind));
-                        x += time_sig_width(time.kind) + time_sig_distance;
+                        let width =
+                            header_layout::time_sig_width(time.kind, numerator, denominator);
+                        repeat_anchor = repeat_anchor.max(time_x + width);
+                        x = time_x + width;
+                        header_state = Some((x, true, false));
                     }
                 }
             }
@@ -3420,13 +3589,13 @@ fn compute_staff(
         // Previous chord/rest of each voice in this measure: `baseBeamMode`
         // compares its duration with the current one (`groups.cpp:107-125`).
         let mut prev_beam: alloc::vec::Vec<(u32, i32)> = alloc::vec::Vec::new();
-        let mut mid_bars: Vec<(u16, BarCode)> = Vec::new();
+        let mut mid_bars: Vec<(u16, BarCode, crate::barline_types::BarSpan)> = Vec::new();
         let mut directions: Vec<DirectionAtom> = Vec::new();
         // A `SegmentType::BarLine` that closes the measure (no following
         // chord/rest) replaces the measure's end bar line instead of being
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
         // MuseScore does not duplicate the two bars.
-        let mut closing_bar: Option<BarCode> = None;
+        let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -3553,8 +3722,88 @@ fn compute_staff(
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
+        let measure_ticks_all = measure.len.ticks(1920) as i32;
+        // Copied content of a one-bar repeat lives on its repeating staff in
+        // the pivot model (`read/measure_repeat.rs:80-102`), whereas MuseScore
+        // has only the `MeasureRepeat` sign on the first segment. Ignore those
+        // copied ChordRest segments in spacing for every staff, otherwise a
+        // rhythmic staff beside a repeat sees them as extra duration boundaries
+        // (`Segment::ticks`, `dom/measure.cpp:3423-3429`).
+        let ghost_flags: Vec<bool> = measure
+            .segments
+            .iter()
+            .map(|segment| {
+                if segment.kind != SegmentType::ChordRest {
+                    return false;
+                }
+                // A segment whose only chord/rest elements are the copied
+                // content of a one-bar repeat staff does not exist in
+                // MuseScore: the repeat sign replaces that content on the
+                // first segment only. Its copied annotations go with it.
+                for annotation in &segment.annotations {
+                    if !crate::measure_repeat::is_one_bar_repeat(
+                        score,
+                        measure_index,
+                        annotation.track.staff().index(),
+                    ) {
+                        return false;
+                    }
+                }
+                let mut copied = false;
+                for (track, item) in segment.iter_elements() {
+                    match item {
+                        SegmentItem::ChordRest(_)
+                            if crate::measure_repeat::is_one_bar_repeat(
+                                score,
+                                measure_index,
+                                track.staff().index(),
+                            ) =>
+                        {
+                            copied = true;
+                        }
+                        _ => return false,
+                    }
+                }
+                copied
+            })
+            .collect();
+        let staff_shown = |track: Track| {
+            score
+                .staves
+                .get(track.staff().index())
+                .is_none_or(|staff| staff.visible)
+        };
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> i32 {
+            segment
+                .iter_elements()
+                .filter(|(track, _)| {
+                    staff_shown(*track)
+                        && !crate::measure_repeat::is_one_bar_repeat(
+                            score,
+                            measure_index,
+                            track.staff().index(),
+                        )
+                })
+                .filter_map(|(_, item)| match item {
+                    SegmentItem::ChordRest(cr) => {
+                        Some(crate::voices::model_ticks(score, cr, measure_ticks_all).max(1))
+                    }
+                    _ => None,
+                })
+                .min()
+                .unwrap_or(measure_ticks_all)
+        };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            if !repeat_one_bar && ghost_flags.get(segment_number).copied().unwrap_or(false) {
+                // Keep the source segment slot aligned with the other staff's
+                // events (their `event.segment` index must not shift) without
+                // consuming any width.
+                segment_bases.push(x);
+                segment_minima.push(0);
+                segment_text_minima.push(0);
+                continue;
+            }
             // A one-bar repeat replaces every copied chord/rest on its staff
             // with one measure-rest-like sign (`measurelayout.cpp:1473-1514`).
             let repeat_skip =
@@ -3575,7 +3824,7 @@ fn compute_staff(
                         // function positions the drawn bar in `layout.rs`.
                         let code = bar_code(measure.start_bar_line).0;
                         let (header_right, time_sig) =
-                            crate::start_repeat::header_end_of_events(&events);
+                            crate::start_repeat::header_end_of_events(&events, &header_style);
                         let bar_left = crate::start_repeat::start_repeat_x(
                             header_right,
                             time_sig,
@@ -3601,8 +3850,35 @@ fn compute_staff(
                         }
                     }
                 }
+                if !seen_chordrest
+                    && segment.kind == SegmentType::ChordRest
+                    && !measure.start_bar_line.is_repeat_start()
+                {
+                    if let Some((right, is_time, is_key)) = header_state {
+                        x = if first {
+                            right + header_layout::header_exception_gap(is_time, &header_style)
+                        } else {
+                            right
+                                + match (is_time, is_key) {
+                                    (true, _) => header_layout::after_time_gap(
+                                        NextElement::NoteOrRest,
+                                        &header_style,
+                                    ),
+                                    (_, true) => header_layout::after_key_gap(
+                                        NextElement::NoteOrRest,
+                                        &header_style,
+                                    ),
+                                    _ => header_layout::after_clef_gap(
+                                        NextElement::NoteOrRest,
+                                        &header_style,
+                                    ),
+                                }
+                        };
+                    }
+                }
                 if segment.kind == SegmentType::ChordRest {
                     seen_chordrest = true;
+                    header_state = None;
                 }
                 segment_bases.push(x);
                 segment_minima.push(0);
@@ -3659,6 +3935,7 @@ fn compute_staff(
                                 kind,
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: dynamic.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3688,6 +3965,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: tempo.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3724,6 +4002,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: annotation.annotation.placement(),
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3743,6 +4022,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: mark.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3794,6 +4074,7 @@ fn compute_staff(
                             },
                             x,
                             segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: fermata.placement,
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
@@ -3818,6 +4099,7 @@ fn compute_staff(
                                 },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: harmony.placement,
                                 measure: ordinal,
                                 offset: direction_offset(annotation.offset),
@@ -3833,6 +4115,7 @@ fn compute_staff(
                             ),
                             x,
                             segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: annotation.annotation.placement(),
                             measure: ordinal,
                             offset: direction_offset(annotation.offset),
@@ -3861,9 +4144,35 @@ fn compute_staff(
             }
             if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
                 repeat_placed = true;
-                let measure_ticks = measure.len.ticks(1920) as i32;
-                let seg_stretch =
-                    crate::spacing::duration_stretch(style.measure_spacing, measure_ticks, 480);
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                // `Segment::ticks()` (`measure.cpp:3423-3429`) and
+                // `computeSegmentDurationStretch` (`horizontalspacing.cpp:
+                // 748-781`): the repeated staff reserves its segment's own
+                // duration to the next active segment and shortest chord/rest,
+                // not the whole measure. The sign itself is centred later by
+                // `MeasureLayout::layoutMeasureElements` and reserves nothing
+                // else (`measurelayout.cpp:1473-1514`).
+                let next_tick = measure
+                    .segments
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && crate::timetick::is_duration_boundary(segment, score)
+                    })
+                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .filter(|&next| next > tick)
+                    .min()
+                    .unwrap_or(measure_ticks_all);
+                let seg_ticks = (next_tick - tick).max(1);
+                let shortest = shortest_in(segment);
+                let seg_stretch = if shortest == seg_ticks {
+                    crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
+                } else {
+                    crate::spacing::duration_stretch(style.measure_spacing, shortest, 480)
+                        * seg_ticks
+                        / shortest
+                };
                 let natural_width = QUARTER_NOTE_SPACE * seg_stretch
                     / ((style.spacing_density * SP as f64) as i32).max(1);
                 events.push(crate::measure_repeat::atom(
@@ -3872,7 +4181,7 @@ fn compute_staff(
                     staff_index,
                     seg,
                     x,
-                    measure_ticks,
+                    measure_ticks_all,
                 ));
                 spring += seg_stretch;
                 x += natural_width;
@@ -3901,30 +4210,28 @@ fn compute_staff(
                         .skip(segment_number + 1)
                         .any(|s| s.kind == SegmentType::ChordRest);
                     if trailing {
-                        closing_bar = Some(bar_code(bar.kind));
+                        closing_bar = Some((
+                            bar_code(bar.kind),
+                            crate::barline_types::span(bar.kind, Some(bar)),
+                        ));
                     } else {
                         let bc = bar_code(bar.kind);
-                        mid_bars.push((seg, bc));
+                        mid_bars.push((seg, bc, crate::barline_types::span(bar.kind, Some(bar))));
                         // A repeat bar is wider than a thin bar: clear its
                         // full right extent, not just `bar_note_distance`.
                         let increment = { crate::barline_width::width(bc) + bar_note_distance };
                         x += increment;
                         follows_bar_line = true;
+                        // The bar line, not the header, is now the previous
+                        // element: `needsHeaderSpacingExceptions`
+                        // (`horizontalspacing.cpp:1346-1362`) no longer
+                        // applies and must not pull `x` back to the header.
+                        header_state = None;
                     }
                 }
                 continue;
             }
             let segment_staff = |track: Track| track.staff().index() == staff_index;
-            // // Port of `Segment::shortestChordRest` (`segment.cpp:2905-2921`):
-            // a staff that is not shown is not spaced. The engraver draws the
-            // visible staves only, so a hidden staff's rhythm neither creates a
-            // segment of the system nor drives its width.
-            let staff_shown = |track: Track| {
-                score
-                    .staves
-                    .get(track.staff().index())
-                    .is_none_or(|staff| staff.visible)
-            };
             if segment.kind == SegmentType::ChordRest {
                 // P1: fixed proportional spacing, one x per chord/rest segment
                 // (plan §4, stage 1; P2 replaces this with real springs). All
@@ -3969,11 +4276,15 @@ fn compute_staff(
                 let next_tick = measure
                     .segments
                     .iter()
-                    .filter(|segment| crate::timetick::is_duration_boundary(segment, score))
-                    .map(|segment| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .enumerate()
+                    .filter(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && crate::timetick::is_duration_boundary(segment, score)
+                    })
+                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
                     .filter(|&next| next > tick)
                     .min()
-                    .unwrap_or(measure.len.ticks(1920) as i32);
+                    .unwrap_or(measure_ticks_all);
                 let seg_ticks = (next_tick - tick).max(1);
                 // System-wide shortest across the shown staves, like
                 // `Segment::shortestChordRest()` used by
@@ -3982,21 +4293,11 @@ fn compute_staff(
                 // rest must not widen a segment that carries sixteenths on
                 // another staff. With no chord/rest at all, the measure's
                 // length is the initial value of that function.
-                let measure_ticks = measure.len.ticks(1920) as i32;
-                let shortest = segment
-                    .iter_elements()
-                    .filter(|(track, _)| staff_shown(*track))
-                    .filter_map(|(_, item)| match item {
-                        // // Port of `Segment::shortestChordRest`
-                        // (`segment.cpp:2905-2921`): `actualTicks()`, so a
-                        // tuplet member counts for its sounding length.
-                        SegmentItem::ChordRest(cr) => {
-                            Some(crate::voices::model_ticks(score, cr, measure_ticks).max(1))
-                        }
-                        _ => None,
-                    })
-                    .min()
-                    .unwrap_or(measure_ticks);
+                // // Port of `Segment::shortestChordRest`
+                // (`segment.cpp:2905-2921`): `actualTicks()`, so a tuplet
+                // member counts for its sounding length; copied one-bar repeat
+                // content is replaced by the repeat sign and ignored.
+                let shortest = shortest_in(segment);
                 let slope = style.measure_spacing;
                 // An annotation-only segment has no chord/rest, so
                 // `shortestChordRest()` is the measure duration and the
@@ -4007,13 +4308,17 @@ fn compute_staff(
                 let seg_stretch = if annotation_only {
                     let prev = measure.segments[..segment_number]
                         .iter()
+                        .enumerate()
                         .rev()
-                        .find(|segment| segment.kind == SegmentType::ChordRest);
+                        .find(|(index, segment)| {
+                            !ghost_flags.get(*index).copied().unwrap_or(false)
+                                && segment.kind == SegmentType::ChordRest
+                        })
+                        .map(|(_, segment)| segment);
                     if shortest == seg_ticks {
                         crate::spacing::duration_stretch(slope, seg_ticks, 480)
                     } else if let Some(prev) = prev {
-                        let prev_shortest =
-                            crate::timetick::shortest_chord_rest(score, prev, measure_ticks);
+                        let prev_shortest = shortest_in(prev);
                         let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
                         let prev_has_adjacent = prev_shortest == prev_ticks;
                         if !prev_has_adjacent && prev_shortest < shortest {
@@ -5136,7 +5441,17 @@ fn compute_staff(
                         let unchanged = shown == clef;
                         if !unchanged && !(has_clef && segment.tick == measure.start_tick) {
                             let name = clef_name(shown);
-                            let clef_x = x + CLEF_LEFT_MARGIN;
+                            let at_start = segment.tick == measure.start_tick && !seen_chordrest;
+                            let clef_x = if at_start && !first {
+                                header_style.clef_left_margin
+                            } else {
+                                x + header_style.clef_left_margin
+                            };
+                            if at_start && !first && clef_x != x {
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = clef_x;
+                                }
+                            }
                             events.push(Atom::at_segment(
                                 clef_x,
                                 AtomKind::Clef {
@@ -5147,7 +5462,8 @@ fn compute_staff(
                                 seg,
                             ));
                             let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
-                            x = clef_x + width + CLEF_KEY_RIGHT_MARGIN + SP / 10;
+                            let next = next_element_after(measure, segment_number, staff_index);
+                            x = clef_x + width + header_layout::after_clef_gap(next, &header_style);
                             repeat_anchor = repeat_anchor.max(clef_x + width);
                             if segment.tick == measure.end_tick() {
                                 end_clef = Some(EndClef {
@@ -5172,6 +5488,7 @@ fn compute_staff(
                         accidental_state.set_key(fifths);
                         if fifths != previous {
                             let naturals = key_rule.plan(previous, fifths);
+                            let at_start = segment.tick == measure.start_tick && !seen_chordrest;
                             if segment.tick == measure.start_tick {
                                 start_key = Some(StartKey {
                                     segment: seg,
@@ -5182,8 +5499,31 @@ fn compute_staff(
                                     show_courtesy: key.show_courtesy,
                                 });
                             }
+                            let key_x = if at_start {
+                                if let Some((right, is_time, is_key)) = header_state {
+                                    if is_time {
+                                        right + header_style.key_timesig_distance
+                                    } else if is_key {
+                                        right + SP
+                                    } else {
+                                        right + header_style.clef_key_distance
+                                    }
+                                } else if first {
+                                    x
+                                } else {
+                                    header_style.keysig_left_margin
+                                }
+                            } else {
+                                x
+                            };
+                            if at_start && key_x != x {
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = key_x;
+                                }
+                                x = key_x;
+                            }
                             events.push(Atom::at_segment(
-                                x,
+                                key_x,
                                 AtomKind::KeySig {
                                     fifths,
                                     prev_fifths: previous,
@@ -5192,16 +5532,20 @@ fn compute_staff(
                                 },
                                 seg,
                             ));
-                            // // Port of `styledef.cpp:241` (`keysigAccidentalDistance`):
-                            // consecutive accidentals are one glyph width plus
-                            // 0.3 sp apart; `keyTimesigDistance` follows them.
-                            let key_width = crate::key_naturals::key_width(fifths, naturals);
+                            let key_width =
+                                header_style.key_width(fifths, previous, naturals, clef);
                             if key_width > 0 {
-                                repeat_anchor =
-                                    repeat_anchor.max(x + key_width + KEYSIG_ACCIDENTAL_DISTANCE);
-                                x += key_width + KEYSIG_ACCIDENTAL_DISTANCE + KEY_TIME_DISTANCE;
-                            } else {
-                                x += KEY_TIME_DISTANCE;
+                                repeat_anchor = repeat_anchor.max(key_x + key_width);
+                                if at_start {
+                                    header_state = Some((key_x + key_width, false, true));
+                                    x = key_x + key_width;
+                                } else {
+                                    let next =
+                                        next_element_after(measure, segment_number, staff_index);
+                                    x = key_x
+                                        + key_width
+                                        + header_layout::after_key_gap(next, &header_style);
+                                }
                             }
                         }
                         has_key = true;
@@ -5214,6 +5558,7 @@ fn compute_staff(
                         let denominator = u8::try_from(time.denominator).unwrap_or(4);
                         time_denominator = denominator;
                         if time_in_force != Some((numerator, denominator, time.kind)) {
+                            let at_start = segment.tick == measure.start_tick && !seen_chordrest;
                             if segment.tick == measure.start_tick {
                                 start_time = Some(StartTime {
                                     numerator,
@@ -5222,8 +5567,30 @@ fn compute_staff(
                                     show_courtesy: time.show_courtesy,
                                 });
                             }
+                            let time_x = if at_start {
+                                if let Some((right, is_time, is_key)) = header_state {
+                                    if is_time {
+                                        right + SP
+                                    } else if is_key {
+                                        right + header_style.key_timesig_distance
+                                    } else {
+                                        right + header_style.clef_timesig_distance
+                                    }
+                                } else if first {
+                                    x
+                                } else {
+                                    header_style.timesig_left_margin
+                                }
+                            } else {
+                                x
+                            };
+                            if at_start && time_x != x {
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = time_x;
+                                }
+                            }
                             events.push(Atom::at_segment(
-                                x,
+                                time_x,
                                 AtomKind::TimeSig {
                                     numerator,
                                     denominator,
@@ -5231,12 +5598,18 @@ fn compute_staff(
                                 },
                                 seg,
                             ));
-                            // // Port of `horizontalspacing.cpp:1345-1353`: after
-                            // a system header time signature the gap is
-                            // `systemHeaderTimeSigDistance` (2 sp), not the
-                            // ordinary `barNoteDistance`.
-                            repeat_anchor = repeat_anchor.max(x + time_sig_width(time.kind));
-                            x += time_sig_width(time.kind) + time_sig_distance;
+                            let width =
+                                header_layout::time_sig_width(time.kind, numerator, denominator);
+                            repeat_anchor = repeat_anchor.max(time_x + width);
+                            if at_start {
+                                header_state = Some((time_x + width, true, false));
+                                x = time_x + width;
+                            } else {
+                                let next = next_element_after(measure, segment_number, staff_index);
+                                x = time_x
+                                    + width
+                                    + header_layout::after_time_gap(next, &header_style);
+                            }
                         }
                         time_in_force = Some((numerator, denominator, time.kind));
                         has_time = true;
@@ -5250,6 +5623,7 @@ fn compute_staff(
                                 kind: DirectionKind::Breath { glyph },
                                 x,
                                 segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                                 placement: breath.placement,
                                 measure: ordinal,
                                 offset: None,
@@ -5355,8 +5729,7 @@ fn compute_staff(
                 ));
                 x = base
                     + glyph_width(name) * SMALL_CLEF_MAG / 1024
-                    + CLEF_KEY_RIGHT_MARGIN
-                    + SP / 10;
+                    + header_layout::after_clef_gap(NextElement::BarLine, &header_style);
                 end_clef = Some(EndClef {
                     segment: seg,
                     show_courtesy: true,
@@ -5382,18 +5755,31 @@ fn compute_staff(
         let repeat_start =
             measure.start_bar_line.is_repeat_start() || last.start_bar_line.is_repeat_start();
         let repeat_end = measure.end_bar_line.is_repeat_end() || last.end_bar_line.is_repeat_end();
-        let mut start_bar = bar_code(measure.start_bar_line);
-        let mut end_bar = if mm_count > 1 || mm_rest_one {
-            measure_end_bar(last)
+        let start_kind = measure.start_bar_line;
+        let start_elem = bar_element(
+            measure,
+            staff_index,
+            &[SegmentType::StartRepeatBarLine, SegmentType::BeginBarLine],
+        );
+        let mut start_bar = bar_code(start_kind);
+        let mut start_bar_span = crate::barline_types::span(start_kind, start_elem);
+        let (mut end_bar, mut end_bar_span) = if mm_count > 1 || mm_rest_one {
+            measure_end_bar(last, staff_index)
+        } else if let Some((code, span)) = closing_bar {
+            (code, span)
         } else {
-            closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
+            let kind = measure.end_bar_line;
+            let bar = bar_element(measure, staff_index, &[SegmentType::EndBarLine]);
+            (bar_code(kind), crate::barline_types::span(kind, bar))
         };
         if mm_count > 1 || mm_rest_one {
             if repeat_end && end_bar.0 != 5 && end_bar.0 != 6 {
                 end_bar = BarCode(5);
+                end_bar_span = crate::barline_types::BarSpan::FULL;
             }
             if repeat_start && !matches!(start_bar.0, 4 | 6) {
                 start_bar = BarCode(4);
+                start_bar_span = crate::barline_types::BarSpan::FULL;
             }
         }
         let mut atom = MeasureAtom {
@@ -5407,6 +5793,8 @@ fn compute_staff(
             events,
             start_bar,
             end_bar,
+            start_bar_span,
+            end_bar_span,
             line_break,
             page_break,
             section_break,
@@ -5454,6 +5842,7 @@ fn compute_staff(
         let ends_range = position >= indices.len();
         if ends_range && atom.end_bar.0 == 1 {
             atom.end_bar = BarCode(3);
+            atom.end_bar_span = crate::barline_types::BarSpan::FULL;
         }
         crate::frames::attach(
             score,
@@ -5576,6 +5965,7 @@ pub(crate) fn inject_system_directions(
                 let time = (segment.kind == SegmentType::TimeTick)
                     .then(|| crate::timetick::anchor_at_tick(measure, &boundaries, segment.tick))
                     .flatten();
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
                 for annotation in &segment.annotations {
                     let staff = annotation.track().staff();
                     // `visible_staves` holds positions in the engraver's staff
@@ -5608,6 +5998,7 @@ pub(crate) fn inject_system_directions(
                             kind,
                             x,
                             segment: seg,
+                            tick,
                             placement,
                             measure: atom.ordinal,
                             offset: None,
@@ -5697,6 +6088,8 @@ pub fn compute_with_metrics(
     let extra =
         (semitones != 0).then(|| transposition_interval(first_key_fifths(score), semitones));
     let staffs = crate::staffs::StaffInfo::from_score_with_options(score, options);
+    let first_visible: Vec<usize> = (0..staffs.len()).collect();
+    let first_begin_bar = crate::decor::initial_barline_drawn(&staffs, &first_visible);
     let mut all: Vec<Vec<MeasureAtom>> = staffs
         .iter()
         .map(|staff| {
@@ -5708,6 +6101,7 @@ pub fn compute_with_metrics(
                 options.measure_range,
                 options.ignore_encoded_breaks,
                 options.syllabic_beams,
+                first_begin_bar,
             )
         })
         .collect();
@@ -5956,7 +6350,7 @@ mod tests {
             measure.add_segment(segment);
             score.add_measure(measure);
             let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-            let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+            let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
             atoms[0].segment_bases[1] - atoms[0].segment_bases[0]
         };
         let rest = gap(None);
@@ -5997,7 +6391,7 @@ mod tests {
             }
             score.add_measure(measure);
             let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-            let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+            let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
             atoms[0].segment_bases[1] - atoms[0].segment_bases[0]
         };
         let head = glyph_width("noteheadBlack");
@@ -6046,7 +6440,16 @@ mod tests {
         }
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, first.index(), None, metrics, None, false, true);
+        let atoms = compute_staff(
+            &score,
+            first.index(),
+            None,
+            metrics,
+            None,
+            false,
+            true,
+            false,
+        );
         let stretch =
             crate::spacing::duration_stretch(score.engraving.style.measure_spacing, 60, 480);
         assert_eq!(
@@ -6101,7 +6504,7 @@ mod tests {
         }
         let style = &score.engraving.style;
         let metrics = TextMetrics::from_style(style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         assert_eq!(
             atoms[1].segment_bases[0],
             (style.bar_note_distance_sp * SP as f64) as i32,
@@ -6360,7 +6763,7 @@ mod tests {
         ));
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         let em = metrics.lyric_em;
         let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
         let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
@@ -6410,7 +6813,7 @@ mod tests {
         ));
         score.add_measure(second);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         let em = metrics.lyric_em;
         let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
         let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
@@ -6464,8 +6867,26 @@ mod tests {
             score
         };
         let metrics = TextMetrics::from_style(&score_with(true).engraving.style, 1.0);
-        let plain = compute_staff(&score_with(false), 0, None, metrics, None, false, true);
-        let with_lyrics = compute_staff(&score_with(true), 0, None, metrics, None, false, true);
+        let plain = compute_staff(
+            &score_with(false),
+            0,
+            None,
+            metrics,
+            None,
+            false,
+            true,
+            false,
+        );
+        let with_lyrics = compute_staff(
+            &score_with(true),
+            0,
+            None,
+            metrics,
+            None,
+            false,
+            true,
+            false,
+        );
         let plain_gap = plain[0].segment_bases[1] - plain[0].segment_bases[0];
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
@@ -6633,7 +7054,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         assert!(
             atoms[0]
                 .events
@@ -6669,7 +7090,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         let atom = &atoms[0];
         let right = atom
             .events
@@ -6747,7 +7168,7 @@ mod tests {
         score.add_measure(measure);
 
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         // The MMRest itself opens in F: its system header must stay F.
         assert_eq!(atoms[1].clef, ClefType::F);
         // The trailing G clef is drawn at the MMRest end...
@@ -7271,7 +7692,7 @@ mod tests {
         measure.add_segment(segment);
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         let chords: Vec<_> = atoms[0]
             .events
             .iter()
@@ -7496,7 +7917,7 @@ mod tests {
         }
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
+        let atoms = compute_staff(&score, 0, None, metrics, None, false, true, false);
         atoms[0].segment_bases[2] - atoms[0].segment_bases[1]
     }
 
@@ -7809,12 +8230,28 @@ mod tests {
         measure.segments[0].set_element(Track::new(sparse, 0), SegmentItem::ChordRest(cr));
         score.add_measure(measure);
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
-        let running_bases =
-            compute_staff(&score, running.index(), None, metrics, None, false, true)[0]
-                .segment_bases
-                .clone();
-        let sparse_bases = compute_staff(&score, sparse.index(), None, metrics, None, false, true)
-            [0]
+        let running_bases = compute_staff(
+            &score,
+            running.index(),
+            None,
+            metrics,
+            None,
+            false,
+            true,
+            false,
+        )[0]
+        .segment_bases
+        .clone();
+        let sparse_bases = compute_staff(
+            &score,
+            sparse.index(),
+            None,
+            metrics,
+            None,
+            false,
+            true,
+            false,
+        )[0]
         .segment_bases
         .clone();
         assert!(sparse_bases.len() > 1);

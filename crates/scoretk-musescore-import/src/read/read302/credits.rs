@@ -88,6 +88,15 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
                 continue;
             }
         }
+        if version < 470 && name.contains("FrameRound") {
+            if let Ok(raw) = child.trimmed_text().parse::<f64>() {
+                style.set_value(
+                    name,
+                    &format!("{}", StyleSettings::convert_pre470_frame_radius(raw)),
+                );
+                continue;
+            }
+        }
         match (name, child.attr("y")) {
             (
                 name @ ("lyricsPosBelow"

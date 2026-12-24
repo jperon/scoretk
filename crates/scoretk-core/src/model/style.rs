@@ -301,6 +301,36 @@ pub struct StyleSettings {
     /// Edge-to-edge gap between the thick bar-line stroke and the thin one
     /// (`Sid::endBarDistance`, 0.37 sp).
     pub end_bar_distance_sp: f64,
+    /// Width of a thin bar line (`Sid::barWidth`, 0.18 sp; 0.16 in the
+    /// 1.x–3.01 legacy defaults, `legacy-style-defaults-v{1,2,3}.mss:69`).
+    pub bar_width_sp: f64,
+    /// Left margin of a header clef (`Sid::clefLeftMargin`, 0.75 sp,
+    /// `styledef.cpp:174`).
+    pub clef_left_margin_sp: f64,
+    /// Left margin of a key signature (`Sid::keysigLeftMargin`, 0.5 sp,
+    /// `styledef.cpp:175`).
+    pub keysig_left_margin_sp: f64,
+    /// Left margin of a time signature (`Sid::timesigLeftMargin`, 0.63 sp,
+    /// `styledef.cpp:178`).
+    pub timesig_left_margin_sp: f64,
+    /// Clef → note/rest padding (`Sid::clefKeyRightMargin`, 0.8 sp,
+    /// `styledef.cpp:180`, `paddingtable.cpp:116-120`), not clef → key.
+    pub clef_key_right_margin_sp: f64,
+    /// Clef → key-signature padding (`Sid::clefKeyDistance`, 0.75 sp,
+    /// `styledef.cpp:181`, `paddingtable.cpp:124`).
+    pub clef_key_distance_sp: f64,
+    /// Clef → time-signature padding (`Sid::clefTimesigDistance`, 1.0 sp,
+    /// `styledef.cpp:182`, `paddingtable.cpp:125`).
+    pub clef_timesig_distance_sp: f64,
+    /// Key signature → time-signature padding (`Sid::keyTimesigDistance`,
+    /// 1.0 sp, `styledef.cpp:183`, `paddingtable.cpp:147`).
+    pub key_timesig_distance_sp: f64,
+    /// Gap between two key-signature accidentals (`Sid::keysigAccidentalDistance`,
+    /// 0.3 sp; doubled when the signs differ, `tlayout.cpp:3367-3397`).
+    pub keysig_accidental_distance_sp: f64,
+    /// Gap between two cancellation naturals (`Sid::keysigNaturalDistance`,
+    /// 0.4 sp, `tlayout.cpp:3372-3374`).
+    pub keysig_natural_distance_sp: f64,
     /// Printable width in inches (`pagePrintableWidth`, 180 mm by default;
     /// 190 mm with the legacy margins). The pages of some corpus files
     /// override it independently of the margins.
@@ -378,6 +408,10 @@ pub struct StyleSettings {
     /// `rehearsalMarkMinDistance`).
     pub rehearsal_mark_frame_padding_sp: f64,
     pub rehearsal_mark_frame_width_sp: f64,
+    /// Corner radius of the rehearsal-mark frame (`rehearsalMarkFrameRound`,
+    /// 0 sp in 4.7.4, `styledef.cpp:1372`; legacy files wrote it in raster
+    /// units, see `style_legacy.rs`).
+    pub rehearsal_mark_frame_round_sp: f64,
     pub rehearsal_mark_min_distance_sp: f64,
     /// Point size of the lyric style (`lyricsOddFontSize`, 10 pt) and
     /// whether it follows the staff space (`lyricsOddFontSpatiumDependent`,
@@ -687,6 +721,17 @@ impl StyleSettings {
             system_header_distance_sp: 2.5,
             end_bar_width_sp: 0.55,
             end_bar_distance_sp: 0.37,
+            // `styledef.cpp:144,174-175,178-183,253-254`.
+            bar_width_sp: 0.18,
+            clef_left_margin_sp: 0.75,
+            keysig_left_margin_sp: 0.5,
+            timesig_left_margin_sp: 0.63,
+            clef_key_right_margin_sp: 0.8,
+            clef_key_distance_sp: 0.75,
+            clef_timesig_distance_sp: 1.0,
+            key_timesig_distance_sp: 1.0,
+            keysig_accidental_distance_sp: 0.3,
+            keysig_natural_distance_sp: 0.4,
             page_printable_width_in: if legacy { 190.0 / 25.4 } else { 180.0 / 25.4 },
             enable_indentation_on_first_system: !legacy,
             first_system_indentation_sp: 5.0,
@@ -721,6 +766,7 @@ impl StyleSettings {
             // `styledef.cpp:1370,1371,1379`.
             rehearsal_mark_frame_padding_sp: 0.5,
             rehearsal_mark_frame_width_sp: 0.16,
+            rehearsal_mark_frame_round_sp: 0.0,
             rehearsal_mark_min_distance_sp: 0.5,
             // `styledef.cpp:104,106`: 10 pt, spatium-dependent.
             lyrics_font_size: 10.0,
@@ -911,6 +957,24 @@ impl StyleSettings {
             }
             "endBarWidth" => Self::set_positive(&mut self.end_bar_width_sp, value),
             "endBarDistance" => Self::set_positive(&mut self.end_bar_distance_sp, value),
+            "barWidth" => Self::set_positive(&mut self.bar_width_sp, value),
+            "clefLeftMargin" => Self::set_positive(&mut self.clef_left_margin_sp, value),
+            "keysigLeftMargin" => Self::set_positive(&mut self.keysig_left_margin_sp, value),
+            "timesigLeftMargin" => Self::set_positive(&mut self.timesig_left_margin_sp, value),
+            "clefKeyRightMargin" => {
+                Self::set_positive(&mut self.clef_key_right_margin_sp, value);
+            }
+            "clefKeyDistance" => Self::set_positive(&mut self.clef_key_distance_sp, value),
+            "clefTimesigDistance" => {
+                Self::set_positive(&mut self.clef_timesig_distance_sp, value);
+            }
+            "keyTimesigDistance" => Self::set_positive(&mut self.key_timesig_distance_sp, value),
+            "keysigAccidentalDistance" => {
+                Self::set_positive(&mut self.keysig_accidental_distance_sp, value);
+            }
+            "keysigNaturalDistance" => {
+                Self::set_positive(&mut self.keysig_natural_distance_sp, value);
+            }
             "staffDistance" => Self::set_positive(&mut self.staff_distance_sp, value),
             "akkoladeDistance" => Self::set_positive(&mut self.akkolade_distance_sp, value),
             "minSystemDistance" => Self::set_positive(&mut self.min_system_distance_sp, value),
@@ -951,6 +1015,11 @@ impl StyleSettings {
             }
             "rehearsalMarkFrameWidth" => {
                 Self::set_number(&mut self.rehearsal_mark_frame_width_sp, value);
+            }
+            "rehearsalMarkFrameRound" => {
+                if let Ok(v) = value.trim().parse::<f64>() {
+                    self.rehearsal_mark_frame_round_sp = v.max(0.0);
+                }
             }
             "rehearsalMarkMinDistance" => {
                 Self::set_number(&mut self.rehearsal_mark_min_distance_sp, value);
@@ -1408,11 +1477,13 @@ mod tests {
         style.set_value("tempoMusicalSymbolSize", "16");
         style.set_value("rehearsalMarkFontSize", "11");
         style.set_value("rehearsalMarkFontStyle", "0");
+        style.set_value("rehearsalMarkFrameRound", "0.25");
         assert_eq!(style.tempo_font_size, 10.0);
         assert_eq!(style.tempo_font_style, 3);
         assert_eq!(style.tempo_musical_symbol_size, 16.0);
         assert_eq!(style.rehearsal_mark_font_size, 11.0);
         assert_eq!(style.rehearsal_mark_font_style, 0);
+        assert_eq!(style.rehearsal_mark_frame_round_sp, 0.25);
     }
 
     #[test]

@@ -46,6 +46,7 @@ use crate::atoms::{
 use crate::direction_offset::{free_text_style_y, DirectionOffset};
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled, stem_left};
+use crate::header_layout::HeaderStyle;
 use crate::rests::{plan_rest_merges, plan_rest_offsets};
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
@@ -154,6 +155,9 @@ pub struct PageSpec {
     /// `rehearsalMarkMinDistance` 0.5 sp.
     pub rehearsal_mark_frame_padding: i32,
     pub rehearsal_mark_frame_width: i32,
+    /// Corner radius of the rehearsal-mark frame (`rehearsalMarkFrameRound`,
+    /// `styledef.cpp:1372`: 0 in 4.7.4, `0.403` sp in 1.x–3.01).
+    pub rehearsal_mark_frame_round: i32,
     pub rehearsal_mark_min_distance: i32,
     /// // Port of `styledef.cpp:527` (`mmRestNumberPos` -0.5 sp): the ink
     /// centre of the MMRest number relative to the rest's middle-line origin
@@ -337,6 +341,18 @@ pub struct PageSpec {
     pub system_header_time_sig_distance: i32,
     pub end_bar_width: i32,
     pub end_bar_distance: i32,
+    /// Header margins and padding table distances (`styledef.cpp:144,174-183,
+    /// 253-254`, `paddingtable.cpp:116-160`).
+    pub bar_width: i32,
+    pub clef_left_margin: i32,
+    pub keysig_left_margin: i32,
+    pub timesig_left_margin: i32,
+    pub clef_key_right_margin: i32,
+    pub clef_key_distance: i32,
+    pub clef_timesig_distance: i32,
+    pub key_timesig_distance: i32,
+    pub keysig_accidental_distance: i32,
+    pub keysig_natural_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -386,6 +402,7 @@ impl Default for PageSpec {
             skyline_clearance: SP / 4,
             rehearsal_mark_frame_padding: SP / 2,
             rehearsal_mark_frame_width: (16 * SP) / 100,
+            rehearsal_mark_frame_round: 0,
             rehearsal_mark_min_distance: SP / 2,
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
@@ -461,6 +478,16 @@ impl Default for PageSpec {
             system_header_time_sig_distance: 2 * SP,
             end_bar_width: 563,    // 0.55 sp, `styledef.cpp:147`
             end_bar_distance: 379, // 0.37 sp, `styledef.cpp:149`
+            bar_width: 184,        // 0.18 sp, `styledef.cpp:144`
+            clef_left_margin: 768, // 0.75 sp, `styledef.cpp:174`
+            keysig_left_margin: 512,
+            timesig_left_margin: 645,
+            clef_key_right_margin: 819,
+            clef_key_distance: 768,
+            clef_timesig_distance: 1024,
+            key_timesig_distance: 1024,
+            keysig_accidental_distance: 307,
+            keysig_natural_distance: 410,
         }
     }
 }
@@ -625,6 +652,7 @@ impl PageSpec {
             rehearsal_mark_frame_padding: (style.rehearsal_mark_frame_padding_sp * SP as f64)
                 as i32,
             rehearsal_mark_frame_width: (style.rehearsal_mark_frame_width_sp * SP as f64) as i32,
+            rehearsal_mark_frame_round: (style.rehearsal_mark_frame_round_sp * SP as f64) as i32,
             rehearsal_mark_min_distance: (style.rehearsal_mark_min_distance_sp * SP as f64) as i32,
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
@@ -729,6 +757,17 @@ impl PageSpec {
                 .round() as i32,
             end_bar_width: (style.end_bar_width_sp * SP as f64).round() as i32,
             end_bar_distance: (style.end_bar_distance_sp * SP as f64).round() as i32,
+            bar_width: (style.bar_width_sp * SP as f64).round() as i32,
+            clef_left_margin: (style.clef_left_margin_sp * SP as f64).round() as i32,
+            keysig_left_margin: (style.keysig_left_margin_sp * SP as f64).round() as i32,
+            timesig_left_margin: (style.timesig_left_margin_sp * SP as f64).round() as i32,
+            clef_key_right_margin: (style.clef_key_right_margin_sp * SP as f64).round() as i32,
+            clef_key_distance: (style.clef_key_distance_sp * SP as f64).round() as i32,
+            clef_timesig_distance: (style.clef_timesig_distance_sp * SP as f64).round() as i32,
+            key_timesig_distance: (style.key_timesig_distance_sp * SP as f64).round() as i32,
+            keysig_accidental_distance: (style.keysig_accidental_distance_sp * SP as f64).round()
+                as i32,
+            keysig_natural_distance: (style.keysig_natural_distance_sp * SP as f64).round() as i32,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -2354,6 +2393,7 @@ pub(crate) fn measure_header_end(
     events: &[(i32, &Atom)],
     offset: usize,
     left: i32,
+    style: &HeaderStyle,
 ) -> i32 {
     let mut end = left;
     for (index, event) in atom.events.iter().enumerate() {
@@ -2366,15 +2406,7 @@ pub(crate) fn measure_header_end(
         let x = events
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
-        let ink = crate::open_ends::header_element_width(event);
-        // The spacing after a key signature keeps its trailing accidental gap;
-        // the ink width itself (open ends) does not (`getMeasureStartEndPos`,
-        // `measurelayout.cpp:1396-1443`).
-        let width = match event.kind {
-            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
-            _ => ink,
-        };
-        end = end.max(x + width);
+        end = end.max(x + crate::header_layout::element_width(event, style));
     }
     end
 }
@@ -2407,8 +2439,11 @@ fn place_measure(
     skip_rests: &[bool],
     mag: i32,
     next_start_bar: crate::atoms::BarCode,
+    next_start_span: crate::barline_types::BarSpan,
+    multi_staff: bool,
     mm_rest_number: MmRestNumber,
 ) -> i32 {
+    let header_style = HeaderStyle::from_page(spec);
     for (index, event) in atom.events.iter().enumerate() {
         // A zero-line carrier (LilyPond `ChordNames` without a `Staff`) keeps
         // its segment x positions, so the harmonies stay on their grid, but
@@ -2439,8 +2474,14 @@ fn place_measure(
             left + grid.end() - grid.bar
         };
         // C and cut C need the staff's line count; digits go to `place_event`.
-        if let AtomKind::TimeSig { time_type, .. } = event.kind {
-            if crate::timesig::place_symbol(out, time_type, lines, absolute_x, system_y) {
+        if let AtomKind::TimeSig {
+            numerator,
+            denominator,
+            time_type,
+        } = event.kind
+        {
+            let left = crate::header_layout::time_sig_left(time_type, numerator, denominator);
+            if crate::timesig::place_symbol(out, time_type, lines, absolute_x - left, system_y) {
                 continue;
             }
         }
@@ -2449,7 +2490,7 @@ fn place_measure(
             event,
             absolute_x,
             right,
-            measure_header_end(atom, events, event_offset, left),
+            measure_header_end(atom, events, event_offset, left, &header_style),
             left + grid.end() - grid.bar,
             system_y,
             atom.mm_rest_count,
@@ -2478,10 +2519,19 @@ fn place_measure(
     // A text-only carrier has no bar lines: LilyPond engraves just the
     // chord-name line (`ly/engraver-init.ly:705-721`).
     if lines > 0 {
-        for &(segment, code) in &atom.mid_bars {
+        for &(segment, code, span) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
             let right = x + crate::barline_width::width(code);
-            place_barline(out, code, right, system_y, bar_height, draw_bar_strokes);
+            crate::barline_types::place_barline(
+                out,
+                code,
+                right,
+                system_y,
+                bar_height,
+                draw_bar_strokes,
+                span,
+                multi_staff,
+            );
         }
     }
     // // Port of `tdraw.cpp` bar-line drawing: thin lines use the style width,
@@ -2491,158 +2541,39 @@ fn place_measure(
     let trailer_width = atom.trailer.map_or(0, |trailer| trailer.width);
     let bar_x = left + grid.end() - trailer_width;
     if lines > 0 {
-        place_trailer(out, atom, lines, bar_x, system_y);
+        place_trailer(
+            out,
+            atom,
+            lines,
+            bar_x,
+            system_y,
+            &HeaderStyle::from_page(spec),
+        );
         // A start-repeat on the next measure is the same bar line as this
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
-        let (end_bar, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
+        let (end_bar, span, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
             let width = crate::barline_width::width(next_start_bar);
-            (next_start_bar, bar_x + width)
+            (next_start_bar, next_start_span, bar_x + width)
         } else {
-            (atom.end_bar, bar_x)
+            (atom.end_bar, atom.end_bar_span, bar_x)
         };
-        place_barline(out, end_bar, right, system_y, bar_height, draw_bar_strokes);
+        crate::barline_types::place_barline(
+            out,
+            end_bar,
+            right,
+            system_y,
+            bar_height,
+            draw_bar_strokes,
+            span,
+            multi_staff,
+        );
     }
     grid.end()
 }
 
-/// `y` is the top line of the staff being laid out, `height` the span of the
-/// bar-line group: only the group's first staff emits the shared strokes, but
-/// every staff emits its own repeat dots (MuseScore's `drawDots` is per staff).
-fn place_barline(
-    out: &mut DisplayList,
-    code: crate::atoms::BarCode,
-    // Right edge of the bar line: the end of the measure it belongs to.
-    right: i32,
-    y: i32,
-    height: i32,
-    draw_strokes: bool,
-) {
-    let thin = THIN_BARLINE_WIDTH;
-    let stroke = |out: &mut DisplayList, left: i32, width: i32| {
-        if draw_strokes {
-            out.push(DisplayItem::rect(ItemKind::BarLine, left, y, width, height));
-        }
-    };
-    let left = right - crate::barline_width::width(code);
-    match code.0 {
-        1 => stroke(out, left, thin),
-        2 => {
-            stroke(out, left, thin);
-            stroke(out, right - thin, thin);
-        }
-        // // Port of `tdraw.cpp:752-805`: thin stroke, `endBarDistance`,
-        // thick stroke.
-        3 => {
-            stroke(out, left, thin);
-            stroke(out, right - THICK_BARLINE_WIDTH, THICK_BARLINE_WIDTH);
-        }
-        // // Port of `tdraw.cpp`'s `draw(BarLine*)` cases START_REPEAT,
-        // END_REPEAT and END_START_REPEAT. `barlineSeparation` and
-        // `repeatBarlineDotSeparation` are edge-to-edge gaps, not offsets
-        // between stroke centres: applying them centre-to-centre glued the
-        // thick stroke to the thin one and the dots to the thin stroke.
-        4..=6 => {
-            // `place_repeat_barline` is anchored on a stroke centre: the
-            // thick one for `|:`, the first thin one for `:|` and `:|:`.
-            let anchor = if code.0 == 4 {
-                left + THICK_BARLINE_WIDTH / 2
-            } else {
-                let dot_width = crate::atoms::glyph_width("repeatDot");
-                left + dot_width + REPEAT_DOT_SEPARATION + thin / 2
-            };
-            place_repeat_barline(out, code.0, anchor, y, height, draw_strokes);
-        }
-        _ => {}
-    }
-}
-
-/// Draws one repeat bar line (`|:`, `:|`, `:|:`) with MuseScore's geometry.
-///
-/// // Port of `tdraw.cpp:draw(BarLine*)` (+ `drawDots`): the thick stroke is
-/// `endBarWidth` (0.55 sp), the thin one `barWidth` (0.18 sp), and both gaps
-/// (`barlineSeparation`, `repeatBarlineDotSeparation`) are 0.37 sp measured
-/// between ink edges. `x` is the anchor: the thick stroke's centre for `|:`,
-/// the left thin stroke's centre for `:|` and `:|:`. `y` is this staff's own
-/// top line: the strokes span the group, but each staff draws its dots in its
-/// own 2nd and 3rd interline spaces, including in a PianoStaff or a small
-/// staff (`drawDots` is called once per staff of the span).
-fn place_repeat_barline(
-    out: &mut DisplayList,
-    code: u8,
-    x: i32,
-    y: i32,
-    height: i32,
-    draw_strokes: bool,
-) {
-    let thin = THIN_BARLINE_WIDTH;
-    let thick = THICK_BARLINE_WIDTH;
-    let sep = BARLINE_SEPARATION;
-    let dot_sep = REPEAT_DOT_SEPARATION;
-    let dot_glyph = glyph_index("repeatDot").unwrap_or(0);
-    // SMuFL `repeatDot` has bbox [0,-53,104,53]: 104 font units = 0.416 sp.
-    let dot_width = glyph("repeatDot").map_or(2 * thin, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
-
-    let stroke = |out: &mut DisplayList, centre: i32, width: i32| {
-        if draw_strokes {
-            out.push(DisplayItem::rect(
-                ItemKind::BarLine,
-                centre - width / 2,
-                y,
-                width,
-                height,
-            ));
-        }
-    };
-    // `drawDots`: for a five-line staff the two glyphs are centred at 1.5 sp
-    // and 2.5 sp, i.e. the 2nd and 3rd spaces, ±0.5 sp from the middle line.
-    // The staff magnitude is applied later to this staff's item range, so the
-    // unscaled centres stay in the spaces of a reduced-size staff too.
-    let dots = |out: &mut DisplayList, left_edge: i32| {
-        let centre = y + STAFF_HEIGHT / 2;
-        for dot_y in [centre - SP / 2, centre + SP / 2] {
-            out.push(DisplayItem::glyph(
-                ItemKind::BarLine,
-                dot_glyph,
-                left_edge,
-                dot_y,
-            ));
-        }
-    };
-
-    match code {
-        // thick — thin — dots
-        4 => {
-            let thick_centre = x;
-            let thin_centre = thick_centre + thick / 2 + sep + thin / 2;
-            stroke(out, thick_centre, thick);
-            stroke(out, thin_centre, thin);
-            dots(out, thin_centre + thin / 2 + dot_sep);
-        }
-        // dots — thin — thick [— thin — dots]
-        5 | 6 => {
-            let thin_centre = x;
-            let thick_centre = thin_centre + thin / 2 + sep + thick / 2;
-            dots(out, thin_centre - thin / 2 - dot_sep - dot_width);
-            stroke(out, thin_centre, thin);
-            stroke(out, thick_centre, thick);
-            if code == 6 {
-                let right_thin = thick_centre + thick / 2 + sep + thin / 2;
-                stroke(out, right_thin, thin);
-                dots(out, right_thin + thin / 2 + dot_sep);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// SMuFL key-signature positions, in half-space line units (top line = 0).
-///
-/// // Port of `tlayout.cpp:3443` (`ClefInfo::lines(clef)`) and
-/// `tdraw.cpp:2106-2113` (`y = ks.line * step`, `step = spatium / 2`): the
-/// fourteen positions depend on the clef in force, in sharp order then flat
-/// order. The former table hardcoded the G row for every clef (and had `0`
-/// instead of `7` for its seventh flat).
+/// Draws a key signature from the shared [`crate::key_layout::layout`].
+#[allow(clippy::too_many_arguments)] // page-local helper: run, origin and style
 fn place_key_sig(
     out: &mut DisplayList,
     fifths: i8,
@@ -2651,61 +2582,17 @@ fn place_key_sig(
     clef: ClefType,
     x: i32,
     y: i32,
+    style: &HeaderStyle,
 ) {
-    let lines = crate::clef::key_signature_lines(clef);
-    let sharp_line = |index: usize| i32::from(lines[index.min(6)]);
-    let flat_line = |index: usize| i32::from(lines[7 + index.min(6)]);
-    // // Port of `tlayout.cpp:3503-3606` (`TLayout::layoutKeySig`): the
-    // naturals come from the previous key (`t2 > 0 ? sharp : flat` lines),
-    // before or after the new accidentals according to the style, and only
-    // those not already used by the new key. `copypaste_parts` measure 3
-    // goes from four sharps back to C: four naturals.
-    let draw_naturals = |out: &mut DisplayList, mut gx: i32| -> i32 {
-        for index in 0..7 {
-            if naturals.bits & (1 << index) != 0 {
-                let line = if prev_fifths > 0 {
-                    sharp_line(index)
-                } else {
-                    flat_line(index)
-                };
-                let width = cancel_glyph(out, line, gx, y);
-                gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
-            }
-        }
-        gx
-    };
-    let draw_accidentals = |out: &mut DisplayList, mut gx: i32| -> i32 {
-        let count = fifths.unsigned_abs().min(7) as usize;
-        for index in 0..count {
-            let (line, name) = if fifths > 0 {
-                (sharp_line(index), "accidentalSharp")
-            } else {
-                (flat_line(index), "accidentalFlat")
-            };
-            out.glyph(ItemKind::Accidental, name, gx, y + line * HALF_SP);
-            // // Port of `styledef.cpp:241` (`keysigAccidentalDistance` 0.3 sp):
-            // one SMuFL glyph width plus a fixed gap between accidentals.
-            let width = glyph(name)
-                .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-                .unwrap_or(SP);
-            gx += width + KEYSIG_ACCIDENTAL_DISTANCE;
-        }
-        gx
-    };
-    if naturals.before {
-        let gx = draw_naturals(out, x);
-        let _ = draw_accidentals(out, gx);
-    } else {
-        let gx = draw_accidentals(out, x);
-        let _ = draw_naturals(out, gx);
+    let run = style.key_layout(fifths, prev_fifths, naturals, clef);
+    for sign in run.symbols {
+        out.glyph(
+            ItemKind::Accidental,
+            sign.glyph,
+            x + sign.x,
+            y + sign.line * HALF_SP,
+        );
     }
-}
-fn cancel_glyph(out: &mut DisplayList, line: i32, x: i32, y: i32) -> i32 {
-    let name = "accidentalNatural";
-    out.glyph(ItemKind::Accidental, name, x, y + line * HALF_SP);
-    glyph(name)
-        .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-        .unwrap_or(SP)
 }
 
 /// SMuFL name of one decimal digit (`timeSigSymIdsFromString`,
@@ -2788,7 +2675,14 @@ pub(crate) fn time_sig_ink_width(time: crate::courtesy::StartTime) -> i32 {
 
 /// Courtesy key and time signatures, `left` being the right edge of the bar
 /// line (see `courtesy`).
-fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32, y: i32) {
+fn place_trailer(
+    out: &mut DisplayList,
+    atom: &MeasureAtom,
+    lines: u8,
+    left: i32,
+    y: i32,
+    style: &HeaderStyle,
+) {
     let Some(trailer) = atom.trailer else {
         return;
     };
@@ -2802,13 +2696,16 @@ fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32
             key.prev_fifths,
             key.naturals,
             key.clef,
-            left + crate::style::KEYSIG_LEFT_MARGIN,
+            left + style.keysig_left_margin,
             y,
+            style,
         );
     }
     if let Some(time) = trailer.time {
         let x = left + trailer.time_x;
-        if !crate::timesig::place_symbol(out, time.time_type, lines, x, y) {
+        let left_bearing =
+            crate::header_layout::time_sig_left(time.time_type, time.numerator, time.denominator);
+        if !crate::timesig::place_symbol(out, time.time_type, lines, x - left_bearing, y) {
             place_time_sig(out, time.numerator, time.denominator, x, y);
         }
     }
@@ -2821,6 +2718,11 @@ fn place_trailer(out: &mut DisplayList, atom: &MeasureAtom, lines: u8, left: i32
 /// (`timeSigNormalNumDist`) is zero by default (`styledef.cpp:203`).
 /// The old code skipped values above 9, leaving a lone "8" for 12/8.
 fn place_time_sig(out: &mut DisplayList, numerator: u8, denominator: u8, x: i32, y: i32) {
+    let x = x - crate::header_layout::time_sig_left(
+        scoretk_core::model::TimeSigType::Normal,
+        numerator,
+        denominator,
+    );
     let (num_width, num_height) = time_sig_rect(u32::from(numerator));
     let (den_width, den_height) = time_sig_rect(u32::from(denominator));
     let middle = 2 * SP; // five lines, line distance 1 (`tlayout.cpp:6097`)
@@ -4109,7 +4011,16 @@ fn place_event(
             prev_fifths,
             naturals,
             clef,
-        } => place_key_sig(out, fifths, prev_fifths, naturals, clef, x, y),
+        } => place_key_sig(
+            out,
+            fifths,
+            prev_fifths,
+            naturals,
+            clef,
+            x,
+            y,
+            &HeaderStyle::from_page(spec),
+        ),
         AtomKind::TimeSig {
             numerator,
             denominator,
@@ -5191,9 +5102,23 @@ fn place_directions(
         let mut drawn_baseline: Option<i32> = None;
         // A figured bass takes room by its line boxes, not by its ink.
         let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-        let x = match direction.time {
+        let segment_x = match direction.time {
             Some(anchor) => crate::timetick::shared_x(&grids[measure], &anchor, measure_x),
             None => shared_segment_x(direction.x, direction.segment, &grids[measure], measure_x),
+        };
+        let x = if matches!(direction.kind, DirectionKind::RehearsalMark { .. }) {
+            crate::rehearsal_mark::anchor_x(
+                atom,
+                direction,
+                events,
+                event_offset,
+                measure_x,
+                measure == 0,
+                &HeaderStyle::from_page(spec),
+            )
+            .unwrap_or(segment_x)
+        } else {
+            segment_x
         };
         match &direction.kind {
             DirectionKind::Dynamic {
@@ -5303,8 +5228,14 @@ fn place_directions(
                 let centre = match anchor {
                     crate::atoms::FermataAnchor::Offset(dx) => x + staff_len(*dx, staff_mag),
                     crate::atoms::FermataAnchor::MeasureRest => {
-                        let header = measure_header_end(atom, events, event_offset, measure_x)
-                            .max(measure_x);
+                        let header = measure_header_end(
+                            atom,
+                            events,
+                            event_offset,
+                            measure_x,
+                            &HeaderStyle::from_page(spec),
+                        )
+                        .max(measure_x);
                         (header + measure_x + grids[measure].end() - grids[measure].bar) / 2
                     }
                 } + offset.dx(staff_mag);
@@ -5468,56 +5399,22 @@ fn place_directions(
                     }
                 };
                 let frame_width = frame_part(spec.rehearsal_mark_frame_width);
-                if *frame == RehearsalFrame::Rectangle && frame_width > 0 {
-                    let ink = bbox_of_items(&out.items[start..], out);
-                    let pad = frame_part(spec.rehearsal_mark_frame_padding);
-                    let stroke = frame_width;
-                    let (mut x0, y0, mut x1, y1) = match ink {
-                        Some((x0, y0, x1, y1)) => (
-                            x0 - pad - stroke,
-                            y0 - pad - stroke,
-                            x1 + pad + stroke,
-                            y1 + pad + stroke,
-                        ),
-                        None => continue,
-                    };
-                    if y1 - y0 > x1 - x0 {
-                        let extra = (y1 - y0 - (x1 - x0)) / 2;
-                        x0 -= extra;
-                        x1 += extra;
-                    }
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y0,
-                        x1 - x0,
-                        stroke,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y1 - stroke,
-                        x1 - x0,
-                        stroke,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x0,
-                        y0,
-                        stroke,
-                        y1 - y0,
-                    ));
-                    out.push(DisplayItem::rect(
-                        ItemKind::RehearsalMark,
-                        x1 - stroke,
-                        y0,
-                        stroke,
-                        y1 - y0,
-                    ));
-                    last_mark = Some((direction.measure, direction.segment, x1, baseline));
+                let pad = frame_part(spec.rehearsal_mark_frame_padding);
+                let frame_round = if *frame == RehearsalFrame::Circle {
+                    0
                 } else {
-                    last_mark = None;
-                }
+                    frame_part(spec.rehearsal_mark_frame_round)
+                };
+                let ink = bbox_of_items(&out.items[start..], out);
+                let right = crate::rehearsal_mark::draw_frame(
+                    out,
+                    *frame,
+                    ink,
+                    pad,
+                    frame_width,
+                    frame_round,
+                );
+                last_mark = right.map(|x1| (direction.measure, direction.segment, x1, baseline));
                 // Deliberate departure from MuseScore for e-reader
                 // readability: a tempo anchored on a multi-measure rest can
                 // overflow the compressed rest and run under this mark.
@@ -5957,7 +5854,8 @@ pub fn build_page_with_skylines(
             let mut time_sig = false;
             for &staff_index in visible {
                 if let Some(atom) = atoms.get(staff_index).and_then(|all| all.get(system.first)) {
-                    let (end, is_time) = crate::start_repeat::header_end(atom);
+                    let (end, is_time) =
+                        crate::start_repeat::header_end(atom, &HeaderStyle::from_page(spec));
                     header_end = header_end.max(end);
                     time_sig |= is_time;
                 }
@@ -6069,6 +5967,7 @@ pub fn build_page_with_skylines(
                     true,
                 ),
             };
+            let multi_staff = span.is_some_and(|&(first, last)| last > first);
             let y = sy
                 + staff_offsets_local
                     .get(position)
@@ -6122,8 +6021,14 @@ pub fn build_page_with_skylines(
             if staff_atoms[system.first].start_bar.0 == 4 {
                 start_repeat_x[position] = common_start_repeat.or_else(|| {
                     Some(
-                        measure_header_end(&staff_atoms[system.first], &events, 0, music_left)
-                            .max(music_left),
+                        measure_header_end(
+                            &staff_atoms[system.first],
+                            &events,
+                            0,
+                            music_left,
+                            &HeaderStyle::from_page(spec),
+                        )
+                        .max(music_left),
                     )
                 });
             }
@@ -6166,20 +6071,28 @@ pub fn build_page_with_skylines(
                 // A start repeat after a frame has no preceding bar line to
                 // merge with: draw it at the measure's left edge.
                 if measure > 0 && grids[measure].lead > 0 && atom.start_bar.0 > 1 {
-                    place_barline(
+                    crate::barline_types::place_barline(
                         &mut out,
                         atom.start_bar,
                         x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(atom.start_bar),
                         y,
                         bar_height,
                         draw_bar_strokes,
+                        atom.start_bar_span,
+                        multi_staff,
                     );
                 }
                 if atom.mm_rest_count <= 1 && !atom.mm_rest_one {
                     crate::rests::plan_full_measure_rest(
                         &events,
                         event_offset..event_offset + atom.events.len(),
-                        measure_header_end(atom, &events, event_offset, x),
+                        measure_header_end(
+                            atom,
+                            &events,
+                            event_offset,
+                            x,
+                            &HeaderStyle::from_page(spec),
+                        ),
                         x + grids[measure].end() - grids[measure].bar,
                         &offset_voices,
                         &plan.stems,
@@ -6210,6 +6123,14 @@ pub fn build_page_with_skylines(
                         .filter(|_| measure + 1 < system.count)
                         .filter(|next| next.frame_lead == 0)
                         .map_or(crate::atoms::BarCode(0), |next| next.start_bar),
+                    staff_atoms
+                        .get(system.first + measure + 1)
+                        .filter(|_| measure + 1 < system.count)
+                        .filter(|next| next.frame_lead == 0)
+                        .map_or(crate::barline_types::BarSpan::FULL, |next| {
+                            next.start_bar_span
+                        }),
+                    multi_staff,
                     mm_rest_number,
                 );
                 x += grids[measure].end();
@@ -6638,7 +6559,7 @@ pub fn build_page_with_skylines(
                     music_left
                 };
                 let bar_start = out.items.len();
-                place_barline(
+                crate::barline_types::place_barline(
                     &mut out,
                     start_bar,
                     if start_bar.0 == 4 {
@@ -6649,6 +6570,8 @@ pub fn build_page_with_skylines(
                     y,
                     bar_height,
                     draw_bar_strokes,
+                    staff_atoms[system.first].start_bar_span,
+                    multi_staff,
                 );
                 // These items are emitted after the staff-wide magnitude
                 // pass, so apply it here as for the measure's other bars.
@@ -9341,16 +9264,22 @@ mod tests {
     #[test]
     fn header_segments_and_first_note_do_not_overlap() {
         // Same spacing as the atoms stage; the test catches a regression of
-        // the clef/key/time widths against the 4.7.4 style defaults.
+        // the clef/key/time widths against the 4.7.4 style defaults. Values
+        // follow the padding table: clef → key uses `clefKeyDistance` 0.75 sp,
+        // key → time `keyTimesigDistance` 1.0 sp, time → first chord the
+        // header exception `systemHeaderTimeSigDistance` 2.0 sp
+        // (`paddingtable.cpp:124,147`, `horizontalspacing.cpp:1349-1354`).
+        let spec = PageSpec::default();
+        let style = HeaderStyle::from_page(&spec);
         let width = |name: &str| {
             let g = scoretk_smufl::glyph(name).unwrap();
             units_to_fixed(g.bbox[2] - g.bbox[0])
         };
-        let clef_x = CLEF_LEFT_MARGIN;
-        let key_x = clef_x + width("gClef") + CLEF_KEY_RIGHT_MARGIN;
-        let time_x =
-            key_x + 4 * (width("accidentalSharp") + KEYSIG_ACCIDENTAL_DISTANCE) + KEY_TIME_DISTANCE;
-        let note_x = time_x + width("timeSig4") + BAR_NOTE_DISTANCE;
+        let clef_x = style.clef_left_margin;
+        let key_x = clef_x + width("gClef") + style.clef_key_distance;
+        let key_width = style.key_width(4, 4, crate::key_naturals::KeyNaturals::NONE, ClefType::G);
+        let time_x = key_x + key_width + style.key_timesig_distance;
+        let note_x = time_x + width("timeSig4") + style.system_header_time_sig_distance;
         let atom = MeasureAtom {
             number: 0,
             width: note_x + SEGMENT_WIDTH,
@@ -9420,7 +9349,7 @@ mod tests {
             mm_rest_one: false,
             ..Default::default()
         };
-        let list = page(&[atom], &PageSpec::default(), 0);
+        let list = page(&[atom], &spec, 0);
         let header: Vec<_> = list
             .items
             .iter()

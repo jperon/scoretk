@@ -90,6 +90,15 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
                 continue;
             }
         }
+        if raw_version < 470 && name.contains("FrameRound") {
+            if let Ok(raw) = child.text().trim().parse::<f64>() {
+                style.set_value(
+                    name,
+                    &format!("{}", StyleSettings::convert_pre470_frame_radius(raw)),
+                );
+                continue;
+            }
+        }
         match (name, child.attr("y")) {
             (
                 name @ ("lyricsPosBelow"
