@@ -4056,6 +4056,11 @@ fn compute_staff(
                         let increment = { crate::barline_width::width(bc) + bar_note_distance };
                         x += increment;
                         follows_bar_line = true;
+                        // The bar line, not the header, is now the previous
+                        // element: `needsHeaderSpacingExceptions`
+                        // (`horizontalspacing.cpp:1346-1362`) no longer
+                        // applies and must not pull `x` back to the header.
+                        header_state = None;
                     }
                 }
                 continue;
