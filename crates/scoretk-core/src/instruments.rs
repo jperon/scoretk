@@ -13867,6 +13867,80 @@ pub const VOCAL_TEMPLATE_IDS: &[&str] = &[
     "men",
 ];
 
+/// Identifiers of the MuseScore **4.7.4** templates of the families
+/// `keyboards`, `organs`, `keyboard-percussion`, `harps` and `accordions`
+/// (`Instrument::isNormallyMultiStaveInstrument`,
+/// `engraving/dom/instrument.cpp:798`).
+pub const MULTI_STAFF_TEMPLATE_IDS: &[&str] = &[
+    "accordion",
+    "bandoneon",
+    "concertina",
+    "glockenspiel",
+    "xylophone",
+    "xylomarimba",
+    "vibraphone",
+    "dulcimer",
+    "cimbalom",
+    "marimba",
+    "marimba-single",
+    "bass-marimba",
+    "contrabass-marimba",
+    "celesta",
+    "clavichord",
+    "clavinet",
+    "harpsichord",
+    "virginal",
+    "electric-piano",
+    "grand-piano",
+    "honky-tonk-piano",
+    "piano",
+    "toy-piano",
+    "upright-piano",
+    "hammond-organ",
+    "organ",
+    "percussive-organ",
+    "pipe-organ",
+    "rotary-organ",
+    "harmonium",
+    "reed-organ",
+    "harp",
+];
+
+/// MusicXML sound identifiers (`musicXMLid`) carried only by templates of
+/// [`MULTI_STAFF_TEMPLATE_IDS`].
+pub const MULTI_STAFF_SOUND_IDS: &[&str] = &[
+    "keyboard.accordion",
+    "keyboard.bandoneon",
+    "keyboard.celesta",
+    "keyboard.clavichord",
+    "keyboard.clavichord.synth",
+    "keyboard.concertina",
+    "keyboard.harmonium",
+    "keyboard.harpsichord",
+    "keyboard.organ",
+    "keyboard.organ.drawbar",
+    "keyboard.organ.percussive",
+    "keyboard.organ.pipe",
+    "keyboard.organ.reed",
+    "keyboard.organ.rotary",
+    "keyboard.piano",
+    "keyboard.piano.electric",
+    "keyboard.piano.grand",
+    "keyboard.piano.honky-tonk",
+    "keyboard.piano.toy",
+    "keyboard.piano.upright",
+    "keyboard.virginal",
+    "pitched-percussion.cimbalom",
+    "pitched-percussion.glockenspiel",
+    "pitched-percussion.hammer-dulcimer",
+    "pitched-percussion.marimba",
+    "pitched-percussion.marimba.bass",
+    "pitched-percussion.vibraphone",
+    "pitched-percussion.xylomarimba",
+    "pitched-percussion.xylophone",
+    "pluck.harp",
+];
+
 /// Vrai si le gabarit porte le programme MIDI donné.
 pub fn template_has_program(template: &Template, program: u8) -> bool {
     template.program_mask & (1u128 << u32::from(program)) != 0
