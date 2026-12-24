@@ -6688,3 +6688,92 @@ Limites : `text_lines.rs` choisit encore le premier `ChordRest` à partir du
 tick (pas d'ancre `TimeTick` pour les lignes de texte) ; les ancres
 temporelles de `timetick.rs` résolvent le tick dans les segments du modèle, pas
 pour un éventuel `TimeTick` virtuel d'un tick situé après le dernier segment.
+
+## 108. Types de barre, repères et répétition de mesure (engrave-barline-types, 2026-12-24)
+
+**Types de barre** — `crates/scoretk-engrave/src/barline_types.rs`, tests
+`crates/scoretk-engrave/tests/barline_types.rs`.
+
+- `TDraw::draw(const BarLine*)` (`tdraw.cpp:706-900`, 4.7.4) : la barre
+  simple, `BROKEN`/`DASHED` (alias dans `types.h:414-415`) est un trait fin
+  en tirets `DashLine` à bout plat (motif Qt `{4, 2}` largeurs de plume :
+  la référence SVG de `barlinedelete` montre `53.3334,26.6667` pour une
+  plume de 13,33) et `DOTTED` un trait fin pointillé `DotLine`, motif
+  `{1, 2}` (vérifié sur le rendu 4.7.4 : `13.3333,26.6667`). Chaque tiret
+  ou point est un `Rect` de largeur `barWidth` (aucune primitive nouvelle).
+- Largeur : `barLineWidth` (`tlayout.cpp:979-1020`) donne `barWidth` à
+  `NORMAL`/`BROKEN`/`DOTTED` ; `barline_width.rs` ajoute les codes 7 et 8.
+- Étendue verticale (`tlayout.cpp:1060-1062`) : pour une barre d'une seule
+  portée `y1 = 0,5 sp × spanFrom`, `y2 = 0,5 sp × (8 + spanTo)`, avec les
+  `spanFromOffset`/`spanToOffset` du `BarLine` de segment ou, pour les types
+  du modèle absents de 4.7.4, les préréglages `dom/barline.h:41-48` :
+  `Tick` = `BARLINE_SPAN_TICK1` (-1, -7), `Short` = `BARLINE_SPAN_SHORT1`
+  (2, -2) (`importmusicxmlpass2.cpp:2055-2061`). Les barres qui relient
+  plusieurs portées gardent l'étendue du groupe. `MeasureAtom` porte
+  `start_bar_span`/`end_bar_span` et `mid_bars` porte le `BarSpan`.
+- `DoubleDotted` et `DoubleShort` n'ont pas d'équivalent 4.7.4 : ils gardent
+  la barre double actuelle et restent signalés approximatifs par
+  `omitted.rs`. `Tick`, `Short`, `Dotted`, `Broken`, `Dashed` ne sont plus
+  signalés (`omitted.rs::bar_drawn`).
+
+**Repères** — `crates/scoretk-engrave/src/rehearsal_mark.rs`, tests
+`crates/scoretk-engrave/tests/rehearsal_marks.rs`.
+
+- Abscisse : `TLayout::layoutRehearsalMark` (`tlayout.cpp:4436-4510`). Un
+  repère sur un segment à `rtick != 0` reste à l'x du segment. Sur le
+  premier segment de la mesure : au début de la mesure (barre) si la mesure
+  ne commence pas le système, commence par une reprise, ou n'a pas d'en-tête ;
+  au début d'un système avec en-tête sans reprise, à droite du dernier
+  élément d'en-tête avant le premier accord/silence (largeur de l'élément
+  pour la piste). `DirectionAtom` porte le tick du segment. Le décalage
+  `<offset>` et le bornage à la page restent appliqués après.
+- Cadre : `TextBase::layoutFrame` (`dom/textbase.cpp:1837-1869`) et
+  `TDraw::drawTextBase` (`tdraw.cpp:1701-1725`). Champs de style lus/écrits/
+  testés : `rehearsalMarkFramePadding`, `rehearsalMarkFrameWidth`,
+  `rehearsalMarkFrameRound` (`styledef.cpp:1369-1379`, valeurs 4.7.4 0,5 /
+  0,16 / 0 sp). Héritage : `legacy-style-defaults-v{1,2,3}.mss:735-738`
+  écrivent `frameWidth` 0,2 et `frameRound` 20 en unités raster pré-4.70 ;
+  `CompatUtils::convertPre470FrameRadius` (`rw/compat/compatutils.cpp:1079-
+  1083`, DPI 1200 sur base 360, spatium de base 1,75 mm) donne 0,4031746 sp ;
+  `v302.mss:838-841` écrit 0. Les lecteurs convertissent aussi un
+  `*FrameRound` explicite d'un fichier antérieur à 4.70. Le carré est au
+  moins aussi large que haut (`textbase.cpp:1849-1853`). Les coins arrondis
+  sont tracés par quatre `Geometry::Curve` (chemin rempli cubique existant
+  des liaisons) et quatre `Rect` de côté ; un rayon nul garde les quatre
+  `Rect`. `RehearsalFrame::Circle` est dessiné (anneau d'arcs cubiques) et
+  n'est plus signalé par `omitted.rs`. Le cadre reste proportionné à l'em
+  de texte effectivement dessiné (départ délibéré du § 59 : le texte des
+  repères suit l'em des paroles, pas les 14 pt du style) ; la largeur de
+  cadre diffère donc de la référence 4.7.4 comme le texte, mais son centre
+  tombe sur l'ancre voulue (0,08 sp sur `barlinedelete`).
+- Limites : `checkRehearsalMarkVSBigTimeSig` (timeSigPlacement ABOVE_STAVES
+  absent du modèle) et l'alignement à droite (`rehearsalMarkAlign` non
+  porté, le modèle aligne toujours au centre) ne sont pas modélisés ; les
+  coins arrondis sont une approximation cubique du quart d'anneau.
+
+**Répétition de mesure à côté d'une portée rythmée** — `atoms.rs`.
+
+- `MeasureRepeat` est un signe centré ensuite dans la mesure
+  (`MeasureLayout::layoutMeasureElements`, `measurelayout.cpp:1473-1514`) et
+  ne réserve que la largeur de son segment : `Segment::ticks()` jusqu'au
+  segment actif suivant et `computeSegmentDurationStretch`
+  (`horizontalspacing.cpp:748-781`) avec le plus court accord/silence du
+  segment. La branche `repeat_one_bar` d'`atoms.rs` n'utilise plus la durée
+  totale de la mesure mais ces deux valeurs.
+- Le modèle recopie le contenu de la mesure source sur la portée répétée
+  (`read/measure_repeat.rs`), ce que MuseScore ne fait pas dans la liste des
+  segments : les segments `ChordRest` dont tous les accords/silences et
+  annotations appartiennent à une portée répétée sont des fantômes ignorés
+  pour l'espacement de toutes les portées (ils gardent un emplacement de
+  base de largeur nulle pour que les indices de segment restent alignés),
+  et leurs accords/silences sont exclus de `shortestChordRest`. Une mesure
+  où toutes les portées sont répétées garde exactement sa largeur de mesure
+  entière (branche de repli).
+- Mesures : `layout_elements` mesure 8, écart ronde → demi-pause sur la
+  largeur de mesure : 0,499 avant/après contre 0,499 dans la référence
+  (avant correctif : 0,647) ; largeur de la mesure 33,13 sp contre 33,53 sp
+  (écart de justification préexistant). Sur `barlinedelete` : trait court
+  y = 1..3 sp contre 0,96..3,04 sp (0,04 sp), barre en tirets centrée à
+  0,09 sp de la référence, centre du cadre « 1 » à 0,08 sp. Tests unitaires
+  `measure_repeat::tests` : portée répétée devant une portée rythmique et
+  mesure entièrement répétée.

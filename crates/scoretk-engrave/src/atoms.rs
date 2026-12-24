@@ -3594,8 +3594,88 @@ fn compute_staff(
         // Whether a bar line (the measure's start or a mid-measure one) is
         // what the next grace notes of this staff face.
         let mut follows_bar_line = true;
+        let measure_ticks_all = measure.len.ticks(1920) as i32;
+        // Copied content of a one-bar repeat lives on its repeating staff in
+        // the pivot model (`read/measure_repeat.rs:80-102`), whereas MuseScore
+        // has only the `MeasureRepeat` sign on the first segment. Ignore those
+        // copied ChordRest segments in spacing for every staff, otherwise a
+        // rhythmic staff beside a repeat sees them as extra duration boundaries
+        // (`Segment::ticks`, `dom/measure.cpp:3423-3429`).
+        let ghost_flags: Vec<bool> = measure
+            .segments
+            .iter()
+            .map(|segment| {
+                if segment.kind != SegmentType::ChordRest {
+                    return false;
+                }
+                // A segment whose only chord/rest elements are the copied
+                // content of a one-bar repeat staff does not exist in
+                // MuseScore: the repeat sign replaces that content on the
+                // first segment only. Its copied annotations go with it.
+                for annotation in &segment.annotations {
+                    if !crate::measure_repeat::is_one_bar_repeat(
+                        score,
+                        measure_index,
+                        annotation.track.staff().index(),
+                    ) {
+                        return false;
+                    }
+                }
+                let mut copied = false;
+                for (track, item) in segment.iter_elements() {
+                    match item {
+                        SegmentItem::ChordRest(_)
+                            if crate::measure_repeat::is_one_bar_repeat(
+                                score,
+                                measure_index,
+                                track.staff().index(),
+                            ) =>
+                        {
+                            copied = true;
+                        }
+                        _ => return false,
+                    }
+                }
+                copied
+            })
+            .collect();
+        let staff_shown = |track: Track| {
+            score
+                .staves
+                .get(track.staff().index())
+                .is_none_or(|staff| staff.visible)
+        };
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> i32 {
+            segment
+                .iter_elements()
+                .filter(|(track, _)| {
+                    staff_shown(*track)
+                        && !crate::measure_repeat::is_one_bar_repeat(
+                            score,
+                            measure_index,
+                            track.staff().index(),
+                        )
+                })
+                .filter_map(|(_, item)| match item {
+                    SegmentItem::ChordRest(cr) => {
+                        Some(crate::voices::model_ticks(score, cr, measure_ticks_all).max(1))
+                    }
+                    _ => None,
+                })
+                .min()
+                .unwrap_or(measure_ticks_all)
+        };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            if !repeat_one_bar && ghost_flags.get(segment_number).copied().unwrap_or(false) {
+                // Keep the source segment slot aligned with the other staff's
+                // events (their `event.segment` index must not shift) without
+                // consuming any width.
+                segment_bases.push(x);
+                segment_minima.push(0);
+                segment_text_minima.push(0);
+                continue;
+            }
             // A one-bar repeat replaces every copied chord/rest on its staff
             // with one measure-rest-like sign (`measurelayout.cpp:1473-1514`).
             let repeat_skip =
@@ -3903,9 +3983,35 @@ fn compute_staff(
             }
             if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
                 repeat_placed = true;
-                let measure_ticks = measure.len.ticks(1920) as i32;
-                let seg_stretch =
-                    crate::spacing::duration_stretch(style.measure_spacing, measure_ticks, 480);
+                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
+                // `Segment::ticks()` (`measure.cpp:3423-3429`) and
+                // `computeSegmentDurationStretch` (`horizontalspacing.cpp:
+                // 748-781`): the repeated staff reserves its segment's own
+                // duration to the next active segment and shortest chord/rest,
+                // not the whole measure. The sign itself is centred later by
+                // `MeasureLayout::layoutMeasureElements` and reserves nothing
+                // else (`measurelayout.cpp:1473-1514`).
+                let next_tick = measure
+                    .segments
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && crate::timetick::is_duration_boundary(segment, score)
+                    })
+                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .filter(|&next| next > tick)
+                    .min()
+                    .unwrap_or(measure_ticks_all);
+                let seg_ticks = (next_tick - tick).max(1);
+                let shortest = shortest_in(segment);
+                let seg_stretch = if shortest == seg_ticks {
+                    crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
+                } else {
+                    crate::spacing::duration_stretch(style.measure_spacing, shortest, 480)
+                        * seg_ticks
+                        / shortest
+                };
                 let natural_width = QUARTER_NOTE_SPACE * seg_stretch
                     / ((style.spacing_density * SP as f64) as i32).max(1);
                 events.push(crate::measure_repeat::atom(
@@ -3914,7 +4020,7 @@ fn compute_staff(
                     staff_index,
                     seg,
                     x,
-                    measure_ticks,
+                    measure_ticks_all,
                 ));
                 spring += seg_stretch;
                 x += natural_width;
@@ -3960,16 +4066,6 @@ fn compute_staff(
                 continue;
             }
             let segment_staff = |track: Track| track.staff().index() == staff_index;
-            // // Port of `Segment::shortestChordRest` (`segment.cpp:2905-2921`):
-            // a staff that is not shown is not spaced. The engraver draws the
-            // visible staves only, so a hidden staff's rhythm neither creates a
-            // segment of the system nor drives its width.
-            let staff_shown = |track: Track| {
-                score
-                    .staves
-                    .get(track.staff().index())
-                    .is_none_or(|staff| staff.visible)
-            };
             if segment.kind == SegmentType::ChordRest {
                 // P1: fixed proportional spacing, one x per chord/rest segment
                 // (plan §4, stage 1; P2 replaces this with real springs). All
@@ -4014,11 +4110,15 @@ fn compute_staff(
                 let next_tick = measure
                     .segments
                     .iter()
-                    .filter(|segment| crate::timetick::is_duration_boundary(segment, score))
-                    .map(|segment| (segment.tick - measure.start_tick).ticks(1920) as i32)
+                    .enumerate()
+                    .filter(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && crate::timetick::is_duration_boundary(segment, score)
+                    })
+                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
                     .filter(|&next| next > tick)
                     .min()
-                    .unwrap_or(measure.len.ticks(1920) as i32);
+                    .unwrap_or(measure_ticks_all);
                 let seg_ticks = (next_tick - tick).max(1);
                 // System-wide shortest across the shown staves, like
                 // `Segment::shortestChordRest()` used by
@@ -4027,21 +4127,11 @@ fn compute_staff(
                 // rest must not widen a segment that carries sixteenths on
                 // another staff. With no chord/rest at all, the measure's
                 // length is the initial value of that function.
-                let measure_ticks = measure.len.ticks(1920) as i32;
-                let shortest = segment
-                    .iter_elements()
-                    .filter(|(track, _)| staff_shown(*track))
-                    .filter_map(|(_, item)| match item {
-                        // // Port of `Segment::shortestChordRest`
-                        // (`segment.cpp:2905-2921`): `actualTicks()`, so a
-                        // tuplet member counts for its sounding length.
-                        SegmentItem::ChordRest(cr) => {
-                            Some(crate::voices::model_ticks(score, cr, measure_ticks).max(1))
-                        }
-                        _ => None,
-                    })
-                    .min()
-                    .unwrap_or(measure_ticks);
+                // // Port of `Segment::shortestChordRest`
+                // (`segment.cpp:2905-2921`): `actualTicks()`, so a tuplet
+                // member counts for its sounding length; copied one-bar repeat
+                // content is replaced by the repeat sign and ignored.
+                let shortest = shortest_in(segment);
                 let slope = style.measure_spacing;
                 // An annotation-only segment has no chord/rest, so
                 // `shortestChordRest()` is the measure duration and the
@@ -4052,13 +4142,17 @@ fn compute_staff(
                 let seg_stretch = if annotation_only {
                     let prev = measure.segments[..segment_number]
                         .iter()
+                        .enumerate()
                         .rev()
-                        .find(|segment| segment.kind == SegmentType::ChordRest);
+                        .find(|(index, segment)| {
+                            !ghost_flags.get(*index).copied().unwrap_or(false)
+                                && segment.kind == SegmentType::ChordRest
+                        })
+                        .map(|(_, segment)| segment);
                     if shortest == seg_ticks {
                         crate::spacing::duration_stretch(slope, seg_ticks, 480)
                     } else if let Some(prev) = prev {
-                        let prev_shortest =
-                            crate::timetick::shortest_chord_rest(score, prev, measure_ticks);
+                        let prev_shortest = shortest_in(prev);
                         let prev_ticks = (segment.tick - prev.tick).ticks(1920) as i32;
                         let prev_has_adjacent = prev_shortest == prev_ticks;
                         if !prev_has_adjacent && prev_shortest < shortest {
