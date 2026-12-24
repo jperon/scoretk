@@ -132,3 +132,45 @@ fn a_hidden_signature_opening_a_system_keeps_its_courtesy_only() {
         2
     );
 }
+
+fn note(pitch: u8, tpc: i8, extra: &str) -> String {
+    format!("<Note>{extra}<pitch>{pitch}</pitch><tpc>{tpc}</tpc></Note>")
+}
+
+fn quarter(notes: &str) -> String {
+    format!("<Chord><durationType>quarter</durationType>{notes}</Chord>")
+}
+
+/// A hidden middle C: the stem stays, the head and its ledger line go.
+#[test]
+fn a_hidden_note_keeps_its_stem_only() {
+    let c4 = |extra: &str| quarter(&note(60, 14, extra));
+    let shown = page(&score(&[c4("").repeat(4)]));
+    let hidden = page(&score(&[c4("").repeat(3) + &c4(HIDDEN)]));
+    assert_eq!(count(&hidden, ItemKind::Notehead), 3);
+    assert_eq!(count(&hidden, ItemKind::LedgerLine), 3);
+    assert_eq!(
+        boxes(&hidden, ItemKind::Stem),
+        boxes(&shown, ItemKind::Stem)
+    );
+}
+
+/// The hidden note of a second still sets the stem length, and no head is
+/// pushed across the stem for it.
+#[test]
+fn a_hidden_note_of_a_second_does_not_mirror_the_other() {
+    let low = note(67, 15, "");
+    let second = |extra: &str| quarter(&format!("{low}{}", note(69, 17, extra)));
+    let alone = page(&score(&[quarter(&low)]));
+    let shown = page(&score(&[second("")]));
+    let hidden = page(&score(&[second(HIDDEN)]));
+    assert_eq!(count(&hidden, ItemKind::Notehead), 1);
+    assert_eq!(
+        boxes(&hidden, ItemKind::Notehead),
+        boxes(&alone, ItemKind::Notehead)
+    );
+    assert_eq!(
+        boxes(&hidden, ItemKind::Stem),
+        boxes(&shown, ItemKind::Stem)
+    );
+}

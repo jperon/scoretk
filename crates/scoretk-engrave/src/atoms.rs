@@ -91,6 +91,9 @@ pub struct NoteAtom {
     pub spelling: (i8, u8),
     /// Stable MusicXML identity of the source note (or rest).
     pub id: NoteIdentity,
+    /// `<visible>0</visible>`: no head nor dots, but the note still sets the
+    /// stem and keeps its own accidental (`crate::invisible_items`).
+    pub hidden: bool,
 }
 
 /// A chord with everything the page pass needs.
@@ -1720,6 +1723,8 @@ pub(crate) struct CollisionChord {
     pub(crate) dots: u8,
     pub(crate) duration: u8,
     pub(crate) notes: usize,
+    /// A single-note chord whose head is hidden.
+    pub(crate) hidden: bool,
     /// Widest notehead of the chord, as returned by `layoutChords2`
     /// (`chordlayout.cpp:2316-2426`, `maxWidth`): a whole note is wider than
     /// a black head, and `maxUpWidth`/`maxDownWidth` use the real width.
@@ -1736,6 +1741,7 @@ pub(crate) fn collision_chord(chord: &ChordAtom) -> CollisionChord {
         dots: chord.dots,
         duration: chord.duration,
         notes: chord.notes.len(),
+        hidden: matches!(chord.notes.as_slice(), [note] if note.hidden),
         // `layoutChords2` returns the widest head of the chord
         // (`chordlayout.cpp:2316-2426`), used by
         // `maxUpWidth`/`maxDownWidth` (`:1727-1752`).
@@ -1769,10 +1775,13 @@ fn duration_head_type(duration: u8) -> NoteHeadType {
 fn shareable_heads(a: CollisionChord, b: CollisionChord) -> bool {
     a.notes == 1
         && b.notes == 1
-        && a.dots == b.dots
-        && has_stem(a.duration)
-        && has_stem(b.duration)
-        && duration_head_type(a.duration) == duration_head_type(b.duration)
+        // Exactly one invisible head forces the sharing
+        // (`chordlayout.cpp:1997-2006`).
+        && (a.hidden != b.hidden
+            || (a.dots == b.dots
+                && has_stem(a.duration)
+                && has_stem(b.duration)
+                && duration_head_type(a.duration) == duration_head_type(b.duration)))
 }
 
 /// Widest notehead of one stem direction, as `maxUpWidth`/`maxDownWidth`
@@ -2206,7 +2215,10 @@ fn has_seconds(notes: &[NoteAtom]) -> bool {
     notes
         .iter()
         .zip(notes.iter().skip(1))
-        .any(|(previous, note)| (note.line - previous.line).abs() <= 1)
+        // Hidden notes do not conflict (`chordlayout.cpp:2367`).
+        .any(|(previous, note)| {
+            !previous.hidden && !note.hidden && (note.line - previous.line).abs() <= 1
+        })
 }
 
 /// Records the stable identity of every drawn note of a chord, so the curve
@@ -2257,9 +2269,6 @@ fn note_atoms(
         let Some(note) = score.notes.get(id.index()) else {
             continue;
         };
-        if !note.visible {
-            continue;
-        }
         let head = head_name(note.head, &note.head_group, duration);
         // Written note of the staff, then `EngraveOptions::transpose_semitones`:
         // the model's `transpose_tpc` (`engraving/dom/transpose.cpp`) takes the
@@ -2274,6 +2283,9 @@ fn note_atoms(
             (Some(_), Some(state)) => (
                 state
                     .check(written_tpc, written_pitch)
+                    // A generated sign takes the note's visibility
+                    // (`dom/note.cpp:2193`).
+                    .filter(|_| note.visible)
                     .and_then(accidental_name),
                 AccidentalBracket::None,
             ),
@@ -2306,6 +2318,7 @@ fn note_atoms(
             accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
+            hidden: !note.visible,
         });
     }
     notes.sort_by_key(|note| note.line);
@@ -5082,7 +5095,9 @@ fn compute_staff(
                     // Shared unison: the down-stem voice's head (and dot) are
                     // already drawn by the up-stem voice, so suppress them here.
                     // `chordlayout.cpp:1946-2004` (`shareHeads`).
-                    if unison_shared {
+                    // With a hidden head there is nothing to suppress: its
+                    // dots are not drawn and the visible chord keeps its own.
+                    if unison_shared && !info.iter().any(|chord| chord.hidden) {
                         if let Some(chord) = events[*index].chord.as_mut() {
                             if !chord.stem_up {
                                 chord.shared_head = true;
@@ -7666,6 +7681,7 @@ mod tests {
     fn voice_collisions_follow_the_up_down_chord_rules() {
         let head = glyph_width("noteheadBlack");
         let chord = |_voice, up, line, dots| CollisionChord {
+            hidden: false,
             up,
             low: line,
             high: line,
@@ -7740,6 +7756,7 @@ mod tests {
             _ => glyph_width("noteheadBlack"),
         };
         let chord = |_voice, up, line, dots, duration| CollisionChord {
+            hidden: false,
             up,
             low: line,
             high: line,
