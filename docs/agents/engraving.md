@@ -7274,6 +7274,109 @@ mesure est comprimée (départ assumé de `breaking.rs` sur le dernier système,
 antérieur à ce lot), alors que la référence la place seule sur un système
 court non étiré.
 
+## 113. Têtes de note : table complète et repli Bravura (engrave-noteheads, 2026-12-24)
+
+**Table** — `crates/scoretk-engrave/src/notehead.rs`.
+
+- `NOTE_HEADS` porte la table `noteHeads[2][int(NoteHeadGroup::HEAD_GROUPS) - 1]
+  [int(NoteHeadType::HEAD_TYPES)]` de `dom/note.cpp:89-318` (4.7.4), soit
+  2 directions × 74 groupes × 4 colonnes (ronde, blanche, noire, brève). Les
+  148 lignes ont été comparées à la source C++ ; les 592 cellules non vides
+  pointent vers un glyphe du sous-ensemble SMuFL.
+- `head_name(head, group, duration, stem_up)` suit `Note::noteHead`
+  (`dom/note.cpp:916-979`) : `Auto` prend la colonne de `duration.head_type()`
+  (`TDuration::headType`), une cellule vide (`noSym`) retombe sur la tête
+  normale de la même colonne (`:972-976`), et les variantes historiques de
+  `NoteHeadType` dessinent une noire tout en restant signalées par
+  `omitted.rs` (`head_drawn` ne classe plus comme omis les groupes qui ont
+  désormais leur glyphe).
+- Les groupes absents de l'énumération du pivot (Walker, Funk, noms de note,
+  rudiments suisses) arrivent par `NoteHeadGroup::Other(nom)` et sont rangés
+  par leur nom XML `TConv::fromXml` (`types/typesconv.cpp:1145-1235`) ; les
+  autres valeurs retombent sur `Normal`. `Fa` change de sens avec la hampe
+  (`noteShapeTriangleRight*` hampe en bas, `noteShapeTriangleLeft*` en haut) ;
+  `BrevisAlt` en noire donne `noteheadBlack`. Le lecteur 3.x lit désormais
+  `<head>` comme un `NoteHeadGroup` (nom ou entier de compatibilité
+  `TConv::fromXml`, `:1252-1270`) et non comme un `NoteHeadType`
+  (`read302/chord.rs`, `notation_names::note_head_group`) ; le lecteur 4.x
+  partage la même conversion.
+
+**Glyphes** — `scoretk-smufl` / `scripts/gen-smufl-subset.py` (jalon A,
+`b0c7c77b`).
+
+- La commande reste `python3 -I scripts/gen-smufl-subset.py
+  crates/scoretk-smufl/fonts/leland crates/scoretk-smufl/src/glyphs.rs` ; le
+  script lit en voisin `../bravura` (`Bravura.otf`, `bravura_metadata.json`)
+  pour les 213 glyphes de têtes absents de Leland (mappage explicite des noms
+  SMuFL, les contours CFF de Bravura étant nommés `uniXXXX`). Les 420
+  enregistrements Leland précédents sont conservés à l'identique ; le
+  générateur produit 633 glyphes, 32 686 arêtes et 631 ancres, dont
+  `noteheadOrigin`.
+- `glyphs.rs` passe de 811 763 à 1 114 586 octets (+302 823) ; les fichiers
+  Bravura livrés sous `crates/scoretk-smufl/fonts/bravura/` pèsent 1 251 536
+  octets. La police n'est pas embarquée dans le binaire, seuls les glyphes
+  générés le sont. `Bravura.otf`, `bravura_metadata.json`, `OFL.txt` et
+  `README.md` sont déclarés dans `NOTICE` et `docs/licences-tierces.md` ; le
+  nom réservé « Bravura » n'est employé dans aucun identifiant.
+
+**Géométrie** — `atoms.rs`, `layout.rs` et consommateurs.
+
+- Les atomes normalisent `event.x` sur le bord gauche de l'encre de la tête
+  (`place_chord` recule l'origine du glyphe de `bbox.left`) ; la largeur vient
+  du glyphe réel et non plus de `noteheadBlack`. La hampe suit l'ancre SMuFL
+  `stemUpSE` / `stemDownNW` (`stem_anchor_x`), les lignes supplémentaires et
+  les points utilisent la boîte d'encre et `headBodyWidth = bbox.right +
+  bbox.left` (`dom/note.cpp:988-998`, `chordlayout.cpp:1363-1419,
+  2754`). `head_shape_left` / `segment_shape_left` reproduisent le centrage
+  `centreChords` (`chordlayout.cpp:1839-1868`) : une tête plus large que la
+  noire nominale est centrée (décalage de la moitié de l'excédent) et une tête
+  plus étroite est décalée à droite ; les cellules `Normal` gardent leurs noms
+  et, Leland ayant un bord gauche nul, la sortie d'une noire normale reste
+  inchangée. Pour une blanche/ronde de Leland (largeur 373 contre 325 pour la
+  noire), l'extension vaut 0,096 sp, d'où la mise à jour des tests
+  `a_measure_rest_in_12_8_lasts_the_whole_measure` et
+  `an_empty_staff_advances_by_the_shared_segment_width`.
+- `align_staves` conserve la portée des segments par portée en utilisant la
+  base commune alignée du segment précédent (et non plus la base du seul
+  premier segment de la première portée, qui disparaissait quand une portée
+  avait moins de segments).
+- `segment_bases` porte l'origine de l'accord (encre moins
+  `segment_shape_left`) ; `start_repeat_chord_x`, que
+  `system_header::drop_start_key` compare à ces bases, suit la même
+  convention.
+- Les consommateurs de largeur/boîte de tête ont été alignés sur la nouvelle
+  convention : accidentales (`chords_shape`, dièses/altérations empilées),
+  collisions de silences (`rests::chord_ink`), liaisons et slurs
+  (`curves.rs` : centre, bords, hampe), têtes couchées/arpèges, liasses
+  (`layout::beam_stem_x`, `tuplet.rs`), trémolos, doigtés et collisions de
+  slurs. Les tests unitaires de la caisse passent (359 tests) ainsi que
+  `tests/omitted.rs`, `tests/noteheads.rs` et les tests d'import
+  `note_head_group.rs` / `note_head_type.rs`.
+
+**Mesure** sur `tests/corpus/v4/testNoteheads2.mscx` :
+
+- Les 26 mesures de têtes (systèmes 1 et 2) ont la bonne géométrie de glyphe
+  (largeur/hauteur à 0,001–0,011 sp de la référence SVG, écart d'arrondi de
+  la mesure des contours), les premières notes sont à 1,340–1,347 sp de la
+  barre contre 1,340 sp, et les secondes notes des mesures 2 à 10 sont à
+  0,007 sp près de la référence.
+- Les largeurs des mesures 2 à 10 sont `[9.076, 8.933, 8.945, 9.274, 8.937,
+  9.135, 9.076, 9.486, 9.147]` sp contre `[9.080, 8.936, 8.948, 9.278, 8.940,
+  9.138, 9.080, 9.490, 9.150]` sp (écart ≤ 0,004 sp).
+- Le dernier système (mesures 11–13) garde l'écart préexistant de largeur
+  (`breaking.rs`, remplissage du dernier système) : les têtes y sont à
+  ±0,071 sp ; il n'est pas corrigé ici.
+- `crates/scoretk-engrave/tests/noteheads.rs` vérifie les 8 cellules des 26
+  groupes du modèle, les 48 noms `Other`, les replis de colonne vide, `Fa` et
+  `BrevisAlt`, et l'existence de chaque glyphe dans `scoretk_smufl`.
+
+Limites : les têtes de batterie (`HEAD_CUSTOM` du `Drumset`), les schémas de
+têtes (`NoteHeadScheme`) et les têtes de tablature ne sont pas modélisés ; le
+`NoteHeadType` historique hors Auto/Ronde/Blanche/Noire/Brève reste signalé
+omis même s'il dessine une noire ; les réserves de grâces et certains
+espacements de secondes gardent la largeur nominale noire comme approximation
+préexistante.
+
 ## 114. Éléments `<visible>0</visible>` : point d'orgue, armure, métrique, tête de note
 
 Logique dans `invisible_items.rs`, tests dans `tests/invisible_items.rs`.
@@ -7409,3 +7512,109 @@ Limites :
   boîte des éléments déplacés). Dans `voiceswitching`, le numéro des n-olets
   4:4 reste « 1 » (ratio réduit) au lieu de « 4 » : écart antérieur, sans
   rapport avec ce lot.
+
+## 117. Secondes : les têtes du bon côté de la hampe (engrave-seconds)
+
+Règle, source `chordlayout.cpp` 4.7.4 ; code dans
+`crates/scoretk-engrave/src/seconds.rs`, seule source du x d'une tête
+(`head_shifts`).
+
+- Côté (`layoutChords2`, `:2316-2430`) : parcours du bas vers le haut hampe
+  montante, du haut vers le bas hampe descendante ; un conflit (lignes égales
+  ou voisines, deux notes visibles) change de côté, et la première note sans
+  conflit après une tête renversée revient.
+- Position (`:2710-2741`) : tête renversée à DROITE d'une hampe montante
+  (`stemPosX - largeur de hampe`), à GAUCHE d'une descendante
+  (`-headBodyWidth + largeur de hampe`). Recouvrement : l'épaisseur de hampe,
+  aussi pour une ronde, nul pour une carrée.
+- Points : une seule colonne par accord, après la tête la plus à droite
+  (`:2754-2759`).
+- Espacement : les têtes renversées font partie de la forme de l'accord, à
+  droite hampe montante, à gauche hampe descendante, sur chaque segment et
+  non plus seulement aux bords de la mesure.
+- Extrémités des liaisons sans hampe : décalées avec la tête
+  (`slurtielayout.cpp:438-441`).
+
+Limites :
+
+- un accord à la fois : les voix de même sens ne sont pas fusionnées
+  (`Chord::combineVoice`), et `userMirror` (`<mirror>`) n'est pas lu ;
+- la direction imposée par une ligature n'est pas connue à l'espacement ni
+  des altérations, des petites notes et des mélismes (direction de l'accord) ;
+- la hampe des grandes notes reste centrée sur le bord de la tête, alors que
+  MuseScore la loge dans la tête (`tlayout.cpp:5143-5215`) : écart d'une
+  demi-épaisseur, antérieur à ce lot.
+
+## 118. Remplissage vertical : compter les cadres (engrave-page-fill)
+
+Règle : `PageLayout::distributeStaves` pousse dans `vgdl` une entrée fixe par
+système-cadre (`if (system->vbox())`, `pagelayout.cpp:628-634`) en plus des
+entrées par portée visible, y compris la portée qui suit un cadre
+(`addSpaceAroundVBox(false)`, `:686-688`). Le plafond du remplissage est
+`maxPageFillSpread × vgdl.size()` (`pagelayout.cpp:761`) : chaque cadre compte
+donc comme une entrée de plus, sans facteur d'étirement ni espace reçu
+(`addSpaceAroundVBox` met `m_fixedHeight`, `verticalgapdata.cpp:83-91`).
+Un `TBox` compte comme un `VBox` (`box.h:242`, `engravingobject.h:476`
+`isVBoxBase`, `system.cpp:217-222`), et deux cadres successifs donnent deux
+systèmes donc deux entrées (`systemlayout.cpp:195-204` : le système d'un
+`VBox` est rendu seul).
+
+Dans `vertical.rs`, `spread` reçoit `frame_entries` et ne s'en sert que pour
+`gaps.len() + frame_entries` dans le plafond ci-dessus. `frame_entries` compte
+le cadre de titre gardé dans `title_frame_height` (page 0) et les cadres de
+`spec.vertical_frames` placés sur la page par `vertical_frames::frames_on_page`
+(`place`), cadre après le dernier système compris. Le titre n'est pas compté
+deux fois : `prepare` met les cadres dans `vertical_frames`, et `lib.rs`
+remet alors `title_frame_height` à zéro. Les pages écran gardent leur mise en
+page antérieure (pas d'entrée de titre), hors de la règle MuseScore.
+
+Limites :
+
+- un `HBox` seul après un cadre vertical (`FrameBox` vide) est compté comme une
+  entrée de cadre ; MuseScore en ferait un système à portées (`isVBoxBase`
+  faux, `systemlayout.cpp:518-533`) : cas rare, non mesuré ;
+- les cadres ne déplacent que le plafond : leurs propres distances restent
+  fixées par `vertical_frames.rs`.
+
+Mesures (écarts entre bas d'une portée et haut de la suivante, en sp,
+référence / avant / après) : `testExcludeInvisibleElements` p. 1
+18,5 18,5 18,5 / 16,5 16,5 16,5 / 18,5 18,5 18,5 ; `voiceswitching` p. 1
+19,1 19,1 19,1 / 16,5 16,5 16,5 / 18,5 18,5 18,5 (le 0,6 restant est attendu
+d'une autre tâche) ; `signe-articulations` p. 1 17,5 17,5 / 17,5 17,5 /
+17,5 17,5 ; `barline01` p. 1 sans cadre inchangé. Tests :
+`crates/scoretk-engrave/tests/page_fill.rs`.
+
+### Écart normalisé (complément)
+
+Règle : `VerticalGapData` tient un écart **normalisé**, divisé par le facteur
+d'étirement (`updateFactor`, `verticalgapdata.cpp:61-69` : le plus grand
+facteur gagne). `spacing`, `smallest`, `isFixedHeight` et `addSpacing`
+comparent ces valeurs au maximum ; la distance réelle est la distance mesurée
+plus l'ajout multiplié par le facteur (`:145-148`). Le plafond
+`maxPageFillSpread` porte sur l'ajout normalisé (`:196-205`) : sous un système,
+l'écart peut gagner `maxPageFillSpread × spreadSystem`.
+`testNoteheads2` : 8,5 + 6 × 2,5 = 23,5 sp (référence 23,5 ; avant 19,2).
+
+Porté dans `vertical_gap.rs` (`vertical.rs` garde `distributeStaves`) :
+
+- maximum : `maxStaffSpread` non divisé ; `maxSystemSpread / facteur` pour le
+  premier écart d'un système (`:75-81`) ; `maxAkkoladeDistance / facteur` à
+  l'intérieur d'une accolade (`:117-120`) ;
+- crochets (`pagelayout.cpp:649-684`) : seuls `NORMAL` et `BRACE` comptent
+  (avant, `LINE` comptait), visibles ou non ; l'espace « autour » va à l'entrée
+  d'un crochet et à la portée qui le suit, même à travers une portée masquée ;
+- report au système suivant dès que le système porte un crochet de ce type
+  (`:696-697`), annulé par un cadre (`:635-636`) ;
+- un écart au-dessus de son maximum n'est pas « fixe » (égalité seulement,
+  `verticalgapdata.cpp:177-180`) : il est ramené au maximum dans la valeur
+  normalisée et ne reçoit rien, sans que la distance réelle diminue ;
+- `smallest` arrondit à l'unité de mise en page MuseScore (1/360 pouce), pas
+  au sp ; 19 passes au plus (`pagelayout.cpp:714-716`).
+
+Limites : les `Spacer` ne sont pas portés (`verticalgapdata.cpp:48-57`,
+`pagelayout.cpp:701-703`) ; les crochets portés par une portée exclue de la
+mise en page (partie masquée) sont perdus, car elle n'entre pas dans
+`StaffInfo`. Mesures inchangées : `testExcludeInvisibleElements` 18,5,
+`voiceswitching` 18,5 (réf. 19,1), `signe-articulations` 17,5, `barline01` et
+`moonlight` (mêmes positions qu'avant). Tests : `vertical_gap_tests.rs`,
+`tests/page_fill.rs`.

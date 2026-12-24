@@ -97,6 +97,28 @@ constants are compiled into `scoretk-smufl` (GPL-3.0-only code); the OFL-1.1
 font data is *not* linked as a crate and introduces no Cargo dependency. OFL
 1.1 is GPL-3 compatible, so the combined work remains GPL-3.0-only.
 
+### Bravura font data (SIL OFL 1.1, generated notehead subset)
+
+`crates/scoretk-smufl/fonts/bravura/` vendors `Bravura.otf` (version 1.392),
+`bravura_metadata.json`, `OFL.txt` and `README.md` from MuseScore **4.7.4**
+`fonts/bravura/` (tag `v4.7.4`, commit
+`7688c005ad963ba09ee715aae53dbc7e8c9d5ef8`). Bravura is Copyright © 2015
+Steinberg Media Technologies GmbH, with reserved font name « Bravura »,
+licensed under the **SIL Open Font License 1.1**; `OFL.txt` is kept next to the
+font data (OFL §1/§2).
+
+`scripts/gen-smufl-subset.py` reads only the explicit `BRAVURA_GLYPHS` list
+(the glyphs of `dom/note.cpp:89-318` absent from Leland) and adds their
+outlines, bounding boxes, advances and anchors to the generated
+`crates/scoretk-smufl/src/glyphs.rs`. Neither the font nor any other Bravura
+glyph is embedded; the generated constants use no font name, so the reserved
+name « Bravura » is not used. The script uses only the Python standard
+library and is run with `python3 -I`; the font data is never executed. The
+generated constants are compiled into `scoretk-smufl` (GPL-3.0-only code);
+the OFL-1.1 font data is *not* linked as a crate and introduces no Cargo
+dependency. OFL 1.1 is GPL-3 compatible, so the combined work remains
+GPL-3.0-only.
+
 ### Edwin font data (SIL OFL 1.1, generated text subset)
 
 `crates/scoretk-smufl/fonts/edwin/` vendors `Edwin-Roman.otf`,

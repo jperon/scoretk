@@ -2,6 +2,9 @@
 //
 // Copyright (C) 2026 jperon
 //
+// Portage de `TConv::fromXml` (`engraving/types/typesconv.cpp:1252-1270`),
+// Copyright (C) MuseScore Limited and others, modifié (réécrit en Rust) en 2026.
+//
 // This program is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License version 3 as published by
 // the Free Software Foundation.
@@ -24,9 +27,128 @@
 
 use scoretk_core::model::{
     ArpeggioType, Articulation, ArticulationAnchor, ArticulationType, BreathType, ChordLineType,
-    FermataType, GlissandoType, LineStyle, NoteHeadType, Ornament, OrnamentType, Placement,
-    TrillType,
+    FermataType, GlissandoType, LineStyle, NoteHeadGroup, NoteHeadType, Ornament, OrnamentType,
+    Placement, TrillType,
 };
+
+/// Groupe de tête de note (`<head>`), nom de groupe ou entier de
+/// compatibilité (`TConv::fromXml`, `types/typesconv.cpp:1252-1270`).
+pub(crate) fn note_head_group(name: &str) -> Option<NoteHeadGroup> {
+    let named = match name {
+        "normal" | "auto" => Some(NoteHeadGroup::Normal),
+        "cross" => Some(NoteHeadGroup::Cross),
+        "plus" => Some(NoteHeadGroup::Plus),
+        "xcircle" => Some(NoteHeadGroup::XCircle),
+        "withx" => Some(NoteHeadGroup::WithX),
+        "triangle-up" => Some(NoteHeadGroup::TriangleUp),
+        "triangle-down" => Some(NoteHeadGroup::TriangleDown),
+        "slashed1" => Some(NoteHeadGroup::Slashed1),
+        "slashed2" => Some(NoteHeadGroup::Slashed2),
+        "diamond" => Some(NoteHeadGroup::Diamond),
+        "diamond-old" => Some(NoteHeadGroup::DiamondOld),
+        "circled" => Some(NoteHeadGroup::Circled),
+        "circled-large" => Some(NoteHeadGroup::CircledLarge),
+        "large-arrow" => Some(NoteHeadGroup::LargeArrow),
+        "altbrevis" => Some(NoteHeadGroup::BrevisAlt),
+        "slash" => Some(NoteHeadGroup::Slash),
+        "large-diamond" => Some(NoteHeadGroup::LargeDiamond),
+        "do" => Some(NoteHeadGroup::Do),
+        "re" => Some(NoteHeadGroup::Re),
+        "mi" => Some(NoteHeadGroup::Mi),
+        "fa" => Some(NoteHeadGroup::Fa),
+        "sol" => Some(NoteHeadGroup::Sol),
+        "la" => Some(NoteHeadGroup::La),
+        "ti" => Some(NoteHeadGroup::Ti),
+        "heavy-cross" => Some(NoteHeadGroup::HeavyCross),
+        "heavy-cross-hat" => Some(NoteHeadGroup::HeavyCrossHat),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    if let Ok(value) = name.parse::<i64>() {
+        // `NoteHeadGroup` order of `engraving/types/types.h:470-557`.
+        return Some(match value {
+            0 => NoteHeadGroup::Normal,
+            1 => NoteHeadGroup::Cross,
+            2 => NoteHeadGroup::Plus,
+            3 => NoteHeadGroup::XCircle,
+            4 => NoteHeadGroup::WithX,
+            5 => NoteHeadGroup::TriangleUp,
+            6 => NoteHeadGroup::TriangleDown,
+            7 => NoteHeadGroup::Slashed1,
+            8 => NoteHeadGroup::Slashed2,
+            9 => NoteHeadGroup::Diamond,
+            10 => NoteHeadGroup::DiamondOld,
+            11 => NoteHeadGroup::Circled,
+            12 => NoteHeadGroup::CircledLarge,
+            13 => NoteHeadGroup::LargeArrow,
+            14 => NoteHeadGroup::BrevisAlt,
+            15 => NoteHeadGroup::Slash,
+            16 => NoteHeadGroup::LargeDiamond,
+            17 => NoteHeadGroup::Sol,
+            18 => NoteHeadGroup::La,
+            19 => NoteHeadGroup::Fa,
+            20 => NoteHeadGroup::Mi,
+            21 => NoteHeadGroup::Do,
+            22 => NoteHeadGroup::Re,
+            23 => NoteHeadGroup::Ti,
+            24 => NoteHeadGroup::HeavyCross,
+            25 => NoteHeadGroup::HeavyCrossHat,
+            26 => NoteHeadGroup::Other("do-walker".to_owned()),
+            27 => NoteHeadGroup::Other("re-walker".to_owned()),
+            28 => NoteHeadGroup::Other("ti-walker".to_owned()),
+            29 => NoteHeadGroup::Other("do-funk".to_owned()),
+            30 => NoteHeadGroup::Other("re-funk".to_owned()),
+            31 => NoteHeadGroup::Other("ti-funk".to_owned()),
+            32 => NoteHeadGroup::Other("do-name".to_owned()),
+            33 => NoteHeadGroup::Other("di-name".to_owned()),
+            34 => NoteHeadGroup::Other("ra-name".to_owned()),
+            35 => NoteHeadGroup::Other("re-name".to_owned()),
+            36 => NoteHeadGroup::Other("ri-name".to_owned()),
+            37 => NoteHeadGroup::Other("me-name".to_owned()),
+            38 => NoteHeadGroup::Other("mi-name".to_owned()),
+            39 => NoteHeadGroup::Other("fa-name".to_owned()),
+            40 => NoteHeadGroup::Other("fi-name".to_owned()),
+            41 => NoteHeadGroup::Other("se-name".to_owned()),
+            42 => NoteHeadGroup::Other("sol-name".to_owned()),
+            43 => NoteHeadGroup::Other("le-name".to_owned()),
+            44 => NoteHeadGroup::Other("la-name".to_owned()),
+            45 => NoteHeadGroup::Other("li-name".to_owned()),
+            46 => NoteHeadGroup::Other("te-name".to_owned()),
+            47 => NoteHeadGroup::Other("ti-name".to_owned()),
+            48 => NoteHeadGroup::Other("si-name".to_owned()),
+            49 => NoteHeadGroup::Other("a-sharp-name".to_owned()),
+            50 => NoteHeadGroup::Other("a-name".to_owned()),
+            51 => NoteHeadGroup::Other("a-flat-name".to_owned()),
+            52 => NoteHeadGroup::Other("b-sharp-name".to_owned()),
+            53 => NoteHeadGroup::Other("b-name".to_owned()),
+            54 => NoteHeadGroup::Other("b-flat-name".to_owned()),
+            55 => NoteHeadGroup::Other("c-sharp-name".to_owned()),
+            56 => NoteHeadGroup::Other("c-name".to_owned()),
+            57 => NoteHeadGroup::Other("c-flat-name".to_owned()),
+            58 => NoteHeadGroup::Other("d-sharp-name".to_owned()),
+            59 => NoteHeadGroup::Other("d-name".to_owned()),
+            60 => NoteHeadGroup::Other("d-flat-name".to_owned()),
+            61 => NoteHeadGroup::Other("e-sharp-name".to_owned()),
+            62 => NoteHeadGroup::Other("e-name".to_owned()),
+            63 => NoteHeadGroup::Other("e-flat-name".to_owned()),
+            64 => NoteHeadGroup::Other("f-sharp-name".to_owned()),
+            65 => NoteHeadGroup::Other("f-name".to_owned()),
+            66 => NoteHeadGroup::Other("f-flat-name".to_owned()),
+            67 => NoteHeadGroup::Other("g-sharp-name".to_owned()),
+            68 => NoteHeadGroup::Other("g-name".to_owned()),
+            69 => NoteHeadGroup::Other("g-flat-name".to_owned()),
+            70 => NoteHeadGroup::Other("h-name".to_owned()),
+            71 => NoteHeadGroup::Other("h-sharp-name".to_owned()),
+            72 => NoteHeadGroup::Other("swiss-rudiments-flam".to_owned()),
+            73 => NoteHeadGroup::Other("swiss-rudiments-double".to_owned()),
+            74 => NoteHeadGroup::Other("custom".to_owned()),
+            _ => return None,
+        });
+    }
+    Some(NoteHeadGroup::Other(name.to_owned()))
+}
 
 /// Tête de note demandée par `<headType>` (`NoteHeadType` résolu).
 ///

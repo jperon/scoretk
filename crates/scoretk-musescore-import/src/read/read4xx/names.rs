@@ -195,38 +195,10 @@ pub fn syllabic(name: &str) -> LyricsSyllabic {
 
 /// Tête de note (`Note/head`), nom de groupe de têtes MuseScore.
 ///
-/// Les noms suivent `TConv::fromXml` pour `NoteHeadGroup` ; les groupes non
-/// modélisés gardent leur nom d'origine.
+/// Les noms suivent `TConv::fromXml` ; les groupes non modélisés gardent leur
+/// nom d'origine (voir [`crate::read::notation_names::note_head_group`]).
 pub fn note_head(name: &str) -> Option<NoteHeadGroup> {
-    Some(match name {
-        "normal" | "auto" => NoteHeadGroup::Normal,
-        "cross" => NoteHeadGroup::Cross,
-        "plus" => NoteHeadGroup::Plus,
-        "xcircle" => NoteHeadGroup::XCircle,
-        "withx" => NoteHeadGroup::WithX,
-        "triangle-up" => NoteHeadGroup::TriangleUp,
-        "triangle-down" => NoteHeadGroup::TriangleDown,
-        "slashed1" => NoteHeadGroup::Slashed1,
-        "slashed2" => NoteHeadGroup::Slashed2,
-        "diamond" => NoteHeadGroup::Diamond,
-        "diamond-old" => NoteHeadGroup::DiamondOld,
-        "circled" => NoteHeadGroup::Circled,
-        "circled-large" => NoteHeadGroup::CircledLarge,
-        "large-arrow" => NoteHeadGroup::LargeArrow,
-        "altbrevis" => NoteHeadGroup::BrevisAlt,
-        "slash" => NoteHeadGroup::Slash,
-        "large-diamond" => NoteHeadGroup::LargeDiamond,
-        "do" => NoteHeadGroup::Do,
-        "re" => NoteHeadGroup::Re,
-        "mi" => NoteHeadGroup::Mi,
-        "fa" => NoteHeadGroup::Fa,
-        "sol" => NoteHeadGroup::Sol,
-        "la" => NoteHeadGroup::La,
-        "ti" => NoteHeadGroup::Ti,
-        "heavy-cross" => NoteHeadGroup::HeavyCross,
-        "heavy-cross-hat" => NoteHeadGroup::HeavyCrossHat,
-        other => NoteHeadGroup::Other(other.to_owned()),
-    })
+    crate::read::notation_names::note_head_group(name)
 }
 
 /// Tête de note demandée par `<headType>` (table partagée avec le lecteur 3.x).

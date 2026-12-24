@@ -222,7 +222,7 @@ pub(crate) fn anchor_x(event: &Atom, up: bool, start: bool) -> i32 {
         .notes
         .first()
         .and_then(|note| glyph(note.head))
-        .map_or(SP, |g| units_to_fixed(g.bbox[2]));
+        .map_or(SP, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
     let position = if up { width } else { 0 };
     match (has_stem(chord.duration), start, up) {
         (true, true, true) => position - STEM_WIDTH,
@@ -302,7 +302,9 @@ pub(crate) fn place_system(
         let (Some(top), Some(bottom)) = (chord.notes.first(), chord.notes.last()) else {
             continue;
         };
-        let head_width = glyph(top.head).map_or(SP, |g| units_to_fixed(g.bbox[2]));
+        let top_glyph = glyph(top.head);
+        let head_left = top_glyph.map_or(0, |g| units_to_fixed(g.bbox[0]));
+        let head_width = top_glyph.map_or(SP, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
         let count = bars(tremolo);
         let height = min_height(count);
         let beams = i32::from(event.beams);
@@ -310,9 +312,15 @@ pub(crate) fn place_system(
         let (center, mut bar_y) = if has_stem(chord.duration) {
             let length = beam.map_or(chord.stem_len, |(_, length)| length);
             let (note, center) = if up {
-                (bottom, head_width - STEM_WIDTH / 2)
+                (
+                    bottom,
+                    -head_left + crate::layout::stem_anchor_x(top.head, true) - STEM_WIDTH / 2,
+                )
             } else {
-                (top, STEM_WIDTH / 2)
+                (
+                    top,
+                    -head_left + crate::layout::stem_anchor_x(bottom.head, false) + STEM_WIDTH / 2,
+                )
             };
             let tip = note.line * HALF_SP + if up { -length } else { length };
             // Room for the flag or the beams at the stem tip.
@@ -334,7 +342,7 @@ pub(crate) fn place_system(
         } else {
             // No stem: centred on the head, on the side a stem would take.
             let note = if up { top } else { bottom };
-            let mirrored = crate::layout::mirrored_heads(chord).contains(&true);
+            let mirrored = crate::seconds::mirrored_heads(&chord.notes, up).contains(&true);
             let center = match (mirrored, up) {
                 (false, _) => head_width / 2,
                 (true, true) => head_width,

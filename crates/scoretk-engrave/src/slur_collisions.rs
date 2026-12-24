@@ -593,8 +593,8 @@ fn segment_shapes(
                 };
                 let at = |units: i16| i32::from(units) * 1024 / 250;
                 let y = staff_top_fixed + note.line * HALF_SP;
-                let left = event_x + at(glyph.bbox[0]);
-                let right = event_x + at(glyph.bbox[2]);
+                let left = event_x;
+                let right = event_x + at(glyph.bbox[2] - glyph.bbox[0]);
                 let box_top = y - at(glyph.bbox[3]);
                 let box_bottom = y - at(glyph.bbox[1]);
                 if let Some(rect) = filter_and_clear(
@@ -607,20 +607,18 @@ fn segment_shapes(
             }
             if let (Some(top_line), Some(bottom_line)) = (top, bottom) {
                 if crate::atoms::has_stem(chord.duration) {
-                    let head = chord
-                        .notes
-                        .first()
-                        .map_or("noteheadBlack", |note| note.head);
-                    let head_w = scoretk_smufl::glyph(head)
-                        .map_or(SP, |g| i32::from(g.bbox[2]) * 1024 / 250);
+                    let anchor_head = if up_stem {
+                        chord.notes.first()
+                    } else {
+                        chord.notes.last()
+                    };
+                    let head = anchor_head.map_or("noteheadBlack", |note| note.head);
+                    let head_glyph = scoretk_smufl::glyph(head);
+                    let head_left = head_glyph.map_or(0, |g| i32::from(g.bbox[0]) * 1024 / 250);
+                    let anchor_x = crate::layout::stem_anchor_x(head, up_stem);
                     let anchor_line = if up_stem { bottom_line } else { top_line };
                     let ny = staff_top_fixed + anchor_line * HALF_SP;
-                    let head_x = event_x;
-                    let stem_x = if up_stem {
-                        head_x + head_w - STEM_WIDTH / 2
-                    } else {
-                        head_x - STEM_WIDTH / 2
-                    };
+                    let stem_x = event_x - head_left + anchor_x - STEM_WIDTH / 2;
                     let anchor_y = crate::layout::stem_anchor_offset(head, up_stem);
                     let (sy, ey) = if up_stem {
                         (ny - stem_len, ny + anchor_y)

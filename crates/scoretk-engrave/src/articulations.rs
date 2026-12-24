@@ -43,7 +43,6 @@ use crate::atoms::{has_stem, Atom, MeasureAtom};
 use crate::curves::{CurveKind, PlacedSlur};
 use crate::display::{CurvePath, DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, scaled};
-use crate::layout::mirrored_heads;
 use crate::ornaments::{self, SignAccidental};
 use crate::style::{HALF_SP, SP, STAFF_LINE_WIDTH, STEM_WIDTH};
 
@@ -970,17 +969,13 @@ pub(crate) fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
     let heads = atom
         .notes
         .iter()
-        .zip(mirrored_heads(atom))
-        .map(|(note, mirrored)| {
+        .zip(crate::seconds::head_shifts(&atom.notes, up, size))
+        .map(|(note, shift)| {
             let bbox = head_box(note.head);
             let width = scaled(units_to_fixed(bbox[2] - bbox[0]), size);
             Head {
                 line: note.line,
-                x: match (mirrored, up) {
-                    (false, _) => 0,
-                    (true, true) => -width,
-                    (true, false) => width,
-                },
+                x: shift,
                 width,
                 height: scaled(units_to_fixed(bbox[3] - bbox[1]), own),
             }

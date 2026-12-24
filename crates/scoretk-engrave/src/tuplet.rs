@@ -439,10 +439,11 @@ fn chord_ink(
     };
     let ny = staff_y + events[index].1.dy + note.line * HALF_SP;
     let bbox = glyph(note.head).map_or([0, -250, 500, 250], |glyph| glyph.bbox);
+    let events_x = events[index].0;
     (
-        events[index].0 + layout::staff_len(units_to_fixed(bbox[0]), mag),
+        events_x,
         ny - units_to_fixed(bbox[3]),
-        events[index].0 + layout::staff_len(units_to_fixed(bbox[2]), mag),
+        events_x + layout::staff_len(units_to_fixed(bbox[2] - bbox[0]), mag),
         ny - units_to_fixed(bbox[1]),
     )
 }
@@ -498,16 +499,15 @@ fn layout_tuplet(
     };
     let stem_x = |index: usize, up: bool| -> i32 {
         let chord = events[index].1.chord.as_ref().unwrap();
-        let head = chord
-            .notes
-            .first()
-            .map_or("noteheadBlack", |note| note.head);
-        let head_w = glyph(head).map_or(SP, |glyph| units_to_fixed(glyph.bbox[2]));
-        if up {
-            events[index].0 + scale(head_w - STEM_WIDTH / 2)
+        let anchor = if up {
+            chord.notes.first()
         } else {
-            events[index].0 + scale(-STEM_WIDTH / 2)
-        }
+            chord.notes.last()
+        };
+        let head = anchor.map_or("noteheadBlack", |note| note.head);
+        let left = glyph(head).map_or(0, |glyph| units_to_fixed(glyph.bbox[0]));
+        events[index].0 - scale(left)
+            + scale(crate::layout::stem_anchor_x(head, up) - STEM_WIDTH / 2)
     };
     let stem_y = |index: usize, up: bool| -> (i32, i32) {
         let chord = events[index].1.chord.as_ref().unwrap();

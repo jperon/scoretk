@@ -39,7 +39,7 @@ use scoretk_smufl::{anchor, glyph, units_to_fixed};
 
 use crate::accidental_glyph::{self, AccidentalBracket};
 use crate::atoms::ChordAtom;
-use crate::layout::{mirrored_heads, staff_len, stem_anchor_offset};
+use crate::layout::{staff_len, stem_anchor_offset};
 use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
 
 // Hardcoded engraving parameters (`accidentalslayout.cpp:55-66`).
@@ -287,7 +287,9 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
         let offsets = head_offsets(chord);
         for (note, &offset) in chord.notes.iter().zip(&offsets) {
             let x = chord_x + offset;
-            let head_w = glyph_box(note.head).right;
+            let bbox = glyph_box(note.head);
+            let head_w = bbox.right - bbox.left;
+            let head_left = staff_len(bbox.left, mag);
             let thickness = staff_len(LEDGER_WIDTH, mag);
             for line in crate::grace::ledger_lines(note.line) {
                 let y = line * HALF_SP;
@@ -304,7 +306,7 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
             for rect in glyph_shape(note.head) {
                 shape.push(Element {
                     item: Item::Note,
-                    rect: rect.scaled(mag).moved(x, y),
+                    rect: rect.scaled(mag).moved(x - head_left, y),
                     y,
                     mag,
                 });
@@ -321,12 +323,18 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
         };
         let Some(anchor) = anchor else { continue };
         let width = staff_len(STEM_WIDTH, mag);
-        let head_w = staff_len(glyph_box(chord.notes[0].head).right, mag);
-        let left = if up {
-            chord_x + head_w - width
+        let stem_head = if up {
+            chord.notes.first()
         } else {
-            chord_x
-        };
+            chord.notes.last()
+        }
+        .map_or("noteheadBlack", |note| note.head);
+        let stem_left_offset = -staff_len(glyph_box(stem_head).left, mag)
+            + staff_len(
+                crate::layout::stem_anchor_x(stem_head, up) - STEM_WIDTH / 2,
+                mag,
+            );
+        let left = chord_x + stem_left_offset;
         let y = anchor.line * HALF_SP;
         let near = y + staff_len(stem_anchor_offset(anchor.head, up), mag);
         let far = if up {
@@ -347,20 +355,7 @@ fn chords_shape(chords: &[(i32, &ChordAtom)]) -> Vec<Element> {
 /// The x of each head relative to its chord, as `place_chord` sets it.
 pub(crate) fn head_offsets(chord: &ChordAtom) -> Vec<i32> {
     let mag = crate::grace::intrinsic_mag(chord);
-    chord
-        .notes
-        .iter()
-        .zip(mirrored_heads(chord))
-        .map(|(note, mirrored)| {
-            let width = glyph_box(note.head);
-            let width = staff_len(width.right - width.left, mag);
-            match (mirrored, chord.stem_up) {
-                (false, _) => 0,
-                (true, true) => -width,
-                (true, false) => width,
-            }
-        })
-        .collect()
+    crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag)
 }
 
 /// `minAccidentalToChordDistance` with `computePadding`,

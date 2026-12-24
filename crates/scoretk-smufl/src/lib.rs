@@ -3,8 +3,10 @@
 // Copyright (C) 2026 jperon
 //
 // Données de `fonts/leland/` de MuseScore Studio 4.7.4, Copyright (C)
-// MuseScore BVBA and Klaus Rettinghaus, sous SIL Open Font License 1.1,
-// converties en Rust (fichier généré) en 2026.
+// MuseScore BVBA and Klaus Rettinghaus, sous SIL Open Font License 1.1, et
+// des glyphes de tête de note de `fonts/bravura/` (même étiquette),
+// Copyright © 2015 Steinberg Media Technologies GmbH, sous SIL Open Font
+// License 1.1, converties en Rust (fichier généré) en 2026.
 //
 // This program is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License version 3 as published by
@@ -19,10 +21,11 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Sous-ensemble SMuFL Leland pour la gravure sur appareils contraints.
+//! Sous-ensemble SMuFL Leland (et glyphes de tête de repli Bravura) pour la
+//! gravure sur appareils contraints.
 //!
 //! `no_std`, sans dépendance : le tableau [`glyphs`] est généré par
-//! `scripts/gen-smufl-subset.py` à partir de la police livrée par MuseScore
+//! `scripts/gen-smufl-subset.py` à partir des polices livrées par MuseScore
 //! 4.7.4 et n'est jamais édité à la main. Les coordonnées sont des font units
 //! (em = 1000, une portée = [`SPATIUM_UNITS`] unités) ; les valeurs de
 //! [`DEFAULTS`] sont en fixed point 1/1024 de portée.
