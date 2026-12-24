@@ -126,7 +126,8 @@ impl HairpinLine {
         if text.is_empty() {
             return SP / 2;
         }
-        let x = text_glyph(u16::from(b'x'), false).map_or(0, |glyph| i32::from(glyph.bbox[3]));
+        let x =
+            text_glyph(u16::from(b'x'), false, true).map_or(0, |glyph| i32::from(glyph.bbox[3]));
         x * Self::em(spec, size) / 2000
     }
 
@@ -166,10 +167,12 @@ impl HairpinLine {
     }
 }
 
+/// The italic glyphs of a hairpin text (`hairpinFontStyle`,
+/// `styledef.cpp:293`).
 fn glyphs(text: &str) -> impl Iterator<Item = &'static scoretk_smufl::TextGlyph> + '_ {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .filter_map(|codepoint| text_glyph(codepoint, false))
+        .filter_map(|codepoint| text_glyph(codepoint, false, true))
 }
 
 /// Italic text on the baseline `y`; returns its right edge.
@@ -185,8 +188,7 @@ fn push_text(out: &mut DisplayList, text: &str, (x, y): (i32, i32), em: i32, mag
             false,
             true,
         ));
-        // Edwin's upright advances: the subset has no italic metrics.
-        pen += text_advance(glyph.codepoint, em, false);
+        pen += text_advance(glyph.codepoint, em, false, true);
     }
     x + staff_len(pen, mag)
 }

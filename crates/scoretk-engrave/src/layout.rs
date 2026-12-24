@@ -164,6 +164,14 @@ pub struct PageSpec {
     /// it above the first one (`dom/mmrest.cpp:49-60`,
     /// `systemlayout.cpp:3269-3290`).
     pub mm_rest_between_staves: bool,
+    /// // Port of `styledef.cpp:521` (`singleMeasureMMRestUseNormalRest`,
+    /// true): a one-measure MMRest is drawn as a normal whole rest instead of
+    /// the modern thick bar (`MMRest::isOldStyle`, `dom/mmrest.cpp:75-80`).
+    pub single_measure_mm_rest_use_normal_rest: bool,
+    /// // Port of `styledef.cpp:522` (`singleMeasureMMRestShowNumber`, true):
+    /// whether the number "1" of an old-style one-measure MMRest is shown
+    /// (`MMRest::shouldShowNumberByDefault`, `dom/mmrest.cpp:57-68`).
+    pub single_measure_mm_rest_show_number: bool,
     /// // Port of `styledef.cpp` (`mmRestShowMeasureNumberRange`): draw the
     /// covered-measure range under the bar. The Magnificat style sets it to 0
     /// and the MuseScore 4.7.4 reference shows no range.
@@ -245,6 +253,8 @@ pub struct PageSpec {
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
     // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
     pub dynamics_size: Option<f64>,
+    /// `expressionFontSize` in points (`styledef.cpp:1129`).
+    pub expression_font_size: f64,
     /// `dynamicsPosAbove` / `dynamicsPosBelow`: baseline of a dynamic from
     /// the top and bottom staff lines.
     pub dynamics_pos_above: i32,
@@ -311,6 +321,19 @@ pub struct PageSpec {
     /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
     /// `Volta::linePos` at a system start.
     pub bar_note_distance: i32,
+    /// Open-ended line margins (`styledef.cpp:576-578`): start after a
+    /// system header (1 sp), end before a bar line (0.25 sp) and start after
+    /// a preceding bar line (0.65 sp).
+    pub header_to_line_start_distance: i32,
+    pub line_end_to_barline_distance: i32,
+    /// `systemHeaderDistance` (2.5 sp), `systemHeaderTimeSigDistance` (2 sp),
+    /// `endBarWidth` (0.55 sp) and `endBarDistance` (0.37 sp): the spacing of
+    /// a start-repeat bar line after a system header
+    /// (`horizontalspacing.cpp:1348-1362`).
+    pub system_header_distance: i32,
+    pub system_header_time_sig_distance: i32,
+    pub end_bar_width: i32,
+    pub end_bar_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -363,6 +386,8 @@ impl Default for PageSpec {
             mm_rest_number_pos: -SP / 2,     // styledef.cpp:527 (-0.5 sp)
             mm_rest_number_mask_h_bar: true, // styledef.cpp:529
             mm_rest_between_staves: true,    // styledef.cpp:528
+            single_measure_mm_rest_use_normal_rest: true, // styledef.cpp:521
+            single_measure_mm_rest_show_number: true, // styledef.cpp:522
             mm_rest_show_measure_number_range: false, // styledef.cpp (MM rest range): off by default
             mm_rest_range_bracket_type: 0,            // styledef.cpp:1251 (BRACKETS)
             mm_rest_range_italic: true,               // styledef.cpp:1256 (Italic)
@@ -401,6 +426,7 @@ impl Default for PageSpec {
             measure_number_pos_below: 2 * SP,
             measure_number_min_distance: SP / 2,
             dynamics_size: None,
+            expression_font_size: 10.0,
             dynamics_pos_above: DYNAMICS_POS_ABOVE,
             dynamics_pos_below: DYNAMICS_POS_BELOW,
             dynamics_above_vocal_staves: true,
@@ -425,6 +451,12 @@ impl Default for PageSpec {
             volta_align_end_left_of_barline: false,
             volta_min_distance: SP,
             bar_note_distance: 5 * SP / 4,
+            header_to_line_start_distance: SP,
+            line_end_to_barline_distance: SP / 4,
+            system_header_distance: 5 * SP / 2,
+            system_header_time_sig_distance: 2 * SP,
+            end_bar_width: 563,    // 0.55 sp, `styledef.cpp:147`
+            end_bar_distance: 379, // 0.37 sp, `styledef.cpp:149`
         }
     }
 }
@@ -593,6 +625,8 @@ impl PageSpec {
             mm_rest_number_pos: (style.mm_rest_number_pos_sp * SP as f64) as i32,
             mm_rest_number_mask_h_bar: style.mm_rest_number_mask_h_bar,
             mm_rest_between_staves: style.mm_rest_between_staves,
+            single_measure_mm_rest_use_normal_rest: style.single_measure_mm_rest_use_normal_rest,
+            single_measure_mm_rest_show_number: style.single_measure_mm_rest_show_number,
             mm_rest_show_measure_number_range: style.mm_rest_show_measure_number_range,
             mm_rest_range_bracket_type: style.mm_rest_range_bracket_type,
             mm_rest_range_italic: style.mm_rest_range_font_style & 2 != 0,
@@ -629,6 +663,7 @@ impl PageSpec {
             measure_number_pos_below: (style.measure_number_pos_below_sp * SP as f64) as i32,
             measure_number_min_distance: (style.measure_number_min_distance_sp * SP as f64) as i32,
             dynamics_size: style.dynamics_size,
+            expression_font_size: style.expression_font_size,
             dynamics_pos_above: (style.dynamics_pos_above_sp * SP as f64) as i32,
             dynamics_pos_below: (style.dynamics_pos_below_sp * SP as f64) as i32,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
@@ -681,6 +716,15 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            header_to_line_start_distance: (style.header_to_line_start_distance_sp * SP as f64)
+                .round() as i32,
+            line_end_to_barline_distance: (style.line_end_to_barline_distance_sp * SP as f64)
+                .round() as i32,
+            system_header_distance: (style.system_header_distance_sp * SP as f64).round() as i32,
+            system_header_time_sig_distance: (style.system_header_time_sig_distance_sp * SP as f64)
+                .round() as i32,
+            end_bar_width: (style.end_bar_width_sp * SP as f64).round() as i32,
+            end_bar_distance: (style.end_bar_distance_sp * SP as f64).round() as i32,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -2317,33 +2361,13 @@ pub(crate) fn measure_header_end(
         let x = events
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
+        let ink = crate::open_ends::header_element_width(event);
+        // The spacing after a key signature keeps its trailing accidental gap;
+        // the ink width itself (open ends) does not (`getMeasureStartEndPos`,
+        // `measurelayout.cpp:1396-1443`).
         let width = match event.kind {
-            AtomKind::Clef { name, small, .. } => {
-                let width = glyph(name)
-                    .map(|item| units_to_fixed(item.bbox[2] - item.bbox[0]))
-                    .unwrap_or(SP);
-                width * crate::courtesy::clef_mag(small) / 1024
-            }
-            AtomKind::KeySig {
-                fifths, naturals, ..
-            } => {
-                let width = crate::key_naturals::key_width(fifths, naturals);
-                if width > 0 {
-                    width + KEYSIG_ACCIDENTAL_DISTANCE
-                } else {
-                    0
-                }
-            }
-            AtomKind::TimeSig {
-                numerator,
-                denominator,
-                time_type,
-            } => crate::timesig::symbol_width(time_type).unwrap_or_else(|| {
-                time_sig_rect(u32::from(numerator))
-                    .0
-                    .max(time_sig_rect(u32::from(denominator)).0)
-            }),
-            _ => 0,
+            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
+            _ => ink,
         };
         end = end.max(x + width);
     }
@@ -2424,6 +2448,7 @@ fn place_measure(
             left + grid.end() - grid.bar,
             system_y,
             atom.mm_rest_count,
+            atom.mm_rest_one,
             atom.numbering,
             mm_rest_number,
             plan.stems.get(event_offset + index).copied().flatten(),
@@ -2719,7 +2744,7 @@ fn glyph_advance(name: &str) -> i32 {
 /// `font->bbox(SymIdList, mag)` does (`tlayout.cpp:6154-6172`): the run's
 /// width is the advances of all but the last glyph plus that glyph's own ink
 /// width; its height is the tallest digit's ink height.
-fn time_sig_rect(value: u32) -> (i32, i32) {
+pub(crate) fn time_sig_rect(value: u32) -> (i32, i32) {
     let digits = decimal_digits(value);
     let mut width = 0;
     let mut height = 0;
@@ -3068,10 +3093,10 @@ pub fn notation_symbol_em(spec: &PageSpec, style_size: f64) -> i32 {
 
 /// Width of a text run with real Edwin advances (`horizontalspacing.cpp` uses
 /// the same item widths to size its segments).
-pub(crate) fn text_run_width(text: &str, em: i32, bold: bool) -> i32 {
+pub(crate) fn text_run_width(text: &str, em: i32, bold: bool, italic: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .map(|codepoint| text_advance(codepoint, em, bold))
+        .map(|codepoint| text_advance(codepoint, em, bold, italic))
         .sum()
 }
 
@@ -3080,7 +3105,7 @@ pub(crate) fn text_run_width(text: &str, em: i32, bold: bool) -> i32 {
 /// (`lyricslayout.cpp:768-770`): a dash starts at the syllable's *shape*
 /// right edge, which includes the Edwin glyph's side bearings. Using the
 /// advance width instead put the hyphen of "No-ël" on top of the "o".
-pub fn text_ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
+pub fn text_ink_bounds(text: &str, em: i32, bold: bool, italic: bool) -> (i32, i32) {
     let mut pen = 0;
     let mut left = i32::MAX;
     let mut right = 0;
@@ -3088,33 +3113,38 @@ pub fn text_ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
-        if let Some(item) = text_glyph(codepoint, bold) {
+        if let Some(item) = text_glyph(codepoint, bold, italic) {
             // The Edwin table uses 250 font units per staff space, i.e.
             // 1000 units = 4 sp; `em` is in 1/1024 sp.
             left = left.min(pen + units_to_fixed(item.bbox[0]) * em / (4 * SP));
             right = right.max(pen + units_to_fixed(item.bbox[2]) * em / (4 * SP));
         }
-        pen += text_advance(codepoint, em, bold);
+        pen += text_advance(codepoint, em, bold, italic);
     }
     (if left == i32::MAX { 0 } else { left }, right)
 }
 
 /// Baseline offset from the top of a text run (Edwin cap height is about
 /// 736 font units; measured on the 4.7.4 title SVG).
+///
+/// Always read on the upright face, italic runs included: this only converts
+/// a top anchor to a baseline, and MuseScore's baseline does not depend on the
+/// ink of the glyphs drawn (italic digits are a few units taller than others,
+/// which would give neighbouring numbers different baselines).
 pub(crate) fn text_cap_height(text: &str, em: i32, bold: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .filter_map(|codepoint| text_glyph(codepoint, bold))
+        .filter_map(|codepoint| text_glyph(codepoint, bold, false))
         .map(|glyph| i32::from(glyph.bbox[3]) * em / i32::from(UPEM))
         .max()
         .unwrap_or(em * 3 / 4)
 }
 
 /// Depth of the lowest ink of a text run under its baseline.
-pub(crate) fn text_descent(text: &str, em: i32) -> i32 {
+pub(crate) fn text_descent(text: &str, em: i32, italic: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .filter_map(|codepoint| text_glyph(codepoint, false))
+        .filter_map(|codepoint| text_glyph(codepoint, false, italic))
         .map(|glyph| -i32::from(glyph.bbox[1]) * em / i32::from(UPEM))
         .max()
         .unwrap_or(0)
@@ -3230,9 +3260,9 @@ pub(crate) fn place_text_kind_styled(
     // Edwin side bearings would otherwise leave the syllable off centre and
     // break the spacing reserved from the same ink bounds.
     let (ink_left, ink_right) = if kind == ItemKind::Lyrics {
-        crate::layout::text_ink_bounds(text, advance_em, bold)
+        crate::layout::text_ink_bounds(text, advance_em, bold, italic)
     } else {
-        (0, text_run_width(text, advance_em, bold))
+        (0, text_run_width(text, advance_em, bold, italic))
     };
     let width = ink_right - ink_left;
     let mut pen = match align {
@@ -3256,12 +3286,12 @@ pub(crate) fn place_text_kind_styled(
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
-        if text_glyph(codepoint, bold).is_some() {
+        if text_glyph(codepoint, bold, italic).is_some() {
             out.push(DisplayItem::text_styled(
                 kind, codepoint, pen, baseline, em, bold, italic,
             ));
         }
-        pen += text_advance(codepoint, advance_em, bold);
+        pen += text_advance(codepoint, advance_em, bold, italic);
     }
 }
 
@@ -3278,11 +3308,12 @@ fn place_text_baseline(
     baseline: i32,
     em: i32,
     bold: bool,
+    italic: bool,
     align: u8,
     mag: i32,
 ) {
     let top = baseline - text_cap_height(text, em, bold);
-    place_text_kind(out, kind, text, x, top, em, bold, align, mag);
+    place_text_kind_styled(out, kind, text, x, top, em, bold, italic, align, mag);
 }
 
 /// Lyrics below their staff, as Edwin text in their own display-list class.
@@ -3398,7 +3429,7 @@ fn place_stanza(
             + below_offsets.get(lyric.verse).copied().unwrap_or(0)
     };
     // `place_lyrics` centres the syllable's ink on `event_x + SP / 2`.
-    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, staff_len(em, mag), false);
+    let (ink_left, ink_right) = text_ink_bounds(&lyric.text, staff_len(em, mag), false, false);
     let syllable_left = event_x + SP / 2 - (ink_right - ink_left) / 2;
     let Some(label) = lyric.stanza.as_deref() else {
         return;
@@ -3410,6 +3441,7 @@ fn place_stanza(
         syllable_left - staff_len(LYRIC_WORD_SPACE, mag),
         baseline,
         em,
+        false,
         false,
         2,
         mag,
@@ -3605,7 +3637,7 @@ fn plan_lyric_lines(
             if lyric.text.is_empty() {
                 continue;
             }
-            let (ink_left, ink_right) = text_ink_bounds(&lyric.text, advance_em, false);
+            let (ink_left, ink_right) = text_ink_bounds(&lyric.text, advance_em, false, false);
             // `place_text_kind` centres lyrics on the ink bbox (not the advance
             // width): `origin - (ink_left + ink_right) / 2 + ink`.
             let ink_center = (ink_left + ink_right) / 2;
@@ -3624,7 +3656,7 @@ fn plan_lyric_lines(
             } else {
                 first_line + line + below_offsets.get(lyric.verse).copied().unwrap_or(0)
             };
-            let x_height = text_glyph(u16::from(b'x'), false)
+            let x_height = text_glyph(u16::from(b'x'), false, false)
                 .map_or(em / 2, |g| i32::from(g.bbox[3]) * em / i32::from(UPEM));
             let y = text_baseline
                 - (spec.lyrics_dash_y_pos_ratio * x_height as f64) as i32
@@ -3760,7 +3792,7 @@ fn plan_lyric_lines(
             let dash_pad = advance_em / 4;
             let start = text_right + dash_pad;
             let end = if let Some((next_x, next_text)) = next {
-                let next_ink = text_ink_bounds(next_text, advance_em, false);
+                let next_ink = text_ink_bounds(next_text, advance_em, false, false);
                 let next_center = (next_ink.0 + next_ink.1) / 2;
                 let next_left = next_x + staff_len(SP / 2, mag) - next_center + next_ink.0;
                 next_left - dash_pad
@@ -4034,6 +4066,7 @@ fn place_event(
     measure_end: i32,
     y: i32,
     mm_rest_count: u16,
+    mm_rest_one: bool,
     measure_numbering: i32,
     mm_rest_number: MmRestNumber,
     beam: Option<(bool, i32)>,
@@ -4105,16 +4138,52 @@ fn place_event(
             // `getMeasureStartEndPos` (`measurelayout.cpp:1435-1440`): x1 is
             // the first chord/rest segment x minus `barNoteDistance`.
             let x1 = x - BAR_NOTE_DISTANCE;
-            if mm_rest_count > 1 {
+            let old_style_single = mm_rest_one && spec.single_measure_mm_rest_use_normal_rest;
+            if mm_rest_count > 1 || mm_rest_one {
                 // // Port of `MeasureLayout::layoutMeasure`
                 // (`measurelayout.cpp:1477-1492`, `:2997-3005`): an MMRest
-                // is a thick bar centred vertically in the staff, inset by
-                // `multiMeasureRestMargin` (1.25 sp) on both sides, with
-                // vertical strokes of `mmRestHBarVStrokeHeight` (2 sp).
+                // is centred in the free space, inset by
+                // `multiMeasureRestMargin` (1.25 sp) on both sides.
                 let margin = 5 * SP / 4;
                 let left = x1 + margin;
                 let width = (right - x1 - 2 * margin).max(SP / 2);
                 let mid = y + 2 * SP;
+                // `MMRest::shouldShowNumberByDefault` (`dom/mmrest.cpp:57-68`):
+                // an old-style one-measure MMRest obeys
+                // `singleMeasureMMRestShowNumber`; every other MMRest shows
+                // its number. `mm_rest_number` already hides it on the top
+                // staff of a multi-staff part under `mmRestBetweenStaves`.
+                let show_number = !(old_style_single && !spec.single_measure_mm_rest_show_number);
+                let number_placement = if show_number {
+                    mm_rest_number
+                } else {
+                    MmRestNumber::Hidden
+                };
+                if old_style_single {
+                    // // Port of `TLayout::layoutMMRest` (`tlayout.cpp:3990-
+                    // 4019`) and `TDraw::draw(const MMRest*)` (`tdraw.cpp:
+                    // 2268-2276`): a one-measure old-style MMRest draws
+                    // `restWhole` at `x = (restWidth - symsWidth) / 2`,
+                    // `y = -spatium` below its middle-line origin, and its
+                    // number at `MMRest::numberPos` (`dom/mmrest.cpp:82-98`).
+                    if event.voice == 0 {
+                        place_mmrest_number(
+                            out,
+                            mm_rest_count,
+                            left,
+                            width,
+                            mid,
+                            spec,
+                            number_placement,
+                        );
+                    }
+                    let rest_width = glyph("restWhole")
+                        .map_or(SP, |item| units_to_fixed(item.bbox[2] - item.bbox[0]));
+                    let rest_x = left + (width - rest_width) / 2;
+                    out.glyph(ItemKind::Rest, "restWhole", rest_x, y + SP);
+                    out.set_note(None);
+                    return;
+                }
                 let bar_y = mid - 7 * SP / 20;
                 let bar_height = 7 * SP / 10;
                 // // Port of `TDraw::draw(const MMRest*)` (`tdraw.cpp:2247-
@@ -4123,7 +4192,15 @@ fn place_event(
                 // the bar when its ink overlaps it (`numberBox.bottom() >=
                 // -halfThickness && numberBox.top() <= halfThickness`).
                 let number = if event.voice == 0 {
-                    place_mmrest_number(out, mm_rest_count, left, width, mid, spec, mm_rest_number)
+                    place_mmrest_number(
+                        out,
+                        mm_rest_count,
+                        left,
+                        width,
+                        mid,
+                        spec,
+                        number_placement,
+                    )
                 } else {
                     None
                 };
@@ -4360,7 +4437,7 @@ fn lyric_verse_moves(
             if above != (lyric.placement == Placement::Above) {
                 continue;
             }
-            let width = text_run_width(&lyric.text, em, false);
+            let width = text_run_width(&lyric.text, em, false, false);
             let centre = *x + SP / 2;
             let (x0, x1) = (centre - width / 2, centre + width / 2);
             if above {
@@ -4483,6 +4560,7 @@ fn place_repeat_marks(
                 x,
                 baseline,
                 repeat_text_em,
+                false,
                 false,
                 align,
                 staff_mag,
@@ -4723,7 +4801,7 @@ fn tempo_run_width(
                     staff_mag,
                 )
             }),
-            None => staff_len(text_run_width(text, text_em, true), staff_mag),
+            None => staff_len(text_run_width(text, text_em, true, false), staff_mag),
         })
         .sum()
 }
@@ -4784,6 +4862,7 @@ fn place_directions(
     events: &[(i32, &Atom)],
     grids: &[SharedMeasure],
     left: i32,
+    open: crate::open_ends::OpenEnds,
     y: i32,
     part: usize,
     spec: &PageSpec,
@@ -4885,6 +4964,7 @@ fn place_directions(
                     *event_x,
                     y + HARMONY_POS_ABOVE,
                     harmony_em,
+                    false,
                     false,
                     0,
                     staff_mag,
@@ -4999,18 +5079,8 @@ fn place_directions(
             && (spec.vocal_parts_mask & (1u64 << part)) != 0,
         staff_mag,
         spec,
-        continuation_x: events
-            .iter()
-            .find(|(_, event)| {
-                matches!(
-                    event.kind,
-                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                )
-            })
-            .map_or(measure_xs[0], |&(first_note, _)| {
-                let header = measure_header_end(&atoms[system.first], events, 0, measure_xs[0]);
-                first_note.min(header.max(measure_xs[0]) + SP)
-            }),
+        continuation_x: open.start,
+        open_end: open.end,
     };
     // Trill lines come before every direction
     // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`), and
@@ -5263,10 +5333,14 @@ fn place_directions(
                     top,
                 });
             }
-            DirectionKind::StaffText { text, style } => {
-                // `staffTextAlign` is LEFT/BASELINE, `staffTextFontStyle`
-                // is normal (`styledef.cpp:1316-1319`).
-                let staff_text_em = text_font_em(spec, style.font_size(), true);
+            DirectionKind::StaffText {
+                text,
+                style,
+                italic,
+            } => {
+                // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`).
+                let italic = *italic;
+                let staff_text_em = text_font_em(spec, style.font_size(spec), true);
                 let offset =
                     DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
                 let baseline = offset.baseline(y, STAFF_HEIGHT, below);
@@ -5291,11 +5365,12 @@ fn place_directions(
                         logical,
                         staff_text_adv,
                         spec.printable_width,
+                        italic,
                     ));
                 }
                 let widest = lines
                     .iter()
-                    .map(|line| text_run_width(line, staff_text_adv, false))
+                    .map(|line| text_run_width(line, staff_text_adv, false, italic))
                     .max()
                     .unwrap_or(0);
                 let left = spec.margin_left;
@@ -5312,6 +5387,7 @@ fn place_directions(
                         line_baseline,
                         staff_text_em,
                         false,
+                        italic,
                         0,
                         staff_mag,
                     );
@@ -5334,7 +5410,7 @@ fn place_directions(
                 // margin. Like the long StaffText above, keep it readable
                 // inside the printable area by shifting the centred run left.
                 // The advance width bounds the glyph ink on the right.
-                let half = text_run_width(text, rehearsal_em, true).max(0) / 2;
+                let half = text_run_width(text, rehearsal_em, true, false).max(0) / 2;
                 let left = spec.margin_left;
                 let right = spec.margin_left + spec.printable_width;
                 let mut mark_x = x + offset.dx(staff_mag);
@@ -5352,6 +5428,7 @@ fn place_directions(
                     baseline,
                     rehearsal_em,
                     rehearsal_bold,
+                    false,
                     1,
                     staff_mag,
                 );
@@ -5493,6 +5570,7 @@ fn place_directions(
                     offset.baseline(y, STAFF_HEIGHT, below),
                     harmony_em,
                     false,
+                    false,
                     0,
                     staff_mag,
                 );
@@ -5594,10 +5672,11 @@ fn place_directions(
                             baseline,
                             tempo_em,
                             tempo_bold,
+                            false,
                             0,
                             staff_mag,
                         );
-                        pen += staff_len(text_run_width(&text, tempo_em, true), staff_mag);
+                        pen += staff_len(text_run_width(&text, tempo_em, true, false), staff_mag);
                     }
                 }
                 drawn_baseline = Some(baseline);
@@ -5624,6 +5703,7 @@ fn place_directions(
                     start,
                     &attached[index],
                     spec.dynamics_size.unwrap_or(1.0),
+                    spec.expression_font_size,
                     0,
                     staff_mag,
                 );
@@ -5721,7 +5801,7 @@ fn place_directions(
                 &out.items[start..],
                 dynamic,
                 spec.dynamics_size.unwrap_or(1.0),
-                text_font_em(spec, FreeTextStyle::Expression.font_size(), true),
+                text_font_em(spec, spec.expression_font_size, true),
             );
             let Some(centre) = centre else {
                 continue;
@@ -5837,6 +5917,56 @@ pub fn build_page_with_skylines(
         // bar line right (`setBracketsXPosition(measure->x())`,
         // `systemlayout.cpp:420-442`); instrument names stay.
         let music_left = left + grids.first().map_or(0, |grid| grid.lead);
+        let system_measure_xs: Vec<i32> = {
+            let mut xs = Vec::with_capacity(system.count);
+            let mut x = left;
+            for grid in grids.iter().take(system.count) {
+                x += grid.lead;
+                xs.push(x);
+                x += grid.end();
+            }
+            xs
+        };
+        // The start-repeat bar line follows the widest header of the system:
+        // `HorizontalSpacing::minHorizontalDistance` (`horizontalspacing.cpp:
+        // 1348-1362`) uses `f->minRight()`, the largest shape of every staff,
+        // so all staves draw their dots at that common left edge. This one
+        // value is also the open-end anchor of `open_ends`.
+        let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
+        let common_start_repeat = if visible.iter().any(|&staff_index| {
+            atoms
+                .get(staff_index)
+                .and_then(|all| all.get(system.first))
+                .is_some_and(|atom| atom.start_bar.0 == 4)
+        }) {
+            let mut header_end = 0;
+            let mut time_sig = false;
+            for &staff_index in visible {
+                if let Some(atom) = atoms.get(staff_index).and_then(|all| all.get(system.first)) {
+                    let (end, is_time) = crate::start_repeat::header_end(atom);
+                    header_end = header_end.max(end);
+                    time_sig |= is_time;
+                }
+            }
+            Some(crate::start_repeat::start_repeat_x(
+                music_left + header_end,
+                time_sig,
+                start_repeat_style,
+            ))
+        } else {
+            None
+        };
+        let open_ends = crate::open_ends::for_system(
+            &crate::open_ends::Context {
+                atoms,
+                visible,
+                system,
+                grids: &grids,
+                measure_xs: &system_measure_xs,
+                start_repeat_left: common_start_repeat,
+            },
+            spec,
+        );
         // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
         // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
         // `measurenumberlayout.cpp:33-118`): style rules select every shown
@@ -5890,8 +6020,6 @@ pub fn build_page_with_skylines(
             &grids,
             left,
         );
-        // The start-repeat bar line follows the header of the group's first
-        // staff; every staff then draws its dots at that same x.
         let mut start_repeat_x = alloc::vec![None; visible.len()];
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2477-2582`):
         // each visible staff of the system is laid out in turn, with its own
@@ -5978,10 +6106,12 @@ pub fn build_page_with_skylines(
             }
             let events = system_events(staff_atoms, system, left, &grids);
             if staff_atoms[system.first].start_bar.0 == 4 {
-                start_repeat_x[position] = Some(
-                    measure_header_end(&staff_atoms[system.first], &events, 0, music_left)
-                        .max(music_left),
-                );
+                start_repeat_x[position] = common_start_repeat.or_else(|| {
+                    Some(
+                        measure_header_end(&staff_atoms[system.first], &events, 0, music_left)
+                            .max(music_left),
+                    )
+                });
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
             let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
@@ -6031,7 +6161,7 @@ pub fn build_page_with_skylines(
                         draw_bar_strokes,
                     );
                 }
-                if atom.mm_rest_count <= 1 {
+                if atom.mm_rest_count <= 1 && !atom.mm_rest_one {
                     crate::rests::plan_full_measure_rest(
                         &events,
                         event_offset..event_offset + atom.events.len(),
@@ -6120,7 +6250,8 @@ pub fn build_page_with_skylines(
                     &plan.beam_ends,
                     y,
                     music_left,
-                    left + right,
+                    open_ends.start,
+                    open_ends.end,
                     part,
                     only,
                     signs,
@@ -6228,6 +6359,7 @@ pub fn build_page_with_skylines(
                 &events,
                 &grids,
                 left,
+                open_ends,
                 y,
                 part,
                 spec,
@@ -6328,38 +6460,15 @@ pub fn build_page_with_skylines(
             // `systemlayout.cpp:952-983`, called at `:1328` before rehearsal
             // marks and tempo texts). `volta.rs` owns the geometry.
             if has_volta {
-                let measure_xs: Vec<i32> = {
-                    let mut x = left;
-                    grids
-                        .iter()
-                        .take(system.count)
-                        .map(|grid| {
-                            x += grid.lead;
-                            let start = x;
-                            x += grid.end();
-                            start
-                        })
-                        .collect()
-                };
-                let event_offsets: Vec<usize> = {
-                    let mut offsets = Vec::with_capacity(system.count);
-                    let mut offset = 0;
-                    for atom in &staff_atoms[system.first..system.first + system.count] {
-                        offsets.push(offset);
-                        offset += atom.events.len();
-                    }
-                    offsets
-                };
                 let page = crate::volta::VoltaPage {
                     atoms: &staff_atoms[system.first..system.first + system.count],
                     grids: &grids,
-                    measure_xs: &measure_xs,
-                    events: &events,
-                    event_offsets: &event_offsets,
+                    measure_xs: &system_measure_xs,
                     y,
                     part,
                     staff_mag,
                     spec,
+                    open: open_ends,
                 };
                 crate::volta::place_system(&mut out, &page, staff_start, Some(system_start));
             }
@@ -6413,6 +6522,7 @@ pub fn build_page_with_skylines(
                     &events,
                     &grids,
                     left,
+                    open_ends,
                     y,
                     part,
                     spec,
@@ -6471,16 +6581,6 @@ pub fn build_page_with_skylines(
                 y,
                 staffs.get(staff_index).map_or(1024, |staff| staff.mag),
             );
-            let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, music_left);
-            let first_note = events
-                .iter()
-                .find(|(_, event)| {
-                    matches!(
-                        event.kind,
-                        AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                    )
-                })
-                .map_or(music_left, |&(x, _)| x.min(header_end.max(music_left) + SP));
             crate::glissandos::collect(
                 &out,
                 &crate::glissandos::StaffLines {
@@ -6492,8 +6592,8 @@ pub fn build_page_with_skylines(
                     system: system_index,
                     y,
                     mag: staff_mag,
-                    open_end: end_x - THIN_BARLINE_WIDTH / 2 - crate::hairpins::LINE_END_DISTANCE,
-                    continuation: first_note,
+                    open_end: open_ends.end,
+                    continuation: open_ends.start,
                 },
                 &mut glissandos,
             );
@@ -6511,6 +6611,10 @@ pub fn build_page_with_skylines(
                 // 3124. Drawing the sign at the bare staff edge put its dots
                 // on top of the clef glyph. The group shares the first
                 // staff's x, then each staff draws its own pair of dots.
+                // `start_repeat_x` is the left edge of the bar line (the
+                // thick stroke of `|:`), shared by the widest header of the
+                // system (`horizontalspacing.cpp:1348-1362`); the other start
+                // bars stay at the staff edge.
                 let group_first = span.map_or(position, |&(first, _)| first);
                 let start_x = if start_bar.0 == 4 {
                     start_repeat_x[group_first]
@@ -6524,7 +6628,7 @@ pub fn build_page_with_skylines(
                     &mut out,
                     start_bar,
                     if start_bar.0 == 4 {
-                        start_x - THICK_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
+                        start_x + crate::barline_width::width(start_bar)
                     } else {
                         start_x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
                     },
@@ -6850,7 +6954,7 @@ mod tests {
         for (name, size) in [
             ("dynamics", DYNAMICS_FONT_SIZE),
             ("staff text", STAFF_TEXT_FONT_SIZE),
-            ("expression", EXPRESSION_FONT_SIZE),
+            ("expression", print.expression_font_size),
             ("system text", SYSTEM_TEXT_FONT_SIZE),
             ("tempo", TEMPO_FONT_SIZE),
             ("tempo symbol", TEMPO_SYMBOL_SIZE),
@@ -6964,6 +7068,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         }
     }
@@ -7670,9 +7775,9 @@ mod tests {
             "hyphen end {} must clear 'ël' ink {el_left}",
             x + w
         );
-        let (_, ink_right) = text_ink_bounds("No", em, false);
+        let (_, ink_right) = text_ink_bounds("No", em, false, false);
         assert!(
-            ink_right > text_run_width("No", em, false) / 2,
+            ink_right > text_run_width("No", em, false, false) / 2,
             "glyph side bearings are part of the lyric shape"
         );
     }
@@ -7708,10 +7813,10 @@ mod tests {
             Geometry::Rect { x, w, .. } => (x, w),
             _ => panic!("a hyphen is a rectangle"),
         };
-        let left = events[0].0 + SP / 2 - text_run_width("Ré", em, false) / 2
-            + text_ink_bounds("Ré", em, false).1;
-        let right = events[1].0 + SP / 2 - text_run_width("dem", em, false) / 2
-            + text_ink_bounds("dem", em, false).0;
+        let left = events[0].0 + SP / 2 - text_run_width("Ré", em, false, false) / 2
+            + text_ink_bounds("Ré", em, false, false).1;
+        let right = events[1].0 + SP / 2 - text_run_width("dem", em, false, false) / 2
+            + text_ink_bounds("dem", em, false, false).0;
         let centre = x + w / 2;
         assert!(
             (centre - (left + right) / 2).abs() <= SP / 10,
@@ -7761,8 +7866,8 @@ mod tests {
             lyrics: vec![lyric("sed", LyricsSyllabic::End)],
             ..Atom::at_segment(0, AtomKind::Chord, 1)
         };
-        let (l1, r1) = text_ink_bounds("bles", em, false);
-        let (l2, r2) = text_ink_bounds("sed", em, false);
+        let (l1, r1) = text_ink_bounds("bles", em, false, false);
+        let (l2, r2) = text_ink_bounds("sed", em, false, false);
         let x1 = 10 * SP;
         let advance_em = em; // mag 1024 in this test
         let pad = advance_em / 4; // visible margin proportional to text size
@@ -8333,6 +8438,7 @@ mod tests {
             2 * SP,
             y,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -8352,6 +8458,7 @@ mod tests {
             4 * SP,
             y,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -8376,6 +8483,7 @@ mod tests {
             SP,
             y,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -8420,6 +8528,7 @@ mod tests {
             4 * SP,
             5 * SP,
             1,
+            false,
             0,
             MmRestNumber::Above,
             None,
@@ -9291,6 +9400,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         };
         let list = page(&[atom], &PageSpec::default(), 0);
@@ -9364,6 +9474,7 @@ mod tests {
             clef_name: "gClef",
             key_fifths: 0,
             mm_rest_count: 1,
+            mm_rest_one: false,
             ..Default::default()
         };
         let list = page(&[atom], &PageSpec::default(), 0);

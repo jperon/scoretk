@@ -33,12 +33,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
-    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
-    Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode,
-    NoteHeadType, Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
-    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    AccidentalState, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, BreathType,
+    ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering, Fraction,
+    GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType, Ornament,
+    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection,
+    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -57,15 +56,7 @@ use crate::style::{
     LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
     SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
 };
-
-/// Optical correction between two successive notes according to stem
-/// directions. LilyPond `lily/note-spacing.cc` `stem_dir_correction`,
-/// controlled by `stem-spacing-correction` (default 0.5): an up stem
-/// followed by a down stem reduces the gap, the reverse enlarges it, by a
-/// quantity proportional to the vertical overlap, capped at about
-/// 0.5 sp * 0.5 = 0.25 sp (hence `SP / 4` here). No correction when both
-/// stems share a beam.
-const STEM_SPACING_CORRECTION: i32 = SP / 4;
+use crate::written_key::written_fifths;
 
 /// Width of a SMuFL outline in fixed staff spaces (em = 4 sp).
 pub(crate) fn glyph_width(name: &str) -> i32 {
@@ -342,20 +333,20 @@ fn marker_text(kind: MarkerType, text: &str) -> String {
 /// differ only by their point size (all spatium-dependent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FreeTextStyle {
-    /// `staffTextFontSize` 10 pt (`styledef.cpp:1313`).
+    /// `staffTextFontSize` 10 pt (`styledef.cpp:1311`).
     Staff,
-    /// `expressionFontSize` 11 pt (`styledef.cpp:1131`).
+    /// `expressionFontSize`, 10 pt by default (`styledef.cpp:1129`).
     Expression,
-    /// `systemTextFontSize` 10 pt (`styledef.cpp:1293`).
+    /// `systemTextFontSize` 10 pt (`styledef.cpp:1291`).
     System,
 }
 
 impl FreeTextStyle {
     /// Point size of the MuseScore text style, spatium-dependent in every case.
-    pub(crate) fn font_size(self) -> f64 {
+    pub(crate) fn font_size(self, spec: &PageSpec) -> f64 {
         match self {
             Self::Staff => crate::style::STAFF_TEXT_FONT_SIZE,
-            Self::Expression => crate::style::EXPRESSION_FONT_SIZE,
+            Self::Expression => spec.expression_font_size,
             Self::System => crate::style::SYSTEM_TEXT_FONT_SIZE,
         }
     }
@@ -395,9 +386,14 @@ pub enum DirectionKind {
     FiguredBass(FiguredBass, i32),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
-    /// MuseScore style that sets its point size (10, 11 or 10 pt,
-    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent.
-    StaffText { text: String, style: FreeTextStyle },
+    /// MuseScore style that sets its point size (10 pt by default,
+    /// `styledef.cpp:1311,1129,1291`), all spatium-dependent.
+    StaffText {
+        text: String,
+        style: FreeTextStyle,
+        /// Drawn and measured with the italic face.
+        italic: bool,
+    },
     /// Chord symbol (`Annotation::Harmony`), drawn above the staff in the
     /// 12 pt chord-symbol font (`styledef.cpp:1106,1110`). `grid` marks a
     /// LilyPond `ChordNames` line: those labels share one baseline instead
@@ -660,6 +656,7 @@ impl Default for MeasureAtom {
             header_naturals: None,
             header_naturals_plan: KeyNaturals::NONE,
             mm_rest_count: 1,
+            mm_rest_one: false,
             segment_bases: Vec::new(),
             segment_minima: Vec::new(),
             segment_text_minima: Vec::new(),
@@ -787,6 +784,13 @@ pub struct MeasureAtom {
     /// this is an ordinary measure). // Port of `Measure::isMMRest` and
     /// `MeasureLayout::layoutMeasure`'s centring step (`:1486-1491`).
     pub mm_rest_count: u16,
+    /// True when this atom is a one-measure multi-measure rest
+    /// (`<multiMeasureRest>1</multiMeasureRest>` or a single measure deduced
+    /// by `createMultiMeasureRests`), as opposed to an ordinary measure:
+    /// `mm_rest_count` is 1 in both cases. // Port of `Measure::isMMRest`
+    /// (`dom/measure.h:314`) and `MeasureLayout::createMultiMeasureRestsIfNeed`
+    /// (`measurelayout.cpp:855-901`).
+    pub mm_rest_one: bool,
     /// Cursor x at the beginning of each source segment, indexed by segment
     /// number. Shared between staves by `align_staves` so a tick has one x
     /// for the whole system (`horizontalspacing.cpp:262-327`). The gap to the
@@ -2118,28 +2122,12 @@ fn note_atoms(
             continue;
         }
         let head = head_name(note.head, &note.head_group, duration);
-        let (written_tpc, written_pitch) = match inverse {
-            Some(interval) => {
-                let _ = interval.diatonic;
-                (
-                    note.tpc,
-                    (i32::from(note.pitch) + interval.chromatic).clamp(0, 127) as u8,
-                )
-            }
-            None => (note.tpc, note.pitch),
-        };
-        // `EngraveOptions::transpose_semitones` reuses the model's
-        // `transpose_tpc` (`engraving/dom/transpose.cpp`): the diatonic
-        // interval is the enharmonic spelling that keeps the key signature
-        // simplest (see `transposition_interval`), which fixes the spelling
-        // while the pitch moves chromatically.
-        let (written_tpc, written_pitch) = match extra {
-            Some(interval) => (
-                transpose_tpc(written_tpc, interval),
-                (i32::from(written_pitch) + interval.chromatic).clamp(0, 127) as u8,
-            ),
-            None => (written_tpc, written_pitch),
-        };
+        // Written note of the staff, then `EngraveOptions::transpose_semitones`:
+        // the model's `transpose_tpc` (`engraving/dom/transpose.cpp`) takes the
+        // diatonic interval that keeps the key signature simplest (see
+        // `transposition_interval`) while the pitch moves chromatically.
+        let (written_tpc, written_pitch) =
+            crate::written_pitch::written_pitch(note, inverse, extra);
         let (accidental, accidental_bracket) = match (extra, accidentals.as_deref_mut()) {
             // The correct accidental is the one MuseScore would print for the
             // transposed spelling: a sign only when the key in force (or an
@@ -2325,7 +2313,7 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
                 continue;
             };
             for lyrics in &chord_rest.lyrics {
-                widths[0] = widths[0].max(text_width(&lyrics.text, lyric_em, false));
+                widths[0] = widths[0].max(text_width(&lyrics.text, lyric_em, false, false));
             }
         }
     }
@@ -2355,10 +2343,10 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
             // the Edwin *ink* box, not the sum of advances. Reserving the
             // advance let 'm' overhang the gap and left two labels touching.
             let width = if index == 1 {
-                let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+                let (left, right) = crate::layout::text_ink_bounds(text, em, false, false);
                 (right - left).max(0)
             } else {
-                text_width(text, em, false)
+                text_width(text, em, false, false)
             };
             widths[index] = widths[index].max(width);
         }
@@ -2380,7 +2368,7 @@ fn harmony_annotation_width(segment: &scoretk_core::model::Segment, em: i32) -> 
             } else {
                 harmony.text.as_str()
             };
-            let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+            let (left, right) = crate::layout::text_ink_bounds(text, em, false, false);
             width = width.max((right - left).max(0));
         }
     }
@@ -2543,8 +2531,8 @@ fn stanza_shape_extra(stanza: Option<&str>, em: i32) -> i32 {
     if label.is_empty() {
         return 0;
     }
-    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false);
-    (LYRIC_WORD_SPACE + text_width(label, em, false) - ink_left).max(0)
+    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false, false);
+    (LYRIC_WORD_SPACE + text_width(label, em, false, false) - ink_left).max(0)
 }
 
 /// Width of one verse's syllable on a segment, measured with the real Edwin
@@ -2560,7 +2548,7 @@ fn lyric_shape_widths(
     let mut shapes: Vec<(usize, i32, i32, LyricsSyllabic, i32)> = Vec::new();
     for event in events {
         for lyric in &event.lyrics {
-            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
+            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false, false);
             let width = (right - left).max(0);
             let extra = stanza_shape_extra(lyric.stanza.as_deref(), lyric_em);
             if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
@@ -2695,7 +2683,7 @@ pub(crate) fn state_before(score: &Score, staff_index: usize, measure_index: usi
                 }
                 match item {
                     SegmentItem::Clef(clef) => state.clef = Some(shown_clef(*clef)),
-                    SegmentItem::KeySig(key) => state.key_fifths = key.concert_key.fifths(),
+                    SegmentItem::KeySig(key) => state.key_fifths = written_fifths(key),
                     SegmentItem::TimeSig(time) => state.time = Some(time.clone()),
                     _ => {}
                 }
@@ -2720,45 +2708,11 @@ fn has_header_at_start(
     })
 }
 
-/// Computes the measure atoms of the given staff. `range` selects a half-open
-/// slice of `Score::measures`; the atoms keep their source ordinals, numbers
-/// and note identities so they still join the playback time map.
-/// Stem direction of the first chord of a `ChordRest` segment, using the
-/// same rule as the atom pass below (so the spacing correction does not
-/// recompute it a second time).
-fn first_chord_stem_up(
-    segment: &scoretk_core::model::Segment,
-    score: &Score,
-    staff_index: usize,
-    bottom: i32,
-    tick: i32,
-    voice_spans: &[(u32, i32, i32)],
-) -> Option<bool> {
-    for (track, item) in segment.iter_elements() {
-        if track.staff().index() != staff_index {
-            continue;
-        }
-        if let SegmentItem::ChordRest(cr) = item {
-            if let ChordRestKind::Chord(chord) = &cr.kind {
-                return Some(chord_stem_up(
-                    chord,
-                    cr,
-                    score,
-                    bottom,
-                    tick,
-                    track.voice() as u32,
-                    voice_spans,
-                ));
-            }
-        }
-    }
-    None
-}
-
 /// Stem direction of one chord, using the same rule as the chord event pass
-/// (`stem_up`). A transposition shifts every line equally, so the
-/// untransposed lines suffice for `auto_stem_up`.
-fn chord_stem_up(
+/// (`stem_up`). The automatic direction depends on the absolute lines, so
+/// they are those of the written notes.
+#[allow(clippy::too_many_arguments)] // chord, context, two transpositions
+pub(crate) fn chord_stem_up(
     chord: &scoretk_core::model::Chord,
     cr: &scoretk_core::model::ChordRest,
     score: &Score,
@@ -2766,13 +2720,10 @@ fn chord_stem_up(
     tick: i32,
     voice: u32,
     voice_spans: &[(u32, i32, i32)],
+    inverse: Option<Transpose>,
+    extra: Option<Transpose>,
 ) -> bool {
-    let lines: alloc::vec::Vec<i32> = chord
-        .notes
-        .iter()
-        .filter_map(|nid| score.notes.get(nid.index()))
-        .map(|note| note_line(note.tpc, note.pitch, bottom))
-        .collect();
+    let lines = crate::written_pitch::written_lines(chord, score, bottom, inverse, extra);
     let chord_len = crate::voices::model_ticks(score, cr, 0);
     let multi_voice =
         crate::voices::has_voices(voice_spans.iter().copied(), tick, tick + chord_len);
@@ -2998,6 +2949,9 @@ fn syllable_start_ticks(score: &Score, measure: &Measure, staff_index: usize) ->
     own
 }
 
+/// Computes the measure atoms of the given staff. `range` selects a half-open
+/// slice of `Score::measures`; the atoms keep their source ordinals, numbers
+/// and note identities so they still join the playback time map.
 fn compute_staff(
     score: &Score,
     staff_index: usize,
@@ -3008,6 +2962,10 @@ fn compute_staff(
     syllabic_beams: bool,
 ) -> Vec<MeasureAtom> {
     let staff = &score.staves[staff_index];
+    // Groups MuseScore itself builds when `<createMultiMeasureRests>` is on;
+    // the explicit `<multiMeasureRest>` markers of the file (kept on
+    // `Measure::multi_measure_rest` by the reader) take precedence below.
+    let derived_mmrests = scoretk_core::model::derived_mmrest_runs(score);
     let first_index = range.map_or(0, |range| range.start.min(score.measures.len()));
     let inherited = range
         .filter(|range| range.start > 0 && !range.is_empty())
@@ -3043,11 +3001,7 @@ fn compute_staff(
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
     // instrument's transposition (`engraving/dom/transpose.cpp`).
-    let transpose = score
-        .parts
-        .get(staff.part.index())
-        .and_then(|part| part.instrument.transpose);
-    let inverse = transpose.map(|value| Transpose::new(-value.diatonic, -value.chromatic));
+    let inverse = crate::written_pitch::staff_inverse(score, staff_index);
     // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the distance
     // from a bar line to the first chord is `barNoteDistance` (the style
     // value, e.g. 0.6 sp in 3.x files with an explicit
@@ -3061,6 +3015,7 @@ fn compute_staff(
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
     let bracketed_accidental_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
+    let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_style(style);
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
     // page-local atom keeps the effective beam mode of each event instead.
@@ -3154,9 +3109,23 @@ fn compute_staff(
         let mut chord_ranks = [0usize; 4];
         // A `<multiMeasureRest>N</multiMeasureRest>` folds N source measures
         // into one displayed measure (`measurelayout.cpp:194-524`). It never
-        // reaches past the end of the engraved range.
-        let mm_count = usize::from(measure.multi_measure_rest.unwrap_or(1).max(1))
-            .min(indices.len() - position);
+        // reaches past the end of the engraved range. The file's marker wins;
+        // otherwise the rules of `createMultiMeasureRestsIfNeed`
+        // (`measurelayout.cpp:855-901`) may produce a deduced group.
+        let mmrest_count = measure
+            .multi_measure_rest
+            .filter(|&count| count > 0)
+            .or_else(|| derived_mmrests.get(measure_index).copied().flatten());
+        let mm_count = usize::from(mmrest_count.unwrap_or(1).max(1)).min(indices.len() - position);
+        // A one-measure MMRest is only drawn as such when the style asks for
+        // multi-measure rests, `minEmptyMeasures` admits one measure, and the
+        // measure really holds nothing but a rest (`validMMRestMeasure`,
+        // `measurelayout.cpp:580-641`). Otherwise an ordinary measure must
+        // never show the number "1".
+        let mm_rest_one = mmrest_count == Some(1)
+            && style.create_multi_measure_rests
+            && style.min_empty_measures <= 1
+            && scoretk_core::model::valid_mmrest_measure(score, measure_index);
         // The MMRest takes the breaks of its last underlying measure only
         // (`MeasureLayout::createMMRest`, `measurelayout.cpp:235-236`:
         // `mmrMeasure->setPageBreak(lastMeasure->pageBreak());
@@ -3563,8 +3532,6 @@ fn compute_staff(
         );
 
         let mut seen_chordrest = false;
-        let mut last_stem_up: Option<bool> = None;
-        let mut last_beamed = false;
         // Last placed shape of each voice on this staff, for
         // `HorizontalSpacing::spaceAgainstPreviousSegments`
         // (`horizontalspacing.cpp:343-417`): `(voice, x, right edge,
@@ -3591,46 +3558,49 @@ fn compute_staff(
             let repeat_skip =
                 repeat_one_bar && segment.kind == SegmentType::ChordRest && repeat_placed;
             if !repeat_skip {
-                let prev_stem_up = last_stem_up;
-                let prev_beamed = last_beamed;
                 if !seen_chordrest
                     && segment.kind == SegmentType::ChordRest
                     && measure.start_bar_line.is_repeat_start()
                 {
-                    let inc = after_repeat_x(
-                        repeat_anchor,
-                        bar_code(measure.start_bar_line).0,
-                        bar_note_distance,
-                    );
-                    if inc > x {
-                        x = inc;
+                    if first {
+                        // `HorizontalSpacing::minHorizontalDistance`
+                        // (`horizontalspacing.cpp:1348-1362`) puts the
+                        // start-repeat bar line after the last header segment
+                        // with `systemHeaderDistance` /
+                        // `systemHeaderTimeSigDistance` and the 1.5 sp floor;
+                        // the first chord follows its full bar width plus
+                        // `barNoteDistance`. The same `start_repeat_x`
+                        // function positions the drawn bar in `layout.rs`.
+                        let code = bar_code(measure.start_bar_line).0;
+                        let (header_right, time_sig) =
+                            crate::start_repeat::header_end_of_events(&events);
+                        let bar_left = crate::start_repeat::start_repeat_x(
+                            header_right,
+                            time_sig,
+                            start_repeat_style,
+                        );
+                        let head_extra = if first_seconds {
+                            glyph_width("noteheadBlack")
+                        } else {
+                            0
+                        };
+                        x = bar_left
+                            + crate::barline_width::width(BarCode(code))
+                            + bar_note_distance
+                            + head_extra;
+                    } else {
+                        let inc = after_repeat_x(
+                            repeat_anchor,
+                            bar_code(measure.start_bar_line).0,
+                            bar_note_distance,
+                        );
+                        if inc > x {
+                            x = inc;
+                        }
                     }
                 }
                 if segment.kind == SegmentType::ChordRest {
                     seen_chordrest = true;
-                }
-                let is_cr = segment.kind == SegmentType::ChordRest;
-                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
-                let curr_stem_up = if is_cr {
-                    first_chord_stem_up(segment, score, staff_index, bottom, tick, &voice_spans)
-                } else {
-                    None
-                };
-                let curr_beamed =
-                    is_cr && (0..4usize).any(|voice| beamed_for_segment[voice][segment_number]);
-                last_stem_up = curr_stem_up;
-                last_beamed = curr_beamed;
-                if is_cr {
-                    if let (Some(prev_up), Some(curr_up)) = (prev_stem_up, curr_stem_up) {
-                        let beamed_pair = prev_beamed && curr_beamed;
-                        if !beamed_pair && prev_up != curr_up {
-                            if prev_up && !curr_up {
-                                x -= STEM_SPACING_CORRECTION;
-                            } else {
-                                x += STEM_SPACING_CORRECTION;
-                            }
-                        }
-                    }
                 }
                 segment_bases.push(x);
                 segment_minima.push(0);
@@ -3739,6 +3709,9 @@ fn compute_staff(
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: String::from(text),
+                                    italic: crate::italic_text::drawn_italic(
+                                        &annotation.annotation,
+                                    ),
                                     style,
                                 },
                                 x,
@@ -4160,7 +4133,17 @@ fn compute_staff(
                         // advance. The glyph is the one of the actual stem
                         // direction, not the widest of both.
                         let up = if let ChordRestKind::Chord(chord) = &cr.kind {
-                            chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans)
+                            chord_stem_up(
+                                chord,
+                                cr,
+                                score,
+                                bottom,
+                                tick,
+                                track,
+                                &voice_spans,
+                                inverse,
+                                extra,
+                            )
                         } else {
                             false
                         };
@@ -4182,8 +4165,17 @@ fn compute_staff(
                     // The tremolo bars of an up stem reach past the head.
                     if let ChordRestKind::Chord(chord) = &cr.kind {
                         if let Some(tremolo) = chord.tremolo {
-                            let up =
-                                chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans);
+                            let up = chord_stem_up(
+                                chord,
+                                cr,
+                                score,
+                                bottom,
+                                tick,
+                                track,
+                                &voice_spans,
+                                inverse,
+                                extra,
+                            );
                             ink_right = crate::tremolos::right_extent(
                                 Some((tremolo, chord.tremolo_two_chord)),
                                 up,
@@ -4207,12 +4199,9 @@ fn compute_staff(
                     // unless they intersect.
                     let is_rest = matches!(cr.kind, ChordRestKind::Rest(_));
                     let lines: Vec<i32> = match &cr.kind {
-                        ChordRestKind::Chord(chord) => chord
-                            .notes
-                            .iter()
-                            .filter_map(|id| score.notes.get(id.index()))
-                            .map(|note| note_line(note.tpc, note.pitch, bottom))
-                            .collect(),
+                        ChordRestKind::Chord(chord) => crate::written_pitch::written_lines(
+                            chord, score, bottom, inverse, extra,
+                        ),
                         ChordRestKind::Rest(_) => Vec::new(),
                     };
                     if !last_cr_shapes.is_empty() {
@@ -5165,7 +5154,7 @@ fn compute_staff(
                     }
                     SegmentItem::KeySig(key) if segment.kind == SegmentType::KeySig && !has_key => {
                         let fifths =
-                            (i32::from(key.concert_key.fifths()) + key_shift).clamp(-7, 7) as i8;
+                            (i32::from(written_fifths(key)) + key_shift).clamp(-7, 7) as i8;
                         // `prev_fifths` is already the transposed key in
                         // force: shifting it again drew naturals cancelling a
                         // key that was never there.
@@ -5378,12 +5367,27 @@ fn compute_staff(
 
         // An MMRest ends with the bar line of its last underlying measure
         // (`MeasureLayout::createMMRest`, `measurelayout.cpp:243-275`);
-        // `position` was already advanced past the folded measures.
-        let end_bar = if mm_count > 1 {
-            measure_end_bar(&score.measures[indices[position - 1]])
+        // `position` was already advanced past the folded measures. It also
+        // takes `repeatStart` and `repeatEnd` from the first or the last
+        // measure (`measurelayout.cpp:303-304`), which `createEndBarLines`
+        // turns into the end-repeat bar line (`:1699-1702`).
+        let repeat_start =
+            measure.start_bar_line.is_repeat_start() || last.start_bar_line.is_repeat_start();
+        let repeat_end = measure.end_bar_line.is_repeat_end() || last.end_bar_line.is_repeat_end();
+        let mut start_bar = bar_code(measure.start_bar_line);
+        let mut end_bar = if mm_count > 1 || mm_rest_one {
+            measure_end_bar(last)
         } else {
             closing_bar.unwrap_or_else(|| bar_code(measure.end_bar_line))
         };
+        if mm_count > 1 || mm_rest_one {
+            if repeat_end && end_bar.0 != 5 && end_bar.0 != 6 {
+                end_bar = BarCode(5);
+            }
+            if repeat_start && !matches!(start_bar.0, 4 | 6) {
+                start_bar = BarCode(4);
+            }
+        }
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
@@ -5393,7 +5397,7 @@ fn compute_staff(
             width: x + text_extra,
             spring,
             events,
-            start_bar: bar_code(measure.start_bar_line),
+            start_bar,
             end_bar,
             line_break,
             page_break,
@@ -5413,6 +5417,7 @@ fn compute_staff(
             header_naturals_plan: KeyNaturals::NONE,
             key_fifths,
             mm_rest_count: mm_count.min(u16::MAX as usize) as u16,
+            mm_rest_one,
             segment_bases,
             segment_minima,
             segment_text_minima,
@@ -5434,17 +5439,12 @@ fn compute_staff(
         // two strokes are drawn to the left of the measure's right edge, so
         // the system's last fixed width is `endBarWidth + endBarDistance`
         // (styledef.cpp:147,149).
-        // An excerpt also ends at the range's last measure, even when it is
-        // not the last measure of the source score.
-        let ends_excerpt =
-            range.is_some_and(|range| position >= range.end.min(score.measures.len()));
-        if (ends_excerpt
-            || score
-                .measures
-                .last()
-                .is_some_and(|last| last.number == measure.number))
-            && atom.end_bar.0 == 1
-        {
+        // The last displayed atom may be a multi-measure rest whose ordinal
+        // is the first underlying measure, so test the consumed source range
+        // (`position` now counts all folded measures) rather than the
+        // atom's number. An excerpt also ends at its last measure.
+        let ends_range = position >= indices.len();
+        if ends_range && atom.end_bar.0 == 1 {
             atom.end_bar = BarCode(3);
         }
         crate::frames::attach(
@@ -5642,7 +5642,7 @@ fn first_key_fifths(score: &Score) -> i8 {
             }
             for (_, item) in segment.iter_elements() {
                 if let SegmentItem::KeySig(key) = item {
-                    return key.concert_key.fifths();
+                    return written_fifths(key);
                 }
             }
         }
@@ -6155,8 +6155,8 @@ mod tests {
         // with them, not with the style's fixed 10 pt em as before.
         let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
         let em = crate::layout::lyric_em(&spec);
-        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false, false);
         let needed = lyric_pair_distance(
             LyricsSyllabic::Single,
             r1 - l1,
@@ -6354,8 +6354,8 @@ mod tests {
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
         let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
         let natural = lyric_pair_distance(
             LyricsSyllabic::Single,
             r1 - l1,
@@ -6404,8 +6404,8 @@ mod tests {
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
         let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
         let one_space = (r1 - l1 + r2 - l2) / 2 + SP;
         let minimum = atoms[0].segment_minima.last().copied().unwrap_or(0);
         assert!(
@@ -6462,8 +6462,8 @@ mod tests {
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false, false);
         let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style, 1.0, em);
         assert!(
             lyric_gap >= needed,
@@ -7029,7 +7029,9 @@ mod tests {
         let voice = u32::from(track.voice());
         let spans = [(voice, 0, 480)];
         let bottom = bottom_line_note(ClefType::G);
-        assert!(!chord_stem_up(chord, cr, &score, bottom, 0, voice, &spans));
+        assert!(!chord_stem_up(
+            chord, cr, &score, bottom, 0, voice, &spans, None, None
+        ));
     }
 
     #[test]
@@ -7491,36 +7493,35 @@ mod tests {
     }
 
     #[test]
-    fn stem_correction_up_to_down_reduces() {
+    fn stem_spacing_up_to_down_matches_same_direction() {
         use scoretk_core::model::{tpc, DurationType};
         let up_down = stem_gap((60, tpc::C), (77, tpc::F), DurationType::Quarter, true);
         let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
-        assert!(
-            up_down < up_up,
-            "up->down should reduce: {up_down} vs {up_up}"
+        assert_eq!(
+            up_down, up_up,
+            "up->down must not carry a stem-direction spacing correction"
         );
     }
 
     #[test]
-    fn stem_correction_down_to_up_enlarges() {
+    fn stem_spacing_down_to_up_matches_same_direction() {
         use scoretk_core::model::{tpc, DurationType};
         let down_up = stem_gap((77, tpc::F), (60, tpc::C), DurationType::Quarter, true);
         let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
-        assert!(
-            down_up > up_up,
-            "down->up should enlarge: {down_up} vs {up_up}"
+        assert_eq!(
+            down_up, up_up,
+            "down->up must not carry a stem-direction spacing correction"
         );
     }
 
     #[test]
-    fn stem_correction_same_direction_unchanged() {
+    fn stem_spacing_same_direction_unchanged() {
         use scoretk_core::model::{tpc, DurationType};
         let up_up = stem_gap((60, tpc::C), (60, tpc::C), DurationType::Quarter, true);
         let up_down = stem_gap((60, tpc::C), (77, tpc::F), DurationType::Quarter, true);
-        let expected = up_down + STEM_SPACING_CORRECTION;
         assert_eq!(
-            up_up, expected,
-            "same direction must not carry the correction"
+            up_up, up_down,
+            "same direction and opposite direction gaps must be equal"
         );
     }
 

@@ -301,7 +301,7 @@ fn text_lines(
         // An empty line still has a box, from its ascent down to the descent
         // of the font (`textlayout.cpp:308-310`).
         if !run.is_empty() {
-            height = baseline + text_descent(&run, em);
+            height = baseline + text_descent(&run, em, false);
         } else if index > 0 {
             height = height.max(baseline - em * (EDWIN_ASCENT - EDWIN_DESCENT) / 1000);
         }

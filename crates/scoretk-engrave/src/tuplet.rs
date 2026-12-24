@@ -824,7 +824,8 @@ fn layout_tuplet(
     }
 }
 
-/// Ink width of a text run in fixed staff spaces at the drawn staff scale.
+/// Ink width of a tuplet number in fixed staff spaces at the drawn staff
+/// scale, in the italic face (`tupletFontStyle`, `styledef.cpp:731`).
 fn text_ink_width(text: &str, em: i32, mag: i32) -> i32 {
     let advance_em = layout::staff_len(em, mag);
     let mut pen = 0;
@@ -834,12 +835,12 @@ fn text_ink_width(text: &str, em: i32, mag: i32) -> i32 {
         let Ok(codepoint) = u16::try_from(character) else {
             continue;
         };
-        let Some(glyph) = text_glyph(codepoint, false) else {
+        let Some(glyph) = text_glyph(codepoint, false, true) else {
             continue;
         };
         left = left.min(pen + i32::from(glyph.bbox[0]) * advance_em / i32::from(UPEM));
         right = right.max(pen + i32::from(glyph.bbox[2]) * advance_em / i32::from(UPEM));
-        pen += text_advance(codepoint, advance_em, false);
+        pen += text_advance(codepoint, advance_em, false, true);
     }
     if left > right {
         0
@@ -866,14 +867,14 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
         let Ok(codepoint) = u16::try_from(character) else {
             continue;
         };
-        let Some(glyph) = text_glyph(codepoint, false) else {
+        let Some(glyph) = text_glyph(codepoint, false, true) else {
             continue;
         };
         left = left.min(pen + i32::from(glyph.bbox[0]) * advance_em / i32::from(UPEM));
         right = right.max(pen + i32::from(glyph.bbox[2]) * advance_em / i32::from(UPEM));
         top = top.min(-i32::from(glyph.bbox[3]) * em / i32::from(UPEM));
         bottom = bottom.max(-i32::from(glyph.bbox[1]) * em / i32::from(UPEM));
-        pen += text_advance(codepoint, advance_em, false);
+        pen += text_advance(codepoint, advance_em, false, true);
     }
     if left > right {
         return;
@@ -884,7 +885,7 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
         let Ok(codepoint) = u16::try_from(character) else {
             continue;
         };
-        if text_glyph(codepoint, false).is_some() {
+        if text_glyph(codepoint, false, true).is_some() {
             // `tupletFontStyle` is italic (`styledef.cpp:731`).
             out.push(DisplayItem::text_styled(
                 ItemKind::Tuplet,
@@ -896,7 +897,7 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
                 true,
             ));
         }
-        pen += text_advance(codepoint, advance_em, false);
+        pen += text_advance(codepoint, advance_em, false, true);
     }
 }
 

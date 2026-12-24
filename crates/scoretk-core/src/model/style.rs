@@ -140,6 +140,9 @@ pub struct StyleSettings {
     pub composer_font_size: f64,
     /// Taille de police du style « lyricist » (`lyricistFontSize`).
     pub lyricist_font_size: f64,
+    /// Expression text size in points (`expressionFontSize`,
+    /// `styledef.cpp:1129`; 11 before MuseScore 3.02).
+    pub expression_font_size: f64,
     /// Taille de police du style « frame » (`frameFontSize`).
     pub frame_font_size: f64,
     /// Taille de police du style « instrument_excerpt ».
@@ -216,6 +219,18 @@ pub struct StyleSettings {
     /// Distance from a bar line (or a system header) to the first chord or
     /// rest, in staff spaces (`Sid::barNoteDistance`, 1.25 sp).
     pub bar_note_distance_sp: f64,
+    /// Distance from the last system-header segment to an open line start,
+    /// in staff spaces (`Sid::headerToLineStartDistance`, 1 sp,
+    /// `styledef.cpp:576`).
+    pub header_to_line_start_distance_sp: f64,
+    /// Distance from a bar line to the end of an open line, in staff spaces
+    /// (`Sid::lineEndToBarlineDistance`, 0.25 sp, `styledef.cpp:577`; named
+    /// `lineEndToSystemEndDistance` before 4.5, `style/style.cpp:559-560`).
+    pub line_end_to_barline_distance_sp: f64,
+    /// Distance from the previous bar line to the start of an open line, in
+    /// staff spaces (`Sid::barlineToLineStartDistance`, 0.65 sp,
+    /// `styledef.cpp:578`).
+    pub barline_to_line_start_distance_sp: f64,
     /// Distance from the rightmost note (or rest) of a measure to its end
     /// bar line, in staff spaces (`Sid::noteBarDistance`, 1.5 sp).
     pub note_bar_distance_sp: f64,
@@ -227,6 +242,15 @@ pub struct StyleSettings {
     /// Gap after a time signature at the start of a system
     /// (`Sid::systemHeaderTimeSigDistance`, 2 sp).
     pub system_header_time_sig_distance_sp: f64,
+    /// Gap after any other system header element (clef, key signature)
+    /// (`Sid::systemHeaderDistance`, 2.5 sp).
+    pub system_header_distance_sp: f64,
+    /// Width of the thick end/repeat bar-line stroke (`Sid::endBarWidth`,
+    /// 0.55 sp).
+    pub end_bar_width_sp: f64,
+    /// Edge-to-edge gap between the thick bar-line stroke and the thin one
+    /// (`Sid::endBarDistance`, 0.37 sp).
+    pub end_bar_distance_sp: f64,
     /// Printable width in inches (`pagePrintableWidth`, 180 mm by default;
     /// 190 mm with the legacy margins). The pages of some corpus files
     /// override it independently of the margins.
@@ -413,6 +437,16 @@ pub struct StyleSettings {
     /// part (`Sid::mmRestBetweenStaves`, true by default,
     /// `dom/mmrest.cpp:49-60`, `systemlayout.cpp:3269-3290`).
     pub mm_rest_between_staves: bool,
+    /// `Sid::singleMeasureMMRestUseNormalRest` (`styledef.cpp:521`, true
+    /// by default): a one-measure multi-measure rest is drawn as a normal
+    /// whole rest instead of the modern thick bar (`MMRest::isOldStyle`,
+    /// `dom/mmrest.cpp:75-80`).
+    pub single_measure_mm_rest_use_normal_rest: bool,
+    /// `Sid::singleMeasureMMRestShowNumber` (`styledef.cpp:522`, true by
+    /// default): the number `1` of a one-measure old-style multi-measure rest
+    /// is drawn unless this is false (`MMRest::shouldShowNumberByDefault`,
+    /// `dom/mmrest.cpp:57-68`).
+    pub single_measure_mm_rest_show_number: bool,
     /// `Sid::mmRestShowMeasureNumberRange` (`styledef.cpp`, MM rest range
     /// group): when false the covered-measure range is not drawn. The
     /// Magnificat witness (`score_style.mss`) sets it to 0 and MuseScore
@@ -489,6 +523,7 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
+            expression_font_size: 10.0,
             // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
             // (`styledef.cpp:1433`).
             frame_font_size: if legacy { 12.0 } else { 10.0 },
@@ -520,10 +555,17 @@ impl StyleSettings {
             // The legacy `.mss` compatibility files may override these; the
             // corpus files that need it carry an explicit `<Style>` value.
             bar_note_distance_sp: 1.25,
+            header_to_line_start_distance_sp: 1.0,
+            line_end_to_barline_distance_sp: 0.25,
+            barline_to_line_start_distance_sp: 0.65,
             note_bar_distance_sp: 1.5,
             bar_accidental_distance_sp: 0.65,
             min_measure_width_sp: 8.0,
             system_header_time_sig_distance_sp: 2.0,
+            // `engraving/style/styledef.cpp:147,149,185`.
+            system_header_distance_sp: 2.5,
+            end_bar_width_sp: 0.55,
+            end_bar_distance_sp: 0.37,
             page_printable_width_in: if legacy { 190.0 / 25.4 } else { 180.0 / 25.4 },
             enable_indentation_on_first_system: !legacy,
             first_system_indentation_sp: 5.0,
@@ -602,10 +644,15 @@ impl StyleSettings {
             lyrics_dash_line_thickness_sp: 0.1,
             lyrics_melisma_pad_sp: 0.2,
             // 4.7.4 defaults (`styledef.cpp:224, 229-230, 243-244, 264, 266,
-            // 527-528, 529, 1251, 1256`).
+            // 520-529, 1251, 1256`). The legacy 1.x–3.x `.mss` files omit the
+            // two single-measure keys; `MStyle::value` falls back to the same
+            // `styledef.cpp:521-522` defaults (true), and v450 writes them as
+            // 1 (`legacy-style-defaults-v450.mss:412-413`).
             mm_rest_number_pos_sp: -0.5,
             mm_rest_number_mask_h_bar: true,
             mm_rest_between_staves: true,
+            single_measure_mm_rest_use_normal_rest: true,
+            single_measure_mm_rest_show_number: true,
             mm_rest_show_measure_number_range: false,
             mm_rest_range_bracket_type: 0,
             mm_rest_range_font_style: 2,
@@ -669,6 +716,7 @@ impl StyleSettings {
             "composerFontSize" => Self::set_number(&mut self.composer_font_size, value),
             "lyricistFontSize" => Self::set_number(&mut self.lyricist_font_size, value),
             "frameFontSize" => Self::set_number(&mut self.frame_font_size, value),
+            "expressionFontSize" => Self::set_positive(&mut self.expression_font_size, value),
             "instrumentExcerptFontSize" => {
                 Self::set_number(&mut self.instrument_excerpt_font_size, value);
             }
@@ -717,6 +765,17 @@ impl StyleSettings {
                 self.dont_hide_staves_in_first_system = flag(value);
             }
             "barNoteDistance" => Self::set_positive(&mut self.bar_note_distance_sp, value),
+            // `styledef.cpp:576-578`; the 4.5 rename of the line-end margin
+            // is handled by `style/style.cpp:559-560`.
+            "headerToLineStartDistance" => {
+                Self::set_positive(&mut self.header_to_line_start_distance_sp, value);
+            }
+            "lineEndToBarlineDistance" | "lineEndToSystemEndDistance" => {
+                Self::set_positive(&mut self.line_end_to_barline_distance_sp, value);
+            }
+            "barlineToLineStartDistance" => {
+                Self::set_positive(&mut self.barline_to_line_start_distance_sp, value);
+            }
             "noteBarDistance" => Self::set_positive(&mut self.note_bar_distance_sp, value),
             "barAccidentalDistance" => {
                 Self::set_positive(&mut self.bar_accidental_distance_sp, value);
@@ -725,6 +784,11 @@ impl StyleSettings {
             "systemHeaderTimeSigDistance" => {
                 Self::set_positive(&mut self.system_header_time_sig_distance_sp, value);
             }
+            "systemHeaderDistance" => {
+                Self::set_positive(&mut self.system_header_distance_sp, value);
+            }
+            "endBarWidth" => Self::set_positive(&mut self.end_bar_width_sp, value),
+            "endBarDistance" => Self::set_positive(&mut self.end_bar_distance_sp, value),
             "staffDistance" => Self::set_positive(&mut self.staff_distance_sp, value),
             "akkoladeDistance" => Self::set_positive(&mut self.akkolade_distance_sp, value),
             "minSystemDistance" => Self::set_positive(&mut self.min_system_distance_sp, value),
@@ -921,6 +985,12 @@ impl StyleSettings {
             "mmRestNumberPos" => Self::set_signed(&mut self.mm_rest_number_pos_sp, value),
             "mmRestNumberMaskHBar" => self.mm_rest_number_mask_h_bar = flag(value),
             "mmRestBetweenStaves" => self.mm_rest_between_staves = flag(value),
+            "singleMeasureMMRestUseNormalRest" => {
+                self.single_measure_mm_rest_use_normal_rest = flag(value);
+            }
+            "singleMeasureMMRestShowNumber" => {
+                self.single_measure_mm_rest_show_number = flag(value);
+            }
             "mmRestShowMeasureNumberRange" | "mmRestShowRange" => {
                 self.mm_rest_show_measure_number_range = flag(value)
             }

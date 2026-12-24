@@ -37,8 +37,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    AlignH, AlignV, HookType, Placement, Score, SegmentType, SpannerType, TextAlign, TextLineInfo,
-    TextLineStyle,
+    AlignH, AlignV, HookType, Placement, RichText, Score, SegmentType, SpannerType, TextAlign,
+    TextLineInfo, TextLineStyle,
 };
 use scoretk_smufl::{text_advance, text_glyph, UPEM};
 
@@ -81,11 +81,14 @@ pub struct TextLineFont {
 }
 
 impl TextLineFont {
-    fn from_model(font: &scoretk_core::model::LineFont) -> Self {
+    /// `textLineFontStyle` is normal (`styledef.cpp:1452`); italic comes from
+    /// the line's font or from the markup of its text, as for a staff text
+    /// ([`crate::italic_text`]).
+    fn from_model(font: &scoretk_core::model::LineFont, text: Option<&RichText>) -> Self {
         Self {
             size_c: (font.size * 100.0).round() as i32,
             bold: font.bold,
-            italic: font.italic,
+            italic: font.italic || text.is_some_and(crate::italic_text::all_italic),
         }
     }
 }
@@ -171,8 +174,8 @@ fn atom_from_info(
         end_hook: info.end_hook,
         begin_hook_height: fixed(info.begin_hook_height),
         end_hook_height: fixed(info.end_hook_height),
-        begin_font: TextLineFont::from_model(&info.begin_font),
-        end_font: TextLineFont::from_model(&info.end_font),
+        begin_font: TextLineFont::from_model(&info.begin_font, info.begin_text.as_ref()),
+        end_font: TextLineFont::from_model(&info.end_font, info.end_text.as_ref()),
         offset,
         off2,
         has_segment_offsets,
@@ -306,14 +309,14 @@ impl LaidText {
         let em = text_font_em(spec, f64::from(font.size_c.max(1)) / 100.0, true);
         let advance_em = staff_len(em, mag).max(1);
         let text = display_text(text);
-        let (ink_left, ink_right) = text_ink_bounds(&text, advance_em, font.bold);
+        let (ink_left, ink_right) = text_ink_bounds(&text, advance_em, font.bold, font.italic);
         let mut top = i32::MIN;
         let mut bottom = i32::MAX;
         for codepoint in text
             .chars()
             .filter_map(|character| u16::try_from(character).ok())
         {
-            if let Some(glyph) = text_glyph(codepoint, font.bold) {
+            if let Some(glyph) = text_glyph(codepoint, font.bold, font.italic) {
                 let scale = |units: i16| i32::from(units) * em / i32::from(UPEM);
                 top = top.max(scale(glyph.bbox[3]));
                 bottom = bottom.min(scale(glyph.bbox[1]));
@@ -365,7 +368,7 @@ impl LaidText {
             let Some(codepoint) = u16::try_from(character).ok() else {
                 continue;
             };
-            if text_glyph(codepoint, self.bold).is_some() {
+            if text_glyph(codepoint, self.bold, self.italic).is_some() {
                 items.push(DisplayItem::text_styled(
                     ItemKind::TextLine,
                     codepoint,
@@ -376,7 +379,7 @@ impl LaidText {
                     self.italic,
                 ));
             }
-            pen += text_advance(codepoint, self.advance_em, self.bold);
+            pen += text_advance(codepoint, self.advance_em, self.bold, self.italic);
         }
     }
 }

@@ -137,7 +137,8 @@ fn svg_ink_spans(svg: &str, class: &str) -> Vec<i32> {
             let character = piece.split('>').nth(1)?.split('<').next()?.chars().next()?;
             let size = attribute(head, "font-size")?;
             let bold = head.contains(" font-weight=\"700\"");
-            let glyph = text_glyph(u32::from(character).try_into().ok()?, bold)?;
+            let italic = head.contains(" font-style=\"italic\"");
+            let glyph = text_glyph(u32::from(character).try_into().ok()?, bold, italic)?;
             let scale = f64::from(size) / f64::from(UPEM);
             Some(((f64::from(glyph.bbox[3]) - f64::from(glyph.bbox[1])) * scale).round() as i32)
         })
