@@ -194,3 +194,36 @@ fn a_sign_only_widens_the_segment_when_the_heights_cross() {
     // F5 then F#5: the sign must clear the head.
     assert!(head_step((77, 13), (78, 20)) > head_step((77, 13), (77, 13)));
 }
+
+/// A quarter chord whose only note carries an explicit MuseScore accidental
+/// subtype (`<Accidental><subtype>…</subtype></Accidental>`).
+fn chord_with_subtype(pitch: u8, tpc: i8, subtype: &str) -> String {
+    format!(
+        "<Chord><durationType>quarter</durationType><Note><Accidental><subtype>{subtype}</subtype></Accidental><pitch>{pitch}</pitch><tpc>{tpc}</tpc></Note></Chord>"
+    )
+}
+
+fn glyph_names(list: &DisplayList, kind: ItemKind) -> Vec<&'static str> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == kind)
+        .filter_map(|item| list.glyph_name(item))
+        .collect()
+}
+
+#[test]
+fn composite_and_triple_accidentals_draw_their_own_glyph() {
+    for (subtype, pitch, tpc) in [
+        ("accidentalNaturalFlat", 66, 8),
+        ("accidentalNaturalSharp", 66, 20),
+        ("accidentalTripleFlat", 64, -6),
+        ("accidentalTripleSharp", 70, 36),
+    ] {
+        let list = engrave(&[voice(&[
+            chord_with_subtype(pitch, tpc, subtype),
+            rest("quarter"),
+            rest("half"),
+        ])]);
+        assert_eq!(glyph_names(&list, ItemKind::Accidental), [subtype]);
+    }
+}

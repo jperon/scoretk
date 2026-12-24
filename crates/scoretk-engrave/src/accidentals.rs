@@ -175,6 +175,11 @@ pub(crate) fn glyph_shape(name: &str) -> Vec<Rect> {
     rects
 }
 
+/// `AccidentalType` reduced to the types the engraver draws. Every rule
+/// below that names a type in `accidentalslayout.cpp` compares this enum
+/// exactly: only the two flats kern into a ledger or note below, only a sharp
+/// and a natural have a ledger-line exception, only a plain sharp pairs with
+/// a sharp clearance, and so on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Flat,
@@ -182,6 +187,10 @@ enum Kind {
     Sharp,
     DoubleFlat,
     DoubleSharp,
+    NaturalFlat,
+    NaturalSharp,
+    TripleFlat,
+    TripleSharp,
 }
 
 impl Kind {
@@ -191,10 +200,17 @@ impl Kind {
             "accidentalNatural" => Self::Natural,
             "accidentalDoubleFlat" => Self::DoubleFlat,
             "accidentalDoubleSharp" => Self::DoubleSharp,
+            "accidentalNaturalFlat" => Self::NaturalFlat,
+            "accidentalNaturalSharp" => Self::NaturalSharp,
+            "accidentalTripleFlat" => Self::TripleFlat,
+            "accidentalTripleSharp" => Self::TripleSharp,
+            // `accidental_name` maps the remaining types to `accidentalSharp`.
             _ => Self::Sharp,
         }
     }
 
+    /// `isFlat` in `AccidentalsLayout::computePadding`
+    /// (`accidentalslayout.cpp:779-780`): FLAT or FLAT2 only.
     fn is_flat(self) -> bool {
         matches!(self, Self::Flat | Self::DoubleFlat)
     }

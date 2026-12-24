@@ -1059,7 +1059,11 @@ pub(crate) fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
         AccidentalType::Sharp => Some("accidentalSharp"),
         AccidentalType::DoubleFlat => Some("accidentalDoubleFlat"),
         AccidentalType::DoubleSharp => Some("accidentalDoubleSharp"),
-        _ => None,
+        AccidentalType::NaturalFlat => Some("accidentalNaturalFlat"),
+        AccidentalType::NaturalSharp => Some("accidentalNaturalSharp"),
+        AccidentalType::TripleFlat => Some("accidentalTripleFlat"),
+        AccidentalType::TripleSharp => Some("accidentalTripleSharp"),
+        AccidentalType::None | AccidentalType::Other(_) => None,
     }
 }
 
