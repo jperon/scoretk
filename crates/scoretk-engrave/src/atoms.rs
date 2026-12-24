@@ -5624,22 +5624,26 @@ fn compute_staff(
                 .filter(|(track, _)| segment_staff(*track))
             {
                 match item {
-                    // The header pass already drew the clef at the measure's
-                    // start tick; a repeated clef with the same value is not a
-                    // change and must not be drawn again (an imported
-                    // `<attributes>` in every measure is the common case).
+                    // The header pass already drew the `HeaderClef` segment; a
+                    // repeated clef with the same value is not a change and
+                    // must not be drawn again (an imported `<attributes>` in
+                    // every measure is the common case). A `Clef` segment on
+                    // the same tick with another value is a segment of its own,
+                    // after the header's key and time signatures
+                    // (`SegmentType` order, `engraving/types/types.h`;
+                    // `read400/measurerw.cpp:360-382`).
                     SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() => {
                         let shown = shown_clef(*new_clef);
                         let unchanged = shown == clef;
-                        if !unchanged && !(has_clef && segment.tick == measure.start_tick) {
+                        if !unchanged && !(has_clef && segment.kind == SegmentType::HeaderClef) {
                             let name = clef_name(shown);
                             let at_start = segment.tick == measure.start_tick && !seen_chordrest;
-                            let clef_x = if at_start && !first {
+                            let clef_x = if at_start && !first && !has_clef {
                                 header_style.clef_left_margin
                             } else {
                                 x + header_style.clef_left_margin
                             };
-                            if at_start && !first && clef_x != x {
+                            if at_start && !first && !has_clef && clef_x != x {
                                 if let Some(base) = segment_bases.last_mut() {
                                     *base = clef_x;
                                 }
@@ -5658,6 +5662,9 @@ fn compute_staff(
                                 next_element_after(score, measure, segment_number, staff_index);
                             x = clef_x + width + header_layout::after_clef_gap(next, &header_style);
                             repeat_anchor = repeat_anchor.max(clef_x + width);
+                            // The clef now ends the header: the chord follows
+                            // it, not the signature before it.
+                            header_state = None;
                             if segment.tick == measure.end_tick() {
                                 end_clef = Some(EndClef {
                                     segment: seg,
