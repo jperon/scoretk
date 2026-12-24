@@ -475,6 +475,63 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.tempo_musical_symbol_size,
         defaults.tempo_musical_symbol_size,
     );
+    // `styledef.cpp:613-636,1972` (volta bracket style).
+    point_if_changed(
+        xml,
+        "voltaPosAbove",
+        style.volta_pos_above_sp,
+        defaults.volta_pos_above_sp,
+    );
+    number_if_changed(
+        xml,
+        "voltaHook",
+        style.volta_hook_sp,
+        defaults.volta_hook_sp,
+    );
+    number_if_changed(
+        xml,
+        "voltaLineWidth",
+        style.volta_line_width_sp,
+        defaults.volta_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "voltaFontSize",
+        style.volta_font_size,
+        defaults.volta_font_size,
+    );
+    int_if_changed(
+        xml,
+        "voltaFontStyle",
+        style.volta_font_style,
+        defaults.volta_font_style,
+    );
+    point_xy_if_changed(
+        xml,
+        "voltaOffset",
+        style.volta_offset_x_sp,
+        style.volta_offset_y_sp,
+        defaults.volta_offset_x_sp,
+        defaults.volta_offset_y_sp,
+    );
+    bool_if_changed(
+        xml,
+        "voltaAlignStartBeforeKeySig",
+        style.volta_align_start_before_key_sig,
+        defaults.volta_align_start_before_key_sig,
+    );
+    bool_if_changed(
+        xml,
+        "voltaAlignEndLeftOfBarline",
+        style.volta_align_end_left_of_barline,
+        defaults.volta_align_end_left_of_barline,
+    );
+    number_if_changed(
+        xml,
+        "voltaMinDistance",
+        style.volta_min_distance_sp,
+        defaults.volta_min_distance_sp,
+    );
 
     // `musicalTextFont` (`styledef.cpp:591`) is not written: see the function
     // documentation.
@@ -508,5 +565,21 @@ fn point_if_changed(xml: &mut XmlWriter, name: &str, y: f64, default_y: f64) {
     if y != default_y {
         let y = number(y);
         xml.tag_empty(name, &[("x", "0"), ("y", &y)]);
+    }
+}
+
+/// Writes a point property with a real x coordinate (`voltaOffset`).
+fn point_xy_if_changed(
+    xml: &mut XmlWriter,
+    name: &str,
+    x: f64,
+    y: f64,
+    default_x: f64,
+    default_y: f64,
+) {
+    if x != default_x || y != default_y {
+        let x = number(x);
+        let y = number(y);
+        xml.tag_empty(name, &[("x", &x), ("y", &y)]);
     }
 }

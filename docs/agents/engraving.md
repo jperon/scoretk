@@ -5506,3 +5506,79 @@ jamais seul un système ; un cadre à saut qui déborde reste dans le système ;
 
 Tests : `crates/scoretk-engrave/tests/frames.rs`,
 `crates/scoretk-musescore-export/tests/hbox.rs`.
+
+## 88. Volta brackets
+
+Port of MuseScore 4.7.4 `Volta::linePos` (`dom/volta.cpp:343-422`),
+`TLayout::layoutVoltaSegment`, `layoutTextLineBaseSegment`,
+`layoutSystemSLine`, `voltaMidEndSegmentStartX` (`tlayout.cpp:6498-6525,
+6676-6780, 5735-5975`), `SystemLayout::layoutVoltas` (`systemlayout.cpp:952-983`)
+and `Autoplace::autoplaceSpannerSegment` (`autoplace.cpp:202-272`) in
+`crates/scoretk-engrave/src/volta.rs` (`attach`, `place_system`). `layout.rs`
+only calls `volta::place_system`.
+
+Rules:
+
+- A volta is a system decoration attached once, on the top visible staff, in
+  every measure it spans. Each system draws one segment: `SINGLE`, `BEGIN`,
+  `END` or `MIDDLE`. Consecutive voltas of one staff whose end/start ticks
+  meet share the outermost y (`AlignmentLayout::alignItemsGroup`), after
+  individual autoplace.
+- Horizontal ends follow `Volta::linePos`: a start on a bar line after the
+  previous measure is the bar's right edge minus half `voltaLineWidth`;
+  after an end-repeat bar the start is its right edge (minus `endBarWidth`
+  when `voltaAlignEndLeftOfBarline` is set); at a system start without a
+  repeat it is the first chord/rest segment minus `barNoteDistance` plus half
+  a line width; a start on a repeat sign at a system start is the bar left
+  edge plus half a line width; `voltaAlignStartBeforeKeySig` moves a
+  non-bar-line start to the key-signature segment plus its first symbol's
+  `cutOutNW`. An end on a normal bar is its left edge plus half a line width,
+  on an end-repeat bar adds the repeat-dot width and
+  `repeatBarlineDotSeparation`; at a system end it stops half a line width
+  before the bar right edge. A segment continuing on the next system stops at
+  `endingXForOpenEndedLines` (last bar line left edge minus
+  `lineEndToBarlineDistance`). `voltaMidEndSegmentStartX` starts continuation
+  segments after the first measure's repeat/key header or one spatium after
+  its last header segment.
+- The line axis starts at `voltaPosAbove` (0,-3 sp) and autoplaces against
+  the staff horizon with `voltaMinDistance` (1 sp). Voltas are laid out before
+  rehearsal marks and tempo texts (`systemlayout.cpp:1328-1337`), so those are
+  left out of the volta skyline. Hooks point down by `voltaHook` (2.2 sp, 1.9
+  sp in 1.x–3.x), the line is `voltaLineWidth` (0.11 sp, 0.1 sp legacy); the
+  begin hook exists only on `SINGLE`/`BEGIN` segments, the end hook only on
+  `SINGLE`/`END` when closed.
+- The label is bold (`voltaFontStyle` bit 0), `voltaFontSize` 11 pt, left
+  aligned at `voltaOffset.x` (0.6 sp, 0.5 legacy), baseline at
+  `voltaOffset.y` (2.2 sp, 1.9 legacy) below the axis; it is drawn only on the
+  segment where the volta starts.
+- Style keys: `voltaPosAbove`, `voltaHook`, `voltaLineWidth`,
+  `voltaFontSize`, `voltaFontStyle`, `voltaOffset` (x and y),
+  `voltaAlignStartBeforeKeySig`, `voltaAlignEndLeftOfBarline`,
+  `voltaMinDistance`; read/written in `scoretk-core/src/model/style.rs`,
+  `scoretk-musescore-import/src/read/read4xx/style.rs`,
+  `scoretk-musescore-import/src/read/read302/credits.rs`,
+  `scoretk-musescore-export/src/write/stylewrite.rs` and the
+  `style_round_trip` test. Legacy 1.x–3.x defaults (`voltaHook` 1.9,
+  `voltaLineWidth` 0.1, `voltaOffset` 0.5,1.9) are in `style_legacy.rs`.
+
+Measured against the 4.7.4 SVG references, relative to our own bar lines:
+
+| File | Left offset | Right offset | Hook | Line | Axis vs reference |
+| --- | --- | --- | --- | --- | --- |
+| `repeat06` | half line width | -0.05 sp at repeat / -0.04 sp normal | 1.9 sp | 0.1 sp | -3.000 vs -6.016 sp |
+| `repeat66` | half line width | -0.035 sp repeat / -0.055 sp system end | 2.2 sp | 0.11 sp | -3.667 vs -7.071 sp |
+| `repeat68` | -1.195 sp from first note (ref -1.099) | bar right - half line width | 2.2 sp | 0.11 sp | -3.702 vs -3.711 sp |
+
+In `repeat06` and `repeat66` the vertical gap comes from the reference
+skyline's measure numbers (and the `3x` text line in `repeat66`), which this
+branch does not draw yet (other branch in progress); `volta.rs` autoplaces
+against whatever horizon the page pass provides, so once numbers/text lines
+join the skyline the same rule will lift the brackets. `voltaAlignStartBeforeKeySig`
+accounts for the first key-signature glyph without cancellations; it is
+covered by the style round trip but not by a visible witness.
+
+Limits: invisible spanners are not drawn, an empty label still draws its
+bracket (without text), below-placement voltas are not modelled (`Volta` is
+always above), dashed/dotted volta lines are not implemented, and the
+measure-number/text-line horizon noted above is missing until those branches
+land. Files without a volta keep their byte-identical render.

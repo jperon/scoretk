@@ -102,6 +102,7 @@ mod tremolos;
 pub mod tuplet;
 pub mod vertical;
 mod voices;
+mod volta;
 
 pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use breaking::SystemPlan;

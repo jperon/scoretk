@@ -270,7 +270,7 @@ fn pedal_line(info: &PedalInfo, followed: bool) -> PedalLine {
 }
 
 /// A box of a segment, in the coordinates of its items.
-type Box4 = (i32, i32, i32, i32);
+pub(crate) type Box4 = (i32, i32, i32, i32);
 
 /// The part of a line on one system, built around `y = 0` on the line axis
 /// and moved to its place by [`autoplace`].
@@ -693,7 +693,13 @@ fn pedal_segment(page: &HairpinPage<'_>, line: &LineAtom, pedal: &PedalLine) -> 
 /// `Autoplace::autoplaceSpannerSegment`: the axis of a segment at its style
 /// `offset`, pushed away from the staff until every box of its shape clears
 /// the skyline by `distance`. Boxes are relative to the axis.
-fn autoplace(skyline: &Skyline, boxes: &[Box4], offset: i32, above: bool, distance: i32) -> i32 {
+pub(crate) fn autoplace(
+    skyline: &Skyline,
+    boxes: &[Box4],
+    offset: i32,
+    above: bool,
+    distance: i32,
+) -> i32 {
     boxes.iter().fold(offset, |axis, &(x0, y0, x1, y1)| {
         if above {
             skyline

@@ -35,9 +35,8 @@ use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
     BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
     Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament,
-    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
-    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection,
+    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -397,22 +396,6 @@ pub enum DirectionKind {
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
     RehearsalMark { text: String, frame: RehearsalFrame },
-    /// Label and span of a volta spanner (`engraving/dom/volta.h`), 11 pt
-    /// (`styledef.cpp:620`). Kept once per spanned measure on the top staff,
-    /// like a repeat mark, since a volta is a system decoration: each system
-    /// draws the part of the bracket it carries. `start_measure` and
-    /// `end_measure` are model indices; the segment indices locate the exact
-    /// bar line at each end (`u16::MAX` means the measure's end bar line).
-    /// `closed` is `Volta::voltaType()` (`endHookType` in the `.mscx`), i.e.
-    /// whether the right end gets its vertical hook.
-    Volta {
-        text: String,
-        start_measure: usize,
-        end_measure: usize,
-        start_segment: u16,
-        end_segment: u16,
-        closed: bool,
-    },
 }
 
 /// Horizontal anchor of a point d'orgue, relative to its segment x.
@@ -660,6 +643,7 @@ impl Default for MeasureAtom {
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            voltas: Vec::new(),
             glissandos: Vec::new(),
         }
     }
@@ -811,6 +795,8 @@ pub struct MeasureAtom {
     pub hairpins: Vec<HairpinAtom>,
     /// Ottavas, pedals and trills spanning this measure.
     pub lines: Vec<LineAtom>,
+    /// Volta brackets spanning this measure (`crate::volta`).
+    pub voltas: Vec<crate::volta::VoltaAtom>,
     /// Glissandos starting or ending in this measure (`crate::glissandos`).
     pub glissandos: Vec<crate::glissandos::GlissandoAtom>,
 }
@@ -1957,7 +1943,7 @@ pub(crate) fn stem_length_at_least(
     final_qs * 256 // quarter spaces in 1/1024 staff-space units
 }
 
-fn bar_code(kind: BarLineType) -> BarCode {
+pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
     match kind {
         BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
         BarLineType::Double
@@ -5207,6 +5193,7 @@ fn compute_staff(
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            voltas: Vec::new(),
             glissandos: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
@@ -5478,6 +5465,11 @@ pub fn compute_with_metrics(
             )
         })
         .collect();
+    // Voltas are system decorations, attached to the top visible staff like
+    // repeat marks (`SystemLayout::layoutVoltas`).
+    if let Some(top) = all.first_mut() {
+        crate::volta::attach(score, top);
+    }
     // Repeat marks are system decorations: MuseScore engraves them once, on
     // the staff of `Marker::staffIdx()`; the plan draws them above the top
     // visible staff, so only that staff's atoms keep the marks.
@@ -5525,107 +5517,6 @@ pub fn compute_with_metrics(
                     }
                 }
                 atom.repeat_marks = marks;
-            }
-        }
-    }
-    // A volta is a system decoration like a repeat mark: MuseScore's
-    // `VoltaSegment` carries the text of the spanner and lays out one bracket
-    // per system (`tlayout.cpp:6498`). The pivot model keeps the label and the
-    // ticks on the spanner. Attach a direction to **every** measure it spans
-    // on the top staff; the page pass draws only the first carried measure of
-    // each system (and the label only where the spanner actually starts), so a
-    // volta crossing a line break keeps its bracket on both systems. An empty
-    // label or an invisible spanner draws nothing.
-    //
-    // The bracket must begin and end on bar lines, not on the measure's
-    // edges: a `\repeat volta` can start or end *inside* a measure, where the
-    // reader has inserted a `SegmentType::BarLine`. `u16::MAX` marks the
-    // generated end bar line when no such segment exists.
-    let bar_segment = |measure: &scoretk_core::model::Measure, tick: Fraction| -> Option<u16> {
-        measure
-            .segments
-            .iter()
-            .position(|segment| {
-                segment.tick == tick
-                    && matches!(
-                        segment.kind,
-                        SegmentType::BarLine
-                            | SegmentType::BeginBarLine
-                            | SegmentType::StartRepeatBarLine
-                            | SegmentType::EndBarLine
-                            | SegmentType::ChordRest
-                    )
-            })
-            .map(|index| u16::try_from(index).unwrap_or(u16::MAX))
-    };
-    if let Some(top) = all.first_mut() {
-        for atom in top.iter_mut() {
-            let Some(measure) = score.measures.get(atom.ordinal) else {
-                continue;
-            };
-            for spanner in &score.spanners {
-                if spanner.kind != SpannerType::Volta
-                    || !spanner.visible
-                    || crate::measure_repeat::spanner_is_copied(score, spanner)
-                {
-                    continue;
-                }
-                let Some(text) = spanner.text.as_deref().filter(|text| !text.is_empty()) else {
-                    continue;
-                };
-                let Some(start_measure) = score.measures.iter().position(|measure| {
-                    spanner.start.tick >= measure.start_tick
-                        && spanner.start.tick < measure.end_tick()
-                }) else {
-                    continue;
-                };
-                let end_measure = score
-                    .measures
-                    .iter()
-                    .position(|end| end.end_tick() >= spanner.end.tick)
-                    .unwrap_or(start_measure)
-                    .max(start_measure);
-                if atom.ordinal < start_measure || atom.ordinal > end_measure {
-                    continue;
-                }
-                let start_segment = if spanner.start.tick == measure.start_tick {
-                    // The measure's own bar line, after the system header.
-                    0
-                } else {
-                    bar_segment(measure, spanner.start.tick).unwrap_or(0)
-                };
-                let end_segment =
-                    bar_segment(&score.measures[end_measure], spanner.end.tick).unwrap_or(u16::MAX);
-                let closed = spanner.volta.as_ref().is_some_and(|info| info.closed);
-                let duplicate = atom.directions.iter().any(|direction| {
-                    matches!(
-                        &direction.kind,
-                        DirectionKind::Volta {
-                            text: prior,
-                            start_measure: start,
-                            end_measure: end,
-                            ..
-                        } if prior == text && *start == start_measure && *end == end_measure
-                    )
-                });
-                if duplicate {
-                    continue;
-                }
-                atom.directions.push(DirectionAtom {
-                    kind: DirectionKind::Volta {
-                        text: String::from(text),
-                        start_measure,
-                        end_measure,
-                        start_segment,
-                        end_segment,
-                        closed,
-                    },
-                    x: 0,
-                    segment: 0,
-                    placement: Placement::Above,
-                    measure: atom.ordinal,
-                    offset: None,
-                });
             }
         }
     }

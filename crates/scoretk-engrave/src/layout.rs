@@ -270,6 +270,21 @@ pub struct PageSpec {
     /// lyric event (`lyrics_.size() == 1`); notes of the same melisma (no new
     /// lyric) keep their beam. Default true.
     pub syllabic_beams: bool,
+    /// Volta bracket style (`styledef.cpp:613-636,1972`), in fixed staff
+    /// spaces where applicable.
+    pub volta_pos_above: i32,
+    pub volta_hook: i32,
+    pub volta_line_width: i32,
+    pub volta_font_size: f64,
+    pub volta_font_style: u8,
+    pub volta_offset_x: i32,
+    pub volta_offset_y: i32,
+    pub volta_align_start_before_key_sig: bool,
+    pub volta_align_end_left_of_barline: bool,
+    pub volta_min_distance: i32,
+    /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
+    /// `Volta::linePos` at a system start.
+    pub bar_note_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -356,6 +371,17 @@ impl Default for PageSpec {
             hide_empty_staves: false,
             dont_hide_staves_in_first_system: true,
             syllabic_beams: true,
+            volta_pos_above: -3 * SP,
+            volta_hook: 2253,      // 2.2 sp rounded like the style reader
+            volta_line_width: 113, // 0.11 sp rounded like the style reader
+            volta_font_size: 11.0,
+            volta_font_style: 1,
+            volta_offset_x: 614,  // 0.6 sp rounded
+            volta_offset_y: 2253, // 2.2 sp rounded
+            volta_align_start_before_key_sig: false,
+            volta_align_end_left_of_barline: false,
+            volta_min_distance: SP,
+            bar_note_distance: 5 * SP / 4,
         }
     }
 }
@@ -588,6 +614,17 @@ impl PageSpec {
             syllabic_beams: true,
             descended_credits: Vec::new(),
             credit_bold_runs: style.credit_bold_runs,
+            volta_pos_above: (style.volta_pos_above_sp * SP as f64).round() as i32,
+            volta_hook: (style.volta_hook_sp * SP as f64).round() as i32,
+            volta_line_width: (style.volta_line_width_sp * SP as f64).round() as i32,
+            volta_font_size: style.volta_font_size,
+            volta_font_style: style.volta_font_style,
+            volta_offset_x: (style.volta_offset_x_sp * SP as f64).round() as i32,
+            volta_offset_y: (style.volta_offset_y_sp * SP as f64).round() as i32,
+            volta_align_start_before_key_sig: style.volta_align_start_before_key_sig,
+            volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
+            volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
+            bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
         }
     }
 
@@ -2181,7 +2218,7 @@ pub fn shared_segment_x(x: i32, segment: u16, grid: &SharedMeasure, left: i32) -
 /// without a header starts at `left`. A full-measure rest is centred between
 /// this edge and the measure end, not between its own segment x and the next
 /// segment (`measurelayout.cpp:1479-1482, :1501-1514`).
-fn measure_header_end(
+pub(crate) fn measure_header_end(
     atom: &MeasureAtom,
     events: &[(i32, &Atom)],
     offset: usize,
@@ -4560,7 +4597,6 @@ fn place_directions(
     part: usize,
     spec: &PageSpec,
     base: &Skyline,
-    credit_boxes: &[(i32, i32, i32, i32)],
     staff_mag: i32,
     staff_start: usize,
 ) -> Vec<crate::snapping::Node> {
@@ -4602,7 +4638,6 @@ fn place_directions(
     let tempo_bold = spec.tempo_font_style & 1 != 0;
     let rehearsal_em = lyric;
     let rehearsal_bold = spec.rehearsal_mark_font_style & 1 != 0;
-    let volta_em = text_font_em(spec, VOLTA_FONT_SIZE, true);
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
@@ -5213,119 +5248,6 @@ fn place_directions(
                     }
                 }
             }
-            DirectionKind::Volta {
-                text,
-                start_measure,
-                end_measure,
-                start_segment,
-                end_segment,
-                closed,
-            } => {
-                // `voltaPosition` is left aligned and `voltaPosAbove`
-                // puts the label 3 sp above the staff
-                // (`styledef.cpp:633,613`, `tlayout.cpp:6498`).
-                let baseline = if below {
-                    y + STAFF_HEIGHT - VOLTA_POS_ABOVE
-                } else {
-                    y + VOLTA_POS_ABOVE
-                };
-                // `TLayout::layoutVoltaSegment` (`tlayout.cpp:6498`) draws
-                // the bracket over the spanner's measures, with a hook
-                // down at its left end and, for a closed volta, one at
-                // its right end. One bracket per system: if the spanner
-                // started in an earlier system, the first measure carried
-                // by this system draws the continuation, without a label.
-                let starts_here = atom.ordinal == *start_measure;
-                if measure > 0 && !starts_here {
-                    continue;
-                }
-                let start_bar_x = if starts_here && *start_segment != 0 {
-                    let base = grids[measure]
-                        .bases
-                        .get(usize::from(*start_segment))
-                        .copied()
-                        .unwrap_or(direction.x);
-                    shared_segment_x(base, *start_segment, &grids[measure], measure_x)
-                } else {
-                    // On a system start, begin after the generated
-                    // clef/key header instead of at the staff's left
-                    // edge; inside a system this is the bar line itself.
-                    measure_header_end(atom, events, event_offset, measure_x).max(measure_x)
-                };
-                // Let the bracket start just right of the bar stroke and
-                // stop just left of the closing one: the hooks belong
-                // inside the measure, not on top of the bar line.
-                let start_x = start_bar_x + THIN_BARLINE_WIDTH / 2;
-                let end_local = end_measure.saturating_sub(system.first);
-                let clipped = end_local >= system.count;
-                let end_bar_x = if clipped {
-                    // A volta crossing a system ends at that system's
-                    // right edge, like MuseScore's split segments, and
-                    // has no right hook here.
-                    measure_xs.last().copied().unwrap_or(left)
-                        + grids.last().map_or(0, |grid| grid.end() - grid.bar)
-                } else {
-                    let bar_x = if *end_segment == u16::MAX {
-                        grids[end_local].end() - grids[end_local].bar
-                    } else {
-                        grids[end_local]
-                            .xs
-                            .get(usize::from(*end_segment))
-                            .copied()
-                            .unwrap_or_else(|| grids[end_local].end() - grids[end_local].bar)
-                    };
-                    measure_xs[end_local] + bar_x
-                };
-                let end_x = end_bar_x;
-                let width = end_x - start_x;
-                if width <= 0 {
-                    continue;
-                }
-                let line_y = if below {
-                    baseline + volta_em
-                } else {
-                    baseline - volta_em
-                };
-                let hook_width = THIN_BARLINE_WIDTH;
-                let hook_height = volta_em.max(SP);
-                let hook_y = if below { line_y - hook_height } else { line_y };
-                out.push(DisplayItem::rect(
-                    ItemKind::Volta,
-                    start_x - hook_width / 2,
-                    hook_y,
-                    hook_width,
-                    hook_height,
-                ));
-                if *closed && !clipped {
-                    out.push(DisplayItem::rect(
-                        ItemKind::Volta,
-                        end_x - hook_width / 2,
-                        hook_y,
-                        hook_width,
-                        hook_height,
-                    ));
-                }
-                out.push(DisplayItem::rect(
-                    ItemKind::Volta,
-                    start_x,
-                    line_y,
-                    width,
-                    THIN_BARLINE_WIDTH / 2,
-                ));
-                if starts_here {
-                    place_text_baseline(
-                        out,
-                        ItemKind::Volta,
-                        text,
-                        start_x + SP / 4,
-                        baseline,
-                        volta_em,
-                        false,
-                        0,
-                        staff_mag,
-                    );
-                }
-            }
             DirectionKind::Harmony { text, .. } => {
                 // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
                 // chord-symbol style uses its own 12 pt size and position.
@@ -5508,36 +5430,6 @@ fn place_directions(
                 *baseline += moved;
             }
         }
-        if matches!(&direction.kind, DirectionKind::Volta { .. }) {
-            // Title-frame texts are drawn before the systems and are
-            // absent from the staff skyline. A volta bracket above the
-            // staff can run into them (Encantada's composer line): lift
-            // only a bracket that actually overlaps such a text, and
-            // only clear the ink it touches, so a bracket already below
-            // the title (repeat06) stays where the style puts it.
-            let mut bounds: Option<(i32, i32, i32, i32)> = None;
-            for item in &out.items[start..] {
-                if let Some((x0, y0, x1, y1)) = item.bbox(out) {
-                    bounds = Some(match bounds {
-                        None => (x0, y0, x1, y1),
-                        Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
-                    });
-                }
-            }
-            if let Some((x0, y0, x1, y1)) = bounds {
-                let mut lift = 0;
-                for &(cx0, cy0, cx1, cy1) in credit_boxes {
-                    if x1 > cx0 && x0 < cx1 && y1 > cy0 && y0 < cy1 {
-                        lift = lift.min(cy0 - spec.min_vertical_distance - y0);
-                    }
-                }
-                if lift < 0 {
-                    for item in &mut out.items[start..] {
-                        item.translate_y(lift);
-                    }
-                }
-            }
-        }
         if let DirectionKind::FiguredBass(..) = direction.kind {
             for b in &mut boxes {
                 *b = (b.0, b.1 + moved, b.2, b.3 + moved);
@@ -5668,13 +5560,6 @@ pub fn build_page_with_skylines(
         .unwrap_or(&[]);
     let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; drawn.len()];
     place_credits(&mut out, credits, spec, page);
-    // Page-frame ink precedes every system: a bracket may need to clear it,
-    // but it is not part of any staff's skyline.
-    let credit_boxes: Vec<(i32, i32, i32, i32)> = out
-        .items
-        .iter()
-        .filter_map(|item| item.bbox(&out))
-        .collect();
     let (staff_y, _) = crate::staffs::system_geometry(staffs, spec);
     let lyrics_em = lyric_em(spec);
     // Glissandos are drawn once every system they cross is laid out.
@@ -6137,7 +6022,6 @@ pub fn build_page_with_skylines(
                 part,
                 spec,
                 &base,
-                &credit_boxes,
                 staff_mag,
                 staff_start,
             );
@@ -6224,6 +6108,49 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 &open_lyrics,
             );
+            // Volta brackets (`SystemLayout::layoutVoltas`,
+            // `systemlayout.cpp:952-983`, called at `:1328` before rehearsal
+            // marks and tempo texts). `volta.rs` owns the geometry.
+            if position == 0
+                && atoms[0][system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| !atom.voltas.is_empty())
+            {
+                let measure_xs: Vec<i32> = {
+                    let mut x = left;
+                    grids
+                        .iter()
+                        .take(system.count)
+                        .map(|grid| {
+                            x += grid.lead;
+                            let start = x;
+                            x += grid.end();
+                            start
+                        })
+                        .collect()
+                };
+                let event_offsets: Vec<usize> = {
+                    let mut offsets = Vec::with_capacity(system.count);
+                    let mut offset = 0;
+                    for atom in &staff_atoms[system.first..system.first + system.count] {
+                        offsets.push(offset);
+                        offset += atom.events.len();
+                    }
+                    offsets
+                };
+                let page = crate::volta::VoltaPage {
+                    atoms: &staff_atoms[system.first..system.first + system.count],
+                    grids: &grids,
+                    measure_xs: &measure_xs,
+                    events: &events,
+                    event_offsets: &event_offsets,
+                    y,
+                    part,
+                    staff_mag,
+                    spec,
+                };
+                crate::volta::place_system(&mut out, &page, staff_start, Some(system_start));
+            }
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
             // notation and lyrics they must clear. Their shapes then enter

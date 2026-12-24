@@ -37,10 +37,20 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
         if origin.major() <= 2 && style_206::apply(&mut style, child) {
             continue;
         }
-        // Positions are points, written as attributes.
+        // Positions are points, written as attributes; `voltaOffset` keeps
+        // both x and y.
         match (child.name(), child.attr("y")) {
-            (name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"), Some(y)) => {
+            (
+                name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"
+                | "voltaPosAbove"),
+                Some(y),
+            ) => {
                 style.set_value(name, &format!("0,{y}"));
+            }
+            ("voltaOffset", _) => {
+                let x = child.attr("x").unwrap_or("0");
+                let y = child.attr("y").unwrap_or("0");
+                style.set_value("voltaOffset", &format!("{x},{y}"));
             }
             (name, _) => style.set_value(name, &child.text()),
         }
