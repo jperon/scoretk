@@ -69,7 +69,7 @@ pub struct Default {
 pub const UPEM: i16 = 1000;
 pub const SPATIUM_UNITS: i16 = 250;
 #[rustfmt::skip]
-pub const GLYPHS: [Glyph; 344] = [
+pub const GLYPHS: [Glyph; 346] = [
     Glyph { name: "4stringTabClef", codepoint: 0xE06E, advance: 294, bbox: [0, -497, 294, 500], edges: (0, 48), anchors: (0, 0) },
     Glyph { name: "6stringTabClef", codepoint: 0xE06D, advance: 439, bbox: [0, -743, 439, 746], edges: (48, 46), anchors: (0, 0) },
     Glyph { name: "accidentalArrowDown", codepoint: 0xE27B, advance: 194, bbox: [0, -74, 194, 388], edges: (94, 16), anchors: (0, 2) },
@@ -413,12 +413,14 @@ pub const GLYPHS: [Glyph; 344] = [
     Glyph { name: "timeSigPlus", codepoint: 0xE08C, advance: 408, bbox: [0, -204, 408, 204], edges: (16911, 20), anchors: (339, 0) },
     Glyph { name: "unpitchedPercussionClef1", codepoint: 0xE069, advance: 352, bbox: [0, -252, 352, 252], edges: (16931, 18), anchors: (339, 0) },
     Glyph { name: "unpitchedPercussionClef2", codepoint: 0xE06A, advance: 304, bbox: [0, -438, 304, 438], edges: (16949, 17), anchors: (339, 0) },
-    Glyph { name: "wiggleTrill", codepoint: 0xEAA4, advance: 220, bbox: [-27, 117, 237, 281], edges: (16966, 27), anchors: (339, 1) },
+    Glyph { name: "wiggleArpeggiatoUp", codepoint: 0xEAA9, advance: 220, bbox: [-22, 0, 242, 164], edges: (16966, 27), anchors: (339, 1) },
+    Glyph { name: "wiggleArpeggiatoUpArrow", codepoint: 0xEAAD, advance: 259, bbox: [-24, -83, 259, 260], edges: (16993, 25), anchors: (340, 0) },
+    Glyph { name: "wiggleTrill", codepoint: 0xEAA4, advance: 220, bbox: [-27, 117, 237, 281], edges: (17018, 27), anchors: (340, 1) },
 ];
 
 #[allow(clippy::large_const_arrays)]
 #[rustfmt::skip]
-pub const EDGES: [Edge; 16993] = [
+pub const EDGES: [Edge; 17045] = [
     Edge::Move(186, -37),
     Edge::Line(-79, 0),
     Edge::Line(40, 122),
@@ -17385,6 +17387,58 @@ pub const EDGES: [Edge; 16993] = [
     Edge::Line(-204, 0),
     Edge::Quad(-10, 0, -10, 10),
     Edge::Line(0, 669),
+    Edge::Move(238, 85),
+    Edge::Quad(-1, 2, -14, 14),
+    Edge::Quad(-5, 4, -10, 4),
+    Edge::Quad(-4, 0, -7, -3),
+    Edge::Line(-11, -11),
+    Edge::Quad(-3, -3, -6, -3),
+    Edge::Quad(-6, 2, -6, 3),
+    Edge::Line(-74, 64),
+    Edge::Quad(-17, 11, -32, 11),
+    Edge::Quad(-16, 0, -29, -7),
+    Edge::Quad(-13, -7, -19, -14),
+    Edge::Line(-48, -48),
+    Edge::Quad(-4, -4, -4, -8),
+    Edge::Quad(2, -8, 4, -9),
+    Edge::Quad(1, -2, 14, -14),
+    Edge::Quad(4, -4, 9, -4),
+    Edge::Quad(4, 0, 7, 3),
+    Edge::Line(11, 11),
+    Edge::Quad(3, 3, 6, 3),
+    Edge::Quad(7, -1, 7, -3),
+    Edge::Line(74, -63),
+    Edge::Quad(17, -11, 32, -11),
+    Edge::Quad(16, 0, 29, 7),
+    Edge::Quad(13, 7, 19, 14),
+    Edge::Line(48, 48),
+    Edge::Quad(4, 5, 4, 8),
+    Edge::Quad(-2, 8, -4, 8),
+    Edge::Move(41, 255),
+    Edge::Quad(-7, 4, -14, 5),
+    Edge::Quad(-23, -2, -24, -25),
+    Edge::Quad(0, -7, 4, -15),
+    Edge::Line(65, -85),
+    Edge::Line(-10, 0),
+    Edge::Quad(-52, -1, -83, -42),
+    Edge::Quad(-3, -5, -3, -9),
+    Edge::Quad(2, -7, 3, -7),
+    Edge::Quad(7, -8, 14, -14),
+    Edge::Quad(6, -4, 10, -4),
+    Edge::Quad(4, 0, 7, 2),
+    Edge::Quad(11, 10, 23, 10),
+    Edge::Quad(14, 0, 24, -9),
+    Edge::Quad(10, -9, 10, -21),
+    Edge::Quad(0, -8, -5, -14),
+    Edge::Line(-54, -71),
+    Edge::Quad(-5, -7, -5, -15),
+    Edge::Quad(0, -10, 7, -17),
+    Edge::Quad(7, -7, 17, -7),
+    Edge::Quad(7, 1, 14, 4),
+    Edge::Line(208, 147),
+    Edge::Quad(9, 8, 10, 20),
+    Edge::Quad(-1, 12, -10, 20),
+    Edge::Line(-208, 147),
     Edge::Move(233, 202),
     Edge::Quad(-1, 2, -14, 14),
     Edge::Quad(-5, 4, -10, 4),
@@ -17415,7 +17469,7 @@ pub const EDGES: [Edge; 16993] = [
 ];
 
 #[rustfmt::skip]
-pub const ANCHORS: [Anchor; 340] = [
+pub const ANCHORS: [Anchor; 341] = [
     Anchor { name: 0, x: 145, y: -30 },
     Anchor { name: 1, x: 50, y: -30 },
     Anchor { name: 2, x: 146, y: 280 },
@@ -17755,6 +17809,7 @@ pub const ANCHORS: [Anchor; 340] = [
     Anchor { name: 7, x: 0, y: -106 },
     Anchor { name: 8, x: 325, y: 106 },
     Anchor { name: 9, x: 172, y: 0 },
+    Anchor { name: 9, x: 220, y: 0 },
     Anchor { name: 9, x: 220, y: 0 },
 ];
 

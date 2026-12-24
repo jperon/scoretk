@@ -75,6 +75,8 @@ EXPLICIT = frozenset((
     "keyboardPedalParensLeft", "keyboardPedalParensRight",
     # Trill line.
     "wiggleTrill",
+    # Arpeggios.
+    "wiggleArpeggiatoUp", "wiggleArpeggiatoUpArrow",
 ))
 
 

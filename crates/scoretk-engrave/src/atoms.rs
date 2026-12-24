@@ -593,6 +593,8 @@ pub struct Atom {
     /// Drawn fingerings of the chord's notes, each with the rank of its note
     /// in [`ChordAtom::notes`].
     pub fingerings: Vec<(usize, Fingering)>,
+    /// Visible arpeggio of the chord (`crate::arpeggios`).
+    pub arpeggio: Option<scoretk_core::model::ArpeggioType>,
 }
 
 impl Default for Atom {
@@ -670,6 +672,7 @@ impl Atom {
             articulations: Vec::new(),
             ornaments: Vec::new(),
             fingerings: Vec::new(),
+            arpeggio: None,
         }
     }
 }
@@ -4271,6 +4274,11 @@ fn compute_staff(
                                 articulations: chord.articulations.clone(),
                                 ornaments: chord.ornaments.clone(),
                                 fingerings,
+                                arpeggio: chord
+                                    .arpeggio
+                                    .as_ref()
+                                    .filter(|a| a.visible && chord.grace.is_none())
+                                    .map(|a| a.kind),
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,
@@ -4501,6 +4509,52 @@ fn compute_staff(
                             continue;
                         }
                         let needed = last_ink + grace.previous_padding(*last_rest) + grace.extent;
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
+                }
+                // The arpeggio is part of its chord's shape
+                // (`chordlayout.cpp:3404-3410`).
+                let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
+                    .iter()
+                    .filter_map(|event| {
+                        let extent = crate::arpeggios::extent(event)?;
+                        let chord = event.chord.as_ref()?;
+                        let lines = chord.notes.iter().map(|note| note.line).collect();
+                        Some((event.voice, extent, lines))
+                    })
+                    .collect();
+                for (voice, extent, lines) in &arpeggios {
+                    if follows_bar_line {
+                        min_deficit = min_deficit
+                            .max(crate::arpeggios::BAR_PADDING + extent - bar_note_distance);
+                    }
+                    for (last_track, last_segment, last_x, last_ink, last_rest, last_lines) in
+                        &last_cr_shapes
+                    {
+                        let kerns = last_track != voice
+                            && !*last_rest
+                            && !lines.iter().any(|line| {
+                                last_lines
+                                    .iter()
+                                    .any(|previous| (line - previous).abs() <= 2)
+                            });
+                        if kerns {
+                            continue;
+                        }
+                        let padding = if *last_rest {
+                            crate::arpeggios::REST_PADDING
+                        } else {
+                            crate::arpeggios::NOTE_PADDING
+                        };
+                        let needed = last_ink + padding + extent;
                         min_deficit = min_deficit.max(needed - (x - last_x));
                         reserve_minimum(
                             &mut segment_minima,

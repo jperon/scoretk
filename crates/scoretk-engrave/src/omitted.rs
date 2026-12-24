@@ -500,7 +500,8 @@ impl Walk<'_> {
         {
             self.lose(Layers::EVENTS, "ornament", tick, track);
         }
-        if chord.arpeggio.as_ref().is_some_and(|a| a.visible) {
+        // Drawn on main chords only (`crate::arpeggios`).
+        if chord.grace.is_some() && chord.arpeggio.as_ref().is_some_and(|a| a.visible) {
             self.lose(Layers::EVENTS, "arpeggio", tick, track);
         }
         if !self.any_visible(chord) {

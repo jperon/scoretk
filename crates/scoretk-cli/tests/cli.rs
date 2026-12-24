@@ -610,12 +610,12 @@ fn one_note_musicxml(before: &str, after: &str) -> String {
 #[test]
 fn elements_non_graves_resumes_sur_la_sortie_d_erreur() {
     let dir = temp_dir();
-    let arpeggio = one_note_musicxml("", "").replace(
+    let scoop = one_note_musicxml("", "").replace(
         "<type>whole</type>",
-        "<type>whole</type><notations><arpeggiate/></notations>",
+        "<type>whole</type><notations><articulations><scoop/></articulations></notations>",
     );
     let cases = [
-        (arpeggio, "scoretk : éléments non gravés : 1 arpeggio\n"),
+        (scoop, "scoretk : éléments non gravés : 1 chord-line\n"),
         (one_note_musicxml("", ""), ""),
     ];
     for (number, (source, expected)) in cases.iter().enumerate() {

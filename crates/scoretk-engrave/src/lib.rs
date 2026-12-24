@@ -54,6 +54,7 @@ use core::fmt;
 
 use scoretk_core::model::{Credit, Score};
 
+mod arpeggios;
 mod articulations;
 pub mod atoms;
 pub mod breaking;

@@ -73,6 +73,7 @@ fn marked(chord: &mut Chord, note: &mut Note) {
         .push(Ornament::new(OrnamentType::MordentLong));
     // Drawn, so not listed.
     chord.ornaments.push(Ornament::new(OrnamentType::TrillMark));
+    // Drawn, so not listed.
     chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
     chord.tremolo = Some(Tremolo {
         kind: TremoloKind::Single,
@@ -106,7 +107,6 @@ fn one_loss_per_omitted_element() {
     assert_eq!(
         items(&score, &EngraveOptions::default()),
         [
-            "arpeggio",
             "articulation-spiccato",
             "dynamic",
             "fingering",

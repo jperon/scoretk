@@ -5713,6 +5713,16 @@ pub fn build_page_with_skylines(
                     signs,
                 )
             };
+            // Before the skylines: the arpeggio is part of its chord's shape.
+            crate::arpeggios::place_system(
+                &mut out,
+                &events,
+                &plan.stems,
+                y,
+                i32::from(lines),
+                staff_mag,
+                part,
+            );
             if signed || fingered {
                 draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
                 let context = crate::articulations::StaffContext {
