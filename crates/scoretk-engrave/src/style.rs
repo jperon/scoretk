@@ -171,10 +171,8 @@ pub const TEMPO_POS_BELOW: i32 = 3 * SP;
 pub const STAFF_TEXT_FONT_SIZE: f64 = 10.0;
 pub const STAFF_TEXT_POS_ABOVE: i32 = -SP;
 pub const STAFF_TEXT_POS_BELOW: i32 = 5 * SP / 2;
-/// Expression text (`expressionFontSize` 11 pt, `styledef.cpp:1131`) and
-/// system text (`systemTextFontSize` 10 pt, `:1293`): both spatium-dependent
-/// like the staff text above.
-pub const EXPRESSION_FONT_SIZE: f64 = 11.0;
+/// System text (`systemTextFontSize` 10 pt, `styledef.cpp:1291`),
+/// spatium-dependent like the staff text above.
 pub const SYSTEM_TEXT_FONT_SIZE: f64 = 10.0;
 /// Lyric text (`lyricsOddFontSize` 10 pt, `engraving/style/styledef.cpp:878`;
 /// the MuseScore 4.7.4 default lyricist style size). With `harmonyFontSize`

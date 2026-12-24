@@ -190,8 +190,8 @@ fn an_expression_sits_beside_its_dynamic_at_its_height() {
         .map(|b| b.0)
         .min()
         .expect("expression");
-    // 0.2 sp after a forte, times half of (1 + 11 / 10).
-    near(left, glyph.2 + (0.2 * 1.05 * f64::from(SP)) as i32);
+    // 0.2 sp after a forte, times half of (1 + 10 / 10).
+    near(left, glyph.2 + (0.2 * f64::from(SP)) as i32);
     let Geometry::Text { y, size, .. } = letters[0].geometry else {
         panic!("text");
     };

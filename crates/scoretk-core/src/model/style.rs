@@ -107,6 +107,9 @@ pub struct StyleSettings {
     pub composer_font_size: f64,
     /// Taille de police du style « lyricist » (`lyricistFontSize`).
     pub lyricist_font_size: f64,
+    /// Expression text size in points (`expressionFontSize`,
+    /// `styledef.cpp:1129`; 11 before MuseScore 3.02).
+    pub expression_font_size: f64,
     /// Taille de police du style « frame » (`frameFontSize`).
     pub frame_font_size: f64,
     /// Taille de police du style « instrument_excerpt ».
@@ -432,6 +435,7 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
+            expression_font_size: 10.0,
             // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
             // (`styledef.cpp:1433`).
             frame_font_size: if legacy { 12.0 } else { 10.0 },
@@ -604,6 +608,7 @@ impl StyleSettings {
             "composerFontSize" => Self::set_number(&mut self.composer_font_size, value),
             "lyricistFontSize" => Self::set_number(&mut self.lyricist_font_size, value),
             "frameFontSize" => Self::set_number(&mut self.frame_font_size, value),
+            "expressionFontSize" => Self::set_positive(&mut self.expression_font_size, value),
             "instrumentExcerptFontSize" => {
                 Self::set_number(&mut self.instrument_excerpt_font_size, value);
             }

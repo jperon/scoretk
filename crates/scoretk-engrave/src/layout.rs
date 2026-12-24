@@ -241,6 +241,8 @@ pub struct PageSpec {
     // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp` (`Sid::dynamicsSize`,
     // default 1.0) and `dom/dynamic.cpp` (glyph mag = `dynamicsSize`).
     pub dynamics_size: Option<f64>,
+    /// `expressionFontSize` in points (`styledef.cpp:1129`).
+    pub expression_font_size: f64,
     /// `dynamicsPosAbove` / `dynamicsPosBelow`: baseline of a dynamic from
     /// the top and bottom staff lines.
     pub dynamics_pos_above: i32,
@@ -396,6 +398,7 @@ impl Default for PageSpec {
             measure_number_pos_below: 2 * SP,
             measure_number_min_distance: SP / 2,
             dynamics_size: None,
+            expression_font_size: 10.0,
             dynamics_pos_above: DYNAMICS_POS_ABOVE,
             dynamics_pos_below: DYNAMICS_POS_BELOW,
             dynamics_above_vocal_staves: true,
@@ -622,6 +625,7 @@ impl PageSpec {
             measure_number_pos_below: (style.measure_number_pos_below_sp * SP as f64) as i32,
             measure_number_min_distance: (style.measure_number_min_distance_sp * SP as f64) as i32,
             dynamics_size: style.dynamics_size,
+            expression_font_size: style.expression_font_size,
             dynamics_pos_above: (style.dynamics_pos_above_sp * SP as f64) as i32,
             dynamics_pos_below: (style.dynamics_pos_below_sp * SP as f64) as i32,
             dynamics_above_vocal_staves: style.dynamics_above_vocal_staves,
@@ -5182,7 +5186,7 @@ fn place_directions(
             } => {
                 // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`).
                 let italic = *italic;
-                let staff_text_em = text_font_em(spec, style.font_size(), true);
+                let staff_text_em = text_font_em(spec, style.font_size(spec), true);
                 let offset =
                     DirectionOffset::resolve(direction.offset, free_text_style_y(*style, below));
                 let baseline = offset.baseline(y, STAFF_HEIGHT, below);
@@ -5545,6 +5549,7 @@ fn place_directions(
                     start,
                     &attached[index],
                     spec.dynamics_size.unwrap_or(1.0),
+                    spec.expression_font_size,
                     0,
                     staff_mag,
                 );
@@ -5642,7 +5647,7 @@ fn place_directions(
                 &out.items[start..],
                 dynamic,
                 spec.dynamics_size.unwrap_or(1.0),
-                text_font_em(spec, FreeTextStyle::Expression.font_size(), true),
+                text_font_em(spec, spec.expression_font_size, true),
             );
             let Some(centre) = centre else {
                 continue;
@@ -6763,7 +6768,7 @@ mod tests {
         for (name, size) in [
             ("dynamics", DYNAMICS_FONT_SIZE),
             ("staff text", STAFF_TEXT_FONT_SIZE),
-            ("expression", EXPRESSION_FONT_SIZE),
+            ("expression", print.expression_font_size),
             ("system text", SYSTEM_TEXT_FONT_SIZE),
             ("tempo", TEMPO_FONT_SIZE),
             ("tempo symbol", TEMPO_SYMBOL_SIZE),

@@ -50,6 +50,7 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("shortInstrumentFontSize", "12"),
     ("rehearsalMarkFrameWidth", "0.2"),
     ("lyricsOddFontSize", "11"),
+    ("expressionFontSize", "11"),
     ("measureNumberFontStyle", "0"),
     ("measureNumberAlign", "center,baseline"),
     ("lyricsMinBottomDistance", "2"),
@@ -168,6 +169,12 @@ mod tests {
         assert_eq!(style(302).bar_note_distance_sp, 1.3);
         assert_eq!(style(301).title_font_size, 24.0);
         assert_eq!(style(302).title_font_size, 22.0);
+        for version in [114, 206, 301] {
+            assert_eq!(style(version).expression_font_size, 11.0);
+        }
+        for version in [302, 400, 470] {
+            assert_eq!(style(version).expression_font_size, 10.0);
+        }
         assert!(!style(302).measure_number_font_spatium_dependent);
         assert!(style(301).measure_number_font_spatium_dependent);
         assert_eq!(style(301).volta_hook_sp, 1.9);

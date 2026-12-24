@@ -331,20 +331,20 @@ fn marker_text(kind: MarkerType, text: &str) -> String {
 /// differ only by their point size (all spatium-dependent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FreeTextStyle {
-    /// `staffTextFontSize` 10 pt (`styledef.cpp:1313`).
+    /// `staffTextFontSize` 10 pt (`styledef.cpp:1311`).
     Staff,
-    /// `expressionFontSize` 11 pt (`styledef.cpp:1131`).
+    /// `expressionFontSize`, 10 pt by default (`styledef.cpp:1129`).
     Expression,
-    /// `systemTextFontSize` 10 pt (`styledef.cpp:1293`).
+    /// `systemTextFontSize` 10 pt (`styledef.cpp:1291`).
     System,
 }
 
 impl FreeTextStyle {
     /// Point size of the MuseScore text style, spatium-dependent in every case.
-    pub(crate) fn font_size(self) -> f64 {
+    pub(crate) fn font_size(self, spec: &PageSpec) -> f64 {
         match self {
             Self::Staff => crate::style::STAFF_TEXT_FONT_SIZE,
-            Self::Expression => crate::style::EXPRESSION_FONT_SIZE,
+            Self::Expression => spec.expression_font_size,
             Self::System => crate::style::SYSTEM_TEXT_FONT_SIZE,
         }
     }
@@ -384,8 +384,8 @@ pub enum DirectionKind {
     FiguredBass(FiguredBass, i32),
     /// Free `<words>` text: a `StaffText`, `Expression` or `SystemText`
     /// annotation (`direction.rs:496-517` of the MusicXML reader), with the
-    /// MuseScore style that sets its point size (10, 11 or 10 pt,
-    /// `styledef.cpp:1313,1131,1293`), all spatium-dependent.
+    /// MuseScore style that sets its point size (10 pt by default,
+    /// `styledef.cpp:1311,1129,1291`), all spatium-dependent.
     StaffText {
         text: String,
         style: FreeTextStyle,

@@ -6001,3 +6001,7 @@ of its element style; file overrides of `expressionFontStyle`, and the italic
 bit of the volta, tempo, rehearsal and staff text styles, are not applied; no
 kerning. `tests/corpus/v4/expression-1.mscx` measure 4 (mixed text) stays
 upright.
+
+**Expression size.** `StyleSettings::expression_font_size` is 10 pt
+(`styledef.cpp:1129`), 11 pt for files older than 3.02
+(`legacy-style-defaults-v{1,2,3}.mss`); `<expressionFontSize>` wins.

@@ -82,6 +82,7 @@ const NEW_KEYS: &[&str] = &[
     "minVerticalDistance",
     "skylineMinHorizontalClearance",
     "dynamicsSize",
+    "expressionFontSize",
     "dynamicsPosAbove",
     "dynamicsPosBelow",
     "longInstrumentFontSize",
@@ -232,6 +233,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.min_vertical_distance_sp = 0.6;
     style.skyline_min_horizontal_clearance_sp = 0.3;
     style.dynamics_size = Some(1.25);
+    style.expression_font_size = 13.0;
     style.dynamics_pos_above_sp = -1.5;
     style.dynamics_pos_below_sp = 3.5;
     style.long_instrument_font_size = 11.0;
