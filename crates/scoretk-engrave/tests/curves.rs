@@ -172,12 +172,12 @@ fn a_slur_over_four_notes_is_one_curve_on_the_head_side() {
         .filter_map(|item| item.bbox(&list))
         .collect();
     assert_eq!(heads.len(), 4);
+    let first_centre = (heads[0].0 + heads[0].2) / 2;
+    let last_centre = (heads[3].0 + heads[3].2) / 2;
     assert!(
-        slur_x0 >= heads[0].2 - 4 && slur_x1 <= heads[3].0 + 4,
-        "slur [{slur_x0}, {slur_x1}] spans the first head's right edge \
-         ({}) to the last head's left edge ({})",
-        heads[0].2,
-        heads[3].0
+        (slur_x0 - first_centre).abs() <= 4 && (slur_x1 - last_centre).abs() <= 4,
+        "slur [{slur_x0}, {slur_x1}] anchors on the head centres \
+         ({first_centre}, {last_centre}), from `slurPos` (slurtielayout.cpp:568, 704)"
     );
     let head_top = heads.iter().map(|bbox| bbox.1).min().unwrap();
     assert!(
