@@ -25,7 +25,7 @@
 //! metric layer has one home. They are re-exported from the old modules
 //! and from `model/mod.rs`: no caller changes, no output change.
 
-use super::super::annotation::Placement;
+use super::super::annotation::{Placement, UserOffset};
 use super::super::fraction::{Fraction, Tick};
 use super::super::ids::TupletId;
 
@@ -517,7 +517,7 @@ pub enum TupletNumberType {
 /// N-olet.
 ///
 /// Correspond à `Tuplet` dans `engraving/dom/tuplet.h`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tuplet {
     /// Ratio `nombre / normal`, par exemple `3/2` pour un triolet.
     pub ratio: Fraction,
@@ -550,6 +550,15 @@ pub struct Tuplet {
     /// `None` correspond à `DirectionV::AUTO` : MuseScore n'écrit alors pas
     /// d'attribut `placement`.
     pub placement: Option<Placement>,
+    /// Décalage manuel du début du crochet (`<p1>`, `Pid::P1`), en espaces
+    /// (`TRead::read(Tuplet*)`, `rw/read400/tread.cpp:1469-1470`).
+    pub user_p1: UserOffset,
+    /// Décalage manuel de la fin du crochet (`<p2>`, `Pid::P2`), en espaces
+    /// (`TRead::read(Tuplet*)`, `rw/read400/tread.cpp:1471-1472`).
+    pub user_p2: UserOffset,
+    /// Placement automatique (`<autoplace>`, `Pid::AUTOPLACE`), vrai par
+    /// défaut (`writeItemProperties`, `rw/write/twrite.cpp:557-560`).
+    pub autoplace: bool,
 }
 
 impl Tuplet {
@@ -567,6 +576,9 @@ impl Tuplet {
             actual_notes: ratio.numerator(),
             normal_notes: ratio.denominator(),
             placement: None,
+            user_p1: UserOffset::default(),
+            user_p2: UserOffset::default(),
+            autoplace: true,
         }
     }
 

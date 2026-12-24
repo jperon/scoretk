@@ -1229,8 +1229,23 @@ pub(crate) fn write_instrument(xml: &mut XmlWriter, instrument: &Instrument) {
 /// Écrit un n-olet (`TWrite::writeItem(Tuplet*)`).
 pub(crate) fn write_tuplet(xml: &mut XmlWriter, tuplet: &Tuplet) {
     xml.start_element("Tuplet", &[]);
+    // `writeItemProperties` (`rw/write/twrite.cpp:557-560`) writes
+    // `Pid::AUTOPLACE` only when it differs from the default `true`.
+    if !tuplet.autoplace {
+        xml.tag("autoplace", "0");
+    }
     xml.tag("normalNotes", &tuplet.normal_notes.to_string());
     xml.tag("actualNotes", &tuplet.actual_notes.to_string());
+    // `TWrite::write(const Tuplet*)` (`rw/write/twrite.cpp:3328-3329`)
+    // writes `Pid::P1`/`Pid::P2` before the base duration; `writeProperty`
+    // (`:391-446`) skips a point equal to the default (zero, fuzzy 1e-4).
+    let point_if_set = |xml: &mut XmlWriter, name: &str, point: scoretk_core::model::UserOffset| {
+        if point.x.abs() >= 0.0001 || point.y.abs() >= 0.0001 {
+            xml.tag_empty(name, &[("x", &number(point.x)), ("y", &number(point.y))]);
+        }
+    };
+    point_if_set(xml, "p1", tuplet.user_p1);
+    point_if_set(xml, "p2", tuplet.user_p2);
     let (kind, dots) = duration_of_fraction(tuplet.base_len);
     if let Some(kind) = kind {
         xml.tag("baseNote", names::duration_type(kind));
