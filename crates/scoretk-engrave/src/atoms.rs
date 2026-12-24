@@ -896,7 +896,8 @@ impl MeasureAtom {
     ) -> (i32, Option<i32>, i32, i32) {
         let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
         let clef_right = clef_x + header_layout::glyph_width(self.clef_name);
-        let has_key = self.key_fifths != 0 || self.header_naturals.is_some();
+        let has_key = (self.key_fifths != 0 || self.header_naturals.is_some())
+            && !self.start_key.is_some_and(|key| key.hidden);
         let key_x = clef_right + style.clef_key_distance;
         let key_right = if has_key {
             key_x
@@ -2871,6 +2872,7 @@ pub(crate) fn chord_stem_up(
 /// Next header-content element for padding-table spacing after a header
 /// element inside a measure (`paddingtable.cpp:116-160`).
 fn next_element_after(
+    score: &Score,
     measure: &scoretk_core::model::Measure,
     segment_number: usize,
     staff_index: usize,
@@ -2879,6 +2881,7 @@ fn next_element_after(
         if !segment
             .iter_elements()
             .any(|(track, _)| track.staff().index() == staff_index)
+            || crate::invisible_items::hidden_signature_segment(score, segment)
         {
             continue;
         }
@@ -5533,7 +5536,8 @@ fn compute_staff(
                                 seg,
                             ));
                             let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
-                            let next = next_element_after(measure, segment_number, staff_index);
+                            let next =
+                                next_element_after(score, measure, segment_number, staff_index);
                             x = clef_x + width + header_layout::after_clef_gap(next, &header_style);
                             repeat_anchor = repeat_anchor.max(clef_x + width);
                             if segment.tick == measure.end_tick() {
@@ -5569,7 +5573,13 @@ fn compute_staff(
                         let naturals = key_rule.plan(previous, fifths);
                         // A key without any sign (C major, no naturals) is empty:
                         // it takes no room and leaves the header as it is.
-                        let key_width = header_style.key_width(fifths, previous, naturals, clef);
+                        // A hidden signature keeps its effect but no room.
+                        let key_width =
+                            if crate::invisible_items::hidden_signature_segment(score, segment) {
+                                0
+                            } else {
+                                header_style.key_width(fifths, previous, naturals, clef)
+                            };
                         let at_start =
                             segment.tick == measure.start_tick && !seen_chordrest && key_width > 0;
                         if segment.tick == measure.start_tick {
@@ -5580,6 +5590,7 @@ fn compute_staff(
                                 naturals,
                                 clef,
                                 show_courtesy: key.show_courtesy,
+                                hidden: !key.visible,
                             });
                         }
                         let key_x = if at_start {
@@ -5605,23 +5616,26 @@ fn compute_staff(
                             }
                             x = key_x;
                         }
-                        events.push(Atom::at_segment(
-                            key_x,
-                            AtomKind::KeySig {
-                                fifths,
-                                prev_fifths: previous,
-                                naturals,
-                                clef,
-                            },
-                            seg,
-                        ));
+                        if key.visible {
+                            events.push(Atom::at_segment(
+                                key_x,
+                                AtomKind::KeySig {
+                                    fifths,
+                                    prev_fifths: previous,
+                                    naturals,
+                                    clef,
+                                },
+                                seg,
+                            ));
+                        }
                         if key_width > 0 {
                             repeat_anchor = repeat_anchor.max(key_x + key_width);
                             if at_start {
                                 header_state = Some((key_x + key_width, false, true));
                                 x = key_x + key_width;
                             } else {
-                                let next = next_element_after(measure, segment_number, staff_index);
+                                let next =
+                                    next_element_after(score, measure, segment_number, staff_index);
                                 x = key_x
                                     + key_width
                                     + header_layout::after_key_gap(next, &header_style);
@@ -5646,6 +5660,8 @@ fn compute_staff(
                                     show_courtesy: time.show_courtesy,
                                 });
                             }
+                            let hidden =
+                                crate::invisible_items::hidden_signature_segment(score, segment);
                             let time_x = if at_start {
                                 if let Some((right, is_time, is_key)) = header_state {
                                     if is_time {
@@ -5663,28 +5679,34 @@ fn compute_staff(
                             } else {
                                 x
                             };
-                            if at_start && time_x != x {
+                            if at_start && !hidden && time_x != x {
                                 if let Some(base) = segment_bases.last_mut() {
                                     *base = time_x;
                                 }
                             }
-                            events.push(Atom::at_segment(
-                                time_x,
-                                AtomKind::TimeSig {
-                                    numerator,
-                                    denominator,
-                                    time_type: time.kind,
-                                },
-                                seg,
-                            ));
+                            if time.visible {
+                                events.push(Atom::at_segment(
+                                    time_x,
+                                    AtomKind::TimeSig {
+                                        numerator,
+                                        denominator,
+                                        time_type: time.kind,
+                                    },
+                                    seg,
+                                ));
+                            }
                             let width =
                                 header_layout::time_sig_width(time.kind, numerator, denominator);
-                            repeat_anchor = repeat_anchor.max(time_x + width);
-                            if at_start {
+                            if !hidden {
+                                repeat_anchor = repeat_anchor.max(time_x + width);
+                            }
+                            if hidden {
+                            } else if at_start {
                                 header_state = Some((time_x + width, true, false));
                                 x = time_x + width;
                             } else {
-                                let next = next_element_after(measure, segment_number, staff_index);
+                                let next =
+                                    next_element_after(score, measure, segment_number, staff_index);
                                 x = time_x
                                     + width
                                     + header_layout::after_time_gap(next, &header_style);

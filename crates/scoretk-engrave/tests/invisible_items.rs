@@ -67,3 +67,68 @@ fn a_hidden_fermata_is_not_drawn() {
     let hidden = page(&score(&[fermata(""), fermata(HIDDEN)]));
     assert_eq!(count(&hidden, ItemKind::Fermata), 1);
 }
+
+fn key(fifths: i8, extra: &str) -> String {
+    format!("<KeySig>{extra}<concertKey>{fifths}</concertKey></KeySig>")
+}
+
+fn time(n: u8, d: u8, extra: &str) -> String {
+    format!("<TimeSig>{extra}<sigN>{n}</sigN><sigD>{d}</sigD></TimeSig>")
+}
+
+fn boxes(page: &DisplayList, kind: ItemKind) -> Vec<(i32, i32, i32, i32)> {
+    page.items
+        .iter()
+        .filter(|item| item.kind == kind)
+        .filter_map(|item| item.bbox(page))
+        .collect()
+}
+
+/// Two-flat key and 2/2 in the second of three measures, after a 4/4 opening.
+fn changing(extra: &str, broken: bool) -> Score {
+    let first = format!("{}{}", time(4, 4, ""), whole_note());
+    let second = format!("{}{}{}", key(-2, extra), time(2, 2, extra), whole_note());
+    let mut score = score(&[first, second, whole_note()]);
+    if broken {
+        score.measures[0].line_break = true;
+    }
+    score
+}
+
+#[test]
+fn hidden_signatures_take_no_room_inside_a_system() {
+    let plain = page(&score(&[
+        format!("{}{}", time(4, 4, ""), whole_note()),
+        whole_note(),
+        whole_note(),
+    ]));
+    let hidden = page(&changing(HIDDEN, false));
+    assert_eq!(count(&hidden, ItemKind::Accidental), 0);
+    assert_eq!(
+        count(&hidden, ItemKind::TimeSig),
+        count(&plain, ItemKind::TimeSig)
+    );
+    assert_eq!(
+        boxes(&hidden, ItemKind::Notehead),
+        boxes(&plain, ItemKind::Notehead)
+    );
+    assert_eq!(
+        boxes(&hidden, ItemKind::BarLine),
+        boxes(&plain, ItemKind::BarLine)
+    );
+}
+
+/// The courtesy at the end of the previous system is a new, visible element;
+/// the header of the next system reuses the hidden one.
+#[test]
+fn a_hidden_signature_opening_a_system_keeps_its_courtesy_only() {
+    let shown = page(&changing("", true));
+    let hidden = page(&changing(HIDDEN, true));
+    // Courtesy and header each draw two flats and the two digits of 2/2.
+    assert_eq!(count(&shown, ItemKind::Accidental), 4);
+    assert_eq!(count(&hidden, ItemKind::Accidental), 2);
+    assert_eq!(
+        count(&shown, ItemKind::TimeSig) - count(&hidden, ItemKind::TimeSig),
+        2
+    );
+}

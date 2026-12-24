@@ -50,6 +50,10 @@ pub struct StartKey {
     pub clef: ClefType,
     /// `KeySig::showCourtesy` (`Pid::SHOW_COURTESY`).
     pub show_courtesy: bool,
+    /// The source signature is `<visible>0</visible>`: a system header, which
+    /// reuses that element (`MeasureLayout::addHeaderKeySig`,
+    /// `measurelayout.cpp:2630-2700`), draws none.
+    pub hidden: bool,
 }
 
 impl StartKey {
