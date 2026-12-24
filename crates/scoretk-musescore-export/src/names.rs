@@ -282,12 +282,12 @@ pub fn articulation(value: &ArticulationType, up: bool) -> String {
     }
 }
 
-/// Ancre explicite d'une articulation (`<anchor>` : 0 auto, 1 haut, 2 bas).
+/// Ancre explicite d'une articulation (`<anchor>` : 0 haut, 1 bas, 2 auto).
 pub fn articulation_anchor(value: ArticulationAnchor) -> i32 {
     match value {
-        ArticulationAnchor::Auto => 0,
-        ArticulationAnchor::Up => 1,
-        ArticulationAnchor::Down => 2,
+        ArticulationAnchor::Up => 0,
+        ArticulationAnchor::Down => 1,
+        ArticulationAnchor::Auto => 2,
     }
 }
 

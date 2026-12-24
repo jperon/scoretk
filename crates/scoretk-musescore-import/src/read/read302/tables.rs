@@ -171,10 +171,15 @@ pub(crate) fn accidental_type(name: &str) -> AccidentalType {
 }
 
 /// Ancre verticale d'une articulation (`<anchor>`, valeurs pré-4.1).
+///
+/// Table d'encodage hérité (`<= 4.00`), portée de
+/// `translateToNewArticulationAnchor` (compat/compatutils.cpp:568-582) :
+/// 0 et 3 -> TOP, 1 et 4 -> BOTTOM, 2 et toute autre valeur -> AUTO.
+/// `None` (balise absente) -> AUTO.
 pub(crate) fn articulation_anchor(value: Option<i32>) -> ArticulationAnchor {
     match value {
-        Some(1) => ArticulationAnchor::Up,
-        Some(2) => ArticulationAnchor::Down,
+        Some(0) | Some(3) => ArticulationAnchor::Up,
+        Some(1) | Some(4) => ArticulationAnchor::Down,
         _ => ArticulationAnchor::Auto,
     }
 }
