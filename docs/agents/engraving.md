@@ -5657,3 +5657,43 @@ Exposed by the change (the spurious shift hid them):
 
 Limits: only a written beam direction, within one measure; a beam without one
 keeps the per-chord direction, and cross-measure beams are not resolved.
+
+## 93. Accidental stacking and spacing (engrave-accidentals)
+
+Rule, in two parts (MuseScore 4.7.4):
+
+- Stacking (`src/accidentals.rs`, `rendering/score/accidentalslayout.cpp`): the
+  accidentals of all chords of one tick on a staff are ordered and stacked into
+  columns, kerning on the SMuFL cut-outs. `accidentalDistance` is read from the
+  style (0.25 sp, 0.22 in legacy defaults).
+- Spacing (`src/side_shapes.rs`, `horizontalspacing.cpp:1216-1283`,
+  `paddingtable.cpp:57-152, 246`): accidentals are on the left side of their
+  segment and count only against what precedes at the same height (0.1 sp
+  vertical clearance). Their width is no longer added to the right of the head.
+  A measure opening on a sign puts its left edge `barAccidentalDistance` after
+  the bar line (`horizontalspacing.cpp:1185-1215`). A head offset by a voice
+  collision widens its own shape instead of the whole segment. Minimum and drawn
+  widths go through the same atoms.
+
+Measures on `moonlight` (sp): page 1 system widths are all within 0.3 of the
+reference; page 2 measures 1-10 within 0.5 (they were up to 1.5 off). Witness
+oracle (3 files), before stacking/after spacing: measure widths within 0.1 sp
+5/27 → 7/27, mean error 1.108 → 1.071 sp, note x mean error 1.022 → 0.981 sp.
+The staff-gap figures of `compare.py` moved (2.1 → 6.4 sp) although the staff
+tops are identical outside page 2: it groups systems by their right end rounded
+to 0.1 sp, and ours vary by up to 0.1 sp from one system to another.
+
+Remaining gaps and limits:
+
+- Measure 25 of `moonlight` still shares the system of 23-24: the three natural
+  widths sum to about 119.9 sp for 121.5 printable, so MuseScore's are larger.
+  Cause not identified.
+- Measures 38, 63 and 65 are still 2.3-2.5 sp too wide: the excess is around
+  their mid-measure clef change, not their accidentals or offset head.
+- Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
+  `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
+  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
+  stacking offsets; clef, key and time signature → accidental paddings.
+- Approximations: stem length taken as 3.5 sp and rests at their default line
+  in the shapes. Chords moved to another staff take no part in the spacing.
+  Offset heads on the left side are not compared by height.

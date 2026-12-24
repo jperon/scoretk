@@ -93,6 +93,7 @@ mod ornaments;
 pub mod parts;
 mod rests;
 pub mod screen;
+mod side_shapes;
 pub mod skyline;
 mod slur_direction;
 mod snapping;

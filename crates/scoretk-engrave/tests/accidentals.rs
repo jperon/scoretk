@@ -158,3 +158,39 @@ fn voices_of_a_tick_stack_together() {
     .concat()]);
     assert_clear(&list, 2);
 }
+
+#[test]
+fn first_altered_note_stands_bar_accidental_distance_from_the_barline() {
+    // `horizontalspacing.cpp:1185-1215`: the sign, not the head, is measured.
+    let list = engrave(&[voice(&[rest("measure")]), alone(&[(66, 20)]).concat()]);
+    let sign = boxes(&list, ItemKind::Accidental)[0];
+    let barline = boxes(&list, ItemKind::BarLine)
+        .into_iter()
+        .filter(|b| b.2 <= sign.0)
+        .map(|b| b.2)
+        .max()
+        .expect("barline before the sign");
+    let distance = sign.0 - barline;
+    assert!((distance - SP * 65 / 100).abs() <= SP / 10, "{distance}");
+}
+
+/// Distance between the first two heads of a measure opening on two 64ths,
+/// short enough that the sign does not fit in their duration.
+fn head_step(first: (u8, i8), second: (u8, i8)) -> i32 {
+    let short = |note| chord(&[note]).replace("quarter", "64th");
+    let list = engrave(&[voice(&[short(first), short(second), rest("half")])]);
+    let mut lefts: Vec<i32> = boxes(&list, ItemKind::Notehead)
+        .iter()
+        .map(|b| b.0)
+        .collect();
+    lefts.sort_unstable();
+    lefts[1] - lefts[0]
+}
+
+#[test]
+fn a_sign_only_widens_the_segment_when_the_heights_cross() {
+    // C4 then F5 / F#5: the sign passes above the previous head.
+    assert_eq!(head_step((60, 14), (78, 20)), head_step((60, 14), (77, 13)));
+    // F5 then F#5: the sign must clear the head.
+    assert!(head_step((77, 13), (78, 20)) > head_step((77, 13), (77, 13)));
+}
