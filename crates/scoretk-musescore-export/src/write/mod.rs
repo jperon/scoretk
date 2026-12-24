@@ -31,4 +31,5 @@ pub mod measurewrite;
 pub mod staffwrite;
 pub mod stylewrite;
 pub mod twrite;
+pub mod vframewrite;
 pub mod writer;

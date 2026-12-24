@@ -129,7 +129,11 @@ pub(crate) fn write_measure(
                 .engraving
                 .horizontal_frames
                 .iter()
-                .any(|frame| frame.measure == measure_index + 1 && frame.section_break);
+                .any(|frame| frame.measure == measure_index + 1 && frame.section_break)
+            && !crate::write::vframewrite::vertical_frame_carries_section_break(
+                ctx.score,
+                measure_index + 1,
+            );
         if section_break {
             xml.start_element("LayoutBreak", &[]);
             xml.tag("subtype", "section");

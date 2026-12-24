@@ -35,6 +35,8 @@ pub(super) fn read_frame(node: &Node, measure: usize) -> VerticalFrame {
     };
     if node.name() == "TBox" {
         frame.kind = VerticalFrameKind::Text;
+        // `TBox::propertyDefault(BOX_HEIGHT)` is 1_sp (`dom/box.cpp:1052-1060`).
+        frame.height = 1.0;
     }
     for child in node.children() {
         let value = || child.trimmed_text().parse::<f64>().ok();
@@ -73,9 +75,12 @@ pub(super) fn read_frame(node: &Node, measure: usize) -> VerticalFrame {
                         CreditJustify::from_name(align.split(',').next()?.trim())
                     })
                     .unwrap_or(CreditJustify::Left);
+                // MuseScore 3.x `Frame` style is 12 pt (same default as
+                // `read_tbox` in `read302/textlines.rs`).
                 let font_size = child
                     .child("size")
-                    .and_then(|size| size.trimmed_text().parse().ok());
+                    .and_then(|size| size.trimmed_text().parse().ok())
+                    .or(Some(12.0));
                 frame.texts.push(FrameText {
                     text,
                     justify,
