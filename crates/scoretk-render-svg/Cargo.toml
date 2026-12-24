@@ -11,3 +11,6 @@ homepage.workspace = true
 [dependencies]
 scoretk-engrave = { path = "../scoretk-engrave" }
 scoretk-smufl = { path = "../scoretk-smufl" }
+
+[dev-dependencies]
+scoretk-core = { path = "../scoretk-core" }

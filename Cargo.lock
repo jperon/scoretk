@@ -1066,6 +1066,7 @@ dependencies = [
 name = "scoretk-render-svg"
 version = "0.1.0"
 dependencies = [
+ "scoretk-core",
  "scoretk-engrave",
  "scoretk-smufl",
 ]
