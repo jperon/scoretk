@@ -45,6 +45,7 @@ use crate::atoms::{accidental_name, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::hairpins::{end_anchor, segment_before, start_anchor, HairpinAnchor, HairpinPage};
 use crate::layout::{skyline_from_items, staff_len};
+use crate::ornaments::ACCIDENTAL_MARGIN;
 use crate::skyline::Skyline;
 use crate::style::{SP, STAFF_HEIGHT};
 
@@ -284,10 +285,9 @@ const TRILL_ABOVE: i32 = -SP / 2;
 const TRILL_BELOW: i32 = STAFF_HEIGHT + 2 * SP;
 /// `trillMinDistance` (0.5 sp, `styledef.cpp:1970`).
 const TRILL_MIN_DISTANCE: i32 = SP / 2;
-/// Gap between the trill sign and its accidental (0.35 sp) and magnitude of
-/// the latter (`TLayout::layoutTrillSegment`, `ornamentAccidentalMag`).
-const TRILL_ACCIDENTAL_GAP: i32 = SP * 35 / 100;
-const TRILL_ACCIDENTAL_MAG: i32 = 1024 * 6 / 10;
+/// Magnitude of the trill's accidental: a trill line's accidental is laid
+/// out as an ornament's (`TLayout::layoutOrnament`).
+const TRILL_ACCIDENTAL_MAG: i32 = crate::ornaments::accidental_mag(1024);
 
 /// Draws the trill lines of one staff of a system. MuseScore lays them out
 /// before the dynamics and the other lines (`systemlayout.cpp:1261`).
@@ -380,7 +380,7 @@ fn trill_segment(page: &HairpinPage<'_>, line: &LineAtom, trill: &TrillLine) -> 
             GLYPHS[usize::from(sign)].bbox.map(units_to_fixed);
         // Centred on the first symbol, its foot 0.35 sp above it.
         let at = x + staff_len((sign_right - sign_left - small(right - left)) / 2, mag);
-        let baseline = -sign_top - TRILL_ACCIDENTAL_GAP + small(bottom);
+        let baseline = -sign_top - ACCIDENTAL_MARGIN + small(bottom);
         segment.items.push(DisplayItem::glyph_mag(
             ItemKind::Trill,
             index,

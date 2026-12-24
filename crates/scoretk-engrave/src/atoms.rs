@@ -33,10 +33,11 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
-    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, Fraction,
-    GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Placement, RehearsalFrame,
-    RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId, StemDirection,
-    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
+    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, Fingering,
+    Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, NoteHeadType, Ornament, Placement,
+    RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SpannerType, StaffId,
+    StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -587,6 +588,11 @@ pub struct Atom {
     pub stem_dir: Option<StemDirection>,
     /// Articulations of the chord (`Chord::articulations()`), in file order.
     pub articulations: Vec<Articulation>,
+    /// Ornaments of the chord, which join the articulations' stack.
+    pub ornaments: Vec<Ornament>,
+    /// Drawn fingerings of the chord's notes, each with the rank of its note
+    /// in [`ChordAtom::notes`].
+    pub fingerings: Vec<(usize, Fingering)>,
 }
 
 impl Default for Atom {
@@ -662,6 +668,8 @@ impl Atom {
             tuplets: Vec::new(),
             stem_dir: None,
             articulations: Vec::new(),
+            ornaments: Vec::new(),
+            fingerings: Vec::new(),
         }
     }
 }
@@ -4125,6 +4133,8 @@ fn compute_staff(
                                         / 100;
                                     let grace_id =
                                         notes.first().map_or(grace_identity, |note| note.id);
+                                    let fingerings =
+                                        crate::fingerings::of_notes(&grace.chord, &notes, score);
                                     events.push(Atom {
                                         x: grace_x,
                                         kind: AtomKind::Chord,
@@ -4151,6 +4161,8 @@ fn compute_staff(
                                         lyrics: Vec::new(),
                                         id: grace_id,
                                         articulations: grace.chord.articulations.clone(),
+                                        ornaments: grace.chord.ornaments.clone(),
+                                        fingerings,
                                         ..Default::default()
                                     });
                                 }
@@ -4199,6 +4211,7 @@ fn compute_staff(
                                 );
                             let event_identity =
                                 notes.first().map_or(chord_identity, |note| note.id);
+                            let fingerings = crate::fingerings::of_notes(chord, &notes, score);
                             let chord_atom = ChordAtom {
                                 duration,
                                 dots: cr.duration.dots,
@@ -4256,6 +4269,8 @@ fn compute_staff(
                                     .collect(),
                                 id: event_identity,
                                 articulations: chord.articulations.clone(),
+                                ornaments: chord.ornaments.clone(),
+                                fingerings,
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
                                     StemDirection::Auto => None,

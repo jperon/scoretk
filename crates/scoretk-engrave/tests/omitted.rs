@@ -68,12 +68,19 @@ fn marked(chord: &mut Chord, note: &mut Note) {
     chord
         .articulations
         .push(Articulation::new(ArticulationType::Staccato));
+    chord
+        .ornaments
+        .push(Ornament::new(OrnamentType::MordentLong));
+    // Drawn, so not listed.
     chord.ornaments.push(Ornament::new(OrnamentType::TrillMark));
     chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
     chord.tremolo = Some(Tremolo {
         kind: TremoloKind::Single,
         count: 3,
     });
+    // Markup is not drawn, plain text is.
+    note.fingerings
+        .push(Fingering::new("<sym>fingering1</sym>"));
     note.fingerings.push(Fingering::new("1"));
 }
 

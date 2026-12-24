@@ -2696,7 +2696,7 @@ pub fn lyric_em(spec: &PageSpec) -> i32 {
 
 /// Applies the screen viewer's staff-zoom compensation to notation text
 /// (`PageSpec::notation_text_scale`). A no-op at 1.0, i.e. on the print path.
-fn notation_text_em(spec: &PageSpec, em: i32) -> i32 {
+pub(crate) fn notation_text_em(spec: &PageSpec, em: i32) -> i32 {
     (em as f64 * spec.notation_text_scale) as i32
 }
 
@@ -2832,7 +2832,7 @@ fn lyric_line_offset(verse: usize, em: i32, spec: &PageSpec) -> i32 {
 /// must draw the characters: MuseScore 4.7.4's own MusicXML reference for
 /// `moonlight.mscx` holds a real `"` in `<credit-words>` (`&quot;` in the
 /// XML source). Decoding here leaves the model and every writer untouched.
-fn display_text(text: &str) -> String {
+pub(crate) fn display_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(index) = rest.find('&') {
@@ -5696,7 +5696,8 @@ pub fn build_page_with_skylines(
             let system_atoms = &staff_atoms[system.first..system.first + system.count];
             let signed = events
                 .iter()
-                .any(|(_, event)| !event.articulations.is_empty());
+                .any(|(_, event)| !event.articulations.is_empty() || !event.ornaments.is_empty());
+            let fingered = events.iter().any(|(_, event)| !event.fingerings.is_empty());
             let draw_curves = |out: &mut DisplayList, only, signs: &[_]| {
                 crate::curves::place_system(
                     out,
@@ -5712,22 +5713,27 @@ pub fn build_page_with_skylines(
                     signs,
                 )
             };
-            if signed {
+            if signed || fingered {
                 draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
-                let signs = crate::articulations::place_system(
-                    &mut out,
-                    &crate::articulations::StaffContext {
-                        atoms: system_atoms,
-                        events: &events,
-                        stems: &plan.stems,
-                        beam_ends: &plan.beam_ends,
-                        y,
-                        lines: i32::from(lines),
-                        mag: staff_mag,
-                        part,
-                        staff_start,
-                    },
-                );
+                let context = crate::articulations::StaffContext {
+                    atoms: system_atoms,
+                    events: &events,
+                    stems: &plan.stems,
+                    beam_ends: &plan.beam_ends,
+                    y,
+                    lines: i32::from(lines),
+                    mag: staff_mag,
+                    part,
+                    staff_start,
+                };
+                let signs = crate::articulations::place_system(&mut out, &context);
+                if fingered {
+                    let of_part = |staff: &&StaffInfo| staff.part == part;
+                    let last_of_part = staffs.iter().filter(of_part).count() > 1
+                        && staffs.iter().rfind(of_part).map(|staff| staff.index)
+                            == Some(staff_index);
+                    crate::fingerings::place_system(&mut out, &context, spec, last_of_part);
+                }
                 let slurs = draw_curves(&mut out, Some(crate::curves::CurveKind::Slur), &signs);
                 crate::articulations::clear_slurs(&mut out, &signs, &slurs);
             } else {

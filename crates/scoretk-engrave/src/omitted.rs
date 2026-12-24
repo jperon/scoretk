@@ -482,8 +482,8 @@ impl Walk<'_> {
         }
     }
 
-    /// Signs carried by a chord or grace chord. Only articulations are drawn,
-    /// and not all of them.
+    /// Signs carried by a chord or grace chord. Articulations and ornaments
+    /// are drawn, but not all of them.
     fn chord_marks(&mut self, chord: &Chord, tick: Fraction, track: Track) {
         for articulation in chord
             .articulations
@@ -493,7 +493,11 @@ impl Walk<'_> {
             let item = articulation_item(&articulation.kind);
             self.lose(Layers::EVENTS, item, tick, track);
         }
-        for _ in chord.ornaments.iter().filter(|o| o.visible) {
+        for _ in chord
+            .ornaments
+            .iter()
+            .filter(|o| o.visible && crate::ornaments::glyph_name(&o.kind).is_none())
+        {
             self.lose(Layers::EVENTS, "ornament", tick, track);
         }
         if chord.arpeggio.as_ref().is_some_and(|a| a.visible) {
@@ -527,7 +531,11 @@ impl Walk<'_> {
     ) {
         let note = self.score.note(id);
         for fingering in &note.fingerings {
-            if fingering.visible && !fingering.text.is_empty() {
+            // Those of a hidden note are not carried to the page.
+            if fingering.visible
+                && !fingering.text.is_empty()
+                && !(note.visible && crate::fingerings::draws(fingering))
+            {
                 self.lose(Layers::TEXT, "fingering", tick, track);
             }
         }
