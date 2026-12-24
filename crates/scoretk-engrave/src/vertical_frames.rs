@@ -531,6 +531,19 @@ pub(crate) fn place(spec: &PageSpec, systems: &[SystemPlan]) -> Vec<Placed> {
     placed
 }
 
+/// Number of frames whose final position is on `page`. Each such frame is a
+/// system with `System::vbox() != nullptr`, which pushes one fixed entry into
+/// `vgdl` (`pagelayout.cpp:628-634`).
+pub(crate) fn frames_on_page(spec: &PageSpec, systems: &[SystemPlan], page: usize) -> usize {
+    if spec.vertical_frames.is_empty() {
+        return 0;
+    }
+    place(spec, systems)
+        .iter()
+        .filter(|placed| placed.page == page)
+        .count()
+}
+
 /// Bottom of the frames that follow the system `last` on its page, with the
 /// room to keep below them (`pagelayout.cpp:257-264`, `System::minBottom`,
 /// `system.cpp:925-928`).

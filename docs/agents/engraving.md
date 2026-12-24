@@ -7293,3 +7293,42 @@ Limites :
 - les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
 - la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
 - `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
+
+## 118. Remplissage vertical : compter les cadres (engrave-page-fill)
+
+Règle : `PageLayout::distributeStaves` pousse dans `vgdl` une entrée fixe par
+système-cadre (`if (system->vbox())`, `pagelayout.cpp:628-634`) en plus des
+entrées par portée visible, y compris la portée qui suit un cadre
+(`addSpaceAroundVBox(false)`, `:686-688`). Le plafond du remplissage est
+`maxPageFillSpread × vgdl.size()` (`pagelayout.cpp:761`) : chaque cadre compte
+donc comme une entrée de plus, sans facteur d'étirement ni espace reçu
+(`addSpaceAroundVBox` met `m_fixedHeight`, `verticalgapdata.cpp:83-91`).
+Un `TBox` compte comme un `VBox` (`box.h:242`, `engravingobject.h:476`
+`isVBoxBase`, `system.cpp:217-222`), et deux cadres successifs donnent deux
+systèmes donc deux entrées (`systemlayout.cpp:195-204` : le système d'un
+`VBox` est rendu seul).
+
+Dans `vertical.rs`, `spread` reçoit `frame_entries` et ne s'en sert que pour
+`gaps.len() + frame_entries` dans le plafond ci-dessus. `frame_entries` compte
+le cadre de titre gardé dans `title_frame_height` (page 0) et les cadres de
+`spec.vertical_frames` placés sur la page par `vertical_frames::frames_on_page`
+(`place`), cadre après le dernier système compris. Le titre n'est pas compté
+deux fois : `prepare` met les cadres dans `vertical_frames`, et `lib.rs`
+remet alors `title_frame_height` à zéro. Les pages écran gardent leur mise en
+page antérieure (pas d'entrée de titre), hors de la règle MuseScore.
+
+Limites :
+
+- un `HBox` seul après un cadre vertical (`FrameBox` vide) est compté comme une
+  entrée de cadre ; MuseScore en ferait un système à portées (`isVBoxBase`
+  faux, `systemlayout.cpp:518-533`) : cas rare, non mesuré ;
+- les cadres ne déplacent que le plafond : leurs propres distances restent
+  fixées par `vertical_frames.rs`.
+
+Mesures (écarts entre bas d'une portée et haut de la suivante, en sp,
+référence / avant / après) : `testExcludeInvisibleElements` p. 1
+18,5 18,5 18,5 / 16,5 16,5 16,5 / 18,5 18,5 18,5 ; `voiceswitching` p. 1
+19,1 19,1 19,1 / 16,5 16,5 16,5 / 18,5 18,5 18,5 (le 0,6 restant est attendu
+d'une autre tâche) ; `signe-articulations` p. 1 17,5 17,5 / 17,5 17,5 /
+17,5 17,5 ; `barline01` p. 1 sans cadre inchangé. Tests :
+`crates/scoretk-engrave/tests/page_fill.rs`.

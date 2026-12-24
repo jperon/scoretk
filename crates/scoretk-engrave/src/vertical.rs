@@ -221,10 +221,22 @@ fn page_gaps(
     gaps
 }
 
+/// Frame entries that `PageLayout::distributeStaves` pushes into `vgdl` on
+/// `page` but that this model does not hold as `Gap`s: one fixed entry per
+/// vertical frame system (`pagelayout.cpp:628-634`; `addSpaceAroundVBox` sets
+/// `m_fixedHeight`, `verticalgapdata.cpp:83-91`), and the leading title frame
+/// when it is kept as `title_frame_height` instead of a `VerticalFrame`
+/// (`credits.rs`). Screen pages keep their historical layout.
+fn frame_entries(systems: &[SystemPlan], spec: &PageSpec, page: usize) -> usize {
+    let title = usize::from(!spec.screen && page == 0 && spec.title_frame_height > 0);
+    title + crate::vertical_frames::frames_on_page(spec, systems, page)
+}
+
 /// // Port of `PageLayout::distributeStaves` (`pagelayout.cpp:697-790`):
 /// equalise the smallest gaps first, then spend the remaining page space in
-/// bounded fill steps.
-fn spread(gaps: &mut [Gap], mut remaining: i32, spec: &PageSpec) {
+/// bounded fill steps. `frame_entries` counts the fixed frame entries that
+/// only enter `vgdl.size()` (`pagelayout.cpp:761`).
+fn spread(gaps: &mut [Gap], mut remaining: i32, spec: &PageSpec, frame_entries: usize) {
     if remaining <= 0 || !spec.enable_vertical_spread {
         return;
     }
@@ -270,8 +282,11 @@ fn spread(gaps: &mut [Gap], mut remaining: i32, spec: &PageSpec) {
     }
 
     // `pagelayout.cpp:754-787`: leftover space is distributed to all gaps,
-    // capped by `maxPageFillSpread` per gap.
-    remaining = remaining.min(spec.max_page_fill_spread * gaps.len() as i32);
+    // capped by `maxPageFillSpread` per `vgdl` entry. A frame is a fixed
+    // entry: it adds no stretch factor and receives no space, but counts in
+    // `vgdl.size()` (`pagelayout.cpp:761`).
+    let entries = gaps.len() + frame_entries;
+    remaining = remaining.min(spec.max_page_fill_spread * entries as i32);
     for _ in 0..20 {
         if remaining <= 0 {
             break;
@@ -594,6 +609,7 @@ fn distribute_without_spread(
 /// Rewrites the system positions and per-staff offsets of one page, filling
 /// the page instead of packing every system against the top margin.
 pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &PageSpec, page: usize) {
+    let frames = frame_entries(systems, spec, page);
     let mut gaps = page_gaps(systems, staffs, spec, page);
     let last = systems.iter().rev().find(|system| system.page == page);
     let Some(last) = last else {
@@ -613,7 +629,7 @@ pub fn spread_page(systems: &mut [SystemPlan], staffs: &[StaffInfo], spec: &Page
     let (last_bottom, clearance) = last_index
         .and_then(|index| crate::vertical_frames::trailing(spec, systems, index))
         .unwrap_or((last_bottom, last.min_bottom.max(spec.staff_lower_border)));
-    spread(&mut gaps, bottom - last_bottom - clearance, spec);
+    spread(&mut gaps, bottom - last_bottom - clearance, spec, frames);
 
     let mut gap_index = 0;
     let mut y = 0;
