@@ -33,17 +33,17 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    transpose_tpc, AccidentalState, AccidentalType, Annotation, Articulation, BarLineType,
-    BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
-    Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode,
-    NoteHeadType, Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
-    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    AccidentalState, AccidentalType, Annotation, Articulation, BarLineType, BeamMode, BreathType,
+    ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering, Fraction,
+    GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType, Ornament,
+    Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, StaffId, StemDirection,
+    StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 
+use crate::accidental_glyph::AccidentalBracket;
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
 use crate::identity::{NoteIdentity, NoteSourceRange};
@@ -94,6 +94,9 @@ pub struct NoteAtom {
     pub line: i32,
     pub head: &'static str,
     pub accidental: Option<&'static str>,
+    /// Left and right parenthesis or square bracket around the sign
+    /// (`TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:521-618`).
+    pub accidental_bracket: AccidentalBracket,
     /// The sign's origin from the chord's x, once stacked with the other
     /// accidentals of the staff at that tick (`crate::accidentals`).
     pub accidental_x: Option<i32>,
@@ -1069,7 +1072,11 @@ pub(crate) fn accidental_name(kind: AccidentalType) -> Option<&'static str> {
         AccidentalType::Sharp => Some("accidentalSharp"),
         AccidentalType::DoubleFlat => Some("accidentalDoubleFlat"),
         AccidentalType::DoubleSharp => Some("accidentalDoubleSharp"),
-        _ => None,
+        AccidentalType::NaturalFlat => Some("accidentalNaturalFlat"),
+        AccidentalType::NaturalSharp => Some("accidentalNaturalSharp"),
+        AccidentalType::TripleFlat => Some("accidentalTripleFlat"),
+        AccidentalType::TripleSharp => Some("accidentalTripleSharp"),
+        AccidentalType::None | AccidentalType::Other(_) => None,
     }
 }
 
@@ -2102,39 +2109,34 @@ fn note_atoms(
             continue;
         }
         let head = head_name(note.head, &note.head_group, duration);
-        let (written_tpc, written_pitch) = match inverse {
-            Some(interval) => {
-                let _ = interval.diatonic;
-                (
-                    note.tpc,
-                    (i32::from(note.pitch) + interval.chromatic).clamp(0, 127) as u8,
-                )
-            }
-            None => (note.tpc, note.pitch),
-        };
-        // `EngraveOptions::transpose_semitones` reuses the model's
-        // `transpose_tpc` (`engraving/dom/transpose.cpp`): the diatonic
-        // interval is the enharmonic spelling that keeps the key signature
-        // simplest (see `transposition_interval`), which fixes the spelling
-        // while the pitch moves chromatically.
-        let (written_tpc, written_pitch) = match extra {
-            Some(interval) => (
-                transpose_tpc(written_tpc, interval),
-                (i32::from(written_pitch) + interval.chromatic).clamp(0, 127) as u8,
-            ),
-            None => (written_tpc, written_pitch),
-        };
-        let accidental = match (extra, accidentals.as_deref_mut()) {
+        // Written note of the staff, then `EngraveOptions::transpose_semitones`:
+        // the model's `transpose_tpc` (`engraving/dom/transpose.cpp`) takes the
+        // diatonic interval that keeps the key signature simplest (see
+        // `transposition_interval`) while the pitch moves chromatically.
+        let (written_tpc, written_pitch) =
+            crate::written_pitch::written_pitch(note, inverse, extra);
+        let (accidental, accidental_bracket) = match (extra, accidentals.as_deref_mut()) {
             // The correct accidental is the one MuseScore would print for the
             // transposed spelling: a sign only when the key in force (or an
             // earlier sign of the measure) does not already give that pitch.
-            (Some(_), Some(state)) => state
-                .check(written_tpc, written_pitch)
-                .and_then(accidental_name),
-            _ => note
-                .accidental
-                .filter(|a| a.visible)
-                .and_then(|a| accidental_name(a.kind)),
+            (Some(_), Some(state)) => (
+                state
+                    .check(written_tpc, written_pitch)
+                    .and_then(accidental_name),
+                AccidentalBracket::None,
+            ),
+            _ => match note.accidental.filter(|a| a.visible) {
+                Some(a) => {
+                    let name = accidental_name(a.kind);
+                    let bracket = if name.is_some() {
+                        AccidentalBracket::of(&a)
+                    } else {
+                        AccidentalBracket::None
+                    };
+                    (name, bracket)
+                }
+                None => (None, AccidentalBracket::None),
+            },
         };
         // The exporter's `n{index}` is the rank in `Chord::notes` (model
         // order), not the line-sorted position in this atom.
@@ -2148,6 +2150,7 @@ fn note_atoms(
             line: note_line(written_tpc, written_pitch, bottom),
             head,
             accidental,
+            accidental_bracket,
             accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
@@ -2698,6 +2701,7 @@ fn has_header_at_start(
 /// Stem direction of the first chord of a `ChordRest` segment, using the
 /// same rule as the atom pass below (so the spacing correction does not
 /// recompute it a second time).
+#[allow(clippy::too_many_arguments)] // chord context, two transpositions
 fn first_chord_stem_up(
     segment: &scoretk_core::model::Segment,
     score: &Score,
@@ -2705,6 +2709,8 @@ fn first_chord_stem_up(
     bottom: i32,
     tick: i32,
     voice_spans: &[(u32, i32, i32)],
+    inverse: Option<Transpose>,
+    extra: Option<Transpose>,
 ) -> Option<bool> {
     for (track, item) in segment.iter_elements() {
         if track.staff().index() != staff_index {
@@ -2720,6 +2726,8 @@ fn first_chord_stem_up(
                     tick,
                     track.voice() as u32,
                     voice_spans,
+                    inverse,
+                    extra,
                 ));
             }
         }
@@ -2728,9 +2736,10 @@ fn first_chord_stem_up(
 }
 
 /// Stem direction of one chord, using the same rule as the chord event pass
-/// (`stem_up`). A transposition shifts every line equally, so the
-/// untransposed lines suffice for `auto_stem_up`.
-fn chord_stem_up(
+/// (`stem_up`). The automatic direction depends on the absolute lines, so
+/// they are those of the written notes.
+#[allow(clippy::too_many_arguments)] // chord, context, two transpositions
+pub(crate) fn chord_stem_up(
     chord: &scoretk_core::model::Chord,
     cr: &scoretk_core::model::ChordRest,
     score: &Score,
@@ -2738,13 +2747,10 @@ fn chord_stem_up(
     tick: i32,
     voice: u32,
     voice_spans: &[(u32, i32, i32)],
+    inverse: Option<Transpose>,
+    extra: Option<Transpose>,
 ) -> bool {
-    let lines: alloc::vec::Vec<i32> = chord
-        .notes
-        .iter()
-        .filter_map(|nid| score.notes.get(nid.index()))
-        .map(|note| note_line(note.tpc, note.pitch, bottom))
-        .collect();
+    let lines = crate::written_pitch::written_lines(chord, score, bottom, inverse, extra);
     let chord_len = crate::voices::model_ticks(score, cr, 0);
     let multi_voice =
         crate::voices::has_voices(voice_spans.iter().copied(), tick, tick + chord_len);
@@ -3015,11 +3021,7 @@ fn compute_staff(
     // MuseScore engraves the written pitch by default (`concertPitch` false):
     // transpose the concert pitch of the pivot model by the inverse of the
     // instrument's transposition (`engraving/dom/transpose.cpp`).
-    let transpose = score
-        .parts
-        .get(staff.part.index())
-        .and_then(|part| part.instrument.transpose);
-    let inverse = transpose.map(|value| Transpose::new(-value.diatonic, -value.chromatic));
+    let inverse = crate::written_pitch::staff_inverse(score, staff_index);
     // // Port of `horizontalspacing.cpp:1224` and `:1193-1197`: the distance
     // from a bar line to the first chord is `barNoteDistance` (the style
     // value, e.g. 0.6 sp in 3.x files with an explicit
@@ -3031,6 +3033,7 @@ fn compute_staff(
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
+    let bracketed_accidental_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_style(style);
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
@@ -3610,7 +3613,16 @@ fn compute_staff(
                 let is_cr = segment.kind == SegmentType::ChordRest;
                 let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
                 let curr_stem_up = if is_cr {
-                    first_chord_stem_up(segment, score, staff_index, bottom, tick, &voice_spans)
+                    first_chord_stem_up(
+                        segment,
+                        score,
+                        staff_index,
+                        bottom,
+                        tick,
+                        &voice_spans,
+                        inverse,
+                        extra,
+                    )
                 } else {
                     None
                 };
@@ -4093,7 +4105,17 @@ fn compute_staff(
                         // advance. The glyph is the one of the actual stem
                         // direction, not the widest of both.
                         let up = if let ChordRestKind::Chord(chord) = &cr.kind {
-                            chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans)
+                            chord_stem_up(
+                                chord,
+                                cr,
+                                score,
+                                bottom,
+                                tick,
+                                track,
+                                &voice_spans,
+                                inverse,
+                                extra,
+                            )
                         } else {
                             false
                         };
@@ -4115,8 +4137,17 @@ fn compute_staff(
                     // The tremolo bars of an up stem reach past the head.
                     if let ChordRestKind::Chord(chord) = &cr.kind {
                         if let Some(tremolo) = chord.tremolo {
-                            let up =
-                                chord_stem_up(chord, cr, score, bottom, tick, track, &voice_spans);
+                            let up = chord_stem_up(
+                                chord,
+                                cr,
+                                score,
+                                bottom,
+                                tick,
+                                track,
+                                &voice_spans,
+                                inverse,
+                                extra,
+                            );
                             ink_right = crate::tremolos::right_extent(
                                 Some((tremolo, chord.tremolo_two_chord)),
                                 up,
@@ -4140,12 +4171,9 @@ fn compute_staff(
                     // unless they intersect.
                     let is_rest = matches!(cr.kind, ChordRestKind::Rest(_));
                     let lines: Vec<i32> = match &cr.kind {
-                        ChordRestKind::Chord(chord) => chord
-                            .notes
-                            .iter()
-                            .filter_map(|id| score.notes.get(id.index()))
-                            .map(|note| note_line(note.tpc, note.pitch, bottom))
-                            .collect(),
+                        ChordRestKind::Chord(chord) => crate::written_pitch::written_lines(
+                            chord, score, bottom, inverse, extra,
+                        ),
                         ChordRestKind::Rest(_) => Vec::new(),
                     };
                     if !last_cr_shapes.is_empty() {
@@ -4698,11 +4726,16 @@ fn compute_staff(
                 // // Port of `TLayout::layoutGraceNotesGroup`: the group is
                 // part of the segment shape, so the segment moves right until
                 // the leftmost grace note clears what precedes it.
-                let graces = crate::grace::place(&mut events[segment_start..], x, |voice| {
-                    beamed_for_segment
-                        .get(voice as usize)
-                        .is_some_and(|flags| flags[segment_number])
-                });
+                let graces = crate::grace::place(
+                    &mut events[segment_start..],
+                    x,
+                    bracketed_accidental_padding,
+                    |voice| {
+                        beamed_for_segment
+                            .get(voice as usize)
+                            .is_some_and(|flags| flags[segment_number])
+                    },
+                );
                 for grace in &graces {
                     if follows_bar_line {
                         // Without grace notes the first note sits
@@ -4741,7 +4774,7 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent = crate::arpeggios::extent(event)?;
+                        let extent = crate::arpeggios::extent(event, bracketed_accidental_padding)?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -4788,7 +4821,13 @@ fn compute_staff(
                 let lefts: Vec<_> = events[segment_start..]
                     .iter()
                     .filter(|event| !event.grace && event.staff_move == 0)
-                    .flat_map(|event| crate::side_shapes::accidental_rects(event, event.x - x))
+                    .flat_map(|event| {
+                        crate::side_shapes::accidental_rects(
+                            event,
+                            event.x - x,
+                            bracketed_accidental_padding,
+                        )
+                    })
                     .collect();
                 for (_, last_segment, last_x, parts) in &last_parts {
                     let Some(needed) = crate::side_shapes::distance(parts, &lefts) else {
@@ -6944,7 +6983,9 @@ mod tests {
         let voice = u32::from(track.voice());
         let spans = [(voice, 0, 480)];
         let bottom = bottom_line_note(ClefType::G);
-        assert!(!chord_stem_up(chord, cr, &score, bottom, 0, voice, &spans));
+        assert!(!chord_stem_up(
+            chord, cr, &score, bottom, 0, voice, &spans, None, None
+        ));
     }
 
     #[test]

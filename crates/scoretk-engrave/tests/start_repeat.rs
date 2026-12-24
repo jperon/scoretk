@@ -22,7 +22,8 @@
 
 use scoretk_core::model::{
     BarLineType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Key, KeySig,
-    Measure, Note, Part, Score, Segment, SegmentItem, SegmentType, Staff, TimeSig, Track,
+    Measure, Note, Part, Score, Segment, SegmentItem, SegmentType, Slur, Spanner, SpannerAnchor,
+    SpannerNotation, SpannerType, Staff, TimeSig, Track,
 };
 use scoretk_engrave::style::{
     BARLINE_SEPARATION, KEYSIG_ACCIDENTAL_DISTANCE, REPEAT_DOT_SEPARATION, SP, THICK_BARLINE_WIDTH,
@@ -353,5 +354,77 @@ fn style_values_drive_the_header_gap() {
         thick - time_sig_right,
         style_gap(style, true),
         "style-driven gap",
+    );
+}
+
+#[test]
+fn a_slur_reentering_after_a_system_start_repeat_starts_right_of_the_bar() {
+    let mut score = new_score();
+    let first_note = score.add_note(Note::new(64, 18));
+    let second_note = score.add_note(Note::new(64, 18));
+    let track = Track::from_raw(0);
+    for (index, note) in [(0usize, first_note), (1usize, second_note)] {
+        let start = Fraction::new(index as i64, 1);
+        let mut measure = Measure::new(index, start, Fraction::new(1, 1));
+        if index == 0 {
+            measure.line_break = true;
+            header(&mut measure, Some(Key::E), false);
+        } else {
+            measure.start_bar_line = BarLineType::StartRepeat;
+        }
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(Duration::whole());
+        cr.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, start, 1);
+        segment.set_element(track, SegmentItem::ChordRest(cr));
+        measure.add_segment(segment);
+        score.add_measure(measure);
+    }
+    let mut slur = Spanner::new(
+        SpannerType::Slur,
+        SpannerAnchor::new(Fraction::ZERO, track),
+        SpannerAnchor::new(Fraction::new(1, 1), track),
+    );
+    slur.notation = Some(SpannerNotation::Slur(Slur {
+        placement: None,
+        visible: true,
+    }));
+    score.add_spanner(slur);
+
+    let (_, list) = engrave(&score);
+    let first_note_x = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead && item.source.system_index() == Some(1))
+        .filter_map(|item| item.bbox(&list))
+        .map(|(x, _, _, _)| x)
+        .min()
+        .expect("notehead on the repeated system");
+    // Right edge of all repeat ink (thick, thin, dots) on the second system.
+    let repeat_right = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::BarLine && item.source.system_index() == Some(1))
+        .filter_map(|item| item.bbox(&list))
+        .filter(|(_, _, right, _)| *right < first_note_x)
+        .map(|(_, _, right, _)| right)
+        .max()
+        .expect("repeat bar on the second system");
+    let slur_start = list
+        .items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Curve(path)
+                if item.kind == ItemKind::Slur && item.source.system_index() == Some(1) =>
+            {
+                Some(path.start.0)
+            }
+            _ => None,
+        })
+        .expect("slur segment on the second system");
+    assert!(
+        (slur_start - (repeat_right + SP / 4)).abs() <= 4,
+        "slur start {slur_start} vs repeat right {repeat_right} + 0.25 sp"
     );
 }

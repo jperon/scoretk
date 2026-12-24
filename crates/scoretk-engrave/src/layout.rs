@@ -78,6 +78,10 @@ pub struct PageSpec {
     pub max_system_distance: i32,
     /// // Port of `styledef.cpp:279` (`lastSystemFillLimit` 0.3).
     pub last_system_fill_limit: i32,
+    /// `Sid::bracketedAccidentalPadding` (`styledef.cpp:245`), in fixed staff
+    /// spaces: gap between an accidental and its parentheses or brackets
+    /// (`TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:576`).
+    pub bracketed_accidental_padding: i32,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -307,6 +311,11 @@ pub struct PageSpec {
     /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
     /// `Volta::linePos` at a system start.
     pub bar_note_distance: i32,
+    /// Open-ended line margins (`styledef.cpp:576-578`): start after a
+    /// system header (1 sp), end before a bar line (0.25 sp) and start after
+    /// a preceding bar line (0.65 sp).
+    pub header_to_line_start_distance: i32,
+    pub line_end_to_barline_distance: i32,
     /// `systemHeaderDistance` (2.5 sp), `systemHeaderTimeSigDistance` (2 sp),
     /// `endBarWidth` (0.55 sp) and `endBarDistance` (0.37 sp): the spacing of
     /// a start-repeat bar line after a system header
@@ -329,6 +338,7 @@ impl Default for PageSpec {
             min_system_spread: 8704,   // styledef.cpp:66 (8.5 sp)
             max_system_distance: 15 * SP,
             last_system_fill_limit: 307,
+            bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -428,6 +438,8 @@ impl Default for PageSpec {
             volta_align_end_left_of_barline: false,
             volta_min_distance: SP,
             bar_note_distance: 5 * SP / 4,
+            header_to_line_start_distance: SP,
+            line_end_to_barline_distance: SP / 4,
             system_header_distance: 5 * SP / 2,
             system_header_time_sig_distance: 2 * SP,
             end_bar_width: 563,    // 0.55 sp, `styledef.cpp:147`
@@ -558,6 +570,8 @@ impl PageSpec {
             margin_bottom: to_fixed(bottom),
             page_height: to_fixed(style.page_height_in * 25.4),
             last_system_fill_limit: (style.last_system_fill_limit * 1024.0) as i32,
+            bracketed_accidental_padding: (style.bracketed_accidental_padding_sp * SP as f64)
+                as i32,
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -686,6 +700,10 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            header_to_line_start_distance: (style.header_to_line_start_distance_sp * SP as f64)
+                .round() as i32,
+            line_end_to_barline_distance: (style.line_end_to_barline_distance_sp * SP as f64)
+                .round() as i32,
             system_header_distance: (style.system_header_distance_sp * SP as f64).round() as i32,
             system_header_time_sig_distance: (style.system_header_time_sig_distance_sp * SP as f64)
                 .round() as i32,
@@ -2341,7 +2359,14 @@ pub(crate) fn measure_header_end(
         let x = events
             .get(offset + index)
             .map_or(left + event.x, |item| item.0);
-        let width = crate::start_repeat::event_width(&event.kind);
+        let ink = crate::open_ends::header_element_width(event);
+        // The spacing after a key signature keeps its trailing accidental gap;
+        // the ink width itself (open ends) does not (`getMeasureStartEndPos`,
+        // `measurelayout.cpp:1396-1443`).
+        let width = match event.kind {
+            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
+            _ => ink,
+        };
         end = end.max(x + width);
     }
     end
@@ -3858,6 +3883,7 @@ fn place_chord(
     y: i32,
     beam: Option<(bool, i32)>,
     mag: i32,
+    bracketed_accidental_padding: i32,
 ) {
     // // Port of `ChordLayout::layoutChords2` (`chordlayout.cpp:2309-2410`):
     // notes on the same or an adjacent line conflict, so the head on the
@@ -3900,16 +3926,28 @@ fn place_chord(
         // (`crate::accidentals`). A chord that was not stacked puts its sign
         // just before its head.
         if let Some(name) = note.accidental {
+            let accidental_layout = crate::accidental_glyph::layout(
+                name,
+                note.accidental_bracket,
+                bracketed_accidental_padding,
+            );
             let accidental_x = note.accidental_x.map_or_else(
                 || {
-                    let width = glyph(name)
-                        .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-                        .unwrap_or(SP);
+                    let width = accidental_layout.bbox.right - accidental_layout.bbox.left;
                     head_x - staff_len(width, size) - staff_len(ACCIDENTAL_DISTANCE, size)
                 },
                 |offset| x + staff_len(offset, mag),
             );
-            push_glyph(out, ItemKind::Accidental, name, accidental_x, ny, own);
+            for placed in &accidental_layout.glyphs {
+                push_glyph(
+                    out,
+                    ItemKind::Accidental,
+                    placed.name,
+                    accidental_x + staff_len(placed.x, size),
+                    ny,
+                    own,
+                );
+            }
         }
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
@@ -4056,7 +4094,15 @@ fn place_event(
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
-                place_chord(out, chord, x, y, beam, mag);
+                place_chord(
+                    out,
+                    chord,
+                    x,
+                    y,
+                    beam,
+                    mag,
+                    spec.bracketed_accidental_padding,
+                );
             }
         }
         AtomKind::MeasureRepeat => {
@@ -4760,6 +4806,7 @@ fn place_directions(
     events: &[(i32, &Atom)],
     grids: &[SharedMeasure],
     left: i32,
+    open: crate::open_ends::OpenEnds,
     y: i32,
     part: usize,
     spec: &PageSpec,
@@ -4975,18 +5022,8 @@ fn place_directions(
             && (spec.vocal_parts_mask & (1u64 << part)) != 0,
         staff_mag,
         spec,
-        continuation_x: events
-            .iter()
-            .find(|(_, event)| {
-                matches!(
-                    event.kind,
-                    AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                )
-            })
-            .map_or(measure_xs[0], |&(first_note, _)| {
-                let header = measure_header_end(&atoms[system.first], events, 0, measure_xs[0]);
-                first_note.min(header.max(measure_xs[0]) + SP)
-            }),
+        continuation_x: open.start,
+        open_end: open.end,
     };
     // Trill lines come before every direction
     // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`), and
@@ -5810,6 +5847,56 @@ pub fn build_page_with_skylines(
         // bar line right (`setBracketsXPosition(measure->x())`,
         // `systemlayout.cpp:420-442`); instrument names stay.
         let music_left = left + grids.first().map_or(0, |grid| grid.lead);
+        let system_measure_xs: Vec<i32> = {
+            let mut xs = Vec::with_capacity(system.count);
+            let mut x = left;
+            for grid in grids.iter().take(system.count) {
+                x += grid.lead;
+                xs.push(x);
+                x += grid.end();
+            }
+            xs
+        };
+        // The start-repeat bar line follows the widest header of the system:
+        // `HorizontalSpacing::minHorizontalDistance` (`horizontalspacing.cpp:
+        // 1348-1362`) uses `f->minRight()`, the largest shape of every staff,
+        // so all staves draw their dots at that common left edge. This one
+        // value is also the open-end anchor of `open_ends`.
+        let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
+        let common_start_repeat = if visible.iter().any(|&staff_index| {
+            atoms
+                .get(staff_index)
+                .and_then(|all| all.get(system.first))
+                .is_some_and(|atom| atom.start_bar.0 == 4)
+        }) {
+            let mut header_end = 0;
+            let mut time_sig = false;
+            for &staff_index in visible {
+                if let Some(atom) = atoms.get(staff_index).and_then(|all| all.get(system.first)) {
+                    let (end, is_time) = crate::start_repeat::header_end(atom);
+                    header_end = header_end.max(end);
+                    time_sig |= is_time;
+                }
+            }
+            Some(crate::start_repeat::start_repeat_x(
+                music_left + header_end,
+                time_sig,
+                start_repeat_style,
+            ))
+        } else {
+            None
+        };
+        let open_ends = crate::open_ends::for_system(
+            &crate::open_ends::Context {
+                atoms,
+                visible,
+                system,
+                grids: &grids,
+                measure_xs: &system_measure_xs,
+                start_repeat_left: common_start_repeat,
+            },
+            spec,
+        );
         // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
         // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
         // `measurenumberlayout.cpp:33-118`): style rules select every shown
@@ -5863,34 +5950,6 @@ pub fn build_page_with_skylines(
             &grids,
             left,
         );
-        // The start-repeat bar line follows the widest header of the system:
-        // `HorizontalSpacing::minHorizontalDistance` (`horizontalspacing.cpp:
-        // 1348-1362`) uses `f->minRight()`, the largest shape of every staff,
-        // so all staves draw their dots at that common left edge.
-        let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
-        let common_start_repeat = if visible.iter().any(|&staff_index| {
-            atoms
-                .get(staff_index)
-                .and_then(|all| all.get(system.first))
-                .is_some_and(|atom| atom.start_bar.0 == 4)
-        }) {
-            let mut header_end = 0;
-            let mut time_sig = false;
-            for &staff_index in visible {
-                if let Some(atom) = atoms.get(staff_index).and_then(|all| all.get(system.first)) {
-                    let (end, is_time) = crate::start_repeat::header_end(atom);
-                    header_end = header_end.max(end);
-                    time_sig |= is_time;
-                }
-            }
-            Some(crate::start_repeat::start_repeat_x(
-                music_left + header_end,
-                time_sig,
-                start_repeat_style,
-            ))
-        } else {
-            None
-        };
         let mut start_repeat_x = alloc::vec![None; visible.len()];
         // // Port of `SystemLayout::layoutSystem` (`systemlayout.cpp:2477-2582`):
         // each visible staff of the system is laid out in turn, with its own
@@ -6088,6 +6147,7 @@ pub fn build_page_with_skylines(
                     y + event.dy,
                     plan.stems.get(index).copied().flatten(),
                     staff_mag,
+                    spec.bracketed_accidental_padding,
                 );
                 moved.push(
                     crate::cross_staff::Moved {
@@ -6120,7 +6180,8 @@ pub fn build_page_with_skylines(
                     &plan.beam_ends,
                     y,
                     music_left,
-                    left + right,
+                    open_ends.start,
+                    open_ends.end,
                     part,
                     only,
                     signs,
@@ -6148,6 +6209,7 @@ pub fn build_page_with_skylines(
                 i32::from(lines),
                 staff_mag,
                 part,
+                spec.bracketed_accidental_padding,
             );
             if signed || fingered {
                 draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
@@ -6227,6 +6289,7 @@ pub fn build_page_with_skylines(
                 &events,
                 &grids,
                 left,
+                open_ends,
                 y,
                 part,
                 spec,
@@ -6327,38 +6390,15 @@ pub fn build_page_with_skylines(
             // `systemlayout.cpp:952-983`, called at `:1328` before rehearsal
             // marks and tempo texts). `volta.rs` owns the geometry.
             if has_volta {
-                let measure_xs: Vec<i32> = {
-                    let mut x = left;
-                    grids
-                        .iter()
-                        .take(system.count)
-                        .map(|grid| {
-                            x += grid.lead;
-                            let start = x;
-                            x += grid.end();
-                            start
-                        })
-                        .collect()
-                };
-                let event_offsets: Vec<usize> = {
-                    let mut offsets = Vec::with_capacity(system.count);
-                    let mut offset = 0;
-                    for atom in &staff_atoms[system.first..system.first + system.count] {
-                        offsets.push(offset);
-                        offset += atom.events.len();
-                    }
-                    offsets
-                };
                 let page = crate::volta::VoltaPage {
                     atoms: &staff_atoms[system.first..system.first + system.count],
                     grids: &grids,
-                    measure_xs: &measure_xs,
-                    events: &events,
-                    event_offsets: &event_offsets,
+                    measure_xs: &system_measure_xs,
                     y,
                     part,
                     staff_mag,
                     spec,
+                    open: open_ends,
                 };
                 crate::volta::place_system(&mut out, &page, staff_start, Some(system_start));
             }
@@ -6412,6 +6452,7 @@ pub fn build_page_with_skylines(
                     &events,
                     &grids,
                     left,
+                    open_ends,
                     y,
                     part,
                     spec,
@@ -6470,16 +6511,6 @@ pub fn build_page_with_skylines(
                 y,
                 staffs.get(staff_index).map_or(1024, |staff| staff.mag),
             );
-            let header_end = measure_header_end(&staff_atoms[system.first], &events, 0, music_left);
-            let first_note = events
-                .iter()
-                .find(|(_, event)| {
-                    matches!(
-                        event.kind,
-                        AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-                    )
-                })
-                .map_or(music_left, |&(x, _)| x.min(header_end.max(music_left) + SP));
             crate::glissandos::collect(
                 &out,
                 &crate::glissandos::StaffLines {
@@ -6491,8 +6522,8 @@ pub fn build_page_with_skylines(
                     system: system_index,
                     y,
                     mag: staff_mag,
-                    open_end: end_x - THIN_BARLINE_WIDTH / 2 - crate::hairpins::LINE_END_DISTANCE,
-                    continuation: first_note,
+                    open_end: open_ends.end,
+                    continuation: open_ends.start,
                 },
                 &mut glissandos,
             );
@@ -6946,6 +6977,7 @@ mod tests {
                         line,
                         head: "noteheadBlack",
                         accidental: None,
+                        accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
                     }],
@@ -7407,6 +7439,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
@@ -7451,6 +7484,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
@@ -8172,6 +8206,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
         };
@@ -8231,6 +8266,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
         };
@@ -9267,6 +9303,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
@@ -9340,6 +9377,7 @@ mod tests {
                         line: 4,
                         head: "noteheadBlack",
                         accidental: Some("accidentalSharp"),
+                        accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
                     }],

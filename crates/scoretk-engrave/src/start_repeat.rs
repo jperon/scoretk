@@ -89,37 +89,6 @@ fn is_chord_rest(kind: &AtomKind) -> bool {
     )
 }
 
-/// Ink width of one header atom, matching `Segment::minRight` for the
-/// segments `needsHeaderSpacingExceptions` accepts.
-pub(crate) fn event_width(kind: &AtomKind) -> i32 {
-    match kind {
-        AtomKind::Clef { name, small, .. } => {
-            let width = crate::atoms::glyph_width(name);
-            width * crate::courtesy::clef_mag(*small) / 1024
-        }
-        AtomKind::KeySig {
-            fifths, naturals, ..
-        } => {
-            let width = crate::key_naturals::key_width(*fifths, *naturals);
-            if width > 0 {
-                width + KEYSIG_ACCIDENTAL_DISTANCE
-            } else {
-                0
-            }
-        }
-        AtomKind::TimeSig {
-            numerator,
-            denominator,
-            time_type,
-        } => crate::timesig::symbol_width(*time_type).unwrap_or_else(|| {
-            crate::layout::time_sig_rect(u32::from(*numerator))
-                .0
-                .max(crate::layout::time_sig_rect(u32::from(*denominator)).0)
-        }),
-        _ => 0,
-    }
-}
-
 /// Right edge of the header events before the first chord/rest of an atom,
 /// and whether the last header segment is a time signature. The x values are
 /// in the atom's own coordinate space (measure-relative before layout).
@@ -133,7 +102,15 @@ pub(crate) fn header_end_of_events(events: &[Atom]) -> (i32, bool) {
         if matches!(event.kind, AtomKind::TimeSig { .. }) {
             time_sig = true;
         }
-        end = end.max(event.x + event_width(&event.kind));
+        // Shared with `measure_header_end` via `open_ends::header_element_width`;
+        // only the spacing after a non-empty key signature keeps its trailing
+        // `KEYSIG_ACCIDENTAL_DISTANCE` (`measurelayout.cpp:1396-1443`).
+        let ink = crate::open_ends::header_element_width(event);
+        let width = match event.kind {
+            AtomKind::KeySig { .. } if ink > 0 => ink + KEYSIG_ACCIDENTAL_DISTANCE,
+            _ => ink,
+        };
+        end = end.max(event.x + width);
     }
     (end, time_sig)
 }

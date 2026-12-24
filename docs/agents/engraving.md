@@ -6054,8 +6054,9 @@ Remaining gaps and limits:
   their mid-measure clef change, not their accidentals or offset head.
 - Not ported: the style branches `accidentalOrderFollowsNoteDisplacement`,
   `alignAccidentalOctavesAcrossSubChords`, `keepAccidentalSecondsTogether` and
-  `alignOffsetOctaveAccidentals`; brackets, parentheses and microtones; user
-  stacking offsets; clef, key and time signature → accidental paddings.
+  `alignOffsetOctaveAccidentals`; microtones; user stacking offsets; clef, key
+  and time signature → accidental paddings. Parentheses and brackets are drawn
+  since section 94.
 - Approximations: stem length taken as 3.5 sp and rests at their default line
   in the shapes. Chords moved to another staff take no part in the spacing.
   Offset heads on the left side are not compared by height.
@@ -6074,6 +6075,156 @@ natural or overflowing are unchanged. On the six pages of `moonlight` every
 staff ends at x + width = 130984 (before: 130861 to 130981). The springs
 keep their proportional stretch: MuseScore's pre-tension ordering is still not
 ported.
+
+## 94. Composite accidentals, brackets and parentheses
+
+- **Glyphes** : `accidentalNaturalFlat`, `accidentalNaturalSharp`,
+  `accidentalTripleFlat`, `accidentalTripleSharp`, `accidentalParensLeft/Right`
+  et `accidentalBracketLeft/Right` sont dans le sous-ensemble SMuFL (sélection
+  par la famille `accidental`, cités expressément dans
+  `scripts/gen-smufl-subset.py`). Noms vérifiés dans `dom/accidental.cpp:58-61`
+  et `rendering/score/tlayout.cpp:553-558` ; les huit glyphes existent dans
+  Leland 4.7.4. Les variantes composées `accidentalFlatParens` &c. sont des
+  ligatures de la police, absentes de la table CFF autonome : MuseScore ne les
+  trouve pas et passe lui aussi par trois glyphes.
+- **Empilement** (`src/accidentals.rs`) : `accidental_name` rend désormais les
+  types composés et triples ; `Kind` distingue les neuf types dessinés et chaque
+  règle de `rendering/score/accidentalslayout.cpp` compare le type exact
+  (`FLAT`/`FLAT2` pour les biseaux de bémol `:779-786`, `SHARP` seul pour le
+  dégagement des lignes supplémentaires `:789-793`, `NATURAL`/`SHARP` pour
+  `kerningLimitationsIntoChord` `:775-782`, `SHARP`/`SHARP` pour
+  `verticalPadding` `:1153-1157`, etc.). `isExceptionOfFourth` renonce au
+  kerning de quarte si l'un des signes est un crochet carré à taille pleine
+  (`:883-886`) ; `additionalPaddingForVerticals` exige un bécarre sans
+  parenthèse ni crochet (`:930-936`).
+- **Parenthèses et crochets** (`src/accidental_glyph.rs`, portage de
+  `TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:521-618`) : un
+  accidentale devient jusqu'à trois glyphes, crochet gauche à x=0, signe à
+  `advance(gauche) + bracketedAccidentalPadding`, crochet droit à
+  `advance(signe) + bracketedAccidentalPadding` (`:575-615`). La forme de
+  collision réserve le signe avec ses découpes et les crochets par leur boîte
+  (`:585, 600-604`), donc la largeur réservée en découpe (placements, gravures
+  `side_shapes.rs`, `grace.rs`, `arpeggios.rs` et `PageSpec`) inclut les
+  parenthèses. `bracketedAccidentalPadding` (0.175 sp, `styledef.cpp:245`,
+  0 dans les défauts hérités v1–v301, 0.175 dès v302) est lu, écrit et testé
+  dans `StyleSettings`, `stylewrite.rs` et `style_round_trip.rs`. Le modèle
+  sépare `bracket` et `parentheses` là où MuseScore a un seul
+  `AccidentalBracket` (`dom/accidental.h:218-223`) ; `<bracket>` du `.mscx`
+  est relu selon l'énumération (1 = parenthèses, 2 = crochets,
+  `rw/read410/tread.cpp:1742-1746`) et réécrit de même.
+- **`omitted.rs`** : les altérations composées, triples et leurs
+  parenthèses/crochets ne sont plus déclarés perdus ; `Other(_)` reste perdu et
+  signalé, avec ses crochets.
+- **Limites** : `AccidentalBracket::BRACE` (déprécié en amont) n'est pas
+  représenté ; les parenthèses autour de la tête de note ne sont pas dessinées
+  et n'éteignent donc pas les crochets de l'altération
+  (`parentNoteHasParentheses`, `tlayout.cpp:580`) ; les altérations des
+  ornements et des trilles gardent le seul glyphe principal ; les microtones
+  restent hors sous-ensemble.
+- **Contrôles** : `tests/accidentals.rs` couvre les quatre genres composés et
+  triples, les parenthèses et crochets (trois glyphes ordonnés) et un
+  empilement de bémols à la quarte entre parenthèses ; les tests unitaires de
+  `accidental_glyph.rs` vérifient que sans crochet la forme et la boîte des
+  neuf signes sont identiques à l'octet près (`glyph_shape`/`glyph_box`), ce qui
+  conserve l'empilement des autres altérations de `moonlight`. Rendu comparé à
+  `moonlight-3.svg` (mesure 35, premier `accidentalNaturalSharp` visible, même
+  empilement) et à un fichier d'essai parenthèses/crochets rendu par `mscore`
+  4.7.4.
+
+## 95. Open ends of slurs and ties
+
+Port of the two system-boundary abscissas used by lines cut at a system
+break: `System::firstNoteRestSegmentX(leading)` and
+`Measure::firstNoteRestSegmentX(leading)` (`dom/system.cpp:1035-1047`,
+`dom/measure.cpp:3325-3381`) and
+`System::endingXForOpenEndedLines()` / `Measure::endingXForOpenEndedLines()`
+(`dom/system.cpp:1055-1066`, `dom/measure.cpp:3383-3400`) in the new
+`crates/scoretk-engrave/src/open_ends.rs`.
+
+Rules:
+
+- **Re-entry after a system break** (`firstNoteRestSegmentX(true)`): find the
+  first chord/rest segment of the system's first measure, take its active
+  preceding segment, and use the largest right ink edge of that segment's
+  element over the visible staves, plus `headerToLineStartDistance` (1 sp),
+  capped by the first chord/rest position. A system header contributes a
+  clef, a key signature or a time signature; a start-repeat bar line
+  contributes its bar line ink and uses `lineEndToBarlineDistance` (0.25 sp)
+  instead. With no preceding active segment the first chord/rest position is
+  kept (the system's first measure is first in its system). `leading = false`
+  returns the first chord/rest position directly. The header element widths
+  come from `open_ends::header_element_width`, shared with
+  `layout.rs::measure_header_end`: the key signature uses
+  `key_naturals::key_width(fifths, naturals)` (the naturals are the
+  `AtomKind::KeySig` resolved by `courtesy::prepare`, not recomputed from
+  `prev_fifths`), and a small header clef (`AtomKind::Clef { small: true }`)
+  is scaled by `courtesy::clef_mag` (`smallClefMag` 0.8). `measure_header_end`
+  adds `KEYSIG_ACCIDENTAL_DISTANCE` explicitly after a non-empty key
+  signature; open ends use the ink edge only, as
+  `e->ldata()->bbox().right()` does (`dom/measure.cpp:3350-3354`).
+- **Exit before a system break** (`endingXForOpenEndedLines`): the left edge
+  of the last measure's `BarLineType` segment minus `lineEndToBarlineDistance`.
+  A courtesy trailer at the end of the system comes after that bar line
+  (`Measure::endingXForOpenEndedLines` scans back to the bar line,
+  `dom/measure.cpp:3390-3398`); `layout.rs` draws the bar at
+  `grid.end() - trailer_size` and `SharedMeasure::bar` includes the trailer,
+  so the bar's left edge is that x minus the end bar width. The same
+  `layout::trailer_width` maximum over the staves is used to recover it.
+- **Style**: `headerToLineStartDistance`, `lineEndToBarlineDistance`
+  (renamed from `lineEndToSystemEndDistance` in 4.5,
+  `style/style.cpp:559-560`) and `barlineToLineStartDistance` are now in
+  `StyleSettings` (`style.rs`), read by `set_value` (both names accepted),
+  written by `stylewrite.rs` and covered by `style_round_trip.rs`. Only the
+  first two reach `PageSpec`; `barlineToLineStartDistance` is read and kept
+  in the model style but has no caller in the engraver yet. The legacy
+  default files `legacy-style-defaults-v{1,2,3,302}.mss` do not write them,
+  so the 4.7.4 defaults (1, 0.25, 0.65 sp, `styledef.cpp:576-578`) apply to
+  every generation; `style_legacy.rs` asserts this.
+- **Shared use**: `curves.rs` (`place_system`/`place_curve`) passes the two
+  abscissas to `resolve` for slurs and ties; `hairpins.rs`/`lines.rs`
+  (hairpins, ottavas, pedals, trills), `glissandos.rs`, `text_lines.rs` and
+  `volta.rs` (`voltaMidEndSegmentStartX` fallback and open segment ends)
+  consume the same precomputed `OpenEnds` instead of their former per-staff
+  duplicates. The start-repeat bar line's left edge is computed once by
+  `layout.rs` through `crate::start_repeat::start_repeat_x` and passed to
+  `open_ends::Context::start_repeat_left` (the same x that is drawn), so
+  re-entry after a repeat starts at the drawn repeat bar's right edge, without
+  a second calculation. `header_element_width` is shared with
+  `measure_header_end`. The former glissando
+  open end (`end_x - thin/2 - 0.25 sp`) was wrong by half a thin bar line
+  and now uses the last bar line's left edge.
+- **Half-tie ordinate checked** (`slurtielayout.cpp:1557-1560, 1623-1627,
+  2009-2011`): `layoutTieFor`, `layoutTieBack` and `setPartialTieEndPos`
+  give the clipped end the y of the drawn end (`p2.y = p1.y` /
+  `p1.y = p2.y`). `place_curve` already copies the inside end's `line` and
+  `dy` to the clipped end, so no ordinate change was needed. Partial ties
+  are not modelled by the pivot model; only full ties and slurs use the
+  shared abscissas.
+
+Measured on the witnesses (offset from the system's left staff edge, in sp;
+MuseScore 4.7.4 SVG reference):
+
+| Witness | Reference | This port | Note |
+| --- | --- | --- | --- |
+| `moonlight.mscx` page 1, system 5, measure 8 slur re-entry | 9.97 | 10.11 | 0.13 sp residual: the existing system header draws the bass key signature 0.10 sp right of the treble one, while the reference aligns both; `firstNoteRestSegmentX` takes the widest visible staff. |
+| `moonlight.mscx` page 3, last system, measure 36 two bass tie re-entries | 9.97 | 10.11 | same header offset; both ties start at the same abscissa as the reference. |
+
+Whole curves within one system keep their endpoints: `curves.rs` only
+changes the clipped ends, `slur_collisions.rs` tests are unchanged, and the
+same-system slur/tie tests pass. Tests: `open_ends.rs` unit tests (large key
+signature, cap at first note, start repeat, open end with and without a
+courtesy trailer, small header clef), integration `tests/open_ends.rs` (slur
+re-entry after a 4-sharp key signature, tie re-entry after a start repeat,
+open end before the closing bar line), `tests/text_lines.rs` (text lines use
+both ends), and `tests/curves.rs` (half arcs now end at the bar line left
+edge minus `lineEndToBarlineDistance` and start after the header clef plus
+`headerToLineStartDistance`). Limits: the atom model has no separate
+invisible/above-staves time-signature segment (so the `allElementsInvisible`
+/ `hasTimeSigAboveStaves` skips reduce to the latest drawn header event before
+the first chord/rest), the non-first-in-system fallback through the previous
+measure's bar line is not exercised because all callers ask for a system's
+first measure, and the bass-staff header key offset noted above predates this
+port.
 
 ## 96. Lignes des clefs de fa 3e, fa 5e et sol 1re (engrave-clef-lines)
 
@@ -6129,6 +6280,70 @@ MusicXML écrit `<line>1</line>`, `<line>3</line>`, `<line>5</line>` ; MEI écri
 numérique mais les noms `french`, `varbaritone`, `subbass` (respectivement),
 conformes à leurs tables.
 
+## 98. Soufflets en coin portant un texte (engrave-hairpin-text)
+
+`crates/scoretk-engrave/src/hairpin_text.rs` ; test
+`tests/hairpin_text.rs`.
+
+Règles (MuseScore 4.7.4) :
+
+- texte de début à gauche, de fin à droite, centrés verticalement sur l'axe ;
+  le coin va de `largeur(début) + 0,5 sp` à `pos2.x - (largeur(fin) + 0,5 sp)`,
+  avec un minimum de 1 sp ; cercle niente décalé d'autant
+  (`rendering/score/tlayout.cpp:2895-2977`) ;
+- le texte de fin se termine au bout du soufflet, ou après le texte de début
+  s'ils se chevauchent (`tlayout.cpp:5869-5894`) ;
+- la largeur est celle de l'encre (`rendering/score/textlayout.cpp`,
+  `textHorizontalLayout`, `layoutTextBlock`) ;
+- les `<sym>` sont dessinés avec `musicalTextFont` à 10 pt
+  (`dom/textbase.cpp:875-906`, `:3425-3434`) : les glyphes `dynamic*` de
+  Leland Text sont ajoutés au sous-ensemble SMuFL
+  (`scripts/gen-smufl-subset.py`).
+
+Mesures, mesure 3 de `v3/layout_elements.mscx` avec `musicalTextFont` = Leland
+Text (export 4.7.4) : « mf » 2,75 sp (nous 2,81), début du coin à 3,25 sp du
+« m » (nous 3,31) ; fin du coin inchangée.
+
+Limites :
+
+- pas de crénage (GPOS) entre glyphes, d'où l'écart de 0,06 sp ci-dessus ;
+- « MScore Text » (fichiers 1.x à 3.0x) n'est pas embarquée : Leland Text la
+  remplace (« mf » 2,81 sp au lieu de 2,65) ;
+- la police de texte demandée n'est pas embarquée (Edwin) et l'italique garde
+  les avances romaines ;
+- pas de texte de continuation sur un soufflet coupé : le modèle ne porte pas
+  `continueText` pour un coin ;
+- un balisage autre que `sym`, `b`, `i` reste non gravé et déclaré ;
+- témoin : le texte de portée de style « Expression » n'est pas converti en
+  expression à la lecture, le soufflet ne s'y accroche donc pas (MuseScore
+  place « mf » après lui).
+
+## 99. Hauteur écrite des instruments transpositeurs (engrave-written-tpc)
+
+**Règle** (`dom/note.cpp`, 4.7.4) : en hauteur écrite, la ligne vient de
+`absStep(tpc(), epitch())` (`:2140`), où `tpc()` est `tpc2` (`:825-828`) et
+`epitch()` la hauteur moins l'intervalle chromatique de l'instrument
+(`:1606-1610`, `:2618-2621`). Le graveur prenait le tpc de concert avec la
+hauteur écrite. `written_pitch.rs` est désormais le seul lieu de cette règle :
+têtes (`note_atoms`), sens de hampe de la passe d'espacement
+(`chord_stem_up`), lignes de l'espacement et des liaisons de tenue.
+`transpose_semitones` s'applique à la note écrite. Un `tpc_transposed`
+invalide retombe sur `tpc`, comme l'export MusicXML.
+
+**Limites constatées**
+
+- L'armure gravée reste `concert_key` : sur une portée transpositrice lue d'un
+  `.mscx` 3.x (`testMultiInstrumentPart3`, référence à 3 bémols), l'armure
+  écrite manque. Avant la 4.10 le lecteur 4.x range la valeur écrite dans
+  `concert_key` (`part-textlines`), d'où un rendu juste : corriger les deux
+  ensemble.
+- La transposition est celle de la partie, pas `instrument(tick)` : après un
+  changement d'instrument, l'octave peut être fausse au passage si bécarre / do.
+- La correction d'espacement entre hampes opposées (`STEM_SPACING_CORRECTION`,
+  issue de LilyPond) suit maintenant les hampes écrites ; sur
+  `hairpin_dynamic_jump` l'écart moyen en x à la référence passe de 1,7 à
+  3,0 px (largeur 1100 px), sur `hairpin_dynamic_inside` de 1,95 à 0,56 px.
+
 ## 100. Espace entre l'en-tête du système et la barre de reprise initiale (engrave-start-repeat)
 
 Règle (`src/start_repeat.rs`) : quand une mesure ouvre le système (ou suit
@@ -6155,8 +6370,12 @@ Le bord gauche de la barre est donc `header_right + max(dist - (endBarWidth
 
 Mise en œuvre :
 - `src/start_repeat.rs` : `start_repeat_x` (règle unique), `header_end` /
-  `header_end_of_events`, `StartRepeatStyle` (valeurs de style). Les trois
-  valeurs manquantes de `StyleSettings` (`systemHeaderDistance` 2,5 sp,
+  `header_end_of_events` (largeur via `open_ends::header_element_width`,
+  partagée avec `measure_header_end`), `StartRepeatStyle` (valeurs de style).
+  `layout.rs` calcule une fois le bord gauche de la reprise initiale et le
+  transmet à `open_ends::Context::start_repeat_left` ; `open_ends` et `volta.rs`
+  (`start_x`, `mid_end_start_x`) emploient cette valeur sans second calcul.
+  Les trois valeurs manquantes de `StyleSettings` (`systemHeaderDistance` 2,5 sp,
   `endBarWidth` 0,55 sp, `endBarDistance` 0,37 sp) sont lues
   (`style.rs::set_value`), écrites (`stylewrite.rs`) et testées
   (`style_round_trip.rs`) ; `style_legacy.rs` porte les valeurs 1.x–3.01
@@ -6200,8 +6419,10 @@ après.
 
 Tests : `crates/scoretk-engrave/tests/start_repeat.rs` (reprise après
 chiffrage, système suivant avec en-tête clef ou armure généré, reprise au
-milieu d'un système, mesure initiale sans reprise, valeurs du style) et
-`start_repeat.rs` (`start_repeat_x`, défauts 4.x et 3.02). Limites : les
+milieu d'un système, mesure initiale sans reprise, valeurs du style, liaison
+coupée entrant sur une reprise initiale) et `start_repeat.rs` (`start_repeat_x`,
+défauts 4.x et 3.02) ; `open_ends.rs` unitaire et `tests/open_ends.rs` pour le
+même bord de liaison. Limites : les
 armures personnalisées et les en-têtes `StartRepeatAnnounce` ne sont pas
 portés ; le dessin des traits de barre garde les largeurs SMuFL alors que le
 calcul de position lit `endBarWidth`/`endBarDistance` du style (écarts

@@ -37,6 +37,7 @@ use alloc::vec::Vec;
 use scoretk_core::model::StyleSettings;
 use scoretk_smufl::{anchor, glyph, units_to_fixed};
 
+use crate::accidental_glyph::{self, AccidentalBracket};
 use crate::atoms::ChordAtom;
 use crate::layout::{mirrored_heads, staff_len, stem_anchor_offset};
 use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
@@ -87,7 +88,7 @@ impl Rect {
         }
     }
 
-    fn scaled(self, mag: i32) -> Self {
+    pub(crate) fn scaled(self, mag: i32) -> Self {
         Self {
             left: staff_len(self.left, mag),
             top: staff_len(self.top, mag),
@@ -175,6 +176,11 @@ pub(crate) fn glyph_shape(name: &str) -> Vec<Rect> {
     rects
 }
 
+/// `AccidentalType` reduced to the types the engraver draws. Every rule
+/// below that names a type in `accidentalslayout.cpp` compares this enum
+/// exactly: only the two flats kern into a ledger or note below, only a sharp
+/// and a natural have a ledger-line exception, only a plain sharp pairs with
+/// a sharp clearance, and so on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Flat,
@@ -182,6 +188,10 @@ enum Kind {
     Sharp,
     DoubleFlat,
     DoubleSharp,
+    NaturalFlat,
+    NaturalSharp,
+    TripleFlat,
+    TripleSharp,
 }
 
 impl Kind {
@@ -191,10 +201,17 @@ impl Kind {
             "accidentalNatural" => Self::Natural,
             "accidentalDoubleFlat" => Self::DoubleFlat,
             "accidentalDoubleSharp" => Self::DoubleSharp,
+            "accidentalNaturalFlat" => Self::NaturalFlat,
+            "accidentalNaturalSharp" => Self::NaturalSharp,
+            "accidentalTripleFlat" => Self::TripleFlat,
+            "accidentalTripleSharp" => Self::TripleSharp,
+            // `accidental_name` maps the remaining types to `accidentalSharp`.
             _ => Self::Sharp,
         }
     }
 
+    /// `isFlat` in `AccidentalsLayout::computePadding`
+    /// (`accidentalslayout.cpp:779-780`): FLAT or FLAT2 only.
     fn is_flat(self) -> bool {
         matches!(self, Self::Flat | Self::DoubleFlat)
     }
@@ -222,13 +239,18 @@ struct Accidental {
     chord: usize,
     note: usize,
     kind: Kind,
+    bracket: AccidentalBracket,
     line: i32,
     mag: i32,
     /// `note->x()`: the head's offset inside its chord (a second).
     note_x: i32,
     /// `note->x() + chord->x()`.
     head_x: i32,
+    /// `acc->bbox()`: the layout shape, brackets included.
     bbox: Rect,
+    /// `acc->symBbox(acc->symId())`: the main glyph alone, used by
+    /// `groupAccidentalsByXPos` (`accidentalslayout.cpp:389-406`).
+    main_bbox: Rect,
     shape: Vec<Rect>,
     octaves: Vec<usize>,
     column: i32,
@@ -373,7 +395,10 @@ fn chord_distance(acc: &Accidental, shape: &[Rect], chords: &[Element], padding:
                     Item::Ledger => staff_len(ACCIDENTAL_TO_LEDGER, mag),
                     Item::Note | Item::Stem => staff_len(padding.note, mag),
                 };
-                if acc.kind == Kind::Natural && matches!(element.item, Item::Stem) {
+                if acc.kind == Kind::Natural
+                    && acc.bracket == AccidentalBracket::None
+                    && matches!(element.item, Item::Stem)
+                {
                     pad += ADDITIONAL_PADDING_FOR_VERTICALS;
                 }
                 distance = distance.max(part.right - chord.left + pad);
@@ -420,6 +445,19 @@ fn same_column(a: &Accidental, b: &Accidental) -> bool {
     )
 }
 
+/// `isExceptionOfFourth` (`accidentalslayout.cpp:876-895`): a flat a fourth
+/// above another flat or a natural kerns under it, except when either sign is
+/// a square bracket at full size.
+fn exception_of_fourth(a: &Accidental, b: &Accidental) -> bool {
+    if (a.bracket == AccidentalBracket::Bracket || b.bracket == AccidentalBracket::Bracket)
+        && a.mag == 1024
+        && b.mag == 1024
+    {
+        return false;
+    }
+    a.kind.is_flat() && (b.kind.is_flat() || b.kind == Kind::Natural) && a.line - b.line == 3
+}
+
 /// `minAccidentalToAccidentalGroupDistance` with `isExceptionOfFourth`,
 /// `kerningOfFourth` and `additionalPaddingForVerticals`
 /// (`accidentalslayout.cpp:812-897, 920-950`). Updates the column of
@@ -441,10 +479,7 @@ fn group_distance(
         let right = shape.iter().map(|r| r.right).max().unwrap_or(0);
         for &(other, element) in group {
             let other = &all[other];
-            let fourth = acc.kind.is_flat()
-                && (other.kind.is_flat() || other.kind == Kind::Natural)
-                && acc.line - other.line == 3;
-            if fourth {
+            if exception_of_fourth(acc, other) {
                 let kerning = if other.kind == Kind::Natural {
                     NATURAL_KERNING_OF_FOURTH
                 } else {
@@ -478,6 +513,7 @@ fn group_distance(
             }
             let line_difference = other.line - acc.line;
             let extra = if acc.kind == Kind::Natural
+                && acc.bracket == AccidentalBracket::None
                 && matches!(other.kind, Kind::Natural | Kind::Flat | Kind::DoubleFlat)
                 && (-2..=5).contains(&line_difference)
             {
@@ -516,9 +552,9 @@ fn priority_groups(
         .iter()
         .map(|&index| {
             let acc = &all[index];
-            let rough = [acc.bbox.moved(0, acc.y())];
+            let rough = [acc.main_bbox.moved(0, acc.y())];
             let x = -chord_distance(acc, &rough, chords, padding);
-            (x + acc.bbox.right - acc.bbox.left, index)
+            (x + acc.main_bbox.right - acc.main_bbox.left, index)
         })
         .collect();
     keyed.sort_by_key(|&(x, _)| x);
@@ -826,6 +862,7 @@ pub(crate) fn positions(
         accidental: (style.accidental_distance_sp * SP as f64) as i32,
         note: (style.accidental_note_distance_sp * SP as f64) as i32,
     };
+    let bracket_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let mut all: Vec<Accidental> = Vec::new();
     for (chord_index, &(chord_x, chord)) in chords.iter().enumerate() {
         let mag = crate::grace::intrinsic_mag(chord);
@@ -838,16 +875,20 @@ pub(crate) fn positions(
             if all.iter().any(|a| a.kind == kind && a.line == note.line) {
                 continue;
             }
+            let bracket = note.accidental_bracket;
+            let layout = accidental_glyph::layout(name, bracket, bracket_padding);
             all.push(Accidental {
                 chord: chord_index,
                 note: note_index,
                 kind,
+                bracket,
                 line: note.line,
                 mag,
                 note_x,
                 head_x: chord_x + note_x,
-                bbox: glyph_box(name).scaled(mag),
-                shape: glyph_shape(name).iter().map(|r| r.scaled(mag)).collect(),
+                bbox: layout.bbox.scaled(mag),
+                main_bbox: glyph_box(name).scaled(mag),
+                shape: layout.shape.iter().map(|r| r.scaled(mag)).collect(),
                 octaves: Vec::new(),
                 column: 0,
                 vertical_subgroup: 0,
