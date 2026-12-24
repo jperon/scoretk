@@ -225,6 +225,10 @@ pub struct Dynamic {
     /// Vrai si la nuance est visible (les invisibles ne sont pas exportées,
     /// `ExportMusicXml::canWrite`).
     pub visible: bool,
+    /// Raw MuseScore markup of the `<text>` element (`<sym>…</sym>`, …), when present.
+    pub markup: Option<String>,
+    /// MuseScore `<subtype>` tag (`"p"`, `"mf"`, `"other-dynamics"`), when present.
+    pub subtype: Option<String>,
 }
 
 impl Dynamic {
@@ -236,6 +240,8 @@ impl Dynamic {
             placement: Placement::Below,
             custom: false,
             visible: true,
+            markup: None,
+            subtype: None,
         }
     }
 
