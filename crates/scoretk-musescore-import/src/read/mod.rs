@@ -292,14 +292,24 @@ mod tests {
         assert_eq!(style_of("2.06", "").bar_note_distance_sp, 1.2);
         assert_eq!(style_of("3.01", "").bar_note_distance_sp, 1.0);
         assert_eq!(style_of("3.02", "").bar_note_distance_sp, 1.3);
+        for (version, above, below) in [
+            ("3.01", -3.0, 4.0),
+            ("3.02", -1.5, 2.5),
+            ("4.00", -1.0, 2.0),
+        ] {
+            let style = style_of(version, "");
+            assert_eq!(style.dynamics_pos_above_sp, above, "{version}");
+            assert_eq!(style.dynamics_pos_below_sp, below, "{version}");
+        }
     }
 
     #[test]
     fn a_value_of_the_file_wins_over_the_version_default() {
         let style = style_of(
             "3.01",
-            r#"<enableVerticalSpread>1</enableVerticalSpread><lyricsPosBelow x="0" y="2.5"/>"#,
+            r#"<enableVerticalSpread>1</enableVerticalSpread><lyricsPosBelow x="0" y="2.5"/><dynamicsPosAbove x="0" y="-2"/>"#,
         );
+        assert_eq!(style.dynamics_pos_above_sp, -2.0);
         assert!(style.enable_vertical_spread);
         assert_eq!(style.lyrics_pos_below_sp, 2.5);
     }

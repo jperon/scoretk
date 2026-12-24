@@ -37,10 +37,10 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
         if origin.major() <= 2 && style_206::apply(&mut style, child) {
             continue;
         }
-        // `lyricsPosBelow` is a point, written as attributes.
+        // Positions are points, written as attributes.
         match (child.name(), child.attr("y")) {
-            ("lyricsPosBelow", Some(y)) => {
-                style.set_value("lyricsPosBelow", &format!("0,{y}"));
+            (name @ ("lyricsPosBelow" | "dynamicsPosAbove" | "dynamicsPosBelow"), Some(y)) => {
+                style.set_value(name, &format!("0,{y}"));
             }
             (name, _) => style.set_value(name, &child.text()),
         }

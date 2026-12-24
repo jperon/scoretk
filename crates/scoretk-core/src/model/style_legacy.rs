@@ -30,10 +30,16 @@
 use super::StyleSettings;
 
 /// Values shared by the 1.x, 2.x and 3.00–3.01 files.
+///
+/// `musicalTextFont` ("MScore Text" there) is left out: the engraver embeds no
+/// outline of that font, and its Leland Text fallback for the default is far
+/// closer in size (2.5 sp against 2.7) than the notation glyph (3.5).
 const UP_TO_301: &[(&str, &str)] = &[
     ("Spatium", "1.76389"),
     ("pagePrintableWidth", "7.4826"),
     ("enableVerticalSpread", "0"),
+    ("dynamicsPosAbove", "0,-3"),
+    ("dynamicsPosBelow", "0,4"),
     ("accidentalNoteDistance", "0.22"),
     ("barAccidentalDistance", "0.3"),
     ("noteBarDistance", "1"),
@@ -44,7 +50,6 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("rehearsalMarkFrameWidth", "0.2"),
     ("lyricsOddFontSize", "11"),
     ("measureNumberFontStyle", "0"),
-    ("musicalTextFont", "MScore Text"),
     ("lyricsMinBottomDistance", "2"),
     ("lyricsDashYposRatio", "0.67"),
     ("lyricsDashLineThickness", "0.15"),
@@ -90,6 +95,8 @@ const V302: &[(&str, &str)] = &[
     ("pageOddBottomMargin", "0.590551"),
     ("enableIndentationOnFirstSystem", "1"),
     ("enableVerticalSpread", "0"),
+    ("dynamicsPosAbove", "0,-1.5"),
+    ("dynamicsPosBelow", "0,2.5"),
     ("titleFontSize", "22"),
     ("composerFontSize", "10"),
     ("lyricistFontSize", "10"),
