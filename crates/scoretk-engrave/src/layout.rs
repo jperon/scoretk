@@ -3819,7 +3819,7 @@ fn place_event(
     measure_end: i32,
     y: i32,
     mm_rest_count: u16,
-    measure_numbering: usize,
+    measure_numbering: i32,
     mm_rest_number: MmRestNumber,
     beam: Option<(bool, i32)>,
     _lyrics_em: i32,
@@ -3943,8 +3943,8 @@ fn place_event(
                 // range style is italic (`mmRestRangeFontStyle`,
                 // `styledef.cpp:1256`).
                 if event.voice == 0 && spec.mm_rest_show_measure_number_range {
-                    let first = measure_numbering + 1;
-                    let last = measure_numbering + usize::from(mm_rest_count);
+                    let first = measure_numbering.saturating_add(1);
+                    let last = measure_numbering.saturating_add(i32::from(mm_rest_count));
                     let range = if mm_rest_count > 1 {
                         alloc::format!("{first}–{last}")
                     } else {
@@ -5687,7 +5687,10 @@ pub fn build_page_with_skylines(
         // first measure starts at `left`; an irregular pickup at system
         // start shifts the number to the following numbered measure.
         // `showMeasureNumberOne` is false by default (`styledef.cpp`), so
-        // numbering 0 (the first counted measure) is suppressed.
+        // numbering 0 (the first counted measure of the score or a section)
+        // is suppressed; a negative offset can move later systems to a
+        // negative or zero `Measure::no()`, which must render as its own
+        // `no()+1` value rather than be rejected by a `usize` comparison.
         let mut number_x = left;
         let mut measure_x = left;
         let mut number_atom: Option<&MeasureAtom> = None;
@@ -5701,8 +5704,8 @@ pub fn build_page_with_skylines(
             measure_x += grid.end();
         }
         if let Some(atom) = number_atom {
-            if atom.numbering > 0 {
-                let label = alloc::format!("{}", atom.numbering + 1);
+            if atom.numbering != 0 {
+                let label = alloc::format!("{}", atom.numbering.saturating_add(1));
                 // `measureNumberFontStyle` (`styledef.cpp:1214`, 4.7.4 default
                 // italic): bit 1 of the `FontStyle` mask.
                 place_text_kind_styled(
@@ -8355,6 +8358,33 @@ mod tests {
         digits.sort();
         let text: String = digits.iter().map(|(_, character)| *character).collect();
         assert_eq!(text, "10", "the anacrusis must not consume a number");
+    }
+
+    #[test]
+    fn negative_measure_number_is_drawn_with_its_sign() {
+        // A negative `Measure::noOffset` makes `Measure::no() + 1` negative;
+        // the label is still that value, not a wrapped `usize`.
+        let spec = PageSpec {
+            printable_width: 1000 * SP,
+            ..PageSpec::default()
+        };
+        let mut measure = atom(4);
+        measure.numbering = -3;
+        measure.width = 40 * SP;
+        let list = page(&[measure], &spec, 0);
+        let mut digits: Vec<(i32, char)> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.geometry {
+                Geometry::Text { codepoint, x, .. } => {
+                    Some((x, char::from_u32(u32::from(codepoint)).unwrap_or('?')))
+                }
+                _ => None,
+            })
+            .collect();
+        digits.sort();
+        let text: String = digits.iter().map(|(_, character)| *character).collect();
+        assert_eq!(text, "-2");
     }
 
     #[test]
