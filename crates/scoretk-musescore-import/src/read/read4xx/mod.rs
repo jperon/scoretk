@@ -42,6 +42,7 @@
 mod dom;
 mod figures;
 mod fret;
+mod hbox;
 mod names;
 mod notations;
 mod nuances;
@@ -810,6 +811,10 @@ impl Reader {
                     }
                 }
                 "HBox" | "FBox" => {
+                    if child.name == "HBox" && staff_index == 0 {
+                        let frame = hbox::read_hbox(child, measure_index);
+                        self.score.engraving.horizontal_frames.push(frame);
+                    }
                     if Self::has_section_break(child) {
                         section_break = true;
                         section_keeps_numbering = !Self::section_break_starts_at_one(child);

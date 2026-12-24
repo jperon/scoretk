@@ -31,6 +31,7 @@ pub use metric::Metric;
 
 use super::chord::{BeamMode, StemDirection};
 use super::fraction::Fraction;
+use super::frames::HorizontalFrame;
 use super::gregorian::Gregorian;
 use super::ids::Track;
 use super::note::VeloType;
@@ -311,6 +312,8 @@ pub struct Engraving {
     pub credits: Vec<Credit>,
     /// `TBox` frame texts exported as MusicXML directional `<words>`.
     pub tbox_texts: Vec<TboxText>,
+    /// Horizontal frames, in score order.
+    pub horizontal_frames: Vec<HorizontalFrame>,
 }
 
 /// L5 engraving flags attached to a [`super::ChordRest`].

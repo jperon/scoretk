@@ -113,7 +113,14 @@ pub(crate) fn write_measure(
             .score
             .measures
             .get(measure_index + 1)
-            .is_some_and(|next| next.section_break_before);
+            .is_some_and(|next| next.section_break_before)
+            // Un saut porté par un cadre horizontal est réécrit sur ce cadre.
+            && !ctx
+                .score
+                .engraving
+                .horizontal_frames
+                .iter()
+                .any(|frame| frame.measure == measure_index + 1 && frame.section_break);
         if section_break {
             xml.start_element("LayoutBreak", &[]);
             xml.tag("subtype", "section");

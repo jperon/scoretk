@@ -163,6 +163,10 @@ fn adapt_staff(
         if child.name == "Measure" {
             adapt_measure(child, index, staff_index, ties, links);
             index += 1;
+        } else if child.name == "HBox" && child.child_mut("width").is_none() {
+            // `readBox` (read206.cpp:3157-3165) zeroes the box width before
+            // reading it: a 2.x frame without `<width>` takes no room.
+            insert_text_child(child, "width", "0");
         }
     }
 }
