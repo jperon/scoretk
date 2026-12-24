@@ -119,7 +119,7 @@ pub const MEASURE_NUMBER_FONT_SIZE: f64 = 8.0;
 /// Multi-measure rest range (`mmRestRangeFontSize` 8 pt and not spatium
 /// dependent, `styledef.cpp:1254-1255`; `mmRestRangeVPlacement` is BELOW,
 /// `:1261`, with `mmRestRangePosBelow` y = 1 sp, `:1259`). The range style is
-/// italic upstream; the Edwin subset only carries upright and bold faces.
+/// italic (`:1256`).
 pub const MM_REST_RANGE_FONT_SIZE: f64 = 8.0;
 pub const MM_REST_RANGE_POS_BELOW: i32 = SP;
 /// Rehearsal marks (`rehearsalMarkFontSize` 14 pt, `styledef.cpp:1363`;

@@ -97,8 +97,8 @@ pub fn collisions(
                 syllables.sort_by_key(|syllable| syllable.x);
                 for pair in syllables.windows(2) {
                     let (a, b) = (&pair[0], &pair[1]);
-                    let (al, ar) = text_ink_bounds(&a.text, em, false);
-                    let (bl, br) = text_ink_bounds(&b.text, em, false);
+                    let (al, ar) = text_ink_bounds(&a.text, em, false, false);
+                    let (bl, br) = text_ink_bounds(&b.text, em, false, false);
                     // `place_text_kind` centres the syllable on its ink box:
                     // the edge facing the neighbour is half the ink width
                     // from the note x, not the whole advance.

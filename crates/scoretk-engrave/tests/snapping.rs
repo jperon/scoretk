@@ -195,7 +195,7 @@ fn an_expression_sits_beside_its_dynamic_at_its_height() {
     let Geometry::Text { y, size, .. } = letters[0].geometry else {
         panic!("text");
     };
-    let x_height = scoretk_smufl::text_glyph(u16::from(b'x'), false)
+    let x_height = scoretk_smufl::text_glyph(u16::from(b'x'), false, true)
         .unwrap()
         .bbox[3];
     near(y - i32::from(x_height) * size / 2000, dynamics(&page)[0]);

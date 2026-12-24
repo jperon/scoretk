@@ -2288,7 +2288,7 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
                 continue;
             };
             for lyrics in &chord_rest.lyrics {
-                widths[0] = widths[0].max(text_width(&lyrics.text, lyric_em, false));
+                widths[0] = widths[0].max(text_width(&lyrics.text, lyric_em, false, false));
             }
         }
     }
@@ -2318,10 +2318,10 @@ fn attached_text_widths(segment: &scoretk_core::model::Segment, metrics: TextMet
             // the Edwin *ink* box, not the sum of advances. Reserving the
             // advance let 'm' overhang the gap and left two labels touching.
             let width = if index == 1 {
-                let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+                let (left, right) = crate::layout::text_ink_bounds(text, em, false, false);
                 (right - left).max(0)
             } else {
-                text_width(text, em, false)
+                text_width(text, em, false, false)
             };
             widths[index] = widths[index].max(width);
         }
@@ -2343,7 +2343,7 @@ fn harmony_annotation_width(segment: &scoretk_core::model::Segment, em: i32) -> 
             } else {
                 harmony.text.as_str()
             };
-            let (left, right) = crate::layout::text_ink_bounds(text, em, false);
+            let (left, right) = crate::layout::text_ink_bounds(text, em, false, false);
             width = width.max((right - left).max(0));
         }
     }
@@ -2506,8 +2506,8 @@ fn stanza_shape_extra(stanza: Option<&str>, em: i32) -> i32 {
     if label.is_empty() {
         return 0;
     }
-    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false);
-    (LYRIC_WORD_SPACE + text_width(label, em, false) - ink_left).max(0)
+    let (ink_left, _) = crate::layout::text_ink_bounds(label, em, false, false);
+    (LYRIC_WORD_SPACE + text_width(label, em, false, false) - ink_left).max(0)
 }
 
 /// Width of one verse's syllable on a segment, measured with the real Edwin
@@ -2523,7 +2523,7 @@ fn lyric_shape_widths(
     let mut shapes: Vec<(usize, i32, i32, LyricsSyllabic, i32)> = Vec::new();
     for event in events {
         for lyric in &event.lyrics {
-            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false);
+            let (left, right) = crate::layout::text_ink_bounds(&lyric.text, lyric_em, false, false);
             let width = (right - left).max(0);
             let extra = stanza_shape_extra(lyric.stanza.as_deref(), lyric_em);
             if let Some(shape) = shapes.iter_mut().find(|shape| shape.0 == lyric.verse) {
@@ -5975,8 +5975,8 @@ mod tests {
         // with them, not with the style's fixed 10 pt em as before.
         let spec = crate::layout::PageSpec::from_score_with_options(&score, &big_options);
         let em = crate::layout::lyric_em(&spec);
-        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("est", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("char-mant", em, false, false);
         let needed = lyric_pair_distance(
             LyricsSyllabic::Single,
             r1 - l1,
@@ -6174,8 +6174,8 @@ mod tests {
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
         let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
         let natural = lyric_pair_distance(
             LyricsSyllabic::Single,
             r1 - l1,
@@ -6224,8 +6224,8 @@ mod tests {
         let metrics = TextMetrics::from_style(&score.engraving.style, 1.0);
         let atoms = compute_staff(&score, 0, None, metrics, None, false, true);
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Gloria", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("amen", em, false, false);
         let one_space = (r1 - l1 + r2 - l2) / 2 + SP;
         let minimum = atoms[0].segment_minima.last().copied().unwrap_or(0);
         assert!(
@@ -6282,8 +6282,8 @@ mod tests {
         let lyric_gap = with_lyrics[0].segment_bases[1] - with_lyrics[0].segment_bases[0];
         let style = &score_with(true).engraving.style;
         let em = metrics.lyric_em;
-        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false);
-        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false);
+        let (l1, r1) = crate::layout::text_ink_bounds("Mi", em, false, false);
+        let (l2, r2) = crate::layout::text_ink_bounds("nuit", em, false, false);
         let needed = lyric_pair_distance(LyricsSyllabic::Begin, r1 - l1, r2 - l2, style, 1.0, em);
         assert!(
             lyric_gap >= needed,

@@ -317,26 +317,14 @@ fn decode_entity(entity: &str) -> Option<char> {
     }
 }
 
-/// Edwin's space advance (278 font units; the generated subset omits the
-/// outline-less space glyph and its fallback advance would be half an em).
-const EDWIN_SPACE_ADVANCE: i32 = 278;
-
-fn char_advance(codepoint: u16, em: i32, bold: bool) -> i32 {
-    if codepoint == u16::from(b' ') {
-        EDWIN_SPACE_ADVANCE * em / i32::from(UPEM)
-    } else {
-        text_advance(codepoint, em, bold)
-    }
-}
-
-fn run_width(text: &str, em: i32, bold: bool) -> i32 {
+fn run_width(text: &str, em: i32, bold: bool, italic: bool) -> i32 {
     text.chars()
         .filter_map(|character| u16::try_from(character).ok())
-        .map(|codepoint| char_advance(codepoint, em, bold))
+        .map(|codepoint| text_advance(codepoint, em, bold, italic))
         .sum()
 }
 
-fn ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
+fn ink_bounds(text: &str, em: i32, bold: bool, italic: bool) -> (i32, i32) {
     let mut pen = 0;
     let mut left = i32::MAX;
     let mut right = 0;
@@ -344,11 +332,11 @@ fn ink_bounds(text: &str, em: i32, bold: bool) -> (i32, i32) {
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
-        if let Some(g) = text_glyph(codepoint, bold) {
+        if let Some(g) = text_glyph(codepoint, bold, italic) {
             left = left.min(pen + i32::from(g.bbox[0]) * em / i32::from(UPEM));
             right = right.max(pen + i32::from(g.bbox[2]) * em / i32::from(UPEM));
         }
-        pen += char_advance(codepoint, em, bold);
+        pen += text_advance(codepoint, em, bold, italic);
     }
     (if left == i32::MAX { 0 } else { left }, right)
 }
@@ -421,9 +409,9 @@ pub(crate) fn place_dynamic(
                     (advance, left, right)
                 }
             }
-            Fragment::Text { text, bold, .. } => {
-                let advance = run_width(text, text_em, *bold);
-                let (left, right) = ink_bounds(text, text_em, *bold);
+            Fragment::Text { text, bold, italic } => {
+                let advance = run_width(text, text_em, *bold, *italic);
+                let (left, right) = ink_bounds(text, text_em, *bold, *italic);
                 (advance, left, right)
             }
         };
@@ -500,7 +488,7 @@ pub(crate) fn place_dynamic(
                     let Some(codepoint) = u16::try_from(character).ok() else {
                         continue;
                     };
-                    if text_glyph(codepoint, *bold).is_some() {
+                    if text_glyph(codepoint, *bold, *italic).is_some() {
                         out.push(DisplayItem::text_styled(
                             ItemKind::Dynamic,
                             codepoint,
@@ -511,7 +499,7 @@ pub(crate) fn place_dynamic(
                             *italic,
                         ));
                     }
-                    x += staff_len(char_advance(codepoint, text_em, *bold), staff_mag);
+                    x += staff_len(text_advance(codepoint, text_em, *bold, *italic), staff_mag);
                 }
             }
         }

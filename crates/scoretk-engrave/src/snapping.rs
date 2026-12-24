@@ -59,8 +59,8 @@ pub(crate) fn optical_centre(
     let half = if dynamic {
         (DYNAMIC_HALF_X_HEIGHT * dynamics_size * f64::from(SP)) as i32
     } else {
-        // Edwin's upright `x`: the subset has no italic metrics.
-        text_glyph(u16::from(b'x'), false).map_or(0, |glyph| {
+        // `expressionFontStyle` is italic (`styledef.cpp:1132`).
+        text_glyph(u16::from(b'x'), false, true).map_or(0, |glyph| {
             i32::from(glyph.bbox[3]) * expression_em / 1000 / 2
         })
     };

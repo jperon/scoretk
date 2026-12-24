@@ -627,9 +627,9 @@ impl DisplayItem {
                 y,
                 size,
                 bold,
-                italic: _,
+                italic,
             } => {
-                let g = scoretk_smufl::text_glyph(codepoint, bold)?;
+                let g = scoretk_smufl::text_glyph(codepoint, bold, italic)?;
                 let scale = |units: i16| i32::from(units) * size / i32::from(scoretk_smufl::UPEM);
                 Some((
                     x + scale(g.bbox[0]),
