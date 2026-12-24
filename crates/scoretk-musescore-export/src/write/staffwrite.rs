@@ -34,6 +34,7 @@ use crate::write::context::WriteContext;
 use crate::write::measurewrite::write_measure;
 use crate::write::stylewrite::write_style_properties;
 use crate::write::twrite::write_instrument;
+use crate::write::vframewrite;
 use crate::xmlwriter::XmlWriter;
 
 /// Écrit le `<Style>` de la partition.
@@ -256,52 +257,73 @@ fn write_bracket(xml: &mut XmlWriter, bracket: &StaffBracket) {
 pub(crate) fn write_staff_music(xml: &mut XmlWriter, ctx: &WriteContext<'_>, staff_index: usize) {
     let id = (staff_index + 1).to_string();
     xml.start_element("Staff", &[("id", &id)]);
+    let has_vertical_frames = !ctx.score.engraving.vertical_frames.is_empty();
     if staff_index == 0 {
-        write_frames(xml, ctx);
+        if has_vertical_frames {
+            vframewrite::write_uncovered_credits(xml, ctx);
+        } else {
+            write_frames(xml, ctx);
+        }
     }
     for measure_index in 0..ctx.score.measures.len() {
         if staff_index == 0 {
-            // Cadres de texte placés au-dessus de la mesure.
-            write_tboxes(xml, ctx, measure_index, Placement::Above);
+            if has_vertical_frames {
+                vframewrite::write_frames_at_measure(xml, ctx, measure_index);
+                vframewrite::write_uncovered_tboxes(xml, ctx, measure_index, Placement::Above);
+            } else {
+                // Cadres de texte placés au-dessus de la mesure.
+                write_tboxes(xml, ctx, measure_index, Placement::Above);
+            }
         }
         if staff_index == 0 {
             write_hboxes(xml, ctx, measure_index);
         }
         write_measure(xml, ctx, measure_index, staff_index);
         if staff_index == 0 {
-            // Cadres placés au-dessous de la mesure.
-            write_tboxes(xml, ctx, measure_index, Placement::Below);
+            if has_vertical_frames {
+                vframewrite::write_uncovered_tboxes(xml, ctx, measure_index, Placement::Below);
+            } else {
+                // Cadres placés au-dessous de la mesure.
+                write_tboxes(xml, ctx, measure_index, Placement::Below);
+            }
         }
     }
     if staff_index == 0 {
+        if has_vertical_frames {
+            vframewrite::write_frames_at_measure(xml, ctx, ctx.score.measures.len());
+        }
         write_hboxes(xml, ctx, ctx.score.measures.len());
-        // Les sauts explicites portés par une mesure sont réécrits dans cette
-        // mesure (`<LayoutBreak><subtype>page`>) : les décompter ici évite un
-        // `<VBox>` de page en double, tout en conservant le numéro de page
-        // des crédits lu par le lecteur.
-        let in_measures = ctx
-            .score
-            .measures
-            .iter()
-            .filter(|measure| measure.page_break)
-            .count()
-            .saturating_add(
-                ctx.score
-                    .engraving
-                    .horizontal_frames
-                    .iter()
-                    .filter(|frame| frame.page_break)
-                    .count(),
-            )
-            .min(u32::MAX as usize) as u32;
-        let page_count = ctx
-            .score
-            .engraving
-            .style
-            .page_count
-            .saturating_sub(in_measures)
-            .max(1);
-        write_page_count(xml, ctx, page_count);
+        if has_vertical_frames {
+            vframewrite::write_page_padding(xml, ctx);
+        } else {
+            // Les sauts explicites portés par une mesure sont réécrits dans cette
+            // mesure (`<LayoutBreak><subtype>page`>) : les décompter ici évite un
+            // `<VBox>` de page en double, tout en conservant le numéro de page
+            // des crédits lu par le lecteur.
+            let in_measures = ctx
+                .score
+                .measures
+                .iter()
+                .filter(|measure| measure.page_break)
+                .count()
+                .saturating_add(
+                    ctx.score
+                        .engraving
+                        .horizontal_frames
+                        .iter()
+                        .filter(|frame| frame.page_break)
+                        .count(),
+                )
+                .min(u32::MAX as usize) as u32;
+            let page_count = ctx
+                .score
+                .engraving
+                .style
+                .page_count
+                .saturating_sub(in_measures)
+                .max(1);
+            write_page_count(xml, ctx, page_count);
+        }
     }
     xml.end_element();
 }
@@ -380,7 +402,7 @@ fn write_frames(xml: &mut XmlWriter, ctx: &WriteContext<'_>) {
 }
 
 /// Écrit un crédit dans son cadre vertical.
-fn write_credit(xml: &mut XmlWriter, credit: &Credit) {
+pub(crate) fn write_credit(xml: &mut XmlWriter, credit: &Credit) {
     if credit.text.is_empty() {
         return;
     }
@@ -407,7 +429,7 @@ fn credit_justify_name(credit: &Credit) -> &'static str {
 }
 
 /// Nom MuseScore d'un style de crédit.
-fn credit_style_name(style: &CreditStyle) -> String {
+pub(crate) fn credit_style_name(style: &CreditStyle) -> String {
     match style {
         CreditStyle::Title => "title".to_owned(),
         CreditStyle::Subtitle => "subtitle".to_owned(),
@@ -445,7 +467,7 @@ fn write_tboxes(
 }
 
 /// Écrit un cadre de saut de page (`<VBox><LayoutBreak>page`).
-fn write_page_break(xml: &mut XmlWriter) {
+pub(crate) fn write_page_break(xml: &mut XmlWriter) {
     xml.start_element("VBox", &[]);
     xml.start_element("LayoutBreak", &[]);
     xml.tag("subtype", "page");

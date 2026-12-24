@@ -227,6 +227,9 @@ pub struct StyleSettings {
     pub staff_upper_border_sp: f64,
     pub staff_lower_border_sp: f64,
     pub frame_system_distance_sp: f64,
+    /// `systemFrameDistance`: the default gap above a vertical frame
+    /// (`styledef.cpp:139`, `box.cpp:51`).
+    pub system_frame_distance_sp: f64,
     /// Gap between an instrument name and the staff (`Sid::instrumentNameOffset`).
     pub instrument_name_offset_sp: f64,
     /// Font sizes of the long and short instrument names
@@ -368,10 +371,27 @@ pub struct StyleSettings {
     /// `Sid::mmRestRangeFontStyle` (`styledef.cpp:1256`), a `FontStyle` mask:
     /// 2 is italic (`types.h`).
     pub mm_rest_range_font_style: u8,
+    /// Volta bracket style (`styledef.cpp:613-636,1972`): position above
+    /// the staff, hook height, line width, label font and offset, alignment
+    /// flags and autoplace clearance.
+    // Source: MuseScore 4.7.4 `engraving/style/styledef.cpp:613-636,1972`.
+    pub volta_pos_above_sp: f64,
+    pub volta_hook_sp: f64,
+    pub volta_line_width_sp: f64,
+    pub volta_font_size: f64,
+    pub volta_font_style: u8,
+    pub volta_offset_x_sp: f64,
+    pub volta_offset_y_sp: f64,
+    pub volta_align_start_before_key_sig: bool,
+    pub volta_align_end_left_of_barline: bool,
+    pub volta_min_distance_sp: f64,
     /// Horizontal padding values used by `HorizontalSpacing::computePadding`
     /// and the padding table (`paddingtable.cpp:55-64, 94-104, 215-216`).
     pub min_note_distance_sp: f64,
     pub accidental_note_distance_sp: f64,
+    /// Between two stacked accidentals (`Sid::accidentalDistance`,
+    /// `styledef.cpp:243`).
+    pub accidental_distance_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
 }
@@ -412,7 +432,9 @@ impl StyleSettings {
             subtitle_font_size: 14.0,
             composer_font_size: composer_size,
             lyricist_font_size: composer_size,
-            frame_font_size: 12.0,
+            // `frameFontSize`: 12 pt in the legacy styles, 10 pt since 4.0
+            // (`styledef.cpp:1433`).
+            frame_font_size: if legacy { 12.0 } else { 10.0 },
             instrument_excerpt_font_size: 18.0,
             footer_font_size: 8.0,
             dynamics_pos_above_sp: -1.0,
@@ -462,6 +484,7 @@ impl StyleSettings {
             staff_upper_border_sp: 7.0,
             staff_lower_border_sp: 7.0,
             frame_system_distance_sp: 7.0,
+            system_frame_distance_sp: 7.0,
             instrument_name_offset_sp: 1.0,
             long_instrument_font_size: 10.0,
             short_instrument_font_size: 10.0,
@@ -522,10 +545,22 @@ impl StyleSettings {
             mm_rest_show_measure_number_range: false,
             mm_rest_range_bracket_type: 0,
             mm_rest_range_font_style: 2,
+            // `styledef.cpp:613-636,1972` (4.7.4 defaults).
+            volta_pos_above_sp: -3.0,
+            volta_hook_sp: 2.2,
+            volta_line_width_sp: 0.11,
+            volta_font_size: 11.0,
+            volta_font_style: 1,
+            volta_offset_x_sp: 0.6,
+            volta_offset_y_sp: 2.2,
+            volta_align_start_before_key_sig: false,
+            volta_align_end_left_of_barline: false,
+            volta_min_distance_sp: 1.0,
             spacing_density: 1.0,
             measure_spacing: 1.5,
             min_note_distance_sp: 0.35,
             accidental_note_distance_sp: 0.25,
+            accidental_distance_sp: 0.25,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
         }
@@ -622,6 +657,7 @@ impl StyleSettings {
             }
             "staffUpperBorder" => Self::set_positive(&mut self.staff_upper_border_sp, value),
             "staffLowerBorder" => Self::set_positive(&mut self.staff_lower_border_sp, value),
+            "systemFrameDistance" => Self::set_number(&mut self.system_frame_distance_sp, value),
             "frameSystemDistance" => Self::set_positive(&mut self.frame_system_distance_sp, value),
             "instrumentNameOffset" => {
                 Self::set_positive(&mut self.instrument_name_offset_sp, value);
@@ -812,9 +848,40 @@ impl StyleSettings {
                     self.mm_rest_range_font_style = style;
                 }
             }
+            // Volta bracket style (`styledef.cpp:613-636,1972`).
+            "voltaPosAbove" => {
+                if let Some(y) = value.split(',').nth(1) {
+                    Self::set_signed(&mut self.volta_pos_above_sp, y);
+                }
+            }
+            "voltaHook" => Self::set_positive(&mut self.volta_hook_sp, value),
+            "voltaLineWidth" => Self::set_positive(&mut self.volta_line_width_sp, value),
+            "voltaFontSize" => Self::set_positive(&mut self.volta_font_size, value),
+            "voltaFontStyle" => {
+                if let Ok(style) = value.parse::<u8>() {
+                    self.volta_font_style = style;
+                }
+            }
+            "voltaOffset" => {
+                let mut parts = value.split(',');
+                if let (Some(x), Some(y)) = (parts.next(), parts.next()) {
+                    Self::set_signed(&mut self.volta_offset_x_sp, x);
+                    Self::set_number(&mut self.volta_offset_y_sp, y);
+                }
+            }
+            "voltaAlignStartBeforeKeySig" => {
+                self.volta_align_start_before_key_sig = flag(value);
+            }
+            "voltaAlignEndLeftOfBarline" => {
+                self.volta_align_end_left_of_barline = flag(value);
+            }
+            "voltaMinDistance" => Self::set_positive(&mut self.volta_min_distance_sp, value),
             "spacingDensity" => Self::set_positive(&mut self.spacing_density, value),
             "measureSpacing" => Self::set_positive(&mut self.measure_spacing, value),
             "minNoteDistance" => Self::set_number(&mut self.min_note_distance_sp, value),
+            "accidentalDistance" => {
+                Self::set_number(&mut self.accidental_distance_sp, value);
+            }
             "accidentalNoteDistance" => {
                 Self::set_number(&mut self.accidental_note_distance_sp, value);
             }
@@ -1081,6 +1148,41 @@ mod tests {
         assert!((style.mm_rest_number_pos_sp - 1.5).abs() < 1e-9);
         style.set_value("mmRestNumberMaskHBar", "0");
         assert!(!style.mm_rest_number_mask_h_bar);
+    }
+
+    #[test]
+    fn volta_style_is_read_and_keeps_its_legacy_defaults() {
+        let style = StyleSettings::for_version(4);
+        assert_eq!(style.volta_pos_above_sp, -3.0);
+        assert_eq!(style.volta_hook_sp, 2.2);
+        assert_eq!(style.volta_line_width_sp, 0.11);
+        assert_eq!(style.volta_font_size, 11.0);
+        assert_eq!(style.volta_font_style, 1);
+        assert_eq!(style.volta_offset_x_sp, 0.6);
+        assert_eq!(style.volta_offset_y_sp, 2.2);
+        assert!(!style.volta_align_start_before_key_sig);
+        assert!(!style.volta_align_end_left_of_barline);
+        assert_eq!(style.volta_min_distance_sp, 1.0);
+        let mut changed = StyleSettings::for_version(4);
+        changed.set_value("voltaPosAbove", "0,-2.5");
+        changed.set_value("voltaHook", "1.9");
+        changed.set_value("voltaLineWidth", "0.1");
+        changed.set_value("voltaFontSize", "12");
+        changed.set_value("voltaFontStyle", "0");
+        changed.set_value("voltaOffset", "0.5,1.9");
+        changed.set_value("voltaAlignStartBeforeKeySig", "1");
+        changed.set_value("voltaAlignEndLeftOfBarline", "1");
+        changed.set_value("voltaMinDistance", "0.7");
+        assert_eq!(changed.volta_pos_above_sp, -2.5);
+        assert_eq!(changed.volta_hook_sp, 1.9);
+        assert_eq!(changed.volta_line_width_sp, 0.1);
+        assert_eq!(changed.volta_font_size, 12.0);
+        assert_eq!(changed.volta_font_style, 0);
+        assert_eq!(changed.volta_offset_x_sp, 0.5);
+        assert_eq!(changed.volta_offset_y_sp, 1.9);
+        assert!(changed.volta_align_start_before_key_sig);
+        assert!(changed.volta_align_end_left_of_barline);
+        assert_eq!(changed.volta_min_distance_sp, 0.7);
     }
 
     #[test]

@@ -101,6 +101,15 @@ pub struct PageSpec {
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
     pub descended_credits: Vec<crate::credits::DescendedCredit>,
+    /// Vertical and text frames placed one by one; empty when the score has a
+    /// title frame at most.
+    pub vertical_frames: Vec<crate::vertical_frames::FrameBox>,
+    /// Final positions of `vertical_frames`.
+    pub placed_frames: Vec<crate::vertical_frames::Placed>,
+    /// A screen geometry, which keeps the title frame alone.
+    pub screen: bool,
+    /// Build the skylines that space a system from the frame above it.
+    pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
     pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
@@ -283,6 +292,21 @@ pub struct PageSpec {
     /// lyric event (`lyrics_.size() == 1`); notes of the same melisma (no new
     /// lyric) keep their beam. Default true.
     pub syllabic_beams: bool,
+    /// Volta bracket style (`styledef.cpp:613-636,1972`), in fixed staff
+    /// spaces where applicable.
+    pub volta_pos_above: i32,
+    pub volta_hook: i32,
+    pub volta_line_width: i32,
+    pub volta_font_size: f64,
+    pub volta_font_style: u8,
+    pub volta_offset_x: i32,
+    pub volta_offset_y: i32,
+    pub volta_align_start_before_key_sig: bool,
+    pub volta_align_end_left_of_barline: bool,
+    pub volta_min_distance: i32,
+    /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
+    /// `Volta::linePos` at a system start.
+    pub bar_note_distance: i32,
 }
 
 impl Default for PageSpec {
@@ -303,6 +327,10 @@ impl Default for PageSpec {
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
             title_frame_height: 0,
+            vertical_frames: Vec::new(),
+            placed_frames: Vec::new(),
+            screen: false,
+            frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
             staff_distance: 6656,
@@ -381,6 +409,17 @@ impl Default for PageSpec {
             hide_empty_staves: false,
             dont_hide_staves_in_first_system: true,
             syllabic_beams: true,
+            volta_pos_above: -3 * SP,
+            volta_hook: 2253,      // 2.2 sp rounded like the style reader
+            volta_line_width: 113, // 0.11 sp rounded like the style reader
+            volta_font_size: 11.0,
+            volta_font_style: 1,
+            volta_offset_x: 614,  // 0.6 sp rounded
+            volta_offset_y: 2253, // 2.2 sp rounded
+            volta_align_start_before_key_sig: false,
+            volta_align_end_left_of_barline: false,
+            volta_min_distance: SP,
+            bar_note_distance: 5 * SP / 4,
         }
     }
 }
@@ -624,6 +663,21 @@ impl PageSpec {
             syllabic_beams: true,
             descended_credits: Vec::new(),
             credit_bold_runs: style.credit_bold_runs,
+            volta_pos_above: (style.volta_pos_above_sp * SP as f64).round() as i32,
+            volta_hook: (style.volta_hook_sp * SP as f64).round() as i32,
+            volta_line_width: (style.volta_line_width_sp * SP as f64).round() as i32,
+            volta_font_size: style.volta_font_size,
+            volta_font_style: style.volta_font_style,
+            volta_offset_x: (style.volta_offset_x_sp * SP as f64).round() as i32,
+            volta_offset_y: (style.volta_offset_y_sp * SP as f64).round() as i32,
+            volta_align_start_before_key_sig: style.volta_align_start_before_key_sig,
+            volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
+            volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
+            bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            vertical_frames: Vec::new(),
+            placed_frames: Vec::new(),
+            screen: false,
+            frame_skyline: false,
         }
     }
 
@@ -942,6 +996,19 @@ fn set_valid_beam_positions(
 /// (LilyPond `auto-beam-engraver.cc` `set_beaming`, `lyrics_.size() == 1`).
 pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -> Vec<bool> {
     let mut result = vec![false; events.len()];
+    for group in beamed_index_groups(events) {
+        for index in group {
+            result[index] = true;
+        }
+    }
+    result
+}
+
+/// The groups behind [`beamed_flags`]: indices into `events` of each beam
+/// holding at least two chords.
+pub(crate) fn beamed_index_groups(
+    events: &[(u8, BeamMode, bool, usize, bool, bool)],
+) -> Vec<Vec<usize>> {
     // Group indices (into `events`) that belong to the same beam group.
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
@@ -996,21 +1063,17 @@ pub(crate) fn beamed_flags(events: &[(u8, BeamMode, bool, usize, bool, bool)]) -
     if current.len() > 1 {
         groups.push(current);
     }
-    for group in groups {
-        // A group with at least two chords is beamed (no flags). Rests ride
-        // along in a group but never make a lone chord "beamed": counting
-        // them hid the flag width of an isolated eighth followed by rests.
-        let chord_count = group
+    // A group with at least two chords is beamed (no flags). Rests ride
+    // along in a group but never make a lone chord "beamed": counting
+    // them hid the flag width of an isolated eighth followed by rests.
+    groups.retain(|group| {
+        group
             .iter()
             .filter(|&&index| events[index].0 > 0 && !events[index].4)
-            .count();
-        if chord_count >= 2 {
-            for &index in &group {
-                result[index] = true;
-            }
-        }
-    }
-    result
+            .count()
+            >= 2
+    });
+    groups
 }
 
 fn beam_no_continue(mode: BeamMode) -> bool {
@@ -2057,7 +2120,8 @@ pub fn shared_measures(
     atoms: &[Vec<MeasureAtom>],
     system: &crate::breaking::SystemPlan,
 ) -> Vec<SharedMeasure> {
-    (system.first..system.first + system.count)
+    let mut springs = Vec::new();
+    let mut grids: Vec<SharedMeasure> = (system.first..system.first + system.count)
         .map(|measure| {
             let staves: Vec<&MeasureAtom> = atoms.iter().map(|all| &all[measure]).collect();
             let count = staves
@@ -2118,6 +2182,27 @@ pub fn shared_measures(
                             )
                     })
                 });
+                if spring {
+                    // What a spring keeps and the share it takes of the rest
+                    // (`crate::justify`); a compressed one keeps its minimum.
+                    let floor = if system.scale < 1024 {
+                        staves
+                            .iter()
+                            .filter_map(|atom| atom.segment_minima.get(segment))
+                            .copied()
+                            .max()
+                            .unwrap_or(0)
+                            .clamp(0, span)
+                    } else {
+                        0
+                    };
+                    springs.push(crate::justify::Spring {
+                        measure: measure - system.first,
+                        segment,
+                        floor,
+                        weight: span - floor,
+                    });
+                }
                 let advance = if !spring {
                     span
                 } else if system.min_scale < 1024 {
@@ -2180,7 +2265,11 @@ pub fn shared_measures(
                 lead,
             }
         })
-        .collect()
+        .collect();
+    if let Some(target) = system.justify_to {
+        crate::justify::fill(&mut grids, &springs, target);
+    }
+    grids
 }
 
 /// Absolute x of one event on a shared system grid. Headers and grace notes
@@ -3643,7 +3732,12 @@ fn plan_lyric_lines(
 /// pivot model), laid out at the top of the page.
 /// // Port of `boxlayout.cpp` and `textlayout.cpp`, with the style defaults
 /// of `styledef.cpp` (title centred, subtitle centred, composer right).
-fn place_credits(out: &mut DisplayList, credits: &[Credit], spec: &PageSpec, page: usize) {
+pub(crate) fn place_credits(
+    out: &mut DisplayList,
+    credits: &[Credit],
+    spec: &PageSpec,
+    page: usize,
+) {
     for line in crate::credits::layout_credits(credits, spec, page).lines {
         place_text(
             out, &line.text, line.x, line.y, line.em, line.bold, line.align, 1024,
@@ -3757,27 +3851,21 @@ fn place_chord(
             x
         };
         let ny = y + note.line * HALF_SP;
-        // // Port of `accidentalslayout.cpp:286-305` (`stackAccidental`) and
-        // `:745-767` (`minAccidentalToChordDistance`): the accidental's right
-        // edge is separated from the notehead's left edge by
-        // `accidentalDistance`, so it is drawn immediately **before** its
-        // head. The previous 3.5 sp offset placed it after the preceding
-        // notehead of the system (`copypaste_parts`, measure 1).
+        // // Port of `AccidentalsLayout` (`accidentalslayout.cpp`): the
+        // position comes from the stacking of every accidental of the tick
+        // (`crate::accidentals`). A chord that was not stacked puts its sign
+        // just before its head.
         if let Some(name) = note.accidental {
-            let width = staff_len(
-                glyph(name)
-                    .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
-                    .unwrap_or(SP),
-                size,
+            let accidental_x = note.accidental_x.map_or_else(
+                || {
+                    let width = glyph(name)
+                        .map(|g| units_to_fixed(g.bbox[2] - g.bbox[0]))
+                        .unwrap_or(SP);
+                    head_x - staff_len(width, size) - staff_len(ACCIDENTAL_DISTANCE, size)
+                },
+                |offset| x + staff_len(offset, mag),
             );
-            push_glyph(
-                out,
-                ItemKind::Accidental,
-                name,
-                head_x - width - staff_len(ACCIDENTAL_DISTANCE, size),
-                ny,
-                own,
-            );
+            push_glyph(out, ItemKind::Accidental, name, accidental_x, ny, own);
         }
         let head_w = head_width;
         // // Port of `tlayout.cpp`/`tdraw.cpp`: the notehead origin is at the
@@ -4102,6 +4190,9 @@ pub(crate) fn skyline_from_items(
     let mut skyline = Skyline::new();
     for item in items {
         if !include_lyrics && item.kind == ItemKind::Lyrics {
+            continue;
+        }
+        if spec.frame_skyline && crate::vertical_frames::ignored_below_frame(item.kind) {
             continue;
         }
         // Choir brackets, piano braces and instrument names are drawn by
@@ -4579,6 +4670,35 @@ fn is_vocal_instrument(instrument: &scoretk_core::model::Instrument) -> bool {
     }
 }
 
+/// Which directions are laid out in one `place_directions` call. The C++
+/// order (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1276-1362`)
+/// puts rehearsals and tempo texts after the volta brackets, so they must
+/// autoplace against a skyline that already contains the voltas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectionPhase {
+    /// No volta on this staff's system: every direction is laid out in one
+    /// pass before the lyrics, as before. Keeping this path unchanged also
+    /// keeps a score without voltas byte-identical.
+    All,
+    /// Dynamics, expression/staff/system text, harmony, figured bass and the
+    /// hairpin pass, before lyrics and voltas.
+    BeforeVolta,
+    /// Rehearsal marks and tempo texts, after voltas and before markers/jumps.
+    AfterVolta,
+}
+
+fn in_direction_phase(kind: &DirectionKind, phase: DirectionPhase) -> bool {
+    let late = matches!(
+        kind,
+        DirectionKind::Tempo { .. } | DirectionKind::RehearsalMark { .. }
+    );
+    match phase {
+        DirectionPhase::All => true,
+        DirectionPhase::BeforeVolta => !late,
+        DirectionPhase::AfterVolta => late,
+    }
+}
+
 /// Emits the segment annotations of one staff: dynamics below the staff,
 /// centred on the notehead (`dynamicsPlacement` and `centerOnNotehead`,
 /// `styledef.cpp:763,768`), tempo above it (`tempoPlacement`, `:1156`).
@@ -4596,9 +4716,9 @@ fn place_directions(
     part: usize,
     spec: &PageSpec,
     base: &Skyline,
-    credit_boxes: &[(i32, i32, i32, i32)],
     staff_mag: i32,
     staff_start: usize,
+    phase: DirectionPhase,
 ) -> Vec<crate::snapping::Node> {
     // Most text families go through `text_font_em`: with cantus' `lyricSize`
     // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
@@ -4638,7 +4758,6 @@ fn place_directions(
     let tempo_bold = spec.tempo_font_style & 1 != 0;
     let rehearsal_em = lyric;
     let rehearsal_bold = spec.rehearsal_mark_font_style & 1 != 0;
-    let volta_em = text_font_em(spec, VOLTA_FONT_SIZE, true);
     // A direction must also clear the directions drawn before it: after each
     // one, its shape joins the skyline used by the next one.
     let mut base = base.clone();
@@ -4659,38 +4778,44 @@ fn place_directions(
     // always printed. The reader dropped the repeated events from the model,
     // so recover the last label from the preceding measures and draw it at
     // the first event of this system when no new label is printed there.
-    let carried = atoms[..system.first].iter().rev().find_map(|atom| {
-        atom.directions
-            .iter()
-            .rev()
-            .find_map(|direction| match &direction.kind {
-                DirectionKind::Harmony {
+    let carried = if phase != DirectionPhase::AfterVolta {
+        atoms[..system.first].iter().rev().find_map(|atom| {
+            atom.directions
+                .iter()
+                .rev()
+                .find_map(|direction| match &direction.kind {
+                    DirectionKind::Harmony {
+                        text,
+                        grid: true,
+                        chord_changes: true,
+                    } => Some(text.clone()),
+                    _ => None,
+                })
+        })
+    } else {
+        None
+    };
+    if phase != DirectionPhase::AfterVolta {
+        if let (Some(text), Some((event_x, first_event))) = (carried.as_deref(), events.first()) {
+            let first_has_label = atoms[system.first].directions.iter().any(|direction| {
+                direction.segment == first_event.segment
+                    && matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. })
+            });
+            if !first_has_label {
+                out.set_measure(atoms[system.first].ordinal, part);
+                out.set_note(None);
+                place_text_baseline(
+                    out,
+                    ItemKind::Harmony,
                     text,
-                    grid: true,
-                    chord_changes: true,
-                } => Some(text.clone()),
-                _ => None,
-            })
-    });
-    if let (Some(text), Some((event_x, first_event))) = (carried.as_deref(), events.first()) {
-        let first_has_label = atoms[system.first].directions.iter().any(|direction| {
-            direction.segment == first_event.segment
-                && matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. })
-        });
-        if !first_has_label {
-            out.set_measure(atoms[system.first].ordinal, part);
-            out.set_note(None);
-            place_text_baseline(
-                out,
-                ItemKind::Harmony,
-                text,
-                *event_x,
-                y + HARMONY_POS_ABOVE,
-                harmony_em,
-                false,
-                0,
-                staff_mag,
-            );
+                    *event_x,
+                    y + HARMONY_POS_ABOVE,
+                    harmony_em,
+                    false,
+                    0,
+                    staff_mag,
+                );
+            }
         }
     }
     // MuseScore lays out the segment annotations of every measure first
@@ -4726,7 +4851,9 @@ fn place_directions(
     {
         // Stable key: dynamic (0); rehearsal mark sharing a segment with a tempo,
         // so layoutTempoText aligns right of it (tlayout.cpp:5580-5598) (1); rest (2).
-        let mut indices: Vec<usize> = (0..atom.directions.len()).collect();
+        let mut indices: Vec<usize> = (0..atom.directions.len())
+            .filter(|&i| in_direction_phase(&atom.directions[i].kind, phase))
+            .collect();
         indices.sort_by_key(|&i| {
             let d = &atom.directions[i];
             match &d.kind {
@@ -4812,25 +4939,28 @@ fn place_directions(
             }),
     };
     // Trill lines come before every direction
-    // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`).
-    let trills = crate::lines::place_trills(out, &hairpin_page, &base);
-    for skyline in [&mut base, &mut hairpin_base, &mut figured_bass_base] {
-        skyline.merge(skyline_from_items(
-            &out.items[trills.clone()],
-            out,
-            y,
-            spec,
-            true,
-        ));
+    // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1261`), and
+    // only once: the AfterVolta call finds them already in `out`.
+    if phase != DirectionPhase::AfterVolta {
+        let trills = crate::lines::place_trills(out, &hairpin_page, &base);
+        for skyline in [&mut base, &mut hairpin_base, &mut figured_bass_base] {
+            skyline.merge(skyline_from_items(
+                &out.items[trills.clone()],
+                out,
+                y,
+                spec,
+                true,
+            ));
+        }
     }
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     let mut snapped_nodes = Vec::new();
     // The end of the list is a step of its own, for a system without tempo.
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
-        if at == lines_at {
+        if phase != DirectionPhase::AfterVolta && at == lines_at {
             crate::figured_bass::place_lines(out, &figured, &placed_figures, part, staff_mag, spec);
         }
-        if at == hairpins_at {
+        if phase != DirectionPhase::AfterVolta && at == hairpins_at {
             let start = out.items.len();
             let drawn = crate::hairpins::place_system(out, &hairpin_page, &hairpin_base, &attached);
             let end = out.items.len();
@@ -5249,119 +5379,6 @@ fn place_directions(
                     }
                 }
             }
-            DirectionKind::Volta {
-                text,
-                start_measure,
-                end_measure,
-                start_segment,
-                end_segment,
-                closed,
-            } => {
-                // `voltaPosition` is left aligned and `voltaPosAbove`
-                // puts the label 3 sp above the staff
-                // (`styledef.cpp:633,613`, `tlayout.cpp:6498`).
-                let baseline = if below {
-                    y + STAFF_HEIGHT - VOLTA_POS_ABOVE
-                } else {
-                    y + VOLTA_POS_ABOVE
-                };
-                // `TLayout::layoutVoltaSegment` (`tlayout.cpp:6498`) draws
-                // the bracket over the spanner's measures, with a hook
-                // down at its left end and, for a closed volta, one at
-                // its right end. One bracket per system: if the spanner
-                // started in an earlier system, the first measure carried
-                // by this system draws the continuation, without a label.
-                let starts_here = atom.ordinal == *start_measure;
-                if measure > 0 && !starts_here {
-                    continue;
-                }
-                let start_bar_x = if starts_here && *start_segment != 0 {
-                    let base = grids[measure]
-                        .bases
-                        .get(usize::from(*start_segment))
-                        .copied()
-                        .unwrap_or(direction.x);
-                    shared_segment_x(base, *start_segment, &grids[measure], measure_x)
-                } else {
-                    // On a system start, begin after the generated
-                    // clef/key header instead of at the staff's left
-                    // edge; inside a system this is the bar line itself.
-                    measure_header_end(atom, events, event_offset, measure_x).max(measure_x)
-                };
-                // Let the bracket start just right of the bar stroke and
-                // stop just left of the closing one: the hooks belong
-                // inside the measure, not on top of the bar line.
-                let start_x = start_bar_x + THIN_BARLINE_WIDTH / 2;
-                let end_local = end_measure.saturating_sub(system.first);
-                let clipped = end_local >= system.count;
-                let end_bar_x = if clipped {
-                    // A volta crossing a system ends at that system's
-                    // right edge, like MuseScore's split segments, and
-                    // has no right hook here.
-                    measure_xs.last().copied().unwrap_or(left)
-                        + grids.last().map_or(0, |grid| grid.end() - grid.bar)
-                } else {
-                    let bar_x = if *end_segment == u16::MAX {
-                        grids[end_local].end() - grids[end_local].bar
-                    } else {
-                        grids[end_local]
-                            .xs
-                            .get(usize::from(*end_segment))
-                            .copied()
-                            .unwrap_or_else(|| grids[end_local].end() - grids[end_local].bar)
-                    };
-                    measure_xs[end_local] + bar_x
-                };
-                let end_x = end_bar_x;
-                let width = end_x - start_x;
-                if width <= 0 {
-                    continue;
-                }
-                let line_y = if below {
-                    baseline + volta_em
-                } else {
-                    baseline - volta_em
-                };
-                let hook_width = THIN_BARLINE_WIDTH;
-                let hook_height = volta_em.max(SP);
-                let hook_y = if below { line_y - hook_height } else { line_y };
-                out.push(DisplayItem::rect(
-                    ItemKind::Volta,
-                    start_x - hook_width / 2,
-                    hook_y,
-                    hook_width,
-                    hook_height,
-                ));
-                if *closed && !clipped {
-                    out.push(DisplayItem::rect(
-                        ItemKind::Volta,
-                        end_x - hook_width / 2,
-                        hook_y,
-                        hook_width,
-                        hook_height,
-                    ));
-                }
-                out.push(DisplayItem::rect(
-                    ItemKind::Volta,
-                    start_x,
-                    line_y,
-                    width,
-                    THIN_BARLINE_WIDTH / 2,
-                ));
-                if starts_here {
-                    place_text_baseline(
-                        out,
-                        ItemKind::Volta,
-                        text,
-                        start_x + SP / 4,
-                        baseline,
-                        volta_em,
-                        false,
-                        0,
-                        staff_mag,
-                    );
-                }
-            }
             DirectionKind::Harmony { text, .. } => {
                 // AlignH::LEFT/BASELINE, like `staffTextAlign`; the
                 // chord-symbol style uses its own 12 pt size and position.
@@ -5544,36 +5561,6 @@ fn place_directions(
                 *baseline += moved;
             }
         }
-        if matches!(&direction.kind, DirectionKind::Volta { .. }) {
-            // Title-frame texts are drawn before the systems and are
-            // absent from the staff skyline. A volta bracket above the
-            // staff can run into them (Encantada's composer line): lift
-            // only a bracket that actually overlaps such a text, and
-            // only clear the ink it touches, so a bracket already below
-            // the title (repeat06) stays where the style puts it.
-            let mut bounds: Option<(i32, i32, i32, i32)> = None;
-            for item in &out.items[start..] {
-                if let Some((x0, y0, x1, y1)) = item.bbox(out) {
-                    bounds = Some(match bounds {
-                        None => (x0, y0, x1, y1),
-                        Some(old) => (old.0.min(x0), old.1.min(y0), old.2.max(x1), old.3.max(y1)),
-                    });
-                }
-            }
-            if let Some((x0, y0, x1, y1)) = bounds {
-                let mut lift = 0;
-                for &(cx0, cy0, cx1, cy1) in credit_boxes {
-                    if x1 > cx0 && x0 < cx1 && y1 > cy0 && y0 < cy1 {
-                        lift = lift.min(cy0 - spec.min_vertical_distance - y0);
-                    }
-                }
-                if lift < 0 {
-                    for item in &mut out.items[start..] {
-                        item.translate_y(lift);
-                    }
-                }
-            }
-        }
         if let DirectionKind::FiguredBass(..) = direction.kind {
             for b in &mut boxes {
                 *b = (b.0, b.1 + moved, b.2, b.3 + moved);
@@ -5704,13 +5691,7 @@ pub fn build_page_with_skylines(
         .unwrap_or(&[]);
     let mut skylines = vec![vec![Skyline::new(); staffs.len().max(1)]; drawn.len()];
     place_credits(&mut out, credits, spec, page);
-    // Page-frame ink precedes every system: a bracket may need to clear it,
-    // but it is not part of any staff's skyline.
-    let credit_boxes: Vec<(i32, i32, i32, i32)> = out
-        .items
-        .iter()
-        .filter_map(|item| item.bbox(&out))
-        .collect();
+    crate::vertical_frames::draw(&mut out, spec, page);
     let (staff_y, _) = crate::staffs::system_geometry(staffs, spec);
     let lyrics_em = lyric_em(spec);
     // Glissandos are drawn once every system they cross is laid out.
@@ -6134,6 +6115,10 @@ pub fn build_page_with_skylines(
                     false,
                 ));
             }
+            let has_volta = position == 0
+                && atoms[0][system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| !atom.voltas.is_empty());
             let nodes = place_directions(
                 &mut out,
                 staff_atoms,
@@ -6145,9 +6130,13 @@ pub fn build_page_with_skylines(
                 part,
                 spec,
                 &base,
-                &credit_boxes,
                 staff_mag,
                 staff_start,
+                if has_volta {
+                    DirectionPhase::BeforeVolta
+                } else {
+                    DirectionPhase::All
+                },
             );
             staff_nodes.push(nodes);
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
@@ -6232,6 +6221,107 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 &open_lyrics,
             );
+            // Volta brackets (`SystemLayout::layoutVoltas`,
+            // `systemlayout.cpp:952-983`, called at `:1328` before rehearsal
+            // marks and tempo texts). `volta.rs` owns the geometry.
+            if has_volta {
+                let measure_xs: Vec<i32> = {
+                    let mut x = left;
+                    grids
+                        .iter()
+                        .take(system.count)
+                        .map(|grid| {
+                            x += grid.lead;
+                            let start = x;
+                            x += grid.end();
+                            start
+                        })
+                        .collect()
+                };
+                let event_offsets: Vec<usize> = {
+                    let mut offsets = Vec::with_capacity(system.count);
+                    let mut offset = 0;
+                    for atom in &staff_atoms[system.first..system.first + system.count] {
+                        offsets.push(offset);
+                        offset += atom.events.len();
+                    }
+                    offsets
+                };
+                let page = crate::volta::VoltaPage {
+                    atoms: &staff_atoms[system.first..system.first + system.count],
+                    grids: &grids,
+                    measure_xs: &measure_xs,
+                    events: &events,
+                    event_offsets: &event_offsets,
+                    y,
+                    part,
+                    staff_mag,
+                    spec,
+                };
+                crate::volta::place_system(&mut out, &page, staff_start, Some(system_start));
+            }
+            // Rehearsal marks and tempo texts follow the volta brackets
+            // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1328-1338`):
+            // they autoplace against a skyline that contains the voltas.
+            // Repeating the main directions here would draw them twice, so
+            // this pass only handles tempo and rehearsal marks.
+            let has_late_directions = has_volta
+                && staff_atoms[system.first..system.first + system.count]
+                    .iter()
+                    .any(|atom| {
+                        atom.directions.iter().any(|direction| {
+                            in_direction_phase(&direction.kind, DirectionPhase::AfterVolta)
+                        })
+                    });
+            if has_late_directions {
+                let mut late_base = skyline_from_items(
+                    &crate::cross_staff::own_items(
+                        &out.items,
+                        staff_start..out.items.len(),
+                        &moved,
+                    ),
+                    &out,
+                    y,
+                    spec,
+                    true,
+                );
+                crate::cross_staff::merge_moved(
+                    &mut late_base,
+                    &out,
+                    &moved,
+                    position,
+                    y,
+                    spec,
+                    true,
+                );
+                if position == 0 {
+                    late_base.merge(skyline_from_items(
+                        &out.items[system_start..staff_start],
+                        &out,
+                        y,
+                        spec,
+                        false,
+                    ));
+                }
+                let late_nodes = place_directions(
+                    &mut out,
+                    staff_atoms,
+                    system,
+                    &events,
+                    &grids,
+                    left,
+                    y,
+                    part,
+                    spec,
+                    &late_base,
+                    staff_mag,
+                    staff_start,
+                    DirectionPhase::AfterVolta,
+                );
+                if let Some(nodes) = staff_nodes.last_mut() {
+                    nodes.extend(late_nodes);
+                }
+            }
             // // Port of `MarkerLayout`/`TLayout::layoutJump`: repeat marks
             // are system decorations drawn above the top staff, after the
             // notation and lyrics they must clear. Their shapes then enter
@@ -6748,6 +6838,7 @@ mod tests {
                         line,
                         head: "noteheadBlack",
                         accidental: None,
+                        accidental_x: None,
                         id: NoteIdentity::default(),
                     }],
                     shared_head: false,
@@ -7208,6 +7299,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
                 shared_head: false,
@@ -7251,6 +7343,7 @@ mod tests {
                     line: 4,
                     head: "noteheadBlack",
                     accidental: None,
+                    accidental_x: None,
                     id: NoteIdentity::default(),
                 }],
                 shared_head: false,
@@ -7326,6 +7419,7 @@ mod tests {
             first_system: true,
             scale: 1024,
             min_scale: 1024,
+            justify_to: None,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -7357,6 +7451,7 @@ mod tests {
             first_system: true,
             scale: 2048,
             min_scale: 1024,
+            justify_to: None,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -7389,6 +7484,7 @@ mod tests {
             first_system: true,
             scale: 512,
             min_scale: 1024,
+            justify_to: None,
             y: 0,
             page: 0,
             height: 4 * SP,
@@ -7968,6 +8064,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_x: None,
             id: NoteIdentity::default(),
         };
         let chord_atom = ChordAtom {
@@ -8026,6 +8123,7 @@ mod tests {
             line,
             head: "noteheadBlack",
             accidental: None,
+            accidental_x: None,
             id: NoteIdentity::default(),
         };
         let chord = Atom {
@@ -9058,6 +9156,7 @@ mod tests {
                             line: 4,
                             head: "noteheadBlack",
                             accidental: None,
+                            accidental_x: None,
                             id: NoteIdentity::default(),
                         }],
                         shared_head: false,
@@ -9130,6 +9229,7 @@ mod tests {
                         line: 4,
                         head: "noteheadBlack",
                         accidental: Some("accidentalSharp"),
+                        accidental_x: None,
                         id: NoteIdentity::default(),
                     }],
                     shared_head: false,

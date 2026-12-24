@@ -36,8 +36,8 @@ use scoretk_core::model::{
     BeamMode, BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass,
     Fingering, Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode,
     NoteHeadType, Ornament, Placement, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
-    SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose,
-    TupletId, TupletNumberType, UserOffset,
+    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
+    TupletNumberType, UserOffset,
 };
 
 use scoretk_core::model::NoteHeadGroup;
@@ -92,6 +92,9 @@ pub struct NoteAtom {
     pub line: i32,
     pub head: &'static str,
     pub accidental: Option<&'static str>,
+    /// The sign's origin from the chord's x, once stacked with the other
+    /// accidentals of the staff at that tick (`crate::accidentals`).
+    pub accidental_x: Option<i32>,
     /// Written `(tpc, pitch)`, to redo the accidentals of a moved chord.
     pub spelling: (i8, u8),
     /// Stable MusicXML identity of the source note (or rest).
@@ -397,22 +400,6 @@ pub enum DirectionKind {
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
     RehearsalMark { text: String, frame: RehearsalFrame },
-    /// Label and span of a volta spanner (`engraving/dom/volta.h`), 11 pt
-    /// (`styledef.cpp:620`). Kept once per spanned measure on the top staff,
-    /// like a repeat mark, since a volta is a system decoration: each system
-    /// draws the part of the bracket it carries. `start_measure` and
-    /// `end_measure` are model indices; the segment indices locate the exact
-    /// bar line at each end (`u16::MAX` means the measure's end bar line).
-    /// `closed` is `Volta::voltaType()` (`endHookType` in the `.mscx`), i.e.
-    /// whether the right end gets its vertical hook.
-    Volta {
-        text: String,
-        start_measure: usize,
-        end_measure: usize,
-        start_segment: u16,
-        end_segment: u16,
-        closed: bool,
-    },
 }
 
 /// Horizontal anchor of a point d'orgue, relative to its segment x.
@@ -661,6 +648,7 @@ impl Default for MeasureAtom {
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            voltas: Vec::new(),
             glissandos: Vec::new(),
         }
     }
@@ -815,6 +803,8 @@ pub struct MeasureAtom {
     pub hairpins: Vec<HairpinAtom>,
     /// Ottavas, pedals and trills spanning this measure.
     pub lines: Vec<LineAtom>,
+    /// Volta brackets spanning this measure (`crate::volta`).
+    pub voltas: Vec<crate::volta::VoltaAtom>,
     /// Glissandos starting or ending in this measure (`crate::glissandos`).
     pub glissandos: Vec<crate::glissandos::GlissandoAtom>,
 }
@@ -1961,7 +1951,7 @@ pub(crate) fn stem_length_at_least(
     final_qs * 256 // quarter spaces in 1/1024 staff-space units
 }
 
-fn bar_code(kind: BarLineType) -> BarCode {
+pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
     match kind {
         BarLineType::Normal | BarLineType::Tick | BarLineType::Short => BarCode(1),
         BarLineType::Double
@@ -2148,6 +2138,7 @@ fn note_atoms(
             line: note_line(written_tpc, written_pitch, bottom),
             head,
             accidental,
+            accidental_x: None,
             spelling: (written_tpc, written_pitch),
             id: note_identity,
         });
@@ -3048,6 +3039,7 @@ fn compute_staff(
     let style = &score.engraving.style;
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
+    let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
     let time_sig_distance = (style.system_header_time_sig_distance_sp * SP as f64) as i32;
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
@@ -3532,6 +3524,12 @@ fn compute_staff(
                 }
             }
         }
+        let beam_ups = crate::beam_up::explicit_directions(
+            measure,
+            staff_index,
+            &per_track_events,
+            &per_track_segments,
+        );
 
         let mut seen_chordrest = false;
         let mut last_stem_up: Option<bool> = None;
@@ -3543,6 +3541,8 @@ fn compute_staff(
         // *existing* shapes, never inside a segment that has nothing on this
         // staff in the neighbouring segment.
         let mut last_cr_shapes: Vec<(u32, u16, i32, i32, bool, Vec<i32>)> = Vec::new();
+        // The same, height by height: `(voice, segment, x, boxes)`.
+        let mut last_parts: Vec<(u32, u16, i32, Vec<crate::side_shapes::Part>)> = Vec::new();
         // Clef in force at the measure start, which is what a system header
         // generated on this measure must draw; a later change in the measure
         // (or at an MMRest end) updates the running clef, not this one.
@@ -4024,21 +4024,9 @@ fn compute_staff(
                     };
                     // Right edge of the chord/rest shape, `Shape::right()`
                     // (`chordlayout.cpp:3283-3298, 3352-3469`): the head,
-                    // then the accidentals and dots that extend to its right.
+                    // then the dots that extend to its right. Accidentals
+                    // are on the left side (`crate::side_shapes`).
                     let mut ink_right = glyph_width("noteheadBlack");
-                    if let ChordRestKind::Chord(chord) = &cr.kind {
-                        for id in &chord.notes {
-                            if let Some(note) = score.notes.get(id.index()) {
-                                if let Some(name) = note
-                                    .accidental
-                                    .filter(|accidental| accidental.visible)
-                                    .and_then(|accidental| accidental_name(accidental.kind))
-                                {
-                                    ink_right += glyph_width(name);
-                                }
-                            }
-                        }
-                    }
                     if cr.duration.dots > 0 {
                         ink_right += cr.duration.dots as i32
                             * (glyph_width("augmentationDot")
@@ -4348,7 +4336,15 @@ fn compute_staff(
                                 tick,
                                 tick + chord_len,
                             );
-                            let up = stem_up(&lines, chord.engraving.stem, multi_voice, track);
+                            // A beamed chord takes its beam's direction
+                            // before `layoutChords1` weighs it
+                            // (`crate::beam_up`).
+                            let up = beam_ups
+                                .get(track as usize)
+                                .and_then(|ups| ups[segment_number])
+                                .unwrap_or_else(|| {
+                                    stem_up(&lines, chord.engraving.stem, multi_voice, track)
+                                });
                             record_note_places(
                                 &mut note_places,
                                 chord,
@@ -4595,17 +4591,18 @@ fn compute_staff(
                 let info: alloc::vec::Vec<_> = colliding.iter().map(|&(_, chord)| chord).collect();
                 let offsets = voice_collision_offsets(&info);
                 let unison_shared = shared_unison(&info);
-                let mut shape_offset = 0;
                 for ((index, _), offset) in colliding.iter().zip(offsets.iter()) {
                     if *offset != 0 {
                         events[*index].x += *offset;
                         // `ChordLayout::fillShape` (`chordlayout.cpp:3283-3298,
                         // 3352-3469`) stores the *offset* head in the segment
-                        // shape. Widening the segment by the same offset keeps
-                        // the shifted head (and its dot) inside the measure;
-                        // otherwise the last chord of measures 3, 7 and 11 of
-                        // the private score was drawn through the bar line.
-                        shape_offset = shape_offset.max(*offset);
+                        // shape: it reaches further right at its own height,
+                        // against what follows and against the bar line.
+                        let voice = events[*index].voice;
+                        for shape in current_shapes.iter_mut().filter(|s| s.0 == voice) {
+                            shape.2 += *offset;
+                            max_ink_right = max_ink_right.max(shape.2);
+                        }
                     }
                     // Shared unison: the down-stem voice's head (and dot) are
                     // already drawn by the up-stem voice, so suppress them here.
@@ -4616,6 +4613,31 @@ fn compute_staff(
                                 chord.shared_head = true;
                             }
                         }
+                    }
+                }
+                // // Port of `ChordLayout::layoutChords1`
+                // (`chordlayout.cpp:2262-2295`): the chords of every voice of
+                // the staff stack their accidentals together, after their
+                // offsets; grace chords one by one.
+                let found = {
+                    let chords: Vec<(i32, &ChordAtom)> = colliding
+                        .iter()
+                        .zip(&offsets)
+                        .filter_map(|(&(index, _), &offset)| {
+                            events[index].chord.as_ref().map(|chord| (offset, chord))
+                        })
+                        .collect();
+                    crate::accidentals::positions(&chords, style)
+                };
+                for (&(index, _), positions) in colliding.iter().zip(&found) {
+                    if let Some(chord) = events[index].chord.as_mut() {
+                        crate::accidentals::apply(chord, positions);
+                    }
+                }
+                for event in events.iter_mut().skip(segment_start) {
+                    if let Some(chord) = event.chord.as_mut().filter(|chord| chord.grace) {
+                        let found = crate::accidentals::positions(&[(0, chord)], style);
+                        crate::accidentals::apply(chord, &found[0]);
                     }
                 }
                 // One spring per segment, as `justifySystem` collects one
@@ -4728,6 +4750,37 @@ fn compute_staff(
                         );
                     }
                 }
+                // Port of `minHorizontalDistance`
+                // (`horizontalspacing.cpp:1216-1283`) for the accidentals of
+                // this segment, against each voice's previous shape.
+                let lefts: Vec<_> = events[segment_start..]
+                    .iter()
+                    .filter(|event| !event.grace && event.staff_move == 0)
+                    .flat_map(|event| crate::side_shapes::accidental_rects(event, event.x - x))
+                    .collect();
+                for (_, last_segment, last_x, parts) in &last_parts {
+                    let Some(needed) = crate::side_shapes::distance(parts, &lefts) else {
+                        continue;
+                    };
+                    min_deficit = min_deficit.max(needed - (x - last_x));
+                    reserve_minimum(
+                        &mut segment_minima,
+                        &segment_bases,
+                        x,
+                        *last_segment,
+                        seg,
+                        needed,
+                    );
+                }
+                // The first note of a measure sits `barAccidentalDistance`
+                // after its leftmost sign instead of `barNoteDistance` after
+                // its head (`horizontalspacing.cpp:1185-1215`).
+                if follows_bar_line && graces.is_empty() {
+                    if let Some(left) = lefts.iter().map(|rect| rect.left).min() {
+                        min_deficit =
+                            min_deficit.max(bar_accidental_distance - left - bar_note_distance);
+                    }
+                }
                 if min_deficit > 0 {
                     if let Some(base) = segment_bases.last_mut() {
                         apply_segment_reserve(
@@ -4748,6 +4801,31 @@ fn compute_staff(
                         *shape = (track_key, segment, x, ink, rest, lines);
                     } else {
                         last_cr_shapes.push((track_key, segment, x, ink, rest, lines));
+                    }
+                }
+                let mut parts_now: Vec<(u32, Vec<crate::side_shapes::Part>)> = Vec::new();
+                for event in &events[segment_start..] {
+                    if event.grace || event.staff_move != 0 {
+                        continue;
+                    }
+                    let flagged = event.beams > 0
+                        && !beamed_for_segment
+                            .get(event.voice as usize)
+                            .and_then(|flags| flags.get(segment_number))
+                            .copied()
+                            .unwrap_or(false);
+                    let offset = event.x - segment_bases.last().copied().unwrap_or(event.x);
+                    let parts = crate::side_shapes::right_parts(event, offset, flagged, style);
+                    match parts_now.iter_mut().find(|now| now.0 == event.voice) {
+                        Some(now) => now.1.extend(parts),
+                        None => parts_now.push((event.voice, parts)),
+                    }
+                }
+                for (voice, parts) in parts_now {
+                    let now = (voice, seg, x, parts);
+                    match last_parts.iter_mut().find(|last| last.0 == voice) {
+                        Some(last) => *last = now,
+                        None => last_parts.push(now),
                     }
                 }
                 let mut final_width = max_segment_width;
@@ -4783,19 +4861,6 @@ fn compute_staff(
                     }
                     if let Some(minimum) = segment_text_minima.get_mut(segment_number) {
                         *minimum = (*minimum).max(text_min);
-                    }
-                    if false && measure.number >= 3 && measure.number <= 4 {
-                        panic!(
-                            "DEBUG staff={} meas={} seg={} max_min={} max_seg={} shape_off={} final={} note_bar={}",
-                            staff_index,
-                            measure.number,
-                            segment_number,
-                            max_ink_right,
-                            max_segment_width,
-                            shape_offset,
-                            final_width,
-                            note_bar_distance
-                        );
                     }
                 }
                 // // Port of `spaceAgainstPreviousSegments` (`horizontalspacing.cpp:
@@ -4945,12 +5010,7 @@ fn compute_staff(
                     last_harmony = Some((measure_index, seg));
                     measure_harmony = Some((x, harmony_width));
                 }
-                // A shifted unison head widens the segment; that extra ink is
-                // not squeezable either.
-                if let Some(minimum) = segment_minima.get_mut(segment_number) {
-                    *minimum = (*minimum).max(shape_offset);
-                }
-                x += final_width + shape_offset;
+                x += final_width;
                 follows_bar_line = false;
                 continue;
             }
@@ -5212,6 +5272,7 @@ fn compute_staff(
             curves: Vec::new(),
             hairpins: Vec::new(),
             lines: Vec::new(),
+            voltas: Vec::new(),
             glissandos: Vec::new(),
         };
         // // Port of `systemlayout.cpp:402-407`
@@ -5483,6 +5544,11 @@ pub fn compute_with_metrics(
             )
         })
         .collect();
+    // Voltas are system decorations, attached to the top visible staff like
+    // repeat marks (`SystemLayout::layoutVoltas`).
+    if let Some(top) = all.first_mut() {
+        crate::volta::attach(score, top);
+    }
     // Repeat marks are system decorations: MuseScore engraves them once, on
     // the staff of `Marker::staffIdx()`; the plan draws them above the top
     // visible staff, so only that staff's atoms keep the marks.
@@ -5530,107 +5596,6 @@ pub fn compute_with_metrics(
                     }
                 }
                 atom.repeat_marks = marks;
-            }
-        }
-    }
-    // A volta is a system decoration like a repeat mark: MuseScore's
-    // `VoltaSegment` carries the text of the spanner and lays out one bracket
-    // per system (`tlayout.cpp:6498`). The pivot model keeps the label and the
-    // ticks on the spanner. Attach a direction to **every** measure it spans
-    // on the top staff; the page pass draws only the first carried measure of
-    // each system (and the label only where the spanner actually starts), so a
-    // volta crossing a line break keeps its bracket on both systems. An empty
-    // label or an invisible spanner draws nothing.
-    //
-    // The bracket must begin and end on bar lines, not on the measure's
-    // edges: a `\repeat volta` can start or end *inside* a measure, where the
-    // reader has inserted a `SegmentType::BarLine`. `u16::MAX` marks the
-    // generated end bar line when no such segment exists.
-    let bar_segment = |measure: &scoretk_core::model::Measure, tick: Fraction| -> Option<u16> {
-        measure
-            .segments
-            .iter()
-            .position(|segment| {
-                segment.tick == tick
-                    && matches!(
-                        segment.kind,
-                        SegmentType::BarLine
-                            | SegmentType::BeginBarLine
-                            | SegmentType::StartRepeatBarLine
-                            | SegmentType::EndBarLine
-                            | SegmentType::ChordRest
-                    )
-            })
-            .map(|index| u16::try_from(index).unwrap_or(u16::MAX))
-    };
-    if let Some(top) = all.first_mut() {
-        for atom in top.iter_mut() {
-            let Some(measure) = score.measures.get(atom.ordinal) else {
-                continue;
-            };
-            for spanner in &score.spanners {
-                if spanner.kind != SpannerType::Volta
-                    || !spanner.visible
-                    || crate::measure_repeat::spanner_is_copied(score, spanner)
-                {
-                    continue;
-                }
-                let Some(text) = spanner.text.as_deref().filter(|text| !text.is_empty()) else {
-                    continue;
-                };
-                let Some(start_measure) = score.measures.iter().position(|measure| {
-                    spanner.start.tick >= measure.start_tick
-                        && spanner.start.tick < measure.end_tick()
-                }) else {
-                    continue;
-                };
-                let end_measure = score
-                    .measures
-                    .iter()
-                    .position(|end| end.end_tick() >= spanner.end.tick)
-                    .unwrap_or(start_measure)
-                    .max(start_measure);
-                if atom.ordinal < start_measure || atom.ordinal > end_measure {
-                    continue;
-                }
-                let start_segment = if spanner.start.tick == measure.start_tick {
-                    // The measure's own bar line, after the system header.
-                    0
-                } else {
-                    bar_segment(measure, spanner.start.tick).unwrap_or(0)
-                };
-                let end_segment =
-                    bar_segment(&score.measures[end_measure], spanner.end.tick).unwrap_or(u16::MAX);
-                let closed = spanner.volta.as_ref().is_some_and(|info| info.closed);
-                let duplicate = atom.directions.iter().any(|direction| {
-                    matches!(
-                        &direction.kind,
-                        DirectionKind::Volta {
-                            text: prior,
-                            start_measure: start,
-                            end_measure: end,
-                            ..
-                        } if prior == text && *start == start_measure && *end == end_measure
-                    )
-                });
-                if duplicate {
-                    continue;
-                }
-                atom.directions.push(DirectionAtom {
-                    kind: DirectionKind::Volta {
-                        text: String::from(text),
-                        start_measure,
-                        end_measure,
-                        start_segment,
-                        end_segment,
-                        closed,
-                    },
-                    x: 0,
-                    segment: 0,
-                    placement: Placement::Above,
-                    measure: atom.ordinal,
-                    offset: None,
-                });
             }
         }
     }

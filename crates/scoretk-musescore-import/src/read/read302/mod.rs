@@ -58,6 +58,7 @@ mod spanner;
 mod style_206;
 mod tables;
 mod textlines;
+mod vframe;
 mod xml;
 
 use crate::container::MscVersion;
@@ -318,6 +319,10 @@ impl Reader {
                 // (`tboxTextAsWords`). Un cadre suivi d'un saut de page est
                 // au-dessous du système précédent.
                 "TBox" => {
+                    if staff == 0 {
+                        let frame = vframe::read_frame(child, index);
+                        self.score.engraving.vertical_frames.push(frame);
+                    }
                     if Self::has_section_break(child) {
                         section_break = true;
                         section_keeps_numbering = !Self::section_break_starts_at_one(child);
@@ -341,7 +346,12 @@ impl Reader {
                     // Les textes d'un `VBox` deviennent des `<credit>` ; les
                     // autres cadres n'en portent pas.
                     if staff == 0 {
+                        let mut frame = vframe::read_frame(child, index);
+                        frame.first_credit = self.score.engraving.credits.len();
                         credits::read_vbox(&mut self.score, child, page);
+                        frame.credit_count =
+                            self.score.engraving.credits.len() - frame.first_credit;
+                        self.score.engraving.vertical_frames.push(frame);
                     }
                 }
                 // Seuls les sauts de section et la largeur d'un cadre
