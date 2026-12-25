@@ -65,6 +65,7 @@ mod barline_width;
 mod beam_up;
 pub mod breaking;
 mod centering;
+mod chord_lines;
 mod clef;
 mod clef_spacing;
 pub mod courtesy;
@@ -79,6 +80,7 @@ mod dynamic_text;
 mod figured_bass;
 mod fingerings;
 mod folded_measures;
+mod frame_margins;
 mod frames;
 mod glissandos;
 mod grace;
@@ -146,6 +148,7 @@ pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use barline_types::BarSpan;
 pub use breaking::SystemPlan;
 pub use display::{DisplayItem, DisplayList, Geometry, ItemKind};
+pub use frame_margins::FrameMargins;
 pub use identity::{GraceIdentity, NoteIdentity, NoteSourceRange, SourceRef};
 pub use layout::PageSpec;
 pub use layout_data::{BBox, MeasureLayout, NoteLayout, PageLayout, SystemLayout};
@@ -340,19 +343,6 @@ impl Engraver {
         let skylines =
             layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits, &canonical_pages);
         vertical::apply_skylines(&mut systems, &skylines, &staffs, &spec);
-        if !spec.vertical_frames.is_empty() {
-            let mut below = spec.clone();
-            below.frame_skyline = true;
-            let skylines = layout::all_skylines(
-                &atoms,
-                &below,
-                &systems,
-                &staffs,
-                &credits,
-                &canonical_pages,
-            );
-            vertical_frames::set_min_tops(&mut systems, &spec, &skylines, &canonical_pages);
-        }
         breaking::repaginate(&mut systems, &spec);
         if spec.header_footer.is_some() {
             for _ in 0..3 {

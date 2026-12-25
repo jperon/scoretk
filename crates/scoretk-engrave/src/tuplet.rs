@@ -854,6 +854,13 @@ fn layout_tuplet(
         crate::tuplet_autoplace::autoplace(
             out, item_start, is_up, &bracket_l, &bracket_r, l1, staff_y, mag, horizon,
         );
+    } else {
+        // `Autoplace::autoplaceMeasureElement` (`autoplace.cpp:136-198`)
+        // wraps the skyline add in `if (item->autoplace())`: the drawn ink
+        // of a n-olet with `<autoplace>0` stays out of every later skyline.
+        for item in &mut out.items[item_start..] {
+            item.skyline_ignored = true;
+        }
     }
 }
 

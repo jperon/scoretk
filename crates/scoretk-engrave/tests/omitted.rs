@@ -274,7 +274,6 @@ fn every_other_omitted_element_is_listed_once() {
             "annotation",
             "barline-start",
             "breath",
-            "chord-line",
             "clef",
             "fermata",
             "figured-bass",

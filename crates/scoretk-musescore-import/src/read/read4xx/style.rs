@@ -154,7 +154,7 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
 /// Lit un `<Style>` 4.x et complète les valeurs par défaut de `version`.
 #[cfg(test)]
 pub(super) fn read(element: &Element, version: MscVersion) -> StyleSettings {
-    let mut style = StyleSettings::for_version(version.major());
+    let mut style = StyleSettings::for_msc_version(version.as_u32());
     apply(element, &mut style, version);
     style
 }

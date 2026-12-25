@@ -138,6 +138,57 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             path.close();
             buf.fill_path(&path, ink);
         }
+        Geometry::Stroke {
+            start,
+            c1,
+            c2,
+            end,
+            width,
+        } => {
+            // Flatten the cubic into a thick polyline polygon (`TDraw::draw(
+            // const ChordLine*)`, `tdraw.cpp:1161-1172`).
+            let to_px = |point: (i32, i32)| {
+                Point::new(
+                    origin.x + to_pixels(point.0, staff_px),
+                    origin.y + to_pixels(point.1, staff_px),
+                )
+            };
+            let mut points = alloc::vec::Vec::with_capacity(17);
+            for step in 0..=16 {
+                points.push(to_px(cubic_point(start, c1, c2, end, step * 1024 / 16)));
+            }
+            let half = to_pixels(width, staff_px) / 2;
+            let mut left = alloc::vec::Vec::with_capacity(points.len());
+            let mut right = alloc::vec::Vec::with_capacity(points.len());
+            for index in 0..points.len() {
+                let previous = points[index.saturating_sub(1)];
+                let next = points[(index + 1).min(points.len() - 1)];
+                let (dx, dy) = (next.x - previous.x, next.y - previous.y);
+                let length =
+                    isqrt((i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)) as u64)
+                        .max(1) as i32;
+                let normal_x = -dy * half / length;
+                let normal_y = dx * half / length;
+                left.push(Point::new(
+                    points[index].x + normal_x,
+                    points[index].y + normal_y,
+                ));
+                right.push(Point::new(
+                    points[index].x - normal_x,
+                    points[index].y - normal_y,
+                ));
+            }
+            let mut path = Path::new();
+            path.move_to(left[0]);
+            for point in &left[1..] {
+                path.line_to(*point);
+            }
+            for point in right.iter().rev() {
+                path.line_to(*point);
+            }
+            path.close();
+            buf.fill_path(&path, ink);
+        }
         Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
             let Some(g) = GLYPHS.get(usize::from(glyph)) else {
                 return;
@@ -352,6 +403,19 @@ pub fn draw_display_list(list: &DisplayList, buf: &mut Gray8<'_>, origin: Point,
     for item in &list.items {
         draw_item(buf, item, origin, staff_px, 0);
     }
+}
+
+fn isqrt(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let mut x = n;
+    let mut y = x.div_ceil(2);
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    x
 }
 
 #[cfg(test)]

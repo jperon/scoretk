@@ -41,6 +41,8 @@ use scoretk_core::model::{Credit, CreditJustify, CreditStyle};
 use crate::layout::{text_cap_height, text_em, PageSpec};
 use crate::style::SP;
 
+mod paper;
+
 /// One drawn line of a credit, in page coordinates (1/1024 staff space).
 pub(crate) struct CreditLine {
     /// Styled glyph runs, advances and ink box of the line.
@@ -261,6 +263,9 @@ fn too_close(left: (i32, i32, i32), right: (i32, i32, i32)) -> bool {
 /// sharing an anchor are stacked on successive lines and the frame grows by
 /// the same amount.
 pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -> CreditLayout {
+    if spec.title_frame_margins.is_some() {
+        return paper::layout_credits(credits, spec, page);
+    }
     let mut blocks = build_blocks(credits, spec, page);
     if blocks.is_empty() {
         return CreditLayout {
@@ -274,7 +279,7 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
     let frame_bottom = top
         + spec
             .title_frame_height
-            .saturating_sub(spec.frame_system_distance);
+            .saturating_sub(spec.title_frame_bottom_gap);
 
     // Top-aligned credits flow downward from their preferred top, except a
     // text whose own style anchors it at the frame top (`Frame`,
@@ -445,7 +450,7 @@ pub(crate) fn title_frame_height(
         .map(|line| line.y + line.em)
         .max()
         .unwrap_or(spec.margin_top);
-    let required = (bottom - spec.margin_top + spec.frame_system_distance).max(0);
+    let required = (bottom - spec.margin_top + spec.title_frame_bottom_gap).max(0);
     // Port of `layout/layout.cpp` / `rendering/score/boxlayout.cpp` and
     // `pagelayout.cpp`: a VBox never clips its texts, it only keeps the
     // stored height when `boxAutoSize` is off (`boxlayout.cpp:115-126`).
