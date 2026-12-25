@@ -322,6 +322,10 @@ pub struct DisplayItem {
     /// staff, part and, for note-level items, the stable note identity.
     /// Stamped by `DisplayList::push` from the list's current context.
     pub source: SourceRef,
+    /// Left out of every skyline. `Autoplace::autoplaceMeasureElement`
+    /// (`autoplace.cpp:136-198`) only adds an item inside
+    /// `if (item->autoplace())`: a n-olet with `<autoplace>0` does not count.
+    pub skyline_ignored: bool,
 }
 
 impl DisplayItem {
@@ -335,6 +339,7 @@ impl DisplayItem {
                 mag: 1024,
             },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -348,6 +353,7 @@ impl DisplayItem {
                 mag: 1024,
             },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -360,6 +366,7 @@ impl DisplayItem {
             kind,
             geometry: Geometry::Glyph { glyph, x, y, mag },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -369,6 +376,7 @@ impl DisplayItem {
             kind,
             geometry: Geometry::Path { glyph, x, y, mag },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -377,6 +385,7 @@ impl DisplayItem {
             kind,
             geometry: Geometry::Rect { x, y, w, h },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -391,6 +400,7 @@ impl DisplayItem {
                 width,
             },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -427,6 +437,7 @@ impl DisplayItem {
                 italic,
             },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -441,6 +452,7 @@ impl DisplayItem {
                 sy,
             },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -450,6 +462,7 @@ impl DisplayItem {
             kind,
             geometry: Geometry::Curve(path),
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 
@@ -473,6 +486,7 @@ impl DisplayItem {
                 width,
             },
             source: SourceRef::none(),
+            skyline_ignored: false,
         }
     }
 

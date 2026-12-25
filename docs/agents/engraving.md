@@ -7780,9 +7780,11 @@ Règle (`src/measure_number_barline.rs`, `src/measure_number.rs`) :
   référence est bien à −2,000 sp (et le haut d'encre à ≈ −3,13 sp avec
   l'italique Edwin).
 - **Limites** : `Autoplace::autoplaceMeasureElement`
-  (`systemlayout.cpp:1280-1287`, `autoplace.cpp:128-200`) n'est toujours pas
-  porté : le dernier numéro de `repeat66` qui chevauche une volta reste
-  0,72 sp trop bas. Les polices de texte historiques (FreeSerif des styles
+  (`systemlayout.cpp:1280-1287`, `autoplace.cpp:128-200`) n'est pas encore
+  porté dans ce lot : le numéro 5 de `repeat66` reste 0,72 sp trop bas, et il
+  ne chevauche pas une volta mais le « 3x », `<endText>` d'une
+  `<Spanner type="TextLine">` invisible (`lineVisible` 0), cause corrigée au
+  § 124. Les polices de texte historiques (FreeSerif des styles
   1.x–3.01) ne sont pas embarquées : les nombres restent en Edwin, d'où
   l'écart de largeur des nombres à deux chiffres (`moonlight` « 11 ») et le
   demi-écart correspondant. Les largeurs de barres 3.x gardent les constantes
@@ -7828,10 +7830,117 @@ repeat66 mesure 2 (+0,101, position de la reprise initiale préexistante),
 repeat01 mesure 2 (+0,179, largeur/position de reprise 3.x préexistante) et
 moonlight « 11 » (−0,122, largeur de deux chiffres FreeSerif vs Edwin). En
 hauteur, tous les nombres sans autoplace sont à ±0,008 sp ; repeat66 « 5 »
-reste à +0,74 sp (volta, autoplace non porté). Tests unitaires :
+restait à +0,74 sp (texte `3x` d'une TextLine invisible, autoplace non porté
+dans ce lot ; voir § 124). Tests unitaires :
 `measure_number_barline.rs` (barre de référence arrière/avant, ancrage
 d'encre, collision sur portée à barre traversante) ; `measure_number_style.rs`
 et les tests de `layout.rs` inchangés.
+
+## 122. Cadre de titre : distances, marges et dernière mesure (engrave-title-box)
+
+### A. Distance entre un cadre et le système suivant
+
+Règle (`SystemLayout::minDistance`, `systemlayout.cpp:2900-2930`) :
+système → cadre `max(topGap, minBottom + paddingToNotationAbove)`
+(`:2915`), cadre → système `max(bottomGap, minTop + paddingToNotationBelow)`
+(`:2912`), cadre → cadre somme des gaps (`:2917-2924`). `paddingToNotationAbove`
+et `paddingToNotationBelow` sont deux champs de `StyleSettings`
+(`padding_to_notation_above_sp`, `padding_to_notation_below_sp`,
+`styledef.cpp:141-142`, 2 sp par défaut), lus/écrits par `style.rs` /
+`stylewrite.rs` et dans `style_round_trip.rs`. Mesuré avec MuseScore 4.7.4 :
+2 sp si la version du fichier est ≥ 4.60, **0 avant** (3.01, 4.00, 4.20, 4.40,
+4.50) ; une source sans version MuseScore (MusicXML, LilyPond…) garde 2 sp.
+Le C++ lu ne montre pas l'origine de ce 0 : `for_msc_version` le pose pour
+`version < 460` (`style_legacy.rs`), `read4xx` utilise désormais
+`for_msc_version(version)` et non `for_version(major)`. Les fichiers
+`legacy-style-defaults-v{1,2,3,302}.mss` ne portent pas les clés. Sonde
+`paddingToNotationAbove` : petit score deux mesures, note grave dans la
+première, `VBox` de 5 sp (`topGap` 1) après elle : distance système → cadre
++1,98 sp entre 3.01 et 4.60, soit le même seuil. Sonde `volta` : une volta
+au-dessus du premier système l'éloigne du cadre de 1,385 sp comme un tempo
+(`x_tempo`).
+
+`vertical_frames.rs` emploie `spec.padding_to_notation_above` (système →
+cadre) et `spec.padding_to_notation_below` (cadre → système) ; le cadre de
+titre unique (`vertical.rs`) emploie `spec.padding_to_notation_below`, et son
+`bottomGap` (`spec.title_frame_bottom_gap`, lu sur le `VBox` ou
+`frameSystemDistance` par défaut) remplace le style `frameSystemDistance`
+pour la distance au premier système (`minDistance`, `:2912`). La protection
+`descended_credits` garde ses 2 sp fixes (`style::PADDING_TO_NOTATION_BELOW`).
+`ignored_below_frame` (tempo et volta ignorés) était une mauvaise lecture de
+la marge nulle : supprimé avec `PageSpec::frame_skyline` et `set_min_tops`.
+
+Un n-olet `<autoplace>0` n'entre dans aucune skyline
+(`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:136-198` : l'ajout est
+dans `if (item->autoplace())`) : `DisplayItem::skyline_ignored` est posé sur
+la plage d'items d'un n-olet non automatique (`tuplet.rs`) et
+`layout::skyline_from_items` la saute, donc pour les écarts entre portées,
+systèmes et le cadre. `testTuplets8` page 1 : première portée à 22,669 sp =
+5,669 (marge 10 mm) + 10 (`VBox`) + 7 (`bottomGap`) sp, soit 7 sp exactement
+sous le cadre ; `min_top` retombe sous 6 sp (le crochet manuel à ~6,5 sp est
+ignoré). Limites : la règle autoplace n'est portée que pour les n-olets
+(seul item du modèle qui porte ce champ) ; écrans et tailles d'hôte
+héritent des paddings de la partition via `from_score_with_options`.
+
+### B. Marges du cadre de titre unique
+
+Règle (`TextLayout::layoutBaseTextBase1`, `textlayout.cpp:80-135`) : chaque
+texte d'un `VBox` est placé seul ; `yoff = topMargin` et
+`h = height - topMargin - bottomMargin`, aligné en bas il finit à
+`yoff + h` (`:88-97,111-119`), en haut à `yoff - bb.top()` (`:118-120`).
+Horizontalement `textHorizontalLayout` retire `leftMargin + rightMargin` de
+la largeur utile et décale de `leftMargin` (`:181-188`), le cadre ayant la
+largeur du système (`BoxLayout::layoutVBox`, `boxlayout.cpp:112-114`). Le
+décalage de style du sous-titre est `(0, 10 mm)` (`subTitleOffset`,
+`styledef.cpp:850-851`, `textstyle.cpp:78`) ; `styleValue` le multiplie par
+`DPMM` car le texte de cadre n'est pas spatium-dépendant
+(`engravingobject.cpp:791-793`).
+
+`credits/paper.rs` applique ces règles quand `PageSpec::title_frame_margins`
+est `Some` (cadre `VBox` de tête unique d'une page papier, renseigné par
+`PageSpec::from_score_plain`) : contenu entre marges, ancrage haut ou bas,
+centrage/alignement sur la largeur utile, décalage du sous-titre 10 mm.
+`credits.rs` garde l'ancien chemin pour l'écran (`spec.screen`), les tailles
+d'hôte (`options.page_width_px`/`height_px`/`measure_range`/
+`one_system_per_page`) et les cadres multiples. Mesures : `moonlight` et
+`layout_elements` (marges 5 mm) — titre 5 mm plus bas, compositeur 5 mm plus
+à gauche et 5 mm plus haut, parolier 5 mm plus à droite et plus haut,
+sous-titre 10 mm sous le haut du contenu ; `testTuplets8` sous-titre à
+19,99 mm de la page contre 20,013 mm en référence (l'ancien
+`title_em + 0,5 sp` le mettait à 18,64 mm). L'évitement de collision reste
+une protection à nous : sur papier il ne se déclenche que si les encres
+s'intersectent réellement (un écart positif, même < 0,5 em, ne pile plus) ;
+avec marges nulles et sans recouvrement le rendu papier est identique à
+l'ancien (hors décalage du sous-titre). Les textes à ancre propre (`Frame`,
+`instrument_excerpt`) restent à leur position de style.
+
+Limites : la police 3.x FreeSerif n'est pas embarquée ; les textes restent
+en Edwin et aux tailles de crédit par défaut 4.x (`CreditStyle` : titre
+22 pt au lieu de 24 pt avant 3.02, compositeur/parolier 10 pt au lieu de
+12 pt ; `StyleSettings::credit_font_size` n'est pas employé par le graveur),
+d'où les largeurs/hauteurs différentes (`testTuplets8` : haut du titre
+inchangé à 0,014 mm près, ligne de base et bas d'encre ~0,35–0,4 mm plus
+hauts, largeur du titre en Edwin). Le C++ `yoff = -bb.top()` aligne bien le
+haut d'encre comme ici : l'écart restant est une métrique de police. Les
+marges ne s'appliquent pas aux crédits des cadres multiples (chemin
+`vertical_frames.rs`), ni écran/tailles d'hôte.
+`boxAutoSize` et les autres `<offset>` de texte de cadre ne sont pas portés.
+
+### C. Dernière mesure serrée
+
+`breaking.rs` (`squeezable`) ne laisse la dernière mesure rejoindre le
+système par compression que si `PageSpec::squeeze_last_measure` est vrai :
+l'écran et une taille d'hôte (`page_width_px`/`page_height_px`,
+`one_system_per_page`) gardent l'écart historique, tandis que
+`PageSpec::from_score_plain` (papier) le met à faux pour suivre MuseScore
+(`SystemLayout::collectSystem` coupe dès que `curSysWidth > targetSystemWidth`,
+`systemlayout.cpp:206`) ; une `measure_range`, qui ne change pas le format de
+la page, suit la règle papier. Tests
+`a_final_measure_*` conservés pour l'écran, nouveau test papier :
+`change` page 1 coupe 7 mesures puis 1 (`tests/last_measure_squeeze.rs`).
+Limites : les deux passes de `squeezeSystemToFit` sur un système trop large
+restent inchangées ; seule la dernière mesure ne rejoint plus le système
+précédent sur papier.
 
 ## 123. Lignes d'accord : chutes, montées, plops et scoops (engrave-chord-lines)
 
@@ -7926,6 +8035,86 @@ Limites :
   la ligne ; un accord avec arpège utilise l'extension gauche de l'arpège.
 - Les tests sont dans `crates/scoretk-engrave/tests/chord_lines.rs` (quatre
   directions, écart avec le point, ligne supplémentaire, place prise).
+
+## 124. Numéros de mesure : autoplace vertical et ordre de placement (engrave-number-autoplace)
+
+Règle (`src/measure_number_placement.rs`, câblage dans `layout.rs` et
+`measure_number.rs`) :
+
+- **Ordre** (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1231-1362`) :
+  articulations, n-olets, liaisons, trilles, doigtés, points d'orgue, basse
+  chiffrée, nuances/expressions/soufflets, `allOtherSpanners` (lignes de texte),
+  PUIS les numéros de mesure (`:1280-1287`), puis `mmrRanges`, ottavas,
+  pédales, paroles, accords, textes de portée, changements d'instrument, textes
+  de système, voltas, repères, tempos, marques/sauts. Dans `place_directions`,
+  la passe 0 garde nuances, expressions (`FreeTextStyle::Expression`), points
+  d'orgue et soufflets avant les lignes de texte ; le numéro est placé juste
+  après `text_lines::place_system` et avant `lines::place_system`
+  (ottavas/pédales). Les accords, textes de portée/système et changements
+  d'instrument (passe 1) viennent après le numéro et les ottavas ; repères et
+  tempos restent en dernier (`:1328-1338`).
+- **Autoplace** (`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:128-200`) :
+  la forme du numéro est sa boîte d'encre de bloc de texte
+  (`TextLayout::layoutTextBlock` / `TextBlock::shape`, `textlayout.cpp:370-373`),
+  comparée à la skyline nord (au-dessus) ou sud (au-dessous) de sa portée. Avec
+  `d` la distance de `Skyline::minDistance` (`skyline.cpp:198-206`), si
+  `d > -minDistance` le numéro bouge de `d + minDistance`, négatif au-dessus ;
+  `minDistance = measureNumberMinDistance` (0,5 sp, `styledef.cpp:1220`,
+  `dom/measurenumber.cpp:37`, `autoplace.cpp:188`) `× staffMag`. Ici la forme et
+  la position sont encore non réduites par `staffMag` : `scale_staff_range`
+  multiplie la position et l'encre une seule fois en fin de portée, donc
+  `measure_number_min_distance` s'emploie non multiplié (ne pas réduire deux
+  fois). Comme dans `systemlayout.cpp:1285-1286`, la boîte du numéro entre dans
+  la skyline de sa portée pour les passes suivantes ; les numéros s'ignorent
+  entre eux (`itemsShouldIgnoreEachOther`, `autoplace.cpp:416-425`), donc ils
+  sont tous mesurés contre la skyline sans numéro puis ajoutés après la boucle.
+- **Lignes de texte** : `TLayout::layoutTextLineBaseSegment` ajoute chaque
+  texte comme la boîte serrée entière de son bloc (`tlayout.cpp:6034-6043`),
+  pas glyphe par glyphe ; `merge_text_line_runs` regroupe les glyphes de la
+  liste d'affichage en une boîte par ligne de texte pour la skyline de
+  mesure du numéro.
+- **Portées multiples** : chaque portée visible cible (`target_for_staff` :
+  première portée au-dessus, dernière au-dessous, toutes pour
+  `OnAllStaves`, au-dessous pour `measureNumberBelow`) place ses numéros
+  pendant sa propre passe ; chacun entre dans la skyline de **sa** portée, et
+  compte une seule fois dans `all_skylines`/`vertical.rs` (plus de report de
+  tout le préfixe système sur la première portée). La source reste
+  `SourceRef::system` (`DisplayList::set_system` sur une liste temporaire)
+  pour que le SVG garde les mêmes attributs.
+
+**État antérieur** (établi avant ce changement) : `measure_number::place_system`
+émettait tous les numéros dans le préfixe du système, avant `staff_start`. Les
+passes suivantes ne les voyaient **que** par `if position == 0 { base.merge(
+skyline_from_items(&out.items[system_start..staff_start])) }` : la première
+portée les voyait tous dès le début des directions (y compris les numéros
+sous-portée ou destinés à une autre portée), les autres portées jamais, et
+`ink_base` (lignes de texte) ne les voyait pas. Les skylines finales
+n'ajoutaient ce préfixe qu'à la première portée : les numéros d'une autre
+portée ou au-dessous étaient comptés sur la portée 1 pour l'espacement
+vertical.
+
+Mesures (sp, depuis le début de la portée et la première ligne ; référence
+4.7.4 / avant / après, `repeat66` page 1, les deux systèmes) : numéros 1 à 4
+inchangés (ex. n° 1 : x 0,007 / -3,137 / -2,007 en haut et bas ; n° 2 x
+23,816, etc.) ; numéro 5 : x 77,111 inchangé, haut −3,867 / −3,127 / −3,853,
+base −2,719 / −1,980 / −2,705 (ligne de base du texte −2,726 ; écart d'encre
+résiduel 0,014 sp dû à la position de la ligne de texte, 0,009 sp plus basse
+que la référence). Témoins sans obstacle (`repeat01`, `beamStemDir`,
+`moonlight`, `testNoteheads2`) : lignes de base à −2,000 sp relatives à la
+portée, positions inchangées ; `barline01` et `testExcludeInvisibleElements`
+ont le même multiset d'éléments SVG avant/après (seul l'ordre change : les
+numéros sont émis pendant la passe de leur portée au lieu du préfixe système).
+Contrôles : `measure_number_style` (6), `mmrest_number_between_staves` (1),
+`rehearsal_marks` (16) passent ; nouveaux tests
+`crates/scoretk-engrave/tests/measure_number_autoplace.rs` (numéro repoussé
+par une ligne de texte, numéro sans obstacle sur sa ligne de base, texte de
+portée placé après qui évite le numéro).
+
+Limites : les accords et textes de portée/système restent placés avant les
+paroles dans notre flux (MuseScore les place après `layoutLyrics`) ; les
+repères/voltas gardent la passe tardive déjà en place. `itemsShouldIgnoreEachOther`
+n'est appliquée que par l'équivalence « numéros sans numéro dans la skyline »
+(pas de chaîne de snapping pour un numéro, aucun autre type ignoré).
 
 ## 126. Fins de lignes sur un silence de plusieurs mesures (engrave-mmrest-line-ends, 2026-12-25)
 

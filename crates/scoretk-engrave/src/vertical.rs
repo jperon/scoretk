@@ -74,7 +74,7 @@ fn page_gaps(
                 // `m_fixedHeight` set (`pagelayout.cpp:666`,
                 // `verticalgapdata.cpp:38-40`).
                 let fixed = if page == 0 && spec.title_frame_height > 0 {
-                    spec.frame_system_distance
+                    spec.title_frame_bottom_gap
                 } else {
                     spec.staff_upper_border
                 };
@@ -267,8 +267,8 @@ pub fn apply_skylines(
                     .iter()
                     .find(|system| system.page == page)
                     .map_or(0, |system| system.y);
-                let mut extra = (-top.north().max() + crate::style::PADDING_TO_NOTATION_BELOW
-                    - spec.frame_system_distance)
+                let mut extra = (-top.north().max() + spec.padding_to_notation_below
+                    - spec.title_frame_bottom_gap)
                     .max(0);
                 // A bottom credit pushed under the subtitle overflows the
                 // frame. Only the ink horizontally under its box constrains

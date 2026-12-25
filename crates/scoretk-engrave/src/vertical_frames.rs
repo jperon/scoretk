@@ -39,13 +39,9 @@ use crate::display::{DisplayList, ItemKind};
 use crate::layout::PageSpec;
 use crate::options::EngraveOptions;
 use crate::rich_text::{EDWIN_ASCENT, EDWIN_DESCENT, EDWIN_LINE_SPACING};
-use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
 use crate::style::SP;
 
-/// `paddingToNotationAbove` and `paddingToNotationBelow`
-/// (`styledef.cpp:141-142`).
-const PADDING_TO_NOTATION: i32 = 2 * SP;
 /// The spatium of the leading title frame, which does not follow the score's
 /// (`Box::absoluteFromSpatium`, `sizeIsSpatiumDependent`): 5 points.
 const DEFAULT_SPATIUM_MM: f64 = 5.0 * 25.4 / 72.0;
@@ -345,9 +341,14 @@ impl Cursor {
             };
             return self.system(spec, ink, spec.min_system_distance);
         }
+        // `SystemLayout::minDistance` (`systemlayout.cpp:2911-2916`):
+        // a system followed by a frame clears `top->minBottom()` by the
+        // frame's `paddingToNotationAbove`.
         let distance = self.previous.map(|previous| match previous {
             Previous::Frame(gap) => gap + frame.top_gap,
-            Previous::System(min_bottom) => frame.top_gap.max(min_bottom + PADDING_TO_NOTATION),
+            Previous::System(min_bottom) => frame
+                .top_gap
+                .max(min_bottom + spec.padding_to_notation_above),
         });
         let end = spec.page_bottom(self.page);
         let y = match distance {
@@ -372,8 +373,11 @@ impl Cursor {
         // to the first system's distance (`:199-201`).
         let extra = spec.header_extra(self.page);
         let first = spec.staff_upper_border.max(ink.min_top + extra);
+        // `SystemLayout::minDistance` (`systemlayout.cpp:2911-2912`): a
+        // frame followed by a system clears `bottom->minTop()` by the frame's
+        // `paddingToNotationBelow`.
         let distance = self.previous.map(|previous| match previous {
-            Previous::Frame(gap) => gap.max(ink.min_top + PADDING_TO_NOTATION),
+            Previous::Frame(gap) => gap.max(ink.min_top + spec.padding_to_notation_below),
             Previous::System(_) => gap,
         });
         let clearance = ink.min_bottom.max(spec.staff_lower_border);
@@ -428,34 +432,6 @@ pub(crate) fn gap_above(
         stretched = frame.empty.then_some(cursor.bottom);
     }
     Some(stretched)
-}
-
-/// The items that do not push a system away from the frame above it.
-/// Measured on MuseScore 4.7.4: its distance (`systemlayout.cpp:2911-2913`)
-/// is the same with or without a tempo or a volta above the staff.
-pub(crate) fn ignored_below_frame(kind: ItemKind) -> bool {
-    matches!(kind, ItemKind::Tempo | ItemKind::Volta)
-}
-
-/// Replaces `min_top` of the systems that stand below a frame, from the
-/// skylines built without [`ignored_below_frame`].
-pub(crate) fn set_min_tops(
-    systems: &mut [SystemPlan],
-    spec: &PageSpec,
-    skylines: &[Vec<Vec<Skyline>>],
-    pages: &[PageRange],
-) {
-    for (page, range) in skylines.iter().zip(pages) {
-        for (offset, staffs) in page.iter().enumerate() {
-            let index = range.first + offset;
-            if !separated(spec, systems, index) {
-                continue;
-            }
-            if let (Some(system), Some(first)) = (systems.get_mut(index), staffs.first()) {
-                system.min_top = (-first.north().max()).max(0);
-            }
-        }
-    }
 }
 
 /// Assigns the pages and positions of the systems around the frames.

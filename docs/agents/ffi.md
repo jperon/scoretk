@@ -197,7 +197,10 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `1afcb530a2ee3013`; it changed from
+seed. The expected checksum is now `eaad2ff7580b32c1`; it changed from
+`1afcb530a2ee3013` with the distance between the title frame and the first
+staff (`docs/agents/engraving.md` § 122; page 0 checked on the image, not
+re-run on a device). Before that it was `1afcb530a2ee3013`, changed from
 `67c85884afa6b280` with the engraving batches of `docs/agents/engraving.md`
 § 111 to § 119, vertical spread gaps, bar and clef widths included (page 0 checked on the
 image; not re-run on a device). Before that it was `67c85884afa6b280`, changed

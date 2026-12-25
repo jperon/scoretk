@@ -32,7 +32,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     AlignH, BeamMode, ClefType, Credit, LyricsSyllabic, MeasureNumberPlacement, Placement,
-    RaggedLines, RehearsalFrame, Score, StemDirection,
+    RaggedLines, RehearsalFrame, Score, StemDirection, VerticalFrameKind,
 };
 use scoretk_smufl::{
     anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, text_symbol,
@@ -102,6 +102,27 @@ pub struct PageSpec {
     /// Height of the first-page VBox plus `frameSystemDistance` (7 sp),
     /// added above the first system. Zero when the score has no title frame.
     pub title_frame_height: i32,
+    /// Gap between the leading title `VBox` and the first system: the frame's
+    /// `<bottomGap>` (`dom/box.cpp:187`, used by `systemlayout.cpp:2911`)
+    /// when one is set, otherwise `frameSystemDistance`.
+    pub title_frame_bottom_gap: i32,
+    /// Margins of the leading title `VBox`, in millimetres. `Some` only on a
+    /// print page whose single title frame comes from a MuseScore `VBox`;
+    /// screen geometries and host page sizes keep `None` (historical layout).
+    pub title_frame_margins: Option<crate::frame_margins::FrameMargins>,
+    /// `paddingToNotationAbove` (`styledef.cpp:141`), between a system and a
+    /// following vertical frame. Zero for MuseScore files older than 4.60
+    /// (measured).
+    pub padding_to_notation_above: i32,
+    /// `paddingToNotationBelow` (`styledef.cpp:142`), between a vertical
+    /// frame and the following system. Zero for MuseScore files older than
+    /// 4.60 (measured).
+    pub padding_to_notation_below: i32,
+    /// Whether the last measure of the piece may join the previous system by
+    /// compression. True on screen and host page sizes (historical), false on
+    /// print pages, which cut as soon as the width exceeds
+    /// (`systemlayout.cpp:206`).
+    pub squeeze_last_measure: bool,
     /// Bottom-aligned title-frame credits that the credit layout moved below
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
@@ -116,8 +137,6 @@ pub struct PageSpec {
     /// Page headers and footers, when the `header_footer` engraving option
     /// is on and the page is in page mode.
     pub header_footer: Option<crate::header_footer::HeaderFooter>,
-    /// Build the skylines that space a system from the frame above it.
-    pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
     pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
@@ -379,11 +398,15 @@ impl Default for PageSpec {
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
             title_frame_height: 0,
+            title_frame_bottom_gap: 7 * SP,
+            title_frame_margins: None,
+            padding_to_notation_above: 2 * SP,
+            padding_to_notation_below: 2 * SP,
+            squeeze_last_measure: true,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
             header_footer: None,
-            frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
             staff_distance: 6656,
@@ -516,6 +539,19 @@ impl PageSpec {
         score: &Score,
         options: &crate::options::EngraveOptions,
     ) -> Self {
+        // Same gate as `vertical_frames::applies` for the options that turn
+        // the page into a screen or a host-sized page rather than the print
+        // page. Host geometries keep their historical title layout.
+        let host = options.page_width_px.is_some()
+            || options.page_height_px.is_some()
+            || options.measure_range.is_some()
+            || options.one_system_per_page;
+        // The last-measure squeeze follows the page format only: it stays for
+        // a host page size, the screen and `one_system_per_page`; a measure
+        // range alone keeps the print rule (`systemlayout.cpp:206`).
+        let squeeze_host = options.page_width_px.is_some()
+            || options.page_height_px.is_some()
+            || options.one_system_per_page;
         if options.page_width_px.is_none()
             && options.page_height_px.is_none()
             && options.scale == 1.0
@@ -526,7 +562,14 @@ impl PageSpec {
             && options.syllabic_beams
             && options.transpose_semitones == 0
         {
-            return Self::from_score_plain(score);
+            let mut spec = Self::from_score_plain(score);
+            if host {
+                spec.title_frame_margins = None;
+            }
+            if squeeze_host {
+                spec.squeeze_last_measure = true;
+            }
+            return spec;
         }
         let print = Self::from_score_plain(score);
         // Host values are bounded before any arithmetic sees them.
@@ -598,8 +641,17 @@ impl PageSpec {
         }
         spec.syllabic_beams = options.syllabic_beams;
         spec.title_frame_height = print.title_frame_height;
+        spec.title_frame_bottom_gap = print.title_frame_bottom_gap;
+        spec.padding_to_notation_above = print.padding_to_notation_above;
+        spec.padding_to_notation_below = print.padding_to_notation_below;
         spec.credit_bold_runs = print.credit_bold_runs;
         spec.ragged_lines = print.ragged_lines;
+        if host || spec.screen {
+            spec.title_frame_margins = None;
+        }
+        if squeeze_host || spec.screen {
+            spec.squeeze_last_measure = true;
+        }
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
             .clamp(0.0, 1.0);
@@ -614,6 +666,26 @@ impl PageSpec {
         let left = style.page_odd_left_margin_in * 25.4;
         let top = style.page_odd_top_margin_in * 25.4;
         let bottom = style.page_odd_bottom_margin_in * 25.4;
+        // The margins and bottom gap of the leading title `VBox`
+        // (`systemlayout.cpp:2911`) only apply to the single title-frame path
+        // (`credits.rs`, `vertical.rs`); a score with several frames lays each
+        // one out in `vertical_frames.rs`.
+        let title_frame = match score.engraving.vertical_frames.as_slice() {
+            [frame] if frame.measure == 0 && frame.kind == VerticalFrameKind::Vertical => {
+                Some(frame)
+            }
+            _ => None,
+        };
+        let title_frame_margins = title_frame.map(|frame| crate::frame_margins::FrameMargins {
+            left: frame.left_margin,
+            right: frame.right_margin,
+            top: frame.top_margin,
+            bottom: frame.bottom_margin,
+        });
+        let title_frame_bottom_gap = (title_frame
+            .and_then(|frame| frame.bottom_gap)
+            .unwrap_or(style.frame_system_distance_sp)
+            * f64::from(SP)) as i32;
         Self {
             printable_width: to_fixed(style.page_printable_width_in * 25.4),
             margin_left: to_fixed(left),
@@ -732,9 +804,14 @@ impl PageSpec {
                 .filter(|credit| credit.page == 1)
                 .map(|credit| (credit.vbox_height * SP as f64) as i32)
                 .max()
-                .map_or(0, |height| {
-                    height + (style.frame_system_distance_sp * SP as f64) as i32
-                }),
+                .map_or(0, |height| height + title_frame_bottom_gap),
+            title_frame_bottom_gap,
+            title_frame_margins,
+            padding_to_notation_above: (style.padding_to_notation_above_sp * SP as f64).round()
+                as i32,
+            padding_to_notation_below: (style.padding_to_notation_below_sp * SP as f64).round()
+                as i32,
+            squeeze_last_measure: false,
             text_scale: 1.0,
             user_text_scale: 1.0,
             notation_text_scale: 1.0,
@@ -781,7 +858,6 @@ impl PageSpec {
             placed_frames: Vec::new(),
             screen: false,
             header_footer: None,
-            frame_skyline: false,
         }
     }
 
@@ -4308,7 +4384,10 @@ pub(crate) fn skyline_from_items(
         if !include_lyrics && item.kind == ItemKind::Lyrics {
             continue;
         }
-        if spec.frame_skyline && crate::vertical_frames::ignored_below_frame(item.kind) {
+        // `Autoplace::autoplaceMeasureElement` (`autoplace.cpp:136-198`)
+        // only adds an item to the skyline inside `if (item->autoplace())`:
+        // a n-olet with `<autoplace>0` stays out of every skyline.
+        if item.skyline_ignored {
             continue;
         }
         // Choir brackets, piano braces and instrument names are drawn by
@@ -4838,6 +4917,10 @@ fn place_directions(
     staff_mag: i32,
     staff_start: usize,
     phase: DirectionPhase,
+    measure_numbers: Option<(
+        &crate::measure_number::MeasureNumberLayout<'_>,
+        crate::measure_number_placement::StaffTarget,
+    )>,
 ) -> Vec<crate::snapping::Node> {
     // Most text families go through `text_font_em`: with cantus' `lyricSize`
     // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
@@ -5000,17 +5083,30 @@ fn place_directions(
     let pass = |&(measure, index): &(usize, usize)| {
         let atom = &atoms[system.first + measure];
         let direction = &atom.directions[index];
+        let shares_tempo = atom.directions.iter().any(|other| {
+            other.segment == direction.segment && matches!(other.kind, DirectionKind::Tempo { .. })
+        });
         match &direction.kind {
+            // `SystemLayout::layoutSystemElements` (`systemlayout.cpp:1269-
+            // 1276`): figured bass and the dynamics/expressions/hairpins pass
+            // come before the text lines, measure numbers and ottavas.
             DirectionKind::FiguredBass(..) => -1,
-            DirectionKind::Tempo { .. } => 1,
-            DirectionKind::RehearsalMark { .. }
-                if !atom.directions.iter().any(|other| {
-                    other.segment == direction.segment
-                        && matches!(other.kind, DirectionKind::Tempo { .. })
-                }) =>
-            {
-                2
-            }
+            DirectionKind::StaffText {
+                style: FreeTextStyle::Expression,
+                ..
+            } => 0,
+            // Harmonies (chord symbols), staff/system texts and instrument
+            // changes follow the measure numbers and ottavas
+            // (`systemlayout.cpp:1305-1326`), so they see their shapes.
+            DirectionKind::Harmony { .. }
+            | DirectionKind::InstrumentChange { .. }
+            | DirectionKind::StaffText { .. } => 1,
+            // A rehearsal mark sharing a tempo's segment is laid out first so
+            // `layoutTempoText` can place the tempo beside it
+            // (`tlayout.cpp:5580-5598`); it still follows the measure numbers.
+            DirectionKind::RehearsalMark { .. } if shares_tempo => 1,
+            DirectionKind::Tempo { .. } => 2,
+            DirectionKind::RehearsalMark { .. } => 3,
             _ => 0,
         }
     };
@@ -5066,6 +5162,7 @@ fn place_directions(
     }
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     let mut snapped_nodes = Vec::new();
+    let mut drawn_text_lines: Option<core::ops::Range<usize>> = None;
     // The end of the list is a step of its own, for a system without tempo.
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
         if phase != DirectionPhase::AfterVolta && at == lines_at {
@@ -5113,7 +5210,39 @@ fn place_directions(
                     .collect();
                 text_skyline.merge(skyline_from_items(&placed, out, y, spec, true));
                 let drawn = crate::text_lines::place_system(out, &hairpin_page, &text_skyline);
-                base.merge(skyline_from_items(&out.items[drawn], out, y, spec, true));
+                base.merge(skyline_from_items(
+                    &out.items[drawn.clone()],
+                    out,
+                    y,
+                    spec,
+                    true,
+                ));
+                drawn_text_lines = Some(drawn);
+            }
+            // Measure numbers follow the text lines (`systemlayout.cpp:1280-
+            // 1287`) and join their own staff's skyline before ottavas/pedals,
+            // lyrics, harmonies, texts and voltas.
+            if phase != DirectionPhase::AfterVolta {
+                if let Some((numbers, target)) = measure_numbers {
+                    let mut number_skyline = base.clone();
+                    if let Some(range) = drawn_text_lines.as_ref() {
+                        crate::measure_number_placement::merge_text_line_runs(
+                            &mut number_skyline,
+                            &out.items[range.clone()],
+                            out,
+                            y,
+                        );
+                    }
+                    crate::measure_number_placement::place_staff(
+                        out,
+                        numbers,
+                        target,
+                        y,
+                        staff_mag,
+                        &number_skyline,
+                        &mut base,
+                    );
+                }
             }
             // Ottavas and pedals follow the hairpins of the whole system
             // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294`).
@@ -5934,21 +6063,19 @@ pub fn build_page_with_skylines(
         // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
         // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
         // `measurenumberlayout.cpp:33-118`): style rules select every shown
-        // measure of the system and place it over its own measure.
-        crate::measure_number::place_system(
-            &mut out,
-            &crate::measure_number::MeasureNumberLayout {
-                atoms: &atoms[0],
-                system,
-                grids: &grids,
-                spec,
-                staffs,
-                visible,
-                left,
-                sy,
-                start_repeat_left: common_start_repeat,
-            },
-        );
+        // measure of the system; each staff's numbers are placed during its
+        // own pass, after its text lines (`systemlayout.cpp:1278-1287`).
+        let measure_numbers = crate::measure_number::MeasureNumberLayout {
+            atoms: &atoms[0],
+            system,
+            grids: &grids,
+            spec,
+            staffs,
+            visible,
+            left,
+            system_index,
+            start_repeat_left: common_start_repeat,
+        };
         // Decor is defined on the score's staves, not on this system's
         // visible subset: a bracket or spanning bar line whose carrier staff
         // is condensed still belongs to the group of the remaining staves.
@@ -6351,10 +6478,9 @@ pub fn build_page_with_skylines(
             // Staff ink without the system prefix, for text lines: MuseScore
             // lays them out before the measure numbers (`systemlayout.cpp:1278`).
             let ink_base = base.clone();
-            // The measure number is a system-level item drawn before the
-            // staves. It must join the first staff's north skyline: the
-            // framed rehearsal mark of that staff is autoplaced against it
-            // (`autoplace.cpp:75-119`), as in MuseScore 4.7.4.
+            // Items emitted before the first staff (brackets, instrument
+            // names, initial bar line) join its skyline; measure numbers are
+            // now placed on their own staff with it, after the text lines.
             if position == 0 {
                 base.merge(skyline_from_items(
                     &out.items[system_start..staff_start],
@@ -6368,6 +6494,8 @@ pub fn build_page_with_skylines(
                 && atoms[0][system.first..system.first + system.count]
                     .iter()
                     .any(|atom| !atom.voltas.is_empty());
+            let number_target = crate::measure_number::target_for_staff(spec, visible, position)
+                .map(|below| crate::measure_number_placement::StaffTarget { position, below });
             let nodes = place_directions(
                 &mut out,
                 staff_atoms,
@@ -6388,6 +6516,7 @@ pub fn build_page_with_skylines(
                 } else {
                     DirectionPhase::All
                 },
+                number_target.map(|target| (&measure_numbers, target)),
             );
             staff_nodes.push(nodes);
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
@@ -6547,6 +6676,7 @@ pub fn build_page_with_skylines(
                     staff_mag,
                     staff_start,
                     DirectionPhase::AfterVolta,
+                    None,
                 );
                 if let Some(nodes) = staff_nodes.last_mut() {
                     nodes.extend(late_nodes);
