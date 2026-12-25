@@ -7926,3 +7926,117 @@ Limites :
   la ligne ; un accord avec arpège utilise l'extension gauche de l'arpège.
 - Les tests sont dans `crates/scoretk-engrave/tests/chord_lines.rs` (quatre
   directions, écart avec le point, ligne supplémentaire, place prise).
+
+## 125. Note auxiliaire des trilles (`engrave-trill-cue-note`)
+
+Règle, sources `dom/ornament.cpp:242-249,367-435` (`showCueNote`,
+`updateCueNote`), `rendering/score/tlayout.cpp:4230-4268`
+(`TLayout::layoutOrnamentCueNote`), `parenthesislayout.cpp:89-172,280-334,
+420-475` (`layoutParentheses`, `createPathAndShape`, `setChordValues`),
+`chordlayout.cpp:1287-1360,3352-3469` (`updateLedgerLines`, `fillShape`),
+`horizontalspacing.cpp:1216-1276,1438-1465,1614-1648`
+(`minHorizontalDistance`, `computePadding`, `computeKerning`),
+`paddingtable.cpp:300-343`, `dom/segment.cpp:2741-2756`,
+`systemlayout.cpp:1669-1724` et `rw/read460/tread.cpp:1907-1940,4642-4648`,
+`rw/write/twrite.cpp:725-748` de MuseScore Studio 4.7.4 (tag v4.7.4). Code :
+`crates/scoretk-engrave/src/trill_cue_note.rs` (nouveau), câblage
+`atoms.rs`, `layout.rs`, `display.rs` (`ItemKind::Parenthesis`), `omitted.rs`,
+`lib.rs` ; modèle et lecture/écriture dans le commit précédent
+(`Trill::ornament`, `TrillCueNote`, `StyleSettings::trill_always_show_cue_note`).
+Tests : `crates/scoretk-engrave/tests/trill_cue_note.rs`.
+
+- **Affichage.** `Trill::shows_cue_note(style.trill_always_show_cue_note)`
+  reproduit `Ornament::showCueNote()` : en `Auto`, la note auxiliaire n'est
+  montrée que si l'intervalle n'est pas une seconde, ou si le style
+  `trillAlwaysShowCueNote` et le choix complet d'intervalle sont réunis ; `On`
+  l'impose, `Off` la cache. Seuls les trilles réellement tracés
+  (`TrillLine`, `PrallPrallLine`) et visibles sont concernés. La note
+  auxiliaire n'est jamais inventée : le modèle ne la garde que si le fichier
+  porte `<Ornament><Chord>` ; sans ce `<Chord>`, rien n'est dessiné et
+  `omitted_elements` reporte `trill-cue-note` si l'ornement demande pourtant
+  son affichage.
+- **Tracé de la note auxiliaire.** Tête noire de quarter à
+  `smallNoteMag` 0,7 (`717/1024`), sans hampe ni drapeau ; son altération
+  éventuelle (visible) est placée par `Accidentals::positions` comme une
+  altération seule de cette petite note ; ses lignes supplémentaires suivent
+  `ChordLayout::updateLedgerLines` (largeur `headWidth + 2 ×
+  ledgerLineLength`, épaisseur `ledgerLineWidth`, échelle 0,7). Si elle est
+  parenthésée, `ParenthesisLayout::setChordValues` donne `startY = top −
+  0,25 sp × mag`, `height = height(head) + 0,5 sp × mag`,
+  `midPointThickness = min(0,2 sp, H^0,33 (sp/sp0)^0,67 mag)` et
+  `shoulderWidth = max(0,25 sp mag, 0,2 H^0,95 mag^0,1)` (en unités internes
+  1200 dpi, `sp0 = 1,75 mm × DPMM`, `sp = spatium_mm × DPMM`). Le chemin est
+  la cubique `M start C c1 c2 end C back2 back1 start` avec les contrôles
+  décalés de `shoulder ± mid` ; la forme d'espacement est celle de
+  `createPathAndShape` : `round(2 H_sp)` boîtes (bornées 3 à 10), paramètre
+  `sin²(π/2 · i/nb)`, épaisseur `(1 − 2|0,5 − p|) · 2 mid` lorsque la boîte
+  est plus étroite. Les deux parenthèses sont placées par
+  `minHorizontalDistance` contre la forme de la tête, de l'altération et des
+  lignes supplémentaires, puis la droite contre la gauche.
+- **Placement et espacement.** La note auxiliaire est attachée à l'événement
+  du début du trille (même tick et même piste) ; sa forme est comparée à
+  chaque accord du segment (`layoutOrnamentCueNote`) puis ajoutée à la forme
+  du segment (`segment_profile`) pour que `minHorizontalDistance` pousse le
+  segment suivant. Les paires note/note, note/hampe et hampe/hampe de même
+  voix sont `NON_KERNING` ; les parenthèses utilisent
+  `NoteParenPaddingTable` (`parenBefore`/`parenAfter`) et les paires
+  ordinaires la table `PaddingTable` (0,35 sp note/accident, 0,33 sp
+  note/ligne, etc.), avec moyenne des magnitudes et plancher 0,1 sp.
+  L'accord de la note auxiliaire n'ayant pas de hampe, seule sa tête, son
+  altération, ses parenthèses et ses lignes supplémentaires entrent dans la
+  forme.
+- **Skyline.** La parenthèse émise avant la construction des skylines utilise
+  `curve_shape::boxes` (comme les liaisons) pour son empreinte verticale,
+  au lieu de la boîte des contrôles ; la tête, l'altération et les lignes
+  supplémentaires y entrent par leurs `DisplayItem`. Sur
+  `copypaste_parts.mscx`, la ligne supérieure de portée tombe ainsi à
+  0,00004 sp près de la référence 4.7.4.
+- **Mesures sur `copypaste_parts.mscx`, mesure 2 (page 1).** Origine de la
+  tête principale = 0 ; positions x en sp, référence MuseScore 4.7.4 entre
+  parenthèses et nous :
+
+  | élément | référence | nous | écart |
+  |---|---|---:|---:|
+  | tête auxiliaire | 2,9464 | 2,9424 | −0,0040 |
+  | altération auxiliaire | 1,9061 | 1,9043 | −0,0018 |
+  | parenthèse gauche (départ) | 1,6961 | 1,6953 | −0,0008 |
+  | parenthèse droite (départ) | 4,2178 | 4,2129 | −0,0049 |
+  | ligne supplémentaire gauche | 2,7154 | 2,7119 | −0,0035 |
+  | ligne supplémentaire droite | 4,0876 | 4,0840 | −0,0036 |
+  | note suivante (bord gauche) | 4,6300 | 4,6260 | −0,0041 |
+
+  Tous les écarts x sont ≤ 0,005 sp (seuil demandé 0,1 sp). En y, la tête
+  auxiliaire est à −5,0005 sp (référence −5,0000), le haut et le bas des
+  parenthèses à −5,5444 et −4,5522 sp (référence −5,5444 et −4,5522), et les
+  lignes supplémentaires sont centrées sur leur ligne à 0,0001 sp près.
+  `copypaste_parts` avant/après change bien la mesure (la note suivante est
+  poussée de 0,853 sp par rapport à notre sortie sans note auxiliaire) ;
+  `layout_elements`, `moonlight`, `signe-ornements` et `changevisibility`
+  (page 1, SVG par défaut) restent identiques octet pour octet avant/après.
+
+Limites :
+
+- La note auxiliaire est une seule note (`<Chord><Note>` du fichier) ; les
+  accords auxiliaires à plusieurs notes, `<upperNote>` et
+  `<ornamentShowCueNote>` hors des trois modes lus ne sont pas étendus. Un
+  trille sans `<Ornament>` ne montre rien et n'est pas reporté ; un ornement
+  présent qui demande la note sans `<Chord>` est reporté `trill-cue-note`.
+- La parenthèse est dessinée comme un chemin rempli (`Geometry::Curve`) sans
+  le trait arrondi de largeur 2,89 unités page que MuseScore ajoute autour
+  du chemin ; la silhouette d'espacement et de skyline est en revanche celle
+  des boîtes échantillonnées.
+- Le recentrage des deux parenthèses lorsque la forme entourée est plus
+  étroite que `parenthesis → parenthesis` (`parenthesislayout.cpp:142-170`)
+  n'est pas porté ; pour une note auxiliaire, la tête seule (≈ 0,91 sp) est
+  déjà plus large que le padding interne (0,70 sp), donc le cas ne se
+  présente pas sur les têtes prises en charge.
+- L'espacement exact de la forme de la note auxiliaire s'applique aux accords
+  du segment suivant (`staff_move == 0`, hors grâces) ; les silences et les
+  accords déplacés sur une autre portée ne sont pas comparés à cette forme
+  comme le ferait `Segment::staffShape`, et le placement contre les autres
+  accords du même segment reprend les formes locales des accords sans leurs
+  décalages de collision.
+- Les tests de `crates/scoretk-engrave/tests/trill_cue_note.rs` couvrent la
+  tierce dessinée et la note suivante poussée, la seconde cachée en `Auto`,
+  `Off`, `On` sur une seconde et le signalement d'une note auxiliaire
+  absente.

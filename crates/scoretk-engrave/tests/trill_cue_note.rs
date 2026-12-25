@@ -102,7 +102,7 @@ fn shown_page(ornament: TrillOrnament) -> DisplayList {
 }
 
 #[test]
-fn a_terce_draws_the_cue_head_accidental_and_parentheses() {
+fn a_terce_draws_the_cue_head_accidental_and_parentheses_and_pushes_the_next_note() {
     let shown = shown_page(ornament(
         TrillCueNoteShow::Auto,
         Some(sharp_cue()),
@@ -117,13 +117,21 @@ fn a_terce_draws_the_cue_head_accidental_and_parentheses() {
     assert_eq!(heads.len(), base.len() + 1, "cue head drawn");
     assert_eq!(base.len(), 4);
 
-    // The main note does not move; the small cue head follows it.
+    // The main note does not move; the small cue head follows it and the next
+    // whole-size note is pushed right by the cue shape (parenthesis included).
     assert_eq!(heads[0].0, base[0].0, "main head");
     let cue = heads[1];
+    let next = heads[2];
     assert!(
         cue.0 > heads[0].2,
         "cue head {cue:?} after main {:?}",
         heads[0]
+    );
+    assert!(
+        next.0 > base[1].0 + scoretk_engrave::style::SP / 10,
+        "next note {} vs baseline {} (cue {cue:?})",
+        next.0,
+        base[1].0
     );
     assert!(
         (cue.2 - cue.0) < (heads[0].2 - heads[0].0) * 4 / 5,

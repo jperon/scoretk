@@ -4337,12 +4337,15 @@ pub(crate) fn skyline_from_items(
         {
             continue;
         }
-        // A slur or a tie enters the skyline with the composite shape of its
-        // curve, not with the box of its control points. The only other
-        // curves, the rings of a niente hairpin tip, keep their box: it lies
-        // inside the box of the hairpin's strokes, which is all
-        // `TLayout::layoutHairpinSegment` gives a skyline.
-        if let (ItemKind::Slur | ItemKind::Tie, Geometry::Curve(path)) = (item.kind, item.geometry)
+        // A slur, a tie or a parenthesis enters the skyline with the
+        // composite shape of its curve, not with the box of its control
+        // points (`ParenthesisLayout::createPathAndShape`,
+        // `parenthesislayout.cpp:313-334`). The only other curves, the rings
+        // of a niente hairpin tip, keep their box: it lies inside the box of
+        // the hairpin's strokes, which is all `TLayout::layoutHairpinSegment`
+        // gives a skyline.
+        if let (ItemKind::Slur | ItemKind::Tie | ItemKind::Parenthesis, Geometry::Curve(path)) =
+            (item.kind, item.geometry)
         {
             for (x0, y0, x1, y1) in crate::curve_shape::boxes(path) {
                 skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, 0);

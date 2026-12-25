@@ -730,6 +730,31 @@ pub(crate) fn layout_cue(
     }
 }
 
+/// The cue note's element of its segment's shape, relative to that segment's
+/// x. `offset` is the parent event's offset from the segment x.
+pub(crate) fn segment_profile(
+    cue: &TrillCueAtom,
+    offset: i32,
+    voice: u8,
+    bracket_padding: i32,
+) -> Vec<Shape> {
+    let mut shapes = cue_shape(
+        cue.line,
+        cue.head,
+        cue.accidental,
+        cue.accidental_bracket,
+        cue.accidental_x,
+        cue.parens.as_ref(),
+        voice,
+        bracket_padding,
+    );
+    let dx = offset + cue.x;
+    for shape in &mut shapes {
+        shape.rect = shape.rect.moved(dx, 0);
+    }
+    shapes
+}
+
 /// Recomputes the cue origin against all chords of its segment
 /// (`TLayout::layoutOrnamentCueNote`, `tlayout.cpp:4257-4268`).
 pub(crate) fn place_against_segment(

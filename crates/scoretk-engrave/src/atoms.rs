@@ -3749,6 +3749,10 @@ fn compute_staff(
         // *existing* shapes, never inside a segment that has nothing on this
         // staff in the neighbouring segment.
         let mut last_cr_shapes: Vec<(u32, u16, i32, i32, bool, Vec<i32>)> = Vec::new();
+        // Cue note shapes of the last chord/rest segment, for spacing the
+        // following segment (`Segment::addArticulationsToShape`,
+        // `dom/segment.cpp:2741-2756`).
+        let mut last_cue_shapes: Vec<(u16, i32, Vec<crate::trill_cue_note::Shape>)> = Vec::new();
         // Shape left edge of the previous chord/rest segment of this measure
         // (`chordlayout.cpp:2728-2758`), to keep the chord-origin cursor in
         // step with our ink-left coordinates.
@@ -5336,6 +5340,46 @@ fn compute_staff(
                         }
                     }
                 }
+                // A cue note is part of its segment's shape
+                // (`dom/segment.cpp:2741-2756`, `ChordLayout::fillShape`).
+                if !last_cue_shapes.is_empty() {
+                    let current_shape: Vec<crate::trill_cue_note::Shape> = events[segment_start..]
+                        .iter()
+                        .filter_map(|event| {
+                            let chord = event.chord.as_ref()?;
+                            (!event.grace && event.staff_move == 0).then(|| {
+                                crate::trill_cue_note::chord_shape(
+                                    chord,
+                                    event.voice as u8,
+                                    style,
+                                    bracketed_accidental_padding,
+                                )
+                            })
+                        })
+                        .flatten()
+                        .collect();
+                    if !current_shape.is_empty() {
+                        for (last_seg, last_x, profile) in &last_cue_shapes {
+                            if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
+                                profile,
+                                &current_shape,
+                                false,
+                                style,
+                            ) {
+                                min_deficit = min_deficit.max(needed - (x - *last_x));
+                                reserve_minimum(
+                                    &mut segment_minima,
+                                    &segment_bases,
+                                    x,
+                                    *last_seg,
+                                    seg,
+                                    needed,
+                                );
+                            }
+                        }
+                    }
+                    last_cue_shapes.clear();
+                }
                 // One spring per segment, as `justifySystem` collects one
                 // `Spring` per ChordRest segment (`horizontalspacing.cpp:
                 // 198-209`), not one per voice sharing that segment.
@@ -5622,6 +5666,23 @@ fn compute_staff(
                     } else {
                         last_cr_shapes.push((track_key, segment, x, ink, rest, lines));
                     }
+                }
+                if events[segment_start..]
+                    .iter()
+                    .any(|event| event.trill_cue.is_some())
+                {
+                    let mut profile = Vec::new();
+                    for event in &events[segment_start..] {
+                        if let Some(cue) = &event.trill_cue {
+                            profile.extend(crate::trill_cue_note::segment_profile(
+                                cue,
+                                event.x - x,
+                                event.voice as u8,
+                                bracketed_accidental_padding,
+                            ));
+                        }
+                    }
+                    last_cue_shapes.push((seg, x, profile));
                 }
                 let mut parts_now: Vec<(u32, Vec<crate::side_shapes::Part>)> = Vec::new();
                 for event in &events[segment_start..] {
