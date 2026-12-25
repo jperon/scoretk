@@ -34,8 +34,8 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     AccidentalType, Annotation, ArticulationType, BarLineType, Chord, ChordRestKind, ClefType,
-    ConversionReport, DurationType, Extension, FermataType, Fraction, GraceType, Layers, Measure,
-    Note, NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SignKind,
+    ConversionReport, DurationType, Extension, FermataType, Fraction, Layers, Measure, Note,
+    NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SignKind,
     SpannerNotation, SpannerType, StaffId, TimeSigType, Track, VOICES,
 };
 
@@ -406,10 +406,18 @@ impl Walk<'_> {
             }
             Annotation::InstrumentChange(_) => (!empty && folded).then_some("instrument-change"),
             Annotation::Harmony(harmony) => {
-                if harmony.fret_diagram.is_some() {
-                    self.lose(Layers::TEXT, "fret-diagram", tick, track);
+                let diagram_drawn = harmony
+                    .fret_diagram
+                    .as_ref()
+                    .is_some_and(crate::fret_diagram::drawn);
+                if let Some(diagram) = &harmony.fret_diagram {
+                    // Horizontal orientation is the only visible diagram shape
+                    // not drawn yet (docs/agents/engraving.md § 137).
+                    if diagram.visible && !diagram_drawn {
+                        self.lose(Layers::TEXT, "fret-diagram", tick, track);
+                    }
                 }
-                let drawn = !harmony.text.is_empty() || !harmony.name.is_empty();
+                let drawn = !harmony.text.is_empty() || !harmony.name.is_empty() || diagram_drawn;
                 let present = drawn || harmony.root_tpc != scoretk_core::model::note::tpc::INVALID;
                 (present && (!drawn || folded)).then_some("harmony")
             }
@@ -511,10 +519,6 @@ impl Walk<'_> {
                         )))
         }) {
             self.lose(Layers::EVENTS, "tremolo", tick, track);
-        }
-        // Grace notes are drawn, without the slash of an acciaccatura.
-        if chord.grace_slash || chord.grace == Some(GraceType::Acciaccatura) {
-            self.lose(Layers::EVENTS, "grace-slash", tick, track);
         }
     }
 

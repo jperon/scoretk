@@ -490,7 +490,7 @@ impl InstrumentChange {
 ///
 /// Correspond à `Harmony` dans `engraving/dom/harmony.h`. Les hauteurs sont
 /// des classes de hauteur tonale (`tpc`), comme dans MuseScore.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Harmony {
     /// Texte affiché (`"Cm7"`, `"F/A"`…).
     pub text: String,
@@ -554,6 +554,26 @@ pub enum HarmonyDegreeKind {
 }
 
 impl Harmony {
+    /// Vrai si l'accord porte un chiffrage, même s'il n'a que son nom ou sa
+    /// fondamentale (`Harmony::chords()` non vide chez MuseScore).
+    ///
+    /// Un `<FretDiagram>` sans `<Harmony>` enfant est représenté par un
+    /// `Harmony` vide portant seulement `fret_diagram` : ce n'est pas un
+    /// accord et ne doit compter ni comme symbole, ni comme canal « harmony ».
+    pub fn has_chord(&self) -> bool {
+        !self.text.trim().is_empty()
+            || !self.name.trim().is_empty()
+            || self.root_tpc != super::note::tpc::INVALID
+            || self
+                .bass_tpc
+                .is_some_and(|bass| bass != super::note::tpc::INVALID)
+            || self
+                .function
+                .as_deref()
+                .is_some_and(|function| !function.trim().is_empty())
+            || !self.degrees.is_empty()
+    }
+
     /// Construit un accord au-dessus de la portée.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
@@ -570,5 +590,28 @@ impl Harmony {
             from_chord_names: false,
             chord_changes: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{tpc, FretDiagram};
+
+    #[test]
+    fn has_chord_ignores_a_fret_diagram_without_chord() {
+        let mut grid = Harmony::new("");
+        grid.fret_diagram = Some(FretDiagram::default());
+        assert!(!grid.has_chord());
+
+        let mut named = Harmony::new("");
+        named.name = "m".to_owned();
+        assert!(named.has_chord());
+
+        let mut rooted = Harmony::new("");
+        rooted.root_tpc = tpc::C;
+        assert!(rooted.has_chord());
+
+        assert!(Harmony::new("C").has_chord());
     }
 }

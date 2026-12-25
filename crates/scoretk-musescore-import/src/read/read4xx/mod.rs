@@ -1581,17 +1581,18 @@ impl Reader {
                 // de l'accord dans les partitions de guitare (23 accords de
                 // `bransle-de-chevaux` ignorés jusqu'ici).
                 "FretDiagram" => {
-                    if let Some(node) = child.child("Harmony") {
-                        let mut harmony = self.read_harmony_annotation(node);
-                        harmony.fret_diagram = Some(fret::read_fret_diagram(child));
-                        self.add_annotation(
-                            child,
-                            measure_index,
-                            tick,
-                            track,
-                            Annotation::Harmony(harmony),
-                        );
-                    }
+                    let diagram = fret::read_fret_diagram(child, &self.score.engraving.style);
+                    let mut harmony = match child.child("Harmony") {
+                        Some(node) => self.read_harmony_annotation(node),
+                        None => Harmony::new(""),
+                    };
+                    harmony.fret_diagram = Some(diagram);
+                    // Le `<offset>` du `<FretDiagram>` appartient à la grille
+                    // (`FretDiagram::ldata()->offset`), pas à l'accord enfant :
+                    // ne pas le recopier sur l'entrée d'annotation.
+                    let index = self.segment_index(measure_index, SegmentType::ChordRest, tick);
+                    self.score.measures[measure_index].segments[index]
+                        .add_annotation(track, Annotation::Harmony(harmony));
                 }
                 "Fermata" => {
                     // `MeasureRead::readVoice` fixe le placement de la piste

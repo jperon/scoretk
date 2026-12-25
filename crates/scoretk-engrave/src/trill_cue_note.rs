@@ -183,6 +183,7 @@ pub(crate) fn layout_cue(
             duration: 2,
             dots: 0,
             grace: true,
+            slash: false,
             stem_up: true,
             stem_len: 0,
             notes: vec![note],

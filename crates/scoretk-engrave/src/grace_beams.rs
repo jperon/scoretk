@@ -36,7 +36,7 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::atoms::{duration_ticks, Atom};
 use crate::display::{DisplayItem, ItemKind};
 use crate::grace::{scaled, GRACE_MAG};
-use crate::layout::{is_beamlet_before, staff_len, stem_anchor_offset, DrawnBeam};
+use crate::layout::{is_beamlet_before, staff_len, stem_anchor_offset, BeamAxis, DrawnBeam};
 use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
 
@@ -259,7 +259,7 @@ fn slope_constraint(members: &[Member], up: bool, start: i32, end: i32) -> Slope
 /// Draws one grace beam and gives its chords their stems: the `isGrace` paths
 /// of `calculateAnchors` (`beamtremololayout.cpp:640-790`), which neither
 /// shorten the anchors nor snap the beam to the staff lines.
-#[allow(clippy::too_many_arguments)] // page-local pass: events, group, staff and strokes
+#[allow(clippy::too_many_arguments)] // beam inputs, output list, stems and anchors
 pub(crate) fn plan(
     events: &[(i32, &Atom)],
     group: &[usize],
@@ -268,6 +268,7 @@ pub(crate) fn plan(
     mag: i32,
     items: &mut Vec<DisplayItem>,
     stems: &mut [Option<(bool, i32)>],
+    axes: &mut [Option<BeamAxis>],
     strokes: Strokes,
 ) {
     let stem_width = scaled(strokes.stem_width, GRACE_MAG);
@@ -467,6 +468,17 @@ pub(crate) fn plan(
         dictator_y
     };
     let beam_y = |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
+    // Anchors of the grace beam in final page coordinates, read by the stem
+    // slash (`tlayout.cpp:5261-5264`).
+    let first_index = group[0];
+    let last_index = group[group.len() - 1];
+    let start_x = events[first_index].0 + staff_len(x1 - events[first_index].0, mag);
+    let end_x = events[last_index].0 + staff_len(x2 - events[last_index].0, mag);
+    let start_y = system_y + staff_len(y1, mag);
+    let end_y = system_y + staff_len(y2, mag);
+    for &index in group {
+        axes[index] = Some(((start_x, start_y), (end_x, end_y)));
+    }
     let width = scaled(strokes.beam_width, GRACE_MAG);
     let mut slab = |from: (usize, i32), to: (usize, i32), offset: i32| {
         let x_of = |(index, x): (usize, i32)| events[index].0 + staff_len(x - events[index].0, mag);

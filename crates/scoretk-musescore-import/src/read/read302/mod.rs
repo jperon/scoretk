@@ -48,6 +48,7 @@
 mod annotations;
 mod chord;
 mod credits;
+mod fret;
 mod hbox;
 mod measure;
 mod notations;

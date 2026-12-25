@@ -1132,6 +1132,7 @@ mod tests {
                         duration: 4,
                         dots: 0,
                         grace: false,
+                        slash: false,
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {

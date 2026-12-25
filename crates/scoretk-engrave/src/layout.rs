@@ -92,6 +92,16 @@ pub struct PageSpec {
     /// `Sid::dotDotDistance` (`styledef.cpp:266`, 0.65 sp in 4.7.4; 0.5 sp
     /// in legacy v3 styles), in fixed staff spaces.
     pub dot_dot_distance: i32,
+    /// `Sid::stemSlashPosition` (`styledef.cpp:240`, 2.0 sp) in fixed staff
+    /// spaces; `TLayout::layoutStemSlash` (`tlayout.cpp:5245-5246`).
+    pub stem_slash_position: i32,
+    /// `Sid::stemSlashAngle` (`styledef.cpp:241`, 40 degrees).
+    pub stem_slash_angle_deg: f64,
+    /// `Sid::stemSlashThickness` (`styledef.cpp:242`, 0.125 sp) in fixed
+    /// staff spaces; `tlayout.cpp:5279`.
+    pub stem_slash_thickness: i32,
+    /// `Sid::useStraightNoteFlags` (`styledef.cpp:216`, false).
+    pub use_straight_note_flags: bool,
     /// Stroke widths and beam lengths of the score style
     /// ([`crate::strokes::Strokes`]: `stemWidth`, `staffLineWidth`,
     /// `ledgerLineWidth`, `ledgerLineLength`, `beamWidth`, `beamMinLen`).
@@ -390,6 +400,29 @@ pub struct PageSpec {
     pub key_timesig_distance: i32,
     pub keysig_accidental_distance: i32,
     pub keysig_natural_distance: i32,
+    /// Fretboard-diagram geometry and typography, frozen from the style
+    /// (`styledef.cpp:356-357, 440-462, 513, 1330-1360`): distances in fixed
+    /// staff spaces, the percussion number position/suffix, and the two
+    /// number/fingering point sizes (drawn in Edwin, see `fret_diagram.rs`).
+    pub harmony_fret_dist: i32,
+    pub min_harmony_distance: i32,
+    pub chord_alignment_to_fretboard: AlignH,
+    pub fret_num_pos: i32,
+    pub fret_y: i32,
+    pub fret_min_distance: i32,
+    pub fret_string_spacing: i32,
+    pub fret_fret_spacing: i32,
+    pub fret_dot_spatium_size: i32,
+    pub fret_nut_thickness: i32,
+    pub fret_use_custom_suffix: bool,
+    pub fret_custom_suffix: String,
+    pub barre_appearance_slur: bool,
+    pub barre_line_width: f64,
+    pub fret_style_extended: bool,
+    pub fret_num_font_size: f64,
+    pub fret_num_font_spatium_dependent: bool,
+    pub fret_fingering_font_size: f64,
+    pub fret_fingering_font_spatium_dependent: bool,
 }
 
 impl Default for PageSpec {
@@ -407,6 +440,10 @@ impl Default for PageSpec {
             bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             dot_note_distance: 512,            // styledef.cpp:264 (0.5 sp)
             dot_dot_distance: 665,             // styledef.cpp:266 (0.65 sp)
+            stem_slash_position: 2 * SP,       // styledef.cpp:240 (2.0 sp)
+            stem_slash_angle_deg: 40.0,        // styledef.cpp:241
+            stem_slash_thickness: SP / 8,      // styledef.cpp:242 (0.125 sp)
+            use_straight_note_flags: false,    // styledef.cpp:216
             strokes: crate::strokes::Strokes::default(),
             ragged_lines: None,
             first_system_indent: 0,
@@ -534,6 +571,25 @@ impl Default for PageSpec {
             key_timesig_distance: 1024,
             keysig_accidental_distance: 307,
             keysig_natural_distance: 410,
+            harmony_fret_dist: SP,
+            min_harmony_distance: SP / 2,
+            chord_alignment_to_fretboard: AlignH::HCenter,
+            fret_num_pos: 0,
+            fret_y: SP,
+            fret_min_distance: SP / 2,
+            fret_string_spacing: 717,
+            fret_fret_spacing: 717,
+            fret_dot_spatium_size: SP / 2,
+            fret_nut_thickness: 307,
+            fret_use_custom_suffix: false,
+            fret_custom_suffix: String::from("fr"),
+            barre_appearance_slur: false,
+            barre_line_width: 0.85,
+            fret_style_extended: false,
+            fret_num_font_size: 6.0,
+            fret_num_font_spatium_dependent: true,
+            fret_fingering_font_size: 6.0,
+            fret_fingering_font_spatium_dependent: true,
         }
     }
 }
@@ -713,6 +769,10 @@ impl PageSpec {
                 as i32,
             dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
             dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
+            stem_slash_position: (style.stem_slash_position_sp * SP as f64).round() as i32,
+            stem_slash_angle_deg: style.stem_slash_angle_deg,
+            stem_slash_thickness: (style.stem_slash_thickness_sp * SP as f64).round() as i32,
+            use_straight_note_flags: style.use_straight_note_flags,
             strokes: crate::strokes::Strokes::from_style(style),
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
@@ -873,6 +933,25 @@ impl PageSpec {
             keysig_accidental_distance: (style.keysig_accidental_distance_sp * SP as f64).round()
                 as i32,
             keysig_natural_distance: (style.keysig_natural_distance_sp * SP as f64).round() as i32,
+            harmony_fret_dist: (style.harmony_fret_dist_sp * SP as f64).round() as i32,
+            min_harmony_distance: (style.min_harmony_distance_sp * SP as f64).round() as i32,
+            chord_alignment_to_fretboard: style.chord_alignment_to_fretboard,
+            fret_num_pos: style.fret_num_pos,
+            fret_y: (style.fret_y_sp * SP as f64).round() as i32,
+            fret_min_distance: (style.fret_min_distance_sp * SP as f64).round() as i32,
+            fret_string_spacing: (style.fret_string_spacing_sp * SP as f64).round() as i32,
+            fret_fret_spacing: (style.fret_fret_spacing_sp * SP as f64).round() as i32,
+            fret_dot_spatium_size: (style.fret_dot_spatium_size_sp * SP as f64).round() as i32,
+            fret_nut_thickness: (style.fret_nut_thickness_sp * SP as f64).round() as i32,
+            fret_use_custom_suffix: style.fret_use_custom_suffix,
+            fret_custom_suffix: style.fret_custom_suffix.clone(),
+            barre_appearance_slur: style.barre_appearance_slur,
+            barre_line_width: style.barre_line_width,
+            fret_style_extended: style.fret_style_extended,
+            fret_num_font_size: style.fret_num_font_size,
+            fret_num_font_spatium_dependent: style.fret_num_font_spatium_dependent,
+            fret_fingering_font_size: style.fret_fingering_font_size,
+            fret_fingering_font_spatium_dependent: style.fret_fingering_font_spatium_dependent,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -896,6 +975,9 @@ impl PageSpec {
         self.fixed_to_mm(self.page_height)
     }
 }
+
+/// Start and end anchors of a beam centre line, in final page coordinates.
+pub(crate) type BeamAxis = ((i32, i32), (i32, i32));
 
 /// Distance between successive beams (`beamSpacing = 3`,
 /// `beamlayout.cpp:328-331`: 3/4 sp). `beamWidth` and `beamMinLen` come from
@@ -924,6 +1006,9 @@ struct BeamPlan {
     /// time order: the slur anchor needs the ends of the beam
     /// (`Beam::elements()` in `SlurTieLayout::slurPos`).
     beam_ends: Vec<Option<(bool, bool)>>,
+    /// Centre-line anchors of the beam each event belongs to, in final page
+    /// coordinates; read by the stem slash (`tlayout.cpp:5261-5264`).
+    beam_axes: Vec<Option<BeamAxis>>,
 }
 
 fn round_quarter(value: i32) -> i32 {
@@ -1726,6 +1811,7 @@ fn plan_beams(
         moved: Vec::new(),
         floors: Vec::new(),
         beam_ends: vec![None; events.len()],
+        beam_axes: vec![None; events.len()],
     };
     for beam in drawn_beams(events, syllabic_beams) {
         let DrawnBeam {
@@ -1777,6 +1863,7 @@ fn plan_beams(
                 mag,
                 &mut plan.items,
                 &mut plan.stems,
+                &mut plan.beam_axes,
                 strokes,
             );
             continue;
@@ -2057,6 +2144,15 @@ fn plan_beams(
         let y2 = if start_dictator { pointer } else { dictator };
         let beam_y =
             |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
+        if !tremolo {
+            let ax1 = staff_x(events[first].0, x1, mag);
+            let ax2 = staff_x(events[last].0, x2, mag);
+            let ay1 = system_y + staff_len(y1, mag);
+            let ay2 = system_y + staff_len(y2, mag);
+            for &index in &group {
+                plan.beam_axes[index] = Some(((ax1, ay1), (ax2, ay2)));
+            }
+        }
         let max_beams = group
             .iter()
             .map(|&index| usize::from(events[index].1.beams))
@@ -2669,6 +2765,12 @@ fn place_measure(
             atom.numbering,
             mm_rest_number,
             plan.stems.get(event_offset + index).copied().flatten(),
+            plan.beam_axes.get(event_offset + index).copied().flatten(),
+            plan.beam_ends
+                .get(event_offset + index)
+                .copied()
+                .flatten()
+                .is_none_or(|(first, _)| first),
             lyrics_em,
             spec,
             offset_voices
@@ -3962,6 +4064,41 @@ pub(crate) fn stem_anchor_offset(head: &str, up: bool) -> i32 {
     }
 }
 
+/// Page-y offset of a SMuFL anchor of a glyph, scaled by a chord's intrinsic
+/// magnitude in 1/1024: `EngravingItem::symSmuflAnchor` (`dom/engravingitem.
+/// cpp:1830-1833`) returns the font anchor in page orientation (SMuFL y
+/// up-positive, our page y down-positive) times `magS()` (`:298-301`). Small
+/// notes use the raw anchor; normal notes keep the calibrated
+/// [`stem_anchor_offset`].
+pub(crate) fn glyph_anchor_page_y(glyph_name: &str, anchor_name: &str, own: i32) -> Option<i32> {
+    let value = glyph(glyph_name)
+        .and_then(|g| anchor(g, anchor_name))
+        .map(|a| a.1)?;
+    Some((f64::from(-value) * f64::from(SP) / 250.0 * f64::from(own) / 1024.0).round() as i32)
+}
+
+/// Stem anchor of a small chord (`Chord::intrinsicMag() < 1`), from the
+/// notehead's `stemUpSE` / `stemDownNW` SMuFL anchor
+/// (`dom/note.cpp:1158-1177`, `dom/engravingitem.cpp:1830-1833`).
+pub(crate) fn small_stem_anchor_offset(head: &str, up: bool, own: i32) -> i32 {
+    let (anchor_name, fallback) = if up {
+        ("stemUpSE", 40)
+    } else {
+        ("stemDownNW", -42)
+    };
+    glyph_anchor_page_y(head, anchor_name, own).unwrap_or_else(|| {
+        (f64::from(-fallback) * f64::from(SP) / 250.0 * f64::from(own) / 1024.0).round() as i32
+    })
+}
+
+/// `hook->smuflAnchor().y()` of `TLayout::layoutStem` (`tlayout.cpp:5193-
+/// 5196`), for an up hook's `stemUpNW` or a down hook's `stemDownSW`, scaled
+/// by the chord's intrinsic magnitude.
+pub(crate) fn hook_anchor_offset(flag: &str, up: bool, own: i32) -> i32 {
+    let anchor_name = if up { "stemUpNW" } else { "stemDownSW" };
+    glyph_anchor_page_y(flag, anchor_name, own).unwrap_or(0)
+}
+
 /// x of a head's SMuFL stem anchor, in fixed staff spaces from the glyph
 /// origin. `dom/note.cpp:1158-1177`, `stemlayout.cpp:220-228`: the stem sits
 /// on `stemUpSE` / `stemDownNW`; an absent anchor keeps the right edge (up)
@@ -3981,12 +4118,15 @@ pub(crate) fn stem_anchor_x(head: &str, up: bool) -> i32 {
         })
 }
 
+#[allow(clippy::too_many_arguments)] // chord geometry, beam override and style values
 fn place_chord(
     out: &mut DisplayList,
     chord: &ChordAtom,
     x: i32,
     y: i32,
     beam: Option<(bool, i32)>,
+    beam_axis: Option<BeamAxis>,
+    beam_first: bool,
     mag: i32,
     spec: &PageSpec,
 ) {
@@ -4152,17 +4292,47 @@ fn place_chord(
     // centre. SMuFL anchor y is up-positive; our page coordinates are
     // down-positive, hence the sign flip. `stemlayout.cpp:227-242`
     // (`StemLayout::stemPos`) supplies the horizontal side of the stem.
-    let anchor_y = anchor_head.map_or("noteheadBlack", |note| note.head);
-    let anchor_y = stem_anchor_offset(anchor_y, up);
-    // `graceNoteMag` 0.7 scales the head and its stem anchor
-    // (`beamlayout.cpp:339-341`, `styledef.cpp:474`).
-    let anchor_y = scaled(anchor_y, own);
+    let anchor_head_name = anchor_head.map_or("noteheadBlack", |note| note.head);
+    // A small chord (grace) reads the notehead's SMuFL stem anchor directly,
+    // scaled by `intrinsicMag()` (`Note::stemUpSE` / `stemDownNW`,
+    // `dom/note.cpp:1158-1177`, `EngravingItem::symSmuflAnchor`,
+    // `dom/engravingitem.cpp:1830-1833`); normal notes keep the calibrated
+    // offset.
+    let anchor_y = if own < 1024 {
+        small_stem_anchor_offset(anchor_head_name, up, own)
+    } else {
+        scaled(stem_anchor_offset(anchor_head_name, up), own)
+    };
     // The far end stays at `note ± stemLength`; only the notehead end moves
     // to the anchor (`tlayout.cpp:5198-5201` computes y2 independently).
-    let (sy, ey) = if up {
+    let (base_sy, base_ey) = if up {
         (ny - stem_len, ny + anchor_y)
     } else {
         (ny + anchor_y, ny + stem_len)
+    };
+    let flag_name_value = if beam.is_none() {
+        flag_name(chord.duration, up)
+    } else {
+        None
+    };
+    // `TLayout::layoutStem` (`tlayout.cpp:5193-5196`): a hooked stem without
+    // a beam is extended by the hook's SMuFL anchor (`stemUpNW` for an up
+    // stem, `stemDownSW` for a down stem), scaled by the chord magnitude.
+    // Only small notes get it here; normal-note stems keep their previous
+    // calibrated result.
+    let (sy, ey) = if own < 1024 {
+        if let Some(name) = flag_name_value {
+            let hook_anchor = hook_anchor_offset(name, up, own);
+            if up {
+                (base_sy + hook_anchor, base_ey)
+            } else {
+                (base_sy, base_ey + hook_anchor)
+            }
+        } else {
+            (base_sy, base_ey)
+        }
+    } else {
+        (base_sy, base_ey)
     };
     // // Port of `stemlayout.cpp:227-242` and `tlayout.cpp:5143-5175`: a
     // stem is a rectangle from the notehead anchor to `stemLength` away.
@@ -4174,12 +4344,35 @@ fn place_chord(
         scaled(spec.strokes.stem_width, own),
         ey - sy,
     ));
-    if beam.is_none() {
-        if let Some(name) = flag_name(chord.duration, up) {
-            let _ = (top, bottom);
-            let flag_y = if up { sy } else { ey };
-            push_glyph(out, ItemKind::Flag, name, stem_x, flag_y, own);
-        }
+    let mut flag = None;
+    if let Some(name) = flag_name_value {
+        let _ = (top, bottom);
+        // `Stem::flagPosition` (`dom/stem.cpp:75-78`) uses the unadjusted
+        // `±length`, not the hook-anchor-adjusted far end.
+        let flag_y = if up { base_sy } else { base_ey };
+        push_glyph(out, ItemKind::Flag, name, stem_x, flag_y, own);
+        flag = Some((name, stem_x, flag_y));
+    }
+    // `ChordLayout::layoutStem` (`chordlayout.cpp:1266-1272`): the slash
+    // exists for an acciaccatura and only on the first chord of a beam.
+    if chord.slash && (beam.is_none() || beam_first) {
+        let style = crate::stem_slash::Style::from_page(spec);
+        let line = crate::stem_slash::line(
+            &crate::stem_slash::Input {
+                up,
+                own_mag: own,
+                staff_mag: mag,
+                stem_x,
+                stem_width: spec.strokes.stem_width,
+                stem_top: sy,
+                stem_bottom: ey,
+                flag,
+                beamed: beam.is_some(),
+                beam_axis,
+            },
+            &style,
+        );
+        crate::stem_slash::place(out, line);
     }
     out.set_note(None);
 }
@@ -4198,6 +4391,8 @@ fn place_event(
     measure_numbering: i32,
     mm_rest_number: MmRestNumber,
     beam: Option<(bool, i32)>,
+    beam_axis: Option<BeamAxis>,
+    beam_first: bool,
     _lyrics_em: i32,
     spec: &PageSpec,
     offset_voices: bool,
@@ -4242,7 +4437,7 @@ fn place_event(
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
-                place_chord(out, chord, x, y, beam, mag, spec);
+                place_chord(out, chord, x, y, beam, beam_axis, beam_first, mag, spec);
                 if let Some(cue) = &event.trill_cue {
                     crate::trill_cue_note::place(
                         out,
@@ -4793,7 +4988,13 @@ fn autoplace_direction_run(
     // `rehearsalMarkMinDistance`, not the generic `minVerticalDistance`
     // (`styledef.cpp:1379`). The frame is part of the mark's shape
     // (`textbase.cpp:1867-1869`), so it is the framed box that must clear.
-    let min_distance = if out.items[start..]
+    let is_fret = out.items[start..].iter().any(|item| {
+        item.kind == ItemKind::FretDiagram && matches!(item.geometry, Geometry::Box { .. })
+    });
+    let min_distance = if is_fret {
+        // FretDiagram::minDistance() is `fretMinDistance` (`styledef.cpp:443`).
+        spec.fret_min_distance
+    } else if out.items[start..]
         .iter()
         .any(|item| item.kind == ItemKind::RehearsalMark)
     {
@@ -4811,7 +5012,9 @@ fn autoplace_direction_run(
     let is_mark = out.items[start..]
         .iter()
         .any(|item| item.kind == ItemKind::RehearsalMark);
-    let clearance = if is_mark {
+    let clearance = if is_fret {
+        spec.skyline_clearance
+    } else if is_mark {
         spec.skyline_clearance.max(min_distance)
     } else {
         0
@@ -4824,7 +5027,18 @@ fn autoplace_direction_run(
     // the dynamic under "Andante" pushed the whole tempo up against the
     // symbol instead of the letter above it). Each item takes the largest
     // constraint it actually meets.
-    let boxes = crate::text_shape::boxes(&out.items[start..], out);
+    let boxes: Vec<_> = if is_fret {
+        // `TLayout::layoutFretDiagram` puts the shape rectangle and the
+        // fingering metrics in the item's shape; the associated Harmony is
+        // not part of the diagram's own autoplace (`tlayout.cpp:2519-2527`).
+        out.items[start..]
+            .iter()
+            .filter(|item| item.kind == ItemKind::FretDiagram || item.kind == ItemKind::Text)
+            .filter_map(|item| item.bbox(out))
+            .collect()
+    } else {
+        crate::text_shape::boxes(&out.items[start..], out)
+    };
     let dy = autoplace_dy(
         boxes.into_iter(),
         staff_y,
@@ -5224,6 +5438,7 @@ fn place_directions(
             // changes follow the measure numbers and ottavas
             // (`systemlayout.cpp:1305-1326`), so they see their shapes.
             DirectionKind::Harmony { .. }
+            | DirectionKind::FretDiagram { .. }
             | DirectionKind::InstrumentChange { .. }
             | DirectionKind::StaffText { .. } => 1,
             // A rehearsal mark sharing a tempo's segment is laid out first so
@@ -5786,6 +6001,22 @@ fn place_directions(
                     false,
                     0,
                     staff_mag,
+                );
+            }
+            DirectionKind::FretDiagram { diagram, text } => {
+                // `TLayout::layoutFretDiagram` uses the first note or rest of
+                // the segment (`pSeg->firstElementOfSegment`, `tlayout.cpp:
+                // 2492-2513`), which is the grace chord when one is written.
+                let first = events[event_offset..event_offset + atom.events.len()]
+                    .iter()
+                    .find(|(_, event)| event.segment == direction.segment)
+                    .map(|(_, event)| *event);
+                let head_width = first.map_or_else(
+                    || crate::atoms::glyph_width("noteheadBlack"),
+                    crate::atoms::placement_head_width,
+                );
+                crate::fret_diagram::draw(
+                    out, diagram, text, x, y, head_width, spec, staff_mag, harmony_em,
                 );
             }
             DirectionKind::Tempo { text } => {
@@ -6473,6 +6704,12 @@ pub fn build_page_with_skylines(
                     event_x,
                     y + event.dy,
                     plan.stems.get(index).copied().flatten(),
+                    plan.beam_axes.get(index).copied().flatten(),
+                    plan.beam_ends
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .is_none_or(|(first, _)| first),
                     staff_mag,
                     spec,
                 );
@@ -7358,6 +7595,7 @@ mod tests {
                     duration: 4,
                     dots: 0,
                     grace: false,
+                    slash: false,
                     stem_up: true,
                     stem_len: 3584,
                     notes: vec![NoteAtom {
@@ -7825,6 +8063,7 @@ mod tests {
                 duration: 4,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
@@ -7874,6 +8113,7 @@ mod tests {
                 duration: 4,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
@@ -8618,6 +8858,7 @@ mod tests {
             duration: 4,
             dots: 0,
             grace: false,
+            slash: false,
             stem_up: true,
             stem_len: 0,
             notes: alloc::vec![note(2), note(4)],
@@ -8709,6 +8950,7 @@ mod tests {
                 duration: 2,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up: true,
                 stem_len: 0,
                 notes: alloc::vec![note(0), note(8)],
@@ -8819,6 +9061,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             true,
@@ -8839,6 +9083,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             true,
@@ -8864,6 +9110,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             false,
@@ -8909,6 +9157,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             offset_voices,
@@ -9757,6 +10007,7 @@ mod tests {
                         duration: 4,
                         dots: 0,
                         grace: false,
+                        slash: false,
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {
@@ -9836,6 +10087,7 @@ mod tests {
                     duration: 4,
                     dots: 0,
                     grace: false,
+                    slash: false,
                     stem_up: true,
                     stem_len: 3072,
                     notes: vec![NoteAtom {

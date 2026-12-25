@@ -37,7 +37,9 @@
 //! `graceNoteMag` (`chord.cpp:2053-2077`, `segmentlayout.cpp:100-112`), which
 //! enters the padding average of `computePadding`
 //! (`horizontalspacing.cpp:1447-1449`). Grace-note hooks are not included,
-//! like the hooks of an ordinary following chord in `following_left_parts`.
+//! like the hooks of an ordinary following chord in `following_left_parts`;
+//! neither is the stem slash (`chordlayout.cpp:3389-3391`), which starts
+//! inside the width of the head and never bounds the left side.
 
 use alloc::vec::Vec;
 
@@ -74,6 +76,8 @@ pub(crate) fn extend_left_parts(
             GRACE_MAG,
             false,
             bracket_padding,
+            None,
+            None,
             strokes,
             &mut shapes,
         );
@@ -83,7 +87,7 @@ pub(crate) fn extend_left_parts(
                 Kind::Accidental => ShapeKind::Accidental,
                 Kind::Ledger => ShapeKind::Ledger,
                 Kind::Stem => ShapeKind::Stem,
-                Kind::Hook | Kind::Rest => continue,
+                Kind::Hook | Kind::Rest | Kind::StemSlash => continue,
             };
             out.push(LeftPart {
                 kind,

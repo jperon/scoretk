@@ -216,6 +216,29 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             path.close();
             buf.fill_path(&path, ink);
         }
+        Geometry::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+            round_cap,
+        } => {
+            draw_line(
+                buf,
+                origin,
+                staff_px,
+                ink,
+                (x1, y1),
+                (x2, y2),
+                width,
+                round_cap,
+            );
+        }
+        Geometry::Ellipse { x, y, w, h, stroke } => {
+            draw_ellipse(buf, origin, staff_px, ink, x, y, w, h, stroke);
+        }
+        Geometry::Box { .. } => {}
         Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
             let Some(g) = GLYPHS.get(usize::from(glyph)) else {
                 return;
@@ -421,6 +444,130 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             path.close();
             buf.fill_path(&path, ink);
         }
+    }
+}
+
+/// A straight thick segment in rasterised pixel paths; `round_cap` adds
+/// semicircular end caps (`PenCapStyle::RoundCap` of the fret barres).
+#[allow(clippy::too_many_arguments)]
+fn draw_line(
+    buf: &mut Gray8<'_>,
+    origin: Point,
+    staff_px: i32,
+    ink: u8,
+    a: (i32, i32),
+    b: (i32, i32),
+    width: i32,
+    round_cap: bool,
+) {
+    let to_px = |point: (i32, i32)| {
+        Point::new(
+            origin.x + to_pixels(point.0, staff_px),
+            origin.y + to_pixels(point.1, staff_px),
+        )
+    };
+    let a = to_px(a);
+    let b = to_px(b);
+    let half = to_pixels(width, staff_px) / 2;
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let length =
+        isqrt((i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)) as u64).max(1) as i32;
+    let nx = -dy * 1024 / length;
+    let ny = dx * 1024 / length;
+    let ux = dx * 1024 / length;
+    let uy = dy * 1024 / length;
+    let left_a = Point::new(a.x + nx * half / 1024, a.y + ny * half / 1024);
+    let left_b = Point::new(b.x + nx * half / 1024, b.y + ny * half / 1024);
+    let right_a = Point::new(a.x - nx * half / 1024, a.y - ny * half / 1024);
+    let right_b = Point::new(b.x - nx * half / 1024, b.y - ny * half / 1024);
+    let mut path = Path::new();
+    path.move_to(left_a);
+    path.line_to(left_b);
+    if round_cap {
+        for step in 1..8 {
+            let (cos, sin) = cos_sin(step * 1024 / 8);
+            path.line_to(Point::new(
+                b.x + (nx * cos + ux * sin) * half / (1024 * 1024),
+                b.y + (ny * cos + uy * sin) * half / (1024 * 1024),
+            ));
+        }
+    }
+    path.line_to(right_b);
+    path.line_to(right_a);
+    if round_cap {
+        for step in 1..8 {
+            let (cos, sin) = cos_sin(step * 1024 / 8);
+            path.line_to(Point::new(
+                a.x + (-nx * cos + ux * sin) * half / (1024 * 1024),
+                a.y + (-ny * cos + uy * sin) * half / (1024 * 1024),
+            ));
+        }
+    }
+    path.close();
+    buf.fill_path(&path, ink);
+}
+
+/// Filled or stroked ellipse: a 32-segment polygon, the stroke as the
+/// even-odd ring between the outer and inner contours.
+#[allow(clippy::too_many_arguments)]
+fn draw_ellipse(
+    buf: &mut Gray8<'_>,
+    origin: Point,
+    staff_px: i32,
+    ink: u8,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    stroke: i32,
+) {
+    let cx = origin.x + to_pixels(x + w / 2, staff_px);
+    let cy = origin.y + to_pixels(y + h / 2, staff_px);
+    let rx = to_pixels(w / 2, staff_px);
+    let ry = to_pixels(h / 2, staff_px);
+    let contour = |rx: i32, ry: i32, path: &mut Path, reverse: bool| {
+        const STEPS: i32 = 32;
+        let mut points = alloc::vec::Vec::with_capacity(STEPS as usize);
+        for step in 0..STEPS {
+            let (cos, sin) = cos_sin(step * 2048 / STEPS);
+            points.push(Point::new(cx + rx * cos / 1024, cy + ry * sin / 1024));
+        }
+        if reverse {
+            points.reverse();
+        }
+        if let Some(first) = points.first() {
+            path.move_to(*first);
+            for point in &points[1..] {
+                path.line_to(*point);
+            }
+            path.close();
+        }
+    };
+    let mut path = Path::new();
+    if stroke <= 0 {
+        contour(rx, ry, &mut path, false);
+    } else {
+        let half = to_pixels(stroke, staff_px) / 2;
+        contour(rx + half, ry + half, &mut path, false);
+        contour((rx - half).max(0), (ry - half).max(0), &mut path, true);
+    }
+    buf.fill_path(&path, ink);
+}
+
+/// Fixed-point cosine and sine in 1/1024 for an angle in 0..2048 (full turn).
+fn cos_sin(angle: i32) -> (i32, i32) {
+    let angle = angle.rem_euclid(2048);
+    let quarter = angle / 512;
+    let t = angle % 512;
+    let curve = |u: i32| u * (1024 - u) / 256;
+    let s = curve(t);
+    let c = curve(512 - t);
+    match quarter {
+        0 => (c, s),
+        1 => (-s, c),
+        2 => (-c, -s),
+        _ => (s, -c),
     }
 }
 

@@ -79,6 +79,13 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("voltaHook", "1.9"),
     ("voltaLineWidth", "0.1"),
     ("voltaOffset", "0.5,1.9"),
+    // `legacy-style-defaults-v{1,2,3}.mss:186,263,444`: fretboard-diagram
+    // defaults of 3.x and older. `fretFrets` 5 (`:259`) is skipped before
+    // 4.60 by `MStyle::read` (`style/style.cpp:599`), so the 4.7.4 default 4
+    // stays in force; the v3.01 reference SVG confirms four fret lines.
+    ("harmonyFretDist", "1"),
+    ("fretFretSpacing", "0.8"),
+    ("barreLineWidth", "1"),
 ];
 
 /// `legacy-style-defaults-v1.mss` (1.14 and older), over [`UP_TO_301`].
@@ -112,6 +119,8 @@ const V2: &[(&str, &str)] = &[
     ("minNoteDistance", "0.25"),
     // `legacy-style-defaults-v2.mss:721` (`-4`, not -2 like v1/v3).
     ("staffTextPosAbove", "0,-4"),
+    // `legacy-style-defaults-v2.mss:186` (0.5 sp, unlike 1 sp in v1/v3).
+    ("harmonyFretDist", "0.5"),
 ];
 
 /// `legacy-style-defaults-v3.mss` (2.07–3.01), over [`UP_TO_301`].
@@ -213,6 +222,11 @@ const V302: &[(&str, &str)] = &[
     ("lyricsDashMaxLength", "0.8"),
     ("lyricsDashLineThickness", "0.15"),
     ("lyricsMelismaPad", "0.1"),
+    // `legacy-style-defaults-v302.mss:205,288,477`. `fretFrets` 5
+    // (`:284`) is skipped before 4.60 (`style/style.cpp:599`) like v1-v3.
+    ("harmonyFretDist", "1"),
+    ("fretFretSpacing", "0.8"),
+    ("barreLineWidth", "1"),
     // `legacy-style-defaults-v302.mss:117,127,129,136,158,347`.
     ("stemWidth", "0.11"),
     ("staffLineWidth", "0.11"),
@@ -429,6 +443,29 @@ mod tests {
             assert!(
                 style.keysig_show_naturals_changing_sharps_flats,
                 "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn fret_style_defaults_follow_the_legacy_files() {
+        let style = StyleSettings::for_msc_version;
+        // `legacy-style-defaults-v{1,2,3,302}.mss:186,252-266,443` set
+        // `fretFretSpacing` 0.8 and `barreLineWidth` 1; v2 alone has
+        // `harmonyFretDist` 0.5. `fretFrets` 5 is skipped before 4.60
+        // (`style/style.cpp:599`) and stays at the 4.7.4 default 4.
+        for version in [114, 206, 207, 301, 302] {
+            let style = style(version);
+            assert_eq!(style.fret_frets, 4, "version {version}");
+            assert_eq!(style.fret_fret_spacing_sp, 0.8, "version {version}");
+            assert_eq!(style.barre_line_width, 1.0, "version {version}");
+        }
+        assert_eq!(style(206).harmony_fret_dist_sp, 0.5);
+        for version in [114, 301, 302, 400, 470] {
+            assert_eq!(
+                style(version).harmony_fret_dist_sp,
+                1.0,
+                "version {version}"
             );
         }
     }

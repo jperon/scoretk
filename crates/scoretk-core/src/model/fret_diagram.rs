@@ -36,6 +36,8 @@ pub enum FretDotType {
     Cross,
     /// Carré (`square`).
     Square,
+    /// Triangle (`triangle`).
+    Triangle,
 }
 
 /// Type de marqueur d'une corde (`FretItem::MarkerType`).
@@ -43,8 +45,20 @@ pub enum FretDotType {
 pub enum FretMarkerType {
     /// Cercle (`circle`) : exporté `<fret>0</fret>`.
     Circle,
+    /// Croix (`cross`).
+    Cross,
     /// Autre marqueur, non exporté dans `<frame>`.
     Other,
+}
+
+/// Orientation d'une grille d'accord (`Orientation`, `engraving/types/types.h`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FretOrientation {
+    /// Cordes verticales (`vertical`, valeur de style 0).
+    #[default]
+    Vertical,
+    /// Cordes horizontales (`horizontal`, valeur de style 1).
+    Horizontal,
 }
 
 /// Point d'une corde.
@@ -79,7 +93,7 @@ pub struct FretBarre {
 }
 
 /// Grille d'accord.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FretDiagram {
     /// Nombre de cordes (`<strings>`, défaut de style 6).
     pub strings: u8,
@@ -90,6 +104,18 @@ pub struct FretDiagram {
     pub fret_offset: u8,
     /// Vrai si le sillet est dessiné (`<showNut>`).
     pub show_nut: bool,
+    /// Orientation (`<orientation>`).
+    pub orientation: FretOrientation,
+    /// Agrandissement de l'élément (`<mag>`, `Pid::MAG` / `userMag`).
+    pub mag: f64,
+    /// Vrai si les doigtés sont dessinés (`<fretShowFingering>`).
+    pub show_fingering: bool,
+    /// Doigté par corde (`<fretFingering>`, `FretDiagram::m_fingering`).
+    pub fingering: Vec<u8>,
+    /// Décalage utilisateur (`<offset>`), en espaces de portée.
+    pub offset: Option<super::annotation::UserOffset>,
+    /// Vrai si la grille est visible (`<visible>`).
+    pub visible: bool,
     /// Points, dans l'ordre du fichier.
     pub dots: Vec<FretDot>,
     /// Marqueurs, dans l'ordre du fichier.
@@ -105,6 +131,12 @@ impl Default for FretDiagram {
             frets: 4,
             fret_offset: 0,
             show_nut: true,
+            orientation: FretOrientation::Vertical,
+            mag: 1.0,
+            show_fingering: false,
+            fingering: Vec::new(),
+            offset: None,
+            visible: true,
             dots: Vec::new(),
             markers: Vec::new(),
             barres: Vec::new(),

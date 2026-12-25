@@ -188,6 +188,30 @@ Performance figures: peak heap (counting allocator in tests, `heaptrack` on
 the host, `/proc/self/status` on the device), time to first page, time per
 page, library size; for each corpus lot, worst case and median.
 
+## Oracle fonts: forced Leland
+
+MuseScore 4.7.4 engraves files older than 3.6 with Emmentaler: the legacy
+defaults of 1.x–3.01 set `musicalSymbolFont` to Emmentaler and
+`musicalTextFont` to MScore Text
+(`engraving/data/styles/legacy-style-defaults-v3.mss:325-326`,
+`legacy-style-defaults-v1.mss:326-327`, `legacy-style-defaults-v2.mss:326-327`;
+selected by `engraving/rw/compat/readstyle.cpp:62-85` and
+`engraving/style/defaultstyle.cpp:121-160`), whereas 3.02 and later set
+Leland (`legacy-style-defaults-v302.mss:352-353`,
+`engraving/style/styledef.cpp:590-591`).
+We embed only Leland, so part of the gap on 24 of the 57 references measures
+the font rather than the algorithm. `scripts/oracle/engrave/lots.sh <out>
+--leland` copies every `.mscx` to `<out>/src/` and rewrites only the primary
+score's `<Style>` keys (`force_leland.py`), then both MuseScore and scoretk
+read the same copies. The two figures are published side by side without
+replacing each other; the main figure remains the one with the file's own
+font. On 25 December 2026, with Leland forced on both sides: measure widths
+within 0.1 sp 283/362 → 309/362; elements within 0.1 sp on both axes
+0.4669 → 0.5777; system breaks 55/56 → 54/56. A second known cause, not
+removed by this option, is the FreeSerif text faces of the same legacy
+defaults (`legacy-style-defaults-v3.mss:39,50,480,532,580,592`), not embedded
+either: they affect the `voices` and `barline01` files.
+
 ## 7. Risks
 
 | Risk | Mitigation |
@@ -9236,6 +9260,161 @@ clef redondante à l'écran, en écart volontaire avec MuseScore 4.7.4.
 - **Tests.** `note_parentheses.rs` (9) : note seule, une note parenthésée dans un accord, deux notes voisines dans un accord (deux paires), deux notes consécutives, altération (dans la paire mais hors hauteur), note pointée (le point reste à l'intérieur), portée réduite à 60 %, note invisible (aucune parenthèse, même page), segment serré repoussé par la parenthèse droite ; `trill_cue_note.rs` (7) et `omitted.rs` (8) passent aussi.
 
 **Limites** : le groupe `<NoteParenGroup>` 4.6+ n'est pas lu et deux notes parenthésées d'un même accord sous ce format seraient traitées comme deux paires si le champ était rempli ; la note auxiliaire dans `<Ornament><Chord>` (témoin `changevisibility`) reste absente faute de champ dans le modèle et de lecture (signalé, non corrigé ici) ; le tracé reste un chemin rempli sans le trait arrondi de largeur 2,89 unités page de MuseScore (même limite que § 125) ; la forme parente réduite aux têtes, points, altérations et lignes supplémentaires omet les paroles, articulations et doigtés ; le recentrage n'est déclenché par aucun témoin (têtes prises en charge plus larges que l'écart interne) ; la formule de barre de mesure n'est appliquée aux parenthèses qu'en l'absence d'en-tête, pour ne pas doubler le décalage préexistant des altérations après en-tête ; les portées réduites gardent la grille x partagée du graveur (les parenthèses suivent l'échelle du staff en largeur/hauteur, mesuré à 0,6).
+
+## 136. Barre des acciaccatures (`engrave-stem-slash`, 2026-12-25)
+
+**Règle et sources** (`src/engraving/rendering/score/chordlayout.cpp:1262-1275, 2712, 3366-3397`, `rendering/score/tlayout.cpp:5214-5285`, `rendering/score/tdraw.cpp:2866-2872`, `rendering/score/horizontalspacing.cpp:1767-1790`, `rendering/paddingtable.cpp:40-53`, `dom/chord.cpp:294`, `style/styledef.cpp:216,240-242,474` de MuseScore Studio 4.7.4). Code : nouveau `crates/scoretk-engrave/src/stem_slash.rs` ; câblage `atoms.rs`, `layout.rs`, `grace.rs`, `grace_beams.rs`, `display.rs`, `omitted.rs` ; `ItemKind::StemSlash` (classe SVG `StemSlash`, comme la référence) ; tests `crates/scoretk-engrave/tests/stem_slash.rs` (5). — Existence : `showStemSlash()` vaut vrai par défaut pour une acciaccatura (`Chord::Chord`, `chord.cpp:294`) et le champ `grace_slash` du modèle est vrai aussi ; la barre est tracée si la condition tient et que l'accord n'est pas un accord ultérieur d'une ligature (`chordlayout.cpp:1266`). L'atome porte désormais `ChordAtom::slash` (câblé aux deux créations d'accords d'agrément et d'accords principaux) ; `omitted.rs` ne signale plus « grace-slash ». — Géométrie : `TLayout::layoutStemSlash` est porté tel quel dans `stem_slash::line` avec les trois branches : crochet (fin à droite de la boîte du crochet), ligature (longueur 2 spatium, angle `stemSlashAngle` ± moitié de l'angle de la ligature, allongement 1,1 si angle obtus, ancres de la ligature en coordonnées page finales), sinon (fin par `rightHang = noteHeadWidth·mag/2 − stem->width()`) ; `startY = pointe de hampe − signe · graceMag · stemSlashPosition · (useStraightNoteFlags || !crochet ? 0,66 : 1)`, `stemWidth = stemSlashThickness · graceMag`. L'hack d'angle `angleIncrease` pour Bravura/Finale Maestro/Gonville (`tlayout.cpp:5254-5257`) ne s'applique pas : seuls les glyphes Leland sont embarqués. — Tracé : `Geometry::Stroke` est la ligne oblique retenue plutôt que `Geometry::Beam` : `Beam` a des bouts verticaux (constante d'épaisseur en y), alors que `Stroke` est un polygone dont les normales aux extrémités donnent un bout plat perpendiculaire au trait ; en SVG, `StemSlash` reçoit `stroke-linecap="butt"` (`PenCapStyle::FlatCap`, `tdraw.cpp:2869-2871`) tandis que `ChordLine` garde `square`. La barre est ajoutée à la liste d'affichage avec `ItemKind::StemSlash` et entre donc dans la skyline par son `bbox` (`tlayout.cpp:5281-5283`, `adjusted(-w/2, -w/2, w, w)`). — Forme et crénage : `grace.rs` ajoute la forme `StemSlash` aux formes de l'accord (branche crochet/ni l'un ni l'autre exacte, branche ligaturée à ligature horizontale au stade des atomes), le padding par défaut de `paddingtable.cpp` (0,1 sp, mis à l'échelle par la moyenne des mags) et le crénage `computeStemSlashKerningType` : collision permise avec les formes du même groupe de ligature de grâces. — Styles : `stemSlashPosition` 2,0 sp, `stemSlashAngle` 40°, `stemSlashThickness` 0,125 sp et `useStraightNoteFlags` faux ajoutés à `StyleSettings` (`set_value`), lus par `PageSpec::from_score_plain` et écrits par `stylewrite.rs` quand ils diffèrent du défaut 4.x ; vérifiés dans `legacy-style-defaults-v{1,2,3,302}.mss` et `migration-*.mss` : aucune de ces clés n'y diffère (v450 les écrit aux mêmes valeurs), donc `style_legacy.rs` reste inchangé ; test `les_champs_de_style_non_standard_survivent_a_l_aller_retour` étendu. — Hampe des grâces : `stem_length_at_least_mag` (`atoms.rs`) prend désormais `intrinsicMag()` en 1/1024 et porte les règles de `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`) pour `intrinsicMag() < 1` : `stemEndPositionMag = ligne × 2 ∓ defaultStemLength × mag`, extension par `floor`/`ceil` de cette valeur (`:81-83, :99-101`) ; dans `maxReduction` (`:345-397`), la branche `< 1` ne garde que l'exception du crochet traditionnel plafonnée à un quart d'espace et ignore les exceptions des notes normales ; `shortestStem` divise `extraHeight` par `intrinsicMag()` (`:60-63`) ; le facteur ne multiplie que la longueur de hampe, jamais la hauteur de l'accord (`:120`) ; le prolongement vers la ligne médiane (`:122-159`) part de la longueur à l'échelle et `minStaffOverlap(…, isFullSize = false)` (`:162-182`) donne un décalage de lignes de 4 et le recouvrement par défaut 8 (ligne médiane 12 qs en haut, 4 en bas), sans remultiplier le résultat. Les notes normales (`mag = 1024`) gardent leur résultat d'avant, figé par le balayage `lignes −6..=14 × haut/bas × 0..=4 faisceaux × ligaturé/crochet` (420 valeurs) de `atoms::tests`. `tremolos.rs` et `cross_staff.rs` n'appellent `stem_length` que pour les accords normaux ; `grace_beams.rs` garde son `default_length` déjà à l'échelle. — Crochet et ancre des petites notes (second commit) : `TLayout::layoutStem` (`tlayout.cpp:5193-5196`) ajoute `hook->smuflAnchor().y()` (`stemUpNW` en haut, `stemDownSW` en bas, à l'échelle de l'accord) à l'extrémité de la hampe à crochet sans ligature ; `place_chord` le fait pour `own < 1024` (petites notes) seulement, en gardant l'origine du crochet à la longueur non ajustée (`Stem::flagPosition`, `dom/stem.cpp:75-78`). Pour ces mêmes petites notes, l'ancre de tête est la valeur SMuFL brute `stemUpSE`/`stemDownNW` multipliée par `intrinsicMag()` (`Note::stemUpSE`/`stemDownNW`, `dom/note.cpp:1158-1177`, `EngravingItem::symSmuflAnchor`, `dom/engravingitem.cpp:1830-1833`) : notre constante calibrée 240/1024 sp pour les notes normales donnait 0,052 sp de trop. Les formes de hampe d'`accidentals.rs` et `parenthesis.rs` suivent la même ancre pour `mag < 1024`. Mesure des hampes visibles (sp ; référence produite par `mscore 4.7.4`, avant = tête `8cfc235e` de la branche fusionnée) :
+
+  | témoin (petite note) | référence | avant | après | écart après |
+  |---|---:|---:|---:|---:|
+  | `linked-ties` (grace8after, ligne médiane, haut) | 2,3324 | 1,9355 | 2,3330 | +0,0006 |
+  | `copypaste_parts` (grace32) | 2,8724 | 2,2852 | 2,8721 | −0,0003 |
+  | `layout_elements` (acciaccatura) | 2,3052 | 2,2852 | 2,3330 | +0,0278 |
+  | `layout_elements` (grace32) | 2,8709 | 2,2852 | 2,8232 | −0,0477 |
+
+  `linked-ties` est en Leland chez MuseScore et tombe à 0,001 sp ; `copypaste_parts` et `layout_elements` (3.x) sont dessinés en Emmentaler par MuseScore, d'où les écarts d'ancre et de crochet sur les deux dernières lignes. La cible 0,02 sp est tenue sur `linked-ties`.
+
+- **Mesure** (`layout_elements.mscx`, mesure 4, page 1 ; référence produite par `env -u LD_LIBRARY_PATH QT_QPA_PLATFORM=offscreen timeout 60 mscore -f -o layout_elements-1.svg tests/corpus/v3/layout_elements.mscx`). Coordonnées en espaces (sp) relatives à l'origine x de la tête de grâce et à la ligne supérieure de portée ; référence `polyline class="StemSlash"` du 4.7.4, nous `path class="StemSlash"` :
+
+  | grandeur | référence | nous | écart |
+  |---|---:|---:|---:|
+  | début x / tête | 0,4603 | 0,4541 | −0,0062 |
+  | début y / ligne supérieure | 1,9303 | 1,9551 | +0,0248 |
+  | fin x / tête | 1,5020 | 1,6279 | +0,1260 |
+  | fin y / ligne supérieure | 1,0563 | 0,9697 | −0,0866 |
+  | longueur Δx, Δy | 1,0417, −0,8740 | 1,1738, −0,9854 | +0,1321, −0,1113 |
+  | épaisseur | 0,08756 | 0,08789 | +0,00033 |
+
+  Le début de la barre est à 0,025 sp de la référence (cible 0,1 sp tenue) ; son extrémité est à 0,126 sp en x et 0,087 sp en y. La cause est le crochet de la référence : `layout_elements.mscx` est un fichier 3.01 qui charge `legacy-style-defaults-v3.mss:325` (`<musicalSymbolFont>Emmentaler`), dont le `flag8thUp` référence mesure 0,672 sp à l'échelle de grâce (0,96 sp à taille pleine ; 49,7 px pour 73,89 px par sp), alors que notre `flag8thUp` Leland embarqué mesure 0,809 sp à l'échelle de grâce (`bbox[2] = 1,157 sp` à taille pleine, 0,137 sp de plus). La barre obéit dans les deux moteurs à la règle « fin = bord droit du crochet » (`tlayout.cpp:5258`) : relativement au crochet dessiné, l'écart d'extrémité est nul ; l'écart absolu vient du glyphe de crochet et la largeur de hampe du style 3.x. Les autres glyphes de la mesure restent eux aussi Leland.
+
+- **Limites** : les notes normales gardent l'ancre de tête calibrée à 240/1024 sp, le plafond de réduction du crochet à 2 quarts et ne reçoivent pas l'allongement par l'ancre du crochet (`tlayout.cpp:5193-5196`) ; seules les petites notes (`intrinsicMag() < 1`) suivent les règles complètes ; l'extrémité de la branche crochet reste à 0,126 sp en x (0,087 sp en y) de la référence SVG de `layout_elements` à cause du crochet Emmentaler de la référence contre Leland chez nous (0,137 sp de largeur de crochet de plus à l'échelle de grâce ; la barre se termine exactement sur le bord droit de notre crochet) ; `useStraightNoteFlags` est lu/écrit et applique bien le facteur 0,66, mais les glyphes `flag*Straight` ne sont pas dans le sous-ensemble SMuFL et le crochet tracé reste le crochet normal ; la propriété 4.x `<showStemSlash>` n'est pas lue par `read4xx` (le défaut acciaccatura et le champ `grace_slash` couvrent les cas lus) ; pour une grâce ligaturée, la forme d'espacement des atomes utilise une ligature horizontale (l'angle réel n'est connu qu'à la pose de la page) : l'écart d'extension est borné par `2 sp · sin(40°) · |sin(b/2)| ≤ 0,643 sp · |b|` pour un angle de ligature `b` en radians (≈0,11 sp pour 10°, ≈0,22 sp pour 20°) ; la branche ligature de la barre elle-même utilise l'angle réel des ancres de la ligature ; les autres `Geometry::Stroke` (lignes d'accord) gardent leur capuchon `square` ; le crénage `ALLOW_COLLISION` de `computeStemSlashKerningType` est approximé au seul groupe de ligature (il ne distingue pas les notes d'un même groupe de ligature).
+
+## 137. Diagrammes d'accords de guitare (`FretDiagram`)
+
+Règle et sources (MuseScore Studio 4.7.4) : géométrie
+`TLayout::layoutFretDiagram` (`rendering/score/tlayout.cpp:2399-2527`),
+`FretDiagram::mainWidth` (`dom/fret.cpp:263-272`), tracé
+`TDraw::draw(const FretDiagram*)` (`rendering/score/tdraw.cpp:1331-1515`),
+placement `SystemLayout::layoutFretDiagrams` (`rendering/score/systemlayout.cpp:1090-1167`),
+`HarmonyLayout::calculateBoundingRect` (`rendering/score/harmonylayout.cpp:75-173`),
+espacement horizontal `isAlwaysKernable` (`rendering/score/horizontalspacing.cpp:1700-1712`)
+et `paddingtable.cpp:185-187`, styles `style/styledef.cpp:356-357, 440-462, 513,
+1330-1360` et défauts hérités `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`.
+Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
+`Geometry::Line`, `Geometry::Ellipse` et `Geometry::Box` dans
+`crates/scoretk-engrave/src/display.rs`, rendus `scoretk-render-svg` et
+`scoretk-render-raster`, câblage `atoms.rs`, `layout.rs`, `omitted.rs`,
+`scoretk-core/src/model/{fret_diagram,style,style_legacy}.rs`, lecture
+`read4xx/fret.rs` et nouveau `read302/fret.rs`, écriture `twrite.rs` et
+`stylewrite.rs` ; tests `crates/scoretk-engrave/tests/fret_diagram.rs` (8) et
+`omitted.rs` (9).
+
+- **Modèle et lecture.** `FretDiagram` porte `orientation`, `mag` (`<mag>`),
+  `show_fingering` (`<fretShowFingering>`), `fingering` (`<fretFingering>`),
+  `offset` (`<offset>`) et `visible` (`<visible>`) en plus des cordes,
+  frettes, points (types normal, croix, carré, triangle), marqueurs (cercle,
+  croix) et barrés. Les défauts du style sont appliqués à la lecture comme
+  `FretDiagram::initElementStyle` (`dom/fret.cpp:62-72`) ; `read4xx` lit la
+  grille seule (sans `<Harmony>`) et le lecteur 3.x (`read302/fret.rs`, portage
+  de `rw/read400/tread.cpp:605-710` et `read410/tread.cpp:805-915`) lit aussi
+  l'ancien format `<string no>` à marqueurs ASCII `X`/`O` (témoin
+  `layout_elements.mscx:593`) et `<barre>` booléen. Le `<offset>` du
+  `<FretDiagram>` reste sur la grille et n'est pas recopié sur l'accord.
+  `<fretFrets>` est ignoré avant 4.60 (`style/style.cpp:599-600`) : les
+  fichiers 3.x gardent donc 4 frettes malgré `<fretFrets>5</fretFrets>` dans les
+  `.mss` hérités (la référence 4.7.4 du témoin a bien quatre frettes). Les
+  autres hérités sont relevés dans `style_legacy.rs` : `fretFretSpacing` 0,8,
+  `barreLineWidth` 1, `harmonyFretDist` 1 (0,5 en v2) ; `fretY` 1,
+  `fretMinDistance` 0,5, `fretStringSpacing` 0,7, `fretNutThickness` 0,3,
+  `fretDotSpatiumSize` 0,5 sont communs. Tous les champs ajoutés à
+  `StyleSettings` sont lus dans `set_value` et écrits par `stylewrite.rs` ; le
+  test `style_round_trip.rs` les couvre. À l'écriture de la grille,
+  `write_fret_diagram` compare `frets`, `strings`, `showNut`, `orientation`,
+  `mag` et `fretShowFingering` aux valeurs du `StyleSettings` écrit dans le
+  même fichier (comme `TWrite::writeProperty`, `rw/write/twrite.cpp:397-448`),
+  et non à des constantes : une valeur qui diffère du style est écrite même si
+  elle vaut 4, 6, 1 ou `vertical` (test d'aller-retour avec style non standard).
+- **Grille sans accord.** Un `<FretDiagram>` sans `<Harmony>` enfant est un
+  `Harmony` vide qui porte seulement `fret_diagram` ; le prédicat unique
+  `Harmony::has_chord` distingue ce cas d'un accord, y compris quand seuls
+  `name`, la fondamentale ou un degré sont remplis. Export MusicXML
+  (`segmentHarmonies`, `exportmusicxml.cpp:6672-6700`) : la grille écrit son
+  accord enfant, sinon emprunte le dernier `<Harmony>` indépendant du même
+  segment et de la même piste (retiré ensuite de la liste), sinon rien ;
+  `ExportMusicXml::harmony` (`:9135`) ne produit pas de `<harmony>` vide. Le
+  canal « harmony » (`Part::harmonyCount`, `dom/part.cpp:868-891`) n'est créé
+  que par une partie portant un accord, pas par une grille seule (MIDI et
+  MusicXML). MEI, `.mscx` et l'inventaire ignorent aussi la grille sans accord ;
+  ABC et LilyPond ignoraient déjà le texte vide, `lossless.rs` ne touche pas
+  aux accords et `mmrest.rs` traite toujours la grille comme un `FretDiagram`
+  qui coupe le multi-repos.
+- **Géométrie et tracé.** Pour une orientation verticale :
+  `sp = 1024 × userMag`, largeur de corde/frette `0,08 sp`, sillet
+  `fretNutThickness` (ou largeur de corde si `fretOffset > 0` ou
+  `showNut` faux), `stringDist`/`fretDist` du style, marqueur
+  `0,8 × stringDist` placé au-dessus du sillet, `dotDiameter`
+  `fretDotSpatiumSize`, marge de forme `1,5 × fretDist` au-dessus des cordes.
+  La forme est un `Box` de `stringDist × (cordes − 1) + markerSize` sur
+  `frets × fretDist + 0,5 × stringLineWidth + 1,5 × fretDist` ; avec
+  `fretOffset > 0`, le numéro (frette + 1, suffixe `fretCustomSuffix` si
+  `fretUseCustomSuffix`) ajoute `largeur du texte + 0,4 × stringDist` (+
+  `0,20 × dotDiameter × barreLineWidth` si un barré touche la corde 0 pour
+  `fretNumPos = 0`) à gauche (ou à droite pour `fretNumPos = 1`). Avec
+  `fretShowFingering`, la forme est l'union du rectangle de la grille et du
+  rectangle d'encre de chaque doigté, avant
+  `setPos(…, -(shape.bottom() + fretY))` (`tlayout.cpp:2458-2517`) ; `extent()`
+  et la largeur du segment en tiennent compte, tandis que la ligne de base des
+  doigtés reste calculée depuis `y + h` de la grille seule (`y + h +
+  capHeight + 0,2 × spatium`). Le sillet, les cordes et les frettes sont des
+  traits à bouts plats (`Rect`), les points et marqueurs des ellipses pleines
+  ou contourées (`stringLineWidth × 1,2`, croix à `× 1,5`), les carrés sont le
+  contour `drawRect` centré sur le bord du carré (débordant d'une demi-épaisseur
+  de trait sur les quatre côtés, `tdraw.cpp:1397-1399`) et les triangles des
+  traits, les barrés droits des traits à bouts ronds de largeur `dotDiameter ×
+  barreLineWidth`, et `barreAppearanceSlur` des courbes fermées à deux cubiques
+  avec points virtuels (`addDotForDotStyleBarre`), chacune émise une seule fois
+  même avec plusieurs barrés. Le numéro et les doigtés sont du texte Edwin
+  (limite ci-dessous).
+- **Place et écart de portées.** La forme `Box` entre dans la skyline, ce qui
+  repousse les portées et systèmes comme les autres signes ; l'autoplacement
+  utilise `fretMinDistance` 0,5 sp et `skylineMinHorizontalClearance` contre
+  la skyline de la portée (`autoplaceSegmentElement`). L'accord associé est
+  posé au-dessus de la forme (`origin.y − harmonyFretDist − nutLineWidth`),
+  aligné selon `chordAlignmentToFretboard` (`center` par défaut sur
+  `mainWidth / 2`, donc le centre de la tête) puis remonté pour laisser
+  `minHarmonyDistance` 0,5 sp entre son encre et le haut de la forme
+  (`harmonylayout.cpp:75-173`, `tlayout.cpp:2519-2527`). En `atoms.rs`, la
+  forme compte dans la largeur du segment à droite (+ 0,1 sp) et contre les
+  formes précédentes à gauche pour la largeur de mesure.
+- **Mesures.** Sur `tests/corpus/v3/layout_elements.mscx` (page 0, référence
+  4.7.4 `layout_elements-1.svg`) : sillet et cordes à ≤ 0,005 sp de la
+  référence en x et ≤ 0,001 sp en y (centres des points, cercles et croix à
+  ≤ 0,005 sp), largeur du sillet 3,581 contre 3,581 sp, hauteur de forme 4,440
+  contre 4,440 sp. L'écart entre la portée 1 (ligne basse) et la portée 2
+  (ligne haute) vaut 11,505 sp chez nous contre 11,595 sp dans MuseScore,
+  soit −0,090 sp (sous la cible de 0,1 sp) ; les portées des systèmes suivants
+  restent à 6,5 sp comme la référence. Le témoin ne signale plus
+  « fret-diagram » dans `omitted_elements`. Tests : coordonnées calculées à
+  la main depuis le C++ pour do majeur ouvert (sillet, 6 cordes, 4 frettes,
+  3 points, 2 cercles, 1 croix), 5e frette avec barré et numéro (dont croix,
+  carré et triangle), doigtés dans la forme et décalage de la grille, boîte
+  exacte du point carré, barrés en style liaison (deux tracés distincts, un
+  seul par barré), accord au-dessus du diagramme à 0,5 sp du sommet, et poussée
+  d'une portée à 1 sp d'écart. `e2e_corpus` reste inchangé après ces
+  correctifs.
+- **Limites.** Les polices FreeSans des numéros et doigtés ne sont pas
+  embarquées : Edwin est utilisé (position et boîte du texte dérivent donc un
+  peu de FreeSans) ; les faces grasse/italique et alignements des styles
+  `fretDiagramFretNumber*`/`fretDiagramFingering*` ne sont pas lus. L'orientation
+  horizontale n'est pas tracée et reste seule dans `omitted` (« fret-diagram »)
+  quand elle est visible ; `fretPlacement` et `fretNumMag` (déprécié) sont
+  conservés dans le style mais `TLayout::layoutFretDiagram` pose toujours la
+  grille au-dessus. L'espacement horizontal ne reproduit pas la table de
+  crénage complète (Harmony/Fret 0,3 sp, Fret/Fret 0,25 sp) : seul le bord droit
+  et le chevauchement gauche à 0,1 sp sont réservés. Le rendu raster des bouts
+  ronds approche les demi-cercles par un polygone ; le SVG est exact. `<visible>0`
+  masque la grille sans être listé ; un `<placement>` propre à la grille n'est
+  pas porté dans le modèle.
 
 ## 138. Clef de fin de mesure calée à droite (`engrave-end-clef`, 2026-12-25)
 

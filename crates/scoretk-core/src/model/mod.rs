@@ -120,7 +120,9 @@ pub use duration::{Duration, DurationType};
 pub use figured_bass::{FiguredBass, FiguredBassContLine, FiguredBassItem, FiguredBassModifier};
 pub use fraction::{Fraction, Tick};
 pub use frames::{HorizontalFrame, DEFAULT_HBOX_WIDTH};
-pub use fret_diagram::{FretBarre, FretDiagram, FretDot, FretDotType, FretMarker, FretMarkerType};
+pub use fret_diagram::{
+    FretBarre, FretDiagram, FretDot, FretDotType, FretMarker, FretMarkerType, FretOrientation,
+};
 pub use gregorian::{
     BarKind, Gregorian, GregorianHeader, GregorianHeaderItem, GregorianNote, GroupToken,
     GroupTokenKind, NabcSnippet, NeumeSign, NoteAttribute, SignKind, Syllable,

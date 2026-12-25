@@ -436,6 +436,27 @@ pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
         Geometry::Stroke {
             start, c1, c2, end, ..
         } => add_cubic(ink, [start, c1, c2, end]),
+        Geometry::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+            round_cap,
+        } => {
+            let half = width / 2;
+            ink.point(x1 - half, y1 - half);
+            ink.point(x2 + half, y2 + half);
+            if round_cap {
+                ink.point(x1 + half, y1 + half);
+                ink.point(x2 - half, y2 - half);
+            }
+        }
+        Geometry::Ellipse { x, y, w, h, stroke } => {
+            let half = stroke.max(0) / 2;
+            ink.span((x - half, x + w + half), (y - half, y + h + half));
+        }
+        Geometry::Box { .. } => {}
         Geometry::Text {
             codepoint,
             x,

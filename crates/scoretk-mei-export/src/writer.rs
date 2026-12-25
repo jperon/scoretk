@@ -1689,7 +1689,9 @@ fn write_control_events(
                     }
                 }
                 Annotation::Harmony(harmony) => {
-                    xml.tag_with("harm", &refs, &harmony.text);
+                    if harmony.has_chord() {
+                        xml.tag_with("harm", &refs, &harmony.text);
+                    }
                 }
                 Annotation::InstrumentChange(change) => {
                     let label = format!(

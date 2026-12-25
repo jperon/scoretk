@@ -638,9 +638,10 @@ pub fn inventory(score: &Score) -> LayerInventory {
                         "instrument-change",
                         value.text.plain().to_owned(),
                     ),
-                    Annotation::Harmony(value) => {
+                    Annotation::Harmony(value) if value.has_chord() => {
                         result.push(Layers::TEXT, tick, staff, "harmony", value.text.clone())
                     }
+                    Annotation::Harmony(_) => {}
                     Annotation::FiguredBass(value) => result.push(
                         Layers::TEXT,
                         tick,
@@ -1363,6 +1364,24 @@ mod tests {
             compare(&reference, &empty, Layers::METRIC).total.reference,
             0
         );
+    }
+
+    #[test]
+    fn an_empty_fret_diagram_is_not_inventoried_as_harmony() {
+        let mut score = score_with_notes();
+        let track = crate::model::Track::new(score.staves[0].id, 0);
+        let segment = &mut score.measures[0].segments[0];
+        let mut grid = crate::model::Harmony::new("");
+        grid.fret_diagram = Some(crate::model::FretDiagram::default());
+        segment.add_annotation(track, crate::model::Annotation::Harmony(grid));
+        assert_eq!(inventory(&score).count_kind("harmony"), 0);
+
+        score.measures[0].segments[0].annotations.clear();
+        let mut named = crate::model::Harmony::new("");
+        named.name = "m".to_owned();
+        score.measures[0].segments[0]
+            .add_annotation(track, crate::model::Annotation::Harmony(named));
+        assert_eq!(inventory(&score).count_kind("harmony"), 1);
     }
 
     #[test]

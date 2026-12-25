@@ -30,11 +30,11 @@ use scoretk_core::model::tpc;
 use scoretk_core::model::{
     Annotation, Arpeggio, Articulation, ArticulationAnchor, BarLine, BarLineType, BeamMode, Breath,
     Chord, ChordRest, Clef, Duration, DurationType, Fermata, FiguredBass, Fingering, Fraction,
-    GraceChord, Hairpin, HairpinType, Harmony, Instrument, Key, KeyMode, KeySig, Lyrics, Note,
-    NoteHeadGroup, NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame, SegmentItem,
-    SpannerNotation, StaffText, StemDirection, SwingUnit, Tempo, TempoKind, TextLineInfo, TimeSig,
-    TimeSigType, Tremolo, TremoloBar, TremoloKind, TrillCueNoteShow, TrillOrnament, Tuplet,
-    TupletNumberType, VoltaInfo,
+    FretOrientation, GraceChord, Hairpin, HairpinType, Harmony, Instrument, Key, KeyMode, KeySig,
+    Lyrics, Note, NoteHeadGroup, NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame,
+    SegmentItem, SpannerNotation, StaffText, StemDirection, StyleSettings, SwingUnit, Tempo,
+    TempoKind, TextLineInfo, TimeSig, TimeSigType, Tremolo, TremoloBar, TremoloKind,
+    TrillCueNoteShow, TrillOrnament, Tuplet, TupletNumberType, VoltaInfo,
 };
 
 use crate::names;
@@ -727,7 +727,7 @@ pub(crate) fn write_annotation(
         Annotation::Harmony(harmony) => {
             let key = key_at(score, tick, track);
             if let Some(diagram) = &harmony.fret_diagram {
-                write_fret_diagram(xml, harmony, diagram, key);
+                write_fret_diagram(xml, harmony, diagram, key, &score.engraving.style);
             } else {
                 write_harmony(xml, harmony, key);
             }
@@ -850,28 +850,76 @@ fn root_from_function(function: &str, key: Key) -> Option<i8> {
 /// Écrit un `<FretDiagram>` (grille d'accord) et son `<Harmony>`.
 ///
 /// `TWrite::write(const FretDiagram*)` écrit les propriétés, puis l'accord et
-/// le bloc `<fretDiagram>` (`write/twrite.cpp:1370-1420`). Les seuls marqueurs
-/// conservés sont les cercles (`FretMarkerType::Circle`).
+/// le bloc `<fretDiagram>` (`write/twrite.cpp:1438-1519`).
 fn write_fret_diagram(
     xml: &mut XmlWriter,
     harmony: &Harmony,
     diagram: &scoretk_core::model::FretDiagram,
     key: Key,
+    style: &StyleSettings,
 ) {
     xml.start_element("FretDiagram", &[]);
-    if diagram.frets != 4 {
+    // `writeProperty` (`rw/write/twrite.cpp:397-448`) compare chaque
+    // propriété à sa valeur par défaut, ici celle du style écrit dans le même
+    // fichier : une valeur qui égale le style est omise, mais un écart au
+    // style doit être écrit même s'il vaut la constante 4, 6, 1 ou vertical.
+    let style_orientation = if style.fret_orientation == 1 {
+        FretOrientation::Horizontal
+    } else {
+        FretOrientation::Vertical
+    };
+    if diagram.frets != style.fret_frets {
         xml.tag("frets", &diagram.frets.to_string());
     }
-    if diagram.strings != 6 {
+    if diagram.strings != style.fret_strings {
         xml.tag("strings", &diagram.strings.to_string());
     }
     if diagram.fret_offset > 0 {
         xml.tag("fretOffset", &diagram.fret_offset.to_string());
     }
-    if !diagram.show_nut {
-        xml.tag("showNut", "0");
+    if diagram.show_nut != style.fret_nut {
+        xml.tag("showNut", if diagram.show_nut { "1" } else { "0" });
     }
-    write_harmony(xml, harmony, key);
+    if diagram.orientation != style_orientation {
+        xml.tag(
+            "orientation",
+            match diagram.orientation {
+                FretOrientation::Horizontal => "horizontal",
+                FretOrientation::Vertical => "vertical",
+            },
+        );
+    }
+    if (diagram.mag - style.fret_mag).abs() > 1e-6 {
+        xml.tag("mag", &number(diagram.mag));
+    }
+    if diagram.show_fingering != style.fret_show_fingerings {
+        xml.tag(
+            "fretShowFingering",
+            if diagram.show_fingering { "1" } else { "0" },
+        );
+    }
+    if diagram.fingering.iter().any(|&finger| finger != 0) {
+        let list: Vec<String> = diagram
+            .fingering
+            .iter()
+            .map(|finger| finger.to_string())
+            .collect();
+        xml.tag("fretFingering", &list.join(","));
+    }
+    if let Some(offset) = diagram.offset {
+        if offset.x != 0.0 || offset.y != 0.0 {
+            xml.tag_empty(
+                "offset",
+                &[("x", &number(offset.x)), ("y", &number(offset.y))],
+            );
+        }
+    }
+    if !diagram.visible {
+        xml.tag("visible", "0");
+    }
+    if harmony.has_chord() {
+        write_harmony(xml, harmony, key);
+    }
     xml.start_element("fretDiagram", &[]);
     let mut strings: Vec<u8> = diagram
         .dots
@@ -888,6 +936,7 @@ fn write_fret_diagram(
                 scoretk_core::model::FretDotType::Normal => "normal",
                 scoretk_core::model::FretDotType::Cross => "cross",
                 scoretk_core::model::FretDotType::Square => "square",
+                scoretk_core::model::FretDotType::Triangle => "triangle",
             };
             xml.tag_with("dot", &[("fret", &dot.fret.to_string())], kind);
         }
@@ -896,8 +945,10 @@ fn write_fret_diagram(
             .iter()
             .filter(|marker| marker.string == string)
         {
-            if marker.kind == scoretk_core::model::FretMarkerType::Circle {
-                xml.tag("marker", "circle");
+            match marker.kind {
+                scoretk_core::model::FretMarkerType::Circle => xml.tag("marker", "circle"),
+                scoretk_core::model::FretMarkerType::Cross => xml.tag("marker", "cross"),
+                scoretk_core::model::FretMarkerType::Other => {}
             }
         }
         xml.end_element();

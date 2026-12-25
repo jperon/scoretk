@@ -609,6 +609,47 @@ pub struct StyleSettings {
     pub bracketed_accidental_padding_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
+    /// Fretboard-diagram and chord-symbol styles (`styledef.cpp:356-357,
+    /// 440-462, 513, 1330-1360`): distances in staff spaces, dimensions,
+    /// suffix, appearance flags and the two Edwin-fallback text sizes.
+    pub harmony_fret_dist_sp: f64,
+    pub min_harmony_distance_sp: f64,
+    pub chord_alignment_to_fretboard: AlignH,
+    /// Deprecated (`fretNumMag`, 2.0) kept for the style round trip.
+    pub fret_num_mag: f64,
+    pub fret_num_pos: i32,
+    pub fret_placement: Placement,
+    pub fret_y_sp: f64,
+    pub fret_min_distance_sp: f64,
+    pub fret_mag: f64,
+    pub fret_strings: u8,
+    pub fret_frets: u8,
+    pub fret_nut: bool,
+    pub fret_dot_spatium_size_sp: f64,
+    pub fret_string_spacing_sp: f64,
+    pub fret_fret_spacing_sp: f64,
+    pub fret_orientation: u8,
+    pub fret_nut_thickness_sp: f64,
+    pub fret_use_custom_suffix: bool,
+    pub fret_custom_suffix: String,
+    pub barre_appearance_slur: bool,
+    pub barre_line_width: f64,
+    pub fret_show_fingerings: bool,
+    pub fret_style_extended: bool,
+    pub fret_num_font_size: f64,
+    pub fret_num_font_spatium_dependent: bool,
+    pub fret_fingering_font_size: f64,
+    pub fret_fingering_font_spatium_dependent: bool,
+    /// `Sid::stemSlashPosition` (2.0 sp, `styledef.cpp:240`): distance of
+    /// the stem-slash start below the stem tip (for an up stem).
+    pub stem_slash_position_sp: f64,
+    /// `Sid::stemSlashAngle` (40 degrees, `styledef.cpp:241`).
+    pub stem_slash_angle_deg: f64,
+    /// `Sid::stemSlashThickness` (0.125 sp, `styledef.cpp:242`).
+    pub stem_slash_thickness_sp: f64,
+    /// `Sid::useStraightNoteFlags` (false by default, `styledef.cpp:216`):
+    /// straight flags shorten the stem-slash hang (`tlayout.cpp:5245-5246`).
+    pub use_straight_note_flags: bool,
     /// Stroke widths and beam lengths from the style
     /// (`engraving/style/styledef.cpp:217,237-239,258`,
     /// `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`). The defaults
@@ -922,6 +963,39 @@ impl StyleSettings {
             bracketed_accidental_padding_sp: 0.175,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
+            // `styledef.cpp:356-357, 440-462, 513, 1330-1360` (4.7.4).
+            harmony_fret_dist_sp: 1.0,
+            min_harmony_distance_sp: 0.5,
+            chord_alignment_to_fretboard: AlignH::HCenter,
+            fret_num_mag: 2.0,
+            fret_num_pos: 0,
+            fret_placement: Placement::Above,
+            fret_y_sp: 1.0,
+            fret_min_distance_sp: 0.5,
+            fret_mag: 1.0,
+            fret_strings: 6,
+            fret_frets: 4,
+            fret_nut: true,
+            fret_dot_spatium_size_sp: 0.5,
+            fret_string_spacing_sp: 0.7,
+            fret_fret_spacing_sp: 0.7,
+            fret_orientation: 0,
+            fret_nut_thickness_sp: 0.3,
+            fret_use_custom_suffix: false,
+            fret_custom_suffix: "fr".to_owned(),
+            barre_appearance_slur: false,
+            barre_line_width: 0.85,
+            fret_show_fingerings: false,
+            fret_style_extended: false,
+            fret_num_font_size: 6.0,
+            fret_num_font_spatium_dependent: true,
+            fret_fingering_font_size: 6.0,
+            fret_fingering_font_spatium_dependent: true,
+            // 4.7.4 defaults (`engraving/style/styledef.cpp:216,240-242`).
+            stem_slash_position_sp: 2.0,
+            stem_slash_angle_deg: 40.0,
+            stem_slash_thickness_sp: 0.125,
+            use_straight_note_flags: false,
             // `styledef.cpp:217,237-239,258` 4.7.4 defaults; the legacy
             // default files carry per-generation values (`style_legacy.rs`).
             stem_width_sp: if legacy { 0.13 } else { 0.10 },
@@ -1374,6 +1448,86 @@ impl StyleSettings {
             }
             "dotNoteDistance" => Self::set_positive(&mut self.dot_note_distance_sp, value),
             "dotDotDistance" => Self::set_positive(&mut self.dot_dot_distance_sp, value),
+            // Fretboard diagrams and chord symbols (`styledef.cpp:356-357,
+            // 440-462, 513, 1330-1360`).
+            "harmonyFretDist" => Self::set_number(&mut self.harmony_fret_dist_sp, value),
+            "minHarmonyDistance" => {
+                Self::set_number(&mut self.min_harmony_distance_sp, value);
+            }
+            "chordAlignmentToFretboard" => {
+                if let Some((align, _)) = AlignH::from_style_value(value) {
+                    self.chord_alignment_to_fretboard = align;
+                }
+            }
+            "fretNumMag" => Self::set_number(&mut self.fret_num_mag, value),
+            "fretPlacement" => Self::set_placement(&mut self.fret_placement, value),
+            "fretNumPos" => {
+                if let Ok(position) = value.parse::<i32>() {
+                    self.fret_num_pos = position;
+                }
+            }
+            "fretY" => Self::set_number(&mut self.fret_y_sp, value),
+            "fretMinDistance" => Self::set_number(&mut self.fret_min_distance_sp, value),
+            "fretMag" => Self::set_positive(&mut self.fret_mag, value),
+            "fretStrings" => {
+                if let Ok(count) = value.parse::<u8>() {
+                    if count > 0 {
+                        self.fret_strings = count;
+                    }
+                }
+            }
+            "fretFrets" => {
+                if let Ok(count) = value.parse::<u8>() {
+                    if count > 0 {
+                        self.fret_frets = count;
+                    }
+                }
+            }
+            "fretNut" => self.fret_nut = flag(value),
+            "fretDotSpatiumSize" => {
+                Self::set_number(&mut self.fret_dot_spatium_size_sp, value);
+            }
+            "fretStringSpacing" => {
+                Self::set_number(&mut self.fret_string_spacing_sp, value);
+            }
+            "fretFretSpacing" => Self::set_number(&mut self.fret_fret_spacing_sp, value),
+            "fretOrientation" => {
+                if let Ok(orientation) = value.parse::<u8>() {
+                    self.fret_orientation = orientation;
+                }
+            }
+            "fretNutThickness" => Self::set_number(&mut self.fret_nut_thickness_sp, value),
+            "fretUseCustomSuffix" => self.fret_use_custom_suffix = flag(value),
+            "fretCustomSuffix" => self.fret_custom_suffix = value.to_owned(),
+            "barreAppearanceSlur" => self.barre_appearance_slur = flag(value),
+            "barreLineWidth" => Self::set_positive(&mut self.barre_line_width, value),
+            "fretShowFingerings" => self.fret_show_fingerings = flag(value),
+            "fretStyleExtended" => self.fret_style_extended = flag(value),
+            "fretDiagramFretNumberFontSize" => {
+                Self::set_positive(&mut self.fret_num_font_size, value);
+            }
+            "fretDiagramFretNumberFontSpatiumDependent" => {
+                self.fret_num_font_spatium_dependent = flag(value);
+            }
+            "fretDiagramFingeringFontSize" => {
+                Self::set_positive(&mut self.fret_fingering_font_size, value);
+            }
+            "fretDiagramFingeringFontSpatiumDependent" => {
+                self.fret_fingering_font_spatium_dependent = flag(value);
+            }
+            // Stem slash and note-flag style (`styledef.cpp:216,240-242`).
+            "stemSlashPosition" => {
+                Self::set_positive(&mut self.stem_slash_position_sp, value);
+            }
+            "stemSlashAngle" => {
+                Self::set_number(&mut self.stem_slash_angle_deg, value);
+            }
+            "stemSlashThickness" => {
+                Self::set_positive(&mut self.stem_slash_thickness_sp, value);
+            }
+            "useStraightNoteFlags" => {
+                self.use_straight_note_flags = flag(value);
+            }
             "stemWidth" => Self::set_positive(&mut self.stem_width_sp, value),
             "staffLineWidth" => Self::set_positive(&mut self.staff_line_width_sp, value),
             "ledgerLineWidth" => Self::set_positive(&mut self.ledger_line_width_sp, value),

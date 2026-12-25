@@ -637,15 +637,15 @@ fn channels(score: &Score) -> ChannelMap {
     }
 }
 
-/// Vrai si la partie porte au moins un `<Harmony>` (`Part::harmonyCount`,
-/// `dom/part.cpp:868-891`), même inréalisable : MuseScore crée le canal dans
-/// tous les cas.
+/// Vrai si la partie porte au moins un accord chiffré (`Harmony::has_chord`,
+/// `Part::harmonyCount`, `dom/part.cpp:868-891`), même inréalisable :
+/// MuseScore crée le canal dans tous les cas ; une grille sans accord non.
 fn part_has_harmony(score: &Score, part: &scoretk_core::model::Part) -> bool {
     score.measures.iter().any(|measure| {
         measure.segments.iter().any(|segment| {
             segment.annotations.iter().any(|entry| {
                 part.staves.contains(&entry.track.staff())
-                    && matches!(entry.annotation, Annotation::Harmony(_))
+                    && matches!(&entry.annotation, Annotation::Harmony(harmony) if harmony.has_chord())
             })
         })
     })
