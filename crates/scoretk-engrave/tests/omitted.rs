@@ -16,10 +16,10 @@
 //! `omitted_elements`: what the engraver does not draw is listed, and only that.
 
 use scoretk_core::model::{
-    Accidental, AccidentalType, BarLineType, Breath, BreathType, ChordLineType, Clef, ClefType,
-    Fermata, FermataType, FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType,
-    Harmony, NoteHeadType, OttavaType, PedalInfo, RehearsalFrame, RehearsalMark, RichText, Segment,
-    SpannerNotation, TboxText, TimeSig, TimeSigType, Track, TremoloBar, Trill, TrillType,
+    Accidental, AccidentalType, BarLineType, ChordLineType, Clef, ClefType, Fermata, FermataType,
+    FiguredBass, FretDiagram, GraceChord, GraceType, Hairpin, HairpinType, Harmony, NoteHeadType,
+    OttavaType, PedalInfo, RehearsalFrame, RehearsalMark, RichText, Segment, SpannerNotation,
+    TboxText, TimeSig, TimeSigType, Track, TremoloBar, Trill, TrillType,
 };
 use scoretk_core::model::{
     Annotation, Arpeggio, ArpeggioType, Articulation, ArticulationType, Chord, ChordRest,
@@ -230,11 +230,6 @@ fn every_other_omitted_element_is_listed_once() {
             headers(SegmentType::TimeSig, SegmentItem::TimeSig(time)),
         ],
     );
-    let breath = Breath {
-        kind: BreathType::Tick,
-        ..Breath::default()
-    };
-    measure.add_segment(headers(SegmentType::Breath, SegmentItem::Breath(breath)));
     measure.end_bar_line = BarLineType::Dashed;
     score.measures[1].start_bar_line = BarLineType::Double;
     score
@@ -273,7 +268,6 @@ fn every_other_omitted_element_is_listed_once() {
             "accidental-parentheses",
             "annotation",
             "barline-start",
-            "breath",
             "clef",
             "fermata",
             "figured-bass",

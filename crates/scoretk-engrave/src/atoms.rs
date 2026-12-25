@@ -549,19 +549,25 @@ pub(crate) fn dynamic_glyph(text: &str) -> Option<&'static str> {
 }
 
 /// SMuFL symbol of a breath/caesura. // Port of `Breath::BREATH_LIST`
-/// (`engraving/dom/breath.cpp:33-44`): the `isCaesura` flag selects the
+/// (`engraving/dom/breath.cpp:39-50`): the `isCaesura` flag selects the
 /// centred placement in `TLayout::layoutBreath` (`tlayout.cpp:1485-1491`).
-/// Leland ships the five names below (`leland_metadata.json`); the other
-/// SMuFL breath symbols have no outline in the bundled subset.
-fn breath_glyph(kind: BreathType) -> Option<&'static str> {
-    Some(match kind {
+/// Leland ships `breathMarkComma`, `caesura`, `caesuraCurved`, `caesuraShort`
+/// and `caesuraSingleStroke`; `breathMarkTick`, `breathMarkSalzedo`,
+/// `breathMarkUpbow` and `caesuraThick` come from the Bravura fallback
+/// (`scripts/gen-smufl-subset.py`, `BRAVURA_GLYPHS`). `chantCaesura` has no
+/// variant in the model: the readers map it to `CaesuraSingle`.
+fn breath_glyph(kind: BreathType) -> &'static str {
+    match kind {
         BreathType::Comma => "breathMarkComma",
         BreathType::Caesura => "caesura",
         BreathType::CaesuraCurved => "caesuraCurved",
         BreathType::CaesuraShort => "caesuraShort",
+        BreathType::CaesuraThick => "caesuraThick",
         BreathType::CaesuraSingle => "caesuraSingleStroke",
-        _ => return None,
-    })
+        BreathType::Tick => "breathMarkTick",
+        BreathType::Upbow => "breathMarkUpbow",
+        BreathType::Salzedo => "breathMarkSalzedo",
+    }
 }
 
 /// SMuFL glyph of a point d'orgue. `Fermata::subtype()` keeps the `Above`
@@ -6405,18 +6411,18 @@ fn compute_staff(
                     // separates, so its x is the cursor after that event
                     // (`notations.rs:348-353` of the MusicXML reader).
                     SegmentItem::Breath(breath) if segment.kind == SegmentType::Breath => {
-                        if let Some(glyph) = breath_glyph(breath.kind) {
-                            directions.push(DirectionAtom {
-                                kind: DirectionKind::Breath { glyph },
-                                x,
-                                segment: seg,
-                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
-                                placement: breath.placement,
-                                measure: ordinal,
-                                offset: None,
-                                time: None,
-                            });
-                        }
+                        directions.push(DirectionAtom {
+                            kind: DirectionKind::Breath {
+                                glyph: breath_glyph(breath.kind),
+                            },
+                            x,
+                            segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
+                            placement: breath.placement,
+                            measure: ordinal,
+                            offset: None,
+                            time: None,
+                        });
                     }
                     _ => {}
                 }

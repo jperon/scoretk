@@ -33,10 +33,10 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{
-    AccidentalType, Annotation, ArticulationType, BarLineType, BreathType, Chord, ChordRestKind,
-    ClefType, ConversionReport, DurationType, Extension, FermataType, Fraction, GraceType, Layers,
-    Measure, Note, NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType,
-    SignKind, SpannerNotation, SpannerType, StaffId, TimeSigType, Track, VOICES,
+    AccidentalType, Annotation, ArticulationType, BarLineType, Chord, ChordRestKind, ClefType,
+    ConversionReport, DurationType, Extension, FermataType, Fraction, GraceType, Layers, Measure,
+    Note, NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SignKind,
+    SpannerNotation, SpannerType, StaffId, TimeSigType, Track, VOICES,
 };
 
 use crate::options::EngraveOptions;
@@ -283,19 +283,10 @@ impl Walk<'_> {
                             self.lose_global(Layers::METRIC, "barline", Some(tick));
                         }
                     }
-                    SegmentItem::Breath(breath) => {
-                        let glyph = match breath.kind {
-                            BreathType::Comma
-                            | BreathType::Caesura
-                            | BreathType::CaesuraCurved
-                            | BreathType::CaesuraShort
-                            | BreathType::CaesuraSingle => true,
-                            BreathType::CaesuraThick
-                            | BreathType::Tick
-                            | BreathType::Upbow
-                            | BreathType::Salzedo => false,
-                        };
-                        if !glyph || segment.kind != SegmentType::Breath || fate == Fate::Folded {
+                    SegmentItem::Breath(_) => {
+                        // Every `BreathType` now has its glyph (Leland or the
+                        // Bravura fallback, `atoms.rs::breath_glyph`).
+                        if segment.kind != SegmentType::Breath || fate == Fate::Folded {
                             self.lose(Layers::EVENTS, "breath", tick, track);
                         }
                     }
