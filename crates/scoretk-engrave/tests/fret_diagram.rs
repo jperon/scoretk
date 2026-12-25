@@ -717,3 +717,56 @@ fn fingerings_enter_the_shape_and_shift_the_diagram_up() {
         near(*y, oy + baseline, "fingering baseline from grid y + h");
     }
 }
+
+#[test]
+fn square_dot_stroke_is_centered_on_the_rect_border() {
+    let mut diagram = FretDiagram::default();
+    diagram.dots.push(FretDot {
+        string: 0,
+        fret: 1,
+        kind: FretDotType::Square,
+    });
+    let score = score(Some(diagram), "", 1);
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+    let string_dist = 717;
+    let ox = segment + (1331 - 5 * string_dist) / 2;
+    let oy = top - (4 * 717 + 41 + 1024);
+    let dotd = 512;
+    let sym_width = 98;
+    let half = sym_width / 2;
+    let x = ox - dotd / 2;
+    let y = oy + (717.0f64 * 0.5).round() as i32 - dotd / 2;
+
+    let rects: Vec<(i32, i32, i32, i32)> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Rect { x, y, w, h } => Some((x, y, w, h)),
+            _ => None,
+        })
+        .filter(|(_, _, w, h)| *w == sym_width && *h > dotd || *h == sym_width && *w > dotd)
+        .collect();
+    assert_eq!(rects.len(), 4, "quatre côtés du carré : {rects:?}");
+    let left = rects.iter().map(|r| r.0).min().unwrap();
+    let top_edge = rects.iter().map(|r| r.1).min().unwrap();
+    let right = rects.iter().map(|r| r.0 + r.2).max().unwrap();
+    let bottom = rects.iter().map(|r| r.1 + r.3).max().unwrap();
+    assert_eq!(
+        (left, top_edge, right, bottom),
+        (x - half, y - half, x + dotd + half, y + dotd + half)
+    );
+    for (rx, ry, rw, rh) in &rects {
+        if *rw == sym_width {
+            assert_eq!((*ry, *rh), (y - half, dotd + sym_width), "côté vertical");
+            assert!(*rx == x - half || *rx == x + dotd - half, "x vertical {rx}");
+        } else {
+            assert_eq!(
+                (*rx, *ry, *rw, *rh),
+                (x - half, y - half, dotd + sym_width, sym_width),
+                "côté haut"
+            );
+            break;
+        }
+    }
+}

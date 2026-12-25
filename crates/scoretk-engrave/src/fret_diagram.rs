@@ -566,11 +566,15 @@ pub(crate) fn draw(
                 line(out, x + dotd, y, x, y + dotd, width, false);
             }
             FretDotType::Square => {
+                // `painter->drawRect(RectF(x, y, dotd, dotd))`
+                // (`tdraw.cpp:1397-1399`): the pen is centred on the rectangle
+                // border, so the ink spans half a pen width outside it on all
+                // four sides.
                 let half = sym_width / 2;
-                h_line(out, x - half, x + dotd + half, y - half, sym_width);
-                h_line(out, x - half, x + dotd + half, y + dotd - half, sym_width);
-                v_line(out, x - half, y - half, y + dotd + half, sym_width);
-                v_line(out, x + dotd - half, y - half, y + dotd + half, sym_width);
+                h_line(out, x - half, x + dotd + half, y, sym_width);
+                h_line(out, x - half, x + dotd + half, y + dotd, sym_width);
+                v_line(out, x, y - half, y + dotd + half, sym_width);
+                v_line(out, x + dotd, y - half, y + dotd + half, sym_width);
             }
             FretDotType::Triangle => {
                 let half = dotd / 2;
