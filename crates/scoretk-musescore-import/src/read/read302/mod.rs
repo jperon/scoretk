@@ -150,6 +150,7 @@ impl Reader {
     fn new(version: MscVersion, origin: MscVersion) -> Self {
         let mut score = Score::new();
         score.engraving.style = StyleSettings::for_msc_version(origin.as_u32());
+        score.engraving.draw_repeated_clefs = true;
         Self {
             version,
             origin,

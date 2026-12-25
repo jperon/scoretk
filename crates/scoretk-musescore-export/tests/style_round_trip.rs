@@ -93,6 +93,7 @@ const NEW_KEYS: &[&str] = &[
     "barlineToLineStartDistance",
     "barAccidentalDistance",
     "noteBarDistance",
+    "ledgerLineLength",
     "spacingDensity",
     "measureSpacing",
     "accidentalDistance",
@@ -100,6 +101,17 @@ const NEW_KEYS: &[&str] = &[
     "bracketedAccidentalPadding",
     "dotNoteDistance",
     "dotDotDistance",
+    "stemWidth",
+    "staffLineWidth",
+    "ledgerLineWidth",
+    "ledgerLineLength",
+    "beamWidth",
+    "beamMinLen",
+    "hairpinLineWidth",
+    "slurEndWidth",
+    "slurMidWidth",
+    "tieEndWidth",
+    "tieMidWidth",
     "lastSystemFillLimit",
     "trillAlwaysShowCueNote",
     "smallStaffMag",
@@ -323,6 +335,17 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.bracketed_accidental_padding_sp = 0.22;
     style.dot_note_distance_sp = 0.6;
     style.dot_dot_distance_sp = 0.7;
+    style.stem_width_sp = 0.12;
+    style.staff_line_width_sp = 0.09;
+    style.ledger_line_width_sp = 0.18;
+    style.ledger_line_length_sp = 0.4;
+    style.beam_width_sp = 0.55;
+    style.beam_min_len_sp = 1.2;
+    style.hairpin_line_width_sp = 0.15;
+    style.slur_end_width_sp = 0.08;
+    style.slur_mid_width_sp = 0.24;
+    style.tie_end_width_sp = 0.07;
+    style.tie_mid_width_sp = 0.27;
     style.last_system_fill_limit = 0.45;
     style.trill_always_show_cue_note = true;
     style.small_staff_mag = 0.85;
@@ -520,6 +543,17 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         bracketed_accidental_padding_sp,
         dot_note_distance_sp,
         dot_dot_distance_sp,
+        stem_width_sp,
+        staff_line_width_sp,
+        ledger_line_width_sp,
+        ledger_line_length_sp,
+        beam_width_sp,
+        beam_min_len_sp,
+        hairpin_line_width_sp,
+        slur_end_width_sp,
+        slur_mid_width_sp,
+        tie_end_width_sp,
+        tie_mid_width_sp,
         last_system_fill_limit,
         small_staff_mag,
         mm_rest_number_pos_sp,

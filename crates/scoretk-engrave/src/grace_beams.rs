@@ -36,17 +36,14 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::atoms::{duration_ticks, Atom};
 use crate::display::{DisplayItem, ItemKind};
 use crate::grace::{scaled, GRACE_MAG};
-use crate::layout::{
-    is_beamlet_before, staff_len, stem_anchor_offset, BeamAxis, DrawnBeam, BEAM_WIDTH,
-};
-use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::layout::{is_beamlet_before, staff_len, stem_anchor_offset, BeamAxis, DrawnBeam};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// A quarter space, the unit of `BeamTremoloLayout`.
 const QS: i32 = SP / 4;
 /// `beamDist` of a normal staff, 0.75 sp.
 const BEAM_DIST: i32 = 768;
-/// `beamMinLen` 1.1 sp.
-const BEAMLET_LEN: i32 = 1126;
 /// `_maxSlopes` (`beamtremololayout.cpp:40`).
 const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// `minStemLength` (`beamtremololayout.cpp:88-100`).
@@ -272,8 +269,9 @@ pub(crate) fn plan(
     items: &mut Vec<DisplayItem>,
     stems: &mut [Option<(bool, i32)>],
     axes: &mut [Option<BeamAxis>],
+    strokes: Strokes,
 ) {
-    let stem_width = scaled(STEM_WIDTH, GRACE_MAG);
+    let stem_width = scaled(strokes.stem_width, GRACE_MAG);
     let members: Vec<Member> = group
         .iter()
         .filter_map(|&index| {
@@ -314,7 +312,7 @@ pub(crate) fn plan(
     // `chordBeamAnchorY`: the default tip, half a full beam towards the note.
     let anchor = |member: &Member| {
         let note = if up { member.bottom } else { member.top };
-        note * HALF_SP - side * (member.length - BEAM_WIDTH / 2)
+        note * HALF_SP - side * (member.length - strokes.beam_width / 2)
     };
     let near = |member: &Member| if up { member.top } else { member.bottom };
     let (start, end) = (near(first), near(last));
@@ -402,7 +400,7 @@ pub(crate) fn plan(
         let note_anchor =
             far_note * HALF_SP + scaled(stem_anchor_offset(member.head, up), GRACE_MAG);
         let x = member.stem_left + stem_width / 2;
-        let tolerance = -side * BEAM_WIDTH / 4;
+        let tolerance = -side * strokes.beam_width / 4;
         loop {
             let y1 = if start_dictator { dictator } else { pointer } * QS + tolerance;
             let y2 = if start_dictator { pointer } else { dictator } * QS + tolerance;
@@ -481,7 +479,7 @@ pub(crate) fn plan(
     for &index in group {
         axes[index] = Some(((start_x, start_y), (end_x, end_y)));
     }
-    let width = scaled(BEAM_WIDTH, GRACE_MAG);
+    let width = scaled(strokes.beam_width, GRACE_MAG);
     let mut slab = |from: (usize, i32), to: (usize, i32), offset: i32| {
         let x_of = |(index, x): (usize, i32)| events[index].0 + staff_len(x - events[index].0, mag);
         items.push(DisplayItem::beam(
@@ -511,7 +509,7 @@ pub(crate) fn plan(
                 slab((group[from], left), (group[position], right), offset);
             } else {
                 // `createBeamletSegment` (`beamlayout.cpp:1316-1325`).
-                let length = scaled(BEAMLET_LEN, GRACE_MAG);
+                let length = scaled(strokes.beam_min_len, GRACE_MAG);
                 let (a, b) = if is_beamlet_before(events, group, from, level) {
                     (left + stem_width - length, left + stem_width)
                 } else {

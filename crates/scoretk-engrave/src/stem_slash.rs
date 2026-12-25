@@ -38,7 +38,7 @@ use scoretk_smufl::{glyph, units_to_fixed};
 
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{BeamAxis, PageSpec};
-use crate::style::{SP, STEM_WIDTH};
+use crate::style::SP;
 
 /// The style values `TLayout::layoutStemSlash` reads (`styledef.cpp:216,
 /// 240-242`), already converted to the engraver's fixed-point lengths.
@@ -80,6 +80,8 @@ pub(crate) struct Input {
     pub(crate) staff_mag: i32,
     /// Left edge of the stem, in final page x units.
     pub(crate) stem_x: i32,
+    /// `Sid::stemWidth` of the score style, before any magnitude.
+    pub(crate) stem_width: i32,
     /// Top and bottom of the stem rectangle, in emitted page y units
     /// (before `DisplayList::scale_staff_range`).
     pub(crate) stem_top: i32,
@@ -126,7 +128,7 @@ pub(crate) fn line(input: &Input, style: &Style) -> Line {
     // `stem->ldata()->bbox().translated(stem->pos()).right()`: the stem is
     // drawn from `stem_x` with `lineWidthMag()` = stemWidth * intrinsicMag
     // scaled by the staff (`stem.cpp:69-72`).
-    let stem_width = f64::from(STEM_WIDTH) * mag;
+    let stem_width = f64::from(input.stem_width) * mag;
     let stem_right = f64::from(input.stem_x) + stem_width;
     let start_x = stem_right - left_hang;
 

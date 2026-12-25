@@ -49,7 +49,8 @@ use crate::parenthesis::{
     midpoint_thickness, paren_curve_points, parenthesis_shape, push_ledgers, scaled_rect,
     shoulder_width,
 };
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// `smallNoteMag` (`styledef.cpp:472`), in 1/1024: the cue chord is small
 /// (`Ornament::updateCueNote`, `dom/ornament.cpp:416`). Rounded like
@@ -97,6 +98,7 @@ fn cue_shape(
     parens: Option<&CueParens>,
     voice: u8,
     bracket_padding: i32,
+    strokes: Strokes,
 ) -> Vec<Shape> {
     let mag = CUE_MAG;
     let mut out = Vec::new();
@@ -119,7 +121,7 @@ fn cue_shape(
             });
         }
     }
-    push_ledgers(&mut out, head, 0, line, mag, voice);
+    push_ledgers(&mut out, head, 0, line, mag, voice, strokes);
     if let Some(parens) = parens {
         let top_y = y_line + parens.start_dy;
         out.extend(parenthesis_shape(
@@ -209,6 +211,7 @@ pub(crate) fn layout_cue(
             None,
             voice,
             bracket_padding,
+            Strokes::from_style(style),
         );
         let y_top = y_line + start_dy;
         let left_shape = parenthesis_shape(-1, 0, y_top, height, mid, shoulder, CUE_MAG, voice);
@@ -430,6 +433,7 @@ pub(crate) fn segment_profile(
     offset: i32,
     voice: u8,
     bracket_padding: i32,
+    strokes: Strokes,
 ) -> Vec<Shape> {
     let mut shapes = cue_shape(
         cue.line,
@@ -440,6 +444,7 @@ pub(crate) fn segment_profile(
         cue.parens.as_ref(),
         voice,
         bracket_padding,
+        strokes,
     );
     let dx = offset + cue.x;
     for shape in &mut shapes {
@@ -466,6 +471,7 @@ pub(crate) fn place_against_segment(
         cue.parens.as_ref(),
         voice,
         bracket_padding,
+        Strokes::from_style(style),
     );
     let mut x = 0;
     for (chord, chord_voice) in segment_chords {
@@ -487,6 +493,7 @@ pub(crate) fn place(
     staff_y: i32,
     staff_mag: i32,
     bracket_padding: i32,
+    strokes: Strokes,
 ) {
     let own = CUE_MAG;
     let x = chord_x + staff_len(cue.x, staff_mag);
@@ -507,10 +514,10 @@ pub(crate) fn place(
         }
     }
     let head_w = glyph_box(cue.head).right - glyph_box(cue.head).left;
-    let thickness = scaled(LEDGER_WIDTH, own);
+    let thickness = scaled(strokes.ledger_width, own);
     for ledger in ledger_lines(cue.line) {
-        let left = -scaled(LEDGER_EXTENSION, own);
-        let width = scaled(head_w + 2 * LEDGER_EXTENSION, own);
+        let left = -scaled(strokes.ledger_extension, own);
+        let width = scaled(head_w + 2 * strokes.ledger_extension, own);
         out.push(DisplayItem::rect(
             ItemKind::LedgerLine,
             x + staff_len(left, staff_mag),
@@ -537,6 +544,7 @@ pub(crate) fn place(
                     dx + staff_len(local.back2.0, staff_mag),
                     top_y + local.back2.1,
                 ),
+                stroke: crate::parenthesis::contour_width(own),
             };
             out.push(DisplayItem::curve(ItemKind::Parenthesis, path));
         }

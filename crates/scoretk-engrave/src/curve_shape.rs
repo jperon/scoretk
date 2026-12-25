@@ -128,6 +128,7 @@ mod tests {
             c2: (30 * SP / 4, y + depth - 82),
             back1: (10 * SP / 4, y + depth + 82),
             back2: (30 * SP / 4, y + depth + 82),
+            stroke: 0,
         }
     }
 

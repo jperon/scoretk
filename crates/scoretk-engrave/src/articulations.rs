@@ -44,7 +44,8 @@ use crate::curves::{CurveKind, PlacedSlur};
 use crate::display::{CurvePath, DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, scaled};
 use crate::ornaments::{self, SignAccidental};
-use crate::style::{HALF_SP, SP, STAFF_LINE_WIDTH, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// `propertyDistanceHead`/`propertyDistanceStem` 0.4 sp
 /// (`styledef.cpp:267-268`).
@@ -909,6 +910,8 @@ pub(crate) struct StaffContext<'a> {
     pub part: usize,
     /// First item of the staff in the display list.
     pub staff_start: usize,
+    /// Stroke geometry of the score style.
+    pub strokes: Strokes,
 }
 
 /// The chord event a grace note belongs to: itself otherwise.
@@ -969,7 +972,12 @@ pub(crate) fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
     let heads = atom
         .notes
         .iter()
-        .zip(crate::seconds::head_shifts(&atom.notes, up, size))
+        .zip(crate::seconds::head_shifts(
+            &atom.notes,
+            up,
+            size,
+            context.strokes,
+        ))
         .map(|(note, shift)| {
             let bbox = head_box(note.head);
             let width = scaled(units_to_fixed(bbox[2] - bbox[0]), size);
@@ -996,7 +1004,7 @@ pub(crate) fn geometry(context: &StaffContext, index: usize) -> Option<Chord> {
                 (tip - at(g.bbox[3]), tip - at(g.bbox[1]))
             });
         Stem {
-            width: scaled(STEM_WIDTH, own),
+            width: scaled(context.strokes.stem_width, own),
             tip,
             hook,
         }
@@ -1065,7 +1073,7 @@ pub(crate) fn place_system(out: &mut DisplayList, context: &StaffContext) -> Vec
             // A sign placed by `layoutArticulations2` clears them already;
             // the accidental under an ornament does not.
             if matches!(sign.symbol, Symbol::Ornament(_)) {
-                let half = STAFF_LINE_WIDTH / 2;
+                let half = context.strokes.staff_line_width / 2;
                 let bottom = (context.lines - 1) * SP + half;
                 obstacles.push((span.0, -half, span.1, bottom));
             }
@@ -1141,7 +1149,7 @@ mod tests {
             heads,
             up,
             stem: Some(Stem {
-                width: STEM_WIDTH,
+                width: Strokes::default().stem_width,
                 tip: anchor * HALF_SP + if up { -7 * HALF_SP } else { 7 * HALF_SP },
                 hook: None,
             }),
@@ -1213,7 +1221,10 @@ mod tests {
         assert_eq!(placed.y, -HALF_SP - STEM_DISTANCE);
         // Horizontally halfway between the stem and the head centre,
         // measured from the head's right edge (`AVERAGE`).
-        assert_eq!(chord.stem_side_x(), 1208 - (STEM_WIDTH / 2 + 604) / 2);
+        assert_eq!(
+            chord.stem_side_x(),
+            1208 - (Strokes::default().stem_width / 2 + 604) / 2
+        );
         assert_eq!(placed.x, chord.stem_side_x() - placed.width / 2);
     }
 

@@ -60,8 +60,6 @@ const HALF_HEIGHT: i32 = SP * 115 / 200;
 const HALF_CONT_HEIGHT: i32 = SP / 4;
 /// Radius of the `niente` circle: half of 0.6 sp (`tlayout.cpp:2942-2944`).
 const TIP_RADIUS: i32 = SP * 3 / 10;
-/// `hairpinLineWidth` (0.12 sp).
-const LINE_WIDTH: i32 = SP * 12 / 100;
 /// `hairpinMinDistance` (`styledef.cpp:1962`, 0.7 sp).
 const MIN_DISTANCE: i32 = SP * 7 / 10;
 
@@ -409,6 +407,9 @@ pub(crate) fn place_system(
     skyline: &Skyline,
     attached: &[Attached],
 ) -> Vec<DrawnHairpin> {
+    // `Hairpin::lineWidth` (`dom/hairpin.cpp:68`): `hairpinLineWidth` from
+    // the score style (`tlayout.cpp:3017`).
+    let line_width = page.spec.strokes.hairpin_line_width;
     let mut drawn = Vec::new();
     let mut hairpins: Vec<HairpinAtom> = Vec::new();
     for atom in page.atoms {
@@ -546,9 +547,9 @@ pub(crate) fn place_system(
         let radius = if tip { TIP_RADIUS } else { 0 };
         // `autoplaceSpannerSegment`: the segment's whole box is pushed away
         // from the staff until it clears the skyline by the minimum distance.
-        let half = start_half.max(end_half).max(texts.half_height) + LINE_WIDTH / 2;
+        let half = start_half.max(end_half).max(texts.half_height) + line_width / 2;
         let (ascent, descent) = hairpin.line.as_ref().map_or((half, half), |l| {
-            l.extent(page.spec, LINE_WIDTH, begins, ends)
+            l.extent(page.spec, line_width, begins, ends)
         });
         let line = if above {
             skyline
@@ -561,7 +562,7 @@ pub(crate) fn place_system(
                 .max_at(x, right, 0)
                 .map_or(line, |bottom| line.max(bottom + MIN_DISTANCE + ascent))
         };
-        let centre = page.y + line - LINE_WIDTH / 2;
+        let centre = page.y + line - line_width / 2;
         let measure = if begins {
             hairpin.start.measure
         } else {
@@ -577,7 +578,7 @@ pub(crate) fn place_system(
                 (x, end),
                 page.y + line,
                 (begins, ends),
-                LINE_WIDTH,
+                line_width,
                 page.staff_mag,
             );
             drawn.push(DrawnHairpin {
@@ -606,7 +607,7 @@ pub(crate) fn place_system(
                 centre + side * start_half,
                 to,
                 centre + side * end_half,
-                LINE_WIDTH,
+                line_width,
             ));
         }
         if tip {
@@ -615,7 +616,12 @@ pub(crate) fn place_system(
             } else {
                 end - tip_width / 2
             };
-            push_circle(out, (middle, centre + LINE_WIDTH / 2), page.staff_mag);
+            push_circle(
+                out,
+                (middle, centre + line_width / 2),
+                page.staff_mag,
+                line_width,
+            );
         }
         drawn.push(DrawnHairpin {
             id: hairpin.id,
@@ -631,10 +637,10 @@ pub(crate) fn place_system(
 
 /// The `niente` circle (`drawEllipse` with the line's pen, `tdraw.cpp:1908`)
 /// as four overlapping half rings, the display list having no circle.
-fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32) {
+fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32, width: i32) {
     // A cubic reaches 3/4 of its control height: 4/3 of the half axis.
-    let outer = TIP_RADIUS + LINE_WIDTH / 2;
-    let inner = TIP_RADIUS - LINE_WIDTH / 2;
+    let outer = TIP_RADIUS + width / 2;
+    let inner = TIP_RADIUS - width / 2;
     for (along, across) in [((1, 0), (0, 1)), ((0, 1), (1, 0))] {
         for side in [-1, 1] {
             // `u` runs along the chord, `v` bulges out of it.
@@ -655,6 +661,7 @@ fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32) {
                     c2: point(outer, high),
                     back1: point(-inner, low),
                     back2: point(inner, low),
+                    stroke: 0,
                 },
             ));
         }

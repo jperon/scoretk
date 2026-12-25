@@ -52,9 +52,9 @@ use crate::key_naturals::{KeyNaturals, Rule};
 use crate::layout::PageSpec;
 use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
+use crate::strokes::Strokes;
 use crate::style::{
-    LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
-    SYSTEM_HEADER_MIN_START,
+    LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, SYSTEM_HEADER_MIN_START,
 };
 use crate::written_key::written_fifths;
 
@@ -1792,7 +1792,10 @@ fn voice_max_width(chords: &[CollisionChord], voice: &[usize]) -> i32 {
 /// down-stem chord so that the two stems align; overlapping notes shift the
 /// up-stem chord by a head width plus 0.15 sp, or 0.1 sp when only the up
 /// voice is dotted (`chordlayout.cpp:2112-2113`).
-pub(crate) fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
+pub(crate) fn voice_collision_offsets(
+    chords: &[CollisionChord],
+    strokes: Strokes,
+) -> alloc::vec::Vec<i32> {
     let mut offsets = alloc::vec![0; chords.len()];
     let head = glyph_width("noteheadBlack");
     let ups: alloc::vec::Vec<usize> = chords
@@ -1831,7 +1834,7 @@ pub(crate) fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::
         } else {
             // Align the stems of the two voices (`chordlayout.cpp:1902-1912`).
             for &index in &downs {
-                offsets[index] = head - STEM_WIDTH;
+                offsets[index] = head - strokes.stem_width;
             }
         }
     } else if separation == 0 {
@@ -2586,6 +2589,48 @@ pub(crate) fn reserve_minimum(
     }
 }
 
+/// State of a mid-measure clef waiting for the segment that follows it:
+/// the right-aligned clef is placed against the following shape
+/// (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`) once that
+/// shape is known, while its right edge is first bounded by the previous
+/// shapes (`minHorizontalDistance`, `:1216-1283`).
+struct PendingClef {
+    segment: u16,
+    event_index: usize,
+    clef: crate::clef_spacing::ClefBox,
+    /// Right edge required by the previous shapes (`spaceAgainstPreviousSegments`).
+    right: i32,
+    previous: crate::clef_spacing::FromPrevious,
+    /// Fallback gap to a non-chord segment (`after_clef_gap`).
+    gap: i32,
+}
+
+fn finish_pending_clef_fallback(
+    pending: PendingClef,
+    x: &mut i32,
+    events: &mut [Atom],
+    segment_bases: &mut [i32],
+    segment_minima: &mut [i32],
+) {
+    let next_x = (*x).max(pending.right + pending.gap);
+    if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
+        *base = next_x;
+    }
+    if let Some(event) = events.get_mut(pending.event_index) {
+        event.x = pending.right - pending.clef.right;
+    }
+    let needed = (pending.right - pending.previous.x) + pending.gap;
+    reserve_minimum(
+        segment_minima,
+        segment_bases,
+        next_x,
+        pending.previous.segment,
+        pending.segment,
+        needed,
+    );
+    *x = next_x;
+}
+
 /// Reserves a text demand (lyric or chord-symbol distance) in both the total
 /// minimum and the text-only minimum: the second compression level may only
 /// give up note spacing, never this.
@@ -3210,6 +3255,7 @@ fn compute_staff(
     // `:1244`), never added to the style value: adding it widened every
     // measure by 0.2 sp.
     let style = &score.engraving.style;
+    let strokes = Strokes::from_style(style);
     // Trill cue notes (`Ornament::showCueNote`, `dom/ornament.cpp:242-249`):
     // only a drawn trill line whose start chord is on this staff, with a cue
     // chord read from the file, contributes one.
@@ -3480,7 +3526,7 @@ fn compute_staff(
                     if !has_seconds(&notes) {
                         return 0;
                     }
-                    crate::seconds::extents(&notes, up, 1024).0
+                    crate::seconds::extents(&notes, up, 1024, strokes).0
                 })
         };
         // A repeat bar sitting at this measure's left edge (a start repeat
@@ -3672,6 +3718,7 @@ fn compute_staff(
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
         // MuseScore does not duplicate the two bars.
         let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
+        let mut pending_clef: Option<PendingClef> = None;
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -4822,7 +4869,7 @@ fn compute_staff(
                                 NoteIdentity::default(),
                             );
                             if has_seconds(&notes) {
-                                crate::seconds::extents(&notes, chord_up, 1024)
+                                crate::seconds::extents(&notes, chord_up, 1024, strokes)
                             } else {
                                 (0, 0)
                             }
@@ -4856,10 +4903,10 @@ fn compute_staff(
                         // (`shape.right()` + `minNoteDistance`): the hook
                         // is part of the chord's right shape, anchored on
                         // the stem (`chordlayout.cpp:483-501`), whose axis
-                        // sits `STEM_WIDTH` inside the head's right edge.
+                        // sits `stemWidth` inside the head's right edge.
                         // Without that inset the reserve was one stem too
                         // wide (Douce nuit, Conducteur: 17 pages with it).
-                        ink_right = ink_right.max(head_width - STEM_WIDTH + flag_w);
+                        ink_right = ink_right.max(head_width - strokes.stem_width + flag_w);
                     }
                     // The tremolo bars of an up stem reach past the head.
                     if let ChordRestKind::Chord(chord) = &cr.kind {
@@ -4868,6 +4915,7 @@ fn compute_staff(
                                 Some((tremolo, chord.tremolo_two_chord)),
                                 chord_up,
                                 head_width,
+                                strokes,
                             )
                             .map_or(ink_right, |right| ink_right.max(right));
                         }
@@ -5409,7 +5457,7 @@ fn compute_staff(
                     }
                 }
                 let info: alloc::vec::Vec<_> = colliding.iter().map(|&(_, chord)| chord).collect();
-                let offsets = voice_collision_offsets(&info);
+                let offsets = voice_collision_offsets(&info, strokes);
                 let unison_shared = shared_unison(&info);
                 for ((index, _), offset) in colliding.iter().zip(offsets.iter()) {
                     if *offset != 0 {
@@ -5630,6 +5678,7 @@ fn compute_staff(
                     x,
                     bracketed_accidental_padding,
                     style,
+                    strokes,
                     |voice| {
                         beamed_for_segment
                             .get(voice as usize)
@@ -5674,7 +5723,8 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent = crate::arpeggios::extent(event, bracketed_accidental_padding)?;
+                        let extent =
+                            crate::arpeggios::extent(event, bracketed_accidental_padding, strokes)?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -5723,6 +5773,7 @@ fn compute_staff(
                     dot_note_distance,
                     dot_dot_distance,
                     spatium_mm: style.spatium_mm,
+                    strokes,
                 };
                 // Port of `minHorizontalDistance`
                 // (`horizontalspacing.cpp:1216-1283`) for the accidentals of
@@ -5909,6 +5960,24 @@ fn compute_staff(
                         min_deficit = min_deficit.max(extra);
                     }
                 }
+                let mut clef_finish: Option<(PendingClef, i32)> = None;
+                if let Some(pending) = pending_clef.take() {
+                    let lefts = crate::clef_spacing::following_left_parts(
+                        &events[segment_start..],
+                        x,
+                        bracketed_accidental_padding,
+                        strokes,
+                    );
+                    let d = crate::clef_spacing::to_following(
+                        &pending.clef,
+                        true,
+                        &lefts,
+                        header_style.clef_key_right_margin,
+                        style,
+                    );
+                    min_deficit = min_deficit.max(pending.right + d - x);
+                    clef_finish = Some((pending, d));
+                }
                 if min_deficit > 0 {
                     if let Some(base) = segment_bases.last_mut() {
                         apply_segment_reserve(
@@ -5921,6 +5990,24 @@ fn compute_staff(
                             min_deficit,
                         );
                     }
+                }
+                if let Some((pending, d)) = clef_finish {
+                    let s_final = x;
+                    if let Some(event) = events.get_mut(pending.event_index) {
+                        event.x = s_final - d - pending.clef.right;
+                    }
+                    if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
+                        *base = s_final;
+                    }
+                    let needed = (pending.right - pending.previous.x) + d;
+                    reserve_minimum(
+                        &mut segment_minima,
+                        &segment_bases,
+                        s_final,
+                        pending.previous.segment,
+                        pending.segment,
+                        needed,
+                    );
                 }
                 for (track_key, segment, ink, rest, lines) in current_shapes {
                     if let Some(shape) =
@@ -5943,6 +6030,7 @@ fn compute_staff(
                                 event.x - x,
                                 event.voice as u8,
                                 bracketed_accidental_padding,
+                                strokes,
                             ));
                         }
                     }
@@ -5960,7 +6048,8 @@ fn compute_staff(
                             .copied()
                             .unwrap_or(false);
                     let offset = event.x - x;
-                    let mut parts = crate::side_shapes::right_parts(event, offset, flagged, style);
+                    let mut parts =
+                        crate::side_shapes::right_parts(event, offset, flagged, style, strokes);
                     if event.chord_line.is_some() {
                         let params = chordline_params(event);
                         if let Some(part) = crate::chord_lines::right_part(event, offset, &params) {
@@ -6171,23 +6260,48 @@ fn compute_staff(
                 continue;
             }
 
+            if let Some(pending) = pending_clef.take() {
+                finish_pending_clef_fallback(
+                    pending,
+                    &mut x,
+                    &mut events,
+                    &mut segment_bases,
+                    &mut segment_minima,
+                );
+            }
             for (_track, item) in segment
                 .iter_elements()
                 .filter(|(track, _)| segment_staff(*track))
             {
                 match item {
-                    // The header pass already drew the `HeaderClef` segment; a
-                    // repeated clef with the same value is not a change and
-                    // must not be drawn again (an imported `<attributes>` in
-                    // every measure is the common case). A `Clef` segment on
-                    // the same tick with another value is a segment of its own,
-                    // after the header's key and time signatures
-                    // (`SegmentType` order, `engraving/types/types.h`;
+                    // The header pass already drew the `HeaderClef` segment;
+                    // an unchanged `HeaderClef` (or a `Clef` sitting at the
+                    // measure start, where the model has no measure-relative
+                    // segment) is not a change and must not be drawn again (an
+                    // imported `<attributes>` in every measure is the common
+                    // case). A `Clef` segment strictly inside or at the end of
+                    // the measure is drawn even when its value repeats: no
+                    // rule compares it with the preceding clef
+                    // (`MeasureLayout::setClefSegVisibility`,
+                    // `measurelayout.cpp:1751-1809`; `SegmentLayout::layoutItem`
+                    // draws every `SegmentType::Clef` at `smallClefMag`,
+                    // `segmentlayout.cpp:42-47`), except for redundant clefs of
+                    // an imported MusicXML, whose source is tested by
+                    // `repeated_clef::draws_repeated_clef` (commit fed070f8).
+                    // A `Clef` segment on the same
+                    // tick with another value is a segment of its own, after
+                    // the header's key and time signatures (`SegmentType`
+                    // order, `engraving/types/types.h`;
                     // `read400/measurerw.cpp:360-382`).
                     SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() => {
                         let shown = shown_clef(*new_clef);
                         let unchanged = shown == clef;
-                        if !unchanged && !(has_clef && segment.kind == SegmentType::HeaderClef) {
+                        let repeated_in_measure =
+                            segment.kind == SegmentType::Clef && segment.tick > measure.start_tick;
+                        let changed = !unchanged
+                            || (repeated_in_measure
+                                && crate::repeated_clef::draws_repeated_clef(score));
+                        if changed && !(has_clef && segment.kind == SegmentType::HeaderClef) {
                             let name = clef_name(shown);
                             let at_start = segment.tick == measure.start_tick && !seen_chordrest;
                             let clef_x = if at_start && !first && !has_clef {
@@ -6205,49 +6319,82 @@ fn compute_staff(
                                 next_element_after(score, measure, segment_number, staff_index);
                             let gap = header_layout::after_clef_gap(next, &header_style);
                             // Inside the measure the clef is right aligned:
-                            // it shares the room of the previous chord.
+                            // its right edge clears the previous shapes
+                            // (`minHorizontalDistance`, `horizontalspacing.cpp:
+                            // 1216-1283`) and is then placed against the
+                            // following segment (`moveRightAlignedSegments`,
+                            // `:634-678`).
                             let mid = if segment.tick > measure.start_tick
                                 && segment.tick < measure.end_tick()
                             {
-                                crate::clef_spacing::mid_measure(
-                                    x,
+                                let box_ = crate::clef_spacing::ClefBox::new(
+                                    name,
+                                    shown,
+                                    true,
+                                    style.musical_symbol_font_is_leland,
+                                );
+                                crate::clef_spacing::from_previous(
                                     last_parts
                                         .iter()
                                         .map(|last| (last.1, last.2, last.3.as_slice())),
-                                    width,
-                                    gap,
+                                    &box_,
+                                    true,
+                                    style,
                                 )
+                                .map(|previous| (box_, previous))
                             } else {
                                 None
                             };
-                            let clef_x = mid.map_or(clef_x, |mid| {
-                                // The segment itself has no width: its glyph
-                                // hangs before the next chord's x.
-                                if let Some(base) = segment_bases.last_mut() {
-                                    *base = mid.next_x;
+                            if let Some((box_, previous)) = mid {
+                                if let Some(pending) = pending_clef.take() {
+                                    finish_pending_clef_fallback(
+                                        pending,
+                                        &mut x,
+                                        &mut events,
+                                        &mut segment_bases,
+                                        &mut segment_minima,
+                                    );
                                 }
-                                let (from, needed) = mid.minimum;
-                                reserve_minimum(
-                                    &mut segment_minima,
-                                    &segment_bases,
-                                    mid.next_x,
-                                    from,
+                                let origin = previous.right - box_.right;
+                                let event_index = events.len();
+                                events.push(Atom::at_segment(
+                                    origin,
+                                    AtomKind::Clef {
+                                        name,
+                                        clef: shown,
+                                        small: true,
+                                    },
                                     seg,
-                                    needed,
-                                );
-                                mid.clef_x
-                            });
-                            events.push(Atom::at_segment(
-                                clef_x,
-                                AtomKind::Clef {
-                                    name,
-                                    clef: shown,
-                                    small: true,
-                                },
-                                seg,
-                            ));
-                            x = clef_x + width + gap;
-                            repeat_anchor = repeat_anchor.max(clef_x + width);
+                                ));
+                                // `spaceAgainstPreviousSegments` raises the
+                                // cursor to a right-aligned segment's x
+                                // (`horizontalspacing.cpp:391-412`).
+                                x = x.max(previous.right);
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = x;
+                                }
+                                repeat_anchor = repeat_anchor.max(previous.right);
+                                pending_clef = Some(PendingClef {
+                                    segment: seg,
+                                    event_index,
+                                    clef: box_,
+                                    right: previous.right,
+                                    previous,
+                                    gap,
+                                });
+                            } else {
+                                events.push(Atom::at_segment(
+                                    clef_x,
+                                    AtomKind::Clef {
+                                        name,
+                                        clef: shown,
+                                        small: true,
+                                    },
+                                    seg,
+                                ));
+                                x = clef_x + width + gap;
+                                repeat_anchor = repeat_anchor.max(clef_x + width);
+                            }
                             // The clef now ends the header: the chord follows
                             // it, not the signature before it.
                             header_state = None;
@@ -6490,6 +6637,15 @@ fn compute_staff(
                     measure_harmony = Some((x, width));
                 }
             }
+        }
+        if let Some(pending) = pending_clef.take() {
+            finish_pending_clef_fallback(
+                pending,
+                &mut x,
+                &mut events,
+                &mut segment_bases,
+                &mut segment_minima,
+            );
         }
         if repeat_one_bar && !repeat_placed {
             // A mark on a measure without chord/rest segments still draws its
@@ -8495,34 +8651,43 @@ mod tests {
         // A shared unison keeps one notehead x (same value, same head type,
         // no differing dots): `chordlayout.cpp:1946-2004` (`shareHeads`).
         let unison = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
-        assert_eq!(voice_collision_offsets(&unison), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&unison, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Differing value (black vs white) does not fuse: the down-stem
         // chord shifts (`chordlayout.cpp:2114-2117`).
         let mut diff_value = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
         diff_value[1].duration = 3;
         diff_value[1].head_width = glyph_width("noteheadHalf");
-        assert_ne!(voice_collision_offsets(&diff_value), alloc::vec![0, 0]);
+        assert_ne!(
+            voice_collision_offsets(&diff_value, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Differing dots do not fuse (`chordlayout.cpp:2112-2117`).
         let diff_dots = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
-        assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
+        assert_ne!(
+            voice_collision_offsets(&diff_dots, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // A second: the down-stem chord shifts so that both stems align.
         let second = [chord(0, true, 4, 0), chord(1, false, 5, 0)];
         assert_eq!(
-            voice_collision_offsets(&second),
-            alloc::vec![0, head - STEM_WIDTH]
+            voice_collision_offsets(&second, Strokes::default()),
+            alloc::vec![0, head - Strokes::default().stem_width]
         );
         // An overlap that cannot share heads: when the down voice carries
         // the dot, the down-stem chord shifts (`chordlayout.cpp:2114-2117`).
         let overlap = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
         assert_eq!(
-            voice_collision_offsets(&overlap),
+            voice_collision_offsets(&overlap, Strokes::default()),
             alloc::vec![0, head + 154]
         );
         // Branch 1 (`chordlayout.cpp:2112-2113`): up carries the dot, down
         // does not -> up shifts by 0.1 sp.
         let overlap_up = [chord(0, true, 4, 1), chord(1, false, 4, 0)];
         assert_eq!(
-            voice_collision_offsets(&overlap_up),
+            voice_collision_offsets(&overlap_up, Strokes::default()),
             alloc::vec![head + SP / 10, 0]
         );
         // Branch 3 (`chordlayout.cpp:2116-2117`): overlapping notes (not a
@@ -8534,7 +8699,7 @@ mod tests {
         overlap_sep[0].low = 4;
         overlap_sep[1].high = 3;
         assert_eq!(
-            voice_collision_offsets(&overlap_sep),
+            voice_collision_offsets(&overlap_sep, Strokes::default()),
             alloc::vec![head + 154, 0]
         );
         // Overlap (separation < 0) with a dotted up voice: the first branch
@@ -8542,7 +8707,7 @@ mod tests {
         // 0.1 sp, not by the 0.15 sp of the unison/fallback branches.
         let overlap_up_sep = [chord(0, true, 4, 1), chord(1, false, 3, 0)];
         assert_eq!(
-            voice_collision_offsets(&overlap_up_sep),
+            voice_collision_offsets(&overlap_up_sep, Strokes::default()),
             alloc::vec![head + SP / 10, 0]
         );
     }
@@ -8572,21 +8737,30 @@ mod tests {
         // both, `durationtype.cpp:164-199`).
         let noire_croche = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 5)];
         assert!(shared_unison(&noire_croche));
-        assert_eq!(voice_collision_offsets(&noire_croche), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&noire_croche, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Two half notes and two quarters keep their shared head.
         let blanches = [chord(0, true, 4, 0, 3), chord(1, false, 4, 0, 3)];
         assert!(shared_unison(&blanches));
-        assert_eq!(voice_collision_offsets(&blanches), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&blanches, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         let noires = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 4)];
         assert!(shared_unison(&noires));
-        assert_eq!(voice_collision_offsets(&noires), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&noires, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Two whole notes are stemless: `shareHeads` refuses
         // (`chordlayout.cpp:1997-2003`) and the down voice moves by the real
         // whole-note width plus 0.15 sp (`:2114-2115`).
         let rondes = [chord(0, true, 4, 0, 2), chord(1, false, 4, 0, 2)];
         assert!(!shared_unison(&rondes));
         assert_eq!(
-            voice_collision_offsets(&rondes),
+            voice_collision_offsets(&rondes, Strokes::default()),
             alloc::vec![0, glyph_width("noteheadWhole") + 154]
         );
         // A whole and a half are both white but of different head types:
@@ -8594,13 +8768,16 @@ mod tests {
         let ronde_blanche = [chord(0, true, 4, 0, 2), chord(1, false, 4, 0, 3)];
         assert!(!shared_unison(&ronde_blanche));
         assert_eq!(
-            voice_collision_offsets(&ronde_blanche),
+            voice_collision_offsets(&ronde_blanche, Strokes::default()),
             alloc::vec![0, glyph_width("noteheadWhole") + 154]
         );
         // Differing dots: not shared -> offset preserved.
         let diff_dots = [chord(0, true, 4, 0, 4), chord(1, false, 4, 1, 4)];
         assert!(!shared_unison(&diff_dots));
-        assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
+        assert_ne!(
+            voice_collision_offsets(&diff_dots, Strokes::default()),
+            alloc::vec![0, 0]
+        );
     }
 
     #[test]

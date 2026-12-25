@@ -235,7 +235,7 @@ mod tests {
             })
             .min()
             .expect("staff lines")
-            + crate::style::STAFF_LINE_WIDTH / 2
+            + crate::strokes::Strokes::default().staff_line_width / 2
     }
 
     fn sign_items(page: &DisplayList) -> Vec<&crate::DisplayItem> {
