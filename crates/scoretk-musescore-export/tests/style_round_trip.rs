@@ -198,7 +198,9 @@ const NEW_KEYS: &[&str] = &[
     "harmonyFretDist",
     "minHarmonyDistance",
     "chordAlignmentToFretboard",
+    "fretNumMag",
     "fretNumPos",
+    "fretPlacement",
     "fretY",
     "fretMinDistance",
     "fretMag",
@@ -452,7 +454,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.harmony_fret_dist_sp = 1.25;
     style.min_harmony_distance_sp = 0.75;
     style.chord_alignment_to_fretboard = AlignH::Left;
+    style.fret_num_mag = 2.5;
     style.fret_num_pos = 1;
+    style.fret_placement = Placement::Below;
     style.fret_y_sp = 1.25;
     style.fret_min_distance_sp = 0.75;
     style.fret_mag = 1.2;
@@ -609,6 +613,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         staff_header_footer_padding_sp,
         harmony_fret_dist_sp,
         min_harmony_distance_sp,
+        fret_num_mag,
         fret_y_sp,
         fret_min_distance_sp,
         fret_mag,
@@ -683,6 +688,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         page_number_font_spatium_dependent,
         chord_alignment_to_fretboard,
         fret_num_pos,
+        fret_placement,
         fret_strings,
         fret_frets,
         fret_nut,

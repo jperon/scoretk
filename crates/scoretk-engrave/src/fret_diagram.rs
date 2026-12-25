@@ -271,22 +271,35 @@ fn item_origin(
     )
 }
 
-/// Horizontal extent `(left, right)` of the diagram shape relative to the
-/// segment x (`TLayout::layoutFretDiagram` shape + position).
-#[allow(dead_code)] // wired into the horizontal spacing pass next
-pub(crate) fn horizontal_extent(
+/// Bounds of the diagram shape relative to its segment x and the staff top
+/// (`TLayout::layoutFretDiagram` shape + position), in fixed staff spaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Extent {
+    pub left: i32,
+    pub right: i32,
+    pub top: i32,
+    pub bottom: i32,
+}
+
+/// Extent of a visible vertical diagram, for the horizontal spacing pass.
+pub(crate) fn extent(
     diagram: &FretDiagram,
     style: &StyleSettings,
     head_width: i32,
-) -> Option<(i32, i32)> {
+) -> Option<Extent> {
     if !diagram.visible {
         return None;
     }
     let params = Params::from_style(style);
     let metrics = metrics(diagram, &params)?;
-    let (x, _) = item_origin(diagram, &metrics, &params, head_width);
+    let (x, y) = item_origin(diagram, &metrics, &params, head_width);
     let left = x + metrics.shape_x;
-    Some((left, left + metrics.shape_w))
+    Some(Extent {
+        left,
+        right: left + metrics.shape_w,
+        top: y + metrics.shape_y,
+        bottom: y + metrics.shape_bottom(),
+    })
 }
 
 /// Whether this diagram is drawn (vertical orientation and visible); used by
@@ -500,7 +513,8 @@ pub(crate) fn draw(
     }
 
     let dots = apply_barres(diagram, params.barre_appearance_slur);
-    let sym_width = (slw as f64 * 1.2).round() as i32;
+    let sym_width_f = slw as f64 * 1.2;
+    let sym_width = sym_width_f.round() as i32;
     let dotd = metrics.dot_diameter;
     let dot_half = (dotd as f64 * 0.5).round() as i32;
     for dot in &dots {
@@ -512,7 +526,7 @@ pub(crate) fn draw(
             oy + (metrics.fret_dist as f64 * (f64::from(dot.fret) - 0.5)).round() as i32 - dot_half;
         match dot.kind {
             FretDotType::Cross => {
-                let width = (sym_width as f64 * 1.5).round() as i32;
+                let width = (sym_width_f * 1.5).round() as i32;
                 line(out, x, y, x + dotd, y + dotd, width, false);
                 line(out, x + dotd, y, x, y + dotd, width, false);
             }

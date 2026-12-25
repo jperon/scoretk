@@ -4777,7 +4777,13 @@ fn autoplace_direction_run(
     // `rehearsalMarkMinDistance`, not the generic `minVerticalDistance`
     // (`styledef.cpp:1379`). The frame is part of the mark's shape
     // (`textbase.cpp:1867-1869`), so it is the framed box that must clear.
-    let min_distance = if out.items[start..]
+    let is_fret = out.items[start..].iter().any(|item| {
+        item.kind == ItemKind::FretDiagram && matches!(item.geometry, Geometry::Box { .. })
+    });
+    let min_distance = if is_fret {
+        // FretDiagram::minDistance() is `fretMinDistance` (`styledef.cpp:443`).
+        spec.fret_min_distance
+    } else if out.items[start..]
         .iter()
         .any(|item| item.kind == ItemKind::RehearsalMark)
     {
@@ -4795,7 +4801,9 @@ fn autoplace_direction_run(
     let is_mark = out.items[start..]
         .iter()
         .any(|item| item.kind == ItemKind::RehearsalMark);
-    let clearance = if is_mark {
+    let clearance = if is_fret {
+        spec.skyline_clearance
+    } else if is_mark {
         spec.skyline_clearance.max(min_distance)
     } else {
         0
@@ -4808,7 +4816,18 @@ fn autoplace_direction_run(
     // the dynamic under "Andante" pushed the whole tempo up against the
     // symbol instead of the letter above it). Each item takes the largest
     // constraint it actually meets.
-    let boxes = crate::text_shape::boxes(&out.items[start..], out);
+    let boxes: Vec<_> = if is_fret {
+        // `TLayout::layoutFretDiagram` puts the shape rectangle and the
+        // fingering metrics in the item's shape; the associated Harmony is
+        // not part of the diagram's own autoplace (`tlayout.cpp:2519-2527`).
+        out.items[start..]
+            .iter()
+            .filter(|item| item.kind == ItemKind::FretDiagram || item.kind == ItemKind::Text)
+            .filter_map(|item| item.bbox(out))
+            .collect()
+    } else {
+        crate::text_shape::boxes(&out.items[start..], out)
+    };
     let dy = autoplace_dy(
         boxes.into_iter(),
         staff_y,
@@ -5781,23 +5800,10 @@ fn place_directions(
                     .iter()
                     .find(|(_, event)| event.segment == direction.segment)
                     .map(|(_, event)| *event);
-                let head_width = match first {
-                    Some(event) => match &event.chord {
-                        Some(chord) => chord.notes.first().map_or(
-                            crate::atoms::glyph_width("noteheadBlack"),
-                            |note| {
-                                crate::atoms::glyph_width(note.head) * intrinsic_mag(chord) / 1024
-                            },
-                        ),
-                        None => match event.kind {
-                            AtomKind::Rest { duration, .. } => {
-                                crate::atoms::glyph_width(rest_name(duration))
-                            }
-                            _ => crate::atoms::glyph_width("noteheadBlack"),
-                        },
-                    },
-                    None => crate::atoms::glyph_width("noteheadBlack"),
-                };
+                let head_width = first.map_or_else(
+                    || crate::atoms::glyph_width("noteheadBlack"),
+                    crate::atoms::placement_head_width,
+                );
                 crate::fret_diagram::draw(
                     out, diagram, text, x, y, head_width, spec, staff_mag, harmony_em,
                 );

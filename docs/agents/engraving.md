@@ -8902,3 +8902,100 @@ style d'origine, `expressionOffset` 2,5 sp, diffère de `expressionPosAbove`
 - **Tests.** `note_parentheses.rs` (9) : note seule, une note parenthésée dans un accord, deux notes voisines dans un accord (deux paires), deux notes consécutives, altération (dans la paire mais hors hauteur), note pointée (le point reste à l'intérieur), portée réduite à 60 %, note invisible (aucune parenthèse, même page), segment serré repoussé par la parenthèse droite ; `trill_cue_note.rs` (7) et `omitted.rs` (8) passent aussi.
 
 **Limites** : le groupe `<NoteParenGroup>` 4.6+ n'est pas lu et deux notes parenthésées d'un même accord sous ce format seraient traitées comme deux paires si le champ était rempli ; la note auxiliaire dans `<Ornament><Chord>` (témoin `changevisibility`) reste absente faute de champ dans le modèle et de lecture (signalé, non corrigé ici) ; le tracé reste un chemin rempli sans le trait arrondi de largeur 2,89 unités page de MuseScore (même limite que § 125) ; la forme parente réduite aux têtes, points, altérations et lignes supplémentaires omet les paroles, articulations et doigtés ; le recentrage n'est déclenché par aucun témoin (têtes prises en charge plus larges que l'écart interne) ; la formule de barre de mesure n'est appliquée aux parenthèses qu'en l'absence d'en-tête, pour ne pas doubler le décalage préexistant des altérations après en-tête ; les portées réduites gardent la grille x partagée du graveur (les parenthèses suivent l'échelle du staff en largeur/hauteur, mesuré à 0,6).
+
+## 137. Diagrammes d'accords de guitare (`FretDiagram`)
+
+Règle et sources (MuseScore Studio 4.7.4) : géométrie
+`TLayout::layoutFretDiagram` (`rendering/score/tlayout.cpp:2399-2527`),
+`FretDiagram::mainWidth` (`dom/fret.cpp:263-272`), tracé
+`TDraw::draw(const FretDiagram*)` (`rendering/score/tdraw.cpp:1331-1515`),
+placement `SystemLayout::layoutFretDiagrams` (`rendering/score/systemlayout.cpp:1090-1167`),
+`HarmonyLayout::calculateBoundingRect` (`rendering/score/harmonylayout.cpp:75-173`),
+espacement horizontal `isAlwaysKernable` (`rendering/score/horizontalspacing.cpp:1700-1712`)
+et `paddingtable.cpp:185-187`, styles `style/styledef.cpp:356-357, 440-462, 513,
+1330-1360` et défauts hérités `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`.
+Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
+`Geometry::Line`, `Geometry::Ellipse` et `Geometry::Box` dans
+`crates/scoretk-engrave/src/display.rs`, rendus `scoretk-render-svg` et
+`scoretk-render-raster`, câblage `atoms.rs`, `layout.rs`, `omitted.rs`,
+`scoretk-core/src/model/{fret_diagram,style,style_legacy}.rs`, lecture
+`read4xx/fret.rs` et nouveau `read302/fret.rs`, écriture `twrite.rs` et
+`stylewrite.rs` ; tests `crates/scoretk-engrave/tests/fret_diagram.rs` (5) et
+`omitted.rs` (9).
+
+- **Modèle et lecture.** `FretDiagram` porte `orientation`, `mag` (`<mag>`),
+  `show_fingering` (`<fretShowFingering>`), `fingering` (`<fretFingering>`),
+  `offset` (`<offset>`) et `visible` (`<visible>`) en plus des cordes,
+  frettes, points (types normal, croix, carré, triangle), marqueurs (cercle,
+  croix) et barrés. Les défauts du style sont appliqués à la lecture comme
+  `FretDiagram::initElementStyle` (`dom/fret.cpp:62-72`) ; `read4xx` lit la
+  grille seule (sans `<Harmony>`) et le lecteur 3.x (`read302/fret.rs`, portage
+  de `rw/read400/tread.cpp:605-710` et `read410/tread.cpp:805-915`) lit aussi
+  l'ancien format `<string no>` à marqueurs ASCII `X`/`O` (témoin
+  `layout_elements.mscx:593`) et `<barre>` booléen. Le `<offset>` du
+  `<FretDiagram>` reste sur la grille et n'est pas recopié sur l'accord.
+  `<fretFrets>` est ignoré avant 4.60 (`style/style.cpp:599-600`) : les
+  fichiers 3.x gardent donc 4 frettes malgré `<fretFrets>5</fretFrets>` dans les
+  `.mss` hérités (la référence 4.7.4 du témoin a bien quatre frettes). Les
+  autres hérités sont relevés dans `style_legacy.rs` : `fretFretSpacing` 0,8,
+  `barreLineWidth` 1, `harmonyFretDist` 1 (0,5 en v2) ; `fretY` 1,
+  `fretMinDistance` 0,5, `fretStringSpacing` 0,7, `fretNutThickness` 0,3,
+  `fretDotSpatiumSize` 0,5 sont communs. Tous les champs ajoutés à
+  `StyleSettings` sont lus dans `set_value` et écrits par `stylewrite.rs` ; le
+  test `style_round_trip.rs` les couvre.
+- **Géométrie et tracé.** Pour une orientation verticale :
+  `sp = 1024 × userMag`, largeur de corde/frette `0,08 sp`, sillet
+  `fretNutThickness` (ou largeur de corde si `fretOffset > 0` ou
+  `showNut` faux), `stringDist`/`fretDist` du style, marqueur
+  `0,8 × stringDist` placé au-dessus du sillet, `dotDiameter`
+  `fretDotSpatiumSize`, marge de forme `1,5 × fretDist` au-dessus des cordes.
+  La forme est un `Box` de `stringDist × (cordes − 1) + markerSize` sur
+  `frets × fretDist + 0,5 × stringLineWidth + 1,5 × fretDist` ; avec
+  `fretOffset > 0`, le numéro (frette + 1, suffixe `fretCustomSuffix` si
+  `fretUseCustomSuffix`) ajoute `largeur du texte + 0,4 × stringDist` (+
+  `0,20 × dotDiameter × barreLineWidth` si un barré touche la corde 0 pour
+  `fretNumPos = 0`) à gauche (ou à droite pour `fretNumPos = 1`). Le sillet,
+  les cordes et les frettes sont des traits à bouts plats (`Rect`), les points
+  et marqueurs des ellipses pleines ou contourées (`stringLineWidth × 1,2`, croix
+  à `× 1,5`), les carrés et triangles des traits, les barrés droits des traits
+  à bouts ronds de largeur `dotDiameter × barreLineWidth`, et
+  `barreAppearanceSlur` des courbes fermées à deux cubiques avec points
+  virtuels (`addDotForDotStyleBarre`). Le numéro et les doigtés sont du texte
+  Edwin (limite ci-dessous).
+- **Place et écart de portées.** La forme `Box` entre dans la skyline, ce qui
+  repousse les portées et systèmes comme les autres signes ; l'autoplacement
+  utilise `fretMinDistance` 0,5 sp et `skylineMinHorizontalClearance` contre
+  la skyline de la portée (`autoplaceSegmentElement`). L'accord associé est
+  posé au-dessus de la forme (`origin.y − harmonyFretDist − nutLineWidth`),
+  aligné selon `chordAlignmentToFretboard` (`center` par défaut sur
+  `mainWidth / 2`, donc le centre de la tête) puis remonté pour laisser
+  `minHarmonyDistance` 0,5 sp entre son encre et le haut de la forme
+  (`harmonylayout.cpp:75-173`, `tlayout.cpp:2519-2527`). En `atoms.rs`, la
+  forme compte dans la largeur du segment à droite (+ 0,1 sp) et contre les
+  formes précédentes à gauche pour la largeur de mesure.
+- **Mesures.** Sur `tests/corpus/v3/layout_elements.mscx` (page 0, référence
+  4.7.4 `layout_elements-1.svg`) : sillet et cordes à ≤ 0,005 sp de la
+  référence en x et ≤ 0,001 sp en y (centres des points, cercles et croix à
+  ≤ 0,005 sp), largeur du sillet 3,581 contre 3,581 sp, hauteur de forme 4,440
+  contre 4,440 sp. L'écart entre la portée 1 (ligne basse) et la portée 2
+  (ligne haute) vaut 11,505 sp chez nous contre 11,595 sp dans MuseScore,
+  soit −0,090 sp (sous la cible de 0,1 sp) ; les portées des systèmes suivants
+  restent à 6,5 sp comme la référence. Le témoin ne signale plus
+  « fret-diagram » dans `omitted_elements`. Tests : coordonnées calculées à
+  la main depuis le C++ pour do majeur ouvert (sillet, 6 cordes, 4 frettes,
+  3 points, 2 cercles, 1 croix), 5e frette avec barré et numéro (dont croix,
+  carré et triangle), barré en style liaison, accord au-dessus du diagramme à
+  0,5 sp du sommet, et poussée d'une portée à 1 sp d'écart.
+- **Limites.** Les polices FreeSans des numéros et doigtés ne sont pas
+  embarquées : Edwin est utilisé (position et boîte du texte dérivent donc un
+  peu de FreeSans) ; les faces grasse/italique et alignements des styles
+  `fretDiagramFretNumber*`/`fretDiagramFingering*` ne sont pas lus. L'orientation
+  horizontale n'est pas tracée et reste seule dans `omitted` (« fret-diagram »)
+  quand elle est visible ; `fretPlacement` et `fretNumMag` (déprécié) sont
+  conservés dans le style mais `TLayout::layoutFretDiagram` pose toujours la
+  grille au-dessus. L'espacement horizontal ne reproduit pas la table de
+  crénage complète (Harmony/Fret 0,3 sp, Fret/Fret 0,25 sp) : seul le bord droit
+  et le chevauchement gauche à 0,1 sp sont réservés. Le rendu raster des bouts
+  ronds approche les demi-cercles par un polygone ; le SVG est exact. `<visible>0`
+  masque la grille sans être listé ; un `<placement>` propre à la grille n'est
+  pas porté dans le modèle.

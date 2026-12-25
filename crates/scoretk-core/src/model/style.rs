@@ -605,7 +605,10 @@ pub struct StyleSettings {
     pub harmony_fret_dist_sp: f64,
     pub min_harmony_distance_sp: f64,
     pub chord_alignment_to_fretboard: AlignH,
+    /// Deprecated (`fretNumMag`, 2.0) kept for the style round trip.
+    pub fret_num_mag: f64,
     pub fret_num_pos: i32,
+    pub fret_placement: Placement,
     pub fret_y_sp: f64,
     pub fret_min_distance_sp: f64,
     pub fret_mag: f64,
@@ -913,7 +916,9 @@ impl StyleSettings {
             harmony_fret_dist_sp: 1.0,
             min_harmony_distance_sp: 0.5,
             chord_alignment_to_fretboard: AlignH::HCenter,
+            fret_num_mag: 2.0,
             fret_num_pos: 0,
+            fret_placement: Placement::Above,
             fret_y_sp: 1.0,
             fret_min_distance_sp: 0.5,
             fret_mag: 1.0,
@@ -1373,6 +1378,8 @@ impl StyleSettings {
                     self.chord_alignment_to_fretboard = align;
                 }
             }
+            "fretNumMag" => Self::set_number(&mut self.fret_num_mag, value),
+            "fretPlacement" => Self::set_placement(&mut self.fret_placement, value),
             "fretNumPos" => {
                 if let Ok(position) = value.parse::<i32>() {
                     self.fret_num_pos = position;

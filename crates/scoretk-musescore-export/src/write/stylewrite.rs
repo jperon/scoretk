@@ -861,7 +861,17 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
             style.chord_alignment_to_fretboard.xml_name(),
         );
     }
+    number_if_changed(xml, "fretNumMag", style.fret_num_mag, defaults.fret_num_mag);
     int_if_changed(xml, "fretNumPos", style.fret_num_pos, defaults.fret_num_pos);
+    if style.fret_placement != defaults.fret_placement {
+        xml.tag(
+            "fretPlacement",
+            match style.fret_placement {
+                Placement::Above => "0",
+                Placement::Below => "1",
+            },
+        );
+    }
     number_if_changed(xml, "fretY", style.fret_y_sp, defaults.fret_y_sp);
     number_if_changed(
         xml,

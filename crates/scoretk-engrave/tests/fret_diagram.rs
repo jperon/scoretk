@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Fretboard diagrams (`TLayout::layoutFretDiagram`, `tlayout.cpp:2399-2527`,
+//! `TDraw::draw(const FretDiagram*)`, `tdraw.cpp:1331-1515`): geometry read
+//! from the 4.7.4 C++ and coordinates calculated by hand from it.
+
+use scoretk_core::model::{
+    Annotation, Chord, ChordRest, ChordRestKind, Duration, Fraction, FretBarre, FretDiagram,
+    FretDot, FretDotType, FretMarker, FretMarkerType, Harmony, Measure, Note, Part, Score, Segment,
+    SegmentItem, SegmentType, Staff, Track, VOICES,
+};
+use scoretk_engrave::display::Geometry;
+use scoretk_engrave::style::SP;
+use scoretk_engrave::{DisplayList, Engraver, ItemKind, PageSpec};
+
+type Box4 = (i32, i32, i32, i32);
+
+const EPS: i32 = SP / 20; // 0.05 sp
+
+fn near(value: i32, expected: i32, label: &str) {
+    assert!(
+        (value - expected).abs() <= EPS,
+        "{label}: {value} != {expected} (diff {})",
+        value - expected
+    );
+}
+
+fn open_c_major() -> FretDiagram {
+    FretDiagram {
+        dots: vec![
+            FretDot {
+                string: 1,
+                fret: 3,
+                kind: FretDotType::Normal,
+            },
+            FretDot {
+                string: 2,
+                fret: 2,
+                kind: FretDotType::Normal,
+            },
+            FretDot {
+                string: 4,
+                fret: 1,
+                kind: FretDotType::Normal,
+            },
+        ],
+        markers: vec![
+            FretMarker {
+                string: 0,
+                kind: FretMarkerType::Cross,
+            },
+            FretMarker {
+                string: 3,
+                kind: FretMarkerType::Circle,
+            },
+            FretMarker {
+                string: 5,
+                kind: FretMarkerType::Circle,
+            },
+        ],
+        ..FretDiagram::default()
+    }
+}
+
+fn score(diagram: Option<FretDiagram>, text: &str, staves: usize) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Guitare", "Gt."));
+    for _ in 0..staves {
+        score.add_staff_with(part, Staff::new(part));
+    }
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let mut segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    for staff in 0..staves {
+        let track = Track::from_raw((staff * VOICES) as u32);
+        let mut chord = Chord::default();
+        chord.notes.push(score.add_note(Note::new(64, 18)));
+        let mut rest = ChordRest::chord(Duration::whole());
+        rest.kind = ChordRestKind::Chord(chord);
+        segment.set_element(track, SegmentItem::ChordRest(rest));
+        if staff == staves - 1 {
+            if let Some(diagram) = diagram.clone() {
+                let mut harmony = Harmony::new(text);
+                harmony.fret_diagram = Some(diagram);
+                segment.add_annotation(track, Annotation::Harmony(harmony));
+            }
+        }
+    }
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    score
+}
+
+/// One 2/4 measure: a quarter rest, then a quarter chord carrying the
+/// diagram, away from the system header clef.
+fn delayed_score(diagram: FretDiagram) -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Guitare", "Gt."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 2));
+    let mut rest = ChordRest::rest(Duration::quarter());
+    rest.kind = ChordRestKind::Rest(scoretk_core::model::Rest::default());
+    let mut first = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    first.set_element(Track::from_raw(0), SegmentItem::ChordRest(rest));
+    measure.add_segment(first);
+    let mut chord = Chord::default();
+    chord.notes.push(score.add_note(Note::new(64, 18)));
+    let mut chord_rest = ChordRest::chord(Duration::quarter());
+    chord_rest.kind = ChordRestKind::Chord(chord);
+    let tick = Fraction::new(1, 4);
+    let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+    segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(chord_rest));
+    let mut harmony = Harmony::new("");
+    harmony.fret_diagram = Some(diagram);
+    segment.add_annotation(Track::from_raw(0), Annotation::Harmony(harmony));
+    measure.add_segment(segment);
+    score.add_measure(measure);
+    score
+}
+
+fn page(score: &Score) -> DisplayList {
+    Engraver::new(score, PageSpec::from_score(score))
+        .expect("engrave")
+        .page(0)
+}
+
+/// Top line of every staff, in page y, from the staff-line rectangles.
+fn staff_tops(page: &DisplayList) -> Vec<i32> {
+    let mut ys: Vec<i32> = page
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::StaffLine, Geometry::Rect { y, h, .. }) => Some(y + h / 2),
+            _ => None,
+        })
+        .collect();
+    ys.sort_unstable();
+    ys.dedup();
+    let mut tops = Vec::new();
+    let mut previous: Option<i32> = None;
+    for y in ys {
+        if previous.is_none_or(|p| y - p > 2 * SP) {
+            tops.push(y);
+        }
+        previous = Some(y);
+    }
+    tops
+}
+
+fn first_notehead_x(page: &DisplayList) -> i32 {
+    page.items
+        .iter()
+        .find_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::Notehead, Geometry::Path { x, .. }) => Some(x),
+            _ => None,
+        })
+        .expect("notehead")
+}
+
+fn fret_items(page: &DisplayList) -> Vec<(Geometry, Box4)> {
+    page.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::FretDiagram)
+        .filter_map(|item| item.bbox(page).map(|bbox| (item.geometry, bbox)))
+        .collect()
+}
+
+fn line_host(page: &DisplayList) -> i32 {
+    // Segment x of the diagram and staff top of the last staff.
+    let top = *staff_tops(page).last().expect("staff");
+    let _ = top;
+    first_notehead_x(page)
+}
+
+#[test]
+fn open_c_major_draws_nut_strings_frets_dots_and_markers() {
+    let diagram = open_c_major();
+    let score = score(Some(diagram), "", 1);
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+
+    // Straight from TLayout::layoutFretDiagram and TDraw::draw(FretDiagram*):
+    // sp = 1024, stringLineWidth = 0.08 sp = 82, nutLineWidth = 0.3 sp = 307,
+    // stringDist = 0.7 sp = 717, fretDist = 0.7 sp = 717,
+    // markerSize = stringDist * 0.8 = 574, dotDiameter = 0.5 sp = 512.
+    let string_dist = 717;
+    let fret_dist = 717;
+    let slw = 82;
+    let nut_w = 307;
+    let marker_size = 574;
+    let dot = 512;
+    let width = 5 * string_dist + marker_size;
+    let height = 4 * fret_dist + 41 + 1076;
+    let ox = segment + (1331 - 5 * string_dist) / 2;
+    let oy = top - ((height - 1076) + 1024);
+
+    // Shape footprint (`shape.add(RectF(x, y, w, h))`).
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    near(shape.0, ox - 287, "shape left");
+    near(shape.1, oy - 1076, "shape top");
+    near(shape.2 - shape.0, width, "shape width");
+    near(shape.3 - shape.1, height, "shape height");
+
+    // Nut: flat-capped line from -slw/2 to x2+slw/2 at nutY.
+    let rects: Vec<(i32, i32, i32, i32)> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Rect { x, y, w, h } => Some((x, y, w, h)),
+            _ => None,
+        })
+        .collect();
+    let nut = rects.iter().find(|rect| rect.3 == nut_w).expect("nut line");
+    near(nut.0, ox - 41, "nut left");
+    near(nut.0 + nut.2, ox + 5 * string_dist + 41, "nut right");
+    near(nut.1 + nut.3 / 2, oy - 113, "nut y");
+
+    // Six strings, each x = stringDist * i, from y=0 to frets*fretDist+slw/2.
+    let strings: Vec<_> = rects
+        .iter()
+        .filter(|rect| rect.2 == slw && rect.3 > 2 * SP)
+        .collect();
+    assert_eq!(strings.len(), 6);
+    for (index, string) in strings.iter().enumerate() {
+        near(
+            string.0 + slw / 2,
+            ox + string_dist * index as i32,
+            "string x",
+        );
+        near(string.1, oy, "string top");
+        near(
+            string.1 + string.3,
+            oy + 4 * fret_dist + 41,
+            "string bottom",
+        );
+    }
+
+    // Four frets at y = fretDist * i.
+    let frets: Vec<_> = rects
+        .iter()
+        .filter(|rect| rect.2 > 2 * SP && rect.3 == slw)
+        .collect();
+    assert_eq!(frets.len(), 4);
+    for (index, fret) in frets.iter().enumerate() {
+        near(
+            fret.1 + slw / 2,
+            oy + fret_dist * (index as i32 + 1),
+            "fret y",
+        );
+        near(fret.0, ox, "fret left");
+        near(fret.0 + fret.2, ox + 5 * string_dist, "fret right");
+    }
+
+    // Filled dots: diameter dotDiameter, centre on the fret cell.
+    let dots: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Ellipse {
+                x,
+                y,
+                w,
+                h,
+                stroke: 0,
+            } => Some((x, y, w, h)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dots.len(), 3);
+    for (string, fret, x, y, w, h) in [
+        (1, 3, dots[0].0, dots[0].1, dots[0].2, dots[0].3),
+        (2, 2, dots[1].0, dots[1].1, dots[1].2, dots[1].3),
+        (4, 1, dots[2].0, dots[2].1, dots[2].2, dots[2].3),
+    ] {
+        near(w, dot, "dot width");
+        near(h, dot, "dot height");
+        near(x + dot / 2, ox + string_dist * string, "dot x");
+        near(
+            y + dot / 2,
+            oy + (fret_dist as f64 * (fret as f64 - 0.5)).round() as i32,
+            "dot y",
+        );
+    }
+
+    // Circle marker on string 3, outline stringLineWidth * 1.2 = 98.
+    let circles: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Ellipse { x, y, w, h, stroke } if stroke > 0 => Some((x, y, w, h, stroke)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(circles.len(), 2);
+    let marker_y = oy - 113 - 154 - marker_size - 205;
+    for (string, circle) in [(3, circles[0]), (5, circles[1])] {
+        near(circle.0 + 287, ox + string_dist * string, "circle x");
+        near(circle.1, marker_y, "circle y");
+        near(circle.2, marker_size, "circle size");
+        near(circle.4, 98, "circle pen");
+    }
+
+    // The one cross marker (string 0): two lines of width 98, box markerSize.
+    let crosses: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                ..
+            } => Some((x1, y1, x2, y2, width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(crosses.len(), 2);
+    let x = ox - 287;
+    near(crosses[0].0, x, "cross x1");
+    near(crosses[0].1, marker_y, "cross y1");
+    near(crosses[0].2, x + marker_size, "cross x2");
+    near(crosses[0].3, marker_y + marker_size, "cross y2");
+    near(crosses[1].0, x, "cross back x1");
+    near(crosses[1].1, marker_y + marker_size, "cross back y1");
+    near(crosses[1].2, x + marker_size, "cross back x2");
+    near(crosses[1].3, marker_y, "cross back y2");
+    near(crosses[0].4, 98, "cross pen");
+}
+
+#[test]
+fn fifth_fret_barre_fret_number_and_dot_kinds() {
+    let mut diagram = FretDiagram {
+        fret_offset: 4,
+        ..FretDiagram::default()
+    };
+    diagram.barres.push(FretBarre {
+        start: 0,
+        end: -1,
+        fret: 1,
+    });
+    diagram.dots.push(FretDot {
+        string: 1,
+        fret: 3,
+        kind: FretDotType::Cross,
+    });
+    diagram.dots.push(FretDot {
+        string: 2,
+        fret: 3,
+        kind: FretDotType::Square,
+    });
+    diagram.dots.push(FretDot {
+        string: 3,
+        fret: 3,
+        kind: FretDotType::Triangle,
+    });
+    let score = delayed_score(diagram);
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+
+    // barreLineWidth 0.85, dotDiameter 512:
+    // padding = 0.4 * 717 + 0.20 * 512 * 0.85 = 286.8 + 87.04 = 373.84
+    // -> 374; text "5" at 6 pt (Edwin em 1238, advance 556/1000 = 688);
+    // xdiff = 1062; shape x = -287 - 1062 = -1349.
+    let string_dist = 717;
+    let fret_dist = 717;
+    let ox = segment + (1331 - 5 * string_dist) / 2;
+    let oy = top - ((4 * fret_dist + 41) + 1024);
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    near(shape.0, ox - 1349, "shape left with number");
+    near(shape.1, oy - 1076, "shape top");
+    near(
+        shape.2 - shape.0,
+        5 * string_dist + 574 + 1062,
+        "shape width",
+    );
+
+    // Fret number `5` right-aligned at x = -padding from string 0.
+    let number = page
+        .items
+        .iter()
+        .find_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::Text, Geometry::Text { codepoint, x, .. })
+                if char::from_u32(u32::from(codepoint)) == Some('5') =>
+            {
+                Some(x)
+            }
+            _ => None,
+        })
+        .expect("fret number");
+    near(number + 688, ox - 374, "fret number right edge");
+
+    // Barre on fret 1: y = fretDist * 0.5, from string 0 to string 5, round
+    // cap, pen = dotDiameter * barreLineWidth = 435.
+    let barre = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, _)| match geometry {
+            Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                round_cap: true,
+            } => Some((x1, y1, x2, y2, width)),
+            _ => None,
+        })
+        .expect("barre line");
+    near(barre.0, ox, "barre start");
+    near(barre.2, ox + 5 * string_dist, "barre end");
+    near(barre.1, oy + 359, "barre y");
+    near(barre.3, oy + 359, "barre y2");
+    near(barre.4, 435, "barre width");
+
+    // Cross dot: two lines at 1.5 * stringLineWidth * 1.2 = 148.
+    let cross_lines: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width: 148,
+                round_cap: false,
+            } => Some((x1, y1, x2, y2)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cross_lines.len(), 2);
+    let dot_x = ox + string_dist - 256;
+    let dot_y = oy + 1793 - 256;
+    near(cross_lines[0].0, dot_x, "cross dot x");
+    near(cross_lines[0].1, dot_y, "cross dot y");
+    near(cross_lines[0].2, dot_x + 512, "cross dot x2");
+
+    // Square outline: four sides of pen 98 around the 512 box.
+    let square_sides: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Rect { x, y, w, h: 98 } if w > 500 && w < 700 => Some((x, y, w)),
+            Geometry::Rect { x, y, w: 98, h } if h > 500 && h < 700 => Some((x, y, h)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(square_sides.len(), 4);
+    near(
+        square_sides[0].0,
+        ox + 2 * string_dist - 256 - 49,
+        "square left",
+    );
+
+    // Triangle dot: three lines of pen 98 (two slanted + base).
+    let triangle_lines: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width: 98,
+                ..
+            } => Some((x1, y1, x2, y2)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(triangle_lines.len(), 3);
+    near(
+        triangle_lines[2].1,
+        oy + 1793 - 256 + 512,
+        "triangle base y",
+    );
+}
+
+#[test]
+fn harmony_sits_above_the_diagram() {
+    let score = score(Some(open_c_major()), "C", 1);
+    let page = page(&score);
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    let mut harmony: Option<Box4> = None;
+    for item in page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Harmony)
+    {
+        let bbox = item.bbox(&page).expect("glyph bbox");
+        harmony = Some(match harmony {
+            Some(old) => (
+                old.0.min(bbox.0),
+                old.1.min(bbox.1),
+                old.2.max(bbox.2),
+                old.3.max(bbox.3),
+            ),
+            None => bbox,
+        });
+    }
+    let harmony = harmony.expect("chord symbol above diagram");
+    // `TLayout::layoutFretDiagram` pushes the chord symbol to clear the
+    // diagram shape by minHarmonyDistance 0.5 sp (`tlayout.cpp:2519-2527`).
+    near(harmony.3, shape.1 - SP / 2, "harmony bottom above shape");
+    // chordAlignmentToFretboard default HCENTER: centred on mainWidth, i.e.
+    // on the notehead centre segment + headWidth/2.
+    let segment = line_host(&page);
+    near(
+        (harmony.0 + harmony.2) / 2,
+        segment + 1331 / 2,
+        "harmony centre",
+    );
+}
+
+#[test]
+fn a_diagram_pushes_the_next_staff() {
+    let mut score = score(Some(open_c_major()), "", 2);
+    // A small akkolade gap so the diagram, not the style, decides the space.
+    score.engraving.style.akkolade_distance_sp = 1.0;
+    score.engraving.style.enable_vertical_spread = false;
+    let page = page(&score);
+    let tops = staff_tops(&page);
+    assert_eq!(tops.len(), 2);
+    let gap = tops[1] - tops[0] - 4 * SP;
+    assert!(
+        gap > SP,
+        "diagram did not widen the 1 sp akkolade gap: {gap}"
+    );
+    // The diagram shape top stands minVerticalDistance 0.5 sp below the
+    // lowest ink of the upper staff (`VerticalSpacing`, autoplace shape).
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    let clearance = PageSpec::from_score(&score).skyline_clearance;
+    let upper_bottom = page
+        .items
+        .iter()
+        .filter(|item| item.kind != ItemKind::FretDiagram && item.source.staff() == Some(0))
+        .filter_map(|item| item.bbox(&page))
+        .filter(|bbox| bbox.0 < shape.2 + clearance && shape.0 < bbox.2 + clearance)
+        .map(|bbox| bbox.3)
+        .max()
+        .expect("upper staff ink overlapping the diagram");
+    near(shape.1 - upper_bottom, SP / 2, "diagram clearance");
+}
+
+#[test]
+fn slur_style_barre_draws_the_curve_and_dot_style_fill() {
+    let mut diagram = FretDiagram {
+        fret_offset: 4,
+        ..FretDiagram::default()
+    };
+    diagram.barres.push(FretBarre {
+        start: 0,
+        end: -1,
+        fret: 1,
+    });
+    let mut score = delayed_score(diagram);
+    score.engraving.style.barre_appearance_slur = true;
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+    let ox = segment + (1331 - 5 * 717) / 2;
+    let oy = top - ((4 * 717 + 41) + 1024);
+
+    let curves: Vec<_> = page
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::FretDiagram, Geometry::Curve(path)) => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(curves.len(), 1);
+    let path = curves[0];
+    // TLayout::layoutFretDiagram barre curve on fret 1, strings 0..5:
+    // insetX = 2*slw = 164, insetY = nut + slw = 389, shoulder 0.5*fretDist,
+    // slurThickness 0.10*sp = 102.
+    near(path.start.0 - ox, 164, "barre start x");
+    near(path.start.1 - oy, -164, "barre start y");
+    near(path.end.0 - ox, 5 * 717 - 164, "barre end x");
+    near(path.end.1 - oy, -164, "barre end y");
+    near(path.c1.0 - ox, 164 + 651, "barre c1 x");
+    near(path.c1.1 - oy, -625, "barre c1 y");
+    near(path.back1.1 - oy, -420, "barre back1 y");
+    // addDotForDotStyleBarre adds a dot on each of the six strings.
+    let dots = page
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(
+                (item.kind, item.geometry),
+                (ItemKind::FretDiagram, Geometry::Ellipse { stroke: 0, .. })
+            )
+        })
+        .count();
+    assert_eq!(dots, 6);
+}

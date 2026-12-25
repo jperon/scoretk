@@ -65,6 +65,30 @@ pub(crate) fn glyph_width(name: &str) -> i32 {
         .unwrap_or(1024)
 }
 
+/// Width of the first note or rest of a segment, used by
+/// `TLayout::layoutFretDiagram` (`tlayout.cpp:2492-2513`) to centre the
+/// diagram on the notehead. A grace chord keeps its `graceNoteMag` reduction.
+pub(crate) fn placement_head_width(event: &Atom) -> i32 {
+    match &event.chord {
+        Some(chord) => chord
+            .notes
+            .first()
+            .map_or(glyph_width("noteheadBlack"), |note| {
+                glyph_width(note.head)
+                    * if chord.grace {
+                        crate::grace::GRACE_MAG
+                    } else {
+                        1024
+                    }
+                    / 1024
+            }),
+        None => match event.kind {
+            AtomKind::Rest { duration, .. } => glyph_width(rest_name(duration)),
+            _ => glyph_width("noteheadBlack"),
+        },
+    }
+}
+
 /// Horizontal centre of a SMuFL glyph relative to its origin, in fixed staff
 /// spaces: `bbox.left + bbox.width / 2` (`Rest::centerX`, `rest.cpp:466-471`).
 fn glyph_centre(name: &str) -> i32 {
@@ -5637,6 +5661,31 @@ fn compute_staff(
                 } else {
                     0
                 };
+                // Fretboard diagram shape in the segment
+                // (`horizontalspacing.cpp:1700-1712` isAlwaysKernable,
+                // `paddingtable.cpp:185-187`). Its left side spaces against
+                // the preceding notes, its right side widens the segment.
+                let first_event = events[segment_start..]
+                    .iter()
+                    .find(|event| event.segment == seg);
+                let head_width = first_event
+                    .map(placement_head_width)
+                    .unwrap_or_else(|| glyph_width("noteheadBlack"));
+                let mut diagram_extents: Vec<crate::fret_diagram::Extent> = Vec::new();
+                for annotation in &segment.annotations {
+                    if let Annotation::Harmony(harmony) = &annotation.annotation {
+                        if let Some(diagram) = &harmony.fret_diagram {
+                            if let Some(extent) =
+                                crate::fret_diagram::extent(diagram, style, head_width)
+                            {
+                                diagram_extents.push(extent);
+                            }
+                        }
+                    }
+                }
+                if let Some(right) = diagram_extents.iter().map(|extent| extent.right).max() {
+                    max_segment_width = max_segment_width.max(right + SP / 10);
+                }
                 // // Port of `TLayout::layoutGraceNotesGroup`: the group is
                 // part of the segment shape, so the segment moves right until
                 // the leftmost grace note clears what precedes it.
@@ -5765,6 +5814,33 @@ fn compute_staff(
                         seg,
                         needed,
                     );
+                }
+                // Fretboard diagram left side against the previous segment's
+                // right side (`paddingtable.cpp:185-187`, default 0.1 sp).
+                for extent in &diagram_extents {
+                    if extent.left >= 0 {
+                        continue;
+                    }
+                    for (_, last_segment, last_x, parts) in &last_parts {
+                        let needed = parts
+                            .iter()
+                            .filter(|part| {
+                                part.bottom + SP / 20 > extent.top
+                                    && part.top < extent.bottom + SP / 20
+                            })
+                            .map(|part| part.right - extent.left + SP / 10)
+                            .max();
+                        let Some(needed) = needed else { continue };
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
                 }
                 // The left notehead parentheses are part of the segment's
                 // left side (`ParenthesisLayout::layoutChordParentheses`,
