@@ -772,6 +772,7 @@ impl Default for MeasureAtom {
             segment_text_minima: Vec::new(),
             timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
+            min_measure: None,
             repeat_marks: Vec::new(),
             directions: Vec::new(),
             mid_bars: Vec::new(),
@@ -939,6 +940,9 @@ pub struct MeasureAtom {
     pub timing: crate::timetick::SegmentTiming,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
+    /// Inputs of `HorizontalSpacing::computeMinMeasureWidth`
+    /// (`horizontalspacing.cpp:1012-1046`); `None` on hand-built atoms.
+    pub min_measure: Option<crate::min_measure_width::MinMeasureInfo>,
     /// Key change at the measure start: a system header takes it over (see
     /// `system_header`) and the previous system announces it (`courtesy`).
     pub start_key: Option<StartKey>,
@@ -4186,6 +4190,26 @@ fn compute_staff(
                 },
             )
         };
+        let first_cr_info =
+            crate::min_measure_width::first_cr(score, measure, staff_index, &ghost_flags, first);
+        // An empty first chord/rest shape (an invisible or gap rest) has no
+        // shape to fall `barNoteDistance` / `barAccidentalDistance` after the
+        // previous bar line: `minHorizontalDistance` with an empty shape is
+        // zero (`horizontalspacing.cpp:1216-1276`), so the segment stays at
+        // the previous end bar line's x, before this measure's origin.
+        if !first
+            && !repeat_one_bar
+            && first_cr_info.shape_empty
+            && !first_cr_info.active_header_before
+            && !measure.start_bar_line.is_repeat_start()
+        {
+            let previous_bar = if prev_end_bar.0 == 0 {
+                0
+            } else {
+                crate::barline_width::width(prev_end_bar, &bar_style)
+            };
+            x = -previous_bar;
+        }
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
             // Whether the previous boundary of this segment was a system
@@ -7176,6 +7200,14 @@ fn compute_staff(
                 start_bar_span = crate::barline_types::BarSpan::FULL;
             }
         }
+        let min_measure_info = Some(crate::min_measure_width::info_for(
+            measure,
+            &first_cr_info,
+            &events,
+            &segment_bases,
+            bracketed_accidental_padding,
+            strokes,
+        ));
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
@@ -7221,6 +7253,7 @@ fn compute_staff(
             segment_text_minima,
             timing,
             header_width: 0,
+            min_measure: min_measure_info,
             repeat_marks: Vec::new(),
             directions,
             mid_bars,

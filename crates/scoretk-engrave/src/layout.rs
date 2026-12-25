@@ -373,8 +373,14 @@ pub struct PageSpec {
     pub volta_align_end_left_of_barline: bool,
     pub volta_min_distance: i32,
     /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
-    /// `Volta::linePos` at a system start.
+    /// `Volta::linePos` at a system start and by `computeMinMeasureWidth`.
     pub bar_note_distance: i32,
+    /// `barAccidentalDistance` (`styledef.cpp:144`, 0.65 sp): distance from
+    /// the bar line to a first accidental (`computeMinMeasureWidth`, `:1035`).
+    pub bar_accidental_distance: i32,
+    /// `minMeasureWidth` (`styledef.cpp:143`, 8 sp; legacy 1.x 4 sp, 2.x-3.x
+    /// 5 sp): minimum width of a measure (`computeMinMeasureWidth`, `:1015`).
+    pub min_measure_width: i32,
     /// Open-ended line margins (`styledef.cpp:576-578`): start after a
     /// system header (1 sp), end before a bar line (0.25 sp) and start after
     /// a preceding bar line (0.65 sp).
@@ -555,6 +561,8 @@ impl Default for PageSpec {
             volta_align_end_left_of_barline: false,
             volta_min_distance: SP,
             bar_note_distance: 5 * SP / 4,
+            bar_accidental_distance: 13 * SP / 20,
+            min_measure_width: 8 * SP,
             header_to_line_start_distance: SP,
             line_end_to_barline_distance: SP / 4,
             system_header_distance: 5 * SP / 2,
@@ -913,6 +921,8 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            bar_accidental_distance: (style.bar_accidental_distance_sp * SP as f64) as i32,
+            min_measure_width: (style.min_measure_width_sp * SP as f64).round() as i32,
             header_to_line_start_distance: (style.header_to_line_start_distance_sp * SP as f64)
                 .round() as i32,
             line_end_to_barline_distance: (style.line_end_to_barline_distance_sp * SP as f64)
