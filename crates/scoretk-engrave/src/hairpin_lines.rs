@@ -178,8 +178,9 @@ fn glyphs(text: &str) -> impl Iterator<Item = &'static scoretk_smufl::TextGlyph>
 /// Italic text on the baseline `y`; returns its right edge.
 fn push_text(out: &mut DisplayList, text: &str, (x, y): (i32, i32), em: i32, mag: i32) -> i32 {
     let mut pen = 0;
+    let mut first = true;
     for glyph in glyphs(text) {
-        out.push(DisplayItem::text_styled(
+        let mut item = DisplayItem::text_styled(
             ItemKind::Hairpin,
             glyph.codepoint,
             x + staff_len(pen, mag),
@@ -187,7 +188,12 @@ fn push_text(out: &mut DisplayList, text: &str, (x, y): (i32, i32), em: i32, mag
             em,
             false,
             true,
-        ));
+        );
+        if first {
+            item.text_fragment_start = true;
+            first = false;
+        }
+        out.push(item);
         pen += text_advance(glyph.codepoint, em, false, true);
     }
     x + staff_len(pen, mag)

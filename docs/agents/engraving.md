@@ -8115,3 +8115,126 @@ paroles dans notre flux (MuseScore les place après `layoutLyrics`) ; les
 repères/voltas gardent la passe tardive déjà en place. `itemsShouldIgnoreEachOther`
 n'est appliquée que par l'équivalence « numéros sans numéro dans la skyline »
 (pas de chaîne de snapping pour un numéro, aucun autre type ignoré).
+
+## 127. Forme d'un texte : un cadre par fragment (engrave-text-fragment-shape, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/text_shape.rs`, test
+`crates/scoretk-engrave/tests/text_fragment_shape.rs`) : la forme mesurée par
+l'autoplace est celle de `TextLayout::layoutTextBlock`
+(`textlayout.cpp:300-373`) : **un rectangle par `TextFragment`** (suite de
+caractères de même format), espaces intérieures comprises, `tightBoundingRect`
+du fragment entier. `computeTextHighResShape` (`textlayout.cpp:139-172`), une
+boîte par caractère, ne sert qu'aux paroles
+(`lyricslayout.cpp:665,716,732`) et au masquage. `text_shape` rend donc un
+cadre réuni par fragment pour `Geometry::Text` hors `ItemKind::Lyrics`, et la
+`bbox` ordinaire de l'item pour le reste.
+
+- **Début de fragment sûr.** `DisplayItem::text_fragment_start` (à côté de
+  `skyline_ignored`, sans agrandir la structure : `size_of::<DisplayItem>()`
+  est inchangé, test `the_fragment_flag_does_not_grow_display_item`) est posé
+  par chaque émetteur sur le **premier glyphe réellement poussé** de chaque
+  run : `rich_text::emit_at_baseline` (donc textes de portée/système,
+  changements d'instrument, lignes de texte, tempo, crédits, cadres),
+  `layout::place_text_kind_styled` (numéros de mesure, volta, paroles,
+  noms d'instrument, étendue de multi-repos), `dynamic_text` par
+  `Fragment::Text`, `fingerings`, `glissandos`, `hairpin_lines`,
+  `hairpin_text` par `Fragment::Text`, `header_footer` par `run`, `tuplet`
+  par numéro. Deux textes distincts dessinés à la suite sur la même ligne de
+  base ne sont jamais réunis.
+- **Symboles.** Un symbole de métronome ou une dynamique en symbole reste un
+  item non-texte à part ; `symShapeWithCutouts` des dynamiques est inchangé.
+  Les fragments texte d'une dynamique personnalisée suivent la règle
+  commune.
+
+**Points câblés** (citant le C++ qui mesure une `TextBase` ou son bloc) :
+
+- `layout.rs::autoplace_direction_run` lit désormais les cadres de
+  `text_shape::boxes` au lieu de la boîte de chaque `DisplayItem` (c'est le
+  chemin des dynamiques, expressions, textes de portée/système, changements
+  d'instrument, tempos, repères, harmonies et marques de reprise) ;
+- `layout.rs::skyline_from_items` additionne les cadres de `text_shape` (avec
+  les cas particuliers conservés pour les courbes de liaison et les lignes de
+  portée) : bénéficient donc aussi `volta.rs` (skyline de base),
+  `lines.rs:463`, `hairpins.rs:491`, `centering.rs`, `vertical.rs`,
+  `tuplet_autoplace.rs::horizon`, `cross_staff.rs` ;
+- `volta.rs::place_system` : les boîtes du segment de volta viennent de
+  `text_shape::boxes` (la forme de `layoutTextLineBaseSegment`,
+  `tlayout.cpp:5869,5888`) ;
+- `measure_number_placement.rs::place_staff` (boîte du numéro) et
+  `merge_text_line_runs` (fusion des glyphes d'une ligne de texte) passent par
+  `text_shape` ; l'ancienne heuristique de fusion par police/écart est retirée ;
+- `tuplet_autoplace.rs::tuplet_shape` prend les cadres texte du n-olet via
+  `text_shape` (un seul fragment, même boîte qu'avant) ;
+- `text_lines.rs::build_segment` mesure les boîtes du segment via
+  `text_shape` ;
+- `instrument_change.rs` n'a pas de mesure locale : son texte est mesuré par
+  `autoplace_direction_run` et `skyline_from_items`, et son émission par
+  `rich_text::emit_at_baseline` pose le drapeau de fragment.
+
+**Non changés, par choix** : les paroles (`ItemKind::Lyrics`) gardent leur
+boîte par caractère ; les symboles de lignes (ottava, pédale, trille) ne sont
+pas des `Geometry::Text` ; l'autoplace d'un soufflet en coin
+(`hairpins.rs`, `autoplaceSpannerSegment`, `autoplace.cpp:202-290`) mesure la
+boîte entière du segment, pas des fragments ; les textes de la liaison et des
+dynamiques en symbole restent dans leur chemin actuel. La skyline de
+`hairpin_text` bénéficie en revanche du cadre par fragment pour les éléments
+placeés après.
+
+**minDistance vérifiées** (aucune constante « réglée à l'œil » trouvée à
+retirer) : dans `autoplace_direction_run`, `minVerticalDistance` 0,5 sp
+(`styledef.cpp:749`) est la valeur par défaut de `dynamicsMinDistance`,
+`expressionMinDistance`, `staffTextMinDistance`, `systemTextMinDistance`,
+`tempoMinDistance`, `instrumentChangeMinDistance`, `minHarmonyDistance` et
+`repeatMinDistance` (`styledef.cpp:769,1145,1159,1301,1321,1624,357`),
+`rehearsalMarkMinDistance` 0,5 sp (`:1379`) est lu dans le style et
+`fermataMinDistance` 0,4 sp (`:1956`) est la constante existante ; les autres
+appels gardent `measureNumberMinDistance` 0,5 sp (`:1220`, lu dans le style),
+`voltaMinDistance` 1,0 sp (`:1972`, lu dans le style), `tupletMinDistance`
+0,5 sp (`:1974`), `textLineMinDistance` 0,7 sp (`:1968`), `hairpinMinDistance`
+/ `ottavaMinDistance` / `pedalMinDistance` 0,7 sp (`:1962-1966`),
+`trillMinDistance` 0,5 sp (`:1970`) et `dynamicsMinDistance` /
+`expressionMinDistance` 0,5 sp pour le centrage. Contrôle direct : dans
+`testMultiInstrumentPart3`, le texte de changement d'instrument s'arrête
+maintenant exactement à 0,500 sp du haut de la hampe qu'il recouvre
+(`21,420` contre `21,918` sp) ; au 2e système de `voiceswitching`, le « 3 »
+du n-olet commence à −3,152 sp pour un bas de texte à −3,651 sp, soit
+0,499 sp.
+
+**Mesures** (sp, y depuis la ligne du haut de la portée ; référence 4.7.4,
+avant, après) :
+
+| Témoin | Référence | Avant | Après |
+| --- | ---: | ---: | ---: |
+| `voiceswitching` « No tuplets: » (bas) | −1,753 | −1,371 | −1,750 |
+| `voiceswitching` « Tuplets in voice 1: » (bas) | −3,662 | −3,245 | −3,651 |
+| `voiceswitching` « Tuplets in voice 2: » (bas) | −1,753 | −1,343 | −1,750 |
+| `voiceswitching` « … voices 1 and 2: » (bas) | −6,352 | −5,928 | −6,335 |
+| `moonlight` p. 1 tempo « Adagio sostenuto » (bas) | −4,820 | −4,025 | −4,822 |
+| `moonlight` p. 1 staff text (haut / bas) | −4,312 / −2,456 | −3,940 / −2,019 | −4,323 / −2,402 |
+
+Les quatre textes de `voiceswitching` sont à ≤ 0,021 sp de la référence. Sur
+`moonlight`, le bas du tempo est à 0,002 sp de la référence ; le staff text a
+son haut à 0,011 sp mais son bas à 0,054 sp (hauteur d'encre Edwin 1,921 sp
+contre 1,856 sp dans la référence).
+
+**SVG changés** (gravation de toutes les pages des 56 fichiers de
+`tests/corpus/{v3,v4}` avant/après dans
+`/home/jacques/tmp/scoretk/textshape/{base,after}`) : 5 pages sur 66, les
+autres sont identiques octet pour octet. Aucune classe `Lyrics` n'est
+touchée et aucune partition dont seules les paroles sont en jeu ne change.
+
+| Page | Mouvement | Effet contre la référence |
+| --- | --- | --- |
+| `v4/voiceswitching` p. 1 | 4 `StaffText` remontés de 0,38–0,42 sp ; le 4e système et ses items suivent de 1/1024 sp (espacement vertical) | rapprochés |
+| `v3/moonlight` p. 1 | `Tempo` remonté de 0,797 sp, `StaffText` de 0,383 sp | rapprochés |
+| `v4/copypaste_parts` p. 1 | volta « 1. » et ses traits remontés de 0,033 sp | rapprochés (texte −3,939…−2,336 contre −3,939…−2,339) |
+| `v3/layout_elements` p. 1 | `StaffText` remonté de 0,029 sp ; `InstrumentChange` de 0,452 sp | `InstrumentChange` rapproché (écart bas 0,894 → 0,442 sp) ; `StaffText` reste dans 0,05 sp (léger éloignement 0,029 < 0,05, hauteur d'encre Edwin 0,106 sp plus haute) |
+| `v3/testMultiInstrumentPart3` p. 1 | `InstrumentChange` « B♭ Clarinet » remonté de 0,074 sp | éloigné de 0,075 sp : cause mesurée = largeur Edwin 14,0 sp contre 12,0 sp référence ; la dernière hampe (x 67,96 sp) tombe dans le fragment chez nous (rectangle désormais continu, dégagé de 0,500 sp) alors que le texte référence s'arrête à 67,41 sp avant elle |
+
+**Limites** : `text_shape` modèle un cadre par `TextFragment` ; un
+`TextBase` multi-ligne garde un cadre par ligne de fragments, et les symboles
+musicaux d'un fragment `<sym>` restent des items séparés dans la skyline (la
+forme `symShapeWithCutouts` des dynamiques est conservée). Les champs de style
+`dynamicsMinDistance`, `staffTextMinDistance`, etc. ne sont pas encore lus
+dans `StyleSettings` : leurs défauts 4.7.4 valent tous 0,5 sp et sont portés
+par les constantes ci-dessus.

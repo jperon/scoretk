@@ -129,6 +129,7 @@ mod start_repeat;
 pub mod style;
 mod system_header;
 mod text_lines;
+pub mod text_shape;
 mod tie_direction;
 mod timesig;
 mod timetick;

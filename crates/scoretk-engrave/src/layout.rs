@@ -3289,14 +3289,19 @@ pub(crate) fn place_text_kind_styled(
         text_cap_height(text, em, bold)
     };
     let baseline = y + cap;
+    let mut first = true;
     for character in text.chars() {
         let Some(codepoint) = u16::try_from(character).ok() else {
             continue;
         };
         if text_glyph(codepoint, bold, italic).is_some() {
-            out.push(DisplayItem::text_styled(
-                kind, codepoint, pen, baseline, em, bold, italic,
-            ));
+            let mut item =
+                DisplayItem::text_styled(kind, codepoint, pen, baseline, em, bold, italic);
+            if first {
+                item.text_fragment_start = true;
+                first = false;
+            }
+            out.push(item);
         }
         pen += text_advance(codepoint, advance_em, bold, italic);
     }
@@ -4380,22 +4385,30 @@ pub(crate) fn skyline_from_items(
     include_lyrics: bool,
 ) -> Skyline {
     let mut skyline = Skyline::new();
-    for item in items {
+    // `TextLayout::layoutTextBlock` (`textlayout.cpp:300-373`) gives a text
+    // block one rectangle per `TextFragment`, not one per glyph;
+    // `computeTextHighResShape` (`:139-172`), one box per character, is for
+    // lyrics only. The other items keep their ordinary box.
+    let is_curve_spanner = |item: &DisplayItem| {
+        matches!(item.kind, ItemKind::Slur | ItemKind::Tie)
+            && matches!(item.geometry, Geometry::Curve(_))
+    };
+    let frames = crate::text_shape::frames_where(items, list, |item| {
         if !include_lyrics && item.kind == ItemKind::Lyrics {
-            continue;
+            return false;
         }
         // `Autoplace::autoplaceMeasureElement` (`autoplace.cpp:136-198`)
         // only adds an item to the skyline inside `if (item->autoplace())`:
         // a n-olet with `<autoplace>0` stays out of every skyline.
         if item.skyline_ignored {
-            continue;
+            return false;
         }
         // Choir brackets, piano braces and instrument names are drawn by
         // `layoutBracketsVertical`/`layoutInstrumentNames`, after the
         // skylines are built; MuseScore does not add them to a skyline
         // (`systemlayout.cpp:1609-1724`, `:2588-2598`).
         if matches!(item.kind, ItemKind::Bracket | ItemKind::InstrumentName) {
-            continue;
+            return false;
         }
         // A bar line spanning several staves is drawn once for the whole
         // system; it must not count as ink reaching to the bottom of the
@@ -4404,23 +4417,16 @@ pub(crate) fn skyline_from_items(
         if item.kind == ItemKind::BarLine
             && matches!(item.geometry, Geometry::Rect { h, .. } if h > STAFF_HEIGHT + SP)
         {
-            continue;
+            return false;
         }
-        // A slur or a tie enters the skyline with the composite shape of its
-        // curve, not with the box of its control points. The only other
-        // curves, the rings of a niente hairpin tip, keep their box: it lies
-        // inside the box of the hairpin's strokes, which is all
-        // `TLayout::layoutHairpinSegment` gives a skyline.
-        if let (ItemKind::Slur | ItemKind::Tie, Geometry::Curve(path)) = (item.kind, item.geometry)
-        {
-            for (x0, y0, x1, y1) in crate::curve_shape::boxes(path) {
-                skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, 0);
-            }
-            continue;
+        // Curves and staff lines have their own composite shape below.
+        if is_curve_spanner(item) || item.kind == ItemKind::StaffLine {
+            return false;
         }
-        let Some((x0, y0, x1, y1)) = item.bbox(list) else {
-            continue;
-        };
+        true
+    });
+    for frame in frames {
+        let (x0, y0, x1, y1) = frame.bbox;
         let y0 = y0 - staff_y;
         let y1 = y1 - staff_y;
         // `LyricsLayout::addToSkyline` (`lyricslayout.cpp:704-742`) translates
@@ -4431,15 +4437,34 @@ pub(crate) fn skyline_from_items(
         // drawn bbox already is MuseScore's skyline shape. Shifting it back up
         // by the offset put a magnified staff's lyrics above the next staff
         // (Magnificat pages 5-7 at 150 % and 200 %).
-        let south_pad = if item.kind == ItemKind::Lyrics {
+        let south_pad = if frame.kind == ItemKind::Lyrics {
             (spec.lyrics_min_bottom_distance - spec.min_vertical_distance).max(0)
         } else {
             0
         };
+        skyline.add(x0, y0, x1, y1, STAFF_HEIGHT, south_pad);
+    }
+    for item in items {
+        if item.skyline_ignored {
+            continue;
+        }
+        // A slur or a tie enters the skyline with the composite shape of its
+        // curve, not with the box of its control points. The only other
+        // curves, the rings of a niente hairpin tip, keep their box: it lies
+        // inside the box of the hairpin's strokes, which is all
+        // `TLayout::layoutHairpinSegment` gives a skyline.
+        if is_curve_spanner(item) {
+            if let Geometry::Curve(path) = item.geometry {
+                for (x0, y0, x1, y1) in crate::curve_shape::boxes(path) {
+                    skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, 0);
+                }
+            }
+            continue;
+        }
         if item.kind == ItemKind::StaffLine {
-            skyline.add_staff_line(x0, y0, x1, y1);
-        } else {
-            skyline.add(x0, y0, x1, y1, STAFF_HEIGHT, south_pad);
+            if let Some((x0, y0, x1, y1)) = item.bbox(list) {
+                skyline.add_staff_line(x0, y0 - staff_y, x1, y1 - staff_y);
+            }
         }
     }
     skyline
@@ -4700,8 +4725,9 @@ fn autoplace_direction_run(
     // the dynamic under "Andante" pushed the whole tempo up against the
     // symbol instead of the letter above it). Each item takes the largest
     // constraint it actually meets.
+    let boxes = crate::text_shape::boxes(&out.items[start..], out);
     let dy = autoplace_dy(
-        out.items[start..].iter().filter_map(|item| item.bbox(out)),
+        boxes.into_iter(),
         staff_y,
         below,
         base,

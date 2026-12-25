@@ -128,6 +128,8 @@ enum Piece {
         em: i32,
         bold: bool,
         italic: bool,
+        /// First glyph of a `Fragment::Text` run.
+        first: bool,
     },
 }
 
@@ -181,6 +183,7 @@ impl Block {
                     if let Some(style) = text.style {
                         (bold, italic) = style;
                     }
+                    let mut first = true;
                     for codepoint in run.chars().filter_map(|c| u16::try_from(c).ok()) {
                         if let Some(g) = text_glyph(codepoint, bold, italic) {
                             let scale = |units: i16| i32::from(units) * em / i32::from(UPEM);
@@ -192,9 +195,11 @@ impl Block {
                                     em,
                                     bold,
                                     italic,
+                                    first,
                                 },
                                 [scale(x0), -scale(y1), scale(x1), -scale(y0)],
                             );
+                            first = false;
                         }
                         pen += text_advance(codepoint, em, bold, italic);
                     }
@@ -231,15 +236,20 @@ impl Block {
                     em,
                     bold,
                     italic,
-                } => DisplayItem::text_styled(
-                    ItemKind::Hairpin,
-                    codepoint,
-                    x,
-                    baseline,
-                    em,
-                    bold,
-                    italic,
-                ),
+                    first,
+                } => {
+                    let mut item = DisplayItem::text_styled(
+                        ItemKind::Hairpin,
+                        codepoint,
+                        x,
+                        baseline,
+                        em,
+                        bold,
+                        italic,
+                    );
+                    item.text_fragment_start = first;
+                    item
+                }
             });
         }
     }
