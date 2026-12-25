@@ -119,7 +119,7 @@ fn a_slur_without_an_obstacle_is_unchanged_to_the_byte() {
         format!("{path:?}"),
         "CurvePath { start: (22776, 17584), end: (26360, 17584), \
          c1: (23672, 16474), c2: (25464, 16474), back1: (23672, 16780), \
-         back2: (25464, 16780) }"
+         back2: (25464, 16780), stroke: 51 }"
     );
 }
 

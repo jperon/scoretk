@@ -289,8 +289,11 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id,
+                    parentheses: false,
+                    dot_offset: 0,
                 }],
                 shared_head: false,
+                note_parens: Vec::new(),
             });
         }
         atom.id = id;

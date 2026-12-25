@@ -112,6 +112,8 @@ pub enum ItemKind {
     Pedal,
     /// One symbol of a trill line (`TDraw::draw(TrillSegment*)`).
     Trill,
+    /// A parenthesis curve (`ParenthesisLayout::createPathAndShape`).
+    Parenthesis,
     /// A text line (`TDraw::drawTextLineBaseSegment`): its texts and strokes.
     TextLine,
     /// One glyph or stroke of an arpeggio (`TDraw::draw(Arpeggio*)`).
@@ -168,6 +170,7 @@ impl ItemKind {
             Self::Ottava => "OttavaSegment",
             Self::Pedal => "PedalSegment",
             Self::Trill => "TrillSegment",
+            Self::Parenthesis => "Parenthesis",
             Self::TextLine => "TextLineSegment",
             Self::Arpeggio => "Arpeggio",
             Self::TremoloSingleChord => "TremoloSingleChord",
@@ -194,6 +197,11 @@ pub struct CurvePath {
     pub c2: (i32, i32),
     pub back1: (i32, i32),
     pub back2: (i32, i32),
+    /// Pen width of the contour stroke painted around the filled outline
+    /// (`SlurSegment::endWidth`, `dom/slur.cpp:347-350`; `tdraw.cpp:2666` and
+    /// `:3112`); zero for a plain filled outline (hairpin `niente` ring,
+    /// rehearsal-mark frame corners).
+    pub stroke: i32,
 }
 
 impl CurvePath {
@@ -326,6 +334,11 @@ pub struct DisplayItem {
     /// (`autoplace.cpp:136-198`) only adds an item inside
     /// `if (item->autoplace())`: a n-olet with `<autoplace>0` does not count.
     pub skyline_ignored: bool,
+    /// First drawn glyph of a `TextFragment`: `TextLayout::layoutTextBlock`
+    /// (`textlayout.cpp:300-373`) gives a `TextBase` shape one rectangle per
+    /// fragment, never a box spanning two distinct texts. Set by the text
+    /// emitters on the first glyph of every run.
+    pub text_fragment_start: bool,
 }
 
 impl DisplayItem {
@@ -340,6 +353,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -354,6 +368,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -367,6 +382,7 @@ impl DisplayItem {
             geometry: Geometry::Glyph { glyph, x, y, mag },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -377,6 +393,7 @@ impl DisplayItem {
             geometry: Geometry::Path { glyph, x, y, mag },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -386,6 +403,7 @@ impl DisplayItem {
             geometry: Geometry::Rect { x, y, w, h },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -401,6 +419,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -438,6 +457,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -453,6 +473,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -463,6 +484,7 @@ impl DisplayItem {
             geometry: Geometry::Curve(path),
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -487,6 +509,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -591,6 +614,7 @@ impl DisplayItem {
                 ] {
                     point.1 = at(point.1);
                 }
+                path.stroke = scaled(path.stroke);
             }
             Geometry::Stroke {
                 start,

@@ -342,7 +342,16 @@ pub(crate) fn split_lines(
             text: String::from(part),
             em,
             bold: format.bold || base.bold,
-            italic: format.italic || base.italic,
+            // An explicit `<i>`/`</i>` tag fixes the face; otherwise the
+            // fragment inherits its style (`TextBase::createBlocks`
+            // `dom/textbase.cpp:1659-1765`, `prepareFormat` `:1771-1785`).
+            // `style_italic` may be the style base the reader did not fold
+            // into the fragments (`<Expression>` without `<style>`).
+            italic: if format.italic_explicit {
+                format.italic
+            } else {
+                format.italic || base.italic
+            },
             underline: format.underline || base.underline,
             strike: format.strike || base.strike,
         };
@@ -592,14 +601,20 @@ pub(crate) fn emit_at_baseline<F>(
         let advance_em = staff_len(run.em.max(1), mag).max(1);
         let mut pen = pen_start + placed.x;
         let start = pen;
+        let mut first = true;
         for character in run.text.chars() {
             let Some(codepoint) = u16::try_from(character).ok() else {
                 continue;
             };
             if text_glyph(codepoint, run.bold, run.italic).is_some() {
-                push(DisplayItem::text_styled(
+                let mut item = DisplayItem::text_styled(
                     kind, codepoint, pen, baseline, run.em, run.bold, run.italic,
-                ));
+                );
+                if first {
+                    item.text_fragment_start = true;
+                    first = false;
+                }
+                push(item);
             }
             pen += text_advance(codepoint, advance_em, run.bold, run.italic);
         }

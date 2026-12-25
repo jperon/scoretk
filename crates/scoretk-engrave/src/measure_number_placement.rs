@@ -36,7 +36,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
+use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{place_text_kind_styled, staff_len, text_cap_height, text_font_em};
 use crate::measure_number::{horizontal_anchor, should_show, MeasureNumberLayout};
 use crate::measure_number_barline::{clear_barline, ink_pen_x};
@@ -158,11 +158,10 @@ pub(crate) fn place_staff(
             let end = temp.items.len();
             if end > start {
                 // `item->shape()` (`autoplace.cpp:164`) of a `TextBase` is
-                // the tight box of its whole text block (`textlayout.cpp:
-                // 370-373`): one rectangle for the number, not one per digit.
-                let Some(mut union) = temp.items[start..end]
-                    .iter()
-                    .filter_map(|item| item.bbox(&temp))
+                // one tight box per text fragment (`textlayout.cpp:370-373`):
+                // one rectangle for the number, not one per digit.
+                let Some(mut union) = crate::text_shape::boxes(&temp.items[start..end], &temp)
+                    .into_iter()
                     .reduce(union_box)
                 else {
                     measure_x += grid.end();
@@ -211,88 +210,21 @@ fn union_box(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32
 
 /// Adds the TextLine segments' shapes to `skyline` as MuseScore does:
 /// `TLayout::layoutTextLineBaseSegment` adds each begin/end text as one
-/// `TextBase::ldata()->bbox()` rectangle (`tlayout.cpp:6034-6043`) plus the
-/// line and hook boxes. Our display list stores text as individual glyphs, so
-/// consecutive glyphs of a run are merged back into one rectangle.
+/// `TextBase` shape (`tlayout.cpp:5869,5888`), which `layoutTextBlock` fills
+/// with one rectangle per `TextFragment` (`textlayout.cpp:300-373`). The
+/// fragment start flag replaces the former heuristic on font and gap.
 pub(crate) fn merge_text_line_runs(
     skyline: &mut Skyline,
     items: &[DisplayItem],
     out: &DisplayList,
     staff_y: i32,
 ) {
-    #[derive(Clone, Copy)]
-    struct Run {
-        y: i32,
-        size: i32,
-        bold: bool,
-        italic: bool,
-        x0: i32,
-        y0: i32,
-        x1: i32,
-        y1: i32,
+    let frames =
+        crate::text_shape::frames_where(items, out, |item| item.kind == ItemKind::TextLine);
+    for frame in frames {
+        let (x0, y0, x1, y1) = frame.bbox;
+        skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, 0);
     }
-    let flush = |skyline: &mut Skyline, run: Option<Run>| {
-        if let Some(run) = run {
-            skyline.add(
-                run.x0,
-                run.y0 - staff_y,
-                run.x1,
-                run.y1 - staff_y,
-                STAFF_HEIGHT,
-                0,
-            );
-        }
-    };
-    let mut current: Option<Run> = None;
-    for item in items {
-        if item.kind != ItemKind::TextLine {
-            flush(skyline, current.take());
-            continue;
-        }
-        if let Geometry::Text {
-            y,
-            size,
-            bold,
-            italic,
-            ..
-        } = item.geometry
-        {
-            if let Some(bbox) = item.bbox(out) {
-                if let Some(run) = current.as_mut() {
-                    let gap = (size / 4).max(1);
-                    if run.y == y
-                        && run.size == size
-                        && run.bold == bold
-                        && run.italic == italic
-                        && bbox.0 <= run.x1 + gap
-                    {
-                        run.x0 = run.x0.min(bbox.0);
-                        run.y0 = run.y0.min(bbox.1);
-                        run.x1 = run.x1.max(bbox.2);
-                        run.y1 = run.y1.max(bbox.3);
-                        continue;
-                    }
-                }
-                flush(skyline, current.take());
-                current = Some(Run {
-                    y,
-                    size,
-                    bold,
-                    italic,
-                    x0: bbox.0,
-                    y0: bbox.1,
-                    x1: bbox.2,
-                    y1: bbox.3,
-                });
-                continue;
-            }
-        }
-        flush(skyline, current.take());
-        if let Some((x0, y0, x1, y1)) = item.bbox(out) {
-            skyline.add(x0, y0 - staff_y, x1, y1 - staff_y, STAFF_HEIGHT, 0);
-        }
-    }
-    flush(skyline, current);
 }
 
 /// // Port of `Autoplace::autoplaceMeasureElement` (`autoplace.cpp:128-200`)

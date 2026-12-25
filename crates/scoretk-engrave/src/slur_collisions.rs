@@ -38,10 +38,11 @@ use alloc::vec::Vec;
 
 use crate::articulations::EventSigns;
 use crate::atoms::{flag_name, Atom, AtomKind};
-use crate::curves::{mid_thickness, Curve, CurveEnd};
+use crate::curves::{curve_widths, mid_thickness, Curve, CurveEnd};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
-use crate::style::{HALF_SP, SP, STAFF_LINE_WIDTH, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// Fixed-point units per staff space, as `f64`.
 const SP_F: f64 = SP as f64;
@@ -366,6 +367,7 @@ fn segment_shapes(
     first_measure: usize,
     start_inside: bool,
     end_inside: bool,
+    strokes: Strokes,
 ) -> Vec<Rect> {
     let infos = event_infos(events);
     let start_cr = find_cr(&infos, curve.start);
@@ -618,7 +620,7 @@ fn segment_shapes(
                     let anchor_x = crate::layout::stem_anchor_x(head, up_stem);
                     let anchor_line = if up_stem { bottom_line } else { top_line };
                     let ny = staff_top_fixed + anchor_line * HALF_SP;
-                    let stem_x = event_x - head_left + anchor_x - STEM_WIDTH / 2;
+                    let stem_x = event_x - head_left + strokes.stem_left(anchor_x, up_stem);
                     let anchor_y = crate::layout::stem_anchor_offset(head, up_stem);
                     let (sy, ey) = if up_stem {
                         (ny - stem_len, ny + anchor_y)
@@ -628,7 +630,12 @@ fn segment_shapes(
                     if let Some(rect) = filter_and_clear(
                         BoxCategory::Stem,
                         ev,
-                        Rect::from_fixed(stem_x, sy.min(ey), stem_x + STEM_WIDTH, sy.max(ey)),
+                        Rect::from_fixed(
+                            stem_x,
+                            sy.min(ey),
+                            stem_x + strokes.stem_width,
+                            sy.max(ey),
+                        ),
                     ) {
                         shapes.push(rect);
                     }
@@ -666,10 +673,11 @@ fn adjust_endpoints(
     staff_top: f64,
     lines: i32,
     up: bool,
+    strokes: Strokes,
 ) -> bool {
     let lw = STAFF_LINE_DISTANCE;
     let staff_line_margin =
-        STAFF_LINE_MARGIN + 0.5 * (f64::from(STAFF_LINE_WIDTH) / SP_F) * (1.0 / lw);
+        STAFF_LINE_MARGIN + 0.5 * (f64::from(strokes.staff_line_width) / SP_F) * (1.0 / lw);
     let adjust_point = |ysp: f64| -> f64 {
         let offset = ysp - floor(ysp);
         let mut adjust = 0.0;
@@ -760,6 +768,7 @@ pub(crate) fn resolve(
     end_inside: bool,
     cross_staff: bool,
     over_beams: bool,
+    strokes: Strokes,
 ) -> Option<CurvePath> {
     let up = curve.up;
     let staff_top = f64::from(staff_top_fixed) / SP_F;
@@ -770,7 +779,7 @@ pub(crate) fn resolve(
         f64::from(start_fixed.1) / SP_F,
     );
     let mut pp2 = Point::new(f64::from(end_fixed.0) / SP_F, f64::from(end_fixed.1) / SP_F);
-    let mut changed = adjust_endpoints(&mut pp1, &mut pp2, staff_top, lines, up);
+    let mut changed = adjust_endpoints(&mut pp1, &mut pp2, staff_top, lines, up, strokes);
 
     let dx = pp2.x - pp1.x;
     let dy = pp2.y - pp1.y;
@@ -794,6 +803,7 @@ pub(crate) fn resolve(
         first_measure,
         start_inside,
         end_inside,
+        strokes,
     );
 
     // Local coordinates: origin at pp1, x axis from pp1 to pp2
@@ -1036,7 +1046,14 @@ pub(crate) fn resolve(
         last_transl.y + sin_angle * p2.x + cos_angle * p2.y,
     );
     let mut start_adjusted = old_start;
-    adjust_endpoints(&mut start_adjusted, &mut end_system, staff_top, lines, up);
+    adjust_endpoints(
+        &mut start_adjusted,
+        &mut end_system,
+        staff_top,
+        lines,
+        up,
+        strokes,
+    );
     let difference = {
         let v = start_adjusted - old_start;
         Point::new(
@@ -1065,7 +1082,7 @@ pub(crate) fn resolve(
     p2 = to_local(pp2);
 
     let length_fixed = (p2.x * SP_F).round() as i32;
-    let thick = f64::from(mid_thickness(length_fixed.max(0))) / SP_F;
+    let thick = f64::from(mid_thickness(length_fixed.max(0), curve.kind, strokes)) / SP_F;
     let thick_local = Point::new(0.0, thick);
     let c1 = to_system(p3 - thick_local);
     let c2 = to_system(p4 - thick_local);
@@ -1079,5 +1096,6 @@ pub(crate) fn resolve(
         c2: (to_fixed(c2.x), to_fixed(c2.y)),
         back1: (to_fixed(back1.x), to_fixed(back1.y)),
         back2: (to_fixed(back2.x), to_fixed(back2.y)),
+        stroke: curve_widths(curve.kind, strokes).0,
     })
 }

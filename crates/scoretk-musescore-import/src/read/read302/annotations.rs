@@ -34,6 +34,25 @@ use scoretk_core::model::{
     UserOffset,
 };
 
+/// True when the node is an old `StaffText` styled `Expression`, which
+/// `CompatUtils::replaceOldWithNewExpressions` converts for files older than
+/// 4.10 (`rw/compat/compatutils.cpp:166-168,370-412`).
+pub(super) fn is_old_staff_expression(reader: &Reader, node: &Node) -> bool {
+    matches!(node.name(), "StaffText" | "Text")
+        && reader.origin.as_u32() < 410
+        && node.child("style").is_some_and(|style| {
+            super::super::expression_compat::is_expression_style(&style.trimmed_text())
+        })
+}
+
+/// `<snapToDynamics>` d'une `<Expression>` (`rw/read410/tread.cpp:797-798`),
+/// vrai par défaut (`style/styledef.cpp:767`).
+fn snap_to_dynamics(node: &Node) -> bool {
+    node.child("snapToDynamics")
+        .and_then(Node::int_text)
+        .is_none_or(|value| value != 0)
+}
+
 /// Décalage utilisateur d'une annotation (`<offset x="…" y="…"/>`, en espaces).
 ///
 /// `TRead::readItemProperties` lit la propriété `OFFSET` d'`EngravingItem`
@@ -76,17 +95,42 @@ pub(crate) fn read(
     if style_name.eq_ignore_ascii_case("expression") {
         style_format.font_size = Some(11.0);
     }
+    // Base italique du style, avant les balises `<i>`/`</i>` : une
+    // `<Expression>` sans `<style>` utilise le style Expression (italique,
+    // `expressionFontStyle`, `style/styledef.cpp:1132`) ; la propriété
+    // `<italic>` l'écrase (`TextBase::fontStyle`).
+    let mut style_italic = if style_name.trim().is_empty() && node.name() == "Expression" {
+        true
+    } else {
+        style_format.italic
+    };
+    if let Some(flag) = node.child("italic").and_then(Node::int_text) {
+        style_italic = flag != 0;
+    }
 
     let annotation = match node.name() {
         "Dynamic" => {
             let dynamic = super::nuances::read_dynamic(node);
             Annotation::Dynamic(dynamic)
         }
-        "StaffText" | "Text" => Annotation::StaffText(StaffText {
-            text: rich_text(node, &style_format),
-            placement: placement.unwrap_or(style_placement),
-            visible: visible(node),
-        }),
+        "StaffText" | "Text" => {
+            let text = StaffText {
+                text: rich_text(node, &style_format),
+                placement: placement.unwrap_or(style_placement),
+                visible: visible(node),
+                snap_to_dynamics: true,
+                style_italic: Some(style_italic),
+            };
+            // `CompatUtils::replaceOldWithNewExpressions`
+            // (`rw/compat/compatutils.cpp:166-168,370-412`): a `StaffText`
+            // with the `Expression` style becomes an `Expression` when the
+            // file is older than 4.10.
+            if is_old_staff_expression(reader, node) {
+                Annotation::Expression(text)
+            } else {
+                Annotation::StaffText(text)
+            }
+        }
         "SystemText" => Annotation::SystemText(SystemText {
             text: rich_text(node, &style_format),
             placement: placement.unwrap_or(style_placement),
@@ -143,6 +187,10 @@ pub(crate) fn read(
                 style_placement
             }),
             visible: visible(node),
+            // `TRead::read(Expression*)` (`rw/read400/tread.cpp:597-598`,
+            // `rw/read410/tread.cpp:797-798`).
+            snap_to_dynamics: snap_to_dynamics(node),
+            style_italic: Some(style_italic),
         }),
         "InstrumentChange" => {
             let instrument_node = node.child("Instrument");

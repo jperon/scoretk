@@ -302,6 +302,7 @@ fn corner_path(cx: i32, cy: i32, r: i32, stroke: i32, sx: i32, sy: i32) -> Curve
         c2: map(k * ro, ro),
         back2: map(t, ro),
         back1: map(ro, t),
+        stroke: 0,
     }
 }
 
@@ -349,14 +350,15 @@ fn draw_circle_frame(out: &mut DisplayList, x0: i32, y0: i32, x1: i32, y1: i32, 
                 c2: pair(c2),
                 back2: pair(q1),
                 back1: pair(q2),
+                stroke: 0,
             },
         ));
     }
 }
 
-/// Reduced-range sin/cos, only for the rare circle-frame approximation
-/// (`no_std` has no libm).
-fn sin_cos(mut x: f64) -> (f64, f64) {
+/// Reduced-range sin/cos (`no_std` has no libm), shared by the circle-frame
+/// approximation and the parenthesis shape sampling.
+pub(crate) fn sin_cos(mut x: f64) -> (f64, f64) {
     const PI: f64 = core::f64::consts::PI;
     while x > PI {
         x -= 2.0 * PI;

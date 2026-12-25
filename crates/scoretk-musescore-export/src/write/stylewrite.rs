@@ -452,13 +452,6 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.note_bar_distance_sp,
         defaults.note_bar_distance_sp,
     );
-    // `styledef.cpp:239`.
-    number_if_changed(
-        xml,
-        "ledgerLineLength",
-        style.ledger_line_length_sp,
-        defaults.ledger_line_length_sp,
-    );
     number_if_changed(
         xml,
         "spacingDensity",
@@ -501,12 +494,87 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.dot_dot_distance_sp,
         defaults.dot_dot_distance_sp,
     );
+    // `styledef.cpp:217,237-239,258`.
+    number_if_changed(
+        xml,
+        "stemWidth",
+        style.stem_width_sp,
+        defaults.stem_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "staffLineWidth",
+        style.staff_line_width_sp,
+        defaults.staff_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "ledgerLineWidth",
+        style.ledger_line_width_sp,
+        defaults.ledger_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "ledgerLineLength",
+        style.ledger_line_length_sp,
+        defaults.ledger_line_length_sp,
+    );
+    number_if_changed(
+        xml,
+        "beamWidth",
+        style.beam_width_sp,
+        defaults.beam_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "beamMinLen",
+        style.beam_min_len_sp,
+        defaults.beam_min_len_sp,
+    );
+    // `styledef.cpp:288,562-563`.
+    number_if_changed(
+        xml,
+        "hairpinLineWidth",
+        style.hairpin_line_width_sp,
+        defaults.hairpin_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "slurEndWidth",
+        style.slur_end_width_sp,
+        defaults.slur_end_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "slurMidWidth",
+        style.slur_mid_width_sp,
+        defaults.slur_mid_width_sp,
+    );
+    // `styledef.cpp:566-567`.
+    number_if_changed(
+        xml,
+        "tieEndWidth",
+        style.tie_end_width_sp,
+        defaults.tie_end_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "tieMidWidth",
+        style.tie_mid_width_sp,
+        defaults.tie_mid_width_sp,
+    );
     // `styledef.cpp:279,477`.
     number_if_changed(
         xml,
         "lastSystemFillLimit",
         style.last_system_fill_limit,
         defaults.last_system_fill_limit,
+    );
+    bool_if_changed(
+        xml,
+        "trillAlwaysShowCueNote",
+        style.trill_always_show_cue_note,
+        defaults.trill_always_show_cue_note,
     );
     number_if_changed(
         xml,

@@ -36,7 +36,9 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::accidentals::{glyph_box, head_offsets, Rect};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
+use crate::parenthesis::ShapeKind;
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// `computeVerticalClearance` when the right item is an accidental
 /// (`horizontalspacing.cpp:1636-1646`).
@@ -48,38 +50,21 @@ const NOTE_PADDING: i32 = SP * 35 / 100;
 const REST_PADDING: i32 = SP * 45 / 100;
 /// Unbeamed stem length (`styledef.cpp`, 3.5 sp).
 const STEM_LENGTH: i32 = SP * 7 / 2;
-
-/// The element a [`Part`] belongs to: `minHorizontalDistance` picks the
-/// padding and kerning rule from the pair of element types
-/// (`horizontalspacing.cpp:1670-1732`, `paddingtable.cpp:60-125, 235-246`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PartKind {
-    /// A note head (`NOTE`).
-    Head,
-    /// A stem (`STEM`).
-    Stem,
-    /// A flag (`HOOK`).
-    Hook,
-    /// An augmentation dot (`NOTEDOT`).
-    Dot,
-    /// A ledger line (`LEDGER_LINE`).
-    LedgerLine,
-    /// A rest (`REST`).
-    Rest,
-    /// An accidental (`ACCIDENTAL`), on the left side of a following chord.
-    Accidental,
-    /// A right-facing chord line (`CHORDLINE`).
-    ChordLine,
-}
+/// `NOTEDOT` → `ACCIDENTAL` (`paddingtable.cpp:98`): 0.35 sp, the
+/// `NOTEDOT` row of the padding table (`:94-104`).
+const DOT_PADDING: i32 = SP * 35 / 100;
 
 /// One box of the right side of a shape and its padding before an accidental.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Part {
-    pub(crate) kind: PartKind,
     pub(crate) top: i32,
     pub(crate) bottom: i32,
     pub(crate) right: i32,
     pub(crate) padding: i32,
+    /// Element kind: `minHorizontalDistance` picks the padding and kerning
+    /// rule from the pair of element types (`horizontalspacing.cpp:1670-1732`,
+    /// `paddingtable.cpp:60-125, 235-246, 300-345`).
+    pub(crate) kind: ShapeKind,
     /// True for the right side of a chord line: its padding is the
     /// `CHORDLINE` row of the padding table (`paddingtable.cpp:190-195`),
     /// 0.35 sp against any item, and it only kerns (`KERNING`) against the
@@ -97,6 +82,7 @@ pub(crate) fn right_parts(
     offset: i32,
     flagged: bool,
     style: &StyleSettings,
+    strokes: Strokes,
 ) -> Vec<Part> {
     let mut parts = Vec::new();
     let accidental_note = (style.accidental_note_distance_sp * SP as f64) as i32;
@@ -104,11 +90,11 @@ pub(crate) fn right_parts(
         let line = if duration == 0 { SP } else { 2 * SP };
         let shape = glyph_box(rest_name(duration)).moved(offset, line);
         parts.push(Part {
-            kind: PartKind::Rest,
             top: shape.top,
             bottom: shape.bottom,
             right: shape.right,
             padding: REST_PADDING,
+            kind: ShapeKind::Rest,
             chordline: false,
         });
         return parts;
@@ -116,16 +102,37 @@ pub(crate) fn right_parts(
     let Some(chord) = &event.chord else {
         return parts;
     };
-    let dots = i32::from(chord.dots)
-        * (width_of("augmentationDot") + (style.dot_note_distance_sp * SP as f64) as i32);
-    let head_offsets = head_offsets(chord);
-    let mut push = |kind: PartKind, top: i32, bottom: i32, right: i32, padding: i32| {
+    // Right notehead parentheses (`ParenthesisLayout::layoutChordParentheses`,
+    // `parenthesislayout.cpp:65-87`), as right-side shape parts.
+    for rect in crate::parenthesis::right_rects(chord, offset) {
         parts.push(Part {
-            kind,
+            top: rect.top,
+            bottom: rect.bottom,
+            right: rect.right,
+            padding: crate::parenthesis::external_paren_padding(
+                ShapeKind::Parenthesis,
+                ShapeKind::Accidental,
+                style,
+            ),
+            kind: ShapeKind::Parenthesis,
+            chordline: false,
+        });
+    }
+    let dot_glyph = glyph_box("augmentationDot");
+    // `ChordLayout::layoutChords3` (`chordlayout.cpp:266-267, 621-622`) and
+    // `TLayout::layoutNote` (`chordlayout.cpp:3146-3147`) read the score
+    // style's `dotNoteDistance` / `dotDotDistance` (0.35/0.5 sp in v3 legacy
+    // styles, 0.5/0.65 sp in 4.x); the shape uses the same values.
+    let dot_note_distance = (style.dot_note_distance_sp * SP as f64) as i32;
+    let dot_dot_distance = (style.dot_dot_distance_sp * SP as f64) as i32;
+    let head_offsets = head_offsets(chord, strokes);
+    let mut push = |kind: ShapeKind, top: i32, bottom: i32, right: i32, padding: i32| {
+        parts.push(Part {
             top,
             bottom,
             right,
             padding,
+            kind,
             chordline: false,
         });
     };
@@ -144,31 +151,42 @@ pub(crate) fn right_parts(
         let edge = offset + head_x + width_of(note.head);
         right = right.max(offset + width_of(note.head));
         push(
-            PartKind::Head,
+            ShapeKind::Note,
             y - HALF_SP,
             y + HALF_SP,
             edge,
             accidental_note.max(NOTE_PADDING),
         );
-        if dots > 0 {
+        if chord.dots > 0 && !chord.shared_head && !note.hidden {
+            // `TLayout::fillNoteShape` (`tlayout.cpp:4110-4125`): each dot is
+            // the `augmentationDot` glyph box at its `setDotRelativeLine`
+            // height (`dom/note.cpp:2054-2105`), not the notehead's band; the
+            // following accidental spaces from this real box
+            // (`paddingtable.cpp:94-104`).
+            let dot_y = y + note.dot_offset * HALF_SP;
+            let dot_right = dot_origin
+                + dot_note_distance
+                + i32::from(chord.dots.saturating_sub(1)) * dot_dot_distance
+                + dot_glyph.right;
             push(
-                PartKind::Dot,
-                y - HALF_SP,
-                y + HALF_SP,
-                dot_origin + dots,
-                NOTE_PADDING,
+                ShapeKind::NoteDot,
+                dot_y + dot_glyph.top,
+                dot_y + dot_glyph.bottom,
+                dot_right,
+                DOT_PADDING,
             );
         }
         // LEDGER_LINE to ACCIDENTAL (`paddingtable.cpp:68-71`): the ledger
         // length is twice its extension past the head.
-        let padding = accidental_note.max(accidental_note.max(NOTE_PADDING) - LEDGER_EXTENSION);
+        let padding =
+            accidental_note.max(accidental_note.max(NOTE_PADDING) - strokes.ledger_extension);
         for ledger in ledger_lines(note.line) {
             let y = ledger * HALF_SP;
             push(
-                PartKind::LedgerLine,
-                y - LEDGER_WIDTH / 2,
-                y + LEDGER_WIDTH / 2,
-                edge + LEDGER_EXTENSION,
+                ShapeKind::Ledger,
+                y - strokes.ledger_width / 2,
+                y + strokes.ledger_width / 2,
+                edge + strokes.ledger_extension,
                 padding,
             );
         }
@@ -186,17 +204,17 @@ pub(crate) fn right_parts(
         (
             high * HALF_SP,
             low * HALF_SP + STEM_LENGTH,
-            offset + STEM_WIDTH,
+            offset + strokes.stem_width,
         )
     };
-    push(PartKind::Stem, top, bottom, stem_right, NOTE_PADDING);
+    push(ShapeKind::Stem, top, bottom, stem_right, NOTE_PADDING);
     if flagged {
         if let Some(flag) = flag_name(chord.duration, chord.stem_up) {
             let flag = glyph_box(flag);
-            let origin = stem_right - STEM_WIDTH;
+            let origin = stem_right - strokes.stem_width;
             let tip = if chord.stem_up { top } else { bottom };
             push(
-                PartKind::Hook,
+                ShapeKind::Hook,
                 tip + flag.top,
                 tip + flag.bottom,
                 origin + flag.right,
@@ -238,11 +256,11 @@ pub(crate) fn accidental_rects(event: &Atom, offset: i32, bracket_padding: i32) 
 /// item (`paddingtable.cpp:190-193`).
 pub(crate) fn chordline_part(top: i32, bottom: i32, right: i32) -> Part {
     Part {
-        kind: PartKind::ChordLine,
         top,
         bottom,
         right,
         padding: SP * 35 / 100,
+        kind: ShapeKind::ChordLine,
         chordline: true,
     }
 }
@@ -287,6 +305,38 @@ pub(crate) fn distance_chordline(
                         || (part.bottom + SP / 5 > rect.top && part.top < rect.bottom + SP / 5)
                 })
                 .map(move |part| part.right - rect.left + padding)
+        })
+        .max()
+}
+
+/// `minHorizontalDistance` when the right-side items follow a notehead
+/// parenthesis (`paddingtable.cpp:300-345`,
+/// `parenthesislayout.cpp:204-267`): the padding is `NoteParenPaddingTable`
+/// (`m_parenBefore` of the previous item), and the parenthesis always kerns
+/// (`horizontalspacing.cpp:1614-1648, 1700-1724`).
+pub(crate) fn distance_paren_left(
+    previous: &[Part],
+    current: &[Rect],
+    style: &StyleSettings,
+) -> Option<i32> {
+    let absolute_min = SP / 10;
+    current
+        .iter()
+        .flat_map(|rect| {
+            previous
+                .iter()
+                .filter(move |part| {
+                    part.bottom + CLEARANCE > rect.top && part.top < rect.bottom + CLEARANCE
+                })
+                .map(move |part| {
+                    let padding = crate::parenthesis::external_paren_padding(
+                        part.kind,
+                        ShapeKind::Parenthesis,
+                        style,
+                    )
+                    .max(absolute_min);
+                    part.right - rect.left + padding
+                })
         })
         .max()
 }

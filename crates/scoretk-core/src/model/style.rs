@@ -231,6 +231,9 @@ pub struct StyleSettings {
     pub concert_pitch: bool,
     /// Reconstruire les multi-repos à la mise en page (`Sid::createMultiMeasureRests`).
     pub create_multi_measure_rests: bool,
+    /// Afficher toujours la note auxiliaire d'un trille (`Sid::trillAlwaysShowCueNote`,
+    /// `styledef.cpp:278`, faux par défaut), en plus de la règle d'intervalle.
+    pub trill_always_show_cue_note: bool,
     /// Annoncer en fin de système la métrique qui change au système suivant
     /// (`Sid::genCourtesyTimesig`, `styledef.cpp:483`).
     pub gen_courtesy_timesig: bool,
@@ -322,12 +325,6 @@ pub struct StyleSettings {
     /// Left margin of a time signature (`Sid::timesigLeftMargin`, 0.63 sp,
     /// `styledef.cpp:178`).
     pub timesig_left_margin_sp: f64,
-    /// Extra length of a ledger line on each side of the note head
-    /// (`Sid::ledgerLineLength`, 0.33 sp, `styledef.cpp:239`; 0.38 sp in
-    /// `legacy-style-defaults-v{1,2,3}.mss:116`, 0.35 sp in
-    /// `legacy-style-defaults-v302.mss:129`). Also scales the LEDGER_LINE
-    /// padding rows (`paddingtable.cpp:47-48, 66-81, 117-118`).
-    pub ledger_line_length_sp: f64,
     /// Clef → note/rest padding (`Sid::clefKeyRightMargin`, 0.8 sp,
     /// `styledef.cpp:180`, `paddingtable.cpp:116-120`), not clef → key.
     pub clef_key_right_margin_sp: f64,
@@ -608,6 +605,35 @@ pub struct StyleSettings {
     pub bracketed_accidental_padding_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
+    /// Stroke widths and beam lengths from the style
+    /// (`engraving/style/styledef.cpp:217,237-239,258`,
+    /// `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`). The defaults
+    /// are the 4.7.4 ones; `style_legacy.rs` overrides the legacy values.
+    /// `ledger_line_length_sp` is the extension on each side of a notehead
+    /// (`ChordLayout::layoutLedgerLines`, `chordlayout.cpp`), not a total
+    /// length (`Sid::ledgerLineLength`).
+    pub stem_width_sp: f64,
+    pub staff_line_width_sp: f64,
+    pub ledger_line_width_sp: f64,
+    pub ledger_line_length_sp: f64,
+    pub beam_width_sp: f64,
+    pub beam_min_len_sp: f64,
+    /// `Sid::hairpinLineWidth` (`styledef.cpp:288`), read by
+    /// `TLayout::layoutHairpinSegment` (`tlayout.cpp:3017`); pre-4.4 files
+    /// write it as `hairpinWidth` (`style/style.cpp:393-394`).
+    pub hairpin_line_width_sp: f64,
+    /// `Sid::slurEndWidth` (`styledef.cpp:562`): contour stroke width of a
+    /// slur or tie (`dom/slur.cpp:347-350`, `dom/tie.cpp:209-212`).
+    pub slur_end_width_sp: f64,
+    /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur or
+    /// tie (`SlurTieLayout::computeMidThickness`, `slurtielayout.cpp:3178-3185`).
+    pub slur_mid_width_sp: f64,
+    /// `Sid::tieEndWidth` (`styledef.cpp:566`): tie contour stroke width
+    /// (`dom/tie.cpp:209-212`, `tdraw.cpp:3112`).
+    pub tie_end_width_sp: f64,
+    /// `Sid::tieMidWidth` (`styledef.cpp:567`): tie mid thickness
+    /// (`dom/tie.cpp:214-217`, `slurtielayout.cpp:3178-3185`).
+    pub tie_mid_width_sp: f64,
 }
 
 impl StyleSettings {
@@ -736,6 +762,7 @@ impl StyleSettings {
             dont_hide_staves_in_first_system: true,
             concert_pitch: false,
             create_multi_measure_rests: false,
+            trill_always_show_cue_note: false,
             gen_courtesy_timesig: true,
             gen_courtesy_keysig: true,
             gen_courtesy_clef: true,
@@ -768,7 +795,6 @@ impl StyleSettings {
             clef_left_margin_sp: 0.75,
             keysig_left_margin_sp: 0.5,
             timesig_left_margin_sp: 0.63,
-            ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
             clef_key_right_margin_sp: 0.8,
             clef_key_distance_sp: 0.75,
             clef_timesig_distance_sp: 1.0,
@@ -891,6 +917,24 @@ impl StyleSettings {
             bracketed_accidental_padding_sp: 0.175,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
+            // `styledef.cpp:217,237-239,258` 4.7.4 defaults; the legacy
+            // default files carry per-generation values (`style_legacy.rs`).
+            stem_width_sp: if legacy { 0.13 } else { 0.10 },
+            staff_line_width_sp: if legacy { 0.08 } else { 0.11 },
+            ledger_line_width_sp: 0.16,
+            ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
+            beam_width_sp: 0.5,
+            beam_min_len_sp: if legacy { 1.32 } else { 1.1 },
+            // `styledef.cpp:288,562-563` 4.7.4 defaults; legacy v1-v3
+            // (and v302, `style_legacy.rs`) carry the inherited values.
+            hairpin_line_width_sp: if legacy { 0.13 } else { 0.12 },
+            slur_end_width_sp: if legacy { 0.07 } else { 0.05 },
+            slur_mid_width_sp: if legacy { 0.15 } else { 0.21 },
+            // Pre-4.30 ties inherit the slur widths (`style/style.cpp:438-453`),
+            // so the legacy generations keep those values too; v302 updates
+            // both mid widths (`style_legacy.rs`).
+            tie_end_width_sp: if legacy { 0.07 } else { 0.05 },
+            tie_mid_width_sp: if legacy { 0.15 } else { 0.21 },
         }
     }
 
@@ -951,6 +995,7 @@ impl StyleSettings {
             }
             "concertPitch" | "displayInConcertPitch" => self.concert_pitch = flag(value),
             "createMultiMeasureRests" => self.create_multi_measure_rests = flag(value),
+            "trillAlwaysShowCueNote" => self.trill_always_show_cue_note = flag(value),
             "genCourtesyTimesig" => self.gen_courtesy_timesig = flag(value),
             "genCourtesyKeysig" => self.gen_courtesy_keysig = flag(value),
             "genCourtesyClef" => self.gen_courtesy_clef = flag(value),
@@ -1012,7 +1057,6 @@ impl StyleSettings {
                 Self::set_positive(&mut self.repeat_barline_dot_separation_sp, value)
             }
             "barWidth" => Self::set_positive(&mut self.bar_width_sp, value),
-            "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
             "clefLeftMargin" => Self::set_positive(&mut self.clef_left_margin_sp, value),
             "keysigLeftMargin" => Self::set_positive(&mut self.keysig_left_margin_sp, value),
             "timesigLeftMargin" => Self::set_positive(&mut self.timesig_left_margin_sp, value),
@@ -1322,6 +1366,20 @@ impl StyleSettings {
             }
             "dotNoteDistance" => Self::set_positive(&mut self.dot_note_distance_sp, value),
             "dotDotDistance" => Self::set_positive(&mut self.dot_dot_distance_sp, value),
+            "stemWidth" => Self::set_positive(&mut self.stem_width_sp, value),
+            "staffLineWidth" => Self::set_positive(&mut self.staff_line_width_sp, value),
+            "ledgerLineWidth" => Self::set_positive(&mut self.ledger_line_width_sp, value),
+            "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
+            "beamWidth" => Self::set_positive(&mut self.beam_width_sp, value),
+            "beamMinLen" => Self::set_positive(&mut self.beam_min_len_sp, value),
+            // `style/style.cpp:393-394` (`hairpinWidth`, pre-4.4 typo).
+            "hairpinLineWidth" | "hairpinWidth" => {
+                Self::set_positive(&mut self.hairpin_line_width_sp, value);
+            }
+            "slurEndWidth" => Self::set_positive(&mut self.slur_end_width_sp, value),
+            "slurMidWidth" => Self::set_positive(&mut self.slur_mid_width_sp, value),
+            "tieEndWidth" => Self::set_positive(&mut self.tie_end_width_sp, value),
+            "tieMidWidth" => Self::set_positive(&mut self.tie_mid_width_sp, value),
             _ => {}
         }
     }

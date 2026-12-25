@@ -32,7 +32,7 @@ use crate::read::notation_names as names;
 use scoretk_core::model::{
     Accidental, AccidentalType, Annotation, Arpeggio, Articulation, ArticulationAnchor,
     ArticulationType, ChordLineType, Fermata, FermataType, Fingering, OrnamentAccidental,
-    Placement, Tremolo, TremoloKind,
+    Placement, Tremolo, TremoloKind, TrillCueNote, TrillCueNoteShow, TrillOrnament,
 };
 
 /// Lit un `<Articulation>` ; une articulation composée en produit plusieurs.
@@ -412,6 +412,93 @@ fn read_trill_payload(element: &Node) -> Trill {
                 trill.accidental = Some(Accidental::new(kind));
             }
         }
+    }
+    if let Some(ornament) = element.child("Ornament") {
+        let mut value = TrillOrnament {
+            cue_note: None,
+            interval_above: ornament
+                .child("intervalAbove")
+                .map(Element::text)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned),
+            show_cue_note: match ornament
+                .child("ornamentShowCueNote")
+                .or_else(|| ornament.child("showCueNote"))
+                .map(Element::text)
+            {
+                Some("on") => TrillCueNoteShow::On,
+                Some("off") => TrillCueNoteShow::Off,
+                _ => TrillCueNoteShow::Auto,
+            },
+        };
+        // `TRead::readProperties(Ornament*)` (`rw/read460/tread.cpp:1907-
+        // 1940`) : `<Chord>` porte l'accord auxiliaire, dont la première note
+        // est la note supérieure (`setNoteAbove(chord->notes().front())`).
+        if let Some(chord) = ornament.child("Chord") {
+            if let Some(note) = chord.child("Note") {
+                let pitch = note
+                    .child("pitch")
+                    .and_then(Element::int)
+                    .map(|value| value.clamp(0, 127) as u8)
+                    .unwrap_or(0);
+                let tpc = note
+                    .child("tpc")
+                    .and_then(Element::int)
+                    .and_then(|value| i8::try_from(value).ok())
+                    .unwrap_or_else(|| super::names::natural_tpc(pitch));
+                let head = note
+                    .child("headType")
+                    .and_then(|child| names::head_type(child.text()))
+                    .unwrap_or(scoretk_core::model::NoteHeadType::Auto);
+                let accidental = note.child("Accidental").and_then(|acc| {
+                    let subtype = acc.child("subtype").map(Element::text)?;
+                    let kind = accidental_type(subtype)?;
+                    let mut value = Accidental::new(kind);
+                    // `AccidentalBracket` (`dom/accidental.h:218-223`) :
+                    // 1 parenthèses, 2 crochets.
+                    if let Some(bracket) = acc.child("bracket").and_then(Element::int) {
+                        value.parentheses = bracket == 1;
+                        value.bracket = bracket == 2;
+                    }
+                    if acc
+                        .child("parentheses")
+                        .and_then(Element::int)
+                        .is_some_and(|value| value != 0)
+                    {
+                        value.parentheses = true;
+                    }
+                    value.user = acc
+                        .child("role")
+                        .and_then(Element::int)
+                        .is_some_and(|value| value == 1);
+                    value.small = acc
+                        .child("small")
+                        .and_then(Element::int)
+                        .is_some_and(|value| value != 0);
+                    value.visible = !acc
+                        .child("visible")
+                        .and_then(Element::int)
+                        .is_some_and(|value| value == 0);
+                    Some(value)
+                });
+                // `<Symbol name="noteheadParenthesis…">` migré en
+                // parenthèses de tête par `doMigrateNoteParens`
+                // (`rw/read460/tread.cpp:1931-1934`).
+                let parentheses = note.children_named("Symbol").any(|symbol| {
+                    symbol
+                        .child("name")
+                        .is_some_and(|name| name.text().starts_with("noteheadParenthesis"))
+                });
+                value.cue_note = Some(TrillCueNote {
+                    pitch,
+                    tpc,
+                    head,
+                    accidental,
+                    parentheses,
+                });
+            }
+        }
+        trill.ornament = Some(value);
     }
     trill
 }

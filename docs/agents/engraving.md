@@ -4808,8 +4808,9 @@ Limits:
 - A trill does not stop before a clef or grace notes.
 - Staff texts are placed before these lines; MuseScore places them after ottavas
   and pedals.
-- An `<Expression>` without `<style>` is not set in italics, and a style override
-  of `expressionPlacement` is not applied.
+- An `<Expression>` without `<style>` keeps upright fragment bits in the
+  model (the engraver applies its style face through `style_italic`, § 132),
+  and a style override of `expressionPlacement` is not applied.
 
 ## 71. Cross-staff chords (engrave-cross)
 
@@ -6290,9 +6291,12 @@ conformes à leurs tables.
 measured in italic, and the raster backend and SVG outlines draw that face.
 Italic defaults come from `style/styledef.cpp`: hairpin `:293`, tuplet `:731`,
 dynamics text `:1117`, expression `:1132`, measure number `:1213`, multimeasure
-rest range `:1256`, glissando `:1491`. A segment text is italic when its style
-is Expression or all its non-blank fragments are (`italic_text.rs`), which
-covers `<StaffText><style>expression</style>`.
+rest range `:1256`, glissando `:1491`. A segment text takes the style face
+(`StaffText::style_italic`, `expressionFontStyle` italic, `staffTextFontStyle`
+normal `:1314`), then each fragment's `<i>`/`</i>` decides (`TextFormat::
+italic_explicit`, `rich_text::split_lines`) : `expression-1` measure 4 has
+italic « expr » and upright underlined « text » (`expression-1.ref.musicxml:
+166-167`).
 Text lines take italic from their font or from a wholly italic markup
 (`textLineFontStyle` is normal, `:1452`), and the texts of wedge hairpins from
 their markup fragments (italic by default) or the hairpin's own font; both are
@@ -6302,11 +6306,10 @@ The cap height turning a top anchor into a baseline stays on the upright face:
 italic digits are a few units taller, which gave neighbouring measure numbers
 different baselines.
 
-**Limits.** Mixed rich text (`<i>` on part of a string) is drawn with the face
-of its element style; file overrides of `expressionFontStyle`, and the italic
-bit of the volta, tempo, rehearsal and staff text styles, are not applied; no
-kerning. `tests/corpus/v4/expression-1.mscx` measure 4 (mixed text) stays
-upright.
+**Limits.** Mixed rich text follows each fragment's `<i>`/`</i>` when the
+reader has filled `StaffText::style_italic`; file overrides of
+`expressionFontStyle`, and the italic bit of the volta, tempo, rehearsal and
+staff text styles, are not applied; no kerning.
 
 **Expression size.** `StyleSettings::expression_font_size` is 10 pt
 (`styledef.cpp:1129`), 11 pt for files older than 3.02
@@ -6345,9 +6348,9 @@ Limites :
 - pas de texte de continuation sur un soufflet coupé : le modèle ne porte pas
   `continueText` pour un coin ;
 - un balisage autre que `sym`, `b`, `i` reste non gravé et déclaré ;
-- témoin : le texte de portée de style « Expression » n'est pas converti en
-  expression à la lecture, le soufflet ne s'y accroche donc pas (MuseScore
-  place « mf » après lui).
+- témoin : le texte de portée de style « Expression » est désormais converti
+  en expression à la lecture (§ 132), le soufflet s'y accroche donc comme
+  dans MuseScore.
 
 ## 99. Hauteur écrite des instruments transpositeurs (engrave-written-tpc)
 
@@ -8116,6 +8119,484 @@ repères/voltas gardent la passe tardive déjà en place. `itemsShouldIgnoreEach
 n'est appliquée que par l'équivalence « numéros sans numéro dans la skyline »
 (pas de chaîne de snapping pour un numéro, aucun autre type ignoré).
 
+## 125. Note auxiliaire des trilles (`engrave-trill-cue-note`)
+
+Règle, sources `dom/ornament.cpp:242-249,367-435` (`showCueNote`,
+`updateCueNote`), `rendering/score/tlayout.cpp:4230-4268`
+(`TLayout::layoutOrnamentCueNote`), `parenthesislayout.cpp:89-172,280-334,
+420-475` (`layoutParentheses`, `createPathAndShape`, `setChordValues`),
+`chordlayout.cpp:1287-1360,3352-3469` (`updateLedgerLines`, `fillShape`),
+`restlayout.cpp:157-170,652-672` (`fillShape` du silence),
+`horizontalspacing.cpp:1216-1283,1438-1465,1614-1648`
+(`minHorizontalDistance`, `computePadding`, `computeKerning`),
+`paddingtable.cpp:300-343`, `dom/segment.cpp:2741-2756`,
+`systemlayout.cpp:1669-1724` et `rw/read460/tread.cpp:1907-1940,4642-4648`,
+`rw/write/twrite.cpp:725-748` de MuseScore Studio 4.7.4 (tag v4.7.4). Code :
+`crates/scoretk-engrave/src/trill_cue_note.rs` (nouveau), câblage
+`atoms.rs`, `layout.rs`, `display.rs` (`ItemKind::Parenthesis`), `omitted.rs`,
+`lib.rs` ; modèle et lecture/écriture dans le commit précédent
+(`Trill::ornament`, `TrillCueNote`, `StyleSettings::trill_always_show_cue_note`).
+Tests : `crates/scoretk-engrave/tests/trill_cue_note.rs`.
+
+- **Affichage.** `Trill::shows_cue_note(style.trill_always_show_cue_note)`
+  reproduit `Ornament::showCueNote()` : en `Auto`, la note auxiliaire n'est
+  montrée que si l'intervalle n'est pas une seconde, ou si le style
+  `trillAlwaysShowCueNote` et le choix complet d'intervalle sont réunis ; `On`
+  l'impose, `Off` la cache. Seuls les trilles réellement tracés
+  (`TrillLine`, `PrallPrallLine`) et visibles sont concernés. La note
+  auxiliaire n'est jamais inventée : le modèle ne la garde que si le fichier
+  porte `<Ornament><Chord>` ; sans ce `<Chord>`, rien n'est dessiné et
+  `omitted_elements` reporte `trill-cue-note` si l'ornement demande pourtant
+  son affichage.
+- **Tracé de la note auxiliaire.** Tête noire de quarter à
+  `smallNoteMag` 0,7 (`717/1024`), sans hampe ni drapeau ; son altération
+  éventuelle (visible) est placée par `Accidentals::positions` comme une
+  altération seule de cette petite note ; ses lignes supplémentaires suivent
+  `ChordLayout::updateLedgerLines` (largeur `headWidth + 2 ×
+  ledgerLineLength`, épaisseur `ledgerLineWidth`, échelle 0,7). Si elle est
+  parenthésée, `ParenthesisLayout::setChordValues` donne `startY = top −
+  0,25 sp × mag`, `height = height(head) + 0,5 sp × mag`,
+  `midPointThickness = min(0,2 sp, H^0,33 (sp/sp0)^0,67 mag)` et
+  `shoulderWidth = max(0,25 sp mag, 0,2 H^0,95 mag^0,1)` (en unités internes
+  1200 dpi, `sp0 = 1,75 mm × DPMM`, `sp = spatium_mm × DPMM`). Le chemin est
+  la cubique `M start C c1 c2 end C back2 back1 start` avec les contrôles
+  décalés de `shoulder ± mid` ; la forme d'espacement est celle de
+  `createPathAndShape` : `round(2 H_sp)` boîtes (bornées 3 à 10), paramètre
+  `sin²(π/2 · i/nb)` (via le `sin_cos` partagé de `rehearsal_mark.rs`),
+  épaisseur `(1 − 2|0,5 − p|) · 2 mid` lorsque la boîte est plus étroite.
+  Les deux parenthèses sont placées par
+  `minHorizontalDistance` contre la forme de la tête, de l'altération et des
+  lignes supplémentaires, puis la droite contre la gauche.
+- **Placement et espacement.** La note auxiliaire est attachée à l'événement
+  du début du trille (même tick et même piste) ; sa forme est comparée à
+  chaque accord du segment (`layoutOrnamentCueNote`) puis ajoutée à la forme
+  du segment (`segment_profile`) pour que `minHorizontalDistance` pousse le
+  segment suivant. Le segment suivant peut être un accord, un **silence**
+  dont la boîte réelle est celle de `RestLayout::fillShape` (glyphe et points,
+  décalage de voix et de silence de mesure, `rests::shape_boxes`), ou, en fin
+  de mesure, un **signe de fin** (clef, armure, chiffrage) ou la **barre de
+  fin**. Les signes de fin sont comparés au premier segment visible qui suit
+  la note auxiliaire, avec la forme du glyphe pour la clef et la boîte de la
+  suite de signes pour l'armure et le chiffrage ; s'il n'y a pas de signe
+  visible, la forme de la note auxiliaire est comparée à la barre de fin
+  (`TLayout::updateBarlineShape`, hauteur de portée, bord gauche à la fin du
+  contenu), et le déficit éventuel décale les signes/barres suivants ou la
+  largeur de la mesure. Les paires note/note, note/hampe, hampe/hampe,
+  note/silence, etc. de même voix sont `NON_KERNING` ; les paires avec
+  `BAR_LINE`, `KEYSIG` ou `TIMESIG` sont `NON_KERNING` par
+  `isNeverKernable`, la note contre une clef de fin est
+  `KERN_UNTIL_RIGHT_EDGE`, et les parenthèses utilisent
+  `NoteParenPaddingTable` (`parenBefore`/`parenAfter`) et les paires
+  ordinaires la table `PaddingTable` (0,35 sp note/accident, 0,5 sp
+  note/silence, `noteBarDistance` note/barre, 0,8 sp note/clef, 0,75 sp
+  note/armure ou chiffrage, 1,65 sp silence/barre, `barAccidentalDistance`
+  parenthèse/barre avant, etc.), avec moyenne des magnitudes et plancher
+  0,1 sp. L'accord de la note auxiliaire n'ayant pas de hampe, seule sa tête,
+  son altération, ses parenthèses et ses lignes supplémentaires entrent dans
+  la forme.
+- **Skyline.** La parenthèse émise avant la construction des skylines utilise
+  `curve_shape::boxes` (comme les liaisons) pour son empreinte verticale,
+  au lieu de la boîte des contrôles ; la tête, l'altération et les lignes
+  supplémentaires y entrent par leurs `DisplayItem`. Sur
+  `copypaste_parts.mscx`, la ligne supérieure de portée tombe ainsi à
+  0,00004 sp près de la référence 4.7.4.
+- **Mesures sur `copypaste_parts.mscx`, mesure 2 (page 1).** Origine de la
+  tête principale = 0 ; positions x en sp, référence MuseScore 4.7.4 entre
+  parenthèses et nous :
+
+  | élément | référence | nous | écart |
+  |---|---|---:|---:|
+  | tête auxiliaire | 2,9464 | 2,9424 | −0,0040 |
+  | altération auxiliaire | 1,9061 | 1,9043 | −0,0018 |
+  | parenthèse gauche (départ) | 1,6961 | 1,6953 | −0,0008 |
+  | parenthèse droite (départ) | 4,2178 | 4,2129 | −0,0049 |
+  | ligne supplémentaire gauche | 2,7154 | 2,7119 | −0,0035 |
+  | ligne supplémentaire droite | 4,0876 | 4,0840 | −0,0036 |
+  | note suivante (bord gauche) | 4,6300 | 4,6260 | −0,0041 |
+
+  Tous les écarts x sont ≤ 0,005 sp (seuil demandé 0,1 sp). En y, la tête
+  auxiliaire est à −5,0005 sp (référence −5,0000), le haut et le bas des
+  parenthèses à −5,5444 et −4,5522 sp (référence −5,5444 et −4,5522), et les
+  lignes supplémentaires sont centrées sur leur ligne à 0,0001 sp près.
+  `copypaste_parts` avant/après change bien la mesure (la note suivante est
+  poussée de 0,853 sp par rapport à notre sortie sans note auxiliaire) ;
+  `layout_elements`, `moonlight`, `signe-ornements` et `changevisibility`
+  (page 1, SVG par défaut) restent identiques octet pour octet avant/après.
+- **Variantes de fin de mesure.** Deux variantes temporaires de
+  `copypaste_parts.mscx` (trille sur la dernière note d'une mesure dont la clef de fin
+  est retirée pour que la barre suive immédiatement ; trille suivi d'un
+  silence) donnent, en
+  positions relatives à la tête principale et en sp :
+
+  | variante | élément | MuseScore 4.7.4 | nous | écart |
+  |---|---|---:|---:|---:|
+  | dernière note | tête auxiliaire | 2,1371 | 2,1348 | −0,0023 |
+  | dernière note | parenthèse droite (départ) | 3,4883 | 3,4854 | −0,0029 |
+  | dernière note | barre de fin (gauche) | 4,8804 | 4,8770 | −0,0035 |
+  | silence suivant | tête auxiliaire | 2,9464 | 2,9424 | −0,0040 |
+  | silence suivant | parenthèse droite (départ) | 4,2177 | 4,2129 | −0,0048 |
+  | silence suivant | silence (encre gauche) | 4,3456 | 4,2910 | −0,0546 |
+
+  Tous les écarts sont ≤ 0,055 sp (seuil 0,1 sp) ; la barre de fin n'est plus
+  chevauchée par la parenthèse et le silence suivant est repoussé.
+
+Limites :
+
+- La note auxiliaire est une seule note (`<Chord><Note>` du fichier) ; les
+  accords auxiliaires à plusieurs notes, `<upperNote>` et
+  `<ornamentShowCueNote>` hors des trois modes lus ne sont pas étendus. Un
+  trille sans `<Ornament>` ne montre rien et n'est pas reporté ; un ornement
+  présent qui demande la note sans `<Chord>` est reporté `trill-cue-note`.
+- La parenthèse est dessinée comme un chemin rempli (`Geometry::Curve`) sans
+  le trait arrondi de largeur 2,89 unités page que MuseScore ajoute autour
+  du chemin ; la silhouette d'espacement et de skyline est en revanche celle
+  des boîtes échantillonnées.
+- Le recentrage des deux parenthèses lorsque la forme entourée est plus
+  étroite que `parenthesis → parenthesis` (`parenthesislayout.cpp:142-170`)
+  n'est pas porté ; pour une note auxiliaire, la tête seule (≈ 0,91 sp) est
+  déjà plus large que le padding interne (0,70 sp), donc le cas ne se
+  présente pas sur les têtes prises en charge.
+- L'espacement exact de la forme de la note auxiliaire s'applique aux accords
+  et silences du segment suivant (`staff_move == 0`, hors grâces) et au
+  premier signe de fin ou à la barre de fin ; les accords déplacés sur une
+  autre portée ne sont pas comparés à cette forme comme le ferait
+  `Segment::staffShape`, et le placement contre les autres accords du même
+  segment reprend les formes locales des accords sans leurs décalages de
+  collision. Pour un signe de fin déjà placé par le layout courant, la forme
+  de la note auxiliaire ne peut que l'éloigner davantage (`deficit > 0`) :
+  un signe déjà plus loin que le minimum C++ n'est pas rapproché, et
+  l'armure/le chiffrage de fin sont approchés par une boîte englobante.
+- La boîte du silence suit `RestLayout::fillShape` et son décalage de voix
+  naturel, mais ignore le déplacement vertical de collision, les silences
+  fusionnés et les silences `gap`/invisibles ; le décalage de voix est
+  estimé sur les événements connus au moment de l'espacement.
+- Les tests de `crates/scoretk-engrave/tests/trill_cue_note.rs` couvrent la
+  tierce dessinée et la note suivante poussée, la seconde cachée en `Auto`,
+  `Off`, `On` sur une seconde, la barre de fin qui ne chevauche pas la
+  parenthèse, le silence suivant repoussé et le signalement d'une note
+  auxiliaire absente.
+
+## 126. Fins de lignes sur un silence de plusieurs mesures (engrave-mmrest-line-ends, 2026-12-25)
+
+Résolution des fins de soufflet, pédale, trille et ottava quand le tick de
+fin tombe dans un silence multi-mesures replié ou exactement à sa fin. Code
+dans `crates/scoretk-engrave/src/folded_line_ends.rs` (nouveau fichier,
+portage de `dom/spanner.cpp:1101-1130`, `dom/utils.cpp:158-190`,
+`dom/hairpin.cpp:802-825`, `dom/pedal.cpp:299-318`, `dom/trill.cpp:266-335`,
+`dom/ottava.cpp:430-462`), câblage dans `hairpins.rs` et `lines.rs` ;
+`end_anchor_in` ne sert plus qu'aux replis des familles.
+
+- **Règle commune.** `Spanner::endSegment` passe par
+  `Score::tick2segment` (`dom/utils.cpp:158-190`) : avec un silence replié,
+  un tick intérieur (ou sur sa borne de début) est forcé au tick de début du
+  MMRest (`if (m && m->isMMRest() && tick != m->endTick()) tick = m->tick()`),
+  tandis que le tick de fin de l'atome replié reste la mesure suivante.
+- **Soufflet** (`dom/hairpin.cpp:802-825`). `prev1(SegmentType::EndBarLine)`
+  n'est retenu que s'il est au même tick, puis −1 sp.
+  - Fin intérieure au silence replié (ou à sa borne de début) : le segment
+    forcé au début du silence est le silence lui-même, `prev1` retient la
+    barre de fin de l'atome précédent (`bar_before_atom`).
+  - Fin au tick de fin du silence replié : `endSegment` est le premier
+    accord/silence de l'atome suivant ; `prev1` (et non `prev1MM`) parcourt
+    les mesures sous-jacentes dont la dernière barre a été déplacée dans le
+    silence replié (`measurelayout.cpp:243-275`) : aucune barre à ce tick,
+    le segment reste l'accord suivant, d'où `x = accord suivant − 1 sp`.
+    Ancre = premier segment `ChordRest` de l'atome suivant.
+- **Pédale** (`dom/pedal.cpp:299-318`). Quand le segment de fin a
+  `rtick() == 0`, `prev1(EndBarLine)` est retenu sans test de tick. Fin
+  intérieure et fin au tick de fin du silence replié tombent toutes deux sur
+  un début de mesure et remontent à la barre qui précède le silence (même
+  ancre que le cas intérieur). Le cas crochet 45° + pédale suivante
+  (`:287-297`), qui reste sur le segment de fin sans remontée, n'est pas
+  touché ; les reculs 0,75 / 1,25 sp existants s'appliquent tels quels.
+- **Trille** (`dom/trill.cpp:266-335`). `prev1MM()` est suivi tant que les
+  segments partagent le tick. Fin intérieure : depuis le premier silence du
+  MMRest, `prev1MM()` atteint la barre de la mesure affichée précédente au
+  même tick (barre de fin de l'atome précédent). Fin au tick de fin du
+  silence replié : `prev1MM()` atteint la barre de fin du silence replié
+  lui-même (comportement déjà juste, conservé).
+- **Ottava** (`dom/ottava.cpp:430-462`). `endElement()` est
+  `Score::findChordRestEndingBeforeTickInStaff` (`dom/score.cpp:4588-4648`),
+  qui renvoie le silence replié quand le tick est strictement après son
+  début et au plus son tick de fin (`:4610-4619`). Si le dernier
+  accord/silence couvert par l'ottava est ce silence replié, le segment de
+  fin ne dessine que le texte : ni ligne ni crochet. Le test final
+  `from <= end` existant omet déjà la ligne quand le texte laisse trop peu
+  de place ; `LineAtom::text_only` force cette omission, uniquement sur le
+  segment où l'ottava se termine (les segments ouverts antérieurs gardent
+  leur ligne). Pourquoi la coordonnée `x` de fin tombe avant le texte n'est
+  pas établi : la lecture de `Ottava::linePos` et de
+  `layoutTextLineBaseSegment` (`tlayout.cpp:5921-5924`, garde « don't draw
+  backwards lines (or hooks) ») ne permet pas de conclure, la règle
+  « dernier accord/silence = silence replié → texte seul » est donc
+  **mesurée, non prouvée** sur les références MuseScore 4.7.4.
+- **Ligne commençant dans le silence replié (`fromMM`).** Quand la fin
+  recalculée précède le début (même atome replié), la résolution retombe
+  sur l'ancre actuelle ; le rendu mesuré juste est conservé. S'il n'y a pas
+  d'atome précédent, même repli.
+- **Système.** Une fin intérieure ancrée sur la barre de l'atome précédent
+  n'attache plus la ligne aux atomes du système suivant : elle se termine
+  sur le système de l'atome précédent et rien n'est dessiné sur le suivant
+  pour soufflet, pédale et trille. Pour un soufflet finissant à la fin du
+  silence replié alors que l'atome suivant est sur un autre système,
+  MuseScore 4.7.4 mesure un seul segment d'un spatium sur le système du
+  silence replié et rien sur le suivant : `layoutSystemSLine`
+  (`tlayout.cpp:6599-6670`) garde un segment `SINGLE` quand
+  `tick2() == etick` et le segment `END` suivant a une longueur nulle. Le
+  soufflet est marqué `folded_mmrest_end` et suit ce rendu mesuré.
+- **Mesures sur les témoins** (`v_{h,p,o,w,t}_*.mscx`, N N R R R R R N N avec
+  les cinq silences repliés, x de fin en sp depuis le bord gauche de portée,
+  réf MuseScore 4.7.4 / sortie avant / après) :
+  - soufflet : noteEnd 39,27 / 39,27 / 39,27 ; inside 39,27 / 40,70 /
+    39,27 ; mmEnd 63,54 / 62,08 / 63,51 ; after 78,9 / 78,92 / 78,92 ;
+    fromMM 41,7→42,7 et fromMMout 41,7→78,9 inchangés ;
+  - pédale : noteEnd 39,52 / 39,52 / 39,52 ; inside 39,52 / 40,95 /
+    39,52 ; mmEnd 39,52 / 62,33 / 39,52 ; after 79,15 / 79,17 / 79,17 ;
+    fromMM et fromMMout inchangés ;
+  - trille : noteEnd 39,77 / 39,75 / 39,75 ; inside 39,77 / 40,63 /
+    39,75 ; mmEnd 61,78 / 61,75 / 61,75 ; after 79,4 / 79,34 / 79,34 ;
+    fromMM et fromMMout inchangés ;
+  - ottava : noteEnd 27,31 / 27,35 / 27,35 ; inside texte seul (fin 9,25)
+    / ligne jusqu'à 27,35 / texte seul (fin 9,25) ; mmEnd texte seul (9,25)
+    / ligne jusqu'à 62,83 / texte seul (9,25) ; after 66,93 / 67,0 / 67,0 ;
+    fromMM et fromMMout inchangés ;
+  - ligne de texte : inchangée (contrôle, `visual_end_anchor`).
+- **Non-régression.** SVG identique octet pour octet avant/après sur
+  `tests/corpus/v3/{moonlight,layout_elements,testHairpinDynamics}.mscx` et
+  `tests/corpus/v4/{copypaste_parts,repeat66}.mscx` (toutes les pages).
+  Tests : nouveaux `crates/scoretk-engrave/tests/mmrest_line_ends.rs`
+  (inside, mmEnd et contrôle noteEnd/after pour les quatre familles,
+  `fromMM`, changement de système avant le silence et fin du soufflet sur un
+  autre système) ; `mmrest_spans.rs` mis à jour pour la règle intérieure.
+
+Limites :
+
+- La règle ottava « dernier accord/silence = silence replié → texte seul »
+  est mesurée sur 4.7.4, la cause exacte de `x` avant le texte n'est pas
+  prouvée (voir ci-dessus).
+- Un saut de ligne forcé avant le silence fait diverger le rendu mesuré de
+  `mscore` 4.7.4 pour soufflet, pédale et trille : la référence prolonge la
+  ligne sur le système suivant (coordonnées de fin d'un autre système
+  réutilisées par `layoutSystemSLine`), alors que nous suivons la règle
+  d'ancrage demandée (fin sur le système précédent, rien sur le suivant).
+  L'ottava garde son texte seul sur le dernier système, comme la référence.
+- Le soufflet finissant à la fin d'un silence replié suivi d'un autre
+  système reproduit le segment d'un spatium mesuré sur 4.7.4 ; le cas d'une
+  ligne commençant avant le système du silence replié n'est pas mesuré.
+- Les familles non citées (lignes de texte, volta) gardent leur résolution
+  existante ; `text_lines.rs` conserve son absence d'ancre `TimeTick`.
+
+## 127. Forme d'un texte : un cadre par fragment (engrave-text-fragment-shape, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/text_shape.rs`, test
+`crates/scoretk-engrave/tests/text_fragment_shape.rs`) : la forme mesurée par
+l'autoplace est celle de `TextLayout::layoutTextBlock`
+(`textlayout.cpp:300-373`) : **un rectangle par `TextFragment`** (suite de
+caractères de même format), espaces intérieures comprises, `tightBoundingRect`
+du fragment entier. `computeTextHighResShape` (`textlayout.cpp:139-172`), une
+boîte par caractère, ne sert qu'aux paroles
+(`lyricslayout.cpp:665,716,732`) et au masquage. `text_shape` rend donc un
+cadre réuni par fragment pour `Geometry::Text` hors `ItemKind::Lyrics`, et la
+`bbox` ordinaire de l'item pour le reste.
+
+- **Début de fragment sûr.** `DisplayItem::text_fragment_start` (à côté de
+  `skyline_ignored`, sans agrandir la structure : `size_of::<DisplayItem>()`
+  est inchangé, test `the_fragment_flag_does_not_grow_display_item`) est posé
+  par chaque émetteur sur le **premier glyphe réellement poussé** de chaque
+  run : `rich_text::emit_at_baseline` (donc textes de portée/système,
+  changements d'instrument, lignes de texte, tempo, crédits, cadres),
+  `layout::place_text_kind_styled` (numéros de mesure, volta, paroles,
+  noms d'instrument, étendue de multi-repos), `dynamic_text` par
+  `Fragment::Text`, `fingerings`, `glissandos`, `hairpin_lines`,
+  `hairpin_text` par `Fragment::Text`, `header_footer` par `run`, `tuplet`
+  par numéro. Deux textes distincts dessinés à la suite sur la même ligne de
+  base ne sont jamais réunis.
+- **Symboles.** Un symbole de métronome ou une dynamique en symbole reste un
+  item non-texte à part ; `symShapeWithCutouts` des dynamiques est inchangé.
+  Les fragments texte d'une dynamique personnalisée suivent la règle
+  commune.
+
+**Points câblés** (citant le C++ qui mesure une `TextBase` ou son bloc) :
+
+- `layout.rs::autoplace_direction_run` lit désormais les cadres de
+  `text_shape::boxes` au lieu de la boîte de chaque `DisplayItem` (c'est le
+  chemin des dynamiques, expressions, textes de portée/système, changements
+  d'instrument, tempos, repères, harmonies et marques de reprise) ;
+- `layout.rs::skyline_from_items` additionne les cadres de `text_shape` (avec
+  les cas particuliers conservés pour les courbes de liaison et les lignes de
+  portée) : bénéficient donc aussi `volta.rs` (skyline de base),
+  `lines.rs:463`, `hairpins.rs:491`, `centering.rs`, `vertical.rs`,
+  `tuplet_autoplace.rs::horizon`, `cross_staff.rs` ;
+- `volta.rs::place_system` : les boîtes du segment de volta viennent de
+  `text_shape::boxes` (la forme de `layoutTextLineBaseSegment`,
+  `tlayout.cpp:5869,5888`) ;
+- `measure_number_placement.rs::place_staff` (boîte du numéro) et
+  `merge_text_line_runs` (fusion des glyphes d'une ligne de texte) passent par
+  `text_shape` ; l'ancienne heuristique de fusion par police/écart est retirée ;
+- `tuplet_autoplace.rs::tuplet_shape` prend les cadres texte du n-olet via
+  `text_shape` (un seul fragment, même boîte qu'avant) ;
+- `text_lines.rs::build_segment` mesure les boîtes du segment via
+  `text_shape` ;
+- `instrument_change.rs` n'a pas de mesure locale : son texte est mesuré par
+  `autoplace_direction_run` et `skyline_from_items`, et son émission par
+  `rich_text::emit_at_baseline` pose le drapeau de fragment.
+
+**Non changés, par choix** : les paroles (`ItemKind::Lyrics`) gardent leur
+boîte par caractère ; les symboles de lignes (ottava, pédale, trille) ne sont
+pas des `Geometry::Text` ; l'autoplace d'un soufflet en coin
+(`hairpins.rs`, `autoplaceSpannerSegment`, `autoplace.cpp:202-290`) mesure la
+boîte entière du segment, pas des fragments ; les textes de la liaison et des
+dynamiques en symbole restent dans leur chemin actuel. La skyline de
+`hairpin_text` bénéficie en revanche du cadre par fragment pour les éléments
+placeés après.
+
+**minDistance vérifiées** (aucune constante « réglée à l'œil » trouvée à
+retirer) : dans `autoplace_direction_run`, `minVerticalDistance` 0,5 sp
+(`styledef.cpp:749`) est la valeur par défaut de `dynamicsMinDistance`,
+`expressionMinDistance`, `staffTextMinDistance`, `systemTextMinDistance`,
+`tempoMinDistance`, `instrumentChangeMinDistance`, `minHarmonyDistance` et
+`repeatMinDistance` (`styledef.cpp:769,1145,1159,1301,1321,1624,357`),
+`rehearsalMarkMinDistance` 0,5 sp (`:1379`) est lu dans le style et
+`fermataMinDistance` 0,4 sp (`:1956`) est la constante existante ; les autres
+appels gardent `measureNumberMinDistance` 0,5 sp (`:1220`, lu dans le style),
+`voltaMinDistance` 1,0 sp (`:1972`, lu dans le style), `tupletMinDistance`
+0,5 sp (`:1974`), `textLineMinDistance` 0,7 sp (`:1968`), `hairpinMinDistance`
+/ `ottavaMinDistance` / `pedalMinDistance` 0,7 sp (`:1962-1966`),
+`trillMinDistance` 0,5 sp (`:1970`) et `dynamicsMinDistance` /
+`expressionMinDistance` 0,5 sp pour le centrage. Contrôle direct : dans
+`testMultiInstrumentPart3`, le texte de changement d'instrument s'arrête
+maintenant exactement à 0,500 sp du haut de la hampe qu'il recouvre
+(`21,420` contre `21,918` sp) ; au 2e système de `voiceswitching`, le « 3 »
+du n-olet commence à −3,152 sp pour un bas de texte à −3,651 sp, soit
+0,499 sp.
+
+**Mesures** (sp, y depuis la ligne du haut de la portée ; référence 4.7.4,
+avant, après) :
+
+| Témoin | Référence | Avant | Après |
+| --- | ---: | ---: | ---: |
+| `voiceswitching` « No tuplets: » (bas) | −1,753 | −1,371 | −1,750 |
+| `voiceswitching` « Tuplets in voice 1: » (bas) | −3,662 | −3,245 | −3,651 |
+| `voiceswitching` « Tuplets in voice 2: » (bas) | −1,753 | −1,343 | −1,750 |
+| `voiceswitching` « … voices 1 and 2: » (bas) | −6,352 | −5,928 | −6,335 |
+| `moonlight` p. 1 tempo « Adagio sostenuto » (bas) | −4,820 | −4,025 | −4,822 |
+| `moonlight` p. 1 staff text (haut / bas) | −4,312 / −2,456 | −3,940 / −2,019 | −4,323 / −2,402 |
+
+Les quatre textes de `voiceswitching` sont à ≤ 0,021 sp de la référence. Sur
+`moonlight`, le bas du tempo est à 0,002 sp de la référence ; le staff text a
+son haut à 0,011 sp mais son bas à 0,054 sp (hauteur d'encre Edwin 1,921 sp
+contre 1,856 sp dans la référence).
+
+**SVG changés** (gravation de toutes les pages des 56 fichiers de
+`tests/corpus/{v3,v4}` avant/après dans
+`/home/jacques/tmp/scoretk/textshape/{base,after}`) : 5 pages sur 66, les
+autres sont identiques octet pour octet. Aucune classe `Lyrics` n'est
+touchée et aucune partition dont seules les paroles sont en jeu ne change.
+
+| Page | Mouvement | Effet contre la référence |
+| --- | --- | --- |
+| `v4/voiceswitching` p. 1 | 4 `StaffText` remontés de 0,38–0,42 sp ; le 4e système et ses items suivent de 1/1024 sp (espacement vertical) | rapprochés |
+| `v3/moonlight` p. 1 | `Tempo` remonté de 0,797 sp, `StaffText` de 0,383 sp | rapprochés |
+| `v4/copypaste_parts` p. 1 | volta « 1. » et ses traits remontés de 0,033 sp | rapprochés (texte −3,939…−2,336 contre −3,939…−2,339) |
+| `v3/layout_elements` p. 1 | `StaffText` remonté de 0,029 sp ; `InstrumentChange` de 0,452 sp | `InstrumentChange` rapproché (écart bas 0,894 → 0,442 sp) ; `StaffText` reste dans 0,05 sp (léger éloignement 0,029 < 0,05, hauteur d'encre Edwin 0,106 sp plus haute) |
+| `v3/testMultiInstrumentPart3` p. 1 | `InstrumentChange` « B♭ Clarinet » remonté de 0,074 sp | éloigné de 0,075 sp : cause mesurée = largeur Edwin 14,0 sp contre 12,0 sp référence ; la dernière hampe (x 67,96 sp) tombe dans le fragment chez nous (rectangle désormais continu, dégagé de 0,500 sp) alors que le texte référence s'arrête à 67,41 sp avant elle |
+
+**Limites** : `text_shape` modèle un cadre par `TextFragment` ; un
+`TextBase` multi-ligne garde un cadre par ligne de fragments, et les symboles
+musicaux d'un fragment `<sym>` restent des items séparés dans la skyline (la
+forme `symShapeWithCutouts` des dynamiques est conservée). Les champs de style
+`dynamicsMinDistance`, `staffTextMinDistance`, etc. ne sont pas encore lus
+dans `StyleSettings` : leurs défauts 4.7.4 valent tous 0,5 sp et sont portés
+par les constantes ci-dessus.
+
+## 128. Points d'augmentation : la voix et les notes voisines décident du côté (engrave-dot-direction)
+
+Règle (`crates/scoretk-engrave/src/dot_position.rs`, câblage dans
+`atoms.rs`, lecture dans `layout.rs`, `side_shapes.rs` et `chord_lines.rs`) :
+
+- **Direction** (`ChordLayout::layoutChords3`, `chordlayout.cpp:2634-2703`) :
+  pour chaque note d'un accord pointé, sur la liste triée de toutes les notes
+  de la portée au même tick, une note sur une ligne a son point déplacé de
+  `-1` si la seconde au-dessus est présente sans seconde au-dessous, `+1` si
+  la seconde au-dessous est présente sans seconde au-dessus, et reste `AUTO`
+  sur un unisson ; sur un interligne, un unisson avec la note au-dessus donne
+  `UP` à la voix paire, fait passer la note au-dessus à `UP` si celle-ci est
+  paire, sinon `DOWN`. La résolution ne s'applique qu'à une note elle-même
+  visible et aux points non masqués, quand `nNotes > 1` (`:2655`) ; un voisin
+  ne compte que s'il est visible, a des points non masqués et un accord pointé
+  (`combineVoice`, cf. limites). Un `AUTO` restant prend la parité de la voix :
+  voix impaire (`voice() & 1`, donc 2 et 4) `DOWN`, voix paire `UP`.
+  `placeDots` (`chordlayout.cpp:2468-2564`) traite ensuite les notes triées
+  comme MuseScore (`Chord::notes` décroissant par ligne,
+  `dom/utils.cpp:1945-1972`), en haut/en bas selon la voix
+  (`getNoteListForDots`, `:2794-2894`), avec les places déjà prises
+  (`anchoredDots`) et l'alternative opposée ; sa table `alreadyAdded` est une
+  table ordinaire (`alreadyAdded[clé] = note` remplace la note précédente,
+  `:2513, 2539`, portée par `BTreeMap::insert`) ; sur un interligne le point
+  reste à la hauteur de la note (décalage 0), sauf unisson dans le même
+  accord (`±2`, `:2549-2560`). `Measure::hasVoices`
+  (`dom/measure.cpp:2360-2419`) est consultée comme en C++, avec
+  `considerInvisible = true`. Le décalage final, en demi-espaces
+  (`Note::setDotRelativeLine`, `dom/note.cpp:2054-2105`), est stocké dans
+  `NoteAtom::dot_offset` (`-1`, `0`, `+1`, `±2`).
+- **Calcul et lecture** : le module est appelé une fois par segment
+  ChordRest, quand toutes les voix de la portée à ce tick sont connues, après
+  `shared_head` et avant `AccidentalsLayout::layoutAccidentals`
+  (`chordlayout.cpp:1814, 2262-2295`). `layout.rs` et `chord_lines.rs` lisent
+  `note.dot_offset` ; plus de règle « hampe en haut −1, sinon +1 ».
+- **Boîte du point** (`side_shapes.rs::right_parts`) : c'est le glyphe
+  `augmentationDot` à la hauteur réelle `(line + dot_offset) * HALF_SP`,
+  largeur du glyphe, et non la bande `y ± HALF_SP` de la tête
+  (`TLayout::fillNoteShape`, `tlayout.cpp:4110-4125`). Elle n'est ajoutée que
+  si les points sont dessinés (`chord.dots > 0`, ni `shared_head` ni note
+  cachée), comme au tracé et aux lignes d'accord. Marge avant l'altération
+  suivante : `NOTEDOT` de `rendering/paddingtable.cpp:93-104` (ligne 98,
+  0,35 sp). Les distances horizontales `dotNoteDistance` et `dotDotDistance`
+  sont celles du style de la partition (`StyleSettings::dot_note_distance_sp`
+  / `dot_dot_distance_sp`, portées dans
+  `PageSpec::dot_note_distance` / `dot_dot_distance` en espaces fixes) et non
+  plus des constantes : `ChordLayout` (`chordlayout.cpp:266-267, 621-622,
+  3146-3147`), `RestLayout` (`restlayout.cpp:139-140`) et `TDraw`
+  (`tdraw.cpp:2581-2582`) lisent le style ; elles valent 0,35/0,5 sp en v3
+  legacy (`style_legacy.rs`) et 0,5/0,65 sp en 4.x. `layout.rs`, `rests.rs`,
+  `chord_lines.rs` et `side_shapes.rs` les emploient partout avec la réduction
+  de taille existante (`staff_len` / `staff_x`), et les constantes
+  `DOT_NOTE_DISTANCE` / `DOT_DOT_DISTANCE` ont disparu.
+- **Limites** : `<dotPosition>` (`userDotPosition`) n'est pas dans le modèle
+  ni dans les lecteurs, donc il n'est pas appliqué (on reste toujours à
+  `AUTO`, sans l'ajouter) ; `combineVoice` n'est pas dans le modèle, les
+  accords sont considérés combinés par défaut (`styledef.cpp:222`). Le calcul
+  ne voit pas les notes d'une autre portée déplacées sur celle-ci
+  (`staffMove`) : les accords croisés de la portée sont écartés du côté source
+  et ceux venus d'une portée voisine manquent ; un accord de grâce est traité
+  seul sans `hasVoices` (son tick n'est pas la mesure). Les portées de
+  tablature ne sont pas traitées spécialement.
+- **Mesures** : sur `moonlight.mscx`, après le second passage (style lu),
+  les 42 `NoteDot` sont tous à 1,6494 sp de l'origine de leur tête, contre
+  1,65 sp dans la référence Leland `r_sysL-1.svg` (1 sp = 73,89), écart
+  0,0006 sp (tolérance 0,01) ; leurs hauteurs relatives aux lignes restent
+  celles du premier lot et concordent avec `oracle-base17` (6/6, 7/7, 4/4,
+  9/9, 16/16 par page). Mesure 12 : le point reste à y 3,5 sp sous la ligne
+  du haut ; l'altération naturelle suivante (y 5,0 sp) est à 2,399 sp de la
+  note pointée, contre 2,400 sp dans `r_sysL` (0,001 sp), avec un écart
+  point-altération de 0,750 sp identique à la référence ; sa position passe
+  de 14,222 à 14,071 sp relatives à la gauche de la portée et la largeur de
+  la mesure de 48,247 à 48,141 sp (la référence Leland sur son système non
+  justifié mesure 47,244 sp ; `oracle-base17` 48,387 sp, l'écart de
+  justification antérieur reste). Sur les 56 fichiers `.mscx` de
+  `tests/corpus/{v3,v4}` (67 pages SVG) gravés avant/après ce second
+  passage, 8 SVG changent, tous en 3.x : `layout_elements-1`,
+  `moonlight-1..5`, `testChordSymbols-1`, `timesig-05-1` ; chacun a ses
+  points à 1,6494 sp de leur tête (contre 1,80/1,804 avant), hauteurs
+  verticales inchangées et concordantes avec l'oracle ; `changevisibility-1`
+  (4.x, notes pointées) et les 59 autres SVG sont identiques octet pour
+  octet. Tests `crates/scoretk-engrave/tests/dot_position.rs` (12) : les huit
+  cas de direction/colonne ci-dessus, un fichier 3.x et un fichier 4.x pour
+  les distances simple et double point (notes et silences), une tête
+  partagée dont les points masqués n'élargissent pas la forme ; `cargo test -p scoretk-engrave --lib`
+  (385 tests), `--test dot_position`, `--test chord_lines`, `clippy -D
+  warnings` de `scoretk-engrave` et `cargo fmt --all` passent.
+
 ## 129. Clef en milieu de mesure : crénage contre les pièces avant et après (engrave-mid-clef-kerning)
 
 Règle (`src/clef_spacing.rs`, câblage différé dans `atoms.rs`) :
@@ -8137,7 +8618,7 @@ Règle (`src/clef_spacing.rs`, câblage différé dans `atoms.rs`) :
 - **Avant la clef** (`from_previous`, `spaceAgainstPreviousSegments` /
   `minHorizontalDistance(prevShape, clefShape)`, `horizontalspacing.cpp:
   1216-1283, 327-412`) : pour chaque rectangle de la clef et chaque pièce de
-  la forme précédente (`PartKind` : tête, hampe, crochet, point, ligne
+  la forme précédente (`ShapeKind` : tête, hampe, crochet, point, ligne
   supplémentaire, silence, altération, ligne d'accord), la règle est
   `part.right - rect.left` ; le padding de la table (`computePadding`, `:1438-
   1460`, table `paddingtable.cpp:48-246`, multiplié par la moyenne des
@@ -8226,3 +8707,438 @@ sans clef en milieu de mesure ; seule la boîte d'espacement et le padding
 CLEF → LIGNE_SUPPLÉMENTAIRE emploient la valeur de style par version. Enfin
 `musicalSymbolFont` n'est pas réécrit par l'export MuseScore (perte antérieure
 à ce lot) ; seul `musical_symbol_font_is_leland` est lu pour l'espacement.
+
+## 130. Espacement des ligatures à cheval sur deux portées (engrave-cross-beam-spacing, 2026-12-25)
+
+**Règle** (`src/cross_beam_spacing.rs`, câblage dans `atoms.rs` à la fin de
+`compute_with_metrics`, après `align_staves` ; `cross_staff.rs` partage le
+calcul des directions) : les quatre fonctions de
+`rendering/score/horizontalspacing.cpp` sont portées telles quelles, relevés
+C++ en commentaire :
+
+- `computeCrossBeamSpacing` (`:913-1010`) : `preventCrossStaffKerning` et
+  `ensureMinStemDistance` depuis les `staffMove` des accords de même piste
+  entre deux segments voisins, puis `upDown` / `downUp`, `canBeAdjusted`
+  (absence d'accord/silence non ligaturé dont `actualTicks <= segmentTicks`),
+  `hasOpposingBeamlets` ; les retours anticipés de `:987` et `:999` gardent
+  les seuls drapeaux déjà renseignés, comme en C++.
+- `applyCrossBeamSpacingCorrection` (`:836-870`) : `displacement =
+  noteHeadWidth - stemWidth` (1,3 − 0,1 sp), `width ± displacement` selon
+  `upDown`/`downUp` et `canBeAdjusted`, planchers `2 * displacement` ou
+  `displacement + 2 * beamMinLen + BEAM/BEAM` pour les beamlets opposés,
+  `noteHeadWidth + padding` / `STEM/STEM` (0,85 sp) sinon.
+- `minStemDistOnNonAdjacentCross` (`:872-911`) : distance
+  `x_hampe_précédente - x_hampe_suivante + STEM/STEM` entre deux accords
+  voisins dans une ligature croisée, le premier en hampe haute et le suivant
+  en hampe basse.
+- `checkCollisionsWithCrossStaffStems` (`:682-728`) : forme de la hampe
+  précédente étendue verticalement à l'infini contre la forme du segment
+  suivant sur la portée visée (`minHorizontalDistance`), avec les retours
+  anticipés de `:706-714`.
+
+Les directions de hampe des accords déplacés sont établies **avant**
+l'espacement : `ChordLayout::computeUpBeamCase` / `isBelowCrossBeam`
+(`chordlayout.cpp:1276-1279`, `chordrest.cpp:1297-1299`) et
+`BeamLayout::layout1` (`beamlayout.cpp:237-287`) sont factorisés dans
+`cross_staff.rs` (`cross_index_bounds`, `cross_beam_chord_up`,
+`beam_up_for_moved`) et employés par le calcul d'atomes ; `move_chord` ne
+réécrit plus la direction d'un accord ligaturé. Le minimum entre boîtes reste
+calculé par le passage d'espacement ; la correction de largeur s'ajoute
+ensuite à la largeur naturelle du segment (`chordRestSegWidth`) et avance donc
+le segment suivant et l'étirement ; les minima croisés passeront par
+`reserve_minimum` dans l'étirement et la compression. Le fichier sans
+`staffMove` non nul sort immédiatement : son espacement est inchangé.
+
+**Mesures** (`sysL.mscx`, largeur naturelle en sp, référence / avant / après) :
+
+- mes. 23 : 48,00 / 46,93 / 48,13 (correction `upDown` +1,20 ; reliquat +0,13
+  dû à l'écart préexistant de début de système : première tête à +0,09 sp
+  dans notre gravure, plus ~0,02 sp de largeur de portée de hampe) ;
+- mes. 30 : 36,54 / 35,38 / 36,58 (+1,20, reliquat +0,04) ;
+- mes. 21 : 35,88 / 35,49 / 35,49 inchangée : ses groupes sont entièrement
+  déplacés (`staffMove = 1` partout, donc `Beam::cross()` faux) ; l'écart
+  −0,39 sp vient de l'accidental de l'accord déplacé (pitch 63, dièse), qui
+  n'entre pas encore dans l'espacement `side_shapes` des accords déplacés
+  (`event.staff_move == 0`), hors de ces quatre règles. Même cause pour la
+  mes. 12 (−0,75 sp, inchangée) ; aucune autre mesure du fichier ne varie.
+- `tests/corpus/{v3,v4}` (56 `.mscx`, page 0, le seul fichier avec
+  `staffMove` étant `v3/moonlight.mscx`) : SVG identiques octet pour octet.
+
+Nouveaux tests : `crates/scoretk-engrave/tests/cross_beam_spacing.rs` (hampe
+haute puis basse, basse puis haute, même sens sur deux portées, groupe non
+croisé inchangé, distance minimale des hampes) et test unitaire de
+`minStemDistOnNonAdjacentCross` dans `src/cross_beam_spacing.rs`.
+
+**Limites** : les groupes de ligature sont reconstitués par mesure (une
+ligature croisée qui traverse la barre de mesure n'est pas vue) ; la forme du
+segment suivante est réduite aux têtes, accidentales, lignes supplémentaires,
+hampes et silences (points et crochets omis, sans effet sur le bord gauche
+contre une hampe de hauteur infinie) ; `widthOffset` n'est pas un champ
+séparé, la part de correction entre dans la largeur naturelle étirée ; les
+directions ne sont recalculées avant espacement que pour les groupes
+contenant un accord déplacé, afin de laisser intact tout fichier sans
+`staffMove`.
+
+## 131. Respirations absentes de Leland : repli Bravura (engrave-breath-fallback, 2026-12-25)
+
+**Règle et source** — `Breath::BREATH_LIST` (`dom/breath.cpp:39-50`) liste neuf
+types avec le drapeau `isCaesura` : quatre respirations (`breathMarkComma`,
+`breathMarkTick`, `breathMarkSalzedo`, `breathMarkUpbow`, drapeau faux) et cinq
+césures (`caesuraCurved`, `caesura`, `caesuraShort`, `caesuraThick`,
+`caesuraSingleStroke`, drapeau vrai), plus `chantCaesura`. `TLayout::layoutBreath`
+(`rendering/score/tlayout.cpp:1475-1503`) fixe `y = symHeight/2 + voiceOffset`
+pour une césure, `-0.5 sp` au-dessus ou `+0.5 sp + symHeight` au-dessous pour
+une respiration (`voiceOffset = staffHeight` si `placeBelow`), et
+`x = -bbox.right` ; le cas spécial `chantCaesura` à `1.5 sp` (`:1486-1488`)
+n'est pas modélisé, le pivot lisant `chantCaesura` comme
+`BreathType::CaesuraSingle` (`musescore-import/src/read/notation_names.rs:285`)
+qui garde `caesuraSingleStroke`.
+
+**Glyphes** — `scripts/gen-smufl-subset.py` ajoute à `BRAVURA_GLYPHS` les
+quatre signes absents de Leland, avec les codepoints SMuFL
+(`fonts/smufl/glyphnames.json`) : `breathMarkTick` `0xE4CF`,
+`breathMarkUpbow` `0xE4D0`, `caesuraThick` `0xE4D2`, `breathMarkSalzedo`
+`0xE4D5`. `chantCaesura` (`0xE8F8`) n'est pas ajouté (pas de variante dans le
+modèle). Le fichier généré est régénéré par la commande de `CLAUDE.md` :
+637 glyphes (`+4`), 32 789 arêtes (`+103`), 631 ancres inchangées ; les
+quatre glyphes sont ajoutés et les entrées existantes gardent leurs contours,
+codepoint, avance et bbox, seuls les indices de début d'arêtes des entrées
+qui suivent l'insertion étant renumérotés par le générateur. `NOTICE` et
+`docs/licences-tierces.md` mentionnent aussi `dom/breath.cpp:39-50`.
+`atoms.rs::breath_glyph` devient exhaustif et renvoie les neuf noms SMuFL ;
+`omitted.rs` ne signale plus aucune respiration non gravée (`tests/omitted.rs`
+retire son témoin `Tick`).
+
+**Placement, skyline** — aucune règle nouvelle hors C++ : `layout.rs` place
+`DirectionKind::Breath` avec la formule de `layoutBreath`, choisit `isCaesura`
+par le préfixe `caesura` (vrai pour les cinq césures du modèle, faux pour les
+quatre respirations), et la forme/skyline passe par la bbox du glyphe puis
+`autoplace_direction_run`, comme les autres directions. Le placement
+`Placement::Above/Below` du modèle et la voix 2 (`Placement::Below` par défaut
+des lecteurs 3.x et 4.x) s'appliquent tels quels. `tests/directions_breath_fallback.rs`
+vérifie, pour chacun des quatre signes, le glyphe présent et le côté
+au-dessus/au-dessous.
+
+**Mesures** sur `tests/corpus/v3/layout_elements.mscx`, mesure 5 (ordinal 4) :
+
+- le signe `breathMarkTick` est présent (`class="Breath"`,
+  `translate(109255,23387)` en 1/1024 sp) ; la note qui précède
+  (`m4-s0-v0-c2-n0`) est à `translate(107265,23443)` ; son bord droit est à
+  `108596`, celui du signe à `111303` (largeur Bravura 2,004 sp) ;
+- écart du bord droit du signe depuis le bord droit de la note : 2,643 sp,
+  contre 2,701 sp dans `layout_elements-1.svg` de MuseScore 4.7.4, soit
+  0,057 sp (< 0,1 sp) ; `y` du signe à −0,055 sp de la note, contre 0,000 sp,
+  soit 0,055 sp (< 0,1 sp) ; depuis l'origine gauche de la note jusqu'au bord
+  droit du signe : 3,943 sp contre 4,017 sp (0,074 sp) ;
+- la page ne gagne que l'élément `Breath` (et son enveloppe de mesure dans le
+  SVG) ; `moonlight` (3 pages) et `copypaste_parts` (`caesuraCurved`, 3 pages)
+  sont identiques octet pour octet avant/après.
+
+**Limites** — le glyphe Bravura embarqué pour `breathMarkTick` a une largeur
+d'encre de 2,004 sp alors que le tracé de la référence MuseScore mesure
+1,701 sp ; l'ancre C++ `posX = -bbox.right()` garde le bord droit à sa place
+(écart 0,057 sp) mais le bord gauche du glyphe est 0,37 sp plus à gauche que
+dans la référence. `chantCaesura` n'a pas de variante dédiée dans le modèle et
+sa règle verticale particulière (`1.5 sp`) n'est donc pas appliquée.
+
+## 132. Anciennes expressions : conversion dans les lecteurs (engrave-old-expressions, 2026-12-25)
+
+**Règle et source.** `CompatUtils::doCompatibilityConversions`
+(`rw/compat/compatutils.cpp:166-168`) appelle `replaceOldWithNewExpressions`
+(`:370-412`) quand `mscVersion() < 410` : tout `StaffText` dont
+`textStyleType() == EXPRESSION` (`:377`) devient une `Expression`. L'ancien
+texte est retiré et la nouvelle expression est **ajoutée en fin** de la liste
+des annotations du segment (`parentSegment->add` `:408` avant
+`removeAnnotation` `:409`). `Expression::mapPropertiesFromOldExpressions`
+(`dom/expression.cpp:148-170`) reprend le placement (`:154-157`) et l'offset
+quand il diffère du décalage par défaut de l'expression (`expressionPosAbove`
+−1,5 sp, `expressionPosBelow` 2,5 sp, `style/styledef.cpp:1137-1138`) ; dans
+ce cas seulement il coupe l'aimantation aux nuances
+(`setSnapToDynamics(false)`, `dom/expression.cpp:160`). Un `<offset>`
+explicite égal au défaut n'est donc pas copié et l'expression reste aimantée :
+vérifié avec `mscore` 4.7.4, un ancien `<StaffText><style>Expression</style>`
+avec `<offset x="0" y="2.5"/>` sous la portée (ou `-1.5` au-dessus) ressort en
+`<Expression>` sans `<offset>` ni `<snapToDynamics>`, alors qu'un offset
+différent (5,1) donne `<snapToDynamics>0</snapToDynamics>` et conserve
+l'offset. `snapToDynamics` vaut `true` par défaut
+(`style/styledef.cpp:767`) et se lit dans `<snapToDynamics>`
+(`rw/read400/tread.cpp:597-598`, `rw/read410/tread.cpp:797-798`,
+`rw/read460/tread.cpp:798-799`). Les fichiers 4.10 et plus gardent leurs
+`StaffText` tels quels.
+
+Le portage est dans `crates/scoretk-musescore-import/src/read/expression_compat.rs`
+(`PendingExpression`, `flush`) : les lecteurs 3.x/2.x (`read302`) et 4.x
+(`read4xx`, versions `< 410`) défèrent les anciennes expressions et les
+ajoutent après la lecture, avant la copie des mesures répétées, dans l'ordre
+du fichier (le C++ les traite via un `std::set<StaffText*>`, ordre de pointeurs
+non reproductible). Le segment `ChordRest` du tick est créé dès la lecture,
+avec la même fonction que pour les autres annotations (`segment_mut` en 3.x,
+`segment_index` en 4.x ; `Measure::getSegment` côté C++), pour qu'une
+expression posée à un tick sans accord ni silence ne soit pas perdue ; `flush`
+ne fait plus que l'ajout en fin de liste et un `debug_assert!` signale un
+segment manquant. Le placement et l'offset sont portés par le modèle déjà
+existant ; `snap_to_dynamics` est ajouté à `StaffText`
+(`scoretk-core/src/model/annotation.rs`) et `DirectionKind::StaffText`
+(`scoretk-engrave/src/atoms.rs`), lu/écrit en `.mscx`
+(`write/twrite.rs:write_text_base`).
+
+**Placement : déjà porté, rien de neuf.** La règle horizontale de
+`TLayout::layoutExpression` (`tlayout.cpp:1876-1881`) et l'aimantation
+verticale conditionnée par `snapToDynamics` (`:1883-1884`) étaient déjà dans
+`snapping.rs::place_beside` et `layout.rs` ; seul le drapeau manquait. Le
+départ du soufflet vient de `findStartDynamicOrExpression`
+(`dom/hairpin.cpp:361-413`), `findElementToSnapBefore` (`:313-342`) et
+`manageHairpinSnapping` (`tlayout.cpp:3043-3109`), déjà portés dans
+`hairpins.rs` : le « mf » de `layout_elements` est le `<beginText>` du
+soufflet, pas une `<Dynamic>` ; c'est l'expression du même segment qui sert
+d'élément d'accroche avant le soufflet.
+
+**Visage italique des fragments (correction du test `rich_text`).** Pour
+l'ancien `StaffText` de `expression-1` mesure 4,
+`replaceOldWithNewExpressions` crée une `Expression`, copie seulement le
+balisage (`newExpression->setXmlText(oldExpression->xmlText())`,
+`rw/compat/compatutils.cpp:399`), et `mapPropertiesFromOldExpressions`
+(`dom/expression.cpp:148-170`) ne recopie ni `FONT_STYLE` ni `<italic>`.
+`expressionFontStyle` est italique (`style/styledef.cpp:1132`) : la nouvelle
+`Expression` part donc italique (`TextCursor::init`, `dom/textbase.cpp:
+166-179` ; `createBlocks`, `:1659-1765`). Dans
+`<text><i>expr </i><u>text</u></text>`, `prepareFormat("i")` met l'italique
+puis `prepareFormat("/i")` le retire (`:1771-1785`) : « text » reste droit et
+souligné, ce que confirme la référence (`expression-1.ref.musicxml:166-167` :
+`font-style="italic"` pour « expr », `font-style="normal" underline="1"` pour
+« text »). Vérifié avec `mscore` 4.7.4 : un ancien `StaffText` de style
+Expression portant `<italic>0</italic><text>plain</text>` ressort en
+`<words font-style="italic">plain</words>` — la propriété n'est pas copiée ;
+le droit vient du `</i>` du balisage.
+
+Correction dans le graveur : `TextFormat::italic_explicit`
+(`scoretk-core/src/model/text.rs`) marque l'italique fixé par une balise
+`<i>`/`</i>` ; l'égalité des formats l'ignore, donc ni la fusion des fragments
+ni les exports ne changent. `StaffText::style_italic`
+(`model/annotation.rs`, `Option<bool>`) porte le visage du style après la
+propriété `<italic>` mais avant le balisage : les lecteurs le calculent
+(`expressionFontStyle` italique pour une `<Expression>` sans `<style>`,
+`staffTextFontStyle` droit, `style/styledef.cpp:1132,1314`), et la conversion
+`< 410` le force à `true` pour une ancienne expression (la nouvelle
+`Expression` du C++ ne recopie pas `<italic>`). `rich_text::split_lines` décide
+fragment par fragment : `italic_explicit` donne le format du fragment, sinon
+`format.italic || base.italic` ; `italic_text::drawn_italic` lit
+`style_italic` au lieu de forcer toute `Expression` en italique.
+
+Cas vérifiés (`crates/scoretk-engrave/tests/expression_faces.rs`) :
+
+- `<Expression>` 4.10+ sans `<style>` : fragments inchangés (`italic=false`,
+  export identique), `style_italic=Some(true)` → rendu italique comme
+  MuseScore ;
+- `<Expression><italic>0</italic>` : `style_italic=Some(false)`, fragments
+  droits → rendu droit (auparavant italique à tort ; sonde `mscore` : `<words>`
+  sans `font-style`) ; avec `<i>ital </i><u>upright</u>`, chaque fragment suit
+  son balisage ;
+- ancien `StaffText` de style Expression avec `<italic>0>` : converti en
+  `Expression` italique comme `mscore` ; `</i>` clôt l'italique ;
+- expression venue du MusicXML : `StaffText` sans `style_italic` ; le markup
+  `<i>` produit par `font-style="italic"` donne l'italique, l'absence
+  d'attribut le droit — inchangé.
+
+**Exports et témoins (visage italique).** Octets identiques avant/après sur
+`layout_elements`, `expression-1`, `moonlight` et une sonde `<Expression>`
+sans `<style>` / `<italic>0>` pour MusicXML, MIDI, LilyPond, ABC, MEI et
+`.mscx` : la correction reste dans le graveur et un champ de modèle non
+exporté. SVG : `layout_elements` et `moonlight` identiques octet pour octet ;
+`expression-1` ne change qu'à la mesure 4 (« text » droit et souligné, comme
+la référence). Limite conservée : les fragments d'une `<Expression>` sans
+`<style>` restent droits dans le modèle, donc son export MusicXML ne porte
+pas encore `font-style="italic"` (écart antérieur, laissé tel quel pour ne
+pas changer un octet d'export).
+
+**Mesure sur `v3/layout_elements.mscx`, mesure 3** (sp dans la page, rendu
+SVG haute résolution ; référence MuseScore 4.7.4, avant/après) :
+
+| Élément | Référence | Avant | Après |
+| --- | ---: | ---: | ---: |
+| `Expression` ligne de base | ~31,31 | 34,18 | 31,30 |
+| `Expression` encre (haut / bas) | 29,93 / 31,84 | — | 29,67 / 31,75 |
+| `mf` du soufflet (haut / bas) | 29,87 / 31,91 | 29,70 / 32,08 | 29,59 / 31,96 |
+| soufflet, centre y | 30,89 | 30,89 | 30,78 |
+
+L'expression est maintenant sur la même ligne que « mf » et à gauche : son
+encre s'arrête à 76,77 sp, « mf » commence à 77,29 sp (0,52 sp d'écart, aucun
+chevauchement) et le soufflet part à 80,58 sp (référence 80,60). Les centres
+verticaux sont à ≤ 0,18 sp de la référence (le haut du `E` Edwin dépasse de
+0,24 sp celui de FreeSerif : lettre plus haute, comme la largeur : encre de
+`Expression` 11,0 sp contre 9,1 sp, son bord droit reste à 0,15 sp de celui de
+la référence). Le soufflet finit à 82,07 sp contre 84,76 sp : écart antérieur
+de largeur de mesure/espacement horizontal, hors de cette conversion.
+
+**Exports et témoins.** Sur `layout_elements`, les sorties MusicXML, MIDI,
+LilyPond, ABC et MEI sont identiques octet pour octet avant/après (l'export
+MusicXML écrit `<words>` pour `StaffText` comme pour `Expression` et place
+cette direction avant celle de nuance/soufflet, conforme à
+`layout_elements.ref.musicxml:451-456`). Les SVG de `moonlight` et
+`testHairpinDynamics` page 0 sont identiques octet pour octet.
+
+**Limites.** Les objets liés (`LinkedObjects`) ne sont pas dans le modèle
+courant : la conversion ne les suit pas. `minDistance` et le cadre d'une
+ancienne expression ne sont pas portés par `StaffText` (ils ne le sont pas
+pour les expressions natives non plus). Les expressions natives portant
+`<snapToDynamics>0</snapToDynamics>` sont lues et écrites, mais les autres
+propriétés non stylées du nœud ne le sont pas. Les mesures répétées copient
+l'annotation convertie sans son offset (limite antérieure de la copie des
+annotations). Un ancien `StaffText` placé au-dessus sans `<offset>` explicite
+reste aimanté chez nous alors que MuseScore 4.7.4 le détache (son décalage de
+style d'origine, `expressionOffset` 2,5 sp, diffère de `expressionPosAbove`
+−1,5 sp) ; non traité ici.
+
+## 133. Épaisseurs de trait lues dans le style (engrave-style-strokes, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/strokes.rs`, câblage dans
+`style.rs`, `layout.rs`, `atoms.rs`, `curves.rs`, `hairpins.rs`,
+`curves::shape` et `PageSpec`) : chaque épaisseur et longueur de trait est
+lue dans le style de la partition, jamais dans une constante 4.x. Les champs
+de `StyleSettings` (`scoretk-core/src/model/style.rs`) sont :
+
+- `stemWidth` (`styledef.cpp:217`), `staffLineWidth` (`:237`),
+  `ledgerLineWidth` (`:238`), `ledgerLineLength` (`:239`), `beamWidth`
+  (`:225`), `beamMinLen` (`:258`) ;
+- `hairpinLineWidth` (`:288`, lu aussi sous l'ancien nom `hairpinWidth`,
+  `style/style.cpp:393-394`) ;
+- `slurEndWidth` (`:562`) et `slurMidWidth` (`:563`), distincts : le premier
+  est le contour tracé autour de l'enveloppe remplie (`dom/slur.cpp:347-350`,
+  `tdraw.cpp:2666`), le second l'épaisseur du milieu (remplissage
+  `midWidth - endWidth`, `slurtielayout.cpp:3178-3185`).
+
+Les défauts 4.7.4 valent 0,10 / 0,11 / 0,16 / 0,33 / 0,50 / 1,10 / 0,12 /
+0,05 / 0,21 sp. Les fichiers hérités `legacy-style-defaults-v{1,2,3,302}.mss`
+les remplacent : `stemWidth` 0,13/0,13/0,13/0,11 ; `staffLineWidth`
+0,08/0,08/0,08/0,11 ; `ledgerLineWidth` 0,12/0,16/0,16/0,16 ;
+`ledgerLineLength` 0,38/0,38/0,38/0,35 ; `beamWidth` 0,48/0,50/0,50/0,50 ;
+`beamMinLen` 1,25/1,32/1,32/1,30 ; `hairpinWidth` 0,13/0,13/0,13/0,12 ;
+`slurEndWidth` 0,07 partout ; `slurMidWidth` 0,15/0,15/0,15/0,21.
+`style_legacy.rs` porte ces valeurs ; `set_value`, `stylewrite.rs` et
+`style_round_trip.rs` lisent, écrivent et couvrent les neuf clés.
+
+`Strokes` (copiable, en 1/1024 sp) est construit par
+`Strokes::from_style` et porté par `PageSpec::strokes` ; la passe des atomes
+le construit de la même façon depuis le style de la partition et le transmet
+aux modules (`grace`, `rests`, `accidentals`, `side_shapes`, `chord_lines`,
+`arpeggios`, `curves`, `slur_collisions`, `articulations`, `tremolos`,
+`tuplet`, `cross_staff`, `cross_beam_spacing`, `glissandos`). Aucune variable
+globale ni valeur cachée.
+
+**Sources C++ par famille** :
+
+- tête et hampe : `Stem::lineWidthMag` (`dom/stem.cpp:39,69-71`),
+  `TLayout::layoutNote` (`tlayout.cpp:4570-4578`), `TLayout::layoutStem`
+  (`tlayout.cpp:5143-5215`) : une hampe montante occupe
+  `[ancre - stemWidth, ancre]`, une descendante `[ancre, ancre + stemWidth]`,
+  donc le bord droit d'une hampe montante est le bord droit de la tête ;
+- crochet/drapeau : bord de la hampe au même ancrage (`tlayout.cpp:4576`,
+  `tdraw.cpp:2557`, `stemlayout.cpp:187-198`) ;
+- ligature : `BeamTremoloLayout::chordBeamAnchorX`
+  (`beamtremololayout.cpp:1309-1335`), `Beam::setBeamWidth`
+  (`beamlayout.cpp:333`), `createBeamletSegment` (`beamlayout.cpp:1323`,
+  `beamMinLen`) ; `CrossBeamParams::from_style` lit `stemWidth` et
+  `beamMinLen` (`horizontalspacing.cpp:844,856`) ;
+- espacement : `HorizontalSpacing::applyCrossBeamSpacingCorrection`
+  (`horizontalspacing.cpp:844`), `ChordLayout` collisions
+  (`chordlayout.cpp:1920`) et têtes renversées (`:2721`), `minStemDist`
+  (`horizontalspacing.cpp:904-905`) ;
+- lignes supplémentaires : `ChordLayout::updateLedgerLines` /
+  `layoutLedgerLines` (`chordlayout.cpp:1318,1363-1419`,
+  `tlayout.cpp:4592-4605`) : `ledgerLineLength` est l'extension ajoutée de
+  chaque côté de la boîte d'encre de la tête, pas une longueur totale ni un
+  multiplicateur ; `ledgerLineWidth` est l'épaisseur (`tdraw.cpp:2108,2625`,
+  `tlayout.cpp:4598`). Les formes (altérations, silences, lignes d'accord,
+  arpèges, glissandos, ligatures croisées) emploient les mêmes valeurs ;
+- soufflets : `Hairpin::lineWidth` (`dom/hairpin.cpp:68`, `tlayout.cpp:3017`)
+  pour les coins, les lignes et le cercle `niente` ;
+- liaisons : `TDraw::draw(SlurSegment*)` / `draw(TieSegment*)`
+  (`tdraw.cpp:2666,3112`) trace le remplissage avec un contour arrondi de
+  `slurEndWidth` ; `CurvePath::stroke` porte cette largeur, rendue en SVG
+  (`stroke-width`, `stroke-linecap="round"`) et approchée en raster par des
+  bandes le long des deux cubiques. `mid_thickness` reste
+  `slurMidWidth - slurEndWidth`, avec la pente `0,15 sp - endWidth` sous
+  4 sp (`slurtielayout.cpp:3180-3197`) ;
+- parenthèses de tête (§§ 127 et 135) : contour `endPointThickness` 0,05 sp,
+  multiplié par la grandeur propre de l'accord (`parenthesislayout.cpp:475`,
+  `tdraw.cpp:2459`), par le même `CurvePath::stroke`.
+
+**Mesures** (références SVG MuseScore 4.7.4, en espaces de portée ; 1 sp =
+73,89 unités sur `moonlight`/`layout_elements`, 83,33 sur
+`testHairpinDynamics`, 82,68 sur `changevisibility`/`voiceswitching`) :
+
+| Fichier | ligne de portée | hampe | ligne suppl. | soufflet | liaison |
+|---|---|---|---|---|---|
+| `moonlight` 3.01 | 0,0799 → 0,0801 | 0,1301 → 0,1299 | 0,1600 → 0,1602 | — | contour 0,0700 → 0,0703, milieu 0,1598 → 0,1582 |
+| `layout_elements` 3.01 | 0,0799 → 0,0801 | 0,1301 / 0,0909 → 0,1299 / 0,0908 | 0,1600 → 0,1602 | 0,1301 → 0,1299 | contour 0,0700 → 0,0703, milieu 0,1600 → 0,1602 |
+| `testHairpinDynamics` 3.01 | 0,0800 → 0,0801 | 0,1300 → 0,1299 | — | 0,1300 → 0,1299 | — |
+| `changevisibility` 4.00 | 0,1099 → 0,1104 | 0,1000 / 0,0700 → 0,0996 / 0,0693 | — | — | (référence 0,0500 ; notre fichier ne dessine pas cette liaison, antérieur) |
+| `voiceswitching` 4.50 | 0,1099 → 0,1104 | 0,1000 → 0,0996 | — | — | — |
+
+La longueur des lignes supplémentaires est exacte : sur `moonlight`, la
+largeur totale de la ligne (tête 1,300 sp + 2 × 0,380 sp) mesure 2109/1024
+= 2,060 sp, la référence 153,4/73,89 = 2,076 sp, l'écart venant de la
+largeur de tête Leland (1,317 sp dans la référence). Une hampe montante a
+maintenant son bord droit sur le bord droit de la tête.
+
+- Extrémités des ligatures : `BeamTremoloLayout::chordBeamAnchorX`
+  (`beamtremololayout.cpp:1293-1342`) distingue `Start` (bord gauche de la
+  hampe : `stemPosX - w` en montante, `stemPosX` en descendante) et `End`
+  (bord droit : `stemPosX` en montante, `stemPosX + w` en descendante) ; un
+  silence ou un accord sans hampe n'ajoute aucune largeur (`:1298-1305`).
+  `layout::beam_anchor_x` porte cette règle unique pour le début et la fin
+  des segments (`plan_beams`, `cross_staff::plan_between`) et pour
+  `createBeamletSegment` (`beamlayout.cpp:1316-1325`, un beamlet arrière
+  part de `End`). Les ligatures de petites notes (`grace_beams.rs`) et les
+  trémolos à deux accords (`tremolos::anchor_x`) distinguaient déjà les
+  deux bords.
+
+- Liaisons de prolongation : `tieEndWidth` et `tieMidWidth`
+  (`styledef.cpp:566-567`, lus par `dom/tie.cpp:209-217`) sont distincts de
+  `slurEndWidth`/`slurMidWidth` à partir de la version 430 ; avant, les clés
+  de liaison d'expression s'appliquent aux deux (`style/style.cpp:438-453`,
+  `read4xx/style.rs` et `read302/credits.rs`). Défauts 4.7.4 0,05/0,21 sp ;
+  hérités v1-v3 0,07/0,15 sp et v302 0,07/0,21 sp. `curves::curve_widths`
+  choisit le couple selon `CurveKind`, utilisé par `shape`,
+  `mid_thickness` et `slur_collisions`.
+
+**Limites et garde-fou** : le fixe de l'alignement des hampes
+(`tlayout.cpp:5143-5215`, signalé comme limite au § 117) change
+nécessairement les SVG des fichiers 4.x `changevisibility` et
+`voiceswitching` : les différences avec la sortie antérieure sont les 13
+hampes et crochets décalés d'une demi-épaisseur, les ligatures qui en
+découlent, une altération de `changevisibility` et 59 nœuds `Tuplet` de
+`voiceswitching` (positions centrées sur la hampe) ; leurs épaisseurs de
+trait, elles, restent exactement celles de 4.7.4. La constante
+`EXPECTED_PAGE0_FNV1A` est caduque pour la même raison (non modifiée ici).
+Les valeurs sont arrondies au 1/1024 sp le plus proche (0,12 sp → 123).
+`EXPECTED_PAGE0_FNV1A` et les références ne sont pas touchées. Tests :
+`style_strokes.rs` (fichier 3.x, fichier 4.x, `<Style>` explicite, portée
+réduite, lignes supplémentaires, ligatures, soufflet, liaison) ;
+`hairpins.rs` et `slur_collisions.rs` mis à jour pour le 1/1024 de
+`hairpinLineWidth` et le champ `stroke`.
+
+## 135. Têtes de note entre parenthèses (`engrave-note-parentheses`, 2026-12-25)
+
+**Règle et sources** (`src/engraving/rendering/score/parenthesislayout.cpp:65-87, 89-172, 280-334, 443-475, 546-572`, `rendering/paddingtable.cpp:300-345`, `rendering/score/horizontalspacing.cpp:1216-1283, 1614-1648, 1700-1724`, `engraving/dom/chord.cpp:81-104, 1301-1325`, `editing/editchord.cpp:37-56, 187-224`, `rw/read410/tread.cpp:3369-3374`, `rw/read400/tread.cpp:3125-3130`, `rw/read206/read206.cpp:1136-1141` de MuseScore Studio 4.7.4). Code : nouveau `crates/scoretk-engrave/src/parenthesis.rs` (commun avec la note auxiliaire des trilles déplacé depuis `trill_cue_note.rs`, sans copie ni changement de son rendu), câblage `atoms.rs`, `layout.rs`, `side_shapes.rs`, `omitted.rs` ; tests `crates/scoretk-engrave/tests/note_parentheses.rs`. — Lecture : les quatre lecteurs remplissent `Note::parentheses` (`read302/chord.rs` pour 2.x via `read206` et 3.x, `read4xx/mod.rs:1929-1934` pour 4.x, `scoretk-musicxml-import/src/pass2.rs:1438-1445` pour `<notehead parentheses="yes">`) et un seul des deux `<Symbol>` suffit (`starts_with("noteheadParenthesis")`), vérifié sur fichiers synthétiques 2.x, 3.x, 4.x et MusicXML. Lecteur 4.6+ incomplet signalé, non corrigé : `<NoteParenGroup>` (`rw/read460/tread.cpp:2560-2561, 3837-3940`) n'est pas lu par `read4xx` ; et la note auxiliaire dans `<Ornament><Chord>` d'un ornement d'accord (témoin `changevisibility.mscx:336`, `rw/read460/tread.cpp:1907-1940` / `tlayout.cpp:4230-4268`) n'est ni lue par `read4xx/notations.rs:108-175` ni portée par `model::Ornament` (seul le trille en `Spanner` l'est) : les exports en dépendent.
+
+- **Groupement.** `Chord::noteParentheses()` contient un `NoteParenthesisInfo` par groupe ; chaque `<Symbol> noteheadParenthesisLeft/Right` d'une note appelle `setParenthesesMode(BOTH)` puis `EditChord::addChordParentheses(chord, {note})`, soit **une paire par note parenthésée**, pas une paire commune aux notes voisines. `mscore` 4.7.4 sur un accord de deux notes voisines à `<Symbol>` (C4–E4 ou C5–E5) trace bien quatre chemins `Parenthesis` (deux paires) ; la paire de la note à ligne supplémentaire s'élargit d'elle-même car la forme parente contient la ligne supplémentaire, et celle de l'autre note reste étroite (`getParentShape` retire les hampes/crochets/arpegès/accords entre crochets/parenthèses mais garde notes, points, altérations et lignes supplémentaires ; `getNoteShape` retire altération, points, parenthèses et laissez-vibrer pour la hauteur). Le pivot ne porte pas le groupement `<NoteParenGroup>`, donc une seule paire par note.
+- **Géométrie et tracé.** Pour chaque note visible parenthésée : `startY = haut de la tête − 0,25 sp × mag`, `height = hauteur de la tête + 0,5 sp × mag` (`setChordValues`), `midPointThickness = min(0,2 sp, H^0,33 (sp/sp0)^0,67 mag)` en unités page 1200 dpi et `shoulderWidth = max(0,25 sp mag, 0,2 H^0,95 mag^0,1)` (`createPathAndShape`) ; parenthèse gauche posée par `minHorizontalDistance` contre la forme parente, ajoutée à cette forme, puis parenthèse droite contre l'ensemble ; recentrage des deux lorsque la largeur de la forme parente est inférieure à l'écart interne parenthèse→parenthèse (`paddingtable.cpp:300-345`, double facteur `mag` de `parenthesislayout.cpp:143-146`). Les courbes sont émises comme `ItemKind::Parenthesis` (`Geometry::Curve`) et entrent dans la skyline par `curve_shape::boxes`. Une note cachée (`NoteAtom::hidden`) ne dessine ni ne réserve ses parenthèses (`Note::setVisible` les rend invisibles ; `addToSkyline` faux).
+- **Espacement.** À droite, les boîtes de la parenthèse droite entrent dans `side_shapes::right_parts` (nouveau `Part.kind = Parenthesis`, padding `NoteParenPaddingTable` parenthèse→altération) et dans `ink_right`/`max_ink_right` ; à gauche, `parenthesis::left_rects` est comparé aux formes droites du segment précédent par `side_shapes::distance_paren_left` (padding `m_parenBefore` selon le type précédent, table `NoteParenPaddingTable`), avec la formule `barAccidentalDistance` après barre de mesure hors en-tête. La forme de droite repousse ainsi la note suivante et la barre de fin.
+- **Mesures.** Sur les témoins (sp, origine x = gauche de portée, y = ligne supérieure ; conversion de la référence par l'espacement des lignes) :
+
+  | témoin | élément | référence | nous | écart |
+  |---|---|---:|---:|---:|
+  | `layout_elements` (mesure 4) | parenthèse gauche (x, y) | 85,5692 ; −0,3021 | 85,1719 ; −0,2788 | −0,3973 ; +0,0233 |
+  | | parenthèse droite (x, y) | 87,4853 ; −0,3021 | 87,0713 ; −0,2788 | −0,4140 ; +0,0233 |
+  | | écart parenthèse/tête | 0,2999 / 0,2991 | 0,2969 / 0,2998 | ≤ 0,0030 |
+  | | largeur de la mesure avant/après | 18,7309 | 16,9326 / 16,9326 | −1,7983 (préexistant) |
+  | `copypaste_parts` (page 1) | parenthèses (gauche/droite, x) | 59,5070 / 62,0287 | 59,0859 / 61,6035 | −0,4211 / −0,4252 |
+  | | y | −5,5445 | −5,5444 | +0,0001 |
+  | | écart à la tête auxiliaire | 1,2500 / 0,3610 | 1,2454 / 0,3608 | ≤ 0,005 |
+  | `changevisibility` (page 1) | parenthèses | 2 tracés | 0 | signalé ci-dessus |
+
+  Les écarts x absolus de `layout_elements` et `copypaste_parts` sont le décalage préexistant de notre grille de mesures (tête principale également à −0,40 sp ou −0,42 sp) ; à l'intérieur de la mesure/accord, les parenthèses sont à ≤ 0,08 sp de la référence (position relative à la barre pour `layout_elements`, à la tête auxiliaire pour `copypaste_parts`). `layout_elements` gagne ses deux parenthèses (mesure 4, avant/après : largeur identique, seuls les deux tracés sont ajoutés) ; `moonlight`, `voiceswitching`, `signe-ornements` et `copypaste_parts` restent identiques octet pour octet avec le layout des parenthèses de têtes désactivé.
+- **Tests.** `note_parentheses.rs` (9) : note seule, une note parenthésée dans un accord, deux notes voisines dans un accord (deux paires), deux notes consécutives, altération (dans la paire mais hors hauteur), note pointée (le point reste à l'intérieur), portée réduite à 60 %, note invisible (aucune parenthèse, même page), segment serré repoussé par la parenthèse droite ; `trill_cue_note.rs` (7) et `omitted.rs` (8) passent aussi.
+
+**Limites** : le groupe `<NoteParenGroup>` 4.6+ n'est pas lu et deux notes parenthésées d'un même accord sous ce format seraient traitées comme deux paires si le champ était rempli ; la note auxiliaire dans `<Ornament><Chord>` (témoin `changevisibility`) reste absente faute de champ dans le modèle et de lecture (signalé, non corrigé ici) ; le tracé reste un chemin rempli sans le trait arrondi de largeur 2,89 unités page de MuseScore (même limite que § 125) ; la forme parente réduite aux têtes, points, altérations et lignes supplémentaires omet les paroles, articulations et doigtés ; le recentrage n'est déclenché par aucun témoin (têtes prises en charge plus larges que l'écart interne) ; la formule de barre de mesure n'est appliquée aux parenthèses qu'en l'absence d'en-tête, pour ne pas doubler le décalage préexistant des altérations après en-tête ; les portées réduites gardent la grille x partagée du graveur (les parenthèses suivent l'échelle du staff en largeur/hauteur, mesuré à 0,6).

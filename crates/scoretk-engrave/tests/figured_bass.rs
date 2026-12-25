@@ -42,7 +42,7 @@ fn staff_top(page: &DisplayList) -> i32 {
         })
         .min()
         .expect("staff line")
-        + scoretk_engrave::style::STAFF_LINE_WIDTH / 2
+        + scoretk_engrave::strokes::Strokes::default().staff_line_width / 2
 }
 
 #[test]

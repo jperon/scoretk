@@ -101,7 +101,19 @@ const NEW_KEYS: &[&str] = &[
     "bracketedAccidentalPadding",
     "dotNoteDistance",
     "dotDotDistance",
+    "stemWidth",
+    "staffLineWidth",
+    "ledgerLineWidth",
+    "ledgerLineLength",
+    "beamWidth",
+    "beamMinLen",
+    "hairpinLineWidth",
+    "slurEndWidth",
+    "slurMidWidth",
+    "tieEndWidth",
+    "tieMidWidth",
     "lastSystemFillLimit",
+    "trillAlwaysShowCueNote",
     "smallStaffMag",
     "mmRestNumberPos",
     "mmRestBetweenStaves",
@@ -319,7 +331,19 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.bracketed_accidental_padding_sp = 0.22;
     style.dot_note_distance_sp = 0.6;
     style.dot_dot_distance_sp = 0.7;
+    style.stem_width_sp = 0.12;
+    style.staff_line_width_sp = 0.09;
+    style.ledger_line_width_sp = 0.18;
+    style.ledger_line_length_sp = 0.4;
+    style.beam_width_sp = 0.55;
+    style.beam_min_len_sp = 1.2;
+    style.hairpin_line_width_sp = 0.15;
+    style.slur_end_width_sp = 0.08;
+    style.slur_mid_width_sp = 0.24;
+    style.tie_end_width_sp = 0.07;
+    style.tie_mid_width_sp = 0.27;
     style.last_system_fill_limit = 0.45;
+    style.trill_always_show_cue_note = true;
     style.small_staff_mag = 0.85;
     style.mm_rest_number_pos_sp = -0.75;
     style.mm_rest_between_staves = false;
@@ -505,13 +529,23 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         barline_to_line_start_distance_sp,
         bar_accidental_distance_sp,
         note_bar_distance_sp,
-        ledger_line_length_sp,
         spacing_density,
         measure_spacing,
         accidental_note_distance_sp,
         bracketed_accidental_padding_sp,
         dot_note_distance_sp,
         dot_dot_distance_sp,
+        stem_width_sp,
+        staff_line_width_sp,
+        ledger_line_width_sp,
+        ledger_line_length_sp,
+        beam_width_sp,
+        beam_min_len_sp,
+        hairpin_line_width_sp,
+        slur_end_width_sp,
+        slur_mid_width_sp,
+        tie_end_width_sp,
+        tie_mid_width_sp,
         last_system_fill_limit,
         small_staff_mag,
         mm_rest_number_pos_sp,
@@ -567,6 +601,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         mm_rest_number_mask_h_bar,
         single_measure_mm_rest_use_normal_rest,
         single_measure_mm_rest_show_number,
+        trill_always_show_cue_note,
         enable_indentation_on_first_system,
         measure_number_font_spatium_dependent,
         mm_rest_show_measure_number_range,

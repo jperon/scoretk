@@ -239,12 +239,12 @@ fn a_reduced_staff_keeps_stems_flags_dots_and_accidentals_on_their_heads() {
 #[test]
 fn a_reduced_staff_places_beam_ends_on_its_scaled_stems() {
     let page = render(60);
-    let stems: Vec<i32> = page
+    let stems: Vec<(i32, i32)> = page
         .items
         .iter()
         .filter(|item| item.kind == ItemKind::Stem)
         .filter_map(|item| match item.geometry {
-            Geometry::Rect { x, .. } => Some(x),
+            Geometry::Rect { x, w, .. } => Some((x, x + w)),
             _ => None,
         })
         .collect();
@@ -260,12 +260,16 @@ fn a_reduced_staff_places_beam_ends_on_its_scaled_stems() {
     assert!(!beams.is_empty(), "one primary beam");
     for (left, right) in beams {
         assert!(
-            stems.contains(&left),
-            "left beam end {left} is not on a stem {stems:?}"
+            stems
+                .iter()
+                .any(|&(stem_left, _)| (stem_left - left).abs() <= 1),
+            "left beam end {left} is not on a stem left edge {stems:?}"
         );
         assert!(
-            stems.contains(&right),
-            "right beam end {right} is not on a stem {stems:?}"
+            stems
+                .iter()
+                .any(|&(_, stem_right)| (stem_right - right).abs() <= 1),
+            "right beam end {right} is not on a stem right edge {stems:?}"
         );
     }
 }

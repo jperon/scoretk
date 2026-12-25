@@ -40,8 +40,10 @@ use scoretk_core::model::{ClefType, StyleSettings};
 use crate::accidentals::{glyph_box, glyph_shape, head_offsets, Rect};
 use crate::atoms::{rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
-use crate::side_shapes::{Part, PartKind};
-use crate::style::{HALF_SP, LEDGER_WIDTH, SP, STEM_LENGTH, STEM_WIDTH};
+use crate::parenthesis::{external_paren_padding, ShapeKind};
+use crate::side_shapes::Part;
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP, STEM_LENGTH};
 
 /// `computeVerticalClearance` (`horizontalspacing.cpp:1636-1646`): 0,1 sp
 /// when the second item is an accidental or a parenthesis, 0,2 sp otherwise.
@@ -114,16 +116,6 @@ fn clef_mag(small: bool) -> i32 {
     crate::courtesy::clef_mag(small)
 }
 
-/// `Sid::ledgerLineLength` converted to fixed staff spaces: the style
-/// defaults are 0.38 sp in `legacy-style-defaults-v{1,2,3}.mss:116`,
-/// 0.35 sp in `legacy-style-defaults-v302.mss:129` and 0.33 sp in 4.x
-/// (`styledef.cpp:239`). It widens the LEDGER_LINE shape boxes in
-/// `minHorizontalDistance` and the LEDGER_LINE→CLEF padding row
-/// (`paddingtable.cpp:47-48, 66-74, 117-118`).
-pub(crate) fn ledger_extension(style: &StyleSettings) -> i32 {
-    (style.ledger_line_length_sp * SP as f64).round() as i32
-}
-
 /// Least clef segment x (right edge) clearing `parts`, mirroring
 /// `minHorizontalDistance(prevShape, clefShape)`
 /// (`horizontalspacing.cpp:1216-1283`) through `spaceAgainstPreviousSegments`
@@ -132,8 +124,9 @@ pub(crate) fn from_previous<'a>(
     previous: impl Iterator<Item = (u16, i32, &'a [Part])>,
     clef: &ClefBox,
     small: bool,
-    ledger: i32,
+    style: &StyleSettings,
 ) -> Option<FromPrevious> {
+    let ledger = Strokes::from_style(style).ledger_extension;
     let mag = clef_mag(small);
     let mut best: Option<FromPrevious> = None;
     for (segment, x, parts) in previous {
@@ -144,21 +137,33 @@ pub(crate) fn from_previous<'a>(
             let base_padding = match part.kind {
                 // NOTE/REST/STEM -> CLEF (`paddingtable.cpp:60, 111, 236-246`);
                 // the STEM and REST rows inherit NOTE.
-                PartKind::Head | PartKind::Rest | PartKind::Stem => SP * 4 / 5,
-                PartKind::Hook => SP / 2,
-                PartKind::Dot => SP,
-                PartKind::LedgerLine => (SP * 4 / 5 - ledger / 2).max(SP / 4),
-                PartKind::ChordLine => SP * 35 / 100,
+                ShapeKind::Note | ShapeKind::Rest | ShapeKind::Stem => SP * 4 / 5,
+                ShapeKind::Hook => SP / 2,
+                ShapeKind::NoteDot => SP,
+                ShapeKind::Ledger => (SP * 4 / 5 - ledger / 2).max(SP / 4),
+                ShapeKind::ChordLine => SP * 35 / 100,
                 // `paddingtable.cpp:116-118` leaves ACCIDENTAL→CLEF at the
                 // initial `minPadUnit` 0.1 sp (`:44, 45`).
-                PartKind::Accidental => ABSOLUTE_MIN_PADDING,
+                ShapeKind::Accidental => ABSOLUTE_MIN_PADDING,
+                ShapeKind::Parenthesis => {
+                    external_paren_padding(ShapeKind::Parenthesis, ShapeKind::Clef, style)
+                }
+                // Signs never end a chord or rest segment.
+                ShapeKind::BarLine | ShapeKind::Clef | ShapeKind::KeySig | ShapeKind::TimeSig => {
+                    ABSOLUTE_MIN_PADDING
+                }
             };
             let padding = padded(base_padding, 1024, mag);
+            let clearance = if part.kind == ShapeKind::Parenthesis {
+                ACCIDENTAL_CLEARANCE
+            } else {
+                CLEARANCE
+            };
             for rect in &clef.rects {
                 let intersection =
-                    part.bottom + CLEARANCE > rect.top && part.top < rect.bottom + CLEARANCE;
+                    part.bottom + clearance > rect.top && part.top < rect.bottom + clearance;
                 let zero_width = rect.left == rect.right;
-                let needed = if part.kind == PartKind::Head {
+                let needed = if part.kind == ShapeKind::Note {
                     // `computeNoteKerningType(note, clef)` ->
                     // KERN_UNTIL_RIGHT_EDGE (`:1728-1731`): the padding only
                     // applies when the shapes intersect; otherwise the right
@@ -191,7 +196,7 @@ pub(crate) fn from_previous<'a>(
 /// One element of the left side of a following segment relative to its own x.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LeftPart {
-    pub kind: PartKind,
+    pub kind: ShapeKind,
     pub left: i32,
     /// Right edge; only used for the zero-width collision rule (`:1254`).
     pub right: i32,
@@ -213,7 +218,7 @@ pub(crate) fn following_left_parts(
     events: &[Atom],
     x: i32,
     bracket_padding: i32,
-    ledger_extension: i32,
+    strokes: Strokes,
 ) -> Vec<LeftPart> {
     let mut out = Vec::new();
     for event in events {
@@ -225,7 +230,7 @@ pub(crate) fn following_left_parts(
             let line = if duration == 0 { SP } else { 2 * SP };
             let shape = glyph_box(rest_name(duration)).moved(offset, line);
             out.push(LeftPart {
-                kind: PartKind::Rest,
+                kind: ShapeKind::Rest,
                 left: shape.left,
                 right: shape.right,
                 top: shape.top,
@@ -239,7 +244,7 @@ pub(crate) fn following_left_parts(
         };
         for rect in crate::side_shapes::accidental_rects(event, offset, bracket_padding) {
             out.push(LeftPart {
-                kind: PartKind::Accidental,
+                kind: ShapeKind::Accidental,
                 left: rect.left,
                 right: rect.right,
                 top: rect.top,
@@ -247,13 +252,25 @@ pub(crate) fn following_left_parts(
                 mag: 1024,
             });
         }
-        let head_offsets = head_offsets(chord);
+        // Left notehead parentheses (`ParenthesisLayout::
+        // layoutChordParentheses`, `parenthesislayout.cpp:65-87`).
+        for rect in crate::parenthesis::left_rects(chord, offset) {
+            out.push(LeftPart {
+                kind: ShapeKind::Parenthesis,
+                left: rect.left,
+                right: rect.right,
+                top: rect.top,
+                bottom: rect.bottom,
+                mag: 1024,
+            });
+        }
+        let head_offsets = head_offsets(chord, strokes);
         for (note, &head_x) in chord.notes.iter().zip(&head_offsets) {
             let y = note.line * HALF_SP;
             let head_left = offset + head_x;
             let head_width = width_of(note.head);
             out.push(LeftPart {
-                kind: PartKind::Head,
+                kind: ShapeKind::Note,
                 left: head_left,
                 right: head_left + head_width,
                 top: y - HALF_SP,
@@ -263,11 +280,11 @@ pub(crate) fn following_left_parts(
             for ledger in ledger_lines(note.line) {
                 let y = ledger * HALF_SP;
                 out.push(LeftPart {
-                    kind: PartKind::LedgerLine,
-                    left: head_left - ledger_extension,
-                    right: head_left + head_width + ledger_extension,
-                    top: y - LEDGER_WIDTH / 2,
-                    bottom: y + LEDGER_WIDTH / 2,
+                    kind: ShapeKind::Ledger,
+                    left: head_left - strokes.ledger_extension,
+                    right: head_left + head_width + strokes.ledger_extension,
+                    top: y - strokes.ledger_width / 2,
+                    bottom: y + strokes.ledger_width / 2,
                     mag: 1024,
                 });
             }
@@ -287,7 +304,7 @@ pub(crate) fn following_left_parts(
                     .unwrap_or(offset);
                 let (left, right, top, bottom) = if chord.stem_up {
                     (
-                        head_right - STEM_WIDTH,
+                        head_right - strokes.stem_width,
                         head_right,
                         high * HALF_SP - STEM_LENGTH,
                         low * HALF_SP,
@@ -295,13 +312,13 @@ pub(crate) fn following_left_parts(
                 } else {
                     (
                         offset,
-                        offset + STEM_WIDTH,
+                        offset + strokes.stem_width,
                         high * HALF_SP,
                         low * HALF_SP + STEM_LENGTH,
                     )
                 };
                 out.push(LeftPart {
-                    kind: PartKind::Stem,
+                    kind: ShapeKind::Stem,
                     left,
                     right,
                     top,
@@ -314,7 +331,7 @@ pub(crate) fn following_left_parts(
     // `ChordLayout::appendGraceNotes` (`chordlayout.cpp:2902-2917`) and
     // `Segment::createShape` (`segment.cpp:2701-2713`): before-grace notes
     // belong to the left side of this segment's shape.
-    crate::grace_sides::extend_left_parts(events, x, bracket_padding, &mut out);
+    crate::grace_sides::extend_left_parts(events, x, bracket_padding, strokes, &mut out);
     out
 }
 
@@ -326,33 +343,41 @@ pub(crate) fn to_following(
     small: bool,
     following: &[LeftPart],
     clef_note: i32,
-    ledger: i32,
+    style: &StyleSettings,
 ) -> i32 {
+    let ledger = Strokes::from_style(style).ledger_extension;
     let mag = clef_mag(small);
     let mut distance = 0;
     for part in following {
-        let clearance = if part.kind == PartKind::Accidental {
+        let clearance = if matches!(part.kind, ShapeKind::Accidental | ShapeKind::Parenthesis) {
             ACCIDENTAL_CLEARANCE
         } else {
             CLEARANCE
         };
         let base_padding = match part.kind {
-            PartKind::Head | PartKind::Rest => clef_note,
-            PartKind::Accidental => SP * 3 / 5,
+            ShapeKind::Note | ShapeKind::Rest => clef_note,
+            ShapeKind::Accidental => SP * 3 / 5,
             // `paddingtable.cpp:117-118`: max(clefKeyRightMargin -
             // ledgerLineLength / 2, ledgerPad).
-            PartKind::LedgerLine => (clef_note - ledger / 2).max(SP / 4),
-            PartKind::Stem => 3 * SP / 4,
-            PartKind::ChordLine => SP * 35 / 100,
+            ShapeKind::Ledger => (clef_note - ledger / 2).max(SP / 4),
+            ShapeKind::Stem => 3 * SP / 4,
+            ShapeKind::ChordLine => SP * 35 / 100,
             // CLEF→HOOK and CLEF→NOTEDOT keep the table's 0.1 sp default.
-            PartKind::Hook | PartKind::Dot => SP / 10,
+            ShapeKind::Hook | ShapeKind::NoteDot => SP / 10,
+            ShapeKind::Parenthesis => {
+                external_paren_padding(ShapeKind::Clef, ShapeKind::Parenthesis, style)
+            }
+            // Signs never open a chord or rest segment.
+            ShapeKind::BarLine | ShapeKind::Clef | ShapeKind::KeySig | ShapeKind::TimeSig => {
+                SP / 10
+            }
         };
         let padding = padded(base_padding, mag, part.mag);
         for rect in &clef.rects {
             let intersection =
                 rect.bottom + clearance > part.top && rect.top < part.bottom + clearance;
             let zero_width = rect.left == rect.right || part.left == part.right;
-            let needed = if part.kind == PartKind::Head {
+            let needed = if part.kind == ShapeKind::Note {
                 // `doComputeKerningType(CLEF, NOTE)` -> KERN_UNTIL_RIGHT_EDGE
                 // (`:1715-1716`); every other following element is KERNING.
                 if intersection || zero_width {
@@ -393,7 +418,7 @@ mod tests {
             core::iter::empty(),
             &ClefBox::new("fClef", ClefType::F, true, true),
             true,
-            crate::style::LEDGER_EXTENSION
+            &StyleSettings::for_version(4)
         )
         .is_none());
     }

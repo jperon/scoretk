@@ -39,15 +39,13 @@ use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::hairpins::start_anchor;
 use crate::identity::NoteIdentity;
 use crate::layout::{staff_len, text_descent, text_ink_bounds, text_run_width};
+use crate::strokes::Strokes;
 use crate::style::SP;
 
 /// `glissandoLineWidth` (0.15 sp, `styledef.cpp:1502`).
 const LINE_WIDTH: i32 = SP * 15 / 100;
 /// `lineNoteDist` (`layoutNoteAnchoredLine`): 0.25 sp.
 const NOTE_DISTANCE: i32 = SP / 4;
-/// `ledgerLineWidth` (0.16 sp) as `layoutNoteAnchoredLine` reads it, rounded
-/// down to whole units of an `int`.
-const LEDGER_WIDTH: i32 = SP * 16 / 100;
 /// `glissandoDashLineLen` and `glissandoDashGapLen` (`styledef.cpp:1508-1509`),
 /// in line widths.
 const DASH: i32 = 5;
@@ -187,6 +185,7 @@ pub(crate) struct StaffLines<'a> {
     pub mag: i32,
     pub open_end: i32,
     pub continuation: i32,
+    pub strokes: Strokes,
 }
 
 /// Records the glissando ends of one staff of a system.
@@ -232,7 +231,7 @@ pub(crate) fn collect(out: &DisplayList, staff: &StaffLines<'_>, halves: &mut Ve
         let end = head(out, staff, glissando.end, |shape, top, bottom| {
             // Only the half of the head the line comes to.
             let middle = (top + bottom) / 2;
-            let ledger = staff_len(LEDGER_WIDTH, staff.mag);
+            let ledger = staff_len(staff.strokes.ledger_width, staff.mag);
             let (top, bottom) = match up_down {
                 1 => (middle - ledger, bottom),
                 -1 => (top, middle + ledger),
@@ -543,10 +542,11 @@ fn draw(out: &mut DisplayList, half: &Half, segment: Segment, em: i32) {
     };
     let baseline = -(descender + staff_len(raise, half.mag));
     let mut pen = (length - (right - left)) / 2;
+    let mut first = true;
     for codepoint in text.chars().filter_map(|c| u16::try_from(c).ok()) {
         // The glyphs stay upright, on a slanted baseline.
         let (tx, ty) = at(pen, baseline);
-        out.push(DisplayItem::text_styled(
+        let mut item = DisplayItem::text_styled(
             ItemKind::GlissandoSegment,
             codepoint,
             tx,
@@ -554,7 +554,12 @@ fn draw(out: &mut DisplayList, half: &Half, segment: Segment, em: i32) {
             em,
             false,
             true,
-        ));
+        );
+        if first {
+            item.text_fragment_start = true;
+            first = false;
+        }
+        out.push(item);
         pen += text_run_width(text_of(codepoint).as_str(), em, false, true);
     }
 }

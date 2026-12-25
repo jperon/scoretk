@@ -47,11 +47,12 @@ use crate::atoms::{self, Atom, AtomKind, MeasureAtom};
 use crate::breaking::SystemPlan;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{
-    beam_stem_x, calc_beam_breaks, is_beamlet_before, max_beam_slope, staff_x, DrawnBeam,
-    BEAMLET_LEN, BEAM_DIST, BEAM_WIDTH, MIN_STEM_LENGTHS,
+    beam_anchor_x, beam_stem_x, calc_beam_breaks, is_beamlet_before, max_beam_slope, staff_x,
+    DrawnBeam, BEAM_DIST, MIN_STEM_LENGTHS,
 };
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
+use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
 use crate::PageSpec;
 
@@ -61,6 +62,7 @@ use crate::PageSpec;
 /// cancelled, as `ChordRest::checkStaffMoveValidity`
 /// (`chordrest.cpp:1297-1333`) does.
 pub(crate) fn resolve(score: &Score, staffs: &[StaffInfo], all: &mut [Vec<MeasureAtom>]) {
+    let strokes = Strokes::from_style(&score.engraving.style);
     let mut moved: Vec<(usize, usize, usize)> = Vec::new();
     for (staff, measures) in all.iter_mut().enumerate() {
         for (measure, atom) in measures.iter_mut().enumerate() {
@@ -83,7 +85,7 @@ pub(crate) fn resolve(score: &Score, staffs: &[StaffInfo], all: &mut [Vec<Measur
         }
     }
     respell(all, &moved);
-    collide(all, &moved);
+    collide(all, &moved, strokes);
     restack(score, all, &moved);
 }
 
@@ -206,18 +208,25 @@ fn move_chord(
     if grace {
         return;
     }
-    chord.stem_up = match stem {
-        Some(direction) => direction == scoretk_core::model::StemDirection::Up,
-        None if voices => voice.is_multiple_of(2),
-        None => down_move,
-    };
-    let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
-    let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
     let beamed = beams > 0
         && !matches!(
             beam_mode,
             scoretk_core::model::BeamMode::Auto | scoretk_core::model::BeamMode::None
         );
+    // `ChordLayout::computeUp` (`chordlayout.cpp:1576-1595`): a chord in a
+    // beam takes the beam's direction (`computeUpBeamCase`), already resolved
+    // before spacing by `atoms` (including cross-staff beams, where
+    // `isBelowCrossBeam` decides per chord, `chordrest.cpp:1297-1299`). Only
+    // an unbeamed chord falls back to the move direction here.
+    if !beamed {
+        chord.stem_up = match stem {
+            Some(direction) => direction == scoretk_core::model::StemDirection::Up,
+            None if voices => voice.is_multiple_of(2),
+            None => down_move,
+        };
+    }
+    let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
+    let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
     chord.stem_len = crate::tremolos::stem_length(
         event.tremolo,
         &lines,
@@ -288,7 +297,7 @@ fn walk(all: &[Vec<MeasureAtom>], staff: usize, measure: usize, drawn: bool, sig
 
 /// `layoutChords1` (`chordlayout.cpp:1653-2300`) works on the chords whose
 /// `vStaffIdx` is the staff: the moved ones collide there.
-fn collide(all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)]) {
+fn collide(all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)], strokes: Strokes) {
     // The source of each entry is found again through `staff_move`.
     let mut done: Vec<(usize, usize, u16)> = Vec::new();
     for &(destination, measure, _) in moved {
@@ -345,8 +354,8 @@ fn collide(all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)]) {
                     .collect::<Vec<_>>()
             };
             // The staff's own voices already carry their mutual offsets.
-            let before = atoms::voice_collision_offsets(&chords(&own));
-            let after = atoms::voice_collision_offsets(&chords(&members));
+            let before = atoms::voice_collision_offsets(&chords(&own), strokes);
+            let after = atoms::voice_collision_offsets(&chords(&members), strokes);
             for (position, &(staff, index)) in members.iter().enumerate() {
                 all[staff][measure].events[index].x +=
                     after[position] - before.get(position).copied().unwrap_or(0);
@@ -367,6 +376,43 @@ pub(crate) fn receives(all: &[Vec<MeasureAtom>], staff: usize, first: usize, cou
     })
 }
 
+/// `BeamBase::defaultCrossStaffIdx` (`beambase.cpp:113-117`): the staff
+/// boundary of a beam whose chords have moves in `min..=max`, or `None` when
+/// they all stay on one staff (`Beam::cross()`,
+/// `beamlayout.cpp:228`).
+pub(crate) fn cross_index_bounds(min: i8, max: i8) -> Option<i8> {
+    let sum = i16::from(min) + i16::from(max);
+    (min != max).then(|| (sum + 1).div_euclid(2) as i8)
+}
+
+/// `ChordRest::isBelowCrossBeam` (`chordrest.cpp:1297-1299`) and
+/// `ChordLayout::computeUpBeamCase` (`chordlayout.cpp:1276-1279`): a chord
+/// below a cross beam stems up, one above stems down.
+pub(crate) fn cross_beam_chord_up(staff_move: i8, cross: i8) -> bool {
+    staff_move >= cross
+}
+
+/// The direction `BeamLayout::layout1` (`beamlayout.cpp:237-287`) gives a
+/// beam whose chords carry non-zero moves: an explicit direction wins; a
+/// beam moved entirely to another staff stems toward that move
+/// (`:278-284`); a mixed beam stems down when a chord goes to a lower staff
+/// and up when one goes above (`:242-245`).
+pub(crate) fn beam_up_for_moved(min: i8, max: i8, explicit: Option<bool>) -> Option<bool> {
+    if min == 0 && max == 0 {
+        return None;
+    }
+    if let Some(up) = explicit {
+        return Some(up);
+    }
+    if min == max {
+        return Some(min > 0);
+    }
+    if max > 0 {
+        return Some(false);
+    }
+    Some(true)
+}
+
 /// The direction `Beam::layout1` (`beamlayout.cpp:135-330`) gives a beam with
 /// moved chords and no explicit direction: all moved alike, toward the move;
 /// mixed, down when a chord goes to a lower staff, up when one goes above.
@@ -374,13 +420,7 @@ pub(crate) fn beam_up(events: &[(i32, &Atom)], chords: &[usize]) -> Option<bool>
     let moves = chords.iter().map(|&index| events[index].1.staff_move);
     let min = moves.clone().min()?;
     let max = moves.max()?;
-    if min == 0 && max == 0 {
-        None
-    } else if min == max {
-        Some(min > 0)
-    } else {
-        Some(max <= 0)
-    }
+    beam_up_for_moved(min, max, None)
 }
 
 /// One staff's atoms with every moved chord offset to the staff it is drawn
@@ -519,8 +559,7 @@ fn cross_index(events: &[(i32, &Atom)], chords: &[usize]) -> Option<i8> {
     let moves = chords.iter().map(|&index| events[index].1.staff_move);
     let min = moves.clone().min()?;
     let max = moves.max()?;
-    let sum = i16::from(min) + i16::from(max);
-    (min != max).then(|| (sum + 1).div_euclid(2) as i8)
+    cross_index_bounds(min, max)
 }
 
 /// Whether the beam of these chords runs between two staves.
@@ -573,7 +612,7 @@ fn line_y(events: &[(i32, &Atom)], index: usize, line: i32) -> i32 {
 }
 
 /// `chordBeamAnchorY` (`beamtremololayout.cpp:1344-1366`).
-fn anchor_y(events: &[(i32, &Atom)], member: &Member) -> i32 {
+fn anchor_y(events: &[(i32, &Atom)], member: &Member, strokes: Strokes) -> i32 {
     let event = events[member.index].1;
     let Some(chord) = event.chord.as_ref() else {
         return event.dy;
@@ -590,7 +629,7 @@ fn anchor_y(events: &[(i32, &Atom)], member: &Member) -> i32 {
         true,
     );
     let sign = if member.up { -1 } else { 1 };
-    line_y(events, member.index, member.base) + sign * (length - BEAM_WIDTH / 2)
+    line_y(events, member.index, member.base) + sign * (length - strokes.beam_width / 2)
 }
 
 /// One side of the beam: its outer chords and what its inner ones say of the
@@ -749,6 +788,7 @@ pub(crate) fn plan_between(
     mag: i32,
     items: &mut Vec<DisplayItem>,
     stems: &mut [Option<(bool, i32)>],
+    strokes: Strokes,
 ) -> Option<BeamFloor> {
     let cross = cross_index(events, chords)?;
     let members: Vec<Member> = chords
@@ -762,13 +802,17 @@ pub(crate) fn plan_between(
             beam_up
         }
     };
-    let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up_of(index));
-    let x1 = stem_x(chords[0]);
-    let x2 = stem_x(chords[chords.len() - 1]);
+    let stem_x =
+        |index: usize| beam_stem_x(events[index].0, events[index].1, up_of(index), strokes);
+    let anchor_x = |index: usize, end: bool| {
+        beam_anchor_x(events[index].0, events[index].1, up_of(index), strokes, end)
+    };
+    let x1 = anchor_x(chords[0], false);
+    let x2 = anchor_x(chords[chords.len() - 1], true);
     if x2 <= x1 {
         return None;
     }
-    let segments = segments(events, group, beam_up, &up_of, &stem_x);
+    let segments = segments(events, group, beam_up, &up_of, &anchor_x, strokes);
 
     // The primary beam sits midway between the closest default stem tips of
     // the two sides.
@@ -776,14 +820,14 @@ pub(crate) fn plan_between(
         members
             .iter()
             .filter(move |m| m.up == up)
-            .map(|m| anchor_y(events, m))
+            .map(|m| anchor_y(events, m, strokes))
     };
     let (lowest, highest) = (tips(true).min()?, tips(false).max()?);
     let mut middle = (lowest + highest) / 2;
     // Then centred between the outer beams facing the two chords that decide
     // the staff distance.
     let (above, below) = limiting_chords(events, &members);
-    let floor = beam_floor(events, group, &segments, (above, below), mag);
+    let floor = beam_floor(events, group, &segments, (above, below), mag, strokes);
     if let (Some(above), Some(below)) = (above, below) {
         let outer = |index: usize| {
             let position = group.iter().position(|&i| i == index).unwrap_or(0);
@@ -812,10 +856,10 @@ pub(crate) fn plan_between(
         items.push(DisplayItem::beam(
             ItemKind::Beam,
             staff_x(events[group[segment.from]].0, segment.x1, mag),
-            system_y + beam_y(segment.x1) + segment.offset - BEAM_WIDTH / 2,
+            system_y + beam_y(segment.x1) + segment.offset - strokes.beam_width / 2,
             staff_x(events[group[segment.to]].0, segment.x2, mag),
-            system_y + beam_y(segment.x2) + segment.offset - BEAM_WIDTH / 2,
-            BEAM_WIDTH,
+            system_y + beam_y(segment.x2) + segment.offset - strokes.beam_width / 2,
+            strokes.beam_width,
         ));
     }
 
@@ -848,6 +892,7 @@ fn beam_floor(
     segments: &[Segment],
     limits: (Limit, Limit),
     mag: i32,
+    strokes: Strokes,
 ) -> Option<BeamFloor> {
     let (above, below) = (limits.0?, limits.1?);
     let event = |index: usize| events[index].1;
@@ -857,8 +902,8 @@ fn beam_floor(
     };
     let mut distance = (above.1 - below.1) * mag / 1024;
     if side(above.0) == side(below.0) {
-        let strokes = i32::from(event(above.0).beams.min(event(below.0).beams));
-        distance -= BEAM_WIDTH + (strokes - 1) * BEAM_DIST * mag / 1024;
+        let beam_count = i32::from(event(above.0).beams.min(event(below.0).beams));
+        distance -= strokes.beam_width + (beam_count - 1) * BEAM_DIST * mag / 1024;
     }
     Some(BeamFloor {
         upper: event(above.0).staff_move,
@@ -874,7 +919,8 @@ fn segments(
     group: &[usize],
     beam_up: bool,
     up_of: &dyn Fn(usize) -> bool,
-    stem_x: &dyn Fn(usize) -> i32,
+    anchor_x: &dyn Fn(usize, bool) -> i32,
+    strokes: Strokes,
 ) -> Vec<Segment> {
     let levels = group
         .iter()
@@ -907,11 +953,12 @@ fn segments(
                 // `createBeamletSegment` (`beamlayout.cpp:1316-1375`).
                 let index = group[from];
                 let before = is_beamlet_before(events, group, from, level);
-                let x1 = stem_x(index);
+                // `createBeamletSegment` (`beamlayout.cpp:1316-1325`).
+                let x1 = anchor_x(index, before);
                 let x2 = if before {
-                    x1 - BEAMLET_LEN
+                    x1 - strokes.beam_min_len
                 } else {
-                    x1 + BEAMLET_LEN
+                    x1 + strokes.beam_min_len
                 };
                 let up = up_of(index);
                 let extra = segments
@@ -941,8 +988,8 @@ fn segments(
                     to,
                     level,
                     above: !up,
-                    x1: stem_x(group[from]),
-                    x2: stem_x(group[to]),
+                    x1: anchor_x(group[from], false),
+                    x2: anchor_x(group[to], true),
                     offset: if level == 0 {
                         0
                     } else {

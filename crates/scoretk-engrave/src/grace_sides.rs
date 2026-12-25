@@ -44,7 +44,8 @@ use alloc::vec::Vec;
 use crate::atoms::Atom;
 use crate::clef_spacing::LeftPart;
 use crate::grace::{chord_shapes, Kind, GRACE_MAG};
-use crate::side_shapes::PartKind;
+use crate::parenthesis::ShapeKind;
+use crate::strokes::Strokes;
 
 /// Appends the left-side boxes of every before-grace chord of `events`,
 /// relative to the segment cursor `x`.
@@ -52,6 +53,7 @@ pub(crate) fn extend_left_parts(
     events: &[Atom],
     x: i32,
     bracket_padding: i32,
+    strokes: Strokes,
     out: &mut Vec<LeftPart>,
 ) {
     for event in events {
@@ -72,14 +74,15 @@ pub(crate) fn extend_left_parts(
             GRACE_MAG,
             false,
             bracket_padding,
+            strokes,
             &mut shapes,
         );
         for shape in shapes {
             let kind = match shape.kind {
-                Kind::Head => PartKind::Head,
-                Kind::Accidental => PartKind::Accidental,
-                Kind::Ledger => PartKind::LedgerLine,
-                Kind::Stem => PartKind::Stem,
+                Kind::Head => ShapeKind::Note,
+                Kind::Accidental => ShapeKind::Accidental,
+                Kind::Ledger => ShapeKind::Ledger,
+                Kind::Stem => ShapeKind::Stem,
                 Kind::Hook | Kind::Rest => continue,
             };
             out.push(LeftPart {

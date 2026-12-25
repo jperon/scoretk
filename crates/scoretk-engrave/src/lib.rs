@@ -70,15 +70,18 @@ mod clef;
 mod clef_spacing;
 pub mod courtesy;
 mod credits;
+mod cross_beam_spacing;
 mod cross_staff;
 mod curve_shape;
 pub mod curves;
 pub mod decor;
 mod direction_offset;
 pub mod display;
+mod dot_position;
 mod dynamic_text;
 mod figured_bass;
 mod fingerings;
+mod folded_line_ends;
 mod folded_measures;
 mod frame_margins;
 mod frames;
@@ -113,6 +116,7 @@ pub mod omitted;
 mod open_ends;
 pub mod options;
 mod ornaments;
+mod parenthesis;
 pub mod parts;
 mod rehearsal_mark;
 mod rests;
@@ -127,13 +131,16 @@ mod snapping;
 pub mod spacing;
 pub mod staffs;
 mod start_repeat;
+pub mod strokes;
 pub mod style;
 mod system_header;
 mod text_lines;
+pub mod text_shape;
 mod tie_direction;
 mod timesig;
 mod timetick;
 mod tremolos;
+pub mod trill_cue_note;
 pub mod tuplet;
 mod tuplet_autoplace;
 pub mod vertical;
@@ -485,7 +492,7 @@ mod tests {
             })
             .min()
             .expect("a staff line")
-            + crate::style::STAFF_LINE_WIDTH / 2
+            + crate::strokes::Strokes::default().staff_line_width / 2
     }
 
     fn one_staff_score() -> Score {
@@ -1237,7 +1244,7 @@ mod tests {
             })
             .min()
             .expect("the lower staff of system 2")
-            + crate::style::STAFF_LINE_WIDTH / 2;
+            + crate::strokes::Strokes::default().staff_line_width / 2;
         assert!(
             lower_top > lyric_bottom,
             "the visible lower staff starts at {lower_top}, above lyric ink at {lyric_bottom}"

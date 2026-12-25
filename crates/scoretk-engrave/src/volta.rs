@@ -624,12 +624,10 @@ pub(crate) fn place_system(
                 page.staff_mag,
             );
         }
-        let mut boxes = Vec::new();
-        for item in &items.items {
-            if let Some((x0, y0, x1, y1)) = item.bbox(&items) {
-                boxes.push((x0, y0, x1, y1));
-            }
-        }
+        // `layoutTextLineBaseSegment` adds the whole text block as one box
+        // (`tlayout.cpp:5869,5888`); `text_shape` still returns one box per
+        // `TextFragment` (`textlayout.cpp:300-373`).
+        let boxes = crate::text_shape::boxes(&items.items, &items);
         let axis = autoplace(
             &base,
             &boxes,

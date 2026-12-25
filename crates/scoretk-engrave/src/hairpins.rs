@@ -42,9 +42,10 @@ use scoretk_core::model::{Placement, Score, SegmentType, SpannerType, Tick};
 
 use crate::atoms::MeasureAtom;
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
+use crate::folded_line_ends::hairpin_end_anchor;
 use crate::folded_measures::{
-    atom_containing, atom_covers_span, atom_ending_at_tick, begins_on_system, ends_on_system,
-    folded_chord_anchor, segment_before_anchor,
+    atom_containing, atom_covers_span, atom_ending_at_tick, atom_last_measure, begins_on_system,
+    ends_on_system, folded_chord_anchor, is_folded, segment_before_anchor,
 };
 use crate::hairpin_lines::HairpinLine;
 use crate::hairpin_text::{HairpinText, WedgeTexts};
@@ -59,8 +60,6 @@ const HALF_HEIGHT: i32 = SP * 115 / 200;
 const HALF_CONT_HEIGHT: i32 = SP / 4;
 /// Radius of the `niente` circle: half of 0.6 sp (`tlayout.cpp:2942-2944`).
 const TIP_RADIUS: i32 = SP * 3 / 10;
-/// `hairpinLineWidth` (0.12 sp).
-const LINE_WIDTH: i32 = SP * 12 / 100;
 /// `hairpinMinDistance` (`styledef.cpp:1962`, 0.7 sp).
 const MIN_DISTANCE: i32 = SP * 7 / 10;
 
@@ -134,6 +133,9 @@ pub struct HairpinAtom {
     /// (`findStartDynamicOrExpression`, `findEndDynamicOrExpression`).
     pub snap_start: Option<(usize, u16)>,
     pub snap_end: Option<(usize, u16)>,
+    /// The end is the first chord/rest of the atom following a folded
+    /// multi-measure rest (`Hairpin::linePos`, `dom/hairpin.cpp:802-825`).
+    pub folded_mmrest_end: bool,
 }
 
 impl HairpinAtom {
@@ -171,9 +173,12 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         let Some(start) = start_anchor_in(score, atoms, spanner.start.tick) else {
             continue;
         };
-        let Some(end) = end_anchor_in(score, atoms, spanner.end.tick) else {
+        let Some(end) = hairpin_end_anchor(score, atoms, spanner.start.tick, spanner.end.tick)
+        else {
             continue;
         };
+        let folded_mmrest_end = atom_ending_at_tick(atoms, score, spanner.end.tick)
+            .is_some_and(|index| is_folded(&atoms[index]));
         let hairpin = HairpinAtom {
             id,
             crescendo: kind == scoretk_core::model::HairpinType::Crescendo,
@@ -188,6 +193,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             snap_end: (spanner.end.tick != spanner.start.tick)
                 .then(|| segment_at(score, spanner.end.tick))
                 .flatten(),
+            folded_mmrest_end,
         };
         id += 1;
         for atom in atoms.iter_mut() {
@@ -285,11 +291,10 @@ fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
         .then_some((anchor.measure, segment))
 }
 
-/// `Hairpin::linePos(Grip::END)` (`hairpin.cpp:802-825`): a hairpin ending
-/// on a measure boundary ends on the bar line before it. An end inside a
-/// folded rest resolves like `Spanner::endSegment` (`dom/spanner.cpp:1101-
-/// 1130`) to the folded measure's first rest, but only at the end of the
-/// displayed atom, not at an interior source-measure boundary.
+/// Legacy end anchor (`Hairpin::linePos`, `hairpin.cpp:802-825`) kept as the
+/// fallback of the per-family resolvers in [`crate::folded_line_ends`]: a
+/// line ending on a measure boundary ends on the bar line before it; an end
+/// inside a folded rest resolves to the folded measure's first rest.
 pub(crate) fn end_anchor_in(
     score: &Score,
     atoms: &[MeasureAtom],
@@ -402,6 +407,9 @@ pub(crate) fn place_system(
     skyline: &Skyline,
     attached: &[Attached],
 ) -> Vec<DrawnHairpin> {
+    // `Hairpin::lineWidth` (`dom/hairpin.cpp:68`): `hairpinLineWidth` from
+    // the score style (`tlayout.cpp:3017`).
+    let line_width = page.spec.strokes.hairpin_line_width;
     let mut drawn = Vec::new();
     let mut hairpins: Vec<HairpinAtom> = Vec::new();
     for atom in page.atoms {
@@ -418,13 +426,35 @@ pub(crate) fn place_system(
             break;
         };
         let begins = begins_on_system(first, hairpin.start.measure);
-        let ends = ends_on_system(last, hairpin.end.measure);
+        // The folded multi-measure rest ends this system while the resolved
+        // end anchor (first chord/rest of the next atom) lies on the next
+        // system. Measured against MuseScore 4.7.4: the single segment stays
+        // on the system of the folded rest (`layoutSystemSLine` uses SINGLE
+        // when `tick2() == etick`, `tlayout.cpp:6599-6617`), with the
+        // one-spatium minimum of the wedge (`layoutHairpinSegment`), and
+        // nothing is drawn on the following system (`:6662-6670` with
+        // `len = max(0, p2.x - x1) <= 0`).
+        let cross_mm_end = hairpin.folded_mmrest_end
+            && hairpin.end.segment.is_some()
+            && is_folded(last)
+            && atom_last_measure(last).saturating_add(1) == hairpin.end.measure
+            && !ends_on_system(last, hairpin.end.measure);
+        if hairpin.folded_mmrest_end
+            && !begins
+            && hairpin.end.segment.is_some()
+            && hairpin.end.measure == first.ordinal
+        {
+            continue;
+        }
+        let ends = ends_on_system(last, hairpin.end.measure) || cross_mm_end;
         let x = if begins {
             page.x(hairpin.start)
         } else {
             Some(page.continuation_x)
         };
-        let end = if ends {
+        let end = if cross_mm_end {
+            x
+        } else if ends {
             page.end_x(hairpin.end)
         } else {
             Some(page.open_end_x())
@@ -517,9 +547,9 @@ pub(crate) fn place_system(
         let radius = if tip { TIP_RADIUS } else { 0 };
         // `autoplaceSpannerSegment`: the segment's whole box is pushed away
         // from the staff until it clears the skyline by the minimum distance.
-        let half = start_half.max(end_half).max(texts.half_height) + LINE_WIDTH / 2;
+        let half = start_half.max(end_half).max(texts.half_height) + line_width / 2;
         let (ascent, descent) = hairpin.line.as_ref().map_or((half, half), |l| {
-            l.extent(page.spec, LINE_WIDTH, begins, ends)
+            l.extent(page.spec, line_width, begins, ends)
         });
         let line = if above {
             skyline
@@ -532,7 +562,7 @@ pub(crate) fn place_system(
                 .max_at(x, right, 0)
                 .map_or(line, |bottom| line.max(bottom + MIN_DISTANCE + ascent))
         };
-        let centre = page.y + line - LINE_WIDTH / 2;
+        let centre = page.y + line - line_width / 2;
         let measure = if begins {
             hairpin.start.measure
         } else {
@@ -548,7 +578,7 @@ pub(crate) fn place_system(
                 (x, end),
                 page.y + line,
                 (begins, ends),
-                LINE_WIDTH,
+                line_width,
                 page.staff_mag,
             );
             drawn.push(DrawnHairpin {
@@ -577,7 +607,7 @@ pub(crate) fn place_system(
                 centre + side * start_half,
                 to,
                 centre + side * end_half,
-                LINE_WIDTH,
+                line_width,
             ));
         }
         if tip {
@@ -586,7 +616,12 @@ pub(crate) fn place_system(
             } else {
                 end - tip_width / 2
             };
-            push_circle(out, (middle, centre + LINE_WIDTH / 2), page.staff_mag);
+            push_circle(
+                out,
+                (middle, centre + line_width / 2),
+                page.staff_mag,
+                line_width,
+            );
         }
         drawn.push(DrawnHairpin {
             id: hairpin.id,
@@ -602,10 +637,10 @@ pub(crate) fn place_system(
 
 /// The `niente` circle (`drawEllipse` with the line's pen, `tdraw.cpp:1908`)
 /// as four overlapping half rings, the display list having no circle.
-fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32) {
+fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32, width: i32) {
     // A cubic reaches 3/4 of its control height: 4/3 of the half axis.
-    let outer = TIP_RADIUS + LINE_WIDTH / 2;
-    let inner = TIP_RADIUS - LINE_WIDTH / 2;
+    let outer = TIP_RADIUS + width / 2;
+    let inner = TIP_RADIUS - width / 2;
     for (along, across) in [((1, 0), (0, 1)), ((0, 1), (1, 0))] {
         for side in [-1, 1] {
             // `u` runs along the chord, `v` bulges out of it.
@@ -626,6 +661,7 @@ fn push_circle(out: &mut DisplayList, centre: (i32, i32), mag: i32) {
                     c2: point(outer, high),
                     back1: point(-inner, low),
                     back2: point(inner, low),
+                    stroke: 0,
                 },
             ));
         }
