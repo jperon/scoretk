@@ -1014,9 +1014,11 @@ mod tests {
                 accidental_bracket: Default::default(),
                 accidental_x: None,
                 id: NoteIdentity::default(),
+                parentheses: false,
                 dot_offset: 0,
             }],
             shared_head: false,
+            note_parens: Vec::new(),
         });
         atom.voice = 0;
         atom.beams = beams;

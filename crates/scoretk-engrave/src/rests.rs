@@ -1170,6 +1170,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         Atom {
@@ -1181,6 +1182,7 @@ mod tests {
                 stem_len: 7 * HALF_SP,
                 notes: vec![note(2), note(6)],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         }
