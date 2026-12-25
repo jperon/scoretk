@@ -7926,3 +7926,113 @@ Limites :
   la ligne ; un accord avec arpège utilise l'extension gauche de l'arpège.
 - Les tests sont dans `crates/scoretk-engrave/tests/chord_lines.rs` (quatre
   directions, écart avec le point, ligne supplémentaire, place prise).
+
+## 126. Fins de lignes sur un silence de plusieurs mesures (engrave-mmrest-line-ends, 2026-12-25)
+
+Résolution des fins de soufflet, pédale, trille et ottava quand le tick de
+fin tombe dans un silence multi-mesures replié ou exactement à sa fin. Code
+dans `crates/scoretk-engrave/src/folded_line_ends.rs` (nouveau fichier,
+portage de `dom/spanner.cpp:1101-1130`, `dom/utils.cpp:158-190`,
+`dom/hairpin.cpp:802-825`, `dom/pedal.cpp:299-318`, `dom/trill.cpp:266-335`,
+`dom/ottava.cpp:430-462`), câblage dans `hairpins.rs` et `lines.rs` ;
+`end_anchor_in` ne sert plus qu'aux replis des familles.
+
+- **Règle commune.** `Spanner::endSegment` passe par
+  `Score::tick2segment` (`dom/utils.cpp:158-190`) : avec un silence replié,
+  un tick intérieur (ou sur sa borne de début) est forcé au tick de début du
+  MMRest (`if (m && m->isMMRest() && tick != m->endTick()) tick = m->tick()`),
+  tandis que le tick de fin de l'atome replié reste la mesure suivante.
+- **Soufflet** (`dom/hairpin.cpp:802-825`). `prev1(SegmentType::EndBarLine)`
+  n'est retenu que s'il est au même tick, puis −1 sp.
+  - Fin intérieure au silence replié (ou à sa borne de début) : le segment
+    forcé au début du silence est le silence lui-même, `prev1` retient la
+    barre de fin de l'atome précédent (`bar_before_atom`).
+  - Fin au tick de fin du silence replié : `endSegment` est le premier
+    accord/silence de l'atome suivant ; `prev1` (et non `prev1MM`) parcourt
+    les mesures sous-jacentes dont la dernière barre a été déplacée dans le
+    silence replié (`measurelayout.cpp:243-275`) : aucune barre à ce tick,
+    le segment reste l'accord suivant, d'où `x = accord suivant − 1 sp`.
+    Ancre = premier segment `ChordRest` de l'atome suivant.
+- **Pédale** (`dom/pedal.cpp:299-318`). Quand le segment de fin a
+  `rtick() == 0`, `prev1(EndBarLine)` est retenu sans test de tick. Fin
+  intérieure et fin au tick de fin du silence replié tombent toutes deux sur
+  un début de mesure et remontent à la barre qui précède le silence (même
+  ancre que le cas intérieur). Le cas crochet 45° + pédale suivante
+  (`:287-297`), qui reste sur le segment de fin sans remontée, n'est pas
+  touché ; les reculs 0,75 / 1,25 sp existants s'appliquent tels quels.
+- **Trille** (`dom/trill.cpp:266-335`). `prev1MM()` est suivi tant que les
+  segments partagent le tick. Fin intérieure : depuis le premier silence du
+  MMRest, `prev1MM()` atteint la barre de la mesure affichée précédente au
+  même tick (barre de fin de l'atome précédent). Fin au tick de fin du
+  silence replié : `prev1MM()` atteint la barre de fin du silence replié
+  lui-même (comportement déjà juste, conservé).
+- **Ottava** (`dom/ottava.cpp:430-462`). `endElement()` est
+  `Score::findChordRestEndingBeforeTickInStaff` (`dom/score.cpp:4588-4648`),
+  qui renvoie le silence replié quand le tick est strictement après son
+  début et au plus son tick de fin (`:4610-4619`). Si le dernier
+  accord/silence couvert par l'ottava est ce silence replié, le segment de
+  fin ne dessine que le texte : ni ligne ni crochet. Le test final
+  `from <= end` existant omet déjà la ligne quand le texte laisse trop peu
+  de place ; `LineAtom::text_only` force cette omission, uniquement sur le
+  segment où l'ottava se termine (les segments ouverts antérieurs gardent
+  leur ligne). Pourquoi la coordonnée `x` de fin tombe avant le texte n'est
+  pas établi : la lecture de `Ottava::linePos` et de
+  `layoutTextLineBaseSegment` (`tlayout.cpp:5921-5924`, garde « don't draw
+  backwards lines (or hooks) ») ne permet pas de conclure, la règle
+  « dernier accord/silence = silence replié → texte seul » est donc
+  **mesurée, non prouvée** sur les références MuseScore 4.7.4.
+- **Ligne commençant dans le silence replié (`fromMM`).** Quand la fin
+  recalculée précède le début (même atome replié), la résolution retombe
+  sur l'ancre actuelle ; le rendu mesuré juste est conservé. S'il n'y a pas
+  d'atome précédent, même repli.
+- **Système.** Une fin intérieure ancrée sur la barre de l'atome précédent
+  n'attache plus la ligne aux atomes du système suivant : elle se termine
+  sur le système de l'atome précédent et rien n'est dessiné sur le suivant
+  pour soufflet, pédale et trille. Pour un soufflet finissant à la fin du
+  silence replié alors que l'atome suivant est sur un autre système,
+  MuseScore 4.7.4 mesure un seul segment d'un spatium sur le système du
+  silence replié et rien sur le suivant : `layoutSystemSLine`
+  (`tlayout.cpp:6599-6670`) garde un segment `SINGLE` quand
+  `tick2() == etick` et le segment `END` suivant a une longueur nulle. Le
+  soufflet est marqué `folded_mmrest_end` et suit ce rendu mesuré.
+- **Mesures sur les témoins** (`v_{h,p,o,w,t}_*.mscx`, N N R R R R R N N avec
+  les cinq silences repliés, x de fin en sp depuis le bord gauche de portée,
+  réf MuseScore 4.7.4 / sortie avant / après) :
+  - soufflet : noteEnd 39,27 / 39,27 / 39,27 ; inside 39,27 / 40,70 /
+    39,27 ; mmEnd 63,54 / 62,08 / 63,51 ; after 78,9 / 78,92 / 78,92 ;
+    fromMM 41,7→42,7 et fromMMout 41,7→78,9 inchangés ;
+  - pédale : noteEnd 39,52 / 39,52 / 39,52 ; inside 39,52 / 40,95 /
+    39,52 ; mmEnd 39,52 / 62,33 / 39,52 ; after 79,15 / 79,17 / 79,17 ;
+    fromMM et fromMMout inchangés ;
+  - trille : noteEnd 39,77 / 39,75 / 39,75 ; inside 39,77 / 40,63 /
+    39,75 ; mmEnd 61,78 / 61,75 / 61,75 ; after 79,4 / 79,34 / 79,34 ;
+    fromMM et fromMMout inchangés ;
+  - ottava : noteEnd 27,31 / 27,35 / 27,35 ; inside texte seul (fin 9,25)
+    / ligne jusqu'à 27,35 / texte seul (fin 9,25) ; mmEnd texte seul (9,25)
+    / ligne jusqu'à 62,83 / texte seul (9,25) ; after 66,93 / 67,0 / 67,0 ;
+    fromMM et fromMMout inchangés ;
+  - ligne de texte : inchangée (contrôle, `visual_end_anchor`).
+- **Non-régression.** SVG identique octet pour octet avant/après sur
+  `tests/corpus/v3/{moonlight,layout_elements,testHairpinDynamics}.mscx` et
+  `tests/corpus/v4/{copypaste_parts,repeat66}.mscx` (toutes les pages).
+  Tests : nouveaux `crates/scoretk-engrave/tests/mmrest_line_ends.rs`
+  (inside, mmEnd et contrôle noteEnd/after pour les quatre familles,
+  `fromMM`, changement de système avant le silence et fin du soufflet sur un
+  autre système) ; `mmrest_spans.rs` mis à jour pour la règle intérieure.
+
+Limites :
+
+- La règle ottava « dernier accord/silence = silence replié → texte seul »
+  est mesurée sur 4.7.4, la cause exacte de `x` avant le texte n'est pas
+  prouvée (voir ci-dessus).
+- Un saut de ligne forcé avant le silence fait diverger le rendu mesuré de
+  `mscore` 4.7.4 pour soufflet, pédale et trille : la référence prolonge la
+  ligne sur le système suivant (coordonnées de fin d'un autre système
+  réutilisées par `layoutSystemSLine`), alors que nous suivons la règle
+  d'ancrage demandée (fin sur le système précédent, rien sur le suivant).
+  L'ottava garde son texte seul sur le dernier système, comme la référence.
+- Le soufflet finissant à la fin d'un silence replié suivi d'un autre
+  système reproduit le segment d'un spatium mesuré sur 4.7.4 ; le cas d'une
+  ligne commençant avant le système du silence replié n'est pas mesuré.
+- Les familles non citées (lignes de texte, volta) gardent leur résolution
+  existante ; `text_lines.rs` conserve son absence d'ancre `TimeTick`.
