@@ -195,6 +195,10 @@ const NEW_KEYS: &[&str] = &[
     "pageNumberFontSpatiumDependent",
     "pageNumberOffset",
     "staffHeaderFooterPadding",
+    "stemSlashPosition",
+    "stemSlashAngle",
+    "stemSlashThickness",
+    "useStraightNoteFlags",
 ];
 
 fn lire(mscx: &[u8]) -> Score {
@@ -424,6 +428,10 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.page_number_offset_x_mm = 0.1;
     style.page_number_offset_y_mm = 2.0;
     style.staff_header_footer_padding_sp = 1.5;
+    style.stem_slash_position_sp = 1.5;
+    style.stem_slash_angle_deg = 35.0;
+    style.stem_slash_thickness_sp = 0.2;
+    style.use_straight_note_flags = true;
 }
 
 #[test]
@@ -557,6 +565,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         page_number_offset_x_mm,
         page_number_offset_y_mm,
         staff_header_footer_padding_sp,
+        stem_slash_position_sp,
+        stem_slash_angle_deg,
+        stem_slash_thickness_sp,
     );
     same_eq!(
         avant,
@@ -582,6 +593,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         volta_align_end_left_of_barline,
         keysig_naturals,
         keysig_show_naturals_changing_sharps_flats,
+        use_straight_note_flags,
         show_measure_number,
         show_measure_number_one,
         measure_number_interval,

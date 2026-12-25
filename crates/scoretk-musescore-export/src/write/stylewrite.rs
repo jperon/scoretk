@@ -841,6 +841,32 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         defaults.staff_text_pos_below_sp,
     );
 
+    // Stem slash and note-flag style (`styledef.cpp:216,240-242`).
+    number_if_changed(
+        xml,
+        "stemSlashPosition",
+        style.stem_slash_position_sp,
+        defaults.stem_slash_position_sp,
+    );
+    number_if_changed(
+        xml,
+        "stemSlashAngle",
+        style.stem_slash_angle_deg,
+        defaults.stem_slash_angle_deg,
+    );
+    number_if_changed(
+        xml,
+        "stemSlashThickness",
+        style.stem_slash_thickness_sp,
+        defaults.stem_slash_thickness_sp,
+    );
+    bool_if_changed(
+        xml,
+        "useStraightNoteFlags",
+        style.use_straight_note_flags,
+        defaults.use_straight_note_flags,
+    );
+
     // Header/footer/copyright/page-number styles (`style_header_footer.rs`).
     super::style_header_footer::write_header_footer_properties(xml, style);
 

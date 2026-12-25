@@ -599,6 +599,16 @@ pub struct StyleSettings {
     pub bracketed_accidental_padding_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
+    /// `Sid::stemSlashPosition` (2.0 sp, `styledef.cpp:240`): distance of
+    /// the stem-slash start below the stem tip (for an up stem).
+    pub stem_slash_position_sp: f64,
+    /// `Sid::stemSlashAngle` (40 degrees, `styledef.cpp:241`).
+    pub stem_slash_angle_deg: f64,
+    /// `Sid::stemSlashThickness` (0.125 sp, `styledef.cpp:242`).
+    pub stem_slash_thickness_sp: f64,
+    /// `Sid::useStraightNoteFlags` (false by default, `styledef.cpp:216`):
+    /// straight flags shorten the stem-slash hang (`tlayout.cpp:5245-5246`).
+    pub use_straight_note_flags: bool,
 }
 
 impl StyleSettings {
@@ -881,6 +891,11 @@ impl StyleSettings {
             bracketed_accidental_padding_sp: 0.175,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
+            // 4.7.4 defaults (`engraving/style/styledef.cpp:216,240-242`).
+            stem_slash_position_sp: 2.0,
+            stem_slash_angle_deg: 40.0,
+            stem_slash_thickness_sp: 0.125,
+            use_straight_note_flags: false,
         }
     }
 
@@ -1308,6 +1323,19 @@ impl StyleSettings {
             }
             "dotNoteDistance" => Self::set_positive(&mut self.dot_note_distance_sp, value),
             "dotDotDistance" => Self::set_positive(&mut self.dot_dot_distance_sp, value),
+            // Stem slash and note-flag style (`styledef.cpp:216,240-242`).
+            "stemSlashPosition" => {
+                Self::set_positive(&mut self.stem_slash_position_sp, value);
+            }
+            "stemSlashAngle" => {
+                Self::set_number(&mut self.stem_slash_angle_deg, value);
+            }
+            "stemSlashThickness" => {
+                Self::set_positive(&mut self.stem_slash_thickness_sp, value);
+            }
+            "useStraightNoteFlags" => {
+                self.use_straight_note_flags = flag(value);
+            }
             _ => {}
         }
     }
