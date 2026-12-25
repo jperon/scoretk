@@ -8733,9 +8733,12 @@ sa règle verticale particulière (`1.5 sp`) n'est donc pas appliquée.
 décision dans `src/repeated_clef.rs::draws_repeated_clef`) : une clef répétée
 est dessinée quand son segment est de type `SegmentType::Clef`, que son tick
 est strictement après le début de la mesure (`segment.tick >
-measure.start_tick`, donc à l'intérieur ou à la fin de la mesure) et que la
-partition vient de MuseScore (`ScoreMetadata::msc_version` non vide, avec le
-repli de provenance décrit ci-dessous). Aucune règle C++ ne compare une clef à
+measure.start_tick`, donc à l'intérieur ou à la fin de la mesure) et que
+`score.engraving.draw_repeated_clefs` est vrai. Ce booléen de la couche de
+gravure (`crates/scoretk-core/src/model/layers.rs`) vaut `false` par défaut ;
+seuls les lecteurs MuseScore (`read206`, `read302/mod.rs`, `read4xx`, au même
+endroit que l'affectation du style, donc pour toute entrée y compris une
+partie ou un extrait) le mettent à `true`. Aucune règle C++ ne compare une clef à
 la précédente : `MeasureLayout::setClefSegVisibility`
 (`measurelayout.cpp:1751-1809`) ne cache la clef de fin de mesure qu'à la
 dernière mesure, avant un saut de section ou quand le rappel est refusé ;
@@ -8761,19 +8764,16 @@ est maintenue. Une vraie clef différente (par exemple G puis F) reste
 dessinée en fin de mesure précédente. `scoretk-musicxml-import/src/pass2.rs:
 1258-1264` garde le placement MuseScore (le changer modifierait les exports).
 
-**Provenance et écart vérifié sur les lecteurs** : les lecteurs MuseScore ne
-remplissent pas toujours `metadata.msc_version` : `read302` et `read4xx` ne le
-lisent que depuis un `<metaTag name="mscVersion">` présent,
-`read206` délègue au même lecteur ; 54 des 56 `.mscx` du corpus n'ont pas ce
-metaTag (dont `moonlight.mscx`). Le lecteur Capella, lui, le remplit avec
-`encodingSoftware` ; le lecteur MusicXML le remplit si un
-`<miscellaneous-field name="mscVersion">` est présent. Pour garder la règle
-sur les partitions MuseScore sans toucher aux lecteurs ni aux exports,
-`draws_repeated_clef` teste donc `!msc_version.is_empty()` ou, à défaut, le
-`platform` par défaut de MuseScore (`Linux`, vide seulement quand le lecteur
-MusicXML ne trouve aucun `<miscellaneous-field name="platform">`). Limite :
-un MusicXML exporté par MuseScore qui porte ce champ `platform` est traité
-comme une partition MuseScore.
+**Provenance** : les lecteurs MuseScore ne remplissent `metadata.msc_version`
+que depuis un `<metaTag name="mscVersion">` optionnel (54 des 56 `.mscx` du
+corpus n'en ont pas, dont `moonlight.mscx`) ; le lecteur Capella le remplit
+avec `encodingSoftware` et le lecteur MusicXML avec un
+`miscellaneous-field mscVersion`. Le champ explicite
+`Engraving::draw_repeated_clefs` remplace donc toute heuristique sur les
+métadonnées : les autres lecteurs le laissent à `false`. Aucune copie ou
+transformation de `Score` ne le perd : le graveur emprunte la partition
+(`parts.rs` ne copie que les noms de parties, les plages et la transposition
+s'appliquent aux mêmes atomes), et `read206` passe par `read302`.
 
 **Témoin `moonlight.mscx`** : la clef G répétée de la mesure 22 est toujours
 dessinée (page 2 inchangée par rapport à l'état de la branche) en petite
@@ -8807,14 +8807,16 @@ portée du haut.
 Nouveaux tests : `crates/scoretk-engrave/tests/repeated_clef.rs` (clef
 répétée en fin de mesure, au milieu, au début non dessinée, fin de partition,
 saut de section, rappel refusé, MusicXML répétant `<clef>` : aucune clef
-redondante, mais un vrai changement G→F dessiné) ; `empty_staff_headers.rs`
+redondante, mais un vrai changement G→F dessiné ; métadonnées seules sans le
+champ : rien de dessiné ; lecteurs MuseScore 3.x et 4.x : champ vrai ;
+LilyPond avec `\clef` répété : rien de dessiné) ; `empty_staff_headers.rs`
 reste inchangé.
 
 **Limites** : l'espacement des clefs au milieu d'une mesure et l'alignement à
 droite d'une clef de fin de mesure ne sont pas modifiés (§ 129) ; le rendu
 d'une clef répétée en fin de mesure suit le placement séquentiel existant,
 d'où la redistribution des largeurs ci-dessus par rapport à la référence ;
-les lecteurs MuseScore ne remplissent `metadata.msc_version` que si le
-fichier porte `<metaTag name="mscVersion">` (le repli `platform` compense pour
-`moonlight.mscx`) ; un MusicXML répétant `<clef>` reste sans clef redondante
-à l'écran, en écart volontaire avec MuseScore 4.7.4.
+le champ `Engraving::draw_repeated_clefs` n'est mis à `true` que par les
+lecteurs MuseScore (un MusicXML tenant lieu de source MuseScore reste donc
+traité comme un import MusicXML) ; un MusicXML répétant `<clef>` reste sans
+clef redondante à l'écran, en écart volontaire avec MuseScore 4.7.4.

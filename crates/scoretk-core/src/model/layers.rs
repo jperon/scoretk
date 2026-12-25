@@ -308,6 +308,14 @@ impl Default for Playback {
 pub struct Engraving {
     /// Global style settings (page size, hidden staves, lyrics placement…).
     pub style: StyleSettings,
+    /// Draw a repeated clef written inside or at the end of a measure even
+    /// when it repeats the clef in force
+    /// (`MeasureLayout::setClefSegVisibility`, `measurelayout.cpp:1751-1809`).
+    /// False by default; only the MuseScore readers set it, so the redundant
+    /// clefs of an imported MusicXML that rewrites `<attributes>` in every
+    /// measure stay hidden (project decision, commit fed070f8,
+    /// `tests/empty_staff_headers.rs`).
+    pub draw_repeated_clefs: bool,
     /// Title-frame texts exported as MusicXML `<credit>`.
     pub credits: Vec<Credit>,
     /// `TBox` frame texts exported as MusicXML directional `<words>`.

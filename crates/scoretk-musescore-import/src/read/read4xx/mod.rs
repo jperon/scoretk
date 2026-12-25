@@ -281,6 +281,7 @@ impl Reader {
         let mut score = Score::new();
         score.engraving.style =
             scoretk_core::model::StyleSettings::for_msc_version(version.as_u32());
+        score.engraving.draw_repeated_clefs = true;
         Self {
             version: version.as_u32(),
             score,

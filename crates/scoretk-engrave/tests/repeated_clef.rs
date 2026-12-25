@@ -34,11 +34,12 @@ use scoretk_core::model::{
     SegmentType, Staff, Track,
 };
 use scoretk_engrave::{AtomKind, Engraver, MeasureAtom};
+use scoretk_musescore_import::{read::read_score, MsczContainer};
 
 /// Two 4/4 measures, each with a whole-measure rest; the caller adds clefs.
 fn two_measures() -> Score {
     let mut score = Score::new();
-    score.metadata.msc_version = "4.00".to_owned();
+    score.engraving.draw_repeated_clefs = true;
     let part = score.add_part(Part::new("T", "T."));
     score.add_staff_with(part, Staff::new(part));
     for index in 0..2usize {
@@ -125,7 +126,7 @@ fn a_repeated_clef_at_the_end_of_a_measure_is_drawn_as_courtesy() {
 #[test]
 fn a_repeated_clef_inside_the_measure_is_drawn() {
     let mut score = Score::new();
-    score.metadata.msc_version = "4.00".to_owned();
+    score.engraving.draw_repeated_clefs = true;
     let part = score.add_part(Part::new("T", "T."));
     score.add_staff_with(part, Staff::new(part));
     let mut first = Measure::new(0, Fraction::ZERO, Fraction::ONE);
@@ -187,7 +188,7 @@ fn a_repeated_clef_at_the_measure_start_is_not_drawn() {
 #[test]
 fn a_repeated_clef_is_hidden_at_the_end_of_the_score() {
     let mut score = Score::new();
-    score.metadata.msc_version = "4.00".to_owned();
+    score.engraving.draw_repeated_clefs = true;
     let part = score.add_part(Part::new("T", "T."));
     score.add_staff_with(part, Staff::new(part));
     let mut measure = Measure::new(0, Fraction::ZERO, Fraction::ONE);
@@ -339,4 +340,57 @@ fn musicxml_repeated_clefs_are_hidden_but_a_real_change_is_drawn() {
         })
         .count();
     assert_eq!(headers, 1, "a single header clef");
+}
+
+#[test]
+fn metadata_alone_does_not_enable_repeated_clefs() {
+    let mut score = two_measures();
+    score.engraving.draw_repeated_clefs = false;
+    score.metadata.msc_version = "4.00".to_owned();
+    score.metadata.platform = "Linux".to_owned();
+    header_clef(&mut score, 0, ClefType::G);
+    clef_segment(
+        &mut score,
+        0,
+        Fraction::from_integer(1),
+        Clef::new(ClefType::G),
+    );
+    let atoms = engrave(&score);
+    assert!(
+        clefs(&atoms[0]).iter().all(|(_, small)| !*small),
+        "metadata fields do not stand for the engraving flag: {:?}",
+        clefs(&atoms[0])
+    );
+}
+
+#[test]
+fn musescore_readers_enable_repeated_clefs() {
+    let v3 = br#"<museScore version="3.02"><Score><Division>480</Division>
+<Part><Staff id="1"/></Part>
+<Staff id="1"><Measure><voice><Rest><durationType>measure</durationType></Rest></voice></Measure></Staff>
+</Score></museScore>"#;
+    let v4 = br#"<museScore version="4.00"><Score><Division>480</Division>
+<Part id="1"><Staff id="1"/></Part>
+<Staff id="1"><Measure><voice><Rest><durationType>measure</durationType></Rest></voice></Measure></Staff>
+</Score></museScore>"#;
+    for source in [v3.as_slice(), v4.as_slice()] {
+        let score = read_score(&MsczContainer::from_bytes(source).expect("MSCZ container"))
+            .expect("MuseScore score");
+        assert!(score.engraving.draw_repeated_clefs);
+    }
+}
+
+#[test]
+fn lilypond_repeated_clef_is_not_drawn() {
+    let source = r#"\fixed c' { c4 \clef treble d e f }"#;
+    let score = scoretk_lilypond_import::read_lilypond(source).expect("LilyPond read");
+    let atoms = engrave(&score);
+    assert!(
+        atoms[0]
+            .events
+            .iter()
+            .all(|event| !matches!(event.kind, AtomKind::Clef { small: true, .. })),
+        "a repeated LilyPond clef is not drawn: {:?}",
+        clefs(&atoms[0])
+    );
 }

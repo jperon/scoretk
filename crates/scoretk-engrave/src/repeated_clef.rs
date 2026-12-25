@@ -32,16 +32,8 @@ use scoretk_core::model::Score;
 /// force. The project deliberately keeps suppressing the redundant clefs of
 /// an imported MusicXML that rewrites `<attributes>` in every measure (commit
 /// fed070f8, `empty_staff_headers.rs`), so the rule only applies to
-/// partitions that come from MuseScore.
-///
-/// `ScoreMetadata::msc_version` carries `<metaTag name="mscVersion">` when the
-/// MuseScore file has one. The MuseScore readers do not populate it from the
-/// `<museScore version>` attribute for older files that omit the tag (the
-/// corpus witness `moonlight.mscx` is one of them); those still keep
-/// MuseScore's default `platform` (`Linux`), while the MusicXML reader clears
-/// `platform` when the file has no `<miscellaneous-field name="platform">`.
-/// An empty `msc_version` therefore falls back to `platform` to recognise a
-/// MuseScore score without treating an imported MusicXML as one.
+/// partitions read by the MuseScore readers, which set
+/// `Engraving::draw_repeated_clefs`; every other reader leaves it false.
 pub(crate) fn draws_repeated_clef(score: &Score) -> bool {
-    !score.metadata.msc_version.is_empty() || !score.metadata.platform.is_empty()
+    score.engraving.draw_repeated_clefs
 }
