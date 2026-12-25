@@ -43,10 +43,9 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed, Glyph, GLYPHS};
 
 use crate::atoms::{accidental_name, MeasureAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
+use crate::folded_line_ends::{ottava_ends_in_folded_rest, pedal_end_anchor, trill_end_anchor};
 use crate::folded_measures::{atom_covers_span, begins_on_system, ends_on_system};
-use crate::hairpins::{
-    end_anchor_in, segment_before_in, start_anchor_in, HairpinAnchor, HairpinPage,
-};
+use crate::hairpins::{segment_before_in, start_anchor_in, HairpinAnchor, HairpinPage};
 use crate::layout::{skyline_from_items, staff_len};
 use crate::ornaments::ACCIDENTAL_MARGIN;
 use crate::skyline::Skyline;
@@ -95,6 +94,9 @@ pub struct LineAtom {
     pub end: HairpinAnchor,
     /// The first chord/rest segment from the end of the line on.
     pub next: Option<HairpinAnchor>,
+    /// Ottava whose last covered chord/rest is a folded multi-measure rest:
+    /// the end segment draws the text alone (`tlayout.cpp:5921-5924`).
+    pub text_only: bool,
 }
 
 /// What sort of line a [`LineAtom`] is.
@@ -175,11 +177,15 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             continue;
         }
         let tick = spanner.end.tick;
+        let mut text_only = false;
         let (kind, end) = match spanner.kind {
-            SpannerType::Ottava(kind) => (
-                LineKind::Ottava(kind),
-                segment_before_in(score, atoms, tick),
-            ),
+            SpannerType::Ottava(kind) => {
+                text_only = ottava_ends_in_folded_rest(score, atoms, tick);
+                (
+                    LineKind::Ottava(kind),
+                    segment_before_in(score, atoms, tick),
+                )
+            }
             SpannerType::Pedal => {
                 let info = spanner.pedal.clone().unwrap_or_else(PedalInfo::new);
                 let followed = score.spanners.iter().any(|other| {
@@ -189,7 +195,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
                 });
                 (
                     LineKind::Pedal(pedal_line(&info, followed)),
-                    end_anchor_in(score, atoms, tick),
+                    pedal_end_anchor(score, atoms, spanner.start.tick, tick),
                 )
             }
             SpannerType::Trill => {
@@ -207,7 +213,10 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
                         .and_then(|accidental| glyph_index(accidental_name(accidental.kind)?)),
                     below: spanner.start.track.voice() % 2 == 1,
                 };
-                (LineKind::Trill(trill), end_anchor_in(score, atoms, tick))
+                (
+                    LineKind::Trill(trill),
+                    trill_end_anchor(score, atoms, spanner.start.tick, tick),
+                )
             }
             _ => continue,
         };
@@ -221,6 +230,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             start,
             end,
             next: start_anchor_in(score, atoms, tick),
+            text_only,
         };
         id += 1;
         for atom in atoms.iter_mut() {
@@ -740,7 +750,14 @@ fn ottava(
         page.continuation_x
     };
     let width = staff_len(LINE_WIDTH, mag);
-    let end = if ends {
+    // `layoutTextLineBaseSegment` (`tlayout.cpp:5921-5924`): "don't draw
+    // backwards lines (or hooks) if text is longer than nominal line
+    // length". When the ottava ends on a folded multi-measure rest the
+    // reference keeps the text alone; the line variable stays `None`.
+    let text_only = line.text_only && ends;
+    let end = if text_only {
+        None
+    } else if ends {
         // `Ottava::linePos(Grip::END)`: one spatium after the end chord,
         // without overlapping the following segment.
         let next = line.next.and_then(|anchor| page.x(anchor));
@@ -757,9 +774,9 @@ fn ottava(
             .map(|(_, _, x1, _)| x1)
             .max();
         let end = right.or_else(|| page.x(line.end))? + staff_len(SP, mag);
-        next.map_or(end, |next| end.min(next)) - width / 2
+        Some(next.map_or(end, |next| end.min(next)) - width / 2)
     } else {
-        page.open_end_x()
+        Some(page.open_end_x())
     };
     let above = matches!(kind, OttavaType::OctaveUp | OttavaType::FifteenthUp);
     let name = match kind {
@@ -796,7 +813,7 @@ fn ottava(
     ));
     let from = x + staff_len(right + TEXT_GAP, mag);
     // No line when the text leaves no room for it.
-    if from <= end {
+    if let Some(end) = end.filter(|&end| from <= end) {
         let hook = ends.then_some(if above { OTTAVA_HOOK } else { -OTTAVA_HOOK });
         // A dashed line goes on by half its width to the corner of the hook.
         let to = if hook.is_some() { end + width / 2 } else { end };

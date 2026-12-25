@@ -263,27 +263,13 @@ fn tuplet_shape(
         tuplet_rect(pair[0], pair[1], hook_height, is_up, &mut shape);
     }
     // `s.add(item->number()->ldata()->bbox().translated(pos))`: the number's
-    // ink box, drawn as its text glyph items (`place_number`).
-    let mut number: Option<Rect> = None;
-    for item in &out.items[item_start..] {
-        if item.kind != ItemKind::Tuplet || !matches!(item.geometry, Geometry::Text { .. }) {
-            continue;
-        }
-        let Some(bbox) = item.bbox(out) else {
-            continue;
-        };
-        number = Some(match number {
-            None => bbox,
-            Some(old) => (
-                old.0.min(bbox.0),
-                old.1.min(bbox.1),
-                old.2.max(bbox.2),
-                old.3.max(bbox.3),
-            ),
-        });
-    }
-    if let Some(bbox) = number {
-        shape.push(bbox);
+    // text block is one rectangle per fragment (`textlayout.cpp:300-373`),
+    // drawn here as its glyph items (`place_number`).
+    let frames = crate::text_shape::frames_where(&out.items[item_start..], out, |item| {
+        item.kind == ItemKind::Tuplet && matches!(item.geometry, Geometry::Text { .. })
+    });
+    for frame in frames {
+        shape.push(frame.bbox);
     }
     shape
 }

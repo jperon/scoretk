@@ -326,6 +326,11 @@ pub struct DisplayItem {
     /// (`autoplace.cpp:136-198`) only adds an item inside
     /// `if (item->autoplace())`: a n-olet with `<autoplace>0` does not count.
     pub skyline_ignored: bool,
+    /// First drawn glyph of a `TextFragment`: `TextLayout::layoutTextBlock`
+    /// (`textlayout.cpp:300-373`) gives a `TextBase` shape one rectangle per
+    /// fragment, never a box spanning two distinct texts. Set by the text
+    /// emitters on the first glyph of every run.
+    pub text_fragment_start: bool,
 }
 
 impl DisplayItem {
@@ -340,6 +345,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -354,6 +360,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -367,6 +374,7 @@ impl DisplayItem {
             geometry: Geometry::Glyph { glyph, x, y, mag },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -377,6 +385,7 @@ impl DisplayItem {
             geometry: Geometry::Path { glyph, x, y, mag },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -386,6 +395,7 @@ impl DisplayItem {
             geometry: Geometry::Rect { x, y, w, h },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -401,6 +411,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -438,6 +449,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -453,6 +465,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -463,6 +476,7 @@ impl DisplayItem {
             geometry: Geometry::Curve(path),
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 
@@ -487,6 +501,7 @@ impl DisplayItem {
             },
             source: SourceRef::none(),
             skyline_ignored: false,
+            text_fragment_start: false,
         }
     }
 

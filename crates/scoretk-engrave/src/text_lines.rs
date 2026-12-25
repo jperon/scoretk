@@ -536,10 +536,10 @@ fn build_segment(
     }
 
     let scratch = DisplayList::new(page.part);
-    let boxes: Vec<(i32, i32, i32, i32)> = items
-        .iter()
-        .filter_map(|item| item.bbox(&scratch))
-        .collect();
+    // `layoutTextLineBaseSegment` adds each begin/end text as one TextBase
+    // shape (`tlayout.cpp:5869,5888`) filled per `TextFragment`
+    // (`textlayout.cpp:300-373`).
+    let boxes: Vec<(i32, i32, i32, i32)> = crate::text_shape::boxes(&items, &scratch);
     if items.is_empty() {
         return None;
     }

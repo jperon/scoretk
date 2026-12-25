@@ -337,12 +337,13 @@ impl HeaderFooter {
                     let baseline = line.y + yoff + offset_y;
                     let mut pen = pen_start;
                     for run in &line.runs {
+                        let mut first = true;
                         for character in run.text.chars() {
                             let Some(codepoint) = u16::try_from(character).ok() else {
                                 continue;
                             };
                             if text_glyph(codepoint, run.bold, run.italic).is_some() {
-                                out.items.push(DisplayItem::text_styled(
+                                let mut item = DisplayItem::text_styled(
                                     ItemKind::Text,
                                     codepoint,
                                     pen,
@@ -350,7 +351,12 @@ impl HeaderFooter {
                                     run.em,
                                     run.bold,
                                     run.italic,
-                                ));
+                                );
+                                if first {
+                                    item.text_fragment_start = true;
+                                    first = false;
+                                }
+                                out.items.push(item);
                             }
                             pen += text_advance(codepoint, run.em, run.bold, run.italic);
                         }
