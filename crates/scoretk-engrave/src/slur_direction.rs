@@ -289,6 +289,7 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id,
+                    dot_offset: 0,
                 }],
                 shared_head: false,
             });

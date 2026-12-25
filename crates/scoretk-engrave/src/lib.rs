@@ -76,6 +76,7 @@ pub mod curves;
 pub mod decor;
 mod direction_offset;
 pub mod display;
+mod dot_position;
 mod dynamic_text;
 mod figured_bass;
 mod fingerings;

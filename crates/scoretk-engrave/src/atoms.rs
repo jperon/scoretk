@@ -119,6 +119,10 @@ pub struct NoteAtom {
     /// `<visible>0</visible>`: no head nor dots, but the note still sets the
     /// stem and keeps its own accidental (`crate::invisible_items`).
     pub hidden: bool,
+    /// Dot line offset in half-spaces (`Note::setDotRelativeLine`,
+    /// `dom/note.cpp:2054-2105`): -1/0/+1 on ordinary notes, ±2 for a unison
+    /// inside one chord. Computed once per segment by `crate::dot_position`.
+    pub dot_offset: i32,
 }
 
 /// A chord with everything the page pass needs.
@@ -2290,6 +2294,7 @@ fn note_atoms(
             spelling: (written_tpc, written_pitch),
             id: note_identity,
             hidden: !note.visible,
+            dot_offset: 0,
         });
     }
     notes.sort_by_key(|note| note.line);
@@ -5231,6 +5236,17 @@ fn compute_staff(
                         }
                     }
                 }
+                // Dots decide their vertical space before the accidentals
+                // stack on the chord shape: `ChordLayout::layoutChords3`
+                // runs inside `calculateChordOffsets`, before
+                // `AccidentalsLayout::layoutAccidentals`
+                // (`chordlayout.cpp:1814, 2262-2295`).
+                crate::dot_position::resolve(
+                    &mut events[segment_start..],
+                    score,
+                    measure,
+                    staff_index,
+                );
                 // // Port of `ChordLayout::layoutChords1`
                 // (`chordlayout.cpp:2262-2295`): the chords of every voice of
                 // the staff stack their accidentals together, after their

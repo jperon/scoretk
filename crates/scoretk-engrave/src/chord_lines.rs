@@ -182,22 +182,13 @@ fn shape_boxes(
             });
         }
         if chord.dots > 0 && !chord.shared_head && !note.hidden {
-            let dot_offset = if note.line % 2 == 0 {
-                if chord.stem_up {
-                    -1
-                } else {
-                    1
-                }
-            } else {
-                0
-            };
             for index in 0..usize::from(chord.dots) {
                 let dx = dot_origin
                     + scaled(
                         params.dot_note_distance + index as i32 * params.dot_dot_distance,
                         own,
                     );
-                let dy = (note.line + dot_offset) * HALF_SP;
+                let dy = (note.line + note.dot_offset) * HALF_SP;
                 let dot = glyph_box("augmentationDot").scaled(own).moved(dx, dy);
                 dots.push(dot);
                 boxes.push(dot);

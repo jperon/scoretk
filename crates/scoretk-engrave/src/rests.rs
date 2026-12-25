@@ -1099,6 +1099,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            dot_offset: 0,
         };
         Atom {
             chord: Some(crate::atoms::ChordAtom {

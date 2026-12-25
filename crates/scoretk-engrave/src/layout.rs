@@ -3994,20 +3994,13 @@ fn place_chord(
         }
         place_ledger_lines(out, note.head, head_x, note.line, y, own, &hidden_ledgers);
 
-        // Dots: // Port of `chordlayout.cpp:2490-2562` (`placeDots`) — a note
-        // on a line moves its dot into the adjacent space, up for an up stem.
-        // Shared unison: the down-stem voice's dots are already drawn by the
-        // up-stem voice, so suppress them here.
+        // Dots: // Port of `chordlayout.cpp:2490-2564` (`placeDots`): the
+        // line offset was resolved from the note's voice and its dotted
+        // neighbours by `crate::dot_position` (`Note::setDotRelativeLine`,
+        // `dom/note.cpp:2054-2105`). Shared unison: the down-stem voice's
+        // dots are already drawn by the up-stem voice, so suppress them.
         if chord.dots > 0 && !chord.shared_head && !note.hidden {
-            let dot_offset = if note.line % 2 == 0 {
-                if chord.stem_up {
-                    -1
-                } else {
-                    1
-                }
-            } else {
-                0
-            };
+            let dot_offset = note.dot_offset;
             for index in 0..usize::from(chord.dots) {
                 let dx = dot_origin
                     + staff_len(DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE, size);
@@ -7211,6 +7204,7 @@ mod tests {
                         accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
+                        dot_offset: 0,
                     }],
                     shared_head: false,
                 }),
@@ -7675,6 +7669,7 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    dot_offset: 0,
                 }],
                 shared_head: false,
             }),
@@ -7721,6 +7716,7 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    dot_offset: 0,
                 }],
                 shared_head: false,
             }),
@@ -8444,6 +8440,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            dot_offset: 0,
         };
         let chord_atom = ChordAtom {
             duration: 4,
@@ -8505,6 +8502,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            dot_offset: 0,
         };
         let chord = Atom {
             voice: 1,
@@ -9556,6 +9554,7 @@ mod tests {
                             accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
+                            dot_offset: 0,
                         }],
                         shared_head: false,
                     }),
@@ -9632,6 +9631,7 @@ mod tests {
                         accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
+                        dot_offset: 0,
                     }],
                     shared_head: false,
                 }),
