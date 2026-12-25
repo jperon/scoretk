@@ -9708,12 +9708,12 @@ mod tests {
         .segment_bases
         .clone();
         assert!(sparse_bases.len() > 1);
-        // The sparse staff's whole head is centred on the nominal width, so
-        // its chord origin starts half the excess to the right
-        // (`centreChords`, `chordlayout.cpp:1839-1868`); its later empty
-        // segments keep the same gaps as the running staff.
-        let centring = (glyph_width("noteheadWhole") - glyph_width("noteheadBlack")) / 2;
-        assert_eq!(sparse_bases[0], running_bases[0] + centring);
+        // The sparse staff's whole head is centred on the nominal width
+        // (`centreChords`, `chordlayout.cpp:1839-1868`): its ink starts half
+        // the excess left of the shared segment origin, while the origin of
+        // the segment stays the same as the running staff's. Its later empty
+        // segments keep the same gaps.
+        assert_eq!(sparse_bases[0], running_bases[0]);
         let sparse_gaps: Vec<i32> = sparse_bases
             .windows(2)
             .map(|pair| pair[1] - pair[0])
@@ -9861,14 +9861,13 @@ mod tests {
         let whole = build(false);
         let rest = compute_with_metrics(&rest, &EngraveOptions::default(), metrics(&rest));
         let whole = compute_with_metrics(&whole, &EngraveOptions::default(), metrics(&whole));
-        // The dotted whole note centres a one-width wider head on the
-        // nominal width, extending 24 units further right
-        // (`centreChords`, `chordlayout.cpp:1839-1868`): its segment is that
-        // much wider than a measure rest, but the duration stretch is the same.
-        let centring = (glyph_width("noteheadWhole") - glyph_width("noteheadBlack")) / 2;
+        // `chordRestSegmentNaturalWidth` (`horizontalspacing.cpp:730-745`)
+        // depends only on the duration stretch: centring the wider whole head
+        // inside its segment (`centreChords`, `chordlayout.cpp:1839-1868`)
+        // does not change the measure width, so the measure rest and the
+        // dotted whole note space identically.
         assert_eq!(
-            whole[0][0].width,
-            rest[0][0].width + centring,
+            whole[0][0].width, rest[0][0].width,
             "a 12/8 measure rest must space as a full measure"
         );
     }
