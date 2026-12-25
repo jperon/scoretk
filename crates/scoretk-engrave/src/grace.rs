@@ -43,7 +43,7 @@ const GRACE_TO_GRACE: i32 = 307;
 const BAR_ACCIDENTAL: i32 = 666;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Head,
     Stem,
     Hook,
@@ -53,18 +53,18 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Shape {
-    kind: Kind,
+pub(crate) struct Shape {
+    pub(crate) kind: Kind,
     voice: u32,
     grace: bool,
-    left: i32,
-    right: i32,
-    top: i32,
-    bottom: i32,
+    pub(crate) left: i32,
+    pub(crate) right: i32,
+    pub(crate) top: i32,
+    pub(crate) bottom: i32,
 }
 
 impl Shape {
-    fn mag(&self) -> i32 {
+    pub(crate) fn mag(&self) -> i32 {
         if self.grace {
             GRACE_MAG
         } else {
@@ -200,7 +200,7 @@ fn accidental_bbox(
 }
 
 /// Shapes of a chord whose origin is at `x`, staff top line at y = 0.
-fn chord_shapes(
+pub(crate) fn chord_shapes(
     chord: &ChordAtom,
     voice: u32,
     x: i32,

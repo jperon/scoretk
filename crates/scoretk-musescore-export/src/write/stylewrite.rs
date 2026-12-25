@@ -45,6 +45,8 @@ use crate::xmlwriter::XmlWriter;
 /// `musicalTextFont` is deliberately not written: the model keeps only
 /// `musical_text_font_is_leland` (`style.rs:270,628-630`), and the other font
 /// names (`MScore Text`, `Bravura Text`…) are not recoverable from it.
+/// `musicalSymbolFont` is not rewritten either (a loss predating this batch):
+/// only `musical_symbol_font_is_leland` is kept.
 pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings) {
     let defaults = StyleSettings::for_version(4);
 
@@ -449,6 +451,13 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         "noteBarDistance",
         style.note_bar_distance_sp,
         defaults.note_bar_distance_sp,
+    );
+    // `styledef.cpp:239`.
+    number_if_changed(
+        xml,
+        "ledgerLineLength",
+        style.ledger_line_length_sp,
+        defaults.ledger_line_length_sp,
     );
     number_if_changed(
         xml,

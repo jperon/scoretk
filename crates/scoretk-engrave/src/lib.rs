@@ -85,6 +85,7 @@ mod frames;
 mod glissandos;
 mod grace;
 mod grace_beams;
+mod grace_sides;
 pub mod hairpin_lines;
 pub mod hairpin_text;
 pub mod hairpins;

@@ -8154,14 +8154,23 @@ Règle (`src/clef_spacing.rs`, câblage différé dans `atoms.rs`) :
 - **Après la clef** (`following_left_parts` / `to_following`,
   `minHorizontalDistance(clefShape, followingShape)`, `:1216-1283`) : boîtes
   gauches des silences, altérations, têtes, lignes supplémentaires et hampes
-  du segment suivant. Clearance 0,1 sp devant une altération, 0,2 sp sinon ;
-  paddings CLEF → NOTE/REST = `clefKeyRightMargin` (0,8 sp, 0,72 sp après
-  échelle 0,9 pour la petite clef à 0,8 et la note à 1,0), CLEF → ALTÉRATION
-  0,6 sp, CLEF → LIGNE_SUPPLÉMENTAIRE = `max(clefKeyRightMargin - ledger / 2,
-  0,25 sp)`, CLEF → HAMPE 0,75 sp, CLEF → LIGNE_ACCORD 0,35 sp, CLEF →
-  CROCHET/POINT 0,1 sp. `KERN_UNTIL_RIGHT_EDGE` pour une tête (`:1715-1716`),
-  `KERNING` pour les autres (`:1694-1724`) : hors intersection, rien n'est
-  imposé aux non-têtes et la tête garde `rect.right - part.left` sans padding.
+  du segment suivant. Les petites notes écrites avant l'accord principal en
+  font partie (`ChordLayout::appendGraceNotes`, `chordlayout.cpp:2902-2917` ;
+  `Segment::createShape`, `segment.cpp:2701-2713` ;
+  `GraceNotesGroup::addToShape`, `chord.cpp:2801-2816` ; éléments de
+  `ChordLayout::fillShape`, `chordlayout.cpp:3352-3444`) : `grace_sides.rs`
+  ajoute leurs têtes, altérations, lignes supplémentaires et hampes à partir
+  de `grace::chord_shapes`, et `to_following` emploie leur magnitude
+  `graceNoteMag` (0,70) dans la moyenne de `padded` (`computePadding`, `:1447-
+  1449`, `chord.cpp:2053-2077`, `segmentlayout.cpp:100-112`). Clearance 0,1 sp
+  devant une altération, 0,2 sp sinon ; paddings CLEF → NOTE/REST =
+  `clefKeyRightMargin` (0,8 sp, 0,72 sp après échelle 0,9 pour la petite clef
+  à 0,8 et la note à 1,0), CLEF → ALTÉRATION 0,6 sp, CLEF →
+  LIGNE_SUPPLÉMENTAIRE = `max(clefKeyRightMargin - ledger / 2, 0,25 sp)`,
+  CLEF → HAMPE 0,75 sp, CLEF → LIGNE_ACCORD 0,35 sp, CLEF → CROCHET/POINT
+  0,1 sp. `KERN_UNTIL_RIGHT_EDGE` pour une tête (`:1715-1716`), `KERNING` pour
+  les autres (`:1694-1724`) : hors intersection, rien n'est imposé aux
+  non-têtes et la tête garde `rect.right - part.left` sans padding.
 - **Placement différé** (`atoms.rs`, `PendingClef`) : la clef de milieu de
   mesure borne d'abord son segment à `max(x, previous.right)` ; au premier
   segment `ChordRest` suivant, `d = to_following(...)` est réservé par
@@ -8197,12 +8206,23 @@ Tests (`crates/scoretk-engrave/tests/mid_clef_kerning.rs`) : note haute avant
 la clef sans marge, note à la hauteur de la clef avec le padding NOTE→CLEF
 (0,72 sp), clef suivie d'une altération en dehors de sa hauteur et d'une tête
 basse, silence avant la clef avec marge REST→CLEF, note pointée avant la clef
-avec marge NOTEDOT→CLEF (0,9 sp).
+avec marge NOTEDOT→CLEF (0,9 sp), et une noire précédée de deux petites
+croches avant la clef de fa : la bbox de la clef ne chevauche ni une petite
+tête ni une hampe de petite note et l'ordre est note, clef, petites notes,
+note (ce test échouait avant `grace_sides.rs`, la clef recouvrant la hampe de
+petite note).
 
 Limites : la forme gauche d'un accord inclut silences, altérations, têtes,
-lignes supplémentaires et hampes, mais pas les crochets, points ni lignes
-d'accord du segment suivant ; les éléments hors portée et les voix de grâce
-sont ignorés. La longueur **dessinée** des lignes supplémentaires reste
+lignes supplémentaires et hampes (y compris celles des petites notes avant),
+mais pas les crochets, points ni lignes d'accord du segment suivant ; les
+éléments hors portée sont ignorés. Les petites notes **après** l'accord
+(`graceNotesAfter`, `GraceType::Grace8After`… `Grace32After`) sont portées
+par le modèle (`GraceChord`), mais leur placement après la note principale
+reste provisoire avant celle-ci (`atoms.rs:4844-4846`, § 67) ; le cas où
+elles se trouveraient entre un accord et une clef suivante n'est donc pas
+traité. La longueur **dessinée** des lignes supplémentaires reste
 `LEDGER_EXTENSION` (0,33 sp) dans `layout.rs` pour ne pas modifier les SVG
 sans clef en milieu de mesure ; seule la boîte d'espacement et le padding
-CLEF → LIGNE_SUPPLÉMENTAIRE emploient la valeur de style par version.
+CLEF → LIGNE_SUPPLÉMENTAIRE emploient la valeur de style par version. Enfin
+`musicalSymbolFont` n'est pas réécrit par l'export MuseScore (perte antérieure
+à ce lot) ; seul `musical_symbol_font_is_leland` est lu pour l'espacement.

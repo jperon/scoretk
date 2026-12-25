@@ -197,6 +197,9 @@ pub(crate) struct LeftPart {
     pub right: i32,
     pub top: i32,
     pub bottom: i32,
+    /// Item magnitude (`EngravingItem::mag`), averaged with the clef's in
+    /// `computePadding` (`horizontalspacing.cpp:1447-1449`).
+    pub mag: i32,
 }
 
 fn width_of(name: &str) -> i32 {
@@ -227,6 +230,7 @@ pub(crate) fn following_left_parts(
                 right: shape.right,
                 top: shape.top,
                 bottom: shape.bottom,
+                mag: 1024,
             });
             continue;
         }
@@ -240,6 +244,7 @@ pub(crate) fn following_left_parts(
                 right: rect.right,
                 top: rect.top,
                 bottom: rect.bottom,
+                mag: 1024,
             });
         }
         let head_offsets = head_offsets(chord);
@@ -253,6 +258,7 @@ pub(crate) fn following_left_parts(
                 right: head_left + head_width,
                 top: y - HALF_SP,
                 bottom: y + HALF_SP,
+                mag: 1024,
             });
             for ledger in ledger_lines(note.line) {
                 let y = ledger * HALF_SP;
@@ -262,6 +268,7 @@ pub(crate) fn following_left_parts(
                     right: head_left + head_width + ledger_extension,
                     top: y - LEDGER_WIDTH / 2,
                     bottom: y + LEDGER_WIDTH / 2,
+                    mag: 1024,
                 });
             }
         }
@@ -299,10 +306,15 @@ pub(crate) fn following_left_parts(
                     right,
                     top,
                     bottom,
+                    mag: 1024,
                 });
             }
         }
     }
+    // `ChordLayout::appendGraceNotes` (`chordlayout.cpp:2902-2917`) and
+    // `Segment::createShape` (`segment.cpp:2701-2713`): before-grace notes
+    // belong to the left side of this segment's shape.
+    crate::grace_sides::extend_left_parts(events, x, bracket_padding, &mut out);
     out
 }
 
@@ -335,7 +347,7 @@ pub(crate) fn to_following(
             // CLEF→HOOK and CLEF→NOTEDOT keep the table's 0.1 sp default.
             PartKind::Hook | PartKind::Dot => SP / 10,
         };
-        let padding = padded(base_padding, mag, 1024);
+        let padding = padded(base_padding, mag, part.mag);
         for rect in &clef.rects {
             let intersection =
                 rect.bottom + clearance > part.top && rect.top < part.bottom + clearance;

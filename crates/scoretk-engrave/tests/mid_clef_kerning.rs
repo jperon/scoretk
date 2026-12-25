@@ -23,8 +23,8 @@
 
 use scoretk_core::model::{
     Accidental, AccidentalType, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration,
-    DurationType, Fraction, Measure, Note, Part, Score, Segment, SegmentItem, SegmentType, Staff,
-    Track,
+    DurationType, Fraction, GraceChord, GraceType, Measure, Note, Part, Score, Segment,
+    SegmentItem, SegmentType, Staff, Track,
 };
 use scoretk_engrave::style::SP;
 use scoretk_engrave::{DisplayList, Engraver, ItemKind};
@@ -220,4 +220,115 @@ fn a_dotted_note_before_the_clef_uses_the_dot_margin() {
     let dot = boxes(&page, ItemKind::Dot)[0];
     let clef = mid_clef(&page);
     near(clef.0 - dot.2, SP * 9 / 10, "NOTEDOT -> CLEF padding");
+}
+
+fn graced_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("T", "T."));
+    score.add_staff_with(part, Staff::new(part));
+    let track = Track::from_raw(0);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 1));
+    let mut header = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    header.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(header);
+
+    let quarter = Duration::quarter();
+    let quarter_segment =
+        |score: &mut Score, measure: &mut Measure, tick: Fraction, pitch: u8, grace: bool| {
+            let mut chord = Chord::default();
+            let id = score.add_note(Note::new(pitch, 15));
+            chord.notes.push(id);
+            if grace {
+                for pitch in [50, 53] {
+                    let mut grace_chord =
+                        GraceChord::new(GraceType::Appoggiatura, Duration::eighth());
+                    let id = score.add_note(Note::new(pitch, 15));
+                    grace_chord.chord_mut().notes.push(id);
+                    chord.grace_chords.push(grace_chord);
+                }
+            }
+            let mut cr = ChordRest::chord(quarter);
+            cr.kind = ChordRestKind::Chord(chord);
+            let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+            segment.set_element(track, SegmentItem::ChordRest(cr));
+            measure.add_segment(segment);
+        };
+
+    quarter_segment(&mut score, &mut measure, Fraction::ZERO, 69, false);
+    quarter_segment(&mut score, &mut measure, Fraction::new(1, 4), 69, false);
+    let mut clef_segment = Segment::new(SegmentType::Clef, Fraction::new(1, 2), 1);
+    clef_segment.set_element(track, SegmentItem::Clef(Clef::new(ClefType::F)));
+    measure.add_segment(clef_segment);
+    quarter_segment(&mut score, &mut measure, Fraction::new(1, 2), 50, true);
+    quarter_segment(&mut score, &mut measure, Fraction::new(3, 4), 50, false);
+    score.add_measure(measure);
+    score
+}
+
+fn overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+#[test]
+fn a_clef_stays_left_of_a_following_chord_grace_notes() {
+    let score = graced_score();
+    let page = Engraver::from_score(&score).expect("engraving").page(0);
+    let clef = mid_clef(&page);
+
+    let mut heads: Vec<(String, (i32, i32, i32, i32))> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead)
+        .filter_map(|item| {
+            let id = item.source.xml_id(&page.sources)?;
+            Some((id, item.bbox(&page)?))
+        })
+        .collect();
+    heads.sort_by_key(|(_, bbox)| bbox.0);
+    let grace_heads: Vec<_> = heads
+        .iter()
+        .filter(|(id, _)| id.contains("-g"))
+        .map(|(_, bbox)| *bbox)
+        .collect();
+    let heads_before: Vec<_> = heads
+        .iter()
+        .filter(|(id, _)| !id.contains("-g"))
+        .map(|(_, bbox)| *bbox)
+        .collect();
+    assert_eq!(grace_heads.len(), 2, "two grace heads");
+    assert_eq!(heads_before.len(), 4, "four main heads");
+    let previous = heads_before[1];
+    let following = heads_before[2];
+    let last = heads_before[3];
+
+    assert!(
+        !(grace_heads.iter().any(|&h| overlap(clef, h))),
+        "the clef {clef:?} must not overlap a grace head {grace_heads:?}"
+    );
+    let grace_stems: Vec<_> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Stem)
+        .filter_map(|item| {
+            let id = item.source.xml_id(&page.sources)?;
+            id.contains("-g").then(|| item.bbox(&page))?
+        })
+        .collect();
+    assert_eq!(grace_stems.len(), 2, "two grace stems");
+    assert!(
+        !grace_stems.iter().any(|&stem| overlap(clef, stem)),
+        "the clef {clef:?} must not overlap a grace stem {grace_stems:?}"
+    );
+    assert!(
+        previous.2 <= clef.0 && clef.2 <= grace_heads[0].0,
+        "order must be previous note, clef, grace notes: {previous:?}, {clef:?}, {grace_heads:?}"
+    );
+    assert!(
+        grace_heads[0].0 < grace_heads[1].0 && grace_heads[1].2 <= following.0,
+        "order must be grace notes, following note: {grace_heads:?}, {following:?}"
+    );
+    assert!(
+        following.0 < last.0,
+        "the last quarter follows the graced one"
+    );
 }
