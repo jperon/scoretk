@@ -186,6 +186,10 @@ const V302: &[(&str, &str)] = &[
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.2"),
     ("measureNumberFontSpatiumDependent", "0"),
+    // `legacy-style-defaults-v302.mss:770`: the second
+    // `<measureNumberPosBelow>` wins in `MStyle::read`
+    // (`style/style.cpp:116-156`); the first (line 751) is overridden.
+    ("measureNumberPosBelow", "0,1"),
     ("lyricsMinBottomDistance", "2"),
     ("lyricsMinDistance", "0.25"),
     ("lyricsDashYposRatio", "0.6"),
@@ -293,6 +297,14 @@ mod tests {
         }
         assert!(!style(302).measure_number_font_spatium_dependent);
         assert!(style(301).measure_number_font_spatium_dependent);
+        // `legacy-style-defaults-v{1,2,3}.mss:676` write 2, v302.mss:770
+        // writes 1; v302.mss:769 `measureNumberPosAbove` is the pre-4.4 MM
+        // rest range (`style/style.cpp:463-464`), its measure-number above
+        // offset coming from `measureNumberOffset` (line 750) = -2.
+        assert_eq!(style(301).measure_number_pos_above_sp, -2.0);
+        assert_eq!(style(301).measure_number_pos_below_sp, 2.0);
+        assert_eq!(style(302).measure_number_pos_above_sp, -2.0);
+        assert_eq!(style(302).measure_number_pos_below_sp, 1.0);
         assert_eq!(style(301).volta_hook_sp, 1.9);
         assert_eq!(style(301).volta_line_width_sp, 0.1);
         assert_eq!(style(301).volta_offset_x_sp, 0.5);

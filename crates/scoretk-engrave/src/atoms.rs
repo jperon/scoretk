@@ -679,6 +679,7 @@ impl Default for MeasureAtom {
             spring: 0,
             events: Vec::new(),
             start_bar: BarCode(0),
+            begin_bar: BarCode(0),
             end_bar: BarCode(0),
             start_bar_span: crate::barline_types::BarSpan::FULL,
             end_bar_span: crate::barline_types::BarSpan::FULL,
@@ -794,6 +795,9 @@ pub struct MeasureAtom {
     pub spring: i32,
     pub events: Vec<Atom>,
     pub start_bar: BarCode,
+    /// Explicit `SegmentType::BeginBarLine` bar line of the measure, if any
+    /// (`read_bar_line` `read4xx`/`read302`, `measurelayout.cpp:2843-2884`).
+    pub begin_bar: BarCode,
     pub end_bar: BarCode,
     /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
     pub start_bar_span: crate::barline_types::BarSpan,
@@ -5976,6 +5980,9 @@ fn compute_staff(
             &[SegmentType::StartRepeatBarLine, SegmentType::BeginBarLine],
         );
         let mut start_bar = bar_code(start_kind);
+        let begin_bar = bar_element(measure, staff_index, &[SegmentType::BeginBarLine])
+            .map(|bar| bar_code(bar.kind))
+            .unwrap_or(BarCode(0));
         let mut start_bar_span = crate::barline_types::span(start_kind, start_elem);
         let (mut end_bar, mut end_bar_span) = if mm_count > 1 || mm_rest_one {
             measure_end_bar(last, staff_index)
@@ -6006,6 +6013,7 @@ fn compute_staff(
             spring,
             events,
             start_bar,
+            begin_bar,
             end_bar,
             start_bar_span,
             end_bar_span,
