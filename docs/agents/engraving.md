@@ -8920,7 +8920,7 @@ Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
 `scoretk-render-raster`, câblage `atoms.rs`, `layout.rs`, `omitted.rs`,
 `scoretk-core/src/model/{fret_diagram,style,style_legacy}.rs`, lecture
 `read4xx/fret.rs` et nouveau `read302/fret.rs`, écriture `twrite.rs` et
-`stylewrite.rs` ; tests `crates/scoretk-engrave/tests/fret_diagram.rs` (5) et
+`stylewrite.rs` ; tests `crates/scoretk-engrave/tests/fret_diagram.rs` (8) et
 `omitted.rs` (9).
 
 - **Modèle et lecture.** `FretDiagram` porte `orientation`, `mag` (`<mag>`),
@@ -8942,7 +8942,26 @@ Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
   `fretMinDistance` 0,5, `fretStringSpacing` 0,7, `fretNutThickness` 0,3,
   `fretDotSpatiumSize` 0,5 sont communs. Tous les champs ajoutés à
   `StyleSettings` sont lus dans `set_value` et écrits par `stylewrite.rs` ; le
-  test `style_round_trip.rs` les couvre.
+  test `style_round_trip.rs` les couvre. À l'écriture de la grille,
+  `write_fret_diagram` compare `frets`, `strings`, `showNut`, `orientation`,
+  `mag` et `fretShowFingering` aux valeurs du `StyleSettings` écrit dans le
+  même fichier (comme `TWrite::writeProperty`, `rw/write/twrite.cpp:397-448`),
+  et non à des constantes : une valeur qui diffère du style est écrite même si
+  elle vaut 4, 6, 1 ou `vertical` (test d'aller-retour avec style non standard).
+- **Grille sans accord.** Un `<FretDiagram>` sans `<Harmony>` enfant est un
+  `Harmony` vide qui porte seulement `fret_diagram` ; le prédicat unique
+  `Harmony::has_chord` distingue ce cas d'un accord, y compris quand seuls
+  `name`, la fondamentale ou un degré sont remplis. Export MusicXML
+  (`segmentHarmonies`, `exportmusicxml.cpp:6672-6700`) : la grille écrit son
+  accord enfant, sinon emprunte le dernier `<Harmony>` indépendant du même
+  segment et de la même piste (retiré ensuite de la liste), sinon rien ;
+  `ExportMusicXml::harmony` (`:9135`) ne produit pas de `<harmony>` vide. Le
+  canal « harmony » (`Part::harmonyCount`, `dom/part.cpp:868-891`) n'est créé
+  que par une partie portant un accord, pas par une grille seule (MIDI et
+  MusicXML). MEI, `.mscx` et l'inventaire ignorent aussi la grille sans accord ;
+  ABC et LilyPond ignoraient déjà le texte vide, `lossless.rs` ne touche pas
+  aux accords et `mmrest.rs` traite toujours la grille comme un `FretDiagram`
+  qui coupe le multi-repos.
 - **Géométrie et tracé.** Pour une orientation verticale :
   `sp = 1024 × userMag`, largeur de corde/frette `0,08 sp`, sillet
   `fretNutThickness` (ou largeur de corde si `fretOffset > 0` ou
@@ -8954,14 +8973,22 @@ Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
   `fretOffset > 0`, le numéro (frette + 1, suffixe `fretCustomSuffix` si
   `fretUseCustomSuffix`) ajoute `largeur du texte + 0,4 × stringDist` (+
   `0,20 × dotDiameter × barreLineWidth` si un barré touche la corde 0 pour
-  `fretNumPos = 0`) à gauche (ou à droite pour `fretNumPos = 1`). Le sillet,
-  les cordes et les frettes sont des traits à bouts plats (`Rect`), les points
-  et marqueurs des ellipses pleines ou contourées (`stringLineWidth × 1,2`, croix
-  à `× 1,5`), les carrés et triangles des traits, les barrés droits des traits
-  à bouts ronds de largeur `dotDiameter × barreLineWidth`, et
-  `barreAppearanceSlur` des courbes fermées à deux cubiques avec points
-  virtuels (`addDotForDotStyleBarre`). Le numéro et les doigtés sont du texte
-  Edwin (limite ci-dessous).
+  `fretNumPos = 0`) à gauche (ou à droite pour `fretNumPos = 1`). Avec
+  `fretShowFingering`, la forme est l'union du rectangle de la grille et du
+  rectangle d'encre de chaque doigté, avant
+  `setPos(…, -(shape.bottom() + fretY))` (`tlayout.cpp:2458-2517`) ; `extent()`
+  et la largeur du segment en tiennent compte, tandis que la ligne de base des
+  doigtés reste calculée depuis `y + h` de la grille seule (`y + h +
+  capHeight + 0,2 × spatium`). Le sillet, les cordes et les frettes sont des
+  traits à bouts plats (`Rect`), les points et marqueurs des ellipses pleines
+  ou contourées (`stringLineWidth × 1,2`, croix à `× 1,5`), les carrés sont le
+  contour `drawRect` centré sur le bord du carré (débordant d'une demi-épaisseur
+  de trait sur les quatre côtés, `tdraw.cpp:1397-1399`) et les triangles des
+  traits, les barrés droits des traits à bouts ronds de largeur `dotDiameter ×
+  barreLineWidth`, et `barreAppearanceSlur` des courbes fermées à deux cubiques
+  avec points virtuels (`addDotForDotStyleBarre`), chacune émise une seule fois
+  même avec plusieurs barrés. Le numéro et les doigtés sont du texte Edwin
+  (limite ci-dessous).
 - **Place et écart de portées.** La forme `Box` entre dans la skyline, ce qui
   repousse les portées et systèmes comme les autres signes ; l'autoplacement
   utilise `fretMinDistance` 0,5 sp et `skylineMinHorizontalClearance` contre
@@ -8984,8 +9011,11 @@ Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
   « fret-diagram » dans `omitted_elements`. Tests : coordonnées calculées à
   la main depuis le C++ pour do majeur ouvert (sillet, 6 cordes, 4 frettes,
   3 points, 2 cercles, 1 croix), 5e frette avec barré et numéro (dont croix,
-  carré et triangle), barré en style liaison, accord au-dessus du diagramme à
-  0,5 sp du sommet, et poussée d'une portée à 1 sp d'écart.
+  carré et triangle), doigtés dans la forme et décalage de la grille, boîte
+  exacte du point carré, barrés en style liaison (deux tracés distincts, un
+  seul par barré), accord au-dessus du diagramme à 0,5 sp du sommet, et poussée
+  d'une portée à 1 sp d'écart. `e2e_corpus` reste inchangé après ces
+  correctifs.
 - **Limites.** Les polices FreeSans des numéros et doigtés ne sont pas
   embarquées : Edwin est utilisé (position et boîte du texte dérivent donc un
   peu de FreeSans) ; les faces grasse/italique et alignements des styles
