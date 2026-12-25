@@ -99,25 +99,25 @@ fn glyph_centre(name: &str) -> i32 {
 }
 
 /// Local left edge of a chord's shape in `ChordLayout::layoutChords3`
-/// (`chordlayout.cpp:2728-2758`): for an up stem the note is shifted so its
-/// right edge sits at the nominal head width (`chord->noteHeadWidth()`), for a
-/// down stem it stays at the chord origin. Used to convert between the chord
-/// origin and our normalized ink-left coordinate.
+/// (`chordlayout.cpp:2728-2758`) and `centreChords` (`:1817-1881`): a head
+/// wider than the nominal width is centred, moving its origin by half the
+/// excess; an up-stem narrower head is shifted by `noteX` (nominal minus its
+/// width), a down-stem one stays at the chord origin. Used to convert between
+/// the chord origin and our normalized ink-left coordinate.
 fn head_shape_left(name: &str, up: bool) -> i32 {
     let nominal = glyph_width("noteheadBlack");
     glyph(name).map_or(0, |g| {
         let left = units_to_fixed(g.bbox[0]);
         let right = units_to_fixed(g.bbox[2]);
+        let excess = nominal - right;
         if up {
-            // `centreChords` (`chordlayout.cpp:1839-1868`): a head wider
-            // than the nominal width is centred, moving its origin by half
-            // the excess; a narrower head is only shifted by `noteX`.
-            let excess = nominal - right;
             if excess < 0 {
                 excess / 2
             } else {
                 excess
             }
+        } else if excess < 0 {
+            left + excess / 2
         } else {
             left
         }
@@ -1045,6 +1045,7 @@ impl MeasureAtom {
         // Left extent of the first chord/rest shape (`Segment::minLeft`,
         // `dom/segment.cpp:2771-2782`) from the shapes the spacing pass
         // already computes (`crate::header_gap`).
+        let mut first_origin = None;
         let left = first_chord.map_or(
             header_gap::SegmentLeft {
                 min_left: 0,
@@ -1057,6 +1058,7 @@ impl MeasureAtom {
                     .get(usize::from(first_segment))
                     .copied()
                     .unwrap_or(first_chord.x);
+                first_origin = Some(origin);
                 let events: Vec<Atom> = self
                     .events
                     .iter()
@@ -1076,10 +1078,13 @@ impl MeasureAtom {
         } else {
             header_right + header_gap::header_to_origin_gap(false, has_key, &left, style)
         };
+        // The shift applies to the segment origin, so each staff's own ink
+        // offset from its origin (a centred whole head, for instance) stays
+        // its natural shape offset.
         let source_x = if let Some(time) = source_time {
             time.x
         } else {
-            first_chord.map_or(0, |event| event.x)
+            first_origin.unwrap_or_else(|| first_chord.map_or(0, |event| event.x))
         };
         let shift = target_right - source_x;
         (clef_x, has_key.then_some(key_x), header_right, shift)
@@ -4285,7 +4290,13 @@ fn compute_staff(
                     if let Some((right, is_time, is_key)) = header_state {
                         header_before = Some((is_time, is_key, right));
                         x = if first {
-                            right + header_layout::header_exception_gap(is_time, &header_style)
+                            // The gap places the segment origin; the atom x is
+                            // the ink left edge, derived from that origin
+                            // (`Segment::minLeft`, `dom/segment.cpp:2771-2782`;
+                            // wide centred heads start left of the origin).
+                            right
+                                + header_layout::header_exception_gap(is_time, &header_style)
+                                + segment_shape_left(segment, segment_number, bottom)
                         } else {
                             right
                                 + match (is_time, is_key) {
@@ -6170,7 +6181,10 @@ fn compute_staff(
                         header_gap::segment_left(&events[segment_start..], origin, &shape_style);
                     let gap =
                         header_gap::header_to_origin_gap(is_time, is_key, &left, &header_style);
-                    min_deficit = min_deficit.max(right + gap - x);
+                    // `x` (the atom coordinate) is the ink left edge of the
+                    // first chord/rest; the gap places the segment origin.
+                    let ink_x = right + gap + current_segment_shape_left;
+                    min_deficit = min_deficit.max(ink_x - x);
                 }
                 let mut clef_finish: Option<(PendingClef, i32)> = None;
                 if let Some(pending) = pending_clef.take() {
