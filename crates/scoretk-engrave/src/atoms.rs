@@ -46,6 +46,7 @@ use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 use crate::accidental_glyph::AccidentalBracket;
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
+use crate::header_gap;
 use crate::header_layout::{self, HeaderStyle, NextElement};
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::key_naturals::{KeyNaturals, Rule};
@@ -1001,6 +1002,7 @@ impl MeasureAtom {
     fn generated_header(
         &self,
         style: &HeaderStyle,
+        shape_style: &header_gap::ShapeStyle,
         begin_bar: bool,
     ) -> (i32, Option<i32>, i32, i32) {
         let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
@@ -1040,27 +1042,30 @@ impl MeasureAtom {
                 AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
             )
         });
-        // Left extent of the first chord/rest shape (its accidentals),
-        // relative to the chord segment x (`horizontalSpacing.cpp:1330`,
-        // `paddingtable.cpp:118,146,153`).
-        let mut shape_left = 0;
-        let mut has_accidental = false;
-        if let Some(first_segment) = first_chord.map(|event| event.segment) {
-            for event in &self.events {
-                if event.segment != first_segment {
-                    continue;
-                }
-                let Some(chord) = event.chord.as_ref() else {
-                    continue;
-                };
-                for note in &chord.notes {
-                    if let Some(x) = note.accidental_x {
-                        shape_left = shape_left.min(x);
-                        has_accidental = true;
-                    }
-                }
-            }
-        }
+        // Left extent of the first chord/rest shape (`Segment::minLeft`,
+        // `dom/segment.cpp:2771-2782`) from the shapes the spacing pass
+        // already computes (`crate::header_gap`).
+        let left = first_chord.map_or(
+            header_gap::SegmentLeft {
+                min_left: 0,
+                has_accidental: false,
+            },
+            |first_chord| {
+                let first_segment = first_chord.segment;
+                let origin = self
+                    .segment_bases
+                    .get(usize::from(first_segment))
+                    .copied()
+                    .unwrap_or(first_chord.x);
+                let events: Vec<Atom> = self
+                    .events
+                    .iter()
+                    .filter(|event| event.segment == first_segment)
+                    .cloned()
+                    .collect();
+                header_gap::segment_left(&events, origin, shape_style)
+            },
+        );
         let target_right = if source_time.is_some() {
             let gap = if has_key {
                 style.key_timesig_distance
@@ -1069,14 +1074,7 @@ impl MeasureAtom {
             };
             header_right + gap
         } else {
-            header_right
-                + header_layout::header_to_chord_gap(
-                    false,
-                    has_key,
-                    shape_left,
-                    has_accidental,
-                    style,
-                )
+            header_right + header_gap::header_to_origin_gap(false, has_key, &left, style)
         };
         let source_x = if let Some(time) = source_time {
             time.x
@@ -1089,8 +1087,13 @@ impl MeasureAtom {
 
     /// Width the clef/key header generated at a system start adds before the
     /// source content (the shift the source events receive).
-    pub(crate) fn system_header_width(&self, style: &HeaderStyle, begin_bar: bool) -> i32 {
-        self.generated_header(style, begin_bar).3
+    pub(crate) fn system_header_width(
+        &self,
+        style: &HeaderStyle,
+        shape_style: &header_gap::ShapeStyle,
+        begin_bar: bool,
+    ) -> i32 {
+        self.generated_header(style, shape_style, begin_bar).3
     }
 
     /// Returns a copy preceded by the clef/key header MuseScore generates at
@@ -1099,9 +1102,15 @@ impl MeasureAtom {
     /// clef (and a non-C key) is generated on every system, not only the
     /// first one. The header has fixed width and does not take part in the
     /// spring justification.
-    pub(crate) fn with_system_header(&self, style: &HeaderStyle, begin_bar: bool) -> Self {
+    pub(crate) fn with_system_header(
+        &self,
+        style: &HeaderStyle,
+        shape_style: &header_gap::ShapeStyle,
+        begin_bar: bool,
+    ) -> Self {
         let mut atom = self.clone();
-        let (clef_x, key_x, _right, header_width) = self.generated_header(style, begin_bar);
+        let (clef_x, key_x, _right, header_width) =
+            self.generated_header(style, shape_style, begin_bar);
         let mut events = Vec::with_capacity(self.events.len() + 2);
         events.push(Atom::simple(
             clef_x,
@@ -4190,7 +4199,7 @@ fn compute_staff(
             // Whether the previous boundary of this segment was a system
             // header (time or key signature) rather than a bar line:
             // `needsHeaderSpacingExceptions` (`horizontalspacing.cpp:1346-1362`).
-            let mut header_before: Option<bool> = None;
+            let mut header_before: Option<(bool, bool, i32)> = None;
             if !first
                 && !seen_chordrest
                 && measure.start_bar_line.is_repeat_start()
@@ -4274,7 +4283,7 @@ fn compute_staff(
                     && !measure.start_bar_line.is_repeat_start()
                 {
                     if let Some((right, is_time, is_key)) = header_state {
-                        header_before = Some(is_time);
+                        header_before = Some((is_time, is_key, right));
                         x = if first {
                             right + header_layout::header_exception_gap(is_time, &header_style)
                         } else {
@@ -4317,6 +4326,7 @@ fn compute_staff(
                 segment_stretch.push(0);
                 segment_text_minima.push(0);
             }
+            let after_system_header = first && header_before.is_some();
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
             // attached to a segment and a track, so its x is this segment's
             // shared x and it belongs to the staff of its track
@@ -5848,7 +5858,7 @@ fn compute_staff(
                     },
                 );
                 for grace in &graces {
-                    if follows_bar_line {
+                    if follows_bar_line && !after_system_header {
                         // Without grace notes the first note sits
                         // `bar_note_distance` after the barrier.
                         min_deficit = min_deficit.max(
@@ -5893,7 +5903,7 @@ fn compute_staff(
                     })
                     .collect();
                 for (voice, extent, lines) in &arpeggios {
-                    if follows_bar_line {
+                    if follows_bar_line && !after_system_header {
                         min_deficit = min_deficit
                             .max(crate::arpeggios::BAR_PADDING + extent - bar_note_distance);
                     }
@@ -6109,11 +6119,7 @@ fn compute_staff(
                 // The first note of a measure sits `barAccidentalDistance`
                 // after its leftmost sign instead of `barNoteDistance` after
                 // its head (`horizontalspacing.cpp:1185-1215`).
-                if follows_bar_line && graces.is_empty() {
-                    // After a system header the header gap owns the first
-                    // chord's left distance; the barline formula below is
-                    // only the bar-line case (the existing accidental path is
-                    // kept as it was).
+                if follows_bar_line && graces.is_empty() && !after_system_header {
                     let min_acc = lefts
                         .iter()
                         .chain(if header_before.is_none() {
@@ -6139,7 +6145,7 @@ fn compute_staff(
                         // (`horizontalspacing.cpp:1346-1362`,
                         // `paddingtable.cpp:190-193`).
                         let reach = -left;
-                        let extra = if let Some(is_time) = header_before {
+                        let extra = if let Some((is_time, _, _)) = header_before {
                             let header_gap =
                                 header_layout::header_exception_gap(is_time, &header_style);
                             (reach + 3 * SP / 2 - header_gap).max(0)
@@ -6148,6 +6154,23 @@ fn compute_staff(
                         };
                         min_deficit = min_deficit.max(extra);
                     }
+                }
+                // `HorizontalSpacing::minHorizontalDistance` between the last
+                // header segment and the first chord/rest: header distance,
+                // `ns->minLeft() + 1.5 sp` floor and padding table
+                // (`horizontalspacing.cpp:1346-1362`,
+                // `dom/segment.cpp:2771-2782`). `crate::header_gap` is the
+                // single implementation shared with the generated header.
+                if let Some((is_time, is_key, right)) =
+                    header_before.filter(|_| after_system_header)
+                {
+                    let origin = x - current_segment_shape_left;
+                    let shape_style = header_gap::ShapeStyle::from_style(style);
+                    let left =
+                        header_gap::segment_left(&events[segment_start..], origin, &shape_style);
+                    let gap =
+                        header_gap::header_to_origin_gap(is_time, is_key, &left, &header_style);
+                    min_deficit = min_deficit.max(right + gap - x);
                 }
                 let mut clef_finish: Option<(PendingClef, i32)> = None;
                 if let Some(pending) = pending_clef.take() {

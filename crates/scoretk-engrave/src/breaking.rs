@@ -801,6 +801,7 @@ pub fn compute_with_atoms(
     // (`horizontalspacing.cpp:1348-1362`).
     let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
     let header_style = HeaderStyle::from_page(spec);
+    let shape_style = crate::header_gap::ShapeStyle::from_page(spec);
     let all_visible: Vec<usize> = (0..all.len()).collect();
     let default_begin_bar = crate::decor::initial_barline_drawn(staffs, &all_visible);
     let headers: Vec<i32> = (0..all[0].len())
@@ -810,12 +811,17 @@ pub fn compute_with_atoms(
                 measure,
                 start_repeat_style,
                 &header_style,
+                &shape_style,
                 default_begin_bar,
             )
             .unwrap_or_else(|| {
                 all.iter()
                     .map(|atoms| {
-                        atoms[measure].system_header_width(&header_style, default_begin_bar)
+                        atoms[measure].system_header_width(
+                            &header_style,
+                            &shape_style,
+                            default_begin_bar,
+                        )
                     })
                     .max()
                     .unwrap_or(0)
@@ -856,7 +862,8 @@ pub fn compute_with_atoms(
             }
             for (staff, atoms) in augmented.iter_mut().enumerate() {
                 if let Some(source) = all.get(staff) {
-                    atoms[measure] = source[measure].with_system_header(&header_style, begin_bar);
+                    atoms[measure] =
+                        source[measure].with_system_header(&header_style, &shape_style, begin_bar);
                     atoms[measure].frame_lead = leads[measure];
                 }
             }
@@ -876,7 +883,8 @@ pub fn compute_with_atoms(
                     if let Some(segment) = start_key {
                         crate::system_header::drop_start_key(&mut source, segment);
                     }
-                    atoms[system.first] = source.with_system_header(&header_style, begin_bar);
+                    atoms[system.first] =
+                        source.with_system_header(&header_style, &shape_style, begin_bar);
                     atoms[system.first].frame_lead = leads[system.first];
                 }
             }

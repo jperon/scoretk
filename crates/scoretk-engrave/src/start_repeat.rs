@@ -243,6 +243,7 @@ pub(crate) fn opening_width(
     measure: usize,
     style: StartRepeatStyle,
     header_style: &HeaderStyle,
+    shape_style: &crate::header_gap::ShapeStyle,
     begin_bar: bool,
 ) -> Option<i32> {
     if !all
@@ -264,7 +265,7 @@ pub(crate) fn opening_width(
         if let Some(segment) = start_key {
             crate::system_header::drop_start_key(&mut source, segment);
         }
-        augmented.push(source.with_system_header(header_style, begin_bar));
+        augmented.push(source.with_system_header(header_style, shape_style, begin_bar));
     }
     let common = augmented
         .iter()
