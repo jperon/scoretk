@@ -4030,6 +4030,11 @@ fn place_chord(
         }
     }
 
+    // Notehead parentheses are chord-level items
+    // (`ParenthesisLayout::layoutChordParentheses`,
+    // `parenthesislayout.cpp:65-87`).
+    out.set_note(None);
+    crate::parenthesis::place_note_parentheses(out, chord, x, y, mag);
     // The stem and its flag belong to the chord's anchor notehead.
     if let Some(anchor) = chord.notes.first() {
         out.set_note(Some(anchor.id));
@@ -7274,9 +7279,11 @@ mod tests {
                         accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
+                        parentheses: false,
                         dot_offset: 0,
                     }],
                     shared_head: false,
+                    note_parens: Vec::new(),
                 }),
                 voice: 0,
                 measure: 0,
@@ -7739,9 +7746,11 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    parentheses: false,
                     dot_offset: 0,
                 }],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(x, AtomKind::Chord, segment)
         };
@@ -7786,9 +7795,11 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    parentheses: false,
                     dot_offset: 0,
                 }],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(x, AtomKind::Chord, 0)
         };
@@ -8510,6 +8521,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         let chord_atom = ChordAtom {
@@ -8520,6 +8532,7 @@ mod tests {
             stem_len: 0,
             notes: alloc::vec![note(2), note(4)],
             shared_head: false,
+            note_parens: Vec::new(),
         };
         let rest = Atom {
             voice: 0,
@@ -8592,6 +8605,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         let chord = Atom {
@@ -8606,6 +8620,7 @@ mod tests {
                 stem_len: 0,
                 notes: alloc::vec![note(0), note(8)],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
@@ -9658,9 +9673,11 @@ mod tests {
                             accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
+                            parentheses: false,
                             dot_offset: 0,
                         }],
                         shared_head: false,
+                        note_parens: Vec::new(),
                     }),
                     voice: 0,
                     measure: 0,
@@ -9735,9 +9752,11 @@ mod tests {
                         accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
+                        parentheses: false,
                         dot_offset: 0,
                     }],
                     shared_head: false,
+                    note_parens: Vec::new(),
                 }),
                 voice: 0,
                 measure: 0,

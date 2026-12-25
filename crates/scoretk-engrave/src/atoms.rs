@@ -119,6 +119,9 @@ pub struct NoteAtom {
     /// `<visible>0</visible>`: no head nor dots, but the note still sets the
     /// stem and keeps its own accidental (`crate::invisible_items`).
     pub hidden: bool,
+    /// `Note::parentheses` (`HAS_PARENTHESES`, `<Symbol>
+    /// noteheadParenthesisLeft/Right` or MusicXML `<notehead parentheses>`).
+    pub parentheses: bool,
     /// Dot line offset in half-spaces (`Note::setDotRelativeLine`,
     /// `dom/note.cpp:2054-2105`): -1/0/+1 on ordinary notes, ±2 for a unison
     /// inside one chord. Computed once per segment by `crate::dot_position`.
@@ -139,6 +142,9 @@ pub struct ChordAtom {
     /// Head is shared with the opposite-stem voice: do not draw the notehead
     /// or its dots (they are drawn by the other voice).
     pub shared_head: bool,
+    /// Laid-out notehead parentheses (`crate::parenthesis`), relative to the
+    /// chord origin and staff top.
+    pub(crate) note_parens: Vec<crate::parenthesis::NoteParen>,
 }
 
 /// One n-olet of an event's tuplet chain, innermost first.
@@ -2297,6 +2303,7 @@ fn note_atoms(
             spelling: (written_tpc, written_pitch),
             id: note_identity,
             hidden: !note.visible,
+            parentheses: note.parentheses,
             dot_offset: 0,
         });
     }
@@ -5048,6 +5055,7 @@ fn compute_staff(
                                             stem_len,
                                             notes,
                                             shared_head: false,
+                                            note_parens: Vec::new(),
                                         }),
                                         voice: track,
                                         measure: measure.number,
@@ -5144,6 +5152,7 @@ fn compute_staff(
                                 ),
                                 notes,
                                 shared_head: false,
+                                note_parens: Vec::new(),
                             };
                             let trill_cue = trill_cues
                                 .iter()
@@ -5440,6 +5449,45 @@ fn compute_staff(
                         crate::accidentals::apply(chord, &found[0]);
                     }
                 }
+                // `ParenthesisLayout::layoutChordParentheses`
+                // (`parenthesislayout.cpp:65-87`): the notehead parentheses
+                // are laid out after the accidentals and dots, then added to
+                // the chord's spacing shape at its left and right edges.
+                for event in events.iter_mut().skip(segment_start) {
+                    let Some(chord) = event.chord.as_ref() else {
+                        continue;
+                    };
+                    let parens = crate::parenthesis::layout_chord_parentheses(
+                        chord,
+                        event.voice as u8,
+                        style,
+                        bracketed_accidental_padding,
+                    );
+                    if parens.is_empty() {
+                        continue;
+                    }
+                    let offset = event.x - x;
+                    let Some(chord) = event.chord.as_mut() else {
+                        continue;
+                    };
+                    chord.note_parens = parens;
+                    if event.grace || event.staff_move != 0 {
+                        continue;
+                    }
+                    if let Some(right) = crate::parenthesis::right_rects(chord, offset)
+                        .into_iter()
+                        .map(|rect| rect.right)
+                        .max()
+                    {
+                        for shape in current_shapes
+                            .iter_mut()
+                            .filter(|shape| shape.0 == event.voice)
+                        {
+                            shape.2 = shape.2.max(right);
+                        }
+                        max_ink_right = max_ink_right.max(right);
+                    }
+                }
                 // `TLayout::layoutOrnamentCueNote` (`tlayout.cpp:4256-4268`)
                 // compares the cue shape with every chord of the segment.
                 if events[segment_start..]
@@ -5679,6 +5727,38 @@ fn compute_staff(
                         needed,
                     );
                 }
+                // The left notehead parentheses are part of the segment's
+                // left side (`ParenthesisLayout::layoutChordParentheses`,
+                // `parenthesislayout.cpp:65-87`).
+                let paren_lefts: Vec<_> = events[segment_start..]
+                    .iter()
+                    .filter(|event| !event.grace && event.staff_move == 0)
+                    .flat_map(|event| {
+                        event
+                            .chord
+                            .as_ref()
+                            .map(|chord| crate::parenthesis::left_rects(chord, event.x - x))
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                if !paren_lefts.is_empty() {
+                    for (_, last_segment, last_x, parts) in &last_parts {
+                        let Some(needed) =
+                            crate::side_shapes::distance_paren_left(parts, &paren_lefts, style)
+                        else {
+                            continue;
+                        };
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
+                }
                 // A chord line is in the segment's shape too
                 // (`chordlayout.cpp:299-310, 682-692`; `segment.cpp:2583-2720`):
                 // its left side spaces against the previous segment's right
@@ -5765,7 +5845,19 @@ fn compute_staff(
                 // after its leftmost sign instead of `barNoteDistance` after
                 // its head (`horizontalspacing.cpp:1185-1215`).
                 if follows_bar_line && graces.is_empty() {
-                    let min_acc = lefts.iter().map(|rect| rect.left).min();
+                    // After a system header the header gap owns the first
+                    // chord's left distance; the barline formula below is
+                    // only the bar-line case (the existing accidental path is
+                    // kept as it was).
+                    let min_acc = lefts
+                        .iter()
+                        .chain(if header_before.is_none() {
+                            paren_lefts.iter()
+                        } else {
+                            [].iter()
+                        })
+                        .map(|rect| rect.left)
+                        .min();
                     let min_chord = chord_left_rects.iter().map(|(_, rect)| rect.left).min();
                     if let Some(left) = min_acc {
                         min_deficit =

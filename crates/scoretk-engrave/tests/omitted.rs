@@ -281,7 +281,6 @@ fn every_other_omitted_element_is_listed_once() {
             "ghost-note",
             "grace-slash",
             "note-head",
-            "note-parentheses",
             "pedal",
             "slur",
             "spanner",

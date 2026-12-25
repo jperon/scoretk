@@ -115,6 +115,7 @@ pub mod omitted;
 mod open_ends;
 pub mod options;
 mod ornaments;
+mod parenthesis;
 pub mod parts;
 mod rehearsal_mark;
 mod rests;
