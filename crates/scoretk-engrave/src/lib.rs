@@ -88,6 +88,7 @@ mod frames;
 mod glissandos;
 mod grace;
 mod grace_beams;
+mod grace_sides;
 pub mod hairpin_lines;
 pub mod hairpin_text;
 pub mod hairpins;
@@ -115,6 +116,7 @@ pub mod omitted;
 mod open_ends;
 pub mod options;
 mod ornaments;
+mod parenthesis;
 pub mod parts;
 mod rehearsal_mark;
 mod repeated_clef;
@@ -130,6 +132,7 @@ mod snapping;
 pub mod spacing;
 pub mod staffs;
 mod start_repeat;
+pub mod strokes;
 pub mod style;
 mod system_header;
 mod text_lines;
@@ -490,7 +493,7 @@ mod tests {
             })
             .min()
             .expect("a staff line")
-            + crate::style::STAFF_LINE_WIDTH / 2
+            + crate::strokes::Strokes::default().staff_line_width / 2
     }
 
     fn one_staff_score() -> Score {
@@ -1242,7 +1245,7 @@ mod tests {
             })
             .min()
             .expect("the lower staff of system 2")
-            + crate::style::STAFF_LINE_WIDTH / 2;
+            + crate::strokes::Strokes::default().staff_line_width / 2;
         assert!(
             lower_top > lyric_bottom,
             "the visible lower staff starts at {lower_top}, above lyric ink at {lyric_bottom}"

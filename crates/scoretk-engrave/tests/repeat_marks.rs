@@ -901,8 +901,7 @@ fn a_volta_continuing_on_the_next_system_has_no_second_label() {
 #[test]
 fn repeat_barline_has_musescore_stroke_and_dot_geometry() {
     use scoretk_engrave::style::{
-        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_LINE_WIDTH, THICK_BARLINE_WIDTH,
-        THIN_BARLINE_WIDTH,
+        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH,
     };
 
     let mut score = Score::new();
@@ -925,7 +924,7 @@ fn repeat_barline_has_musescore_stroke_and_dot_geometry() {
         .expect("staff line");
     // Staff-line rects are centred on their line, so their top edge is
     // half a stroke above the staff's top line.
-    let staff_top = top + STAFF_LINE_WIDTH / 2;
+    let staff_top = top + scoretk_engrave::strokes::Strokes::default().staff_line_width / 2;
     let staff_height = 4 * SP;
     let smufl_dot = scoretk_smufl::glyph("repeatDot").expect("SMuFL repeatDot");
     let dot_width = scoretk_smufl::units_to_fixed(smufl_dot.bbox[2] - smufl_dot.bbox[0]);
@@ -1022,8 +1021,7 @@ fn repeat_barline_has_musescore_stroke_and_dot_geometry() {
 #[test]
 fn end_start_repeat_is_symmetric() {
     use scoretk_engrave::style::{
-        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, STAFF_LINE_WIDTH, THICK_BARLINE_WIDTH,
-        THIN_BARLINE_WIDTH,
+        BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, SP, THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH,
     };
 
     let mut score = Score::new();
@@ -1045,7 +1043,7 @@ fn end_start_repeat_is_symmetric() {
         .expect("staff line");
     // Staff-line rects are centred on their line, so their top edge is
     // half a stroke above the staff's top line.
-    let staff_top = top + STAFF_LINE_WIDTH / 2;
+    let staff_top = top + scoretk_engrave::strokes::Strokes::default().staff_line_width / 2;
     let staff_height = 4 * SP;
     let smufl_dot = scoretk_smufl::glyph("repeatDot").expect("SMuFL repeatDot");
     let dot_width = scoretk_smufl::units_to_fixed(smufl_dot.bbox[2] - smufl_dot.bbox[0]);

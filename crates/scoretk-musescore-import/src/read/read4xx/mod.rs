@@ -274,6 +274,9 @@ struct Reader {
     /// Vrai si le style active les silences multi-mesures
     /// (`<createMultiMeasureRests>`).
     create_multi_measure_rests: bool,
+    /// Converted old `StaffText` expressions, to append at the end of their
+    /// segment's annotations (`rw/compat/compatutils.cpp:370-412`).
+    old_expressions: Vec<crate::read::expression_compat::PendingExpression>,
 }
 
 impl Reader {
@@ -300,6 +303,7 @@ impl Reader {
             pedal_halves: Vec::new(),
             measure_repeats: Vec::new(),
             create_multi_measure_rests: false,
+            old_expressions: Vec::new(),
         }
     }
 
@@ -367,6 +371,10 @@ impl Reader {
         pedals::resolve(&mut self.score, &self.pedal_halves);
         notations::resolve(self);
         ottava::resolve(&mut self.score, &self.ottava_halves);
+        crate::read::expression_compat::flush(
+            &mut self.score,
+            core::mem::take(&mut self.old_expressions),
+        );
         // Après les résolutions de spanners : la copie d'une mesure répétée
         // reprend ceux de la mesure source.
         for repeat in std::mem::take(&mut self.measure_repeats) {
@@ -1384,17 +1392,48 @@ impl Reader {
                 }
                 "StaffText" => {
                     let text = read_text_base(child);
-                    self.add_annotation(
-                        child,
-                        measure_index,
-                        tick,
-                        track,
+                    // `CompatUtils::replaceOldWithNewExpressions`
+                    // (`rw/compat/compatutils.cpp:166-168,370-412`): a
+                    // `StaffText` with the `Expression` style becomes an
+                    // `Expression` when the file is older than 4.10.
+                    let old_expression = self.version < 410
+                        && child.child("style").is_some_and(|style| {
+                            crate::read::expression_compat::is_expression_style(style.text())
+                        });
+                    let annotation = if old_expression {
+                        Annotation::Expression(StaffText {
+                            text: text.text,
+                            placement: text.placement,
+                            visible: text.visible,
+                            snap_to_dynamics: true,
+                            style_italic: Some(text.style_italic),
+                        })
+                    } else {
                         Annotation::StaffText(StaffText {
                             text: text.text,
                             placement: text.placement,
                             visible: text.visible,
-                        }),
-                    );
+                            snap_to_dynamics: true,
+                            style_italic: Some(text.style_italic),
+                        })
+                    };
+                    if old_expression {
+                        // Create the chord/rest segment like any other
+                        // annotation (`Measure::getSegment` in the C++): it
+                        // must exist even at a tick without a chord or rest.
+                        let _ = self.segment_index(measure_index, SegmentType::ChordRest, tick);
+                        self.old_expressions.push(
+                            crate::read::expression_compat::PendingExpression {
+                                measure: measure_index,
+                                tick,
+                                track,
+                                offset: annotation_offset(child),
+                                annotation,
+                            },
+                        );
+                    } else {
+                        self.add_annotation(child, measure_index, tick, track, annotation);
+                    }
                 }
                 "Expression" => {
                     let mut text = read_text_base(child);
@@ -1412,6 +1451,9 @@ impl Reader {
                             text: text.text,
                             placement: text.placement,
                             visible: text.visible,
+                            // `rw/read410/tread.cpp:797-798`.
+                            snap_to_dynamics: text_snap_to_dynamics(child),
+                            style_italic: Some(text.style_italic),
                         }),
                     );
                 }
@@ -2643,6 +2685,16 @@ struct ParsedTextBase {
     text: RichText,
     placement: Placement,
     visible: bool,
+    style_italic: bool,
+}
+
+/// `<snapToDynamics>` d'une `<Expression>` (`rw/read410/tread.cpp:797-798`),
+/// vrai par défaut (`style/styledef.cpp:767`).
+fn text_snap_to_dynamics(element: &Element) -> bool {
+    element
+        .child("snapToDynamics")
+        .and_then(Element::int)
+        .is_none_or(|value| value != 0)
 }
 
 /// Lit un texte MuseScore : balisage, placement et visibilité.
@@ -2655,12 +2707,20 @@ fn read_text_base(element: &Element) -> ParsedTextBase {
         .map_or("", |node| node.raw_inner.as_str());
     // Le style fixe le placement et la police de départ (`TextBase`), puis les
     // propriétés `italic`/`bold`/`underline`/`strike` du texte les écrasent.
-    let (style_placement, mut format) = text_style_defaults(
-        element
-            .child("style")
-            .map(Element::text)
-            .unwrap_or_default(),
-    );
+    let style_text = element
+        .child("style")
+        .map(Element::text)
+        .unwrap_or_default();
+    let (style_placement, mut format) = text_style_defaults(style_text);
+    // Base italique du style, avant le balisage `<i>`/`</i>` : une
+    // `<Expression>` sans `<style>` utilise le style Expression (italique,
+    // `expressionFontStyle`, `style/styledef.cpp:1132`), puis `<italic>`
+    // l'écrase (`TextBase::fontStyle`).
+    let mut style_italic = if style_text.trim().is_empty() && element.name == "Expression" {
+        true
+    } else {
+        format.italic
+    };
     for (name, value) in [
         ("bold", &mut format.bold),
         ("italic", &mut format.italic),
@@ -2669,6 +2729,9 @@ fn read_text_base(element: &Element) -> ParsedTextBase {
     ] {
         if let Some(flag) = element.child(name).and_then(Element::int) {
             *value = flag != 0;
+            if name == "italic" {
+                style_italic = flag != 0;
+            }
         }
     }
     if let Some(size) = element
@@ -2688,6 +2751,7 @@ fn read_text_base(element: &Element) -> ParsedTextBase {
             .child("placement")
             .map_or(style_placement, |node| placement(Some(node))),
         visible: visible(element),
+        style_italic,
     }
 }
 

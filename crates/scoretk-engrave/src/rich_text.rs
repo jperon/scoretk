@@ -342,7 +342,16 @@ pub(crate) fn split_lines(
             text: String::from(part),
             em,
             bold: format.bold || base.bold,
-            italic: format.italic || base.italic,
+            // An explicit `<i>`/`</i>` tag fixes the face; otherwise the
+            // fragment inherits its style (`TextBase::createBlocks`
+            // `dom/textbase.cpp:1659-1765`, `prepareFormat` `:1771-1785`).
+            // `style_italic` may be the style base the reader did not fold
+            // into the fragments (`<Expression>` without `<style>`).
+            italic: if format.italic_explicit {
+                format.italic
+            } else {
+                format.italic || base.italic
+            },
             underline: format.underline || base.underline,
             strike: format.strike || base.strike,
         };

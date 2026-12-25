@@ -36,7 +36,8 @@ use scoretk_smufl::{glyph, units_to_fixed};
 
 use crate::atoms::{has_stem, rest_name, Atom, AtomKind, NoteAtom};
 use crate::grace::{intrinsic_mag, scaled, stem_left};
-use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 use crate::voices::actual_ticks;
 use scoretk_core::model::BeamMode;
 
@@ -375,7 +376,13 @@ fn rest_ink(
 // // Port of `Chord::shape()` as used by `RestLayout::resolveRestVSChord`
 // (`restlayout.cpp:230-240`): invisibles and arpeggios are removed; the heads
 // and stem are the parts that overlap a neighbouring voice's rest.
-fn chord_ink(event: &Atom, x: i32, staff_y: i32, stem: Option<(bool, i32)>) -> Vec<InkBox> {
+fn chord_ink(
+    event: &Atom,
+    x: i32,
+    staff_y: i32,
+    stem: Option<(bool, i32)>,
+    strokes: Strokes,
+) -> Vec<InkBox> {
     let Some(chord) = event.chord.as_ref() else {
         return Vec::new();
     };
@@ -406,18 +413,18 @@ fn chord_ink(event: &Atom, x: i32, staff_y: i32, stem: Option<(bool, i32)>) -> V
         // SMuFL stem anchor (`StemLayout::stemPosX`, `stemlayout.cpp:187`).
         let head_w = units_to_fixed(head.bbox[2] - head.bbox[0]);
         let x0 = if chord.grace {
-            stem_left(x, head_w, up, mag)
+            stem_left(x, head_w, up, mag, strokes)
         } else {
             let left = units_to_fixed(head.bbox[0]);
             x - scaled(left, mag)
                 + scaled(
-                    crate::layout::stem_anchor_x(head.name, up) - STEM_WIDTH / 2,
+                    strokes.stem_left(crate::layout::stem_anchor_x(head.name, up), up),
                     mag,
                 )
         };
         shape.push(InkBox {
             x0,
-            x1: x0 + scaled(STEM_WIDTH, mag),
+            x1: x0 + scaled(strokes.stem_width, mag),
             top,
             bottom,
         });
@@ -494,8 +501,9 @@ pub(crate) fn chord_shape(
     event: &Atom,
     staff_y: i32,
     stem: Option<(bool, i32)>,
+    strokes: Strokes,
 ) -> Option<(i32, i32)> {
-    envelope(&chord_ink(event, 0, staff_y, stem))
+    envelope(&chord_ink(event, 0, staff_y, stem, strokes))
 }
 
 /// `RestVerticalClearance` (`rest.h:33-58`): how far a rest may still move up
@@ -620,6 +628,7 @@ fn resolve_rest_vs_chord(
     clearance: &mut [RestClearance],
     dot_note_distance: i32,
     dot_dot_distance: i32,
+    strokes: Strokes,
 ) {
     for &rest_index in rests {
         let rest = events[rest_index].1;
@@ -651,6 +660,7 @@ fn resolve_rest_vs_chord(
                 events[chord_index].0,
                 staff_y,
                 stems.get(chord_index).copied().flatten(),
+                strokes,
             );
             if chord_ink.is_empty() {
                 continue;
@@ -812,6 +822,7 @@ pub(crate) fn plan_rest_offsets(
     offset_voices: &[bool],
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
+    strokes: Strokes,
     dot_note_distance: i32,
     dot_dot_distance: i32,
 ) -> Vec<i32> {
@@ -861,6 +872,7 @@ pub(crate) fn plan_rest_offsets(
                 &mut clearance,
                 dot_note_distance,
                 dot_dot_distance,
+                strokes,
             );
         }
         if rests.len() >= 2 {
@@ -1018,6 +1030,7 @@ pub(crate) fn plan_full_measure_rest(
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
     offsets: &mut [i32],
+    strokes: Strokes,
     dot_note_distance: i32,
     dot_dot_distance: i32,
 ) {
@@ -1043,7 +1056,7 @@ pub(crate) fn plan_full_measure_rest(
         let (x, event) = events[index];
         if event.chord.is_some() {
             let stem = stems.get(index).copied().flatten();
-            measure_ink.extend(chord_ink(event, x, 0, stem));
+            measure_ink.extend(chord_ink(event, x, 0, stem, strokes));
         } else {
             let y = rest_base_y(event, 0, offset_voice(index)) + offsets[index];
             measure_ink.extend(rest_ink(event, x, y, dot_note_distance, dot_dot_distance));
@@ -1170,6 +1183,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         Atom {
@@ -1181,6 +1195,7 @@ mod tests {
                 stem_len: 7 * HALF_SP,
                 notes: vec![note(2), note(6)],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         }
@@ -1193,16 +1208,20 @@ mod tests {
     fn chord_ink_stem_matches_the_drawn_stem() {
         let (x, y) = (4 * SP, 5 * SP);
         let head_w = units_to_fixed(glyph("noteheadBlack").unwrap().bbox[2]);
+        let strokes = Strokes::default();
         for up in [true, false] {
             for grace in [false, true] {
                 let event = chord(up, grace);
                 let mag = intrinsic_mag(event.chord.as_ref().unwrap());
                 let (left, width) = if grace {
-                    (stem_left(x, head_w, up, mag), scaled(STEM_WIDTH, mag))
+                    (
+                        stem_left(x, head_w, up, mag, strokes),
+                        scaled(strokes.stem_width, mag),
+                    )
                 } else if up {
-                    (x + head_w - STEM_WIDTH / 2, STEM_WIDTH)
+                    (x + head_w - strokes.stem_width, strokes.stem_width)
                 } else {
-                    (x - STEM_WIDTH / 2, STEM_WIDTH)
+                    (x, strokes.stem_width)
                 };
                 for beam in [None, Some((up, 9 * HALF_SP))] {
                     let length = beam.map_or(7 * HALF_SP, |(_, length)| length);
@@ -1217,7 +1236,7 @@ mod tests {
                         top,
                         bottom,
                     };
-                    let ink = chord_ink(&event, x, y, beam);
+                    let ink = chord_ink(&event, x, y, beam, Strokes::default());
                     assert!(
                         ink.contains(&stem),
                         "up {up} grace {grace} beam {beam:?}: {stem:?} not in {ink:?}"
@@ -1255,7 +1274,15 @@ mod tests {
             chord.notes[0].line = -2;
         }
         let events = [(4 * SP, &rest), (4 * SP, &high)];
-        let offsets = plan_rest_offsets(&events, &[true, false], &[None, None], &[], 512, 665);
+        let offsets = plan_rest_offsets(
+            &events,
+            &[true, false],
+            &[None, None],
+            &[],
+            Strokes::default(),
+            512,
+            665,
+        );
         assert_eq!(offsets[0], -9 * HALF_SP);
     }
 
@@ -1285,7 +1312,15 @@ mod tests {
             chord.notes[0].line = 10;
         }
         let events = [(4 * SP, &quarter), (8 * SP, &half), (4 * SP, &low)];
-        let offsets = plan_rest_offsets(&events, &[true, true, false], &[None; 3], &[], 512, 665);
+        let offsets = plan_rest_offsets(
+            &events,
+            &[true, true, false],
+            &[None; 3],
+            &[],
+            Strokes::default(),
+            512,
+            665,
+        );
         let y = |index: usize| rest_base_y(events[index].1, 0, true) + offsets[index];
         assert!(offsets[0] > 0, "the chord pushes the first rest down");
         assert_eq!(y(1), y(0));

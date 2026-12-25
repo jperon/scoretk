@@ -127,6 +127,9 @@ pub(crate) struct Reader {
     pub(crate) create_multi_measure_rests: bool,
     /// Vrai si le `<bracket>` du n-olet était explicite dans le fichier.
     pub(crate) explicit_tuplet_brackets: Vec<bool>,
+    /// Converted old `StaffText` expressions, to append at the end of their
+    /// segment's annotations (`rw/compat/compatutils.cpp:370-412`).
+    pub(crate) old_expressions: Vec<crate::read::expression_compat::PendingExpression>,
 }
 
 /// Position de lecture dans une voix.
@@ -159,6 +162,7 @@ impl Reader {
             staff_clefs: Vec::new(),
             create_multi_measure_rests: false,
             explicit_tuplet_brackets: Vec::new(),
+            old_expressions: Vec::new(),
         }
     }
 
@@ -166,6 +170,10 @@ impl Reader {
         self.apply_default_clefs();
         self.assign_multiple_rests();
         self.adjust_tuplet_brackets();
+        super::expression_compat::flush(
+            &mut self.score,
+            core::mem::take(&mut self.old_expressions),
+        );
         spanner::resolve(&mut self);
         // Après `spanner::resolve` : la copie d'une mesure répétée reprend les
         // spanners (glissandos…) de la mesure source.

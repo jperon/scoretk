@@ -507,7 +507,10 @@ fn layout_tuplet(
         let head = anchor.map_or("noteheadBlack", |note| note.head);
         let left = glyph(head).map_or(0, |glyph| units_to_fixed(glyph.bbox[0]));
         events[index].0 - scale(left)
-            + scale(crate::layout::stem_anchor_x(head, up) - STEM_WIDTH / 2)
+            + scale(
+                spec.strokes
+                    .stem_left(crate::layout::stem_anchor_x(head, up), up),
+            )
     };
     let stem_y = |index: usize, up: bool| -> (i32, i32) {
         let chord = events[index].1.chord.as_ref().unwrap();
@@ -583,7 +586,10 @@ fn layout_tuplet(
         if events[cr2].1.chord.is_some() {
             if final_up(cr2) && stem(cr2).is_some() {
                 let (top, _) = stem_y(cr2, true);
-                p2 = (stem_x(cr2, true) + STEM_WIDTH + stem_right, top);
+                p2 = (
+                    stem_x(cr2, true) + spec.strokes.stem_width + stem_right,
+                    top,
+                );
                 l2r = TUPLET_V_STEM_DISTANCE;
             } else {
                 let ink = chord_ink(events, cr2, true, staff_y, mag);
@@ -638,7 +644,7 @@ fn layout_tuplet(
                 }
                 let (top, x3, width) = if final_up(index) {
                     let (top, _) = stem_y(index, true);
-                    (top, stem_x(index, true), STEM_WIDTH)
+                    (top, stem_x(index, true), spec.strokes.stem_width)
                 } else {
                     let ink = chord_ink(events, index, true, staff_y, mag);
                     (ink.1, ink.0, ink.2 - ink.0)
@@ -671,7 +677,10 @@ fn layout_tuplet(
         if events[cr2].1.chord.is_some() {
             if !final_up(cr2) && stem(cr2).is_some() {
                 let (_, bottom) = stem_y(cr2, false);
-                p2 = (stem_x(cr2, false) + STEM_WIDTH + stem_right, bottom);
+                p2 = (
+                    stem_x(cr2, false) + spec.strokes.stem_width + stem_right,
+                    bottom,
+                );
                 l2r = TUPLET_V_STEM_DISTANCE;
             } else {
                 let ink = chord_ink(events, cr2, false, staff_y, mag);
@@ -725,7 +734,7 @@ fn layout_tuplet(
                     (ink.3, ink.0, ink.2 - ink.0)
                 } else {
                     let (_, bottom) = stem_y(index, false);
-                    (bottom, stem_x(index, false), STEM_WIDTH)
+                    (bottom, stem_x(index, false), spec.strokes.stem_width)
                 };
                 let x3 = x3 + width / 2;
                 let y0 = p1.1 as f64 + (x3 - p1.0) as f64 * slope;
@@ -1014,9 +1023,11 @@ mod tests {
                 accidental_bracket: Default::default(),
                 accidental_x: None,
                 id: NoteIdentity::default(),
+                parentheses: false,
                 dot_offset: 0,
             }],
             shared_head: false,
+            note_parens: Vec::new(),
         });
         atom.voice = 0;
         atom.beams = beams;
@@ -1136,7 +1147,7 @@ mod tests {
         // span (`tupletlayout.cpp:563-572`), one hook height above the stems
         // (`:559`).
         let head = glyph("noteheadBlack").unwrap();
-        let stem_x = units_to_fixed(head.bbox[2]) - STEM_WIDTH / 2;
+        let stem_x = units_to_fixed(head.bbox[2]) - crate::strokes::Strokes::default().stem_width;
         let expected_x = stem_x + 1000;
         let expected_y = 4 * HALF_SP - 3584 - TUPLET_V_STEM_DISTANCE - TUPLET_BRACKET_HOOK_HEIGHT;
         let bbox = numbers[0].bbox(&list).unwrap();

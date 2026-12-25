@@ -548,6 +548,7 @@ mod tests {
                 c2: (8000, 16000),
                 back1: (4000, 15600),
                 back2: (8000, 15600),
+                stroke: 0,
             },
         ));
         // A system with nothing to see gives no drawing.

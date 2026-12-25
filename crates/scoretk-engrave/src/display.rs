@@ -197,6 +197,11 @@ pub struct CurvePath {
     pub c2: (i32, i32),
     pub back1: (i32, i32),
     pub back2: (i32, i32),
+    /// Pen width of the contour stroke painted around the filled outline
+    /// (`SlurSegment::endWidth`, `dom/slur.cpp:347-350`; `tdraw.cpp:2666` and
+    /// `:3112`); zero for a plain filled outline (hairpin `niente` ring,
+    /// rehearsal-mark frame corners).
+    pub stroke: i32,
 }
 
 impl CurvePath {
@@ -609,6 +614,7 @@ impl DisplayItem {
                 ] {
                     point.1 = at(point.1);
                 }
+                path.stroke = scaled(path.stroke);
             }
             Geometry::Stroke {
                 start,

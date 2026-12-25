@@ -60,7 +60,7 @@ pub const MUSICAL_TEXT_FONT: &str = "ScoreText";
 ///
 /// Correspond à `CharFormat` (`engraving/dom/textbase.h`), réduit aux
 /// propriétés que l'export MusicXML restitue.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct TextFormat {
     /// Gras (`<b>`).
     pub bold: bool,
@@ -74,6 +74,25 @@ pub struct TextFormat {
     pub font_family: Option<String>,
     /// Taille explicite (`<font size="…">`) ; `None` = taille du style.
     pub font_size: Option<f64>,
+    /// Vrai si `italic` vient d'une balise `<i>`/`</i>` du balisage et non
+    /// du style de départ (`TextBase::prepareFormat`, `dom/textbase.cpp:
+    /// 1771-1785`). Sert au graveur pour distinguer un `<i>`/`</i>` explicite
+    /// d'un italique hérité du style ; jamais exporté.
+    #[doc(hidden)]
+    pub italic_explicit: bool,
+}
+
+impl PartialEq for TextFormat {
+    /// L'état explicite de l'italique ne change ni les attributs exportés ni
+    /// la fusion des fragments (`TextBlock::insert`).
+    fn eq(&self, other: &Self) -> bool {
+        self.bold == other.bold
+            && self.italic == other.italic
+            && self.underline == other.underline
+            && self.strike == other.strike
+            && self.font_family == other.font_family
+            && self.font_size == other.font_size
+    }
 }
 
 impl TextFormat {
@@ -342,8 +361,14 @@ fn apply_tag(format: &mut TextFormat, token: &str) {
     match token {
         "b" => format.bold = true,
         "/b" => format.bold = false,
-        "i" => format.italic = true,
-        "/i" => format.italic = false,
+        "i" => {
+            format.italic = true;
+            format.italic_explicit = true;
+        }
+        "/i" => {
+            format.italic = false;
+            format.italic_explicit = true;
+        }
         "u" => format.underline = true,
         "/u" => format.underline = false,
         "s" => format.strike = true,

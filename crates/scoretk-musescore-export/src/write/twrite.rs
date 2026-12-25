@@ -674,8 +674,8 @@ pub(crate) fn write_annotation(
             }
             xml.end_element();
         }
-        Annotation::StaffText(text) => write_text_base(xml, "StaffText", text),
-        Annotation::Expression(text) => write_text_base(xml, "Expression", text),
+        Annotation::StaffText(text) => write_text_base(xml, "StaffText", text, false),
+        Annotation::Expression(text) => write_text_base(xml, "Expression", text, true),
         Annotation::SystemText(text) => {
             xml.start_element("SystemText", &[]);
             xml.tag("placement", placement_name(text.placement));
@@ -740,11 +740,17 @@ pub(crate) fn write_annotation(
 }
 
 /// Écrit un texte de portée (`StaffText`, `Expression`).
-fn write_text_base(xml: &mut XmlWriter, name: &str, text: &StaffText) {
+fn write_text_base(xml: &mut XmlWriter, name: &str, text: &StaffText, expression: bool) {
     xml.start_element(name, &[]);
     xml.tag("placement", placement_name(text.placement));
     if !text.visible {
         xml.tag("visible", "0");
+    }
+    // `TWrite::write(const Expression*)` (`rw/write/twrite.cpp:1310-1319`)
+    // writes the unstyled `snapToDynamics` property; an expression detached by
+    // `mapPropertiesFromOldExpressions` keeps `0`.
+    if expression && !text.snap_to_dynamics {
+        xml.tag("snapToDynamics", "0");
     }
     xml.tag_raw("text", &markup(&text.text));
     xml.end_element();

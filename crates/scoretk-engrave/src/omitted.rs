@@ -548,9 +548,6 @@ impl Walk<'_> {
         if note.visible && !head_drawn(note, duration) {
             self.lose(Layers::ENGRAVING, "note-head", tick, track);
         }
-        if note.visible && note.parentheses {
-            self.lose(Layers::ENGRAVING, "note-parentheses", tick, track);
-        }
         if note.visible && note.ghost {
             self.lose(Layers::ENGRAVING, "ghost-note", tick, track);
         }
