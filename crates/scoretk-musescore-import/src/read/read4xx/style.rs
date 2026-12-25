@@ -165,6 +165,11 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
     if raw_version < 440 {
         style.map_header_footer_styles();
     }
+    // `MStyle::read` (`engraving/style/style.cpp:695-699`): chord ties default
+    // to INSIDE before 4.2, after every style key has been read.
+    if raw_version < 420 {
+        style.tie_placement_chord = scoretk_core::model::TiePlacement::Inside;
+    }
 }
 
 /// Lit un `<Style>` 4.x et complète les valeurs par défaut de `version`.
