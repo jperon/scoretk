@@ -70,7 +70,7 @@ pub(crate) fn backward_ref_barline(
     if begin_bar.0 != 0 {
         return Some(RefBarline {
             left: 0,
-            width: crate::barline_width::width(begin_bar),
+            width: crate::barline_width::width(begin_bar, &atom.bar_style),
             begin: true,
         });
     }
@@ -94,7 +94,7 @@ pub(crate) fn backward_ref_barline(
         };
         return Some(RefBarline {
             left,
-            width: crate::barline_width::width(atom.start_bar),
+            width: crate::barline_width::width(atom.start_bar, &atom.bar_style),
             begin: false,
         });
     }
@@ -103,7 +103,11 @@ pub(crate) fn backward_ref_barline(
     // measure's start repeat (`createEndBarLines`,
     // `measurelayout.cpp:1654-1680`).
     if let Some((previous_atom, previous_grid)) = previous {
-        let width = crate::barline_width::end_width(previous_atom.end_bar, atom.start_bar);
+        let width = crate::barline_width::end_width(
+            previous_atom.end_bar,
+            atom.start_bar,
+            &previous_atom.bar_style,
+        );
         if width > 0 {
             return Some(RefBarline {
                 left: -(grid.lead + previous_grid.bar),
@@ -137,7 +141,7 @@ pub(crate) fn forward_ref_barline(
         .min_by_key(|(segment, _, _)| *segment)
     {
         let left = grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
-        let width = crate::barline_width::width(code);
+        let width = crate::barline_width::width(code, &atom.bar_style);
         if width > 0 {
             return Some(RefBarline {
                 left,
@@ -150,7 +154,7 @@ pub(crate) fn forward_ref_barline(
         if atom.end_bar.0 == 1 && next_atom.start_bar.0 == 4 && next_atom.frame_lead == 0 {
             // The plain end bar was disabled; the next measure's
             // `StartRepeatBarLine` sits at the same tick.
-            let width = crate::barline_width::width(next_atom.start_bar);
+            let width = crate::barline_width::width(next_atom.start_bar, &next_atom.bar_style);
             return Some(RefBarline {
                 left: grid.end() - trailer_width(atom),
                 width,
@@ -158,7 +162,7 @@ pub(crate) fn forward_ref_barline(
             });
         }
     }
-    let width = crate::barline_width::width(atom.end_bar);
+    let width = crate::barline_width::width(atom.end_bar, &atom.bar_style);
     if width == 0 {
         return None;
     }
@@ -271,8 +275,8 @@ mod tests {
     fn backward_uses_previous_end_bar_line_same_system() {
         let previous = atom(1, 1);
         let current = atom(1, 1);
-        let previous_grid = grid(crate::barline_width::width(BarCode(1)));
-        let current_grid = grid(crate::barline_width::width(BarCode(1)));
+        let previous_grid = grid(crate::barline_width::width(BarCode(1), &Default::default()));
+        let current_grid = grid(crate::barline_width::width(BarCode(1), &Default::default()));
         let reference = backward_ref_barline(
             &current,
             &current_grid,
@@ -284,7 +288,10 @@ mod tests {
         )
         .expect("previous bar line");
         assert_eq!(reference.left, -previous_grid.bar);
-        assert_eq!(reference.width, crate::barline_width::width(BarCode(1)));
+        assert_eq!(
+            reference.width,
+            crate::barline_width::width(BarCode(1), &Default::default())
+        );
     }
 
     #[test]
@@ -302,7 +309,10 @@ mod tests {
         )
         .expect("start repeat");
         assert_eq!(reference.left, 0);
-        assert_eq!(reference.width, crate::barline_width::width(BarCode(4)));
+        assert_eq!(
+            reference.width,
+            crate::barline_width::width(BarCode(4), &Default::default())
+        );
         let begin =
             backward_ref_barline(&current, &current_grid, None, true, true, None, BarCode(0))
                 .expect("begin bar line");
@@ -315,13 +325,16 @@ mod tests {
     fn forward_finds_next_start_repeat_when_plain_end_is_merged() {
         let current = atom(1, 1);
         let next = atom(4, 1);
-        let mut current_grid = grid(crate::barline_width::width(BarCode(1)));
+        let mut current_grid = grid(crate::barline_width::width(BarCode(1), &Default::default()));
         current_grid.bar = 0;
         let reference =
             forward_ref_barline(&current, &current_grid, Some(0), Some((&next, &grid(0))))
                 .expect("next start repeat");
         assert_eq!(reference.left, current_grid.end());
-        assert_eq!(reference.width, crate::barline_width::width(BarCode(4)));
+        assert_eq!(
+            reference.width,
+            crate::barline_width::width(BarCode(4), &Default::default())
+        );
     }
 
     #[test]

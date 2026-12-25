@@ -7619,6 +7619,106 @@ mise en page (partie masquée) sont perdus, car elle n'entre pas dans
 `moonlight` (mêmes positions qu'avant). Tests : `vertical_gap_tests.rs`,
 `tests/page_fill.rs`.
 
+## 119. Largeurs des mesures simples et coupure des systèmes
+
+Trois causes corrigées (références MuseScore 4.7.4, largeurs de barre à barre).
+
+- **Barres de mesure selon le style du fichier** (`bar_style.rs`) :
+  `barLineWidth` (`tlayout.cpp:979-1020`), `tdraw.cpp:715-870` et, pour les
+  voltas, `volta.cpp:343-422` lisent épaisseurs et écarts dans le style, dont
+  les défauts 3.x diffèrent (`legacy-style-defaults-v*.mss`). C'était le
+  demi-interligne en trop de la première mesure de `repeatNN`.
+- **Clef après la signature au premier tick** : un segment `Clef` distinct du
+  `HeaderClef` (`read400/measurerw.cpp:360-382`) n'était pas dessiné
+  (`clef-1` : largeurs désormais égales à la référence).
+- **Clef en cours de mesure** (`clef_spacing.rs`) : elle ne s'ajoute pas à la
+  durée ; la note suivante est à `max(position naturelle, bord droit du
+  dernier accord + NOTE_CLEF + clef + CLEF_NOTE)`
+  (`horizontalspacing.cpp:327-410, 634-678`, `paddingtable.cpp:60, 116`), la
+  clef étant calée à droite contre elle. `moonlight` m. 42 : 66,6 → 65,9 sp
+  (référence 65,8).
+
+Limites :
+
+- La clef en cours de mesure ne se compare qu'à la forme droite des derniers
+  accords (sans test de recouvrement vertical) ; le cas d'une clef en fin de
+  mesure garde le placement séquentiel.
+- Coupure des systèmes (`change`, `testMultiInstrumentPart3`) : les largeurs
+  naturelles concordent, la cause est l'écart **volontaire** de `breaking.rs`
+  (`squeezable` : la dernière mesure rejoint le système par compression, tests
+  `a_final_measure_*`), là où MuseScore coupe dès que la largeur dépasse
+  (`systemlayout.cpp:206`). Non modifié.
+- `repeat01` : il reste 0,2 à 0,3 sp par mesure en largeur naturelle (ronde
+  jusqu'à la barre), inexpliqué.
+- Les autres usages de `THIN_BARLINE_WIDTH` (demi-décalages, décor) restent
+  constants.
+
+## 120. N-olets 4:4 bruts et décalage `<offset>` des doigtés (fingoff, 2026-12-25)
+
+Règle (A) : le numéro d'un n-olet affiche les nombres bruts
+`<actualNotes>`/`<normalNotes>`, non réduits. `Tuplet::ratio()` est `m_ratio`
+rempli tel quel par `setNumerator`/`setDenominator`
+(`dom/tuplet.cpp:590-592,626-630` ; `types/fraction.h:54-60` ne réduit pas), et
+`TupletLayout::createNumber` écrit `ratio().numerator()` ou
+`numerator:denominator()` (`rendering/score/tupletlayout.cpp:186-188`). Le
+modèle porte déjà les nombres bruts (`Tuplet::actual_notes`/`normal_notes`) ;
+`atoms.rs::tuplet_atom` les recopie dans `TupletAtom::ratio_num`/`ratio_den`
+au lieu du ratio réduit. `voices.rs` n'en prend que le quotient pour
+`actualTicks`, inchangé. Source : `tlayout`/`tupletlayout.cpp` ci-dessus.
+Mesure : dans `voiceswitching` page 1, les quatre nombres 4:4 passent de « 1 »
+à « 4 » (les onze nombres 3:2 restent « 3 »). Tests :
+`atoms::tests::a_tuplet_atom_keeps_the_raw_actual_and_normal_notes`,
+`tuplet::tests::a_4_4_tuplet_shows_the_raw_numbers` ; `SHOW_RELATION` donne
+« 4:4 ».
+
+Règle (B) : le `<offset>` et `<autoplace>` d'un doigté sont lus, écrits et
+appliqués comme `TLayout::layoutFingering` (`rendering/score/tlayout.cpp:2239-2397`).
+Le modèle `Fingering` porte `offset: Option<UserOffset>` et `autoplace`
+(vrai par défaut) ; les lecteurs 3.x (`read302/notations.rs`, `read_fingering`
+portant `TRead::read(Fingering*)`, `rw/read400/tread.cpp:2595-2602` puis
+`readProperties(TextBase*)` `:4283-4349` et `readItemProperties` `:352-354`)
+et 4.x (`read4xx/notations.rs`, `rw/read410/tread.cpp:2788-2795`, `:4482-4551`,
+`:529-531`) réutilisent `read_offset`/`annotation_offset` et lisent
+`<autoplace>`. Aucune conversion 3.x propre au doigté dans `rw/read302/` ni
+`rw/compat/compatutils.cpp` (seuls les styles `fingeringAlign`/
+`fingeringPosition` y sont migrés). L'écriture (`write_fingering`,
+`rw/write/twrite.cpp:1428-1436,1320-1351,550-576`) écrit `<autoplace>0` s'il
+est faux et `<offset>` via `point_if_set` seulement s'il est présent et
+diffère du défaut nul (`writeProperty`, `:415-436`).
+
+Gravure (`fingerings.rs::place`) : en autoplace, la boîte comparée à la
+skyline est translatée par `item->pos()` = `ldata->pos() + m_offset`
+(`dom/engravingitem.h:680`), donc contient le décalage de l'utilisateur
+(`tlayout.cpp:2313-2316,2349-2352`), tandis que `diff` (`top`/`bottom`) emploie
+`ldata->pos().y()` sans le décalage (`:2330,2366`) ; le décalage
+s'ajoute enfin à la position dessinée. L'unité est l'espace de la portée
+(lecture `TRead::readProperty` multipliant par le spatium,
+`rw/read410/tread.cpp:475-489`) : `x` est mis à l'échelle du `mag` de la
+portée comme les autres décalages (`staff_len`), `y` est ajouté avant
+`scale_staff_range`. Avec `autoplace` faux, `ldata->pos()` reste à l'origine
+(`tlayout.cpp:2255-2256,2258,2392-2394`) : position de base = origine de la note +
+décalage, sans centrage `headWidth`, sans `tight` ni skyline. Les branches
+`offsetChanged`/`rebaseOffset`/`rebaseMinDistance` sont omises : elles ne
+servent qu'au glisser interactif (`dom/engravingitem.h:504`, remis à `NONE`
+en fin de layout, `tlayout.cpp:2396`).
+
+Mesures `voices.mscx` page 1, boîte d'encre du « 2 » relative à la première
+ligne de sa portée (en sp) : référence `voices-1.svg` haut +0,2855, bas
++1,3711, centre +0,8283 ; nous avant +5,5031 au centre, après haut +0,2612,
+bas +1,3950, centre +0,8281 (écart de centre 0,0002 sp, soit bien moins que
+0,1 sp). Contrôle sans `<offset>` : SVG de `layout_elements` et de
+`testExcludeInvisibleElements` page 1 identiques octet pour octet avant/après.
+Tests : `crates/scoretk-engrave/tests/fingerings.rs` (dont
+`a_user_offset_moves_the_fingering_by_staff_spaces`,
+`without_autoplace_a_fingering_uses_the_note_origin_and_its_offset`),
+`crates/scoretk-musescore-export/tests/fingering_offsets.rs`.
+
+Limites : les styles `LH_GUITAR_FINGERING`/`STRING_NUMBER` et leurs
+placements particuliers (`tlayout.cpp:2379-2387`) ne sont pas modélisés ;
+le décalage glissé à la souris (`offsetChanged`) n'est pas porté pas plus
+que `rebaseMinDistance` ; `<offset>` des doigtés n'est pas exporté en
+MusicXML/MIDI/LilyPond (inchangés par ce lot).
+
 ## 121. Numéros de mesure : barre de référence, encre et hauteur (engrave-number-barline)
 
 Règle (`src/measure_number_barline.rs`, `src/measure_number.rs`) :

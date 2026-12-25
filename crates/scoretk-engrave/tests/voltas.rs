@@ -307,6 +307,8 @@ fn legacy_repeat06_reads_the_1_9_hook_style_and_places_ends_on_its_bars() {
         }
     }
     let bars = bar_strokes(&list);
+    // A 3.01 file: `barWidth` 0.16 sp (`legacy-style-defaults-v3.mss`).
+    let thin_width = (score.engraving.style.bar_width_sp * SP as f64).round() as i32;
     // Start: half a line width left of the bar-line right edge.
     for (index, line) in lines.iter().enumerate() {
         let start_bar = bars
@@ -323,18 +325,16 @@ fn legacy_repeat06_reads_the_1_9_hook_style_and_places_ends_on_its_bars() {
             let thin = bars
                 .iter()
                 .copied()
-                .filter(|&(x, w)| {
-                    w == THIN_BARLINE_WIDTH && x + w / 2 >= end - 1 && x + w / 2 - end < 200
-                })
+                .filter(|&(x, w)| w == thin_width && x + w / 2 >= end - 1 && x + w / 2 - end < 200)
                 .min_by_key(|&(x, _)| x)
                 .expect("thin stroke of the end repeat");
-            near(end - (thin.0 + thin.1 / 2), -41, 1);
+            near(end - (thin.0 + thin.1 / 2), 51 - thin_width / 2, 1);
         } else {
             // A normal bar: bar left edge plus half a line width.
             let bar_left = bars
                 .iter()
                 .copied()
-                .filter(|&(x, w)| w == THIN_BARLINE_WIDTH && (end - x).abs() < 200)
+                .filter(|&(x, w)| w == thin_width && (end - x).abs() < 200)
                 .min_by_key(|&(x, _)| (end - x).abs())
                 .expect("closing bar");
             near(end - bar_left.0, 51, 1);

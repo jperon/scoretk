@@ -35,7 +35,7 @@
 //! noms SMuFL sont traduits dans `read/`, et l'export ne manipule que ces
 //! variantes.
 
-use super::annotation::Placement;
+use super::annotation::{Placement, UserOffset};
 use super::note::Accidental;
 
 /// Type de point d'orgue.
@@ -427,7 +427,7 @@ pub enum SpannerNotation {
 ///
 /// Correspond à `Fingering` dans `engraving/dom/fingering.h` (`<Fingering>`
 /// enfant de `<Note>`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Fingering {
     /// Texte du doigté (`1`, `2`, `T`, `p`…).
     pub text: String,
@@ -435,6 +435,13 @@ pub struct Fingering {
     pub placement: Option<Placement>,
     /// Vrai si le doigté est visible.
     pub visible: bool,
+    /// Décalage utilisateur (`<offset x="…" y="…"/>`, `Pid::OFFSET`), en
+    /// espaces de portée (`TRead::readItemProperties`,
+    /// `engraving/rw/read410/tread.cpp:529`).
+    pub offset: Option<UserOffset>,
+    /// Placement automatique (`<autoplace>`, `Pid::AUTOPLACE`), vrai par
+    /// défaut (`TRead::readItemProperties`, `engraving/rw/read410/tread.cpp:531`).
+    pub autoplace: bool,
 }
 
 impl Fingering {
@@ -444,6 +451,8 @@ impl Fingering {
             text: text.into(),
             placement: None,
             visible: true,
+            offset: None,
+            autoplace: true,
         }
     }
 }

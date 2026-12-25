@@ -467,10 +467,33 @@ fn write_arpeggio(xml: &mut XmlWriter, arpeggio: &Arpeggio) {
     xml.end_element();
 }
 
+/// Écrit un point (`<p1>`, `<p2>`, `<offset>`) sauf s'il vaut le défaut
+/// nul, comme `TWrite::writeProperty` (`rw/write/twrite.cpp:415-436`).
+pub(crate) fn point_if_set(
+    xml: &mut XmlWriter,
+    name: &str,
+    point: scoretk_core::model::UserOffset,
+) {
+    if point.x.abs() >= 0.0001 || point.y.abs() >= 0.0001 {
+        xml.tag_empty(name, &[("x", &number(point.x)), ("y", &number(point.y))]);
+    }
+}
+
 /// Écrit un doigté.
 fn write_fingering(xml: &mut XmlWriter, fingering: &Fingering) {
     xml.start_element("Fingering", &[]);
     xml.tag("text", &fingering.text);
+    // `TWrite::write(const Fingering*)` (`rw/write/twrite.cpp:1428-1436`)
+    // delegates to `writeProperties(toTextBase)` (`:1320-1351`), which calls
+    // `writeItemProperties` (`:550-576`): `Pid::AUTOPLACE` when not default
+    // and `Pid::OFFSET` when set (zero offset is skipped by `writeProperty`,
+    // `:415-436`).
+    if !fingering.autoplace {
+        xml.tag("autoplace", "0");
+    }
+    if let Some(offset) = fingering.offset {
+        point_if_set(xml, "offset", offset);
+    }
     if let Some(placement) = fingering.placement {
         xml.tag("placement", placement_name(placement));
     }
@@ -1239,11 +1262,6 @@ pub(crate) fn write_tuplet(xml: &mut XmlWriter, tuplet: &Tuplet) {
     // `TWrite::write(const Tuplet*)` (`rw/write/twrite.cpp:3328-3329`)
     // writes `Pid::P1`/`Pid::P2` before the base duration; `writeProperty`
     // (`:391-446`) skips a point equal to the default (zero, fuzzy 1e-4).
-    let point_if_set = |xml: &mut XmlWriter, name: &str, point: scoretk_core::model::UserOffset| {
-        if point.x.abs() >= 0.0001 || point.y.abs() >= 0.0001 {
-            xml.tag_empty(name, &[("x", &number(point.x)), ("y", &number(point.y))]);
-        }
-    };
     point_if_set(xml, "p1", tuplet.user_p1);
     point_if_set(xml, "p2", tuplet.user_p2);
     let (kind, dots) = duration_of_fraction(tuplet.base_len);

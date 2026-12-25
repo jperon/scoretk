@@ -49,7 +49,7 @@ use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::folded_measures::{atom_containing, atom_covers_span, atom_last_measure};
 use crate::layout::{skyline_from_items, PageSpec, SharedMeasure};
 use crate::lines::autoplace;
-use crate::style::{THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH};
+use crate::style::THIN_BARLINE_WIDTH;
 
 /// One volta spanner, stored in every measure it spans on its staff.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,7 +314,7 @@ fn boundary_after(
         return (
             code,
             left,
-            left + crate::barline_width::width(crate::atoms::BarCode(code)),
+            left + crate::barline_width::width(crate::atoms::BarCode(code), &atom.bar_style),
         );
     }
     let code = if atom.end_bar.0 == 0 {
@@ -322,7 +322,7 @@ fn boundary_after(
     } else {
         atom.end_bar.0
     };
-    let width = crate::barline_width::width(crate::atoms::BarCode(code));
+    let width = crate::barline_width::width(crate::atoms::BarCode(code), &atom.bar_style);
     let span = if grid.bar > 0 { grid.bar } else { width };
     (code, bar_right - span, bar_right)
 }
@@ -363,7 +363,7 @@ fn start_x(page: &VoltaPage<'_>, volta: &VoltaAtom, local: usize) -> i32 {
                 boundary_after(page.atoms, previous, page.grids, page.measure_xs);
             let mut x = right;
             if code == 5 && spec.volta_align_end_left_of_barline {
-                x -= THICK_BARLINE_WIDTH;
+                x -= page.atoms[previous].bar_style.thick;
             }
             return x - half;
         }
@@ -393,7 +393,10 @@ fn start_x(page: &VoltaPage<'_>, volta: &VoltaAtom, local: usize) -> i32 {
         let segment_x = measure_x + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
         if volta.start_segment_is_bar {
             let right = segment_x
-                + crate::barline_width::width(crate::atoms::BarCode(volta.start_bar_code));
+                + crate::barline_width::width(
+                    crate::atoms::BarCode(volta.start_bar_code),
+                    &atom.bar_style,
+                );
             return right - half;
         }
         return segment_x - spec.bar_note_distance - half;
@@ -468,7 +471,7 @@ fn end_x(page: &VoltaPage<'_>, volta: &VoltaAtom, local: usize) -> i32 {
         let (code, left, _) = boundary_after(page.atoms, local, page.grids, page.measure_xs);
         let mut x = left;
         if code == 5 || code == 6 {
-            x += dot_width() + crate::style::REPEAT_DOT_SEPARATION;
+            x += dot_width() + page.atoms[local].bar_style.dot_distance;
         }
         return x + half;
     }
@@ -478,7 +481,7 @@ fn end_x(page: &VoltaPage<'_>, volta: &VoltaAtom, local: usize) -> i32 {
         if volta.end_segment_is_bar {
             let mut x = segment_x;
             if volta.end_bar_code == 5 || volta.end_bar_code == 6 {
-                x += dot_width() + crate::style::REPEAT_DOT_SEPARATION;
+                x += dot_width() + page.atoms[local].bar_style.dot_distance;
             }
             return x + half;
         }

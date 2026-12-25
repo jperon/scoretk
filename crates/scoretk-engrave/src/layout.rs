@@ -2355,6 +2355,10 @@ pub fn shared_measures(
             let bar = crate::barline_width::end_width(
                 crate::atoms::BarCode(end_bar),
                 crate::atoms::BarCode(next_start),
+                &staves
+                    .first()
+                    .map(|atom| atom.bar_style)
+                    .unwrap_or_default(),
             ) + trailer_width(&staves);
             let lead = staves.iter().map(|atom| atom.frame_lead).max().unwrap_or(0);
             SharedMeasure {
@@ -2538,7 +2542,7 @@ fn place_measure(
     if lines > 0 {
         for &(segment, code, span) in &atom.mid_bars {
             let x = left + grid.xs.get(usize::from(segment)).copied().unwrap_or(0);
-            let right = x + crate::barline_width::width(code);
+            let right = x + crate::barline_width::width(code, &atom.bar_style);
             crate::barline_types::place_barline(
                 out,
                 code,
@@ -2548,6 +2552,7 @@ fn place_measure(
                 draw_bar_strokes,
                 span,
                 multi_staff,
+                &atom.bar_style,
             );
         }
     }
@@ -2570,7 +2575,7 @@ fn place_measure(
         // measure's end: draw its dots and heavy stroke here instead of a
         // plain thin stroke, as `TDraw::draw(BarLine*)` does at that x.
         let (end_bar, span, right) = if atom.end_bar.0 == 1 && next_start_bar.0 == 4 {
-            let width = crate::barline_width::width(next_start_bar);
+            let width = crate::barline_width::width(next_start_bar, &atom.bar_style);
             (next_start_bar, next_start_span, bar_x + width)
         } else {
             (atom.end_bar, atom.end_bar_span, bar_x)
@@ -2584,6 +2589,7 @@ fn place_measure(
             draw_bar_strokes,
             span,
             multi_staff,
+            &atom.bar_style,
         );
     }
     grid.end()
@@ -6122,12 +6128,14 @@ pub fn build_page_with_skylines(
                     crate::barline_types::place_barline(
                         &mut out,
                         atom.start_bar,
-                        x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(atom.start_bar),
+                        x - THIN_BARLINE_WIDTH / 2
+                            + crate::barline_width::width(atom.start_bar, &atom.bar_style),
                         y,
                         bar_height,
                         draw_bar_strokes,
                         atom.start_bar_span,
                         multi_staff,
+                        &atom.bar_style,
                     );
                 }
                 if atom.mm_rest_count <= 1 && !atom.mm_rest_one {
@@ -6624,15 +6632,24 @@ pub fn build_page_with_skylines(
                     &mut out,
                     start_bar,
                     if start_bar.0 == 4 {
-                        start_x + crate::barline_width::width(start_bar)
+                        start_x
+                            + crate::barline_width::width(
+                                start_bar,
+                                &staff_atoms[system.first].bar_style,
+                            )
                     } else {
-                        start_x - THIN_BARLINE_WIDTH / 2 + crate::barline_width::width(start_bar)
+                        start_x - THIN_BARLINE_WIDTH / 2
+                            + crate::barline_width::width(
+                                start_bar,
+                                &staff_atoms[system.first].bar_style,
+                            )
                     },
                     y,
                     bar_height,
                     draw_bar_strokes,
                     staff_atoms[system.first].start_bar_span,
                     multi_staff,
+                    &staff_atoms[system.first].bar_style,
                 );
                 // These items are emitted after the staff-wide magnitude
                 // pass, so apply it here as for the measure's other bars.

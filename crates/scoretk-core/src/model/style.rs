@@ -301,6 +301,15 @@ pub struct StyleSettings {
     /// Edge-to-edge gap between the thick bar-line stroke and the thin one
     /// (`Sid::endBarDistance`, 0.37 sp).
     pub end_bar_distance_sp: f64,
+    /// Width of each stroke of a double bar line (`Sid::doubleBarWidth`,
+    /// 0.18 sp).
+    pub double_bar_width_sp: f64,
+    /// Gap between the strokes of a double bar line
+    /// (`Sid::doubleBarDistance`, 0.37 sp).
+    pub double_bar_distance_sp: f64,
+    /// Gap between a repeat bar line and its dots
+    /// (`Sid::repeatBarlineDotSeparation`, 0.37 sp).
+    pub repeat_barline_dot_separation_sp: f64,
     /// Width of a thin bar line (`Sid::barWidth`, 0.18 sp; 0.16 in the
     /// 1.x–3.01 legacy defaults, `legacy-style-defaults-v{1,2,3}.mss:69`).
     pub bar_width_sp: f64,
@@ -731,6 +740,9 @@ impl StyleSettings {
             system_header_distance_sp: 2.5,
             end_bar_width_sp: 0.55,
             end_bar_distance_sp: 0.37,
+            double_bar_width_sp: 0.18,
+            double_bar_distance_sp: 0.37,
+            repeat_barline_dot_separation_sp: 0.37,
             // `styledef.cpp:144,174-175,178-183,253-254`.
             bar_width_sp: 0.18,
             clef_left_margin_sp: 0.75,
@@ -970,6 +982,11 @@ impl StyleSettings {
             }
             "endBarWidth" => Self::set_positive(&mut self.end_bar_width_sp, value),
             "endBarDistance" => Self::set_positive(&mut self.end_bar_distance_sp, value),
+            "doubleBarWidth" => Self::set_positive(&mut self.double_bar_width_sp, value),
+            "doubleBarDistance" => Self::set_positive(&mut self.double_bar_distance_sp, value),
+            "repeatBarlineDotSeparation" => {
+                Self::set_positive(&mut self.repeat_barline_dot_separation_sp, value)
+            }
             "barWidth" => Self::set_positive(&mut self.bar_width_sp, value),
             "clefLeftMargin" => Self::set_positive(&mut self.clef_left_margin_sp, value),
             "keysigLeftMargin" => Self::set_positive(&mut self.keysig_left_margin_sp, value),

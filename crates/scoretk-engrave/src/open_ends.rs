@@ -251,10 +251,16 @@ pub(crate) fn first_note_rest_segment_x(ctx: &Context<'_>, spec: &PageSpec, lead
     // (`measurelayout.cpp:1102-1113`) and is the active segment immediately
     // before it.
     if let Some(left) = repeat_bar_left(ctx) {
+        let style = ctx
+            .atoms
+            .first()
+            .and_then(|staff| staff.first())
+            .map(|atom| atom.bar_style)
+            .unwrap_or_default();
         let width = if repeat_bar_code(ctx) == 6 {
-            crate::barline_width::width(crate::atoms::BarCode(6))
+            crate::barline_width::width(crate::atoms::BarCode(6), &style)
         } else {
-            crate::barline_width::width(crate::atoms::BarCode(4))
+            crate::barline_width::width(crate::atoms::BarCode(4), &style)
         };
         return (left + width + spec.line_end_to_barline_distance).min(note_rest_pos);
     }
@@ -487,8 +493,9 @@ mod tests {
             start_repeat_left: Some(left),
         };
         let start = first_note_rest_segment_x(&c, &spec(), true);
-        let expected =
-            left + crate::barline_width::width(BarCode(4)) + spec().line_end_to_barline_distance;
+        let expected = left
+            + crate::barline_width::width(BarCode(4), &Default::default())
+            + spec().line_end_to_barline_distance;
         assert_eq!(start, expected);
     }
 
