@@ -31,8 +31,8 @@ use scoretk_core::model::{
 use scoretk_engrave::{DisplayList, Engraver, Geometry, ItemKind, PageSpec};
 
 const SP: i32 = 1024;
-/// `hairpinLineWidth` 0.12 sp.
-const WIDTH: i32 = SP * 12 / 100;
+/// `hairpinLineWidth` 0.12 sp (`styledef.cpp:288`), rounded to 1/1024 sp.
+const WIDTH: i32 = 123;
 /// Half of `hairpinHeight` 1.15 sp.
 const HALF: i32 = SP * 115 / 200;
 

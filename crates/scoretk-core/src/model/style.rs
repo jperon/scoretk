@@ -459,6 +459,12 @@ pub struct StyleSettings {
     pub tempo_font_size: f64,
     pub tempo_font_style: u8,
     pub tempo_musical_symbol_size: f64,
+    /// Whether `musicalSymbolFont` is Leland. The engraver always draws the
+    /// embedded Leland outlines, but the spacing shape of a mid-measure clef
+    /// follows `EngravingFont::shapeWithCutouts` (`engravingfont.cpp:973-1045`):
+    /// Leland has SMuFL cut-out anchors, while the legacy 1.x–3.01 default
+    /// Emmentaler has none and falls back to its bounding box.
+    pub musical_symbol_font_is_leland: bool,
     /// Whether `musicalTextFont` is « Leland Text » (the text-metric variant
     /// of the music font we carry). Other values (MScore Text, Bravura Text)
     /// fall back to the notation Leland subset.
@@ -630,6 +636,45 @@ pub struct StyleSettings {
     pub fret_num_font_spatium_dependent: bool,
     pub fret_fingering_font_size: f64,
     pub fret_fingering_font_spatium_dependent: bool,
+    /// `Sid::stemSlashPosition` (2.0 sp, `styledef.cpp:240`): distance of
+    /// the stem-slash start below the stem tip (for an up stem).
+    pub stem_slash_position_sp: f64,
+    /// `Sid::stemSlashAngle` (40 degrees, `styledef.cpp:241`).
+    pub stem_slash_angle_deg: f64,
+    /// `Sid::stemSlashThickness` (0.125 sp, `styledef.cpp:242`).
+    pub stem_slash_thickness_sp: f64,
+    /// `Sid::useStraightNoteFlags` (false by default, `styledef.cpp:216`):
+    /// straight flags shorten the stem-slash hang (`tlayout.cpp:5245-5246`).
+    pub use_straight_note_flags: bool,
+    /// Stroke widths and beam lengths from the style
+    /// (`engraving/style/styledef.cpp:217,237-239,258`,
+    /// `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`). The defaults
+    /// are the 4.7.4 ones; `style_legacy.rs` overrides the legacy values.
+    /// `ledger_line_length_sp` is the extension on each side of a notehead
+    /// (`ChordLayout::layoutLedgerLines`, `chordlayout.cpp`), not a total
+    /// length (`Sid::ledgerLineLength`).
+    pub stem_width_sp: f64,
+    pub staff_line_width_sp: f64,
+    pub ledger_line_width_sp: f64,
+    pub ledger_line_length_sp: f64,
+    pub beam_width_sp: f64,
+    pub beam_min_len_sp: f64,
+    /// `Sid::hairpinLineWidth` (`styledef.cpp:288`), read by
+    /// `TLayout::layoutHairpinSegment` (`tlayout.cpp:3017`); pre-4.4 files
+    /// write it as `hairpinWidth` (`style/style.cpp:393-394`).
+    pub hairpin_line_width_sp: f64,
+    /// `Sid::slurEndWidth` (`styledef.cpp:562`): contour stroke width of a
+    /// slur or tie (`dom/slur.cpp:347-350`, `dom/tie.cpp:209-212`).
+    pub slur_end_width_sp: f64,
+    /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur or
+    /// tie (`SlurTieLayout::computeMidThickness`, `slurtielayout.cpp:3178-3185`).
+    pub slur_mid_width_sp: f64,
+    /// `Sid::tieEndWidth` (`styledef.cpp:566`): tie contour stroke width
+    /// (`dom/tie.cpp:209-212`, `tdraw.cpp:3112`).
+    pub tie_end_width_sp: f64,
+    /// `Sid::tieMidWidth` (`styledef.cpp:567`): tie mid thickness
+    /// (`dom/tie.cpp:214-217`, `slurtielayout.cpp:3178-3185`).
+    pub tie_mid_width_sp: f64,
 }
 
 impl StyleSettings {
@@ -845,6 +890,7 @@ impl StyleSettings {
             tempo_font_size: 12.0,
             tempo_font_style: 1,
             tempo_musical_symbol_size: 20.0,
+            musical_symbol_font_is_leland: !legacy,
             musical_text_font_is_leland: true,
             rehearsal_mark_font_size: 14.0,
             rehearsal_mark_font_style: 1,
@@ -940,6 +986,29 @@ impl StyleSettings {
             fret_num_font_spatium_dependent: true,
             fret_fingering_font_size: 6.0,
             fret_fingering_font_spatium_dependent: true,
+            // 4.7.4 defaults (`engraving/style/styledef.cpp:216,240-242`).
+            stem_slash_position_sp: 2.0,
+            stem_slash_angle_deg: 40.0,
+            stem_slash_thickness_sp: 0.125,
+            use_straight_note_flags: false,
+            // `styledef.cpp:217,237-239,258` 4.7.4 defaults; the legacy
+            // default files carry per-generation values (`style_legacy.rs`).
+            stem_width_sp: if legacy { 0.13 } else { 0.10 },
+            staff_line_width_sp: if legacy { 0.08 } else { 0.11 },
+            ledger_line_width_sp: 0.16,
+            ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
+            beam_width_sp: 0.5,
+            beam_min_len_sp: if legacy { 1.32 } else { 1.1 },
+            // `styledef.cpp:288,562-563` 4.7.4 defaults; legacy v1-v3
+            // (and v302, `style_legacy.rs`) carry the inherited values.
+            hairpin_line_width_sp: if legacy { 0.13 } else { 0.12 },
+            slur_end_width_sp: if legacy { 0.07 } else { 0.05 },
+            slur_mid_width_sp: if legacy { 0.15 } else { 0.21 },
+            // Pre-4.30 ties inherit the slur widths (`style/style.cpp:438-453`),
+            // so the legacy generations keep those values too; v302 updates
+            // both mid widths (`style_legacy.rs`).
+            tie_end_width_sp: if legacy { 0.07 } else { 0.05 },
+            tie_mid_width_sp: if legacy { 0.15 } else { 0.21 },
         }
     }
 
@@ -1149,6 +1218,10 @@ impl StyleSettings {
             }
             "musicalTextFont" => {
                 self.musical_text_font_is_leland = value.to_ascii_lowercase().starts_with("leland");
+            }
+            "musicalSymbolFont" => {
+                self.musical_symbol_font_is_leland =
+                    value.to_ascii_lowercase().starts_with("leland");
             }
             "rehearsalMarkFontSize" => {
                 Self::set_positive(&mut self.rehearsal_mark_font_size, value);
@@ -1434,6 +1507,33 @@ impl StyleSettings {
             "fretDiagramFingeringFontSpatiumDependent" => {
                 self.fret_fingering_font_spatium_dependent = flag(value);
             }
+            // Stem slash and note-flag style (`styledef.cpp:216,240-242`).
+            "stemSlashPosition" => {
+                Self::set_positive(&mut self.stem_slash_position_sp, value);
+            }
+            "stemSlashAngle" => {
+                Self::set_number(&mut self.stem_slash_angle_deg, value);
+            }
+            "stemSlashThickness" => {
+                Self::set_positive(&mut self.stem_slash_thickness_sp, value);
+            }
+            "useStraightNoteFlags" => {
+                self.use_straight_note_flags = flag(value);
+            }
+            "stemWidth" => Self::set_positive(&mut self.stem_width_sp, value),
+            "staffLineWidth" => Self::set_positive(&mut self.staff_line_width_sp, value),
+            "ledgerLineWidth" => Self::set_positive(&mut self.ledger_line_width_sp, value),
+            "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
+            "beamWidth" => Self::set_positive(&mut self.beam_width_sp, value),
+            "beamMinLen" => Self::set_positive(&mut self.beam_min_len_sp, value),
+            // `style/style.cpp:393-394` (`hairpinWidth`, pre-4.4 typo).
+            "hairpinLineWidth" | "hairpinWidth" => {
+                Self::set_positive(&mut self.hairpin_line_width_sp, value);
+            }
+            "slurEndWidth" => Self::set_positive(&mut self.slur_end_width_sp, value),
+            "slurMidWidth" => Self::set_positive(&mut self.slur_mid_width_sp, value),
+            "tieEndWidth" => Self::set_positive(&mut self.tie_end_width_sp, value),
+            "tieMidWidth" => Self::set_positive(&mut self.tie_mid_width_sp, value),
             _ => {}
         }
     }

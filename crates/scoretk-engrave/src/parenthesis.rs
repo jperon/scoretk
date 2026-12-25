@@ -42,7 +42,8 @@ use crate::accidentals::{glyph_box, Rect};
 use crate::atoms::{ChordAtom, NoteAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, scaled};
-use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, SP};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShapeKind {
@@ -51,6 +52,7 @@ pub(crate) enum ShapeKind {
     Accidental,
     Ledger,
     Stem,
+    Hook,
     Parenthesis,
     Rest,
     BarLine,
@@ -184,10 +186,11 @@ pub(crate) fn push_ledgers(
     line: i32,
     mag: i32,
     voice: u8,
+    strokes: Strokes,
 ) {
     let head_w = glyph_box(head).right - glyph_box(head).left;
-    let ext = LEDGER_EXTENSION;
-    let thickness = scaled(LEDGER_WIDTH, mag);
+    let ext = strokes.ledger_extension;
+    let thickness = scaled(strokes.ledger_width, mag);
     for ledger in ledger_lines(line) {
         let left = x - scaled(ext, mag);
         let width = scaled(head_w + 2 * ext, mag);
@@ -244,7 +247,8 @@ fn chord_geometry(
 ) -> Vec<Shape> {
     let mut out = Vec::new();
     let mag = intrinsic_mag(chord);
-    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag);
+    let strokes = Strokes::from_style(style);
+    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag, strokes);
     let left_bearing =
         |name: &str| glyph(name).map_or(0, |g| scaled(units_to_fixed(g.bbox[0]), mag));
     let in_place = if chord.stem_up {
@@ -316,7 +320,7 @@ fn chord_geometry(
                 });
             }
         }
-        push_ledgers(&mut out, note.head, x, note.line, mag, voice);
+        push_ledgers(&mut out, note.head, x, note.line, mag, voice, strokes);
     }
     if !include_stem || chord.notes.is_empty() || !crate::atoms::has_stem(chord.duration) {
         return out;
@@ -338,11 +342,15 @@ fn chord_geometry(
     let stem_x = if chord.grace {
         // `place_chord`: grace stems sit on `stem_left` (`grace.rs`).
         let head_w = glyph_box(head_name).right - glyph_box(head_name).left;
-        crate::grace::stem_left(0, head_w, up, mag)
+        crate::grace::stem_left(0, head_w, up, mag, strokes)
     } else {
-        -head_left + scaled(anchor_x - STEM_WIDTH / 2, mag)
+        -head_left + scaled(strokes.stem_left(anchor_x, up), mag)
     };
-    let anchor_y = scaled(crate::layout::stem_anchor_offset(head_name, up), mag);
+    let anchor_y = if mag < 1024 {
+        crate::layout::small_stem_anchor_offset(head_name, up, mag)
+    } else {
+        scaled(crate::layout::stem_anchor_offset(head_name, up), mag)
+    };
     let y_anchor = (if up { bottom } else { top }) * HALF_SP;
     let (first_y, second_y) = if up {
         (y_anchor - chord.stem_len, y_anchor + anchor_y)
@@ -359,7 +367,7 @@ fn chord_geometry(
         rect: Rect {
             left: stem_x,
             top: top_y,
-            right: stem_x + scaled(STEM_WIDTH, mag),
+            right: stem_x + scaled(strokes.stem_width, mag),
             bottom: bottom_y,
         },
         mag,
@@ -428,6 +436,13 @@ pub(crate) fn parenthesis_shape(
     out
 }
 
+/// Pen width of the contour of a notehead parenthesis: `endPointThickness`
+/// 0.05 sp (`ParenthesisLayout::setChordValues`, `parenthesislayout.cpp:475`)
+/// times the intrinsic magnitude (`tdraw.cpp:2459`).
+pub(crate) fn contour_width(mag: i32) -> i32 {
+    scaled(SP / 20, mag)
+}
+
 pub(crate) fn paren_curve_points(
     dir: i32,
     pos_x: i32,
@@ -446,6 +461,7 @@ pub(crate) fn paren_curve_points(
         c2: (pos_x + shoulder_for, top_y + height - shoulder_y),
         back1: (pos_x + shoulder_back, top_y + shoulder_y),
         back2: (pos_x + shoulder_back, top_y + height - shoulder_y),
+        stroke: 0,
     }
 }
 
@@ -487,8 +503,8 @@ pub(crate) fn external_paren_padding(
             ShapeKind::Ledger => 35 * SP / 100,
             ShapeKind::Note => acc_note.max(35 * SP / 100),
             ShapeKind::Stem | ShapeKind::Rest => min_note,
-            // `m_parenAfter` has no NOTEDOT/CHORDLINE entry: default 0.1 sp.
-            ShapeKind::NoteDot | ShapeKind::ChordLine => SP / 10,
+            // `m_parenAfter` has no HOOK/NOTEDOT/CHORDLINE entry: default 0.1 sp.
+            ShapeKind::Hook | ShapeKind::NoteDot | ShapeKind::ChordLine => SP / 10,
             ShapeKind::Parenthesis => min_note / 2,
         }
     } else {
@@ -500,7 +516,7 @@ pub(crate) fn external_paren_padding(
             ShapeKind::KeySig => 16 * SP / 10,
             ShapeKind::Ledger => acc_note,
             ShapeKind::Note => 35 * SP / 100,
-            ShapeKind::Stem => 35 * SP / 100,
+            ShapeKind::Stem | ShapeKind::Hook => 35 * SP / 100,
             ShapeKind::Rest => 45 * SP / 100,
             // `m_parenBefore[NOTEDOT]` = 0.35 sp (`paddingtable.cpp:327`).
             ShapeKind::NoteDot => 35 * SP / 100,
@@ -523,7 +539,7 @@ fn padding(
     let acc_note = (style.accidental_note_distance_sp * f64::from(SP)) as i32;
     let min_note = (style.min_note_distance_sp * f64::from(SP)) as i32;
     let note_bar = (style.note_bar_distance_sp * f64::from(SP)) as i32;
-    let ledger_len = LEDGER_EXTENSION;
+    let ledger_len = Strokes::from_style(style).ledger_extension;
     let base = if matches!(kind1, Parenthesis) || matches!(kind2, Parenthesis) {
         if same_chord {
             internal_paren_padding(kind1, kind2)
@@ -753,7 +769,8 @@ pub(crate) fn layout_chord_parentheses(
         return Vec::new();
     };
     let mag = intrinsic_mag(chord);
-    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag);
+    let strokes = Strokes::from_style(style);
+    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag, strokes);
     let left_bearing =
         |name: &str| glyph(name).map_or(0, |g| scaled(units_to_fixed(g.bbox[0]), mag));
     let in_place = if chord.stem_up {
@@ -903,6 +920,7 @@ pub(crate) fn place_note_parentheses(
                     dx + staff_len(local.back2.0, staff_mag),
                     top_y + local.back2.1,
                 ),
+                stroke: contour_width(intrinsic_mag(chord)),
             };
             out.push(DisplayItem::curve(ItemKind::Parenthesis, path));
         }

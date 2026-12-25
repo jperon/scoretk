@@ -104,6 +104,17 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
                 continue;
             }
         }
+        // `style/style.cpp:438-453`: before 4.30 slur widths apply to ties too.
+        if raw_version < 430 && matches!(name, "slurEndWidth" | "slurMidWidth") {
+            style.set_value(name, child.text());
+            let tie = if name == "slurEndWidth" {
+                "tieEndWidth"
+            } else {
+                "tieMidWidth"
+            };
+            style.set_value(tie, child.text());
+            continue;
+        }
         match (name, child.attr("y")) {
             (
                 name @ ("lyricsPosBelow"
@@ -260,6 +271,31 @@ mod tests {
             Placement::Above
         );
     }
+    #[test]
+    fn slur_widths_copy_to_tie_widths_before_430() {
+        let style = |version: u32, body: &str| {
+            let xml = format!("<Score><Style>{body}</Style></Score>");
+            let doc = dom::parse(xml.as_bytes()).expect("XML");
+            read(
+                doc.child("Style").expect("Style"),
+                MscVersion::from_raw(version),
+            )
+        };
+        // `style/style.cpp:438-453`: pre-4.30 slur keys set both widths.
+        let old = style(
+            400,
+            "<slurEndWidth>0.1</slurEndWidth><slurMidWidth>0.3</slurMidWidth>",
+        );
+        assert!((old.slur_end_width_sp - 0.1).abs() < 1e-9);
+        assert!((old.tie_end_width_sp - 0.1).abs() < 1e-9);
+        assert!((old.slur_mid_width_sp - 0.3).abs() < 1e-9);
+        assert!((old.tie_mid_width_sp - 0.3).abs() < 1e-9);
+        // From 4.30 they are independent.
+        let recent = style(430, "<slurEndWidth>0.1</slurEndWidth>");
+        assert!((recent.slur_end_width_sp - 0.1).abs() < 1e-9);
+        assert!((recent.tie_end_width_sp - 0.05).abs() < 1e-9);
+    }
+
     #[test]
     fn measure_number_align_before_460_centres_the_placement() {
         let style = |version: u32, body: &str| {

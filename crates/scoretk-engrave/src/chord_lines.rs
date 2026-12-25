@@ -45,7 +45,8 @@ use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, scaled};
 use crate::layout::staff_len;
 use crate::side_shapes::{self, Part};
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// `1.2 * baseLength`, horizontal part of the curve (`tlayout.cpp:1542`).
 const HORIZONTAL_RATIO: f64 = 1.2;
@@ -82,6 +83,8 @@ pub(crate) struct Params {
     pub dot_dot_distance: i32,
     /// Score spatium in millimetres, for the integer truncation of `setBbox`.
     pub spatium_mm: f64,
+    /// Stroke geometry of the score style.
+    pub strokes: Strokes,
 }
 
 /// The laid-out line, relative to the chord's ink-left x and the staff's top
@@ -132,7 +135,7 @@ fn shape_boxes(
 ) -> (Vec<Rect>, Vec<Rect>) {
     let mut boxes = Vec::new();
     let mut dots = Vec::new();
-    let shifts = crate::seconds::head_shifts(&chord.notes, params.up, own);
+    let shifts = crate::seconds::head_shifts(&chord.notes, params.up, own, params.strokes);
     let left_bearing = |name: &str| scaled(glyph_box(name).left, own);
     let in_place = if params.up {
         chord.notes.last()
@@ -169,13 +172,13 @@ fn shape_boxes(
             .moved(origin(note, shift), y);
         boxes.push(head);
         // Ledger lines (`ChordLayout::layoutLedgerLines`, `chordlayout.cpp:1363-1419`).
-        let ledger_thickness = scaled(LEDGER_WIDTH, own);
+        let ledger_thickness = scaled(params.strokes.ledger_width, own);
         for ledger in ledger_lines(note.line) {
             let ly = ledger * HALF_SP;
             boxes.push(Rect {
-                left: head.left - scaled(LEDGER_EXTENSION, own),
+                left: head.left - scaled(params.strokes.ledger_extension, own),
                 top: ly - ledger_thickness / 2,
-                right: head.right + scaled(LEDGER_EXTENSION, own),
+                right: head.right + scaled(params.strokes.ledger_extension, own),
                 bottom: ly + ledger_thickness / 2,
             });
         }
@@ -201,7 +204,7 @@ fn shape_boxes(
         params.bracket_padding,
     ));
     // The arpeggio is part of the chord shape (`chordlayout.cpp:3404-3408`).
-    if let Some(extent) = crate::arpeggios::extent(event, params.bracket_padding) {
+    if let Some(extent) = crate::arpeggios::extent(event, params.bracket_padding, params.strokes) {
         if let (Some(top), Some(bottom)) = (chord.notes.first(), chord.notes.last()) {
             boxes.push(Rect {
                 left: -extent,
@@ -372,6 +375,7 @@ pub(crate) fn place_system(
     dot_note_distance: i32,
     dot_dot_distance: i32,
     spatium_mm: f64,
+    strokes: Strokes,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
         let Some(chord) = event.chord.as_ref().filter(|_| event.chord_line.is_some()) else {
@@ -391,6 +395,7 @@ pub(crate) fn place_system(
             dot_note_distance,
             dot_dot_distance,
             spatium_mm,
+            strokes,
         };
         let Some(metrics) = layout(event, chord, &params) else {
             continue;

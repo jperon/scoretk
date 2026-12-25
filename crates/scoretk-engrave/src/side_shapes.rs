@@ -37,7 +37,8 @@ use crate::accidentals::{glyph_box, head_offsets, Rect};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
 use crate::parenthesis::ShapeKind;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// `computeVerticalClearance` when the right item is an accidental
 /// (`horizontalspacing.cpp:1636-1646`).
@@ -60,8 +61,9 @@ pub(crate) struct Part {
     pub(crate) bottom: i32,
     pub(crate) right: i32,
     pub(crate) padding: i32,
-    /// Element kind, for the `NoteParenPaddingTable` when a notehead
-    /// parenthesis follows (`paddingtable.cpp:300-345`).
+    /// Element kind: `minHorizontalDistance` picks the padding and kerning
+    /// rule from the pair of element types (`horizontalspacing.cpp:1670-1732`,
+    /// `paddingtable.cpp:60-125, 235-246, 300-345`).
     pub(crate) kind: ShapeKind,
     /// True for the right side of a chord line: its padding is the
     /// `CHORDLINE` row of the padding table (`paddingtable.cpp:190-195`),
@@ -80,6 +82,7 @@ pub(crate) fn right_parts(
     offset: i32,
     flagged: bool,
     style: &StyleSettings,
+    strokes: Strokes,
 ) -> Vec<Part> {
     let mut parts = Vec::new();
     let accidental_note = (style.accidental_note_distance_sp * SP as f64) as i32;
@@ -122,7 +125,7 @@ pub(crate) fn right_parts(
     // styles, 0.5/0.65 sp in 4.x); the shape uses the same values.
     let dot_note_distance = (style.dot_note_distance_sp * SP as f64) as i32;
     let dot_dot_distance = (style.dot_dot_distance_sp * SP as f64) as i32;
-    let head_offsets = head_offsets(chord);
+    let head_offsets = head_offsets(chord, strokes);
     let mut push = |kind: ShapeKind, top: i32, bottom: i32, right: i32, padding: i32| {
         parts.push(Part {
             top,
@@ -175,14 +178,15 @@ pub(crate) fn right_parts(
         }
         // LEDGER_LINE to ACCIDENTAL (`paddingtable.cpp:68-71`): the ledger
         // length is twice its extension past the head.
-        let padding = accidental_note.max(accidental_note.max(NOTE_PADDING) - LEDGER_EXTENSION);
+        let padding =
+            accidental_note.max(accidental_note.max(NOTE_PADDING) - strokes.ledger_extension);
         for ledger in ledger_lines(note.line) {
             let y = ledger * HALF_SP;
             push(
                 ShapeKind::Ledger,
-                y - LEDGER_WIDTH / 2,
-                y + LEDGER_WIDTH / 2,
-                edge + LEDGER_EXTENSION,
+                y - strokes.ledger_width / 2,
+                y + strokes.ledger_width / 2,
+                edge + strokes.ledger_extension,
                 padding,
             );
         }
@@ -200,17 +204,17 @@ pub(crate) fn right_parts(
         (
             high * HALF_SP,
             low * HALF_SP + STEM_LENGTH,
-            offset + STEM_WIDTH,
+            offset + strokes.stem_width,
         )
     };
     push(ShapeKind::Stem, top, bottom, stem_right, NOTE_PADDING);
     if flagged {
         if let Some(flag) = flag_name(chord.duration, chord.stem_up) {
             let flag = glyph_box(flag);
-            let origin = stem_right - STEM_WIDTH;
+            let origin = stem_right - strokes.stem_width;
             let tip = if chord.stem_up { top } else { bottom };
             push(
-                ShapeKind::Stem,
+                ShapeKind::Hook,
                 tip + flag.top,
                 tip + flag.bottom,
                 origin + flag.right,
@@ -246,11 +250,6 @@ pub(crate) fn accidental_rects(event: &Atom, offset: i32, bracket_padding: i32) 
                 .map(move |rect| rect.moved(offset + x, note.line * HALF_SP))
         })
         .collect()
-}
-
-/// The right edge of `parts`, from their segment.
-pub(crate) fn rightmost(parts: &[Part]) -> Option<i32> {
-    parts.iter().map(|part| part.right).max()
 }
 
 /// A chord line's right side as a shape part: padding 0.35 sp against every

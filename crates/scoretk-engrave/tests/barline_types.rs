@@ -23,7 +23,7 @@ use scoretk_core::model::{
     BarLine, BarLineType, ChordRest, Duration, Fraction, Measure, Part, Score, Segment,
     SegmentItem, SegmentType, Staff, StyleSettings, Track,
 };
-use scoretk_engrave::style::{SP, STAFF_LINE_WIDTH, THIN_BARLINE_WIDTH};
+use scoretk_engrave::style::{SP, THIN_BARLINE_WIDTH};
 use scoretk_engrave::{Engraver, Geometry, ItemKind, PageSpec};
 
 type Box4 = (i32, i32, i32, i32);
@@ -56,7 +56,7 @@ fn staff_top(list: &scoretk_engrave::DisplayList) -> i32 {
         })
         .min()
         .expect("staff lines")
-        + STAFF_LINE_WIDTH / 2
+        + scoretk_engrave::strokes::Strokes::default().staff_line_width / 2
 }
 
 fn bar_boxes(list: &scoretk_engrave::DisplayList) -> Vec<Box4> {

@@ -137,6 +137,33 @@ fn draw_item(buf: &mut Gray8<'_>, item: &DisplayItem, origin: Point, staff_px: i
             }
             path.close();
             buf.fill_path(&path, ink);
+            if curve.stroke > 0 {
+                // `tdraw.cpp:2666, 3112`: round-capped contour stroke.
+                let half = to_pixels(curve.stroke, staff_px) / 2;
+                for (a, b, c, d) in [
+                    (curve.start, curve.c1, curve.c2, curve.end),
+                    (curve.end, curve.back2, curve.back1, curve.start),
+                ] {
+                    let mut previous = to_px(cubic_point(a, b, c, d, 0));
+                    for step in 1..=16 {
+                        let point = to_px(cubic_point(a, b, c, d, step * 1024 / 16));
+                        let (dx, dy) = (point.x - previous.x, point.y - previous.y);
+                        let length = isqrt(
+                            (i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)) as u64,
+                        )
+                        .max(1) as i32;
+                        let (nx, ny) = (-dy * half / length, dx * half / length);
+                        let mut band = Path::new();
+                        band.move_to(Point::new(previous.x + nx, previous.y + ny));
+                        band.line_to(Point::new(point.x + nx, point.y + ny));
+                        band.line_to(Point::new(point.x - nx, point.y - ny));
+                        band.line_to(Point::new(previous.x - nx, previous.y - ny));
+                        band.close();
+                        buf.fill_path(&band, ink);
+                        previous = point;
+                    }
+                }
+            }
         }
         Geometry::Stroke {
             start,

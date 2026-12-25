@@ -34,8 +34,8 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     AccidentalType, Annotation, ArticulationType, BarLineType, Chord, ChordRestKind, ClefType,
-    ConversionReport, DurationType, Extension, FermataType, Fraction, GraceType, Layers, Measure,
-    Note, NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SignKind,
+    ConversionReport, DurationType, Extension, FermataType, Fraction, Layers, Measure, Note,
+    NoteHeadType, RehearsalFrame, RepeatMark, Score, SegmentItem, SegmentType, SignKind,
     SpannerNotation, SpannerType, StaffId, TimeSigType, Track, VOICES,
 };
 
@@ -519,10 +519,6 @@ impl Walk<'_> {
                         )))
         }) {
             self.lose(Layers::EVENTS, "tremolo", tick, track);
-        }
-        // Grace notes are drawn, without the slash of an acciaccatura.
-        if chord.grace_slash || chord.grace == Some(GraceType::Acciaccatura) {
-            self.lose(Layers::EVENTS, "grace-slash", tick, track);
         }
     }
 

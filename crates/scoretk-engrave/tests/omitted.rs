@@ -286,7 +286,6 @@ fn every_other_omitted_element_is_listed_once() {
             "fermata",
             "figured-bass",
             "ghost-note",
-            "grace-slash",
             "note-head",
             "pedal",
             "slur",

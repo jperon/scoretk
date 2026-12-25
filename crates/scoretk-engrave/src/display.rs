@@ -130,6 +130,9 @@ pub enum ItemKind {
     /// `tdraw.cpp:1331-1515`): its nuts, strings, frets, dots, markers,
     /// barres and numbers.
     FretDiagram,
+    /// The slashed stem of an acciaccatura (`TDraw::draw(const StemSlash*)`,
+    /// `tdraw.cpp:2866-2872`).
+    StemSlash,
 }
 
 impl ItemKind {
@@ -182,6 +185,7 @@ impl ItemKind {
             Self::GlissandoSegment => "GlissandoSegment",
             Self::ChordLine => "ChordLine",
             Self::FretDiagram => "FretDiagram",
+            Self::StemSlash => "StemSlash",
         }
     }
 }
@@ -202,6 +206,11 @@ pub struct CurvePath {
     pub c2: (i32, i32),
     pub back1: (i32, i32),
     pub back2: (i32, i32),
+    /// Pen width of the contour stroke painted around the filled outline
+    /// (`SlurSegment::endWidth`, `dom/slur.cpp:347-350`; `tdraw.cpp:2666` and
+    /// `:3112`); zero for a plain filled outline (hairpin `niente` ring,
+    /// rehearsal-mark frame corners).
+    pub stroke: i32,
 }
 
 impl CurvePath {
@@ -721,6 +730,7 @@ impl DisplayItem {
                 ] {
                     point.1 = at(point.1);
                 }
+                path.stroke = scaled(path.stroke);
             }
             Geometry::Stroke {
                 start,
@@ -792,7 +802,11 @@ impl DisplayItem {
             }
             Geometry::Curve(path) => Some(path.bbox()),
             Geometry::Stroke {
-                start, c1, c2, end, ..
+                start,
+                c1,
+                c2,
+                end,
+                width,
             } => {
                 // The cubic lies inside the convex hull of its four points.
                 let xs = [start.0, c1.0, c2.0, end.0];
@@ -801,7 +815,18 @@ impl DisplayItem {
                 let right = xs.into_iter().max()?;
                 let top = ys.into_iter().min()?;
                 let bottom = ys.into_iter().max()?;
-                Some((left, top, right, bottom))
+                if self.kind == ItemKind::StemSlash {
+                    // `TLayout::layoutStemSlash` (`tlayout.cpp:5281-5283`):
+                    // `normalized().adjusted(-w / 2, -w / 2, w, w)`.
+                    Some((
+                        left - width / 2,
+                        top - width / 2,
+                        right + width,
+                        bottom + width,
+                    ))
+                } else {
+                    Some((left, top, right, bottom))
+                }
             }
             Geometry::Beam {
                 x1,

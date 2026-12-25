@@ -102,6 +102,17 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
                 continue;
             }
         }
+        // `style/style.cpp:438-453`: before 4.30 slur widths apply to ties too.
+        if version < 430 && matches!(name, "slurEndWidth" | "slurMidWidth") {
+            style.set_value(name, &child.text());
+            let tie = if name == "slurEndWidth" {
+                "tieEndWidth"
+            } else {
+                "tieMidWidth"
+            };
+            style.set_value(tie, &child.text());
+            continue;
+        }
         match (name, child.attr("y")) {
             (
                 name @ ("lyricsPosBelow"

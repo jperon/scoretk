@@ -183,24 +183,51 @@ fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
             out.push_str("\"/>");
         }
         Geometry::Curve(path) => {
-            let _ = write!(
-                out,
-                "<path class=\"{class}\" d=\"M{},{} C{},{} {},{} {},{} C{},{} {},{} {},{} Z\"/>",
-                path.start.0,
-                path.start.1,
-                path.c1.0,
-                path.c1.1,
-                path.c2.0,
-                path.c2.1,
-                path.end.0,
-                path.end.1,
-                path.back2.0,
-                path.back2.1,
-                path.back1.0,
-                path.back1.1,
-                path.start.0,
-                path.start.1,
-            );
+            // `TDraw::draw(SlurSegment*)` and `draw(TieSegment*)`
+            // (`tdraw.cpp:2666, 3112`): a filled outline with an `endWidth`
+            // round-capped contour stroke; other curves have stroke 0.
+            if path.stroke > 0 {
+                let _ = write!(
+                    out,
+                    "<path class=\"{class}\" stroke=\"#000000\" stroke-width=\"{}\" \
+                     stroke-linecap=\"round\" stroke-linejoin=\"round\" \
+                     fill-rule=\"evenodd\" d=\"M{},{} C{},{} {},{} {},{} C{},{} {},{} {},{} Z\"/>",
+                    path.stroke,
+                    path.start.0,
+                    path.start.1,
+                    path.c1.0,
+                    path.c1.1,
+                    path.c2.0,
+                    path.c2.1,
+                    path.end.0,
+                    path.end.1,
+                    path.back2.0,
+                    path.back2.1,
+                    path.back1.0,
+                    path.back1.1,
+                    path.start.0,
+                    path.start.1,
+                );
+            } else {
+                let _ = write!(
+                    out,
+                    "<path class=\"{class}\" d=\"M{},{} C{},{} {},{} {},{} C{},{} {},{} {},{} Z\"/>",
+                    path.start.0,
+                    path.start.1,
+                    path.c1.0,
+                    path.c1.1,
+                    path.c2.0,
+                    path.c2.1,
+                    path.end.0,
+                    path.end.1,
+                    path.back2.0,
+                    path.back2.1,
+                    path.back1.0,
+                    path.back1.1,
+                    path.start.0,
+                    path.start.1,
+                );
+            }
         }
         Geometry::Stroke {
             start,
@@ -210,11 +237,18 @@ fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
             width,
         } => {
             // `TDraw::draw(const ChordLine*)` (`tdraw.cpp:1161-1172`): an open
-            // path with a square cap, bevel joins and no fill.
+            // path with a square cap, bevel joins and no fill. `TDraw::draw(
+            // const StemSlash*)` (`tdraw.cpp:2866-2872`) uses `PenCapStyle::
+            // FlatCap`, which SVG spells `butt`.
+            let cap = if item.kind == ItemKind::StemSlash {
+                "butt"
+            } else {
+                "square"
+            };
             let _ = write!(
                 out,
                 "<path class=\"{class}\" fill=\"none\" stroke=\"#000000\" \
-                 stroke-width=\"{width}\" stroke-linecap=\"square\" \
+                 stroke-width=\"{width}\" stroke-linecap=\"{cap}\" \
                  stroke-linejoin=\"bevel\" fill-rule=\"evenodd\" \
                  d=\"M{},{} C{},{} {},{} {},{}\"/>",
                 start.0, start.1, c1.0, c1.1, c2.0, c2.1, end.0, end.1,

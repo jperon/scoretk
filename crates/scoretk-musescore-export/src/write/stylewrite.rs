@@ -45,6 +45,8 @@ use crate::xmlwriter::XmlWriter;
 /// `musicalTextFont` is deliberately not written: the model keeps only
 /// `musical_text_font_is_leland` (`style.rs:270,628-630`), and the other font
 /// names (`MScore Text`, `Bravura Text`…) are not recoverable from it.
+/// `musicalSymbolFont` is not rewritten either (a loss predating this batch):
+/// only `musical_symbol_font_is_leland` is kept.
 pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings) {
     let defaults = StyleSettings::for_version(4);
 
@@ -491,6 +493,75 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         "dotDotDistance",
         style.dot_dot_distance_sp,
         defaults.dot_dot_distance_sp,
+    );
+    // `styledef.cpp:217,237-239,258`.
+    number_if_changed(
+        xml,
+        "stemWidth",
+        style.stem_width_sp,
+        defaults.stem_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "staffLineWidth",
+        style.staff_line_width_sp,
+        defaults.staff_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "ledgerLineWidth",
+        style.ledger_line_width_sp,
+        defaults.ledger_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "ledgerLineLength",
+        style.ledger_line_length_sp,
+        defaults.ledger_line_length_sp,
+    );
+    number_if_changed(
+        xml,
+        "beamWidth",
+        style.beam_width_sp,
+        defaults.beam_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "beamMinLen",
+        style.beam_min_len_sp,
+        defaults.beam_min_len_sp,
+    );
+    // `styledef.cpp:288,562-563`.
+    number_if_changed(
+        xml,
+        "hairpinLineWidth",
+        style.hairpin_line_width_sp,
+        defaults.hairpin_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "slurEndWidth",
+        style.slur_end_width_sp,
+        defaults.slur_end_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "slurMidWidth",
+        style.slur_mid_width_sp,
+        defaults.slur_mid_width_sp,
+    );
+    // `styledef.cpp:566-567`.
+    number_if_changed(
+        xml,
+        "tieEndWidth",
+        style.tie_end_width_sp,
+        defaults.tie_end_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "tieMidWidth",
+        style.tie_mid_width_sp,
+        defaults.tie_mid_width_sp,
     );
     // `styledef.cpp:279,477`.
     number_if_changed(
@@ -974,6 +1045,31 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         "fretDiagramFingeringFontSpatiumDependent",
         style.fret_fingering_font_spatium_dependent,
         defaults.fret_fingering_font_spatium_dependent,
+    );
+    // Stem slash and note-flag style (`styledef.cpp:216,240-242`).
+    number_if_changed(
+        xml,
+        "stemSlashPosition",
+        style.stem_slash_position_sp,
+        defaults.stem_slash_position_sp,
+    );
+    number_if_changed(
+        xml,
+        "stemSlashAngle",
+        style.stem_slash_angle_deg,
+        defaults.stem_slash_angle_deg,
+    );
+    number_if_changed(
+        xml,
+        "stemSlashThickness",
+        style.stem_slash_thickness_sp,
+        defaults.stem_slash_thickness_sp,
+    );
+    bool_if_changed(
+        xml,
+        "useStraightNoteFlags",
+        style.use_straight_note_flags,
+        defaults.use_straight_note_flags,
     );
 
     // Header/footer/copyright/page-number styles (`style_header_footer.rs`).

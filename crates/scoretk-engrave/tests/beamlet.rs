@@ -109,12 +109,12 @@ fn beams(list: &DisplayList) -> Vec<(i32, i32, i32, i32)> {
         .collect()
 }
 
-fn stem_xs(list: &DisplayList) -> Vec<i32> {
+fn stem_xs(list: &DisplayList) -> Vec<(i32, i32)> {
     list.items
         .iter()
         .filter(|item| item.kind == ItemKind::Stem)
         .filter_map(|item| match item.geometry {
-            Geometry::Rect { x, .. } => Some(x),
+            Geometry::Rect { x, w, .. } => Some((x, x + w)),
             _ => None,
         })
         .collect()
@@ -152,20 +152,29 @@ fn check_hook(durations: &[(DurationType, u8)], up: bool, explicit: bool, side: 
             p = primary[0]
         );
     }
-    let head = stems
-        .iter()
-        .find(|&&x| (x - x1).abs() <= 64 || (x - x2).abs() <= 64)
-        .copied()
-        .expect("the beamlet must touch a stem");
     match side {
-        Side::Before => assert!(
-            (x2 - head).abs() <= 64,
-            "backward hook ends on the stem: {x2} vs {head}"
-        ),
-        Side::After => assert!(
-            (x1 - head).abs() <= 64,
-            "forward hook starts on the stem: {x1} vs {head}"
-        ),
+        Side::Before => {
+            let head = stems
+                .iter()
+                .find(|&&(_, right)| (right - x2).abs() <= 1)
+                .map(|&(_, right)| right)
+                .expect("the beamlet must end on a stem right edge");
+            assert!(
+                (x2 - head).abs() <= 1,
+                "backward hook ends on the stem: {x2} vs {head}"
+            );
+        }
+        Side::After => {
+            let head = stems
+                .iter()
+                .find(|&&(left, _)| (left - x1).abs() <= 1)
+                .map(|&(left, _)| left)
+                .expect("the beamlet must start on a stem left edge");
+            assert!(
+                (x1 - head).abs() <= 1,
+                "forward hook starts on the stem: {x1} vs {head}"
+            );
+        }
     }
 }
 
@@ -248,11 +257,11 @@ fn the_third_bar_of_beam_side_breaks_at_the_beat_and_hooks_the_16th_back() {
         }
         let head = stem_xs(&list)
             .iter()
-            .find(|&&head| (head - x2).abs() <= 64)
-            .copied()
-            .expect("the backward hook ends on a stem");
+            .find(|&&(_, right)| (right - x2).abs() <= 1)
+            .map(|&(_, right)| right)
+            .expect("the backward hook ends on a stem right edge");
         assert!(
-            (x2 - head).abs() <= 64,
+            (x2 - head).abs() <= 1,
             "backward hook ends on {head}, not {x2}"
         );
     }

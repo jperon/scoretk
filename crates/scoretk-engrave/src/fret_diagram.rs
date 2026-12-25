@@ -478,6 +478,8 @@ fn barre_paths(diagram: &FretDiagram, metrics: &Metrics, ox: i32, oy: i32) -> Ve
             c2: point(end_x - shoulder_x, shoulder_y_for),
             back1: point(start_x + shoulder_x, shoulder_y_back),
             back2: point(end_x - shoulder_x, shoulder_y_back),
+            // `pen.setWidthF(0.25 * stringLineWidth)` (`tdraw.cpp:1455`).
+            stroke: round(0.25 * slw),
         });
     }
     paths

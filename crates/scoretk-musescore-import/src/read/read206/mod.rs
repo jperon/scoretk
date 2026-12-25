@@ -88,6 +88,7 @@ pub fn read(mscx: &[u8], _version: MscVersion) -> Result<Score> {
         MscVersion::from_raw(302),
         MscVersion::from_raw(206),
     )?;
+    score.engraving.draw_repeated_clefs = true;
     fix_ties(&mut score, &ties);
     spanners::fix_spanners(&mut score, &links);
     Ok(score)
