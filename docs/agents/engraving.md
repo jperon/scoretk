@@ -7469,7 +7469,7 @@ Limites :
 - le modèle ne porte pas `userStretch` ;
 - dans notre largeur naturelle, la clef s'ajoute à l'accord précédent, alors
   que MuseScore la loge dans sa largeur quand il y a la place (`:262-430`) ;
-- les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
+- les segments de respiration, eux aussi alignés à droite, suivent désormais le même calage (§ 142) ;
 - la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
 - `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
 
@@ -9499,7 +9499,7 @@ Les tests `mid_clef_kerning`, `repeated_clef`, `empty_staff_headers`,
 `clef_lines`, `clef_octave`, `style_legacy` et `style_round_trip` passent.
 
 **Limites** : les respirations (`SegmentType::Breath`) relèvent de la même
-règle C++ (`isRightAligned`) mais ne sont pas traitées ici. Les segments
+règle C++ (`isRightAligned`) et sont traitées au § 142. Les segments
 `KeySigAnnounce`/`TimeSigAnnounce` présents tels quels dans le modèle source ne
 sont pas positionnés par cette passe (l'armure/le chiffrage de fin de notre
 pipeline sont le `Trailer` de `courtesy.rs`, dessiné après la barre, où la
@@ -9511,3 +9511,109 @@ par défaut). Les multi-silences gardent leur placement séquentiel actuel
 (`mm_end_clef`), et les fins d'armure/chiffrage explicites avant la clef
 gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
 (les deux formes sont supposées se rencontrer verticalement).
+
+## 142. Respirations calées à droite et arpège après un en-tête ou une barre (engrave-breath-spacing, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/right_aligned.rs`, câblage dans
+`atoms.rs`, `layout.rs` inchangé en hauteur) :
+
+- **Boîte alignée à droite générique** : `ClefBox` (petite clef) et
+  `RightAlignedBox::breath` partagent la même mécanique de
+  `Segment::isRightAligned` (`dom/segment.h:325`, clef **et** respiration).
+  La forme d'une respiration est celle de `TLayout::layoutBreath`
+  (`tlayout.cpp:1475-1503`) : `symBbox` du glyphe, `posX = -bbox.right()`
+  (bord droit sur le x du segment), `posY` à `-0,5 sp` au-dessus, `+0,5 sp +
+  hauteur` au-dessous, ou `hauteur / 2` pour une césure (`Breath::isCaesura`,
+  `dom/breath.cpp:39-50`). Elle est mise dans `following_left_parts` et
+  `to_following` comme toute boîte alignée à droite.
+- **Espacement** (`minHorizontalDistance`, `horizontalspacing.cpp:1216-1283`) :
+  la table `paddingtable.cpp:176-180` met **1,0 sp** entre BREATH et tout
+  élément, dans les deux sens ; les lignes suivantes la réécrivent pour
+  CHORDLINE (0,35 sp, `:190-195`), LYRICS, STEM (= NOTE), ARTICULATION et
+  FERMATA (0,35 sp, `:255-265`). `computePadding` (`:1438-1460`) multiplie
+  par la moyenne des magnitudes (`(mag1 + mag2) / 2`, plancher
+  `absoluteMinPadding` 0,1 sp, `:1218`) ; une parenthèse passe par
+  `ParenthesisLayout::computeParenthesisPadding`. `computeKerning`
+  (`:1614-1634`) : même voix et deux éléments de
+  `isSameVoiceKerningLimited` (NOTE, NOTEDOT, REST, STEM, CHORDLINE, BREATH,
+  `:1648-1663`) → `NON_KERNING`, donc le padding de 1,0 sp s'applique même
+  sans recouvrement vertical ; BAR_LINE, KEYSIG et TIMESIG (non au-dessus)
+  sont `NON_KERNING` (`isNeverKernable`, `:1665-1683`) ; les autres couples
+  sont `KERNING` par défaut (`doComputeKerningType`, `:1700-1726`) et ne
+  prennent le padding que si les boîtes se recouvrent verticalement (ou une
+  largeur nulle). Une respiration est calée par `spaceAgainstPreviousSegments`
+  (`:327-412`) puis `moveRightAlignedSegments` (`:634-678`) : bord droit au
+  moins à `max(prev.right)`, puis bord droit à `suivant.x −
+  minHorizontalDistance(respiration, suivant)` (note, silence, clef de fin,
+  barre de mesure), la barre reculant si la borne précédente dépasse sa place
+  naturelle.
+- **Placement différé** : comme `PendingClef`, un `PendingRightAligned`
+  générique porte la cible (`Clef` = origine d'un `Atom`, `Breath` = x du
+  `DirectionAtom`, bord droit du glyphe) et résout au `ChordRest` suivant par
+  `to_following` ; au bord de mesure `PendingEndRightAligned` cale la clef de
+  fin (0,45 sp = `clefBarlineDistance` × 0,9 avant la barre) ou la respiration
+  (1,0 sp = `BREATH -> BAR_LINE`) contre la barre, en élargissant la mesure si
+  la borne précédente l'exige. Une respiration stockée par les lecteurs au
+  tick de début de la mesure suivante est traitée à la fin de la mesure
+  précédente, comme le fait le lecteur C++ (`rw/read400/read400.cpp:705-713`).
+- **Arpège après un en-tête ou une barre en cours de système** :
+  `chordlayout.cpp:3376-3410` met l'arpège dans la forme de l'accord ; son
+  bord gauche est à `extent(event)` (`arpeggios.rs`) à gauche de l'origine de
+  l'accord. `next_element_after` distingue désormais `NextElement::Arpeggio`
+  quand le prochain `ChordRest` porte un arpège visible : après un temps ou
+  une armure le padding est `TIMESIG/KEYSIG -> ARPEGGIO = 1,35 sp`
+  (`paddingtable.cpp:146,150`), après une clef ou une barre
+  `CLEF/BAR_LINE -> ARPEGGIO = 0,65 sp` (`:120,131`), et la distance à
+  l'origine de l'accord ajoute `extent`. Pour un en-tête déjà placé par
+  `header_state` (padding note/rest), `header_arpeggio_delta` corrige
+  l'écart de padding ; pour une barre, la formule existante
+  `BAR_PADDING + extent - barNoteDistance` s'applique ; pour une clef
+  alignée à droite, l'arpège est dans `following_left_parts` et le padding
+  CLEF→ARPEGGIO est mis à l'échelle par les magnitudes (0,65 sp × 0,9 =
+  0,585 sp pour la petite clef). L'arpège → note garde
+  `arpeggioNoteDistance` (0,4 sp) de `arpeggios.rs`.
+
+**Mesures** (`copypaste_parts.mscx`, Leland, largeur naturelle, page 1,
+référence 4.7.4 / après correction) : en positions absolues depuis le début
+du système (staff à l'origine), la fin de la métrique 3/4, l'accord arpégé
+(bord gauche des têtes) et la note après la césure passent de
+`(8,12 ; 9,92 ; 13,42)` à `(33,590 ; 35,992 ; 40,764)` contre
+`(33,596 ; 36,001 ; 40,773)` en référence (soit `8,119 ; 10,521 ; 15,293`
+depuis le début de la mesure 2, contre `8,118 ; 10,523 ; 15,295`). Écarts :
+`métrique → arpège = 1,344 / 1,348 sp`, `arpège → tête = 1,058 / 1,057 sp`,
+`tête précédente → césure = 1,005 / 0,999 sp`, `césure → note = 0,994 /
+0,999 sp`. Les largeurs des six mesures sont `25,472 / 24,294 / 25,705 /
+11,148 / 11,148 / 13,774` contre `25,478 / 24,300 / 25,715 / 11,152 /
+11,152 / 13,775` (écart ≤ 0,011 sp) et la coupure est à nouveau `5 + 1`
+mesures comme en référence (la mesure trop étroite de 1,88 sp décalait la
+coupure à `6`). `layout_elements.mscx` (`breathMarkTick` avant un silence) :
+`note → respiration = 1,001 / 0,999 sp`, `respiration → silence =
+1,014 / 0,999 sp` (la hauteur du `breathMarkTick` était déjà conforme ;
+pour `caesuraCurved`, l'autoplace des directions existant la remonte
+au-dessus de la portée, hors de ce lot).
+
+**Tests** : `crates/scoretk-engrave/tests/breath_spacing.rs` (5) : césure
+entre deux noires à la même hauteur (1,0 + largeur + 1,0 = 3,472 sp), virgule
+au-dessus de la portée sans recouvrement vertical, respiration avant un
+silence, respiration avant la barre de mesure (mesure élargie), portée
+voisine sans respiration alignée sur la note suivante. Chaque test échoue
+avant la correction (la respiration ne réservait aucune place et n'était
+pas calée à droite). `crates/scoretk-engrave/tests/arpeggio_header_gap.rs`
+(6) : arpège après métrique (1,35 sp), armure (1,35 sp), clef (0,65 sp),
+barre (0,65 sp), plus clef de milieu de mesure (0,585 sp mis à l'échelle) et
+métrique en milieu de mesure (1,35 sp). Les tests existants
+`directions_breath`, `directions_breath_fallback`, `end_clef`,
+`mid_clef_kerning` et `arpeggios` passent.
+
+**Limites** : `from_previous` d'une respiration ne consulte que les formes
+droites des accords/silences précédents de sa portée (`last_parts`), pas les
+armures, clefs ou barres précédentes ; une respiration suivie d'une clef de
+fin alignée à droite est calée contre la barre comme la clef (les deux
+segments alignés à droite ne se bornent pas l'un l'autre) ; les
+articulations/fermata dans la forme de la respiration ne sont pas portées
+par `side_shapes` ; `chantCaesura` et les respirations portées par un accord
+(articulation du modèle) restent hors périmètre ; l'en-tête de système
+(`header_to_chord_gap`, § 141) n'est pas modifié et l'arpège après un
+en-tête de système garde la formule existante ; la hauteur de la césure
+reste soumise à l'autoplace global des directions (`layout.rs`), non
+modifié ici.

@@ -2692,41 +2692,74 @@ pub(crate) fn reserve_minimum(
     }
 }
 
-/// State of a clef at the end of a measure, right-aligned against the bar
-/// line once the whole measure is laid out (`moveRightAlignedSegments`,
-/// `horizontalspacing.cpp:634-678`).
-struct PendingEndClef {
+/// Where a right-aligned item is stored: a clef event's origin or a breath
+/// direction's right edge.
+#[derive(Clone, Copy)]
+enum RightTarget {
+    Event(usize),
+    Direction(usize),
+}
+
+impl RightTarget {
+    fn place(
+        self,
+        right_edge: i32,
+        box_: &crate::right_aligned::RightAlignedBox,
+        events: &mut [Atom],
+        directions: &mut [DirectionAtom],
+    ) {
+        match self {
+            Self::Event(index) => {
+                if let Some(event) = events.get_mut(index) {
+                    event.x = right_edge - box_.right;
+                }
+            }
+            Self::Direction(index) => {
+                if let Some(direction) = directions.get_mut(index) {
+                    direction.x = right_edge;
+                }
+            }
+        }
+    }
+}
+
+/// State of a right-aligned segment at the end of a measure, right-aligned
+/// against the bar line once the whole measure is laid out
+/// (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`).
+struct PendingEndRightAligned {
     segment: u16,
-    event_index: usize,
-    clef: crate::clef_spacing::ClefBox,
+    target: RightTarget,
+    box_: crate::right_aligned::RightAlignedBox,
     /// Lower bound from the previous shapes (`spaceAgainstPreviousSegments`,
     /// `horizontalspacing.cpp:391-412`); `None` when the measure has no shape
-    /// before the clef.
-    previous: Option<crate::clef_spacing::FromPrevious>,
-    /// Scaled `CLEF -> BAR_LINE` padding (`paddingtable.cpp:123`).
+    /// before the item.
+    previous: Option<crate::right_aligned::FromPrevious>,
+    /// Scaled padding to the bar line (`paddingtable.cpp:123, 176-180`).
     barline_padding: i32,
 }
 
-/// State of a mid-measure clef waiting for the segment that follows it:
-/// the right-aligned clef is placed against the following shape
+/// State of a right-aligned segment waiting for the segment that follows it:
+/// the item is placed against the following shape
 /// (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`) once that
 /// shape is known, while its right edge is first bounded by the previous
 /// shapes (`minHorizontalDistance`, `:1216-1283`).
-struct PendingClef {
+struct PendingRightAligned {
     segment: u16,
-    event_index: usize,
-    clef: crate::clef_spacing::ClefBox,
+    target: RightTarget,
+    box_: crate::right_aligned::RightAlignedBox,
     /// Right edge required by the previous shapes (`spaceAgainstPreviousSegments`).
     right: i32,
-    previous: crate::clef_spacing::FromPrevious,
-    /// Fallback gap to a non-chord segment (`after_clef_gap`).
+    previous: crate::right_aligned::FromPrevious,
+    /// Fallback gap to a non-chord segment (`after_clef_gap`, or 1.0 sp for
+    /// a breath).
     gap: i32,
 }
 
-fn finish_pending_clef_fallback(
-    pending: PendingClef,
+fn finish_pending_right_fallback(
+    pending: PendingRightAligned,
     x: &mut i32,
     events: &mut [Atom],
+    directions: &mut [DirectionAtom],
     segment_bases: &mut [i32],
     segment_minima: &mut [i32],
 ) {
@@ -2734,9 +2767,9 @@ fn finish_pending_clef_fallback(
     if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
         *base = next_x;
     }
-    if let Some(event) = events.get_mut(pending.event_index) {
-        event.x = pending.right - pending.clef.right;
-    }
+    pending
+        .target
+        .place(pending.right, &pending.box_, events, directions);
     let needed = (pending.right - pending.previous.x) + pending.gap;
     reserve_minimum(
         segment_minima,
@@ -3073,7 +3106,27 @@ fn next_element_after(
             continue;
         }
         return match segment.kind {
-            SegmentType::ChordRest => NextElement::NoteOrRest,
+            SegmentType::ChordRest => {
+                let has_arpeggio = segment.iter_elements().any(|(track, item)| {
+                    track.staff().index() == staff_index
+                        && match item {
+                            SegmentItem::ChordRest(cr) => match &cr.kind {
+                                ChordRestKind::Chord(chord) => {
+                                    chord.arpeggio.as_ref().is_some_and(|arpeggio| {
+                                        arpeggio.visible && chord.grace.is_none()
+                                    })
+                                }
+                                ChordRestKind::Rest(_) => false,
+                            },
+                            _ => false,
+                        }
+                });
+                if has_arpeggio {
+                    NextElement::Arpeggio
+                } else {
+                    NextElement::NoteOrRest
+                }
+            }
             SegmentType::KeySig => NextElement::KeySig,
             SegmentType::TimeSig => NextElement::TimeSig,
             kind if kind.is_clef_type() => NextElement::Clef,
@@ -3686,6 +3739,10 @@ fn compute_staff(
         // Last header element placed before the first chord/rest:
         // `(right ink edge, is_time_signature, is_key_signature)`.
         let mut header_state: Option<(i32, bool, bool)> = None;
+        // Padding already counted after a header up to the chord origin;
+        // an arpeggio needs padding to its own left edge plus its extent
+        // (`paddingtable.cpp:116-160`).
+        let mut header_arpeggio_delta: Option<i32> = None;
         if first {
             // // Port of `horizontalspacing.cpp:1199-1207`
             // (`getFirstSegmentXPos`): the header clef starts at
@@ -3836,8 +3893,9 @@ fn compute_staff(
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
         // MuseScore does not duplicate the two bars.
         let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
-        let mut pending_clef: Option<PendingClef> = None;
-        let mut pending_end_clef: Option<PendingEndClef> = None;
+        let mut pending_right: Option<PendingRightAligned> = None;
+        let mut pending_end_clef: Option<PendingEndRightAligned> = None;
+        let mut pending_end_breath: Option<PendingEndRightAligned> = None;
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -4275,24 +4333,18 @@ fn compute_staff(
                 {
                     if let Some((right, is_time, is_key)) = header_state {
                         header_before = Some(is_time);
+                        let gap = |next: NextElement| match (is_time, is_key) {
+                            (true, _) => header_layout::after_time_gap(next, &header_style),
+                            (_, true) => header_layout::after_key_gap(next, &header_style),
+                            _ => header_layout::after_clef_gap(next, &header_style),
+                        };
+                        let note_gap = gap(NextElement::NoteOrRest);
+                        let arpeggio_gap = gap(NextElement::Arpeggio);
                         x = if first {
                             right + header_layout::header_exception_gap(is_time, &header_style)
                         } else {
-                            right
-                                + match (is_time, is_key) {
-                                    (true, _) => header_layout::after_time_gap(
-                                        NextElement::NoteOrRest,
-                                        &header_style,
-                                    ),
-                                    (_, true) => header_layout::after_key_gap(
-                                        NextElement::NoteOrRest,
-                                        &header_style,
-                                    ),
-                                    _ => header_layout::after_clef_gap(
-                                        NextElement::NoteOrRest,
-                                        &header_style,
-                                    ),
-                                }
+                            header_arpeggio_delta = Some(arpeggio_gap - note_gap);
+                            right + note_gap
                         };
                     }
                 }
@@ -4730,6 +4782,7 @@ fn compute_staff(
                         // (`horizontalspacing.cpp:1346-1362`) no longer
                         // applies and must not pull `x` back to the header.
                         header_state = None;
+                        header_arpeggio_delta = None;
                     }
                 }
                 continue;
@@ -5893,7 +5946,12 @@ fn compute_staff(
                     })
                     .collect();
                 for (voice, extent, lines) in &arpeggios {
-                    if follows_bar_line {
+                    if let Some(delta) = header_arpeggio_delta {
+                        // After a header the chord origin sits at the note
+                        // padding; the arpeggio left edge needs its own
+                        // header -> ARPEGGIO padding plus its extent.
+                        min_deficit = min_deficit.max(extent + delta);
+                    } else if follows_bar_line {
                         min_deficit = min_deficit
                             .max(crate::arpeggios::BAR_PADDING + extent - bar_note_distance);
                     }
@@ -6149,23 +6207,22 @@ fn compute_staff(
                         min_deficit = min_deficit.max(extra);
                     }
                 }
-                let mut clef_finish: Option<(PendingClef, i32)> = None;
-                if let Some(pending) = pending_clef.take() {
-                    let lefts = crate::clef_spacing::following_left_parts(
+                let mut right_finish: Option<(PendingRightAligned, i32)> = None;
+                if let Some(pending) = pending_right.take() {
+                    let lefts = crate::right_aligned::following_left_parts(
                         &events[segment_start..],
                         x,
                         bracketed_accidental_padding,
                         strokes,
                     );
-                    let d = crate::clef_spacing::to_following(
-                        &pending.clef,
-                        true,
+                    let d = crate::right_aligned::to_following(
+                        &pending.box_,
                         &lefts,
                         header_style.clef_key_right_margin,
                         style,
                     );
                     min_deficit = min_deficit.max(pending.right + d - x);
-                    clef_finish = Some((pending, d));
+                    right_finish = Some((pending, d));
                 }
                 if min_deficit > 0 {
                     if let Some(base) = segment_bases.last_mut() {
@@ -6180,11 +6237,11 @@ fn compute_staff(
                         );
                     }
                 }
-                if let Some((pending, d)) = clef_finish {
+                if let Some((pending, d)) = right_finish {
                     let s_final = x;
-                    if let Some(event) = events.get_mut(pending.event_index) {
-                        event.x = s_final - d - pending.clef.right;
-                    }
+                    pending
+                        .target
+                        .place(s_final - d, &pending.box_, &mut events, &mut directions);
                     if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
                         *base = s_final;
                     }
@@ -6445,20 +6502,22 @@ fn compute_staff(
                     measure_harmony = Some((x, harmony_width));
                 }
                 x += final_width;
+                header_arpeggio_delta = None;
                 follows_bar_line = false;
                 continue;
             }
 
-            if let Some(pending) = pending_clef.take() {
-                finish_pending_clef_fallback(
+            if let Some(pending) = pending_right.take() {
+                finish_pending_right_fallback(
                     pending,
                     &mut x,
                     &mut events,
+                    &mut directions,
                     &mut segment_bases,
                     &mut segment_minima,
                 );
             }
-            for (_track, item) in segment
+            for (track, item) in segment
                 .iter_elements()
                 .filter(|(track, _)| segment_staff(*track))
             {
@@ -6564,15 +6623,14 @@ fn compute_staff(
                                     } else {
                                         Vec::new()
                                     };
-                                let previous = crate::clef_spacing::from_previous(
+                                let previous = crate::right_aligned::from_previous(
                                     last_parts
                                         .iter()
-                                        .map(|last| (last.1, last.2, last.3.as_slice()))
+                                        .map(|last| (last.0, last.1, last.2, last.3.as_slice()))
                                         .chain(sign_previous.iter().map(|(segment, x, parts)| {
-                                            (*segment, *x, parts.as_slice())
+                                            (0u32, *segment, *x, parts.as_slice())
                                         })),
                                     &box_,
-                                    true,
                                     style,
                                 );
                                 // A mid-measure clef without any preceding
@@ -6588,11 +6646,12 @@ fn compute_staff(
                                 None
                             };
                             if let Some((box_, previous)) = mid {
-                                if let Some(pending) = pending_clef.take() {
-                                    finish_pending_clef_fallback(
+                                if let Some(pending) = pending_right.take() {
+                                    finish_pending_right_fallback(
                                         pending,
                                         &mut x,
                                         &mut events,
+                                        &mut directions,
                                         &mut segment_bases,
                                         &mut segment_minima,
                                     );
@@ -6617,10 +6676,10 @@ fn compute_staff(
                                     // `horizontalspacing.cpp:634-678`); the
                                     // cursor does not move for a right-aligned
                                     // segment (`:412`).
-                                    pending_end_clef = Some(PendingEndClef {
+                                    pending_end_clef = Some(PendingEndRightAligned {
                                         segment: seg,
-                                        event_index,
-                                        clef: box_,
+                                        target: RightTarget::Event(event_index),
+                                        box_,
                                         previous,
                                         barline_padding: crate::clef_spacing::barline_padding(
                                             style, true,
@@ -6635,10 +6694,10 @@ fn compute_staff(
                                         *base = x;
                                     }
                                     repeat_anchor = repeat_anchor.max(previous.right);
-                                    pending_clef = Some(PendingClef {
+                                    pending_right = Some(PendingRightAligned {
                                         segment: seg,
-                                        event_index,
-                                        clef: box_,
+                                        target: RightTarget::Event(event_index),
+                                        box_,
                                         right: previous.right,
                                         previous,
                                         gap,
@@ -6654,6 +6713,7 @@ fn compute_staff(
                                     },
                                     seg,
                                 ));
+                                header_arpeggio_delta = Some(0);
                                 x = clef_x + width + gap;
                                 repeat_anchor = repeat_anchor.max(clef_x + width);
                             }
@@ -6756,6 +6816,7 @@ fn compute_staff(
                             } else {
                                 let next =
                                     next_element_after(score, measure, segment_number, staff_index);
+                                header_arpeggio_delta = Some(0);
                                 x = key_x
                                     + key_width
                                     + header_layout::after_key_gap(next, &header_style);
@@ -6827,6 +6888,7 @@ fn compute_staff(
                             } else {
                                 let next =
                                     next_element_after(score, measure, segment_number, staff_index);
+                                header_arpeggio_delta = Some(0);
                                 x = time_x
                                     + width
                                     + header_layout::after_time_gap(next, &header_style);
@@ -6835,15 +6897,36 @@ fn compute_staff(
                         time_in_force = Some((numerator, denominator, time.kind));
                         has_time = true;
                     }
-                    // A `SegmentType::Breath` follows the chord/rest it
-                    // separates, so its x is the cursor after that event
-                    // (`notations.rs:348-353` of the MusicXML reader).
-                    SegmentItem::Breath(breath) if segment.kind == SegmentType::Breath => {
+                    // A `SegmentType::Breath` is right-aligned
+                    // (`dom/segment.h:325`): its glyph hangs left of its
+                    // segment x (`TLayout::layoutBreath`, `tlayout.cpp:1502`).
+                    // A breath stored at the next measure's start tick is
+                    // handled at this measure's end (`rw/read400/read400.cpp:
+                    // 705-713`).
+                    SegmentItem::Breath(breath)
+                        if segment.kind == SegmentType::Breath
+                            && !(measure_index > 0 && segment.tick == measure.start_tick) =>
+                    {
+                        header_arpeggio_delta = None;
+                        let glyph = breath_glyph(breath.kind);
+                        let box_ = crate::right_aligned::RightAlignedBox::breath(
+                            glyph,
+                            glyph.starts_with("caesura"),
+                            breath.placement == Placement::Below,
+                            track.voice(),
+                        );
+                        let previous = crate::right_aligned::from_previous(
+                            last_parts
+                                .iter()
+                                .map(|last| (last.0, last.1, last.2, last.3.as_slice())),
+                            &box_,
+                            style,
+                        );
+                        let direction_index = directions.len();
+                        let initial_x = previous.as_ref().map_or(x, |previous| previous.right);
                         directions.push(DirectionAtom {
-                            kind: DirectionKind::Breath {
-                                glyph: breath_glyph(breath.kind),
-                            },
-                            x,
+                            kind: DirectionKind::Breath { glyph },
+                            x: initial_x,
                             segment: seg,
                             tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
                             placement: breath.placement,
@@ -6851,6 +6934,42 @@ fn compute_staff(
                             offset: None,
                             time: None,
                         });
+                        if segment.tick == measure.end_tick() {
+                            pending_end_breath = Some(PendingEndRightAligned {
+                                segment: seg,
+                                target: RightTarget::Direction(direction_index),
+                                box_,
+                                previous,
+                                barline_padding: crate::right_aligned::breath_barline_padding(),
+                            });
+                        } else if let Some(previous) = previous {
+                            if let Some(pending) = pending_right.take() {
+                                finish_pending_right_fallback(
+                                    pending,
+                                    &mut x,
+                                    &mut events,
+                                    &mut directions,
+                                    &mut segment_bases,
+                                    &mut segment_minima,
+                                );
+                            }
+                            // `spaceAgainstPreviousSegments` raises the
+                            // cursor to the right-aligned segment's x
+                            // (`horizontalspacing.cpp:391-412`).
+                            x = x.max(previous.right);
+                            if let Some(base) = segment_bases.last_mut() {
+                                *base = x;
+                            }
+                            repeat_anchor = repeat_anchor.max(previous.right);
+                            pending_right = Some(PendingRightAligned {
+                                segment: seg,
+                                target: RightTarget::Direction(direction_index),
+                                box_,
+                                right: previous.right,
+                                previous,
+                                gap: SP,
+                            });
+                        }
                     }
                     _ => {}
                 }
@@ -6900,14 +7019,75 @@ fn compute_staff(
                 }
             }
         }
-        if let Some(pending) = pending_clef.take() {
-            finish_pending_clef_fallback(
+        if let Some(pending) = pending_right.take() {
+            finish_pending_right_fallback(
                 pending,
                 &mut x,
                 &mut events,
+                &mut directions,
                 &mut segment_bases,
                 &mut segment_minima,
             );
+        }
+        // A `\breathe` on the last beat is stored by the readers as a
+        // Breath segment at the *next* measure's start tick (Morandi
+        // measures 5 and 13). MuseScore moves it to the previous measure's
+        // end (`rw/read400/read400.cpp:705-713`): it is right-aligned
+        // against this measure's bar line.
+        if let Some(next_measure) = score
+            .measures
+            .get(measure_index + 1)
+            .filter(|next| next.start_tick == measure.end_tick())
+        {
+            if let Some(breath_segment) = next_measure.segments.iter().find(|segment| {
+                segment.kind == SegmentType::Breath && segment.tick == measure.end_tick()
+            }) {
+                let seg = u16::try_from(segment_bases.len()).unwrap_or(u16::MAX);
+                segment_bases.push(x);
+                segment_minima.push(0);
+                segment_stretch.push(0);
+                segment_text_minima.push(0);
+                for (track, item) in breath_segment
+                    .iter_elements()
+                    .filter(|(track, _)| track.staff().index() == staff_index)
+                {
+                    let SegmentItem::Breath(breath) = item else {
+                        continue;
+                    };
+                    let glyph = breath_glyph(breath.kind);
+                    let box_ = crate::right_aligned::RightAlignedBox::breath(
+                        glyph,
+                        glyph.starts_with("caesura"),
+                        breath.placement == Placement::Below,
+                        track.voice(),
+                    );
+                    let previous = crate::right_aligned::from_previous(
+                        last_parts
+                            .iter()
+                            .map(|last| (last.0, last.1, last.2, last.3.as_slice())),
+                        &box_,
+                        style,
+                    );
+                    let direction_index = directions.len();
+                    directions.push(DirectionAtom {
+                        kind: DirectionKind::Breath { glyph },
+                        x: previous.as_ref().map_or(x, |previous| previous.right),
+                        segment: seg,
+                        tick: (breath_segment.tick - measure.start_tick).ticks(1920) as i32,
+                        placement: breath.placement,
+                        measure: ordinal,
+                        offset: None,
+                        time: None,
+                    });
+                    pending_end_breath = Some(PendingEndRightAligned {
+                        segment: seg,
+                        target: RightTarget::Direction(direction_index),
+                        box_,
+                        previous,
+                        barline_padding: crate::right_aligned::breath_barline_padding(),
+                    });
+                }
+            }
         }
         if repeat_one_bar && !repeat_placed {
             // A mark on a measure without chord/rest segments still draws its
@@ -6977,16 +7157,21 @@ fn compute_staff(
         if let Some((label_x, width)) = measure_harmony {
             x = x.max(label_x + width + metrics.harmony_distance);
         }
-        // Right-aligned clef at the end of the measure
+        // Right-aligned items at the end of the measure
         // (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`):
-        // against the bar line the clef sits `clefBarlineDistance` sp to its
-        // left (`paddingtable.cpp:123`), and only its own staff's previous
-        // shapes push it (`spaceAgainstPreviousSegments`, `:391-412`). The
-        // bar line takes the extra room if that lower bound exceeds its
-        // natural position; otherwise the measure keeps its width.
-        if let Some(pending) = pending_end_clef.take() {
+        // against the bar line a clef sits `clefBarlineDistance` sp and a
+        // breath 1.0 sp to its left (`paddingtable.cpp:123, 176-180`), and
+        // only their own staff's previous shapes push them
+        // (`spaceAgainstPreviousSegments`, `:391-412`). The bar line takes
+        // the extra room if that lower bound exceeds its natural position;
+        // otherwise the measure keeps its width. A breath precedes an end
+        // clef at the same tick (`dom/segment.h:41-77`).
+        for pending in [pending_end_breath.take(), pending_end_clef.take()]
+            .into_iter()
+            .flatten()
+        {
             let natural_barline = x;
-            let (clef_right, barline_base) = crate::clef_spacing::end_clef_placement(
+            let (right_edge, barline_base) = crate::clef_spacing::end_clef_placement(
                 pending.previous.map(|previous| previous.right),
                 natural_barline,
                 pending.barline_padding,
@@ -7011,9 +7196,9 @@ fn compute_staff(
             if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
                 *base = barline_base;
             }
-            if let Some(event) = events.get_mut(pending.event_index) {
-                event.x = clef_right - pending.clef.right;
-            }
+            pending
+                .target
+                .place(right_edge, &pending.box_, &mut events, &mut directions);
             if let Some(previous) = pending.previous {
                 let needed = (previous.right - previous.x) + pending.barline_padding;
                 reserve_minimum(
@@ -7555,37 +7740,6 @@ pub fn compute_with_metrics(
         for atom in atoms.iter_mut() {
             atom.directions
                 .retain(|direction| !matches!(direction.kind, DirectionKind::Tempo { .. }));
-        }
-    }
-    // A `\breathe` on the last beat is stored by the reader in a Breath
-    // segment at the *next* measure's start tick (Morandi measures 5 and
-    // 13). `TLayout::layoutBreath` places it after the preceding chord, in
-    // the Breath segment before that measure's bar line: move such a
-    // direction back to the end of the previous measure's atom.
-    for atoms in &mut all {
-        for measure in 1..atoms.len() {
-            let moved: Vec<DirectionAtom> = atoms[measure]
-                .directions
-                .iter()
-                .filter(|direction| {
-                    direction.segment == 0 && matches!(direction.kind, DirectionKind::Breath { .. })
-                })
-                .cloned()
-                .collect();
-            if moved.is_empty() {
-                continue;
-            }
-            atoms[measure].directions.retain(|direction| {
-                !(direction.segment == 0 && matches!(direction.kind, DirectionKind::Breath { .. }))
-            });
-            let previous = &mut atoms[measure - 1];
-            let end_segment = previous.segment_bases.len() as u16;
-            for mut direction in moved {
-                direction.x = previous.width;
-                direction.segment = end_segment;
-                direction.measure = previous.ordinal;
-                previous.directions.push(direction);
-            }
         }
     }
     crate::cross_staff::resolve(score, &staffs, &mut all);
