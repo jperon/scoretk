@@ -161,10 +161,11 @@ fn assert_drawn(list: &DisplayList) {
 }
 
 #[test]
-fn a_line_ending_at_the_end_of_the_third_empty_measure_resolves_to_the_folded_rest() {
+fn a_line_ending_inside_the_folded_rest_anchors_on_the_previous_bar_line() {
     // Measures 0..5: the 3rd empty measure is source measure 3, its end tick
-    // is 4 (inside the folded rest 1..=4), so `tick2segmentMM`
-    // (`dom/utils.cpp:160-163`) resolves it to the folded measure's rest.
+    // is 4 (inside the folded rest 1..=4). The hairpin and pedal end on the
+    // bar line of the preceding atom (measure 0), the ottava on the folded
+    // rest; the folded atom still carries the ottava only.
     let mut score = partition(false);
     with_all_lines(&mut score, 0, 4);
     let all = atoms::compute(&score);
@@ -173,16 +174,26 @@ fn a_line_ending_at_the_end_of_the_third_empty_measure_resolves_to_the_folded_re
     assert_eq!(atoms[1].ordinal, 1);
     assert_eq!(atoms[1].mm_rest_count, 4);
     assert_eq!(
-        atoms[0].hairpins[0].end.measure, 1,
-        "hairpin end anchored on the folded atom"
+        atoms[0].hairpins[0].end.measure, 0,
+        "hairpin end anchored on the preceding bar line"
     );
-    assert_eq!(atoms[0].lines[0].end.measure, 1, "ottava/pedal end on it");
     assert_eq!(
-        atoms[1].hairpins.len(),
-        1,
-        "the folded atom carries the hairpin"
+        atoms[0].lines[0].end.measure, 0,
+        "pedal end anchored on the preceding bar line"
     );
-    assert_eq!(atoms[1].lines.len(), 2, "and the pedal and ottava");
+    assert_eq!(
+        atoms[0].lines[1].end.measure, 1,
+        "ottava end anchored on the folded atom"
+    );
+    assert!(
+        atoms[1].hairpins.is_empty(),
+        "the folded atom no longer carries the hairpin"
+    );
+    assert_eq!(
+        atoms[1].lines.len(),
+        1,
+        "the folded atom carries the ottava only"
+    );
     assert_drawn(&page(&score));
 }
 

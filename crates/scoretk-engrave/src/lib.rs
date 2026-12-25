@@ -79,6 +79,7 @@ pub mod display;
 mod dynamic_text;
 mod figured_bass;
 mod fingerings;
+mod folded_line_ends;
 mod folded_measures;
 mod frame_margins;
 mod frames;
