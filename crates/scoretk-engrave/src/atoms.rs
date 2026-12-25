@@ -5901,18 +5901,29 @@ fn compute_staff(
                 .filter(|(track, _)| segment_staff(*track))
             {
                 match item {
-                    // The header pass already drew the `HeaderClef` segment; a
-                    // repeated clef with the same value is not a change and
-                    // must not be drawn again (an imported `<attributes>` in
-                    // every measure is the common case). A `Clef` segment on
-                    // the same tick with another value is a segment of its own,
-                    // after the header's key and time signatures
-                    // (`SegmentType` order, `engraving/types/types.h`;
+                    // The header pass already drew the `HeaderClef` segment;
+                    // an unchanged `HeaderClef` (or a `Clef` sitting at the
+                    // measure start, where the model has no measure-relative
+                    // segment) is not a change and must not be drawn again (an
+                    // imported `<attributes>` in every measure is the common
+                    // case). A `Clef` segment strictly inside or at the end of
+                    // the measure is drawn even when its value repeats: no
+                    // rule compares it with the preceding clef
+                    // (`MeasureLayout::setClefSegVisibility`,
+                    // `measurelayout.cpp:1751-1809`; `SegmentLayout::layoutItem`
+                    // draws every `SegmentType::Clef` at `smallClefMag`,
+                    // `segmentlayout.cpp:42-47`). A `Clef` segment on the same
+                    // tick with another value is a segment of its own, after
+                    // the header's key and time signatures (`SegmentType`
+                    // order, `engraving/types/types.h`;
                     // `read400/measurerw.cpp:360-382`).
                     SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() => {
                         let shown = shown_clef(*new_clef);
                         let unchanged = shown == clef;
-                        if !unchanged && !(has_clef && segment.kind == SegmentType::HeaderClef) {
+                        let repeated_in_measure =
+                            segment.kind == SegmentType::Clef && segment.tick > measure.start_tick;
+                        let changed = !unchanged || repeated_in_measure;
+                        if changed && !(has_clef && segment.kind == SegmentType::HeaderClef) {
                             let name = clef_name(shown);
                             let at_start = segment.tick == measure.start_tick && !seen_chordrest;
                             let clef_x = if at_start && !first && !has_clef {

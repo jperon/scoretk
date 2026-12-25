@@ -8507,3 +8507,78 @@ séparé, la part de correction entre dans la largeur naturelle étirée ; les
 directions ne sont recalculées avant espacement que pour les groupes
 contenant un accord déplacé, afin de laisser intact tout fichier sans
 `staffMove`.
+
+## 134. Clef répétée dessinée (engrave-repeated-clef, 2026-12-25)
+
+**Règle** (`src/atoms.rs`, branche `SegmentItem::Clef` de `compute_staff`) :
+une clef répétée est dessinée quand son segment est de type
+`SegmentType::Clef` et que son tick est strictement après le début de la
+mesure (`segment.tick > measure.start_tick`), donc à l'intérieur ou à la fin de
+la mesure. Aucune règle C++ ne compare une clef à la précédente :
+`MeasureLayout::setClefSegVisibility` (`measurelayout.cpp:1751-1809`) ne cache
+la clef de fin de mesure qu'à la dernière mesure, avant un saut de section ou
+quand le rappel est refusé ; `SegmentLayout::layoutItem`
+(`segmentlayout.cpp:42-47`) dessine tout segment `SegmentType::Clef` à
+`smallClefMag`. Le saut pour clef inchangée reste pour `HeaderClef` et pour un
+segment `Clef` au tick de début de mesure (la passe d'en-tête a déjà dessiné
+la clef, et un lecteur qui placerait une clef répétée au début de chaque
+mesure ne produit ainsi aucune clef en plus).
+
+La clef répétée à la fin de la mesure enregistre `end_clef` et passe par
+`courtesy.rs::prepare_clefs` (`setClefSegVisibility`) comme les autres : elle
+disparaît à la fin de la partition, devant un saut de section, ou à la fin
+d'un système si `genCourtesyClef` est faux ou que `<showCourtesyClef>` est
+faux.
+
+**MusicXML importé** : `MusicXmlParserPass2::clef` (`importmusicxmlpass2.cpp:
+6259-6269`) place une clef de début de mesure dans la mesure précédente
+(`prevMeasure()->getSegment(Clef, tick)`), puis `setClefSegVisibility` la
+dessine : MuseScore 4.7.4 affiche donc une petite clef à la fin de chaque
+mesure précédente quand un MusicXML répète `<clef>` à chaque mesure. Vérifié
+avec `mscore -f -o repeat-clef.svg repeat-clef.musicxml` sur trois mesures en
+sol : trois `class="Clef"` dans le SVG (une clef d'en-tête et deux petites
+clefs avant les barres de mesures 1 et 2, dans un `.mscx` exporté aux deux
+fins de mesure). `crates/scoretk-musicxml-import/src/pass2.rs:1258-1264`
+applique le même placement ; le graveur donne maintenant les mêmes deux
+petites clefs. La correction d'un lecteur qui voudrait les supprimer
+n'est pas faite (elle changerait les exports).
+
+**Témoin `moonlight.mscx`** : la clef G répétée de la mesure 22 est dessinée
+(elle est à la fin de la mesure 22, cinquième système de la page 2) en petite
+taille (0,8). Écart à la référence `moonlight-2.svg` : 0,063 sp en x au bord
+gauche de l'encre (125,225 sp contre 125,288 sp depuis le bord de page, soit
+118,83 contre 118,89 sp depuis le bord de portée) ; en y, elle est sur la
+même ligne de portée que la clef d'en-tête du même système et que la petite
+clef de référence (les origines de glyphe coïncident au centième de sp près).
+Largeurs des mesures 20 à 22 (JSON de mise en page, page 1, avant / après) :
+
+| Mesure | avant (sp) | après (sp) |
+| --- | --- | --- |
+| 20 | 46,7881 | 45,6836 |
+| 21 | 36,6875 | 35,5830 |
+| 22 | 36,1152 | 38,3242 |
+
+La somme reste constante (119,5908 sp) : la largeur de la clef ajoutée à la
+mesure 22 est reprise sur les ressorts des mesures 20 et 21 par la
+justification. La référence MuseScore, qui aligne la clef à droite dans
+`moveRightAlignedSegments` (`horizontalspacing.cpp:634-678`), garde à peu près
+les bornes d'avant (largeurs de barres à barres 47,62 / 37,09 / 36,65 sp) :
+l'espacement de la clef de fin de mesure est hors de ce lot (§ 129).
+
+**Fichiers du corpus** : sur les 67 pages SVG des 56 fichiers
+`tests/corpus/{v3,v4}`, un seul change : `v3/moonlight.mscx` page 2
+(`moonlight-2.svg`) ; les 66 autres pages sont identiques octet pour octet.
+Ce changement est justifié par la référence `moonlight-2.svg`, qui porte bien
+la petite clef G en fin de mesure 22 sur la portée du haut.
+
+Nouveaux tests : `crates/scoretk-engrave/tests/repeated_clef.rs` (clef
+répétée en fin de mesure, au milieu, au début non dessinée, fin de partition,
+saut de section, rappel refusé, MusicXML répétant `<clef>` à chaque mesure
+avec les deux petites clefs de MuseScore).
+
+**Limites** : l'espacement des clefs au milieu d'une mesure et l'alignement à
+droite d'une clef de fin de mesure ne sont pas modifiés (§ 129) ; le rendu
+d'une clef répétée en fin de mesure suit le placement séquentiel existant,
+d'où la redistribution des largeurs ci-dessus par rapport à la référence ;
+un lecteur MusicXML qui répète `<clef>` affichera ces clefs à chaque mesure
+comme MuseScore, seule la suppression côté lecteur (non faite) les éviterait.
