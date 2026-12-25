@@ -27,8 +27,6 @@
 //! passes (`adjustX`, `adjustY`, ledger lines and vertical collisions).
 //! Units are the engraver's fixed 1/1024 staff space (`SP`); y grows downward.
 
-#![allow(dead_code, unused_imports, unused_variables, unused_assignments)]
-
 use alloc::vec::Vec;
 
 use scoretk_core::model::{StyleSettings, TieDotsPlacement, TiePlacement};
@@ -895,7 +893,79 @@ impl TieWork {
 }
 
 /// `SlurTieLayout::resolveVerticalTieCollisions` (`slurtielayout.cpp:2487-2560`).
-pub(crate) fn resolve_vertical_collisions(_works: &mut [TieWork], _lines: i32) {}
+pub(crate) fn resolve_vertical_collisions(works: &mut [TieWork], lines: i32) {
+    // Group by source chord and direction (forward ties at the start chord,
+    // backward ties at the end chord). `PlacedEvent::index` is unique in the
+    // system, so (index, forward) identifies the chord group.
+    let mut keys: Vec<(usize, bool)> = Vec::new();
+    for work in works.iter() {
+        if let Some(key) = work.group {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    for key in keys {
+        let indices: Vec<usize> = works
+            .iter()
+            .enumerate()
+            .filter(|(_, work)| work.group == Some(key))
+            .map(|(index, _)| index)
+            .collect();
+        if indices.len() < 2 {
+            continue;
+        }
+        let mut downward: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&index| !works[index].up)
+            .collect();
+        let mut upward: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&index| works[index].up)
+            .collect();
+        // C++ walks `chord->notes()` from bottom to top (ascending pitch):
+        // `downwardTies` is filled with push_front (top to bottom, ascending
+        // line), `upwardTies` with push_back (bottom to top, descending line).
+        downward.sort_by_key(|&index| works[index].line);
+        upward.sort_by_key(|&index| core::cmp::Reverse(works[index].line));
+
+        let fix_pair = |works: &mut [TieWork], this_index: usize, next_index: usize| {
+            let up = works[this_index].up;
+            let up_sign = if up { -1 } else { 1 };
+            let margin = 3 * SP / 20;
+            let this_bbox = works[this_index].relative_bbox();
+            let next_bbox = works[next_index].relative_bbox();
+            let this_outer = if up { this_bbox.top } else { this_bbox.bottom };
+            let next_inner = (if up { next_bbox.top } else { next_bbox.bottom })
+                - up_sign * 2 * works[next_index].mid_half;
+            let collision = up_sign * (next_inner - this_outer) < margin;
+            if !collision {
+                return;
+            }
+            let mut y_mid = (this_outer + next_inner) / 2;
+            let half_line_dist = SP / 2;
+            let mid_line = round_div(i64::from(y_mid), i64::from(half_line_dist));
+            let inside_staff = mid_line >= -1 && mid_line <= i64::from(2 * (lines - 1) + 1);
+            if inside_staff {
+                y_mid = (mid_line * i64::from(half_line_dist)) as i32;
+            }
+            let this_correction = y_mid - up_sign * margin / 2 - this_outer;
+            let next_correction = y_mid + up_sign * margin / 2 - next_inner;
+            works[this_index].shoulder -= up_sign * this_correction;
+            works[next_index].shoulder -= up_sign * next_correction;
+            works[this_index].rebuild();
+            works[next_index].rebuild();
+        };
+        for pair in upward.windows(2) {
+            fix_pair(works, pair[0], pair[1]);
+        }
+        for pair in downward.windows(2) {
+            fix_pair(works, pair[0], pair[1]);
+        }
+    }
+}
 
 /// Computes one tie segment on a system.
 ///
@@ -1004,8 +1074,43 @@ pub(crate) fn place_tie(
         }
     }
 
-    let shoulder = 0;
-    let path = build_path(p1, p2, up, shoulder, strokes).0;
+    // `adjustYforLedgerLines` (`:2322-2351`): start note for SINGLE/BEGIN,
+    // end note for END.
+    if let Some((se, sn)) = if start_inside {
+        start_event.map(|event| (event, start_note))
+    } else {
+        end_event.map(|event| (event, end_note))
+    } {
+        if sn.is_some() {
+            adjust_y_for_ledger_lines(se, up, staff_y, &mut p1, &mut p2);
+        }
+    }
+
+    let tied_second_inside = start_event.is_some_and(|event| {
+        start_note.is_some_and(|note| has_tied_second_inside(event, note.line, up, curves))
+    });
+    let mut shoulder = 0;
+    let path = adjust_y(
+        start_note
+            .zip(start_event)
+            .map(|(note, event)| (note, event, start_id)),
+        end_note
+            .zip(end_event)
+            .map(|(note, event)| (note, event, end_id)),
+        p1.0,
+        p2.0,
+        up,
+        inside,
+        outer_start,
+        outer_end,
+        tied_second_inside,
+        staff_y,
+        lines,
+        strokes,
+        &mut p1,
+        &mut p2,
+        &mut shoulder,
+    );
 
     // `SlurTieLayout::computeBezier` (`slurtielayout.cpp:2642-2648`): a tie
     // whose end is not to the right of its start (or has zero horizontal

@@ -9511,3 +9511,102 @@ par défaut). Les multi-silences gardent leur placement séquentiel actuel
 (`mm_end_clef`), et les fins d'armure/chiffrage explicites avant la clef
 gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
 (les deux formes sont supposées se rencontrer verticalement).
+
+## 145. Liaisons de prolongation : place extérieure, ancres optiques et ajustements (`engrave-outside-ties`, 2026-12-25)
+
+**Règle et sources.** La géométrie d'une liaison est portée par le nouveau
+module `crates/scoretk-engrave/src/tie_position.rs` ; `curves.rs` ne garde que
+la forme (contrôles, épaisseurs) et lui ajoute le décalage `shoulderOffset` de
+`SlurTieLayout::computeBezier` (`slurtielayout.cpp:2638-2720`). Le sens reste
+calculé par `tie_direction.rs`.
+
+- **Place intérieure/extérieure** : `SlurTieLayout::calculateIsInside`
+  (`slurtielayout.cpp:3126-3153`) lit d'abord la propriété `<tiePlacement>` de
+  la liaison (lue par le lecteur 4.x dans `<Tie><tiePlacement>`,
+  `rw/read410/tread.cpp:4247`, `rw/read460/tread.cpp:4312`, et conservée dans
+  `Note::tie_placement`), sinon `tiePlacementSingleNote` pour deux notes seules
+  et `tiePlacementChord` sinon (`styledef.cpp:580-581`). Les défauts 4.7.4 sont
+  `OUTSIDE` ; `MStyle::read` (`style/style.cpp:695-699`) force
+  `tiePlacementChord` à `INSIDE` pour les fichiers antérieurs à 4.2, y compris
+  les générations 3.x héritées (`style_legacy.rs`).
+- **Points par défaut** : `computeDefaultStartOrEndPoint`
+  (`slurtielayout.cpp:1683-1729`) et `noteOpticalCenterForTie` (`:1731-1748`)
+  placent les extrémités au milieu optique des ancres SMuFL `cutOut*` du
+  glyphe (0,728 sp vers le haut et 0,614 sp vers le bas pour Leland
+  `noteheadBlack`/`noteheadHalf`), décalées de `visualInset` (0,1 sp dehors,
+  0,45 sp si une autre tête de l'accord est du même côté, 0,2 sp dedans ou
+  tête barrée), de `±noteHeight/2` dehors et de `±0,2 sp` selon le côté. Les
+  liaisons coupées par un saut de système suivent `layoutTieFor` (`:1527-1598`)
+  et `layoutTieBack` (`:1600-1659`) : la moitié de début s'arrête à
+  `endingXForOpenEndedLines`, la moitié de fin repart de
+  `firstNoteRestSegmentX(true)`, à la même hauteur (`forceHorizontal`,
+  `:2152-2166`).
+- **`adjustX`** (`:2168-2276`, avec `adjustXforLedgerLines`, `:2278-2320`) :
+  une liaison extérieure d'accord ne bouge pas si la hampe n'est pas de son
+  côté ; sinon la forme de l'accord (têtes sauf la sienne, hampe, altérations,
+  points selon `tieDotsPlacement`, parenthèses) est balayée dans la bande
+  `±0,3/0,15 sp` autour du point, avec `padding` de 0,2 sp ; `clearAllDots`
+  (`:2203-2217`) pousse le départ d'une liaison non extérieure derrière les
+  points quand `tieDotsPlacement` vaut `after`. `Tie::isOuterTieOfChord` et
+  `hasTiedSecondInside` viennent de `dom/tie.cpp:466-501` ; une liaison dont
+  la fin n'est pas à droite du début (`computeBezier`, `:2642-2648`) n'a pas
+  de tracé.
+- **`adjustY`, lignes supplémentaires, collisions** :
+  `adjustYforLedgerLines` (`:2322-2351`) retient le point à 0,4 sp d'une
+  ligne supplémentaire ; `adjustY` (`:2353-2463`) corrige la protrusion d'une
+  extrémité sur une ligne (0,15 sp), puis l'arc sur une ligne de portée
+  (0,1 sp sous 3 sp de longueur, 0,15 sp au-delà ; petit arc sous 2 sp déplacé
+  ou fermé selon `hasEndPointAboveNote`, `:2465-2485`), avec un maximum de
+  0,75 de la hauteur de l'arc. Les formes de courbe sont celles de
+  `computeBezier` : le décalage de sommet est passé tel quel (`shoulderOffset`)
+  et non recalculé. `resolveVerticalTieCollisions` (`:2487-2560`) sépare les
+  liaisons de même sens d'un même accord (marge 0,15 sp, recentrage sur la
+  demi-ligne si le milieu tombe dans la portée), en partant des accords triés
+  du bas vers le haut comme `Chord::notes()`.
+- **Style** : `tiePlacementSingleNote`, `tiePlacementChord`,
+  `tieDotsPlacement` sont ajoutés à `StyleSettings`, lus par `set_value`,
+  écrits par `stylewrite.rs` (seulement s'ils diffèrent des défauts 4.7.4) et
+  testés par `style_round_trip.rs` ; les défauts hérités < 4.2 sont couverts
+  par `style_legacy.rs`.
+
+**Mesures (nous − référence, en sp, Leland des deux côtés).**
+
+| fichier | début x | y | fin x |
+|---|---:|---:|---:|
+| `dynamics_niente` (4 liaisons) | +0,01 à +0,09 | 0,00 | 0,00 à +0,08 |
+| `testExcludeInvisibleElements` | −0,02 | −0,01 | −0,02 |
+| `signe-articulations` | −0,02 | −0,01 / 0,00 | −0,02 / −0,03 |
+| `timesig-05` (4 liaisons) | 0,00 / −0,01 | 0,00 | 0,00 / −0,01 |
+| `linked-ties` (2 liaisons tracées) | 0,00 / −0,02 | 0,00 | −0,01 / −0,02 |
+| `moonlight` (accords) | −0,22 à +0,09 | −0,43 à +0,88 (absolu), ≤ 0,01 relativement au haut de la portée | −0,22 à 0,00 |
+
+Pour `moonlight`, les écarts `dy` absolus ne viennent pas de la liaison : ils
+suivent le décalage vertical de nos systèmes par rapport aux références
+(par exemple page 2, haut de portée 53,61 sp contre 54,04 sp ; page 5, +13,32
+sp sur un système bas) ; rapportés au haut de leur portée, tous les points de
+liaison sont à 0,01 sp près de la référence. Les écarts `dx` restent ceux de
+notre espacement horizontal des accords de ce fichier. `linked-ties` ne trace
+plus que 2 liaisons au lieu de 3 : la troisième va d'une note principale à un
+ornement après (`grace8after`) que notre mise en page place encore à gauche de
+la note (défaut antérieur hors périmètre) ; le garde `end.x > start.x` de
+`computeBezier` supprime donc ce tracé inversé. Les rendus de
+`testExcludeInvisibleElements` (mes. 12-13), `timesig-05` et `moonlight`
+page 3 ont été comparés visuellement aux références : les courbes ont la même
+place et la même allure.
+
+**Tests** : `crates/scoretk-engrave/tests/tie_position.rs` (11 tests, valeurs
+calculées depuis le C++) couvre note seule vers le haut et le bas, style
+`inside`, propriété `<tiePlacement>`, note pointée, points placés après,
+hampe du côté de la liaison, accords de deux et trois notes, `adjustY` sur
+ligne/interligne, lignes supplémentaires, collisions de liaisons d'un même
+accord et coupure de système. Le test existant `curves.rs` a été recalculé
+pour la nouvelle ancre extérieure (0,828 sp / 0,628 sp au lieu des bords de
+tête).
+
+**Limites** : la priorité de lecture des défauts hérités de `tiePlacementChord`
+est appliquée après les clés du `<Style>` 4.x comme dans `MStyle::read`, mais
+pour les lecteurs 3.x seuls les défauts de version sont couverts. La propriété
+`<tiePlacement>` d'une liaison n'est pas réécrite à l'export `.mscx` (le
+modèle la conserve, l'export reste inchangé). `LaissezVib`, `PartialTie`, les
+coudes de guitare, les liaisons d'expression et la longueur minimale des
+liaisons dans l'espacement restent hors périmètre.

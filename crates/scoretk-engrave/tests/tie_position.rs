@@ -18,8 +18,6 @@
 //! Tie placement and adjustment values hand-calculated from
 //! `SlurTieLayout` (`slurtielayout.cpp:1527-1659, 1683-1748, 2105-2560`).
 
-#![allow(dead_code, unused_imports, unused_variables)]
-
 use scoretk_core::model::{
     Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, Fraction, Measure, Note, Part,
     Score, Segment, SegmentItem, SegmentType, Staff, StemDirection, Track,
@@ -339,6 +337,89 @@ fn two_note_and_three_note_chords_use_the_chord_style() {
         assert_near(path.start.0 - heads[0].0, 1535, "inside chord start");
         assert_near(path.end.0 - heads[2].0, -204, "inside chord end");
     }
+}
+
+#[test]
+fn adjust_y_clears_the_arc_of_a_note_on_a_line_or_in_a_space() {
+    // On a line (B4, stem down, tie up): default shoulder for the 5.05 sp
+    // tie is 925 fixed units (0.3 + 0.3 sqrt(4.05) = 0.903 sp, rounded by
+    // the fixed-point shoulder); `adjustY` leaves it at -925.
+    // In a space (C5, stem down, tie up): the apex would cross the staff
+    // line above it, so `adjustY` shortens the arc from 925 to 656 fixed
+    // units; the mirrored down case gives 657 (truncation in the fixed
+    // rounding). Values are the centre controls relative to the endpoints
+    // (`computeBezier`, `:2638-2720`; `adjustY`, `:2402-2462`).
+    let on_line = render_mcsx(&mscx(
+        &chords(&[(71, 19)], "half", false, "down", None),
+        "",
+        "",
+    ));
+    let line_path = tie_paths(&on_line)[0];
+    assert_eq!(control_delta(line_path), (-925, -925));
+    assert_near(
+        line_path.start.1 - head_center_y(noteheads(&on_line)[0]),
+        -746,
+        "line endpoint",
+    );
+
+    let in_space = render_mcsx(&mscx(
+        &chords(&[(72, 14)], "half", false, "down", None),
+        "",
+        "",
+    ));
+    let space_path = tie_paths(&in_space)[0];
+    assert_eq!(control_delta(space_path), (-656, -656));
+
+    let down_space = render_mcsx(&mscx(
+        &chords(&[(72, 14)], "half", false, "up", None),
+        "",
+        "",
+    ));
+    let down_path = tie_paths(&down_space)[0];
+    assert_eq!(control_delta(down_path), (657, 657));
+}
+
+#[test]
+fn a_note_on_ledger_lines_keeps_the_outside_offset() {
+    // A5 (pitch 81) sits on a ledger line above the staff: the default
+    // outside point still uses the optical centre and 0.73 sp vertically;
+    // `adjustYforLedgerLines` only moves a tie within 0.4 sp of a ledger
+    // line (`slurtielayout.cpp:2322-2351`), and the outside point is 0.73
+    // sp away from the note centre, so nothing moves here.
+    let high = render_mcsx(&mscx(
+        &chords(&[(81, 17)], "half", false, "down", None),
+        "",
+        "",
+    ));
+    let path = tie_paths(&high)[0];
+    let head = noteheads(&high)[0];
+    assert_near(path.start.0 - head.0, 847, "ledger start x");
+    assert_near(path.end.0 - noteheads(&high)[1].0, 643, "ledger end x");
+    assert_near(path.start.1 - head_center_y(head), -746, "ledger y");
+    assert!(high
+        .items
+        .iter()
+        .any(|item| item.kind == ItemKind::LedgerLine));
+}
+
+#[test]
+fn tie_collisions_of_one_chord_keep_their_clearance() {
+    // C5 and D5 (line difference 0.5 sp), both tied up and stem down.
+    // `resolveVerticalTieCollisions` (`:2487-2560`) stacks the upward ties
+    // bottom to top and moves their shoulders apart with a 0.15 sp margin:
+    // the lower C5 tie's centre control is -627 fixed (0.612 sp), the upper
+    // D5 tie keeps its default -925 (0.903 sp).
+    let list = render_mcsx(&mscx(
+        &chords(&[(72, 14), (74, 16)], "half", false, "down", Some("up")),
+        "",
+        "",
+    ));
+    let paths = tie_paths(&list);
+    assert_eq!(paths.len(), 2);
+    let mut deltas: Vec<i32> = paths.iter().map(|path| control_delta(*path).0).collect();
+    deltas.sort_unstable();
+    assert_near(deltas[0], -925, "upper default shoulder");
+    assert_near(deltas[1], -627, "lower collision shoulder");
 }
 
 fn two_system_tie() -> Score {
