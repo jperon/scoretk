@@ -271,6 +271,14 @@ fn read_voice(
                     }
                     let offset = annotations::read_offset(child);
                     if old_expression {
+                        // Create the chord/rest segment like any other
+                        // annotation (`Measure::getSegment` in the C++): it
+                        // must exist even at a tick without a chord or rest.
+                        let _ = segment_mut(
+                            &mut reader.score.measures[index],
+                            SegmentType::ChordRest,
+                            ctx.tick,
+                        );
                         // `CompatUtils::replaceOldWithNewExpressions` removes
                         // the old text then appends the expression at the end
                         // of the segment's annotations

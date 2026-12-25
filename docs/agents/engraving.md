@@ -8359,8 +8359,16 @@ texte est retiré et la nouvelle expression est **ajoutée en fin** de la liste
 des annotations du segment (`parentSegment->add` `:408` avant
 `removeAnnotation` `:409`). `Expression::mapPropertiesFromOldExpressions`
 (`dom/expression.cpp:148-170`) reprend le placement (`:154-157`) et l'offset
-(`:158-163`) ; un offset explicite coupe l'aimantation aux nuances
-(`setSnapToDynamics(false)`, `:160`). `snapToDynamics` vaut `true` par défaut
+quand il diffère du décalage par défaut de l'expression (`expressionPosAbove`
+−1,5 sp, `expressionPosBelow` 2,5 sp, `style/styledef.cpp:1137-1138`) ; dans
+ce cas seulement il coupe l'aimantation aux nuances
+(`setSnapToDynamics(false)`, `dom/expression.cpp:160`). Un `<offset>`
+explicite égal au défaut n'est donc pas copié et l'expression reste aimantée :
+vérifié avec `mscore` 4.7.4, un ancien `<StaffText><style>Expression</style>`
+avec `<offset x="0" y="2.5"/>` sous la portée (ou `-1.5` au-dessus) ressort en
+`<Expression>` sans `<offset>` ni `<snapToDynamics>`, alors qu'un offset
+différent (5,1) donne `<snapToDynamics>0</snapToDynamics>` et conserve
+l'offset. `snapToDynamics` vaut `true` par défaut
 (`style/styledef.cpp:767`) et se lit dans `<snapToDynamics>`
 (`rw/read400/tread.cpp:597-598`, `rw/read410/tread.cpp:797-798`,
 `rw/read460/tread.cpp:798-799`). Les fichiers 4.10 et plus gardent leurs
@@ -8371,7 +8379,12 @@ Le portage est dans `crates/scoretk-musescore-import/src/read/expression_compat.
 (`read4xx`, versions `< 410`) défèrent les anciennes expressions et les
 ajoutent après la lecture, avant la copie des mesures répétées, dans l'ordre
 du fichier (le C++ les traite via un `std::set<StaffText*>`, ordre de pointeurs
-non reproductible). Le placement et l'offset sont portés par le modèle déjà
+non reproductible). Le segment `ChordRest` du tick est créé dès la lecture,
+avec la même fonction que pour les autres annotations (`segment_mut` en 3.x,
+`segment_index` en 4.x ; `Measure::getSegment` côté C++), pour qu'une
+expression posée à un tick sans accord ni silence ne soit pas perdue ; `flush`
+ne fait plus que l'ajout en fin de liste et un `debug_assert!` signale un
+segment manquant. Le placement et l'offset sont portés par le modèle déjà
 existant ; `snap_to_dynamics` est ajouté à `StaffText`
 (`scoretk-core/src/model/annotation.rs`) et `DirectionKind::StaffText`
 (`scoretk-engrave/src/atoms.rs`), lu/écrit en `.mscx`
@@ -8421,4 +8434,7 @@ pour les expressions natives non plus). Les expressions natives portant
 `<snapToDynamics>0</snapToDynamics>` sont lues et écrites, mais les autres
 propriétés non stylées du nœud ne le sont pas. Les mesures répétées copient
 l'annotation convertie sans son offset (limite antérieure de la copie des
-annotations).
+annotations). Un ancien `StaffText` placé au-dessus sans `<offset>` explicite
+reste aimanté chez nous alors que MuseScore 4.7.4 le détache (son décalage de
+style d'origine, `expressionOffset` 2,5 sp, diffère de `expressionPosAbove`
+−1,5 sp) ; non traité ici.

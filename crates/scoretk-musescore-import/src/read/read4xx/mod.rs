@@ -1415,6 +1415,10 @@ impl Reader {
                         })
                     };
                     if old_expression {
+                        // Create the chord/rest segment like any other
+                        // annotation (`Measure::getSegment` in the C++): it
+                        // must exist even at a tick without a chord or rest.
+                        let _ = self.segment_index(measure_index, SegmentType::ChordRest, tick);
                         self.old_expressions.push(
                             crate::read::expression_compat::PendingExpression {
                                 measure: measure_index,

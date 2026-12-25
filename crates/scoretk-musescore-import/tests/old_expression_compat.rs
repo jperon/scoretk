@@ -23,10 +23,10 @@
 //! Old `StaffText` expressions become `Expression` before 4.10
 //! (`rw/compat/compatutils.cpp:166-168,370-412`: `mscVersion() < 410`).
 
-use scoretk_core::model::{Annotation, Score, SegmentAnnotation, SegmentType};
+use scoretk_core::model::{Annotation, Fraction, Score, SegmentAnnotation, SegmentType};
 use scoretk_musescore_import::{read::read_score, MsczContainer};
 
-fn score(version: &str, voice: &str) -> Score {
+fn score_with_rest(version: &str, voice: &str) -> Score {
     let mscx = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <museScore version="{version}"><Score><Division>480</Division>
@@ -34,11 +34,19 @@ fn score(version: &str, voice: &str) -> Score {
 <Staff id="1"><Measure><voice>
   <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
   {voice}
-  <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
 </voice></Measure></Staff></Score></museScore>"#
     );
     let container = MsczContainer::from_bytes(mscx.as_bytes()).expect("container");
     read_score(&container).expect("score")
+}
+
+fn score(version: &str, voice: &str) -> Score {
+    score_with_rest(
+        version,
+        &format!(
+            "{voice}<Rest><durationType>measure</durationType><duration>4/4</duration></Rest>"
+        ),
+    )
 }
 
 fn annotations(score: &Score) -> &[SegmentAnnotation] {
@@ -130,6 +138,72 @@ fn explicit_offset_keeps_its_offset_and_disables_snapping() {
         panic!("expression");
     };
     assert!(!text.snap_to_dynamics);
+}
+
+#[test]
+fn staff_text_expression_at_tick_without_chordrest_is_kept_in_3x() {
+    let score = score_with_rest(
+        "3.02",
+        "<Rest><durationType>quarter</durationType></Rest>
+         <location><fractions>1/4</fractions></location>
+         <StaffText><style>Expression</style><text>dolce</text></StaffText>",
+    );
+    let segment = score.measures[0]
+        .segments
+        .iter()
+        .find(|segment| {
+            segment.kind == SegmentType::ChordRest && segment.tick == Fraction::new(1, 2)
+        })
+        .expect("segment created when the old expression is read");
+    assert_eq!(segment.annotations.len(), 1);
+    assert!(matches!(
+        &segment.annotations[0].annotation,
+        Annotation::Expression(_)
+    ));
+}
+
+#[test]
+fn staff_text_expression_at_tick_without_chordrest_is_kept_in_4_00() {
+    let score = score_with_rest(
+        "4.00",
+        "<Rest><durationType>quarter</durationType></Rest>
+         <location><fractions>1/4</fractions></location>
+         <StaffText><style>expression</style><text>dolce</text></StaffText>",
+    );
+    let segment = score.measures[0]
+        .segments
+        .iter()
+        .find(|segment| {
+            segment.kind == SegmentType::ChordRest && segment.tick == Fraction::new(1, 2)
+        })
+        .expect("segment created when the old expression is read");
+    assert_eq!(segment.annotations.len(), 1);
+    assert!(matches!(
+        &segment.annotations[0].annotation,
+        Annotation::Expression(_)
+    ));
+}
+
+#[test]
+fn explicit_default_offset_stays_snapped_and_is_not_copied() {
+    for (placement, offset) in [("below", 2.5), ("above", -1.5)] {
+        let score = score(
+            "3.02",
+            &format!(
+                "<StaffText><style>Expression</style>\
+                 <placement>{placement}</placement>\
+                 <offset x=\"0\" y=\"{offset}\"/>\
+                 <text>dolce</text></StaffText>"
+            ),
+        );
+        let entries = annotations(&score);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].offset.is_none(), "{placement}");
+        let Annotation::Expression(text) = &entries[0].annotation else {
+            panic!("expression");
+        };
+        assert!(text.snap_to_dynamics, "{placement}");
+    }
 }
 
 #[test]
