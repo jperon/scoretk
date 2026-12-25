@@ -34,10 +34,12 @@
 //! parentheses, shifted or centred heads, ledger lines, arpeggios, chord
 //! lines, grace notes and stems.
 
+use alloc::vec::Vec;
+
 use scoretk_core::model::StyleSettings;
 
-use crate::atoms::Atom;
-use crate::header_layout::HeaderStyle;
+use crate::atoms::{Atom, AtomKind, MeasureAtom};
+use crate::header_layout::{self, HeaderStyle};
 use crate::layout::PageSpec;
 use crate::parenthesis::ShapeKind;
 use crate::strokes::Strokes;
@@ -159,4 +161,195 @@ pub(crate) fn header_to_origin_gap(
     // is raised so that `w - f->minRight() >= minLeft + 1.5 sp`
     // (`horizontalspacing.cpp:1356-1362`).
     gap.max(left.min_left + 3 * SP / 2)
+}
+
+/// Generated clef/key header geometry of one staff at a system start.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HeaderGeometry {
+    /// x of the generated clef segment (`clefLeftMargin`, plus the initial bar
+    /// width when one is drawn; `horizontalspacing.cpp:1199-1207`).
+    pub clef_x: i32,
+    /// x of the generated key signature, when one is written.
+    pub key_x: Option<i32>,
+    /// Key signature width (`Sid::clefKeyDistance` + signs), zero without key.
+    pub key_width: i32,
+    /// Right ink edge of the generated header on this staff: last key sign or
+    /// clef (`Segment::minRight`, `dom/segment.cpp:2761-2769`).
+    pub header_right: i32,
+    /// Whether this staff writes a generated key signature.
+    pub has_key: bool,
+    /// Source time signature x at the measure start, when the measure keeps
+    /// one after the generated clef/key.
+    pub source_time_x: Option<i32>,
+    /// Origin x of the first source chord/rest segment.
+    pub source_origin: i32,
+    /// Left extent of the first chord/rest shape.
+    pub left: SegmentLeft,
+}
+
+/// Header geometry and the shift its source events receive.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PreparedHeader {
+    pub geometry: HeaderGeometry,
+    pub shift: i32,
+}
+
+/// Geometry of one staff's generated system header (`measurelayout.cpp:
+/// 2530-2660`), before the header gap and the cross-staff maximum.
+pub(crate) fn header_geometry(
+    atom: &MeasureAtom,
+    style: &HeaderStyle,
+    shape_style: &ShapeStyle,
+    begin_bar: bool,
+) -> HeaderGeometry {
+    let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
+    let clef_right = clef_x + header_layout::glyph_width(atom.clef_name);
+    let has_key = (atom.key_fifths != 0 || atom.header_naturals.is_some())
+        && !atom.start_key.is_some_and(|key| key.hidden);
+    let key_x = clef_right + style.clef_key_distance;
+    let key_width = if has_key {
+        style.key_width(
+            atom.key_fifths,
+            atom.header_naturals.unwrap_or(atom.key_fifths),
+            atom.header_naturals_plan,
+            atom.clef,
+        )
+    } else {
+        0
+    };
+    let header_right = if has_key {
+        key_x + key_width
+    } else {
+        clef_right
+    };
+    // A source time signature at the measure start stays after the generated
+    // clef/key (`addHeaderKeySig` keeps the tick-0 TimeSig).
+    let mut source_time_x = None;
+    for event in &atom.events {
+        if matches!(
+            event.kind,
+            AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+        ) {
+            break;
+        }
+        if matches!(event.kind, AtomKind::TimeSig { .. }) && event.segment != u16::MAX {
+            source_time_x = Some(event.x);
+        }
+    }
+    let first_chord = atom.events.iter().find(|event| {
+        matches!(
+            event.kind,
+            AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
+        )
+    });
+    let (left, source_origin) = first_chord.map_or(
+        (
+            SegmentLeft {
+                min_left: 0,
+                has_accidental: false,
+            },
+            0,
+        ),
+        |first_chord| {
+            let first_segment = first_chord.segment;
+            let origin = atom
+                .segment_bases
+                .get(usize::from(first_segment))
+                .copied()
+                .unwrap_or(first_chord.x);
+            let events: Vec<Atom> = atom
+                .events
+                .iter()
+                .filter(|event| event.segment == first_segment)
+                .cloned()
+                .collect();
+            (segment_left(&events, origin, shape_style), origin)
+        },
+    );
+    HeaderGeometry {
+        clef_x,
+        key_x: has_key.then_some(key_x),
+        key_width,
+        header_right,
+        has_key,
+        source_time_x,
+        source_origin,
+        left,
+    }
+}
+
+/// Shared generated header for all staves of a measure: the widest header
+/// (`f->minRight()` over the staves) and the largest `ns->minLeft()` are
+/// combined before placing the segment (`horizontalspacing.cpp:1330-1362`,
+/// `dom/segment.cpp:2771-2782`).
+pub(crate) fn prepare_system_headers(
+    sources: &[&MeasureAtom],
+    style: &HeaderStyle,
+    shape_style: &ShapeStyle,
+    begin_bar: bool,
+) -> Vec<PreparedHeader> {
+    let mut geoms: Vec<HeaderGeometry> = sources
+        .iter()
+        .map(|atom| header_geometry(atom, style, shape_style, begin_bar))
+        .collect();
+    let shared_key_x = geoms.iter().filter_map(|geometry| geometry.key_x).max();
+    let shared_key_width = geoms
+        .iter()
+        .filter(|geometry| geometry.has_key)
+        .map(|geometry| geometry.key_width)
+        .max()
+        .unwrap_or(0);
+    let any_key = shared_key_x.is_some();
+    let shared_header_right = if any_key {
+        shared_key_x.unwrap_or(0) + shared_key_width
+    } else {
+        geoms
+            .iter()
+            .map(|geometry| geometry.header_right)
+            .max()
+            .unwrap_or(0)
+    };
+    let mut left = SegmentLeft {
+        min_left: 0,
+        has_accidental: false,
+    };
+    for geometry in &geoms {
+        if geometry.left.min_left > left.min_left {
+            left = geometry.left;
+        } else if geometry.left.min_left == left.min_left && geometry.left.has_accidental {
+            left.has_accidental = true;
+        }
+    }
+    let has_source_time = geoms
+        .iter()
+        .any(|geometry| geometry.source_time_x.is_some());
+    let shift = if has_source_time {
+        let gap = if any_key {
+            style.key_timesig_distance
+        } else {
+            style.clef_timesig_distance
+        };
+        let source_x = geoms
+            .iter()
+            .filter_map(|geometry| geometry.source_time_x)
+            .max()
+            .unwrap_or(0);
+        shared_header_right + gap - source_x
+    } else {
+        let source_origin = geoms
+            .iter()
+            .map(|geometry| geometry.source_origin)
+            .max()
+            .unwrap_or(0);
+        shared_header_right + header_to_origin_gap(false, any_key, &left, style) - source_origin
+    };
+    for geometry in &mut geoms {
+        if geometry.has_key {
+            geometry.key_x = shared_key_x;
+        }
+    }
+    geoms
+        .into_iter()
+        .map(|geometry| PreparedHeader { geometry, shift })
+        .collect()
 }

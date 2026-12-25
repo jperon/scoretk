@@ -815,16 +815,16 @@ pub fn compute_with_atoms(
                 default_begin_bar,
             )
             .unwrap_or_else(|| {
-                all.iter()
-                    .map(|atoms| {
-                        atoms[measure].system_header_width(
-                            &header_style,
-                            &shape_style,
-                            default_begin_bar,
-                        )
-                    })
-                    .max()
-                    .unwrap_or(0)
+                let sources: Vec<&crate::atoms::MeasureAtom> =
+                    all.iter().map(|atoms| &atoms[measure]).collect();
+                crate::header_gap::prepare_system_headers(
+                    &sources,
+                    &header_style,
+                    &shape_style,
+                    default_begin_bar,
+                )
+                .first()
+                .map_or(0, |prepared| prepared.shift)
             })
         })
         .collect();
@@ -860,11 +860,20 @@ pub fn compute_with_atoms(
             if leads[measure] == 0 || !all[0][measure].frame_header {
                 continue;
             }
+            let sources: Vec<&crate::atoms::MeasureAtom> =
+                all.iter().map(|atoms| &atoms[measure]).collect();
+            let prepared = crate::header_gap::prepare_system_headers(
+                &sources,
+                &header_style,
+                &shape_style,
+                begin_bar,
+            );
             for (staff, atoms) in augmented.iter_mut().enumerate() {
-                if let Some(source) = all.get(staff) {
-                    atoms[measure] =
-                        source[measure].with_system_header(&header_style, &shape_style, begin_bar);
-                    atoms[measure].frame_lead = leads[measure];
+                if let Some(prepared) = prepared.get(staff) {
+                    if all.get(staff).is_some() {
+                        atoms[measure] = all[staff][measure].with_prepared_header(prepared);
+                        atoms[measure].frame_lead = leads[measure];
+                    }
                 }
             }
             align_headers(&mut augmented, measure);
@@ -877,15 +886,29 @@ pub fn compute_with_atoms(
                 .iter()
                 .find_map(|atoms| atoms[system.first].start_key)
                 .map(|key| key.segment);
-            for (staff, atoms) in augmented.iter_mut().enumerate() {
-                if let Some(source) = all.get(staff) {
-                    let mut source = source[system.first].clone();
+            let sources: Vec<crate::atoms::MeasureAtom> = all
+                .iter()
+                .map(|atoms| {
+                    let mut source = atoms[system.first].clone();
                     if let Some(segment) = start_key {
                         crate::system_header::drop_start_key(&mut source, segment);
                     }
-                    atoms[system.first] =
-                        source.with_system_header(&header_style, &shape_style, begin_bar);
-                    atoms[system.first].frame_lead = leads[system.first];
+                    source
+                })
+                .collect();
+            let refs: Vec<&crate::atoms::MeasureAtom> = sources.iter().collect();
+            let prepared = crate::header_gap::prepare_system_headers(
+                &refs,
+                &header_style,
+                &shape_style,
+                begin_bar,
+            );
+            for (staff, atoms) in augmented.iter_mut().enumerate() {
+                if let Some(prepared) = prepared.get(staff) {
+                    if all.get(staff).is_some() {
+                        atoms[system.first] = sources[staff].with_prepared_header(prepared);
+                        atoms[system.first].frame_lead = leads[system.first];
+                    }
                 }
             }
             align_headers(&mut augmented, system.first);

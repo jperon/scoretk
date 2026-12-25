@@ -991,131 +991,18 @@ pub struct MeasureAtom {
 }
 
 impl MeasureAtom {
-    /// Layout of the clef/key header generated at a system start on this
-    /// staff: `(clef_x, key_x, header_right, shift_of_source_events)`.
-    ///
-    /// // Port of `MeasureLayout::addHeaderClef` / `addHeaderKeySig`
-    /// (`measurelayout.cpp:2530-2660`), `HorizontalSpacing::
-    /// getFirstSegmentXPos` (`horizontalspacing.cpp:1183-1213`), the padding
-    /// table (`paddingtable.cpp:116-160`) and `needsHeaderSpacingExceptions`
-    /// (`horizontalspacing.cpp:1346-1362, 1404-1417`).
-    fn generated_header(
-        &self,
-        style: &HeaderStyle,
-        shape_style: &header_gap::ShapeStyle,
-        begin_bar: bool,
-    ) -> (i32, Option<i32>, i32, i32) {
-        let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
-        let clef_right = clef_x + header_layout::glyph_width(self.clef_name);
-        let has_key = (self.key_fifths != 0 || self.header_naturals.is_some())
-            && !self.start_key.is_some_and(|key| key.hidden);
-        let key_x = clef_right + style.clef_key_distance;
-        let key_right = if has_key {
-            key_x
-                + style.key_width(
-                    self.key_fifths,
-                    self.header_naturals.unwrap_or(self.key_fifths),
-                    self.header_naturals_plan,
-                    self.clef,
-                )
-        } else {
-            clef_right
-        };
-        let header_right = key_right;
-        // A source time signature at the measure start stays after the
-        // generated clef/key (`addHeaderKeySig` keeps the tick-0 TimeSig).
-        let mut source_time = None;
-        for event in &self.events {
-            if matches!(
-                event.kind,
-                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-            ) {
-                break;
-            }
-            if matches!(event.kind, AtomKind::TimeSig { .. }) && event.segment != u16::MAX {
-                source_time = Some(event);
-            }
-        }
-        let first_chord = self.events.iter().find(|event| {
-            matches!(
-                event.kind,
-                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-            )
-        });
-        // Left extent of the first chord/rest shape (`Segment::minLeft`,
-        // `dom/segment.cpp:2771-2782`) from the shapes the spacing pass
-        // already computes (`crate::header_gap`).
-        let mut first_origin = None;
-        let left = first_chord.map_or(
-            header_gap::SegmentLeft {
-                min_left: 0,
-                has_accidental: false,
-            },
-            |first_chord| {
-                let first_segment = first_chord.segment;
-                let origin = self
-                    .segment_bases
-                    .get(usize::from(first_segment))
-                    .copied()
-                    .unwrap_or(first_chord.x);
-                first_origin = Some(origin);
-                let events: Vec<Atom> = self
-                    .events
-                    .iter()
-                    .filter(|event| event.segment == first_segment)
-                    .cloned()
-                    .collect();
-                header_gap::segment_left(&events, origin, shape_style)
-            },
-        );
-        let target_right = if source_time.is_some() {
-            let gap = if has_key {
-                style.key_timesig_distance
-            } else {
-                style.clef_timesig_distance
-            };
-            header_right + gap
-        } else {
-            header_right + header_gap::header_to_origin_gap(false, has_key, &left, style)
-        };
-        // The shift applies to the segment origin, so each staff's own ink
-        // offset from its origin (a centred whole head, for instance) stays
-        // its natural shape offset.
-        let source_x = if let Some(time) = source_time {
-            time.x
-        } else {
-            first_origin.unwrap_or_else(|| first_chord.map_or(0, |event| event.x))
-        };
-        let shift = target_right - source_x;
-        (clef_x, has_key.then_some(key_x), header_right, shift)
-    }
-
-    /// Width the clef/key header generated at a system start adds before the
-    /// source content (the shift the source events receive).
-    pub(crate) fn system_header_width(
-        &self,
-        style: &HeaderStyle,
-        shape_style: &header_gap::ShapeStyle,
-        begin_bar: bool,
-    ) -> i32 {
-        self.generated_header(style, shape_style, begin_bar).3
-    }
-
     /// Returns a copy preceded by the clef/key header MuseScore generates at
     /// the start of a system. // Port of `measurelayout.cpp:2530-2590` and
     /// `:2597-2660`: `genClef` and `genKeysig` are true by default, so a
     /// clef (and a non-C key) is generated on every system, not only the
     /// first one. The header has fixed width and does not take part in the
-    /// spring justification.
-    pub(crate) fn with_system_header(
-        &self,
-        style: &HeaderStyle,
-        shape_style: &header_gap::ShapeStyle,
-        begin_bar: bool,
-    ) -> Self {
+    /// spring justification. `prepared` carries the geometry shared by the
+    /// staves of the system (`crate::header_gap::prepare_system_headers`).
+    pub(crate) fn with_prepared_header(&self, prepared: &header_gap::PreparedHeader) -> Self {
         let mut atom = self.clone();
-        let (clef_x, key_x, _right, header_width) =
-            self.generated_header(style, shape_style, begin_bar);
+        let clef_x = prepared.geometry.clef_x;
+        let key_x = prepared.geometry.key_x;
+        let header_width = prepared.shift;
         let mut events = Vec::with_capacity(self.events.len() + 2);
         events.push(Atom::simple(
             clef_x,

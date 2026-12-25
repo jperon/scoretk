@@ -29,7 +29,7 @@
 use scoretk_core::model::{
     Accidental, AccidentalType, Arpeggio, ArpeggioType, Chord, ChordRest, ChordRestKind, Clef,
     ClefType, Duration, Fraction, Key, KeySig, Measure, Note, Part, Score, Segment, SegmentItem,
-    SegmentType, Staff, TimeSig, Track,
+    SegmentType, Staff, StaffId, TimeSig, Track,
 };
 use scoretk_engrave::style::SP;
 use scoretk_engrave::{DisplayList, Engraver, ItemKind};
@@ -371,5 +371,189 @@ fn a_whole_note_after_a_clef_or_key_is_centred_on_the_header_gap() {
         note_left(&after_key),
         key_right + 5 * SP / 2 + centred_whole_shift(),
         "whole note after a key signature",
+    );
+}
+
+fn two_staff_measure(
+    score: &mut Score,
+    first: StaffId,
+    second: StaffId,
+    number: usize,
+    with_header: bool,
+    with_time: bool,
+) -> Measure {
+    let start = Fraction::new(number as i64, 1);
+    let mut measure = Measure::new(number, start, Fraction::ONE);
+    if with_header {
+        let mut clef = Segment::new(SegmentType::HeaderClef, start, 1);
+        clef.set_element(
+            Track::new(first, 0),
+            SegmentItem::Clef(Clef::new(ClefType::G)),
+        );
+        clef.set_element(
+            Track::new(second, 0),
+            SegmentItem::Clef(Clef::new(ClefType::F)),
+        );
+        measure.add_segment(clef);
+        if with_time {
+            let mut time = Segment::new(SegmentType::TimeSig, start, 1);
+            time.set_element(
+                Track::new(first, 0),
+                SegmentItem::TimeSig(TimeSig::new(4, 4)),
+            );
+            time.set_element(
+                Track::new(second, 0),
+                SegmentItem::TimeSig(TimeSig::new(4, 4)),
+            );
+            measure.add_segment(time);
+        }
+    }
+    let mut chord_segment = Segment::new(SegmentType::ChordRest, start, 1);
+    for (staff, duration) in [(first, Duration::whole()), (second, Duration::quarter())] {
+        let mut chord = Chord::default();
+        let note = Note::new(if staff == first { 60 } else { 48 }, 14);
+        chord.notes.push(score.add_note(note));
+        let mut cr = ChordRest::chord(duration);
+        cr.kind = ChordRestKind::Chord(chord);
+        chord_segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+    }
+    measure.add_segment(chord_segment);
+    measure
+}
+
+#[test]
+fn two_staves_share_the_first_system_header_origin_with_a_whole_note() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    let first = score.add_staff_with(part, Staff::new(part));
+    let second = score.add_staff_with(part, Staff::new(part));
+    let measure = two_staff_measure(&mut score, first, second, 0, true, true);
+    score.add_measure(measure);
+    let page = render(&score);
+    let time_right = bounds(&page, ItemKind::TimeSig)
+        .into_iter()
+        .map(|b| b.2)
+        .max()
+        .expect("time signature");
+    let mut notes = bounds(&page, ItemKind::Notehead);
+    notes.sort_by_key(|b| b.1);
+    assert_eq!(notes.len(), 2);
+    // Staff 1 (below, bass clef) starts with a black head at the shared
+    // origin; staff 0 (above) has a centred whole head.
+    near(notes[1].0, time_right + 2 * SP, "shared origin");
+    near(
+        notes[0].0,
+        time_right + 2 * SP + centred_whole_shift(),
+        "centred whole head",
+    );
+}
+
+#[test]
+fn two_staves_share_the_first_system_left_extent_with_an_accidental() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    let first = score.add_staff_with(part, Staff::new(part));
+    let second = score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::ONE);
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(
+        Track::new(first, 0),
+        SegmentItem::Clef(Clef::new(ClefType::G)),
+    );
+    clef.set_element(
+        Track::new(second, 0),
+        SegmentItem::Clef(Clef::new(ClefType::F)),
+    );
+    measure.add_segment(clef);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(
+        Track::new(first, 0),
+        SegmentItem::TimeSig(TimeSig::new(4, 4)),
+    );
+    time.set_element(
+        Track::new(second, 0),
+        SegmentItem::TimeSig(TimeSig::new(4, 4)),
+    );
+    measure.add_segment(time);
+    let mut chord_segment = Segment::new(SegmentType::ChordRest, Fraction::ZERO, 1);
+    for (staff, pitch, accidental) in [(first, 60, Some(AccidentalType::Sharp)), (second, 48, None)]
+    {
+        let mut chord = Chord::default();
+        let mut note = Note::new(pitch, 14);
+        note.accidental = accidental.map(Accidental::new);
+        chord.notes.push(score.add_note(note));
+        let mut cr = ChordRest::chord(Duration::quarter());
+        cr.kind = ChordRestKind::Chord(chord);
+        chord_segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+    }
+    measure.add_segment(chord_segment);
+    score.add_measure(measure);
+    let page = render(&score);
+    let time_right = bounds(&page, ItemKind::TimeSig)
+        .into_iter()
+        .map(|b| b.2)
+        .max()
+        .expect("time signature");
+    let mut notes = bounds(&page, ItemKind::Notehead);
+    notes.sort_by_key(|b| b.1);
+    assert_eq!(notes.len(), 2);
+    near(notes[0].0, notes[1].0, "shared notehead x");
+    let accidental = bounds(&page, ItemKind::Accidental);
+    assert_eq!(accidental.len(), 1);
+    near(
+        accidental[0].0,
+        time_right + 3 * SP / 2,
+        "accidental clears the header on both staves",
+    );
+}
+
+#[test]
+fn two_staves_share_a_generated_system_header_origin_and_left_extent() {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    let first = score.add_staff_with(part, Staff::new(part));
+    let second = score.add_staff_with(part, Staff::new(part));
+    let mut opening = two_staff_measure(&mut score, first, second, 0, true, true);
+    opening.line_break = true;
+    score.add_measure(opening);
+    let start = Fraction::new(1, 1);
+    let mut second_measure = Measure::new(1, start, Fraction::ONE);
+    let mut chord_segment = Segment::new(SegmentType::ChordRest, start, 1);
+    for (staff, accidental) in [(first, Some(AccidentalType::Sharp)), (second, None)] {
+        let mut chord = Chord::default();
+        let mut note = Note::new(60, 14);
+        note.accidental = accidental.map(Accidental::new);
+        chord.notes.push(score.add_note(note));
+        let duration = if staff == first {
+            Duration::whole()
+        } else {
+            Duration::quarter()
+        };
+        let mut cr = ChordRest::chord(duration);
+        cr.kind = ChordRestKind::Chord(chord);
+        chord_segment.set_element(Track::new(staff, 0), SegmentItem::ChordRest(cr));
+    }
+    second_measure.add_segment(chord_segment);
+    score.add_measure(second_measure);
+    let page = render(&score);
+    let mut clefs = bounds(&page, ItemKind::Clef);
+    clefs.sort_by_key(|b| b.1);
+    assert_eq!(clefs.len(), 4, "two staves, two systems");
+    let generated_right = clefs[3].2.max(clefs[2].2);
+    let mut notes = bounds(&page, ItemKind::Notehead);
+    notes.sort_by_key(|b| b.1);
+    // Notes of the second system are the last two in vertical order.
+    let system_notes = &notes[notes.len() - 2..];
+    near(
+        system_notes[0].0,
+        system_notes[1].0 + centred_whole_shift(),
+        "same origin on both staves",
+    );
+    let accidental = bounds(&page, ItemKind::Accidental);
+    assert_eq!(accidental.len(), 1);
+    near(
+        accidental[0].0,
+        generated_right + 3 * SP / 2,
+        "accidental clears the shared header right",
     );
 }
