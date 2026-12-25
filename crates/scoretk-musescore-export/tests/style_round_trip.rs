@@ -195,6 +195,31 @@ const NEW_KEYS: &[&str] = &[
     "pageNumberFontSpatiumDependent",
     "pageNumberOffset",
     "staffHeaderFooterPadding",
+    "harmonyFretDist",
+    "minHarmonyDistance",
+    "chordAlignmentToFretboard",
+    "fretNumPos",
+    "fretY",
+    "fretMinDistance",
+    "fretMag",
+    "fretStrings",
+    "fretFrets",
+    "fretNut",
+    "fretDotSpatiumSize",
+    "fretStringSpacing",
+    "fretFretSpacing",
+    "fretOrientation",
+    "fretNutThickness",
+    "fretUseCustomSuffix",
+    "fretCustomSuffix",
+    "barreAppearanceSlur",
+    "barreLineWidth",
+    "fretShowFingerings",
+    "fretStyleExtended",
+    "fretDiagramFretNumberFontSize",
+    "fretDiagramFretNumberFontSpatiumDependent",
+    "fretDiagramFingeringFontSize",
+    "fretDiagramFingeringFontSpatiumDependent",
 ];
 
 fn lire(mscx: &[u8]) -> Score {
@@ -424,6 +449,31 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.page_number_offset_x_mm = 0.1;
     style.page_number_offset_y_mm = 2.0;
     style.staff_header_footer_padding_sp = 1.5;
+    style.harmony_fret_dist_sp = 1.25;
+    style.min_harmony_distance_sp = 0.75;
+    style.chord_alignment_to_fretboard = AlignH::Left;
+    style.fret_num_pos = 1;
+    style.fret_y_sp = 1.25;
+    style.fret_min_distance_sp = 0.75;
+    style.fret_mag = 1.2;
+    style.fret_strings = 7;
+    style.fret_frets = 5;
+    style.fret_nut = false;
+    style.fret_dot_spatium_size_sp = 0.6;
+    style.fret_string_spacing_sp = 0.8;
+    style.fret_fret_spacing_sp = 0.9;
+    style.fret_orientation = 1;
+    style.fret_nut_thickness_sp = 0.4;
+    style.fret_use_custom_suffix = true;
+    style.fret_custom_suffix = "ème".to_owned();
+    style.barre_appearance_slur = true;
+    style.barre_line_width = 1.1;
+    style.fret_show_fingerings = true;
+    style.fret_style_extended = true;
+    style.fret_num_font_size = 7.5;
+    style.fret_num_font_spatium_dependent = false;
+    style.fret_fingering_font_size = 6.5;
+    style.fret_fingering_font_spatium_dependent = false;
 }
 
 #[test]
@@ -557,6 +607,18 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         page_number_offset_x_mm,
         page_number_offset_y_mm,
         staff_header_footer_padding_sp,
+        harmony_fret_dist_sp,
+        min_harmony_distance_sp,
+        fret_y_sp,
+        fret_min_distance_sp,
+        fret_mag,
+        fret_dot_spatium_size_sp,
+        fret_string_spacing_sp,
+        fret_fret_spacing_sp,
+        fret_nut_thickness_sp,
+        barre_line_width,
+        fret_num_font_size,
+        fret_fingering_font_size,
     );
     same_eq!(
         avant,
@@ -619,6 +681,19 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         copyright_font_spatium_dependent,
         page_number_font_style,
         page_number_font_spatium_dependent,
+        chord_alignment_to_fretboard,
+        fret_num_pos,
+        fret_strings,
+        fret_frets,
+        fret_nut,
+        fret_orientation,
+        fret_use_custom_suffix,
+        fret_custom_suffix,
+        barre_appearance_slur,
+        fret_show_fingerings,
+        fret_style_extended,
+        fret_num_font_spatium_dependent,
+        fret_fingering_font_spatium_dependent,
     );
 }
 

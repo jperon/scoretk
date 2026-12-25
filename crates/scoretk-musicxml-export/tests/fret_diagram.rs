@@ -57,6 +57,7 @@ fn grille_d_accord_ecrite_en_frame() {
             end: -1,
             fret: 3,
         }],
+        ..FretDiagram::default()
     });
     segment.add_annotation(track, Annotation::Harmony(harmony));
     measure.add_segment(segment);

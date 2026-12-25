@@ -46,6 +46,11 @@ pub(crate) fn read_style(node: &Node, origin: MscVersion) -> StyleSettings {
         // `measureNumberAlign` reaches placement only through the pre-4.60
         // compatibility (`style/style.cpp:656-664`,
         // `rw/compat/compatutils.cpp:970-983`).
+        // `MStyle::read` (`style/style.cpp:599-600`): `<fretFrets>` is
+        // skipped before 4.60.
+        if name == "fretFrets" && version < 460 {
+            continue;
+        }
         if name == "measureNumberAlign" {
             if version < 460 {
                 align_h = AlignH::from_align_value(&child.text());

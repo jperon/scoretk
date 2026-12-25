@@ -30,7 +30,7 @@ use super::xml::{parse_fraction, Node};
 use super::{annotations, chord, repeats, spanner, Reader, VoiceCtx};
 use scoretk_core::model::{
     Annotation, BarLine, BarLineType, Breath, BreathType, ChordRestKind, Clef, ClefType, Fraction,
-    GraceChord, Key, KeyMode, KeySig, Layers, Measure, Placement, Segment, SegmentItem,
+    GraceChord, Harmony, Key, KeyMode, KeySig, Layers, Measure, Placement, Segment, SegmentItem,
     SegmentType, StemDirection, TimeSig, Track, VOICES,
 };
 
@@ -243,6 +243,21 @@ fn read_voice(
                         count,
                     });
                 ctx.tick += reader.score.measures[index].len;
+            }
+            "FretDiagram" => {
+                // `MeasureRead::readVoice` (`rw/read400/measurerw.cpp:474-487`)
+                // crée un segment ChordRest et y ajoute le `FretDiagram`, dont
+                // le `<Harmony>` enfant porte le nom d'accord.
+                let (harmony, diagram) =
+                    super::fret::read_fret_diagram(child, &reader.score.engraving.style);
+                let mut harmony = harmony.unwrap_or_else(|| Harmony::new(""));
+                harmony.fret_diagram = Some(diagram);
+                let segment = segment_mut(
+                    &mut reader.score.measures[index],
+                    SegmentType::ChordRest,
+                    ctx.tick,
+                );
+                segment.add_annotation(ctx.track, Annotation::Harmony(harmony));
             }
             "Dynamic" | "Expression" | "Tempo" | "StaffText" | "SystemText" | "Text"
             | "RehearsalMark" | "Harmony" | "Fermata" | "InstrumentChange" | "FiguredBass"

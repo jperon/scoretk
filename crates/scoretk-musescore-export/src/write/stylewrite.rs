@@ -841,6 +841,131 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         defaults.staff_text_pos_below_sp,
     );
 
+    // Fretboard diagrams and chord symbols (`styledef.cpp:356-357, 440-462,
+    // 513, 1330-1360`).
+    number_if_changed(
+        xml,
+        "harmonyFretDist",
+        style.harmony_fret_dist_sp,
+        defaults.harmony_fret_dist_sp,
+    );
+    number_if_changed(
+        xml,
+        "minHarmonyDistance",
+        style.min_harmony_distance_sp,
+        defaults.min_harmony_distance_sp,
+    );
+    if style.chord_alignment_to_fretboard != defaults.chord_alignment_to_fretboard {
+        xml.tag(
+            "chordAlignmentToFretboard",
+            style.chord_alignment_to_fretboard.xml_name(),
+        );
+    }
+    int_if_changed(xml, "fretNumPos", style.fret_num_pos, defaults.fret_num_pos);
+    number_if_changed(xml, "fretY", style.fret_y_sp, defaults.fret_y_sp);
+    number_if_changed(
+        xml,
+        "fretMinDistance",
+        style.fret_min_distance_sp,
+        defaults.fret_min_distance_sp,
+    );
+    number_if_changed(xml, "fretMag", style.fret_mag, defaults.fret_mag);
+    int_if_changed(
+        xml,
+        "fretStrings",
+        style.fret_strings,
+        defaults.fret_strings,
+    );
+    int_if_changed(xml, "fretFrets", style.fret_frets, defaults.fret_frets);
+    bool_if_changed(xml, "fretNut", style.fret_nut, defaults.fret_nut);
+    number_if_changed(
+        xml,
+        "fretDotSpatiumSize",
+        style.fret_dot_spatium_size_sp,
+        defaults.fret_dot_spatium_size_sp,
+    );
+    number_if_changed(
+        xml,
+        "fretStringSpacing",
+        style.fret_string_spacing_sp,
+        defaults.fret_string_spacing_sp,
+    );
+    number_if_changed(
+        xml,
+        "fretFretSpacing",
+        style.fret_fret_spacing_sp,
+        defaults.fret_fret_spacing_sp,
+    );
+    int_if_changed(
+        xml,
+        "fretOrientation",
+        style.fret_orientation,
+        defaults.fret_orientation,
+    );
+    number_if_changed(
+        xml,
+        "fretNutThickness",
+        style.fret_nut_thickness_sp,
+        defaults.fret_nut_thickness_sp,
+    );
+    bool_if_changed(
+        xml,
+        "fretUseCustomSuffix",
+        style.fret_use_custom_suffix,
+        defaults.fret_use_custom_suffix,
+    );
+    if style.fret_custom_suffix != defaults.fret_custom_suffix {
+        xml.tag("fretCustomSuffix", &style.fret_custom_suffix);
+    }
+    bool_if_changed(
+        xml,
+        "barreAppearanceSlur",
+        style.barre_appearance_slur,
+        defaults.barre_appearance_slur,
+    );
+    number_if_changed(
+        xml,
+        "barreLineWidth",
+        style.barre_line_width,
+        defaults.barre_line_width,
+    );
+    bool_if_changed(
+        xml,
+        "fretShowFingerings",
+        style.fret_show_fingerings,
+        defaults.fret_show_fingerings,
+    );
+    bool_if_changed(
+        xml,
+        "fretStyleExtended",
+        style.fret_style_extended,
+        defaults.fret_style_extended,
+    );
+    number_if_changed(
+        xml,
+        "fretDiagramFretNumberFontSize",
+        style.fret_num_font_size,
+        defaults.fret_num_font_size,
+    );
+    bool_if_changed(
+        xml,
+        "fretDiagramFretNumberFontSpatiumDependent",
+        style.fret_num_font_spatium_dependent,
+        defaults.fret_num_font_spatium_dependent,
+    );
+    number_if_changed(
+        xml,
+        "fretDiagramFingeringFontSize",
+        style.fret_fingering_font_size,
+        defaults.fret_fingering_font_size,
+    );
+    bool_if_changed(
+        xml,
+        "fretDiagramFingeringFontSpatiumDependent",
+        style.fret_fingering_font_spatium_dependent,
+        defaults.fret_fingering_font_spatium_dependent,
+    );
+
     // Header/footer/copyright/page-number styles (`style_header_footer.rs`).
     super::style_header_footer::write_header_footer_properties(xml, style);
 

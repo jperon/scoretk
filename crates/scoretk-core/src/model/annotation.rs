@@ -490,7 +490,7 @@ impl InstrumentChange {
 ///
 /// Correspond à `Harmony` dans `engraving/dom/harmony.h`. Les hauteurs sont
 /// des classes de hauteur tonale (`tpc`), comme dans MuseScore.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Harmony {
     /// Texte affiché (`"Cm7"`, `"F/A"`…).
     pub text: String,

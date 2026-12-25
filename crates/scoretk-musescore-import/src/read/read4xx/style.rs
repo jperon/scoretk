@@ -47,6 +47,11 @@ pub(super) fn apply(element: &Element, style: &mut StyleSettings, version: MscVe
         // `measureNumberAlign` only reaches horizontal placement through the
         // pre-4.60 compatibility (`style/style.cpp:656-664`,
         // `rw/compat/compatutils.cpp:970-983`); from 4.60 on it has no effect.
+        // `MStyle::read` (`style/style.cpp:599-600`): `<fretFrets>` is
+        // skipped before 4.60, so the 4.7.4 default (4) stays in force.
+        if name == "fretFrets" && raw_version < 460 {
+            continue;
+        }
         if name == "measureNumberAlign" {
             if raw_version < 460 {
                 align_h = AlignH::from_align_value(child.text());

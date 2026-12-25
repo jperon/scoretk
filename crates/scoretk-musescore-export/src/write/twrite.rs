@@ -850,8 +850,7 @@ fn root_from_function(function: &str, key: Key) -> Option<i8> {
 /// Écrit un `<FretDiagram>` (grille d'accord) et son `<Harmony>`.
 ///
 /// `TWrite::write(const FretDiagram*)` écrit les propriétés, puis l'accord et
-/// le bloc `<fretDiagram>` (`write/twrite.cpp:1370-1420`). Les seuls marqueurs
-/// conservés sont les cercles (`FretMarkerType::Circle`).
+/// le bloc `<fretDiagram>` (`write/twrite.cpp:1438-1519`).
 fn write_fret_diagram(
     xml: &mut XmlWriter,
     harmony: &Harmony,
@@ -871,6 +870,34 @@ fn write_fret_diagram(
     if !diagram.show_nut {
         xml.tag("showNut", "0");
     }
+    if diagram.orientation == scoretk_core::model::FretOrientation::Horizontal {
+        xml.tag("orientation", "horizontal");
+    }
+    if (diagram.mag - 1.0).abs() > f64::EPSILON {
+        xml.tag("mag", &number(diagram.mag));
+    }
+    if diagram.show_fingering {
+        xml.tag("fretShowFingering", "1");
+    }
+    if diagram.fingering.iter().any(|&finger| finger != 0) {
+        let list: Vec<String> = diagram
+            .fingering
+            .iter()
+            .map(|finger| finger.to_string())
+            .collect();
+        xml.tag("fretFingering", &list.join(","));
+    }
+    if let Some(offset) = diagram.offset {
+        if offset.x != 0.0 || offset.y != 0.0 {
+            xml.tag_empty(
+                "offset",
+                &[("x", &number(offset.x)), ("y", &number(offset.y))],
+            );
+        }
+    }
+    if !diagram.visible {
+        xml.tag("visible", "0");
+    }
     write_harmony(xml, harmony, key);
     xml.start_element("fretDiagram", &[]);
     let mut strings: Vec<u8> = diagram
@@ -888,6 +915,7 @@ fn write_fret_diagram(
                 scoretk_core::model::FretDotType::Normal => "normal",
                 scoretk_core::model::FretDotType::Cross => "cross",
                 scoretk_core::model::FretDotType::Square => "square",
+                scoretk_core::model::FretDotType::Triangle => "triangle",
             };
             xml.tag_with("dot", &[("fret", &dot.fret.to_string())], kind);
         }
@@ -896,8 +924,10 @@ fn write_fret_diagram(
             .iter()
             .filter(|marker| marker.string == string)
         {
-            if marker.kind == scoretk_core::model::FretMarkerType::Circle {
-                xml.tag("marker", "circle");
+            match marker.kind {
+                scoretk_core::model::FretMarkerType::Circle => xml.tag("marker", "circle"),
+                scoretk_core::model::FretMarkerType::Cross => xml.tag("marker", "cross"),
+                scoretk_core::model::FretMarkerType::Other => {}
             }
         }
         xml.end_element();

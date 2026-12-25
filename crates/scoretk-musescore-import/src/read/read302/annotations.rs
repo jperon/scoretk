@@ -373,7 +373,7 @@ fn rehearsal_frame(node: &Node) -> RehearsalFrame {
 /// conserve le chiffrage interne (`normal`, `roman`, `nashville`) ; `name`,
 /// `function` et les `<degree>` restent disponibles pour l'export, qui les
 /// analyse comme `ParsedChord`.
-fn read_harmony(node: &Node, placement: Option<Placement>) -> Harmony {
+pub(super) fn read_harmony(node: &Node, placement: Option<Placement>) -> Harmony {
     let mut harmony = Harmony::new(String::new());
     let mut name = String::new();
     let mut custom_text: Option<String> = None;
