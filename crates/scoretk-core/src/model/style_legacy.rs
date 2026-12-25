@@ -87,6 +87,7 @@ const V1: &[(&str, &str)] = &[
     ("clefLeftMargin", "0.5"),
     ("clefKeyRightMargin", "1.75"),
     ("clefKeyDistance", "1"),
+    ("clefBarlineDistance", "0.18"),
     ("keySigNaturals", "1"),
     ("minMeasureWidth", "4"),
     ("minNoteDistance", "0.4"),
@@ -351,6 +352,10 @@ mod tests {
         assert_eq!(style(301).clef_key_right_margin_sp, 0.8);
         assert_eq!(style(301).clef_key_distance_sp, 1.0);
         assert_eq!(style(302).clef_key_distance_sp, 1.0);
+        assert_eq!(style(114).clef_barline_distance_sp, 0.18);
+        for version in [206, 207, 301, 302, 400, 470] {
+            assert_eq!(style(version).clef_barline_distance_sp, 0.5);
+        }
         assert_eq!(style(301).timesig_left_margin_sp, 0.5);
         assert_eq!(style(302).timesig_left_margin_sp, 0.63);
         assert_eq!(style(301).bar_width_sp, 0.16);

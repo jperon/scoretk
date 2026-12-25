@@ -9236,3 +9236,99 @@ clef redondante à l'écran, en écart volontaire avec MuseScore 4.7.4.
 - **Tests.** `note_parentheses.rs` (9) : note seule, une note parenthésée dans un accord, deux notes voisines dans un accord (deux paires), deux notes consécutives, altération (dans la paire mais hors hauteur), note pointée (le point reste à l'intérieur), portée réduite à 60 %, note invisible (aucune parenthèse, même page), segment serré repoussé par la parenthèse droite ; `trill_cue_note.rs` (7) et `omitted.rs` (8) passent aussi.
 
 **Limites** : le groupe `<NoteParenGroup>` 4.6+ n'est pas lu et deux notes parenthésées d'un même accord sous ce format seraient traitées comme deux paires si le champ était rempli ; la note auxiliaire dans `<Ornament><Chord>` (témoin `changevisibility`) reste absente faute de champ dans le modèle et de lecture (signalé, non corrigé ici) ; le tracé reste un chemin rempli sans le trait arrondi de largeur 2,89 unités page de MuseScore (même limite que § 125) ; la forme parente réduite aux têtes, points, altérations et lignes supplémentaires omet les paroles, articulations et doigtés ; le recentrage n'est déclenché par aucun témoin (têtes prises en charge plus larges que l'écart interne) ; la formule de barre de mesure n'est appliquée aux parenthèses qu'en l'absence d'en-tête, pour ne pas doubler le décalage préexistant des altérations après en-tête ; les portées réduites gardent la grille x partagée du graveur (les parenthèses suivent l'échelle du staff en largeur/hauteur, mesuré à 0,6).
+
+## 138. Clef de fin de mesure calée à droite (`engrave-end-clef`, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/clef_spacing.rs`, câblage dans
+`atoms.rs`, champ de style dans `scoretk-core/src/model/style.rs`) : un
+segment `isRightAligned()` (clef ou respiration, `dom/segment.h:325`) se pose
+au x minimal imposé par les formes précédentes, portée par portée
+(`HorizontalSpacing::spaceAgainstPreviousSegments`,
+`rendering/score/horizontalspacing.cpp:345-412`) ; à la ligne 412 son x n'est
+pas celui du curseur. La clef de fin de mesure
+(`segment.tick == measure.end_tick()`, strictement après le début) entre
+maintenant dans la même branche que la clef de milieu de mesure, avec un état
+différé `PendingEndClef` résolu après la boucle des segments. `from_previous`
+reçoit aussi les formes des armures et chiffrages de fin qui précèdent la
+clef au même tick (`SegmentType::KeySig`/`TimeSig` avant `Clef`,
+`dom/segment.h:41-77`) : `sign_right_parts` donne leur bord droit, et
+`paddingtable.cpp:140-152` donne KEYSIG→CLEF = TIMESIG→CLEF = 1,0 sp, mis à
+l'échelle par la moyenne des magnitudes (0,8 pour la petite clef, 1,0 pour le
+signe : 0,9 sp) ; ces couples sont `NON_KERNING` (`isNeverKernable`,
+`horizontalspacing.cpp:1600-1606`). Les clefs de début de mesure et de
+système, les clefs de milieu de mesure (§ 129) et les fins sans changement ne
+sont pas touchées.
+
+**Face à la barre** (`moveRightAlignedSegments`, `horizontalspacing.cpp:
+634-678`, et `prevCRSeg->addWidthOffset(-nextSegX + x)`) :
+`end_clef_placement` place le bord droit de la clef à
+`x = min(xSuivant − minHorizontalDistance(clef, suivant))`, soit ici
+`barre − padding`, sans jamais passer à gauche de la borne `R` des formes
+précédentes de sa portée ; si `R` dépasse cette position, la barre recule à
+`R + padding`. Le padding CLEF→BAR_LINE est `clefBarlineDistance`
+(`paddingtable.cpp:123`) multiplié par la moyenne des magnitudes
+(`horizontalspacing.cpp:1438-1460`) : 0,5 sp × 0,9 = 0,45 sp pour une petite
+clef et une barre. Le segment de clef partage ensuite la base de la barre : sa
+largeur propre est nulle et le ressort de l'accord précédent garde toute sa
+largeur (équivalent de `width − widthOffset`), donc aucune place n'est
+réservée à la clef. `reserve_minimum` garde en revanche le minimum
+`(R − xAccordPrécédent) + padding` entre le segment précédent et la clef. Le
+champ de style `clef_barline_distance_sp` (`clefBarlineDistance`,
+`styledef.cpp:190`) est lu, écrit et testé en aller-retour ; il vaut 0,5 sp par
+défaut et 0,18 sp en 1.x (`legacy-style-defaults-v1.mss:102`).
+`clefKeyDistance`/`clefTimesigDistance` servent désormais aussi dans
+`to_following` (`paddingtable.cpp:124-125`).
+
+**Autres portées.** Chaque portée calcule sa propre borne `R` avec ses seules
+formes ; `align_staves` partage ensuite la grille et retient le maximum des
+bases. La clef d'une portée peut donc surplomber horizontalement la dernière
+note de l'autre portée, sans que celle-ci l'écarte ni n'élargisse la mesure :
+seule la barre partagée la borne. Une clef cachée en fin de système
+(`courtesy.rs::settle`/`drop_clef`) n'avait déjà plus de place propre, donc
+`close_room` ne retire rien et la mesure garde exactement sa largeur sans
+clef.
+
+**Mesure** (`moonL.mscx`, Leland, page 2 = `--page 1`, rendu direct contre
+`oracle-base17/refs/moonlight-2.svg`, largeurs de barre à barre en sp) :
+
+| mesure | référence 4.7.4 | avant | après | écart après |
+|---|---:|---:|---:|---:|
+| 20 | 47,697 | 46,596 | **47,701** | +0,004 |
+| 21 | 37,092 | 35,866 | **36,971** | −0,121 |
+| 22 | 36,652 | 38,979 | **36,769** | +0,117 |
+
+La somme reste 121,440 sp. La petite clef de la mesure 22 (portée du haut) est
+ramenée en x local de portée à gauche 118,882 / droite 120,913 sp, contre
+118,894 / 120,912 en référence (avant : 118,831 / 120,862, avec l'ancien écart
+non mis à l'échelle de 0,5 sp jusqu'à la barre) ; l'écart bord droit de la clef
+→ bord gauche de la barre est 0,447 sp contre 0,448 en référence. En retirant
+la clef de fin de la mesure 22 du fichier, le nouveau binaire rend exactement
+les mêmes largeurs (47,701 / 36,971 / 36,769) : l'écart résiduel de ~0,12 sp
+sur les mesures 21–22 n'est pas dû à la clef, il vient de notre espacement /
+justification préexistant de ces mesures (cause non identifiée ici, aucune
+règle C++ de ce lot ne le porte).
+
+**Tests** (`crates/scoretk-engrave/tests/end_clef.rs`, 5) : une portée avec
+clef avant la barre, bord droit à `clefBarlineDistance` × 0,9 = 0,45 sp de la
+barre ; deux portées dont une seule change de clef, la clef surplombe la
+dernière note de l'autre portée et toutes les barres restent aux mêmes x sans
+la clef ; clef cachée en fin de système (rappel refusé), même largeur que sans
+clef et aucune petite clef ; clef suivie d'une armure de fin de système
+(`Trailer` de `courtesy::prepare`, traitée après la barre) ; armure explicite
+de fin avant la clef, KEYSIG→CLEF = 0,9 sp et barre élargie en conséquence.
+Les tests `mid_clef_kerning`, `repeated_clef`, `empty_staff_headers`,
+`clef_lines`, `clef_octave`, `style_legacy` et `style_round_trip` passent.
+
+**Limites** : les respirations (`SegmentType::Breath`) relèvent de la même
+règle C++ (`isRightAligned`) mais ne sont pas traitées ici. Les segments
+`KeySigAnnounce`/`TimeSigAnnounce` présents tels quels dans le modèle source ne
+sont pas positionnés par cette passe (l'armure/le chiffrage de fin de notre
+pipeline sont le `Trailer` de `courtesy.rs`, dessiné après la barre, où la
+contrainte de la barre l'emporte aux styles 4.x par défaut ; en 1.x avec
+`clefBarlineDistance` 0,18 sp, l'armure pourrait être plus contraignante et
+n'est pas consultée) ; les segments de `rtick` nul de la mesure suivante ne
+sont pas consultés non plus (ils ne l'emportent pas sur la barre aux styles
+par défaut). Les multi-silences gardent leur placement séquentiel actuel
+(`mm_end_clef`), et les fins d'armure/chiffrage explicites avant la clef
+gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
+(les deux formes sont supposées se rencontrer verticalement).

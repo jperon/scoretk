@@ -2585,6 +2585,21 @@ pub(crate) fn reserve_minimum(
     }
 }
 
+/// State of a clef at the end of a measure, right-aligned against the bar
+/// line once the whole measure is laid out (`moveRightAlignedSegments`,
+/// `horizontalspacing.cpp:634-678`).
+struct PendingEndClef {
+    segment: u16,
+    event_index: usize,
+    clef: crate::clef_spacing::ClefBox,
+    /// Lower bound from the previous shapes (`spaceAgainstPreviousSegments`,
+    /// `horizontalspacing.cpp:391-412`); `None` when the measure has no shape
+    /// before the clef.
+    previous: Option<crate::clef_spacing::FromPrevious>,
+    /// Scaled `CLEF -> BAR_LINE` padding (`paddingtable.cpp:123`).
+    barline_padding: i32,
+}
+
 /// State of a mid-measure clef waiting for the segment that follows it:
 /// the right-aligned clef is placed against the following shape
 /// (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`) once that
@@ -3715,6 +3730,7 @@ fn compute_staff(
         // MuseScore does not duplicate the two bars.
         let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
         let mut pending_clef: Option<PendingClef> = None;
+        let mut pending_end_clef: Option<PendingEndClef> = None;
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -6307,14 +6323,16 @@ fn compute_staff(
                             let next =
                                 next_element_after(score, measure, segment_number, staff_index);
                             let gap = header_layout::after_clef_gap(next, &header_style);
-                            // Inside the measure the clef is right aligned:
-                            // its right edge clears the previous shapes
-                            // (`minHorizontalDistance`, `horizontalspacing.cpp:
-                            // 1216-1283`) and is then placed against the
-                            // following segment (`moveRightAlignedSegments`,
-                            // `:634-678`).
+                            let is_end = segment.tick > measure.start_tick
+                                && segment.tick == measure.end_tick();
+                            // Inside the measure, and at its end, the clef is
+                            // right aligned: its right edge clears the
+                            // previous shapes (`minHorizontalDistance`,
+                            // `horizontalspacing.cpp:1216-1283`) and is then
+                            // placed against the following segment
+                            // (`moveRightAlignedSegments`, `:634-678`).
                             let mid = if segment.tick > measure.start_tick
-                                && segment.tick < measure.end_tick()
+                                && (segment.tick < measure.end_tick() || is_end)
                             {
                                 let box_ = crate::clef_spacing::ClefBox::new(
                                     name,
@@ -6322,15 +6340,66 @@ fn compute_staff(
                                     true,
                                     style.musical_symbol_font_is_leland,
                                 );
-                                crate::clef_spacing::from_previous(
+                                // A key or time signature at the measure end
+                                // precedes the clef (`SegmentType` order,
+                                // `dom/segment.h:41-77`) and its shape is part
+                                // of the previous shapes (`Segment::
+                                // createShape`, `horizontalspacing.cpp:
+                                // 327-412`).
+                                let sign_previous: Vec<(u16, i32, Vec<crate::side_shapes::Part>)> =
+                                    if is_end {
+                                        events
+                                            .iter()
+                                            .filter(|event| {
+                                                event.segment != u16::MAX
+                                                    && event.segment < seg
+                                                    && matches!(
+                                                        event.kind,
+                                                        AtomKind::KeySig { .. }
+                                                            | AtomKind::TimeSig { .. }
+                                                    )
+                                                    && measure
+                                                        .segments
+                                                        .get(usize::from(event.segment))
+                                                        .is_some_and(|previous| {
+                                                            previous.tick == measure.end_tick()
+                                                        })
+                                            })
+                                            .filter_map(|event| {
+                                                let parts = crate::clef_spacing::sign_right_parts(
+                                                    &event.kind,
+                                                    style,
+                                                );
+                                                (!parts.is_empty()).then_some((
+                                                    event.segment,
+                                                    event.x,
+                                                    parts,
+                                                ))
+                                            })
+                                            .collect()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                let previous = crate::clef_spacing::from_previous(
                                     last_parts
                                         .iter()
-                                        .map(|last| (last.1, last.2, last.3.as_slice())),
+                                        .map(|last| (last.1, last.2, last.3.as_slice()))
+                                        .chain(sign_previous.iter().map(|(segment, x, parts)| {
+                                            (*segment, *x, parts.as_slice())
+                                        })),
                                     &box_,
                                     true,
                                     style,
-                                )
-                                .map(|previous| (box_, previous))
+                                );
+                                // A mid-measure clef without any preceding
+                                // shape keeps the historical sequential
+                                // fallback; the end-of-measure clef is still
+                                // right-aligned against the bar line.
+                                if previous.is_some() || is_end {
+                                    Some((box_, previous))
+                                } else {
+                                    None
+                                }
                             } else {
                                 None
                             };
@@ -6344,7 +6413,9 @@ fn compute_staff(
                                         &mut segment_minima,
                                     );
                                 }
-                                let origin = previous.right - box_.right;
+                                let origin = previous
+                                    .as_ref()
+                                    .map_or(0, |previous| previous.right - box_.right);
                                 let event_index = events.len();
                                 events.push(Atom::at_segment(
                                     origin,
@@ -6355,22 +6426,40 @@ fn compute_staff(
                                     },
                                     seg,
                                 ));
-                                // `spaceAgainstPreviousSegments` raises the
-                                // cursor to a right-aligned segment's x
-                                // (`horizontalspacing.cpp:391-412`).
-                                x = x.max(previous.right);
-                                if let Some(base) = segment_bases.last_mut() {
-                                    *base = x;
+                                if is_end {
+                                    // The following bar line fixes the clef's
+                                    // x once the whole measure is laid out
+                                    // (`moveRightAlignedSegments`,
+                                    // `horizontalspacing.cpp:634-678`); the
+                                    // cursor does not move for a right-aligned
+                                    // segment (`:412`).
+                                    pending_end_clef = Some(PendingEndClef {
+                                        segment: seg,
+                                        event_index,
+                                        clef: box_,
+                                        previous,
+                                        barline_padding: crate::clef_spacing::barline_padding(
+                                            style, true,
+                                        ),
+                                    });
+                                } else if let Some(previous) = previous {
+                                    // `spaceAgainstPreviousSegments` raises
+                                    // the cursor to a right-aligned segment's
+                                    // x (`horizontalspacing.cpp:391-412`).
+                                    x = x.max(previous.right);
+                                    if let Some(base) = segment_bases.last_mut() {
+                                        *base = x;
+                                    }
+                                    repeat_anchor = repeat_anchor.max(previous.right);
+                                    pending_clef = Some(PendingClef {
+                                        segment: seg,
+                                        event_index,
+                                        clef: box_,
+                                        right: previous.right,
+                                        previous,
+                                        gap,
+                                    });
                                 }
-                                repeat_anchor = repeat_anchor.max(previous.right);
-                                pending_clef = Some(PendingClef {
-                                    segment: seg,
-                                    event_index,
-                                    clef: box_,
-                                    right: previous.right,
-                                    previous,
-                                    gap,
-                                });
                             } else {
                                 events.push(Atom::at_segment(
                                     clef_x,
@@ -6703,6 +6792,55 @@ fn compute_staff(
         // two consecutive labels, and it must use the em the page draws.
         if let Some((label_x, width)) = measure_harmony {
             x = x.max(label_x + width + metrics.harmony_distance);
+        }
+        // Right-aligned clef at the end of the measure
+        // (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`):
+        // against the bar line the clef sits `clefBarlineDistance` sp to its
+        // left (`paddingtable.cpp:123`), and only its own staff's previous
+        // shapes push it (`spaceAgainstPreviousSegments`, `:391-412`). The
+        // bar line takes the extra room if that lower bound exceeds its
+        // natural position; otherwise the measure keeps its width.
+        if let Some(pending) = pending_end_clef.take() {
+            let natural_barline = x;
+            let (clef_right, barline_base) = crate::clef_spacing::end_clef_placement(
+                pending.previous.map(|previous| previous.right),
+                natural_barline,
+                pending.barline_padding,
+            );
+            let delta = barline_base - natural_barline;
+            if delta > 0 {
+                for base in segment_bases.iter_mut().skip(usize::from(pending.segment)) {
+                    *base += delta;
+                }
+                for event in &mut events {
+                    if event.segment != u16::MAX && event.segment > pending.segment {
+                        event.x += delta;
+                    }
+                }
+                for direction in &mut directions {
+                    if direction.measure == ordinal && direction.segment > pending.segment {
+                        direction.x += delta;
+                    }
+                }
+                x += delta;
+            }
+            if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
+                *base = barline_base;
+            }
+            if let Some(event) = events.get_mut(pending.event_index) {
+                event.x = clef_right - pending.clef.right;
+            }
+            if let Some(previous) = pending.previous {
+                let needed = (previous.right - previous.x) + pending.barline_padding;
+                reserve_minimum(
+                    &mut segment_minima,
+                    &segment_bases,
+                    x,
+                    previous.segment,
+                    pending.segment,
+                    needed,
+                );
+            }
         }
         // At the end of a measure, a cue note on the last chord/rest faces
         // the next segment: a trailing clef/key/time signature when one is

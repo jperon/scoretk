@@ -380,7 +380,10 @@ mod tests {
         let hidden = broken(&score);
         assert_eq!(clefs(&hidden[0]), [false]);
         let shown = broken(&clef_score(&[0], true));
-        assert!(hidden[0].width < shown[0].width);
+        // A right-aligned end clef reserves no room of its own
+        // (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`), so
+        // hiding it no longer narrows the measure.
+        assert_eq!(hidden[0].width, shown[0].width);
     }
 
     #[test]

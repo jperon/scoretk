@@ -356,6 +356,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
     );
     number_if_changed(
         xml,
+        "clefBarlineDistance",
+        style.clef_barline_distance_sp,
+        defaults.clef_barline_distance_sp,
+    );
+    number_if_changed(
+        xml,
         "keyTimesigDistance",
         style.key_timesig_distance_sp,
         defaults.key_timesig_distance_sp,

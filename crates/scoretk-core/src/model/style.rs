@@ -334,6 +334,10 @@ pub struct StyleSettings {
     /// Clef → time-signature padding (`Sid::clefTimesigDistance`, 1.0 sp,
     /// `styledef.cpp:182`, `paddingtable.cpp:125`).
     pub clef_timesig_distance_sp: f64,
+    /// Clef → end bar-line padding (`Sid::clefBarlineDistance`, 0.5 sp,
+    /// `styledef.cpp:190`, `paddingtable.cpp:123`; 0.18 sp in the 1.x legacy
+    /// defaults, `legacy-style-defaults-v1.mss:102`).
+    pub clef_barline_distance_sp: f64,
     /// Key signature → time-signature padding (`Sid::keyTimesigDistance`,
     /// 1.0 sp, `styledef.cpp:183`, `paddingtable.cpp:147`).
     pub key_timesig_distance_sp: f64,
@@ -798,6 +802,7 @@ impl StyleSettings {
             clef_key_right_margin_sp: 0.8,
             clef_key_distance_sp: 0.75,
             clef_timesig_distance_sp: 1.0,
+            clef_barline_distance_sp: 0.5,
             key_timesig_distance_sp: 1.0,
             keysig_accidental_distance_sp: 0.3,
             keysig_natural_distance_sp: 0.4,
@@ -1066,6 +1071,9 @@ impl StyleSettings {
             "clefKeyDistance" => Self::set_positive(&mut self.clef_key_distance_sp, value),
             "clefTimesigDistance" => {
                 Self::set_positive(&mut self.clef_timesig_distance_sp, value);
+            }
+            "clefBarlineDistance" => {
+                Self::set_positive(&mut self.clef_barline_distance_sp, value);
             }
             "keyTimesigDistance" => Self::set_positive(&mut self.key_timesig_distance_sp, value),
             "keysigAccidentalDistance" => {
