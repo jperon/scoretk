@@ -770,3 +770,37 @@ fn square_dot_stroke_is_centered_on_the_rect_border() {
         }
     }
 }
+
+#[test]
+fn two_slur_barres_draw_each_curve_once() {
+    let mut diagram = FretDiagram {
+        fret_offset: 4,
+        ..FretDiagram::default()
+    };
+    diagram.barres.push(FretBarre {
+        start: 0,
+        end: -1,
+        fret: 1,
+    });
+    diagram.barres.push(FretBarre {
+        start: 1,
+        end: 3,
+        fret: 2,
+    });
+    let mut score = delayed_score(diagram);
+    score.engraving.style.barre_appearance_slur = true;
+    let page = page(&score);
+    let curves: Vec<_> = page
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (ItemKind::FretDiagram, Geometry::Curve(path)) => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(curves.len(), 2, "un tracé par barré : {curves:?}");
+    assert_ne!(
+        curves[0].start.1, curves[1].start.1,
+        "les deux barrés sont sur des frettes différentes"
+    );
+}

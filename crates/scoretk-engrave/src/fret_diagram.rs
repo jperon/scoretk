@@ -628,27 +628,24 @@ pub(crate) fn draw(
         }
     }
 
-    // Barres (`tdraw.cpp:1442-1477`).
-    let slur_paths = if params.barre_appearance_slur {
-        barre_paths(diagram, &metrics, ox, oy)
-    } else {
-        Vec::new()
-    };
-    for barre in &diagram.barres {
-        if barre.start < 0 {
-            continue;
+    // Barres (`tdraw.cpp:1442-1477`). En style liaison, `slurPaths` contient
+    // un tracé par barré : ne le dessiner qu'une fois, pas dans la boucle des
+    // barrés.
+    if params.barre_appearance_slur {
+        for path in barre_paths(diagram, &metrics, ox, oy) {
+            out.push(DisplayItem::curve(ItemKind::FretDiagram, path));
         }
-        let start = i32::from(barre.start);
-        let end = if barre.end == -1 {
-            i32::from(diagram.strings) - 1
-        } else {
-            i32::from(barre.end)
-        };
-        if params.barre_appearance_slur {
-            for path in &slur_paths {
-                out.push(DisplayItem::curve(ItemKind::FretDiagram, *path));
+    } else {
+        for barre in &diagram.barres {
+            if barre.start < 0 {
+                continue;
             }
-        } else {
+            let start = i32::from(barre.start);
+            let end = if barre.end == -1 {
+                i32::from(diagram.strings) - 1
+            } else {
+                i32::from(barre.end)
+            };
             let x1 = ox + metrics.string_dist * start;
             let end_x = ox + metrics.string_dist * end;
             let y = oy + (metrics.fret_dist as f64 * (f64::from(barre.fret) - 0.5)).round() as i32;
