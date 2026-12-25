@@ -8507,3 +8507,65 @@ séparé, la part de correction entre dans la largeur naturelle étirée ; les
 directions ne sont recalculées avant espacement que pour les groupes
 contenant un accord déplacé, afin de laisser intact tout fichier sans
 `staffMove`.
+
+## 131. Respirations absentes de Leland : repli Bravura (engrave-breath-fallback, 2026-12-25)
+
+**Règle et source** — `Breath::BREATH_LIST` (`dom/breath.cpp:39-50`) liste neuf
+types avec le drapeau `isCaesura` : quatre respirations (`breathMarkComma`,
+`breathMarkTick`, `breathMarkSalzedo`, `breathMarkUpbow`, drapeau faux) et cinq
+césures (`caesuraCurved`, `caesura`, `caesuraShort`, `caesuraThick`,
+`caesuraSingleStroke`, drapeau vrai), plus `chantCaesura`. `TLayout::layoutBreath`
+(`rendering/score/tlayout.cpp:1475-1503`) fixe `y = symHeight/2 + voiceOffset`
+pour une césure, `-0.5 sp` au-dessus ou `+0.5 sp + symHeight` au-dessous pour
+une respiration (`voiceOffset = staffHeight` si `placeBelow`), et
+`x = -bbox.right` ; le cas spécial `chantCaesura` à `1.5 sp` (`:1486-1488`)
+n'est pas modélisé, le pivot lisant `chantCaesura` comme
+`BreathType::CaesuraSingle` (`musescore-import/src/read/notation_names.rs:285`)
+qui garde `caesuraSingleStroke`.
+
+**Glyphes** — `scripts/gen-smufl-subset.py` ajoute à `BRAVURA_GLYPHS` les
+quatre signes absents de Leland, avec les codepoints SMuFL
+(`fonts/smufl/glyphnames.json`) : `breathMarkTick` `0xE4CF`,
+`breathMarkUpbow` `0xE4D0`, `caesuraThick` `0xE4D2`, `breathMarkSalzedo`
+`0xE4D5`. `chantCaesura` (`0xE8F8`) n'est pas ajouté (pas de variante dans le
+modèle). Le fichier généré est régénéré par la commande de `CLAUDE.md` :
+637 glyphes (`+4`), 32 789 arêtes (`+103`), 631 ancres inchangées ; les
+quatre glyphes sont ajoutés et les entrées existantes gardent leurs contours,
+codepoint, avance et bbox, seuls les indices de début d'arêtes des entrées
+qui suivent l'insertion étant renumérotés par le générateur. `NOTICE` et
+`docs/licences-tierces.md` mentionnent aussi `dom/breath.cpp:39-50`.
+`atoms.rs::breath_glyph` devient exhaustif et renvoie les neuf noms SMuFL ;
+`omitted.rs` ne signale plus aucune respiration non gravée (`tests/omitted.rs`
+retire son témoin `Tick`).
+
+**Placement, skyline** — aucune règle nouvelle hors C++ : `layout.rs` place
+`DirectionKind::Breath` avec la formule de `layoutBreath`, choisit `isCaesura`
+par le préfixe `caesura` (vrai pour les cinq césures du modèle, faux pour les
+quatre respirations), et la forme/skyline passe par la bbox du glyphe puis
+`autoplace_direction_run`, comme les autres directions. Le placement
+`Placement::Above/Below` du modèle et la voix 2 (`Placement::Below` par défaut
+des lecteurs 3.x et 4.x) s'appliquent tels quels. `tests/directions_breath_fallback.rs`
+vérifie, pour chacun des quatre signes, le glyphe présent et le côté
+au-dessus/au-dessous.
+
+**Mesures** sur `tests/corpus/v3/layout_elements.mscx`, mesure 5 (ordinal 4) :
+
+- le signe `breathMarkTick` est présent (`class="Breath"`,
+  `translate(109255,23387)` en 1/1024 sp) ; la note qui précède
+  (`m4-s0-v0-c2-n0`) est à `translate(107265,23443)` ; son bord droit est à
+  `108596`, celui du signe à `111303` (largeur Bravura 2,004 sp) ;
+- écart du bord droit du signe depuis le bord droit de la note : 2,643 sp,
+  contre 2,701 sp dans `layout_elements-1.svg` de MuseScore 4.7.4, soit
+  0,057 sp (< 0,1 sp) ; `y` du signe à −0,055 sp de la note, contre 0,000 sp,
+  soit 0,055 sp (< 0,1 sp) ; depuis l'origine gauche de la note jusqu'au bord
+  droit du signe : 3,943 sp contre 4,017 sp (0,074 sp) ;
+- la page ne gagne que l'élément `Breath` (et son enveloppe de mesure dans le
+  SVG) ; `moonlight` (3 pages) et `copypaste_parts` (`caesuraCurved`, 3 pages)
+  sont identiques octet pour octet avant/après.
+
+**Limites** — le glyphe Bravura embarqué pour `breathMarkTick` a une largeur
+d'encre de 2,004 sp alors que le tracé de la référence MuseScore mesure
+1,701 sp ; l'ancre C++ `posX = -bbox.right()` garde le bord droit à sa place
+(écart 0,057 sp) mais le bord gauche du glyphe est 0,37 sp plus à gauche que
+dans la référence. `chantCaesura` n'a pas de variante dédiée dans le modèle et
+sa règle verticale particulière (`1.5 sp`) n'est donc pas appliquée.
