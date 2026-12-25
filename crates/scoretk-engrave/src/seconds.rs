@@ -28,7 +28,8 @@ use alloc::vec::Vec;
 use scoretk_smufl::{anchor, glyph, units_to_fixed};
 
 use crate::atoms::NoteAtom;
-use crate::style::{SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::SP;
 
 /// Which heads are mirrored for a chord whose stem points `up`, one flag per
 /// note of the chord, `notes` being sorted from the top one.
@@ -66,14 +67,14 @@ pub(crate) fn mirrored_heads(notes: &[NoteAtom], up: bool) -> Vec<bool> {
 /// `StemLayout::stemPosX` (`stemlayout.cpp:187-198`) is the `stemUpSE` anchor
 /// of the up note, and `Note::headBodyWidth` (`dom/note.cpp:992-999`) the
 /// glyph width plus twice its left bearing.
-pub(crate) fn head_shifts(notes: &[NoteAtom], up: bool, mag: i32) -> Vec<i32> {
+pub(crate) fn head_shifts(notes: &[NoteAtom], up: bool, mag: i32, strokes: Strokes) -> Vec<i32> {
     let Some(top) = notes.first() else {
         return Vec::new();
     };
     let overlap = if top.head.starts_with("noteheadDoubleWhole") {
         0
     } else {
-        STEM_WIDTH
+        strokes.stem_width
     };
     let stem_x = glyph(top.head).map_or(SP, |g| {
         units_to_fixed(anchor(g, "stemUpSE").map_or(g.bbox[2] - g.bbox[0], |a| a.0))
@@ -100,8 +101,8 @@ pub(crate) fn head_shifts(notes: &[NoteAtom], up: bool, mag: i32) -> Vec<i32> {
 /// How far the mirrored heads reach left and right of the unmirrored ones:
 /// they belong to the chord's shape (`ChordLayout::fillShape`,
 /// `chordlayout.cpp:3352-3469`).
-pub(crate) fn extents(notes: &[NoteAtom], up: bool, mag: i32) -> (i32, i32) {
-    head_shifts(notes, up, mag)
+pub(crate) fn extents(notes: &[NoteAtom], up: bool, mag: i32, strokes: Strokes) -> (i32, i32) {
+    head_shifts(notes, up, mag, strokes)
         .into_iter()
         .fold((0, 0), |(left, right), x| (left.max(-x), right.max(x)))
 }

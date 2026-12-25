@@ -112,7 +112,7 @@ mod tests {
             })
             .min()
             .unwrap()
-            + crate::style::STAFF_LINE_WIDTH / 2;
+            + crate::strokes::Strokes::default().staff_line_width / 2;
         (glyphs, top)
     }
 

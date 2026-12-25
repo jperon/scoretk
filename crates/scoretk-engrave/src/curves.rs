@@ -43,7 +43,8 @@ use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
 use crate::layout::BEAM_WIDTH;
 use crate::slur_direction::{cross_beamed, slur_up, SlurEnd};
-use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 use crate::tie_direction::TieNote;
 
 /// SMuFL end width of a tie or slur (`tieEndWidth`/`slurEndWidth`,
@@ -532,6 +533,7 @@ pub(crate) fn place_system(
     signs: &[EventSigns],
     staff_index: usize,
     lines: i32,
+    strokes: Strokes,
 ) -> Vec<PlacedSlur> {
     let mut slurs = Vec::new();
     let Some(first_atom) = atoms.first() else {
@@ -571,6 +573,7 @@ pub(crate) fn place_system(
                     &chord.notes,
                     up,
                     crate::grace::intrinsic_mag(chord),
+                    strokes,
                 );
                 for (note, shift) in chord.notes.iter().zip(shifts) {
                     placed_notes.push((
@@ -629,6 +632,7 @@ pub(crate) fn place_system(
             signs,
             staff_index,
             lines,
+            strokes,
         ));
     }
     slurs
@@ -651,6 +655,7 @@ fn place_curve(
     signs: &[EventSigns],
     staff_index: usize,
     lines: i32,
+    strokes: Strokes,
 ) -> Option<PlacedSlur> {
     let inside = |measure: usize| measure >= first_measure && measure <= last_measure;
     let start_inside = inside(curve.start.measure);
@@ -675,6 +680,7 @@ fn place_curve(
         staff_y,
         placed_notes,
         placed_events,
+        strokes,
     );
     let mut end = resolve(
         curve.end,
@@ -686,6 +692,7 @@ fn place_curve(
         staff_y,
         placed_notes,
         placed_events,
+        strokes,
     );
     // A clipped end borrows the height of the drawn one, so a half tie stays
     // level with its note; a curve clipped on both sides uses the middle line.
@@ -795,6 +802,7 @@ fn place_curve(
             end_inside,
             cross_staff,
             over_beams,
+            strokes,
         ) {
             outline = path;
         }
@@ -866,11 +874,11 @@ fn drawn_up(placed_events: &[PlacedEvent], index: usize) -> Option<bool> {
 
 /// Horizontal centre of a chord's stem, as `place_chord` draws it
 /// (`tlayout.cpp:5180-5187`, `StemLayout::stemPos`).
-fn stem_x(event: &PlacedEvent, stem_up: bool) -> i32 {
+fn stem_x(event: &PlacedEvent, stem_up: bool, strokes: Strokes) -> i32 {
     let head = event.notes.first().map_or("noteheadBlack", |note| note.2);
     let left =
         scoretk_smufl::glyph(head).map_or(0, |glyph| scoretk_smufl::units_to_fixed(glyph.bbox[0]));
-    event.x - left + crate::layout::stem_anchor_x(head, stem_up) - STEM_WIDTH / 2
+    event.x - left + strokes.stem_center(crate::layout::stem_anchor_x(head, stem_up), stem_up)
 }
 
 /// y of a cubic at the parameter whose x is closest to `target`.
@@ -918,6 +926,7 @@ fn resolve(
     staff_y: i32,
     placed_notes: &[(NoteIdentity, PlacedNote)],
     placed_events: &[PlacedEvent],
+    strokes: Strokes,
 ) -> Anchor {
     if inside {
         if let Some(identity) = end.note {
@@ -961,7 +970,7 @@ fn resolve(
                             + event.dy
                             + anchor_line * HALF_SP
                             + if stem_up { -stem_len } else { stem_len };
-                        let stem_x = stem_x(event, stem_up);
+                        let stem_x = stem_x(event, stem_up, strokes);
                         // `start`: `beam()->elements().back() != chord`;
                         // `end`: `beam()->elements().front() != chord`.
                         let over_beam =
@@ -969,7 +978,11 @@ fn resolve(
                                 .beam
                                 .is_some_and(|(first, last)| if side > 0 { !last } else { !first });
                         if over_beam {
-                            let stem_half = if up { -STEM_WIDTH / 2 } else { STEM_WIDTH / 2 };
+                            let stem_half = if up {
+                                -strokes.stem_width / 2
+                            } else {
+                                strokes.stem_width / 2
+                            };
                             let x = if side > 0 {
                                 stem_x + stem_half + BEAM_ANCHOR_INSET
                             } else {
@@ -1256,6 +1269,7 @@ mod tests {
             &[],
             0,
             5,
+            Strokes::default(),
         );
         out.items
             .iter()
@@ -1285,7 +1299,7 @@ mod tests {
         let tip = 1000 + 4 * HALF_SP - 3072;
         assert_eq!(path.start.1, tip + HALF_SP);
         assert_eq!(path.end.1, tip + HALF_SP);
-        let stem = 100 + head_width("noteheadBlack") - STEM_WIDTH / 2;
+        let stem = 100 + head_width("noteheadBlack") - Strokes::default().stem_width / 2;
         assert_eq!(path.start.0, stem + STEM_OFFSET);
         assert_eq!(path.end.0, stem + 2400 - STEM_OFFSET);
     }
@@ -1311,9 +1325,15 @@ mod tests {
         let clear = BEAM_WIDTH / 2 + BEAM_CLEARANCE;
         assert_eq!(path.start.1, tip - clear);
         assert_eq!(path.end.1, tip - clear);
-        let stem = 100 + head_width("noteheadBlack") - STEM_WIDTH / 2;
-        assert_eq!(path.start.0, stem - STEM_WIDTH / 2 + BEAM_ANCHOR_INSET);
-        assert_eq!(path.end.0, stem + 2400 - STEM_WIDTH / 2 - BEAM_ANCHOR_INSET);
+        let stem = 100 + head_width("noteheadBlack") - Strokes::default().stem_width / 2;
+        assert_eq!(
+            path.start.0,
+            stem - Strokes::default().stem_width / 2 + BEAM_ANCHOR_INSET
+        );
+        assert_eq!(
+            path.end.0,
+            stem + 2400 - Strokes::default().stem_width / 2 - BEAM_ANCHOR_INSET
+        );
         // The curve stays above the beam between the anchors.
         let beam_top = tip - BEAM_WIDTH / 2;
         for x in [path.start.0 + SP, path.start.0 + 2 * SP, path.end.0 - SP] {
@@ -1366,7 +1386,8 @@ mod tests {
         // `slurPos` anchors 0.9 sp above the head centre and `adjustEndPoints`
         // snaps an endpoint closer than `staffLineMargin` to a staff line
         // (`slurtielayout.cpp:568-572, 888-931`).
-        let margin = 0.175 + 0.5 * (crate::style::STAFF_LINE_WIDTH as f64 / SP as f64);
+        let margin =
+            0.175 + 0.5 * (crate::strokes::Strokes::default().staff_line_width as f64 / SP as f64);
         let snapped = 1000 - (margin * f64::from(SP)).round() as i32;
         assert_eq!(path.start.1, snapped);
         assert_eq!(path.start.0, 100 + head_width("noteheadBlack") / 2);
@@ -1388,7 +1409,7 @@ mod tests {
             &[Some((true, 1536)), Some((true, 3584)), Some((true, 1536))],
             &[],
         );
-        let stem = 1300 + head_width("noteheadBlack") - STEM_WIDTH / 2;
+        let stem = 1300 + head_width("noteheadBlack") - Strokes::default().stem_width / 2;
         let tip = 1000 + 4 * HALF_SP - 3584;
         let y = cubic_y_at(
             path.start,

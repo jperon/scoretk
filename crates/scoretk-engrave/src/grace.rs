@@ -31,7 +31,8 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind, ChordAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::style::{ACCIDENTAL_DISTANCE, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{ACCIDENTAL_DISTANCE, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
 
 /// `graceNoteMag`, in 1/1024 (`styledef.cpp:474`).
 pub(crate) const GRACE_MAG: i32 = 717;
@@ -127,9 +128,9 @@ pub(crate) fn intrinsic_mag(chord: &ChordAtom) -> i32 {
 /// Left edge of the stem of a chord at `x`, whose head is `head_w` wide at
 /// full size: the stem lies inside the head's width
 /// (`StemLayout::stemPosX`, `TLayout::layoutStem`).
-pub(crate) fn stem_left(x: i32, head_w: i32, up: bool, mag: i32) -> i32 {
+pub(crate) fn stem_left(x: i32, head_w: i32, up: bool, mag: i32, strokes: Strokes) -> i32 {
     if up {
-        x + scaled(head_w, mag) - scaled(STEM_WIDTH, mag)
+        x + scaled(head_w, mag) - scaled(strokes.stem_width, mag)
     } else {
         x
     }
@@ -200,6 +201,7 @@ fn accidental_bbox(
 }
 
 /// Shapes of a chord whose origin is at `x`, staff top line at y = 0.
+#[allow(clippy::too_many_arguments)] // page geometry: chord, x, magnitudes, style
 fn chord_shapes(
     chord: &ChordAtom,
     voice: u32,
@@ -207,6 +209,7 @@ fn chord_shapes(
     mag: i32,
     hook: bool,
     bracket_padding: i32,
+    strokes: Strokes,
     out: &mut Vec<Shape>,
 ) {
     let grace = chord.grace;
@@ -227,7 +230,7 @@ fn chord_shapes(
         .and_then(|note| glyph(note.head))
         .map_or(SP, |g| units_to_fixed(g.bbox[2]));
     // `layoutChords2`, on the side `place_chord` draws it.
-    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag);
+    let shifts = crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag, strokes);
     for (note, shift) in chord.notes.iter().zip(shifts) {
         let (left, right, top, bottom) = bbox(note.head, mag);
         let head_x = x + shift;
@@ -272,8 +275,8 @@ fn chord_shapes(
     }
     let low = chord.notes.iter().map(|n| n.line).max().unwrap_or(4) * SP / 2;
     let high = chord.notes.iter().map(|n| n.line).min().unwrap_or(4) * SP / 2;
-    let stem_w = scaled(STEM_WIDTH, mag);
-    let stem_x = stem_left(x, head_units, chord.stem_up, mag);
+    let stem_w = scaled(strokes.stem_width, mag);
+    let stem_x = stem_left(x, head_units, chord.stem_up, mag, strokes);
     // A grace stem atom already carries its reduced length.
     let tip = if chord.stem_up {
         low - chord.stem_len
@@ -358,6 +361,7 @@ pub(crate) fn place(
     events: &mut [Atom],
     x: i32,
     bracket_padding: i32,
+    strokes: Strokes,
     beamed: impl Fn(u32) -> bool,
 ) -> Vec<GraceExtent> {
     let mut extents = Vec::new();
@@ -375,6 +379,7 @@ pub(crate) fn place(
                 1024,
                 !beamed(event.voice),
                 bracket_padding,
+                strokes,
                 &mut staff,
             ),
             (
@@ -428,6 +433,7 @@ pub(crate) fn place(
                 GRACE_MAG,
                 hook,
                 bracket_padding,
+                strokes,
                 &mut shapes,
             );
             let offset = -distance(&shapes, &group).unwrap_or(0).max(0);

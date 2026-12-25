@@ -52,6 +52,7 @@ use crate::layout::{
 };
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
+use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
 use crate::PageSpec;
 
@@ -61,6 +62,7 @@ use crate::PageSpec;
 /// cancelled, as `ChordRest::checkStaffMoveValidity`
 /// (`chordrest.cpp:1297-1333`) does.
 pub(crate) fn resolve(score: &Score, staffs: &[StaffInfo], all: &mut [Vec<MeasureAtom>]) {
+    let strokes = Strokes::from_style(&score.engraving.style);
     let mut moved: Vec<(usize, usize, usize)> = Vec::new();
     for (staff, measures) in all.iter_mut().enumerate() {
         for (measure, atom) in measures.iter_mut().enumerate() {
@@ -83,7 +85,7 @@ pub(crate) fn resolve(score: &Score, staffs: &[StaffInfo], all: &mut [Vec<Measur
         }
     }
     respell(all, &moved);
-    collide(all, &moved);
+    collide(all, &moved, strokes);
     restack(score, all, &moved);
 }
 
@@ -295,7 +297,7 @@ fn walk(all: &[Vec<MeasureAtom>], staff: usize, measure: usize, drawn: bool, sig
 
 /// `layoutChords1` (`chordlayout.cpp:1653-2300`) works on the chords whose
 /// `vStaffIdx` is the staff: the moved ones collide there.
-fn collide(all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)]) {
+fn collide(all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)], strokes: Strokes) {
     // The source of each entry is found again through `staff_move`.
     let mut done: Vec<(usize, usize, u16)> = Vec::new();
     for &(destination, measure, _) in moved {
@@ -352,8 +354,8 @@ fn collide(all: &mut [Vec<MeasureAtom>], moved: &[(usize, usize, usize)]) {
                     .collect::<Vec<_>>()
             };
             // The staff's own voices already carry their mutual offsets.
-            let before = atoms::voice_collision_offsets(&chords(&own));
-            let after = atoms::voice_collision_offsets(&chords(&members));
+            let before = atoms::voice_collision_offsets(&chords(&own), strokes);
+            let after = atoms::voice_collision_offsets(&chords(&members), strokes);
             for (position, &(staff, index)) in members.iter().enumerate() {
                 all[staff][measure].events[index].x +=
                     after[position] - before.get(position).copied().unwrap_or(0);
@@ -786,6 +788,7 @@ pub(crate) fn plan_between(
     mag: i32,
     items: &mut Vec<DisplayItem>,
     stems: &mut [Option<(bool, i32)>],
+    strokes: Strokes,
 ) -> Option<BeamFloor> {
     let cross = cross_index(events, chords)?;
     let members: Vec<Member> = chords
@@ -799,7 +802,8 @@ pub(crate) fn plan_between(
             beam_up
         }
     };
-    let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up_of(index));
+    let stem_x =
+        |index: usize| beam_stem_x(events[index].0, events[index].1, up_of(index), strokes);
     let x1 = stem_x(chords[0]);
     let x2 = stem_x(chords[chords.len() - 1]);
     if x2 <= x1 {

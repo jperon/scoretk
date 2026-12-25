@@ -129,6 +129,7 @@ mod snapping;
 pub mod spacing;
 pub mod staffs;
 mod start_repeat;
+pub mod strokes;
 pub mod style;
 mod system_header;
 mod text_lines;
@@ -488,7 +489,7 @@ mod tests {
             })
             .min()
             .expect("a staff line")
-            + crate::style::STAFF_LINE_WIDTH / 2
+            + crate::strokes::Strokes::default().staff_line_width / 2
     }
 
     fn one_staff_score() -> Score {
@@ -1240,7 +1241,7 @@ mod tests {
             })
             .min()
             .expect("the lower staff of system 2")
-            + crate::style::STAFF_LINE_WIDTH / 2;
+            + crate::strokes::Strokes::default().staff_line_width / 2;
         assert!(
             lower_top > lyric_bottom,
             "the visible lower staff starts at {lower_top}, above lyric ink at {lyric_bottom}"

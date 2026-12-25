@@ -29,7 +29,7 @@ use scoretk_core::model::{
 use scoretk_engrave::atoms::{AtomKind, DirectionKind};
 use scoretk_engrave::display::{DisplayList, Geometry, ItemKind};
 use scoretk_engrave::layout::text_font_em;
-use scoretk_engrave::style::{SP, STAFF_LINE_WIDTH, STAFF_TEXT_FONT_SIZE};
+use scoretk_engrave::style::{SP, STAFF_TEXT_FONT_SIZE};
 use scoretk_engrave::{omitted_elements, EngraveOptions, Engraver, PageSpec, StaffInfo};
 use scoretk_musescore_import::{read::read_score, MsczContainer};
 
@@ -47,7 +47,9 @@ fn staff_top(page: &DisplayList) -> i32 {
         .iter()
         .filter(|item| item.kind == ItemKind::StaffLine)
         .filter_map(|item| match item.geometry {
-            Geometry::Rect { y, .. } => Some(y + STAFF_LINE_WIDTH / 2),
+            Geometry::Rect { y, .. } => {
+                Some(y + scoretk_engrave::strokes::Strokes::default().staff_line_width / 2)
+            }
             _ => None,
         })
         .min()

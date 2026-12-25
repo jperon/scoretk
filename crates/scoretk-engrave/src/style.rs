@@ -49,8 +49,6 @@ pub const STAFF_HEIGHT: i32 = 4 * SP;
 /// (`styledef.cpp:142`, `paddingToNotationBelow` 2 sp).
 pub const PADDING_TO_NOTATION_BELOW: i32 = 2 * SP;
 
-pub const STAFF_LINE_WIDTH: i32 = 113; // styledef.cpp:237  (0.11 sp)
-pub const STEM_WIDTH: i32 = 102; // styledef.cpp:217       (0.10 sp)
 pub const STEM_LENGTH: i32 = 3584; // styledef.cpp:219     (3.5 sp)
 pub const SHORTEST_STEM: i32 = 2560; // styledef.cpp:221   (2.5 sp)
 pub const LEDGER_WIDTH: i32 = 164; // styledef.cpp:238 / SMuFL legerLineThickness

@@ -37,7 +37,8 @@ use crate::atoms::{duration_ticks, Atom};
 use crate::display::{DisplayItem, ItemKind};
 use crate::grace::{scaled, GRACE_MAG};
 use crate::layout::{is_beamlet_before, staff_len, stem_anchor_offset, DrawnBeam, BEAM_WIDTH};
-use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// A quarter space, the unit of `BeamTremoloLayout`.
 const QS: i32 = SP / 4;
@@ -260,6 +261,7 @@ fn slope_constraint(members: &[Member], up: bool, start: i32, end: i32) -> Slope
 /// Draws one grace beam and gives its chords their stems: the `isGrace` paths
 /// of `calculateAnchors` (`beamtremololayout.cpp:640-790`), which neither
 /// shorten the anchors nor snap the beam to the staff lines.
+#[allow(clippy::too_many_arguments)] // page-local pass: events, group, staff and strokes
 pub(crate) fn plan(
     events: &[(i32, &Atom)],
     group: &[usize],
@@ -268,8 +270,9 @@ pub(crate) fn plan(
     mag: i32,
     items: &mut Vec<DisplayItem>,
     stems: &mut [Option<(bool, i32)>],
+    strokes: Strokes,
 ) {
-    let stem_width = scaled(STEM_WIDTH, GRACE_MAG);
+    let stem_width = scaled(strokes.stem_width, GRACE_MAG);
     let members: Vec<Member> = group
         .iter()
         .filter_map(|&index| {

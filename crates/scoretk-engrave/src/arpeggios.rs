@@ -34,6 +34,7 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed, GLYPHS};
 use crate::atoms::{Atom, ChordAtom};
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::layout::staff_len;
+use crate::strokes::Strokes;
 use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, LEDGER_EXTENSION, SP};
 
 /// `arpeggioNoteDistance` 0.4 sp (`styledef.cpp:551`).
@@ -130,6 +131,7 @@ fn layout(
     kind: ArpeggioType,
     lines: i32,
     bracket_padding: i32,
+    strokes: Strokes,
 ) -> Option<Sign> {
     let top_note = chord.notes.first()?;
     let bottom_note = chord.notes.last()?;
@@ -226,7 +228,7 @@ fn layout(
     let mut reach = 0;
     let mut leftmost = (0, top_note.line);
     let mut accidentals: Vec<(i32, i32, i32)> = Vec::new();
-    let shifts = crate::seconds::head_shifts(&chord.notes, up, 1024);
+    let shifts = crate::seconds::head_shifts(&chord.notes, up, 1024, strokes);
     for (note, head_x) in chord.notes.iter().zip(shifts) {
         reach = reach.max(-head_x);
         if head_x < leftmost.0 {
@@ -278,9 +280,17 @@ fn layout(
 }
 
 /// How far left of the segment x the arpeggio of an event reaches.
-pub(crate) fn extent(event: &Atom, bracket_padding: i32) -> Option<i32> {
+pub(crate) fn extent(event: &Atom, bracket_padding: i32, strokes: Strokes) -> Option<i32> {
     let chord = event.chord.as_ref()?;
-    layout(chord, chord.stem_up, event.arpeggio?, 5, bracket_padding).map(|sign| sign.left)
+    layout(
+        chord,
+        chord.stem_up,
+        event.arpeggio?,
+        5,
+        bracket_padding,
+        strokes,
+    )
+    .map(|sign| sign.left)
 }
 
 /// Draws the arpeggios of one staff of a system.
@@ -294,6 +304,7 @@ pub(crate) fn place_system(
     mag: i32,
     part: usize,
     bracket_padding: i32,
+    strokes: Strokes,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
         let (Some(kind), Some(chord)) = (event.arpeggio, event.chord.as_ref()) else {
@@ -304,7 +315,7 @@ pub(crate) fn place_system(
             .copied()
             .flatten()
             .map_or(chord.stem_up, |(up, _)| up);
-        let Some(sign) = layout(chord, up, kind, lines, bracket_padding) else {
+        let Some(sign) = layout(chord, up, kind, lines, bracket_padding, strokes) else {
             continue;
         };
         out.set_measure(event.measure, part);

@@ -44,7 +44,8 @@ use crate::grace::{intrinsic_mag, ledger_lines};
 use crate::layout::{beam_stem_x, calc_beam_breaks, staff_len, BEAMLET_LEN};
 use crate::spacing::{min_shape_distance, Shape, ShapeKind};
 use crate::staffs::StaffInfo;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
 
 /// `HorizontalSpacing::CrossBeamSpacing` (`horizontalspacing.h:97-105`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,9 +78,10 @@ pub(crate) struct CrossBeamParams {
 
 impl CrossBeamParams {
     fn from_style(style: &StyleSettings) -> Self {
+        let strokes = Strokes::from_style(style);
         Self {
             note_head_width: atoms::glyph_width("noteheadBlack"),
-            stem_width: STEM_WIDTH,
+            stem_width: strokes.stem_width,
             min_note_distance: (style.min_note_distance_sp * SP as f64) as i32,
             stem_stem_padding: SP * 85 / 100,
             beam_beam_padding: SP * 35 / 100,
@@ -108,8 +110,9 @@ struct CbEvent {
     actual_ticks: i64,
     beam: Option<usize>,
     beamlet: bool,
-    /// Left edge of the drawn stem, relative to its segment base.
-    stem_left: Option<i32>,
+    /// `Stem::posX` (`StemLayout::stemPosX`, `stemlayout.cpp:187-198`), the
+    /// SMuFL stem anchor relative to the segment base.
+    stem_anchor: Option<i32>,
     /// Shape boxes (notes, accidentals, stems, rests, ledger lines), relative
     /// to the segment base (`Segment::staffShape`).
     shape: Vec<Shape>,
@@ -130,7 +133,7 @@ struct CbBeamElement {
     has_stem: bool,
     up: bool,
     v_staff: isize,
-    stem_left: Option<i32>,
+    stem_anchor: Option<i32>,
 }
 
 /// A beam group (`Beam` in the C++ port).
@@ -323,9 +326,12 @@ fn min_stem_dist_on_non_adjacent_cross(
         {
             continue;
         }
-        let (Some(previous_stem), Some(chord_stem)) = (previous.stem_left, chord.stem_left) else {
+        let (Some(previous_stem), Some(chord_stem)) = (previous.stem_anchor, chord.stem_anchor)
+        else {
             continue;
         };
+        // C++ `prevChordOnBeam->x() + stem()->x()` uses `Stem::posX`, the
+        // SMuFL stem anchor (`horizontalspacing.cpp:904-905`).
         let min_stem_dist = previous_stem - chord_stem + params.stem_stem_padding;
         dist = Some(dist.map_or(min_stem_dist, |value| value.max(min_stem_dist)));
     }
@@ -341,6 +347,7 @@ fn check_collisions_with_cross_staff_stems(
     beams: &[CbBeam],
     staff_idx: isize,
     style: &StyleSettings,
+    strokes: Strokes,
 ) -> Option<i32> {
     let this_segment = this_seg.first().map(|event| event.segment)?;
     let mut items_to_check: Vec<&CbEvent> = Vec::new();
@@ -379,12 +386,13 @@ fn check_collisions_with_cross_staff_stems(
         if !check_stem_collision {
             return cur_min_dist;
         }
-        let Some(stem_left) = potential.stem_left else {
+        let Some(stem_anchor) = potential.stem_anchor else {
             return cur_min_dist;
         };
+        let stem_left = strokes.stem_left(stem_anchor, potential.up);
         let previous_stem: Shape = (
             stem_left,
-            stem_left + STEM_WIDTH,
+            stem_left + strokes.stem_width,
             -100_000,
             100_000,
             ShapeKind::Stem,
@@ -405,7 +413,7 @@ fn check_collisions_with_cross_staff_stems(
 
 /// One note/rest's staff shape boxes relative to its segment base, used by
 /// `checkCollisionsWithCrossStaffStems` (`Segment::staffShape(staffIdx)`).
-fn event_shape(event: &Atom, offset: i32, bracket_padding: i32) -> Vec<Shape> {
+fn event_shape(event: &Atom, offset: i32, bracket_padding: i32, strokes: Strokes) -> Vec<Shape> {
     let mut shape = Vec::new();
     match event.kind {
         AtomKind::Rest { duration, .. } => {
@@ -425,7 +433,7 @@ fn event_shape(event: &Atom, offset: i32, bracket_padding: i32) -> Vec<Shape> {
             };
             let up = chord.stem_up;
             let own = intrinsic_mag(chord);
-            let offsets = head_offsets(chord);
+            let offsets = head_offsets(chord, strokes);
             let widths: Vec<i32> = chord
                 .notes
                 .iter()
@@ -467,7 +475,14 @@ fn event_shape(event: &Atom, offset: i32, bracket_padding: i32) -> Vec<Shape> {
                 let Some(low) = lines.max() else {
                     return shape;
                 };
-                let left = beam_stem_x(offset, event, up);
+                let anchor = if up {
+                    chord.notes.first()
+                } else {
+                    chord.notes.last()
+                };
+                let head = anchor.map_or("noteheadBlack", |note| note.head);
+                let left = offset - glyph_box(head).left
+                    + strokes.stem_left(crate::layout::stem_anchor_x(head, up), up);
                 let (top, bottom) = if up {
                     let y = low * HALF_SP;
                     (y - chord.stem_len, y + HALF_SP)
@@ -475,7 +490,13 @@ fn event_shape(event: &Atom, offset: i32, bracket_padding: i32) -> Vec<Shape> {
                     let y = high * HALF_SP;
                     (y - HALF_SP, y + chord.stem_len)
                 };
-                shape.push((left, left + STEM_WIDTH, top, bottom, ShapeKind::Stem));
+                shape.push((
+                    left,
+                    left + strokes.stem_width,
+                    top,
+                    bottom,
+                    ShapeKind::Stem,
+                ));
             }
         }
         _ => {}
@@ -531,6 +552,7 @@ pub(crate) fn apply(
         return;
     }
     let params = CrossBeamParams::from_style(style);
+    let strokes = Strokes::from_style(style);
     let bracket_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let measure_count = all.iter().map(Vec::len).min().unwrap_or(0);
     for measure_idx in 0..measure_count {
@@ -614,11 +636,14 @@ pub(crate) fn apply(
                     .chord
                     .as_ref()
                     .is_some_and(|chord| atoms::has_stem(chord.duration));
-                let stem_left = event
+                let stem_anchor = event
                     .chord
                     .as_ref()
                     .filter(|chord| has_stem && !chord.grace)
-                    .map(|chord| beam_stem_x(offset, event, chord.stem_up));
+                    .map(|chord| {
+                        let left = beam_stem_x(offset, event, chord.stem_up, strokes);
+                        left + if chord.stem_up { strokes.stem_width } else { 0 }
+                    });
                 let key = events.len();
                 staff_slots[event_idx] = key;
                 events.push(CbEvent {
@@ -638,8 +663,8 @@ pub(crate) fn apply(
                     actual_ticks: crate::voices::actual_ticks(event),
                     beam: None,
                     beamlet: false,
-                    stem_left,
-                    shape: event_shape(event, offset, bracket_padding),
+                    stem_anchor,
+                    shape: event_shape(event, offset, bracket_padding, strokes),
                 });
             }
             slots.push(staff_slots);
@@ -768,7 +793,7 @@ pub(crate) fn apply(
                                 has_stem: event.has_stem,
                                 up: event.up,
                                 v_staff: event.v_staff(),
-                                stem_left: event.stem_left,
+                                stem_anchor: event.stem_anchor,
                             }
                         })
                         .collect();
@@ -841,6 +866,7 @@ pub(crate) fn apply(
                             &beams,
                             target as isize,
                             style,
+                            strokes,
                         ) {
                             needed = Some(needed.map_or(dist, |value| value.max(dist)));
                         }
@@ -954,7 +980,7 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
 
-    fn chord_event(key: usize, segment: u16, up: bool, stem_left: i32) -> CbEvent {
+    fn chord_event(key: usize, segment: u16, up: bool, stem_anchor: i32) -> CbEvent {
         CbEvent {
             key,
             track: 0,
@@ -972,7 +998,7 @@ mod tests {
             actual_ticks: 240,
             beam: Some(0),
             beamlet: false,
-            stem_left: Some(stem_left),
+            stem_anchor: Some(stem_anchor),
             shape: Vec::new(),
         }
     }
@@ -1001,7 +1027,7 @@ mod tests {
                     has_stem: true,
                     up: true,
                     v_staff: 0,
-                    stem_left: Some(1300),
+                    stem_anchor: Some(1300),
                 },
                 CbBeamElement {
                     segment: 3,
@@ -1010,7 +1036,7 @@ mod tests {
                     has_stem: true,
                     up: false,
                     v_staff: 0,
-                    stem_left: Some(0),
+                    stem_anchor: Some(0),
                 },
             ],
         };

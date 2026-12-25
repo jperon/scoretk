@@ -50,6 +50,7 @@ use crate::header_layout::HeaderStyle;
 use crate::rests::{plan_rest_merges, plan_rest_offsets};
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
+use crate::strokes::Strokes;
 use crate::style::*;
 
 /// Page geometry in fixed 1/1024 staff-space units.
@@ -91,6 +92,10 @@ pub struct PageSpec {
     /// `Sid::dotDotDistance` (`styledef.cpp:266`, 0.65 sp in 4.7.4; 0.5 sp
     /// in legacy v3 styles), in fixed staff spaces.
     pub dot_dot_distance: i32,
+    /// Stroke widths and beam lengths of the score style
+    /// ([`crate::strokes::Strokes`]: `stemWidth`, `staffLineWidth`,
+    /// `ledgerLineWidth`, `ledgerLineLength`, `beamWidth`, `beamMinLen`).
+    pub strokes: crate::strokes::Strokes,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -402,6 +407,7 @@ impl Default for PageSpec {
             bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             dot_note_distance: 512,            // styledef.cpp:264 (0.5 sp)
             dot_dot_distance: 665,             // styledef.cpp:266 (0.65 sp)
+            strokes: crate::strokes::Strokes::default(),
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -707,6 +713,7 @@ impl PageSpec {
                 as i32,
             dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
             dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
+            strokes: crate::strokes::Strokes::from_style(style),
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -1516,8 +1523,14 @@ pub(crate) fn max_beam_slope(width_sp: i32) -> i32 {
     }
 }
 
-/// Centre of the stem of a chord at `x`, or `x` for a rest.
-pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool) -> i32 {
+/// Left edge of the stem of a chord at `x`, or `x` for a rest.
+///
+/// `TLayout::layoutStem` (`tlayout.cpp:5143-5215`) and
+/// `TLayout::layoutNote` (`tlayout.cpp:4570-4578`): the up stem occupies
+/// `[anchor - stemWidth, anchor]` and the down stem `[anchor, anchor +
+/// stemWidth]`; `StemLayout::stemPosX` (`stemlayout.cpp:187-198`) supplies
+/// the SMuFL stem anchor.
+pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool, strokes: Strokes) -> i32 {
     // A beam group may contain a rest (an explicit `<Beam>` can span one).
     // Rests have no stem or notehead anchor; the slab still starts at their
     // segment x.
@@ -1531,7 +1544,7 @@ pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool) -> i32 {
     };
     let head = anchor.map_or("noteheadBlack", |note| note.head);
     let left = glyph(head).map_or(0, |g| units_to_fixed(g.bbox[0]));
-    x - left + stem_anchor_x(head, up) - STEM_WIDTH / 2
+    x - left + strokes.stem_left(stem_anchor_x(head, up), up)
 }
 
 pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<DrawnBeam> {
@@ -1681,7 +1694,13 @@ pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<
 /// chords, quantised to quarter spaces; the slant is limited both by the
 /// note interval and by the beam's width in staff spaces. The inner stems
 /// are then extended to the beam line (`beamlayout.cpp:1262-1307`).
-fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: bool) -> BeamPlan {
+fn plan_beams(
+    events: &[(i32, &Atom)],
+    system_y: i32,
+    mag: i32,
+    syllabic_beams: bool,
+    strokes: Strokes,
+) -> BeamPlan {
     let mut plan = BeamPlan {
         items: Vec::new(),
         stems: vec![None; events.len()],
@@ -1697,7 +1716,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
             tremolo,
         } = beam;
         // A tremolo's strokes count as beams (`strokeCount`).
-        let strokes = |index: usize| {
+        let stroke_count = |index: usize| {
             events[index].1.beams + crate::tremolos::strokes(events[index].1.tremolo)
         };
         let first = chords[0];
@@ -1716,6 +1735,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 mag,
                 &mut plan.items,
                 &mut plan.stems,
+                strokes,
             ));
             plan.moved.push(crate::cross_staff::Moved {
                 items: items_start..plan.items.len(),
@@ -1738,6 +1758,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 mag,
                 &mut plan.items,
                 &mut plan.stems,
+                strokes,
             );
             continue;
         }
@@ -1807,10 +1828,10 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         // a beam runs from the stem of its first chord to the stem of its
         // last one, not from their notehead origins. The old notehead x
         // left both ends one notehead width (~1.25 sp) short of the stems.
-        let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up);
+        let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up, strokes);
         let end_x = |index: usize, start: bool| {
             if tremolo {
-                events[index].0 + crate::tremolos::anchor_x(events[index].1, up, start)
+                events[index].0 + crate::tremolos::anchor_x(events[index].1, up, start, strokes)
             } else {
                 stem_x(index)
             }
@@ -1980,14 +2001,14 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         // staff line. Quantisation operates in quarter spaces, hence the
         // /256 scaling; the outer staff has 5 lines.
         let beam_count_d = if start_dictator {
-            i32::from(strokes(first))
+            i32::from(stroke_count(first))
         } else {
-            i32::from(strokes(last))
+            i32::from(stroke_count(last))
         };
         let beam_count_p = if start_dictator {
-            i32::from(strokes(last))
+            i32::from(stroke_count(last))
         } else {
-            i32::from(strokes(first))
+            i32::from(stroke_count(first))
         };
         let mut d_q = dictator / 256;
         let mut p_q = pointer / 256;
@@ -2022,7 +2043,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 let length = (beam_y(stem_x(index)) - note_y).abs() + BEAM_WIDTH / 2;
                 plan.stems[index] = Some((up, length));
             }
-            for stroke in crate::tremolos::pair_strokes(x1, y1, x2, y2, up, strokes(first)) {
+            for stroke in crate::tremolos::pair_strokes(x1, y1, x2, y2, up, stroke_count(first)) {
                 plan.items.push(DisplayItem::beam(
                     ItemKind::TremoloTwoChord,
                     staff_x(events[first].0, stroke.x1, mag),
@@ -3477,7 +3498,7 @@ fn place_stanza(
 /// // Port of `LyricsLayout::lyricsLineEndX` (`lyricslayout.cpp:822-829`):
 /// for the last chord of the melisma, MuseScore takes `downNote()` when the
 /// stem is up and `upNote()` otherwise; a rest ends on its own right edge.
-fn melisma_end_right(event: &Atom, x: i32, mag: i32) -> i32 {
+fn melisma_end_right(event: &Atom, x: i32, mag: i32, strokes: Strokes) -> i32 {
     if let Some(chord) = &event.chord {
         // `ChordAtom::notes` is sorted by line, so the down note is the last
         // one and the up note the first.
@@ -3494,7 +3515,8 @@ fn melisma_end_right(event: &Atom, x: i32, mag: i32) -> i32 {
         };
         // `place_chord` follows the beam's direction; only the chord's own
         // direction is known here.
-        let head_x = x + crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag)[index];
+        let head_x =
+            x + crate::seconds::head_shifts(&chord.notes, chord.stem_up, mag, strokes)[index];
         return head_x + staff_len(units_to_fixed(head.bbox[2]), mag);
     }
     match event.kind {
@@ -3726,7 +3748,9 @@ fn plan_lyric_lines(
                                 && later.segment == segment
                                 && later.voice == event.voice
                         })
-                        .map_or(right, |(x, later)| melisma_end_right(later, *x, mag)),
+                        .map_or(right, |(x, later)| {
+                            melisma_end_right(later, *x, mag, spec.strokes)
+                        }),
                     None => right,
                 };
                 let pad = staff_len(spec.lyrics_melisma_pad, mag);
@@ -3932,7 +3956,7 @@ fn place_chord(
     let hidden_ledgers = crate::invisible_items::hidden_ledger_lines(&lines);
     // Seconds (`crate::seconds`): the heads across the stem, and the dots of
     // the whole chord after the rightmost head (`chordlayout.cpp:2754-2759`).
-    let shifts = crate::seconds::head_shifts(&chord.notes, up, size);
+    let shifts = crate::seconds::head_shifts(&chord.notes, up, size, spec.strokes);
     // The atoms' x is the ink left edge of the heads in place, and a glyph box
     // can extend left of its own origin (Bravura shape heads,
     // `noteheadSlashHorizontalEnds`…): the glyph origin is shifted back by the
@@ -4062,9 +4086,9 @@ fn place_chord(
         |note| stem_anchor_x(note.head, up),
     );
     let stem_x = if chord.grace {
-        stem_left(x, head_w, up, size)
+        stem_left(x, head_w, up, size, spec.strokes)
     } else {
-        x - head_left + staff_len(anchor_x - STEM_WIDTH / 2, mag)
+        x - head_left + staff_len(spec.strokes.stem_left(anchor_x, up), mag)
     };
     // // Port of `tlayout.cpp:5180-5187` (`TLayout::layoutStem`): the drawn
     // stem starts at the notehead's SMuFL stem anchor, not at the note's
@@ -4090,7 +4114,7 @@ fn place_chord(
         stem_x,
         sy,
         // `Stem::lineWidthMag` (`stem.cpp:69-71`).
-        scaled(STEM_WIDTH, own),
+        scaled(spec.strokes.stem_width, own),
         ey - sy,
     ));
     if beam.is_none() {
@@ -6220,9 +6244,9 @@ pub fn build_page_with_skylines(
                         out.push(DisplayItem::rect(
                             ItemKind::StaffLine,
                             from,
-                            y + line * SP - STAFF_LINE_WIDTH / 2,
+                            y + line * SP - spec.strokes.staff_line_width / 2,
                             to - from,
-                            STAFF_LINE_WIDTH,
+                            spec.strokes.staff_line_width,
                         ));
                     }
                 }
@@ -6243,7 +6267,7 @@ pub fn build_page_with_skylines(
                 });
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
-            let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams);
+            let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams, spec.strokes);
             // Only two staves adjacent on the page constrain each other.
             for floor in &plan.floors {
                 let index = |offset: i8| staff_index.checked_add_signed(offset.into());
@@ -6266,6 +6290,7 @@ pub fn build_page_with_skylines(
                 &offset_voices,
                 &plan.stems,
                 &skip_rests,
+                spec.strokes,
                 spec.dot_note_distance,
                 spec.dot_dot_distance,
             );
@@ -6316,6 +6341,7 @@ pub fn build_page_with_skylines(
                         &plan.stems,
                         &skip_rests,
                         &mut rest_offsets,
+                        spec.strokes,
                         spec.dot_note_distance,
                         spec.dot_dot_distance,
                     );
@@ -6412,6 +6438,7 @@ pub fn build_page_with_skylines(
                     signs,
                     staff_index,
                     i32::from(lines),
+                    spec.strokes,
                 )
             };
             // The bars of a tremolo, part of the chord shape too.
@@ -6424,6 +6451,7 @@ pub fn build_page_with_skylines(
                 i32::from(lines),
                 staff_mag,
                 part,
+                spec.strokes,
             );
             // Before the skylines: the arpeggio is part of its chord's shape.
             crate::arpeggios::place_system(
@@ -6435,6 +6463,7 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 part,
                 spec.bracketed_accidental_padding,
+                spec.strokes,
             );
             // A chord line is a child of the chord and joins its shape
             // (`chordlayout.cpp:299-310`, `fillShape :3431`), hence the skyline.
@@ -6449,6 +6478,7 @@ pub fn build_page_with_skylines(
                 spec.dot_note_distance,
                 spec.dot_dot_distance,
                 spec.spatium_mm,
+                spec.strokes,
             );
             if signed || fingered {
                 draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
@@ -6462,6 +6492,7 @@ pub fn build_page_with_skylines(
                     mag: staff_mag,
                     part,
                     staff_start,
+                    strokes: spec.strokes,
                 };
                 let signs = crate::articulations::place_system(&mut out, &context);
                 if fingered {
@@ -8520,6 +8551,7 @@ mod tests {
             &[true, true],
             &[None, None],
             &[],
+            PageSpec::default().strokes,
             PageSpec::default().dot_note_distance,
             PageSpec::default().dot_dot_distance,
         );
@@ -8531,7 +8563,8 @@ mod tests {
             PageSpec::default().dot_dot_distance,
         )
         .unwrap();
-        let (chord_top, _) = chord_shape(&chord, 5 * SP, None).unwrap();
+        let (chord_top, _) =
+            chord_shape(&chord, 5 * SP, None, PageSpec::default().strokes).unwrap();
         assert!(
             offsets[0] < 0,
             "the upper voice's rest must move up, got {}",
@@ -8547,6 +8580,7 @@ mod tests {
             &[false],
             &[None],
             &[],
+            PageSpec::default().strokes,
             PageSpec::default().dot_note_distance,
             PageSpec::default().dot_dot_distance,
         );
@@ -8605,6 +8639,7 @@ mod tests {
             &[true, true],
             &[None, None],
             &[],
+            PageSpec::default().strokes,
             PageSpec::default().dot_note_distance,
             PageSpec::default().dot_dot_distance,
         );
@@ -8644,6 +8679,7 @@ mod tests {
             &[false, false],
             &[None, None],
             &[],
+            PageSpec::default().strokes,
             PageSpec::default().dot_note_distance,
             PageSpec::default().dot_dot_distance,
         );
@@ -9823,7 +9859,7 @@ mod tests {
         // The two heads share the stem, and only the stem
         // (`chordlayout.cpp:2710-2741`).
         assert!(
-            overlap_x <= crate::style::STEM_WIDTH || overlap_y <= 0,
+            overlap_x <= Strokes::default().stem_width || overlap_y <= 0,
             "mirrored seconds overlap by {overlap_x},{overlap_y}"
         );
     }
@@ -9876,7 +9912,7 @@ mod tests {
             .iter()
             .flat_map(|measure| measure.events.iter().map(|event| (event.x, event)))
             .collect();
-        let plan = plan_beams(&events, 0, 1024, false);
+        let plan = plan_beams(&events, 0, 1024, false, Strokes::default());
         assert_eq!(
             plan.beam_ends,
             vec![Some((true, false)), Some((false, true))]
@@ -10157,7 +10193,7 @@ mod tests {
             .enumerate()
             .map(|(index, event)| (index as i32 * 4 * SP, event))
             .collect();
-        let plan = plan_beams(&events, 0, 1024, false);
+        let plan = plan_beams(&events, 0, 1024, false, Strokes::default());
         plan.stems.iter().map(|stem| stem.map(|s| s.0)).collect()
     }
 

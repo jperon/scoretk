@@ -33,7 +33,8 @@ use crate::atoms::{flag_name, has_stem, Atom};
 use crate::curves::isqrt;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{staff_len, BEAM_DIST, BEAM_WIDTH};
-use crate::style::{HALF_SP, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, SP};
 
 /// Half of `tremoloWidth` 1.2 sp (`styledef.cpp:699`).
 const HALF_WIDTH: i32 = 614;
@@ -180,9 +181,9 @@ pub(crate) fn stem_length(
 
 /// How far right of the segment x the bars of an up-stem chord reach
 /// (they are part of the chord shape, `chordlayout.cpp:3396-3398`).
-pub(crate) fn right_extent(sign: Sign, up: bool, head_width: i32) -> Option<i32> {
+pub(crate) fn right_extent(sign: Sign, up: bool, head_width: i32, strokes: Strokes) -> Option<i32> {
     single(sign)?;
-    up.then_some(head_width - STEM_WIDTH / 2 + HALF_WIDTH)
+    up.then_some(head_width - strokes.stem_width / 2 + HALF_WIDTH)
 }
 
 /// Whether the strokes of a two-chord tremolo can be drawn: chords with beams
@@ -214,7 +215,7 @@ pub(crate) fn pair(events: &[(i32, &Atom)], first: usize) -> Option<usize> {
 
 /// The x of an end of the strokes, from the chord's segment x
 /// (`BeamTremoloLayout::chordBeamAnchorX`, `beamtremololayout.cpp:1293-1342`).
-pub(crate) fn anchor_x(event: &Atom, up: bool, start: bool) -> i32 {
+pub(crate) fn anchor_x(event: &Atom, up: bool, start: bool, strokes: Strokes) -> i32 {
     let Some(chord) = event.chord.as_ref() else {
         return 0;
     };
@@ -225,8 +226,8 @@ pub(crate) fn anchor_x(event: &Atom, up: bool, start: bool) -> i32 {
         .map_or(SP, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
     let position = if up { width } else { 0 };
     match (has_stem(chord.duration), start, up) {
-        (true, true, true) => position - STEM_WIDTH,
-        (true, false, false) => position + STEM_WIDTH,
+        (true, true, true) => position - strokes.stem_width,
+        (true, false, false) => position + strokes.stem_width,
         _ => position,
     }
 }
@@ -292,6 +293,7 @@ pub(crate) fn place_system(
     lines: i32,
     mag: i32,
     part: usize,
+    strokes: Strokes,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
         let (Some(tremolo), Some(chord)) = (single(event.tremolo), event.chord.as_ref()) else {
@@ -314,12 +316,15 @@ pub(crate) fn place_system(
             let (note, center) = if up {
                 (
                     bottom,
-                    -head_left + crate::layout::stem_anchor_x(top.head, true) - STEM_WIDTH / 2,
+                    -head_left + crate::layout::stem_anchor_x(top.head, true)
+                        - strokes.stem_width / 2,
                 )
             } else {
                 (
                     top,
-                    -head_left + crate::layout::stem_anchor_x(bottom.head, false) + STEM_WIDTH / 2,
+                    -head_left
+                        + crate::layout::stem_anchor_x(bottom.head, false)
+                        + strokes.stem_width / 2,
                 )
             };
             let tip = note.line * HALF_SP + if up { -length } else { length };

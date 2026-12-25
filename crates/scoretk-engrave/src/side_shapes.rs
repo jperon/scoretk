@@ -36,7 +36,8 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::accidentals::{glyph_box, head_offsets, Rect};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
+use crate::strokes::Strokes;
+use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
 
 /// `computeVerticalClearance` when the right item is an accidental
 /// (`horizontalspacing.cpp:1636-1646`).
@@ -76,6 +77,7 @@ pub(crate) fn right_parts(
     offset: i32,
     flagged: bool,
     style: &StyleSettings,
+    strokes: Strokes,
 ) -> Vec<Part> {
     let mut parts = Vec::new();
     let accidental_note = (style.accidental_note_distance_sp * SP as f64) as i32;
@@ -101,7 +103,7 @@ pub(crate) fn right_parts(
     // styles, 0.5/0.65 sp in 4.x); the shape uses the same values.
     let dot_note_distance = (style.dot_note_distance_sp * SP as f64) as i32;
     let dot_dot_distance = (style.dot_dot_distance_sp * SP as f64) as i32;
-    let head_offsets = head_offsets(chord);
+    let head_offsets = head_offsets(chord, strokes);
     let mut push = |top: i32, bottom: i32, right: i32, padding: i32| {
         parts.push(Part {
             top,
@@ -175,14 +177,14 @@ pub(crate) fn right_parts(
         (
             high * HALF_SP,
             low * HALF_SP + STEM_LENGTH,
-            offset + STEM_WIDTH,
+            offset + strokes.stem_width,
         )
     };
     push(top, bottom, stem_right, NOTE_PADDING);
     if flagged {
         if let Some(flag) = flag_name(chord.duration, chord.stem_up) {
             let flag = glyph_box(flag);
-            let origin = stem_right - STEM_WIDTH;
+            let origin = stem_right - strokes.stem_width;
             let tip = if chord.stem_up { top } else { bottom };
             push(
                 tip + flag.top,

@@ -52,9 +52,9 @@ use crate::key_naturals::{KeyNaturals, Rule};
 use crate::layout::PageSpec;
 use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
+use crate::strokes::Strokes;
 use crate::style::{
-    LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
-    SYSTEM_HEADER_MIN_START,
+    LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, SYSTEM_HEADER_MIN_START,
 };
 use crate::written_key::written_fifths;
 
@@ -1770,7 +1770,10 @@ fn voice_max_width(chords: &[CollisionChord], voice: &[usize]) -> i32 {
 /// down-stem chord so that the two stems align; overlapping notes shift the
 /// up-stem chord by a head width plus 0.15 sp, or 0.1 sp when only the up
 /// voice is dotted (`chordlayout.cpp:2112-2113`).
-pub(crate) fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::Vec<i32> {
+pub(crate) fn voice_collision_offsets(
+    chords: &[CollisionChord],
+    strokes: Strokes,
+) -> alloc::vec::Vec<i32> {
     let mut offsets = alloc::vec![0; chords.len()];
     let head = glyph_width("noteheadBlack");
     let ups: alloc::vec::Vec<usize> = chords
@@ -1809,7 +1812,7 @@ pub(crate) fn voice_collision_offsets(chords: &[CollisionChord]) -> alloc::vec::
         } else {
             // Align the stems of the two voices (`chordlayout.cpp:1902-1912`).
             for &index in &downs {
-                offsets[index] = head - STEM_WIDTH;
+                offsets[index] = head - strokes.stem_width;
             }
         }
     } else if separation == 0 {
@@ -3187,6 +3190,7 @@ fn compute_staff(
     // `:1244`), never added to the style value: adding it widened every
     // measure by 0.2 sp.
     let style = &score.engraving.style;
+    let strokes = Strokes::from_style(style);
     let header_style = HeaderStyle::from_style(style);
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
@@ -3432,7 +3436,7 @@ fn compute_staff(
                     if !has_seconds(&notes) {
                         return 0;
                     }
-                    crate::seconds::extents(&notes, up, 1024).0
+                    crate::seconds::extents(&notes, up, 1024, strokes).0
                 })
         };
         // A repeat bar sitting at this measure's left edge (a start repeat
@@ -4765,7 +4769,7 @@ fn compute_staff(
                                 NoteIdentity::default(),
                             );
                             if has_seconds(&notes) {
-                                crate::seconds::extents(&notes, chord_up, 1024)
+                                crate::seconds::extents(&notes, chord_up, 1024, strokes)
                             } else {
                                 (0, 0)
                             }
@@ -4799,10 +4803,10 @@ fn compute_staff(
                         // (`shape.right()` + `minNoteDistance`): the hook
                         // is part of the chord's right shape, anchored on
                         // the stem (`chordlayout.cpp:483-501`), whose axis
-                        // sits `STEM_WIDTH` inside the head's right edge.
+                        // sits `stemWidth` inside the head's right edge.
                         // Without that inset the reserve was one stem too
                         // wide (Douce nuit, Conducteur: 17 pages with it).
-                        ink_right = ink_right.max(head_width - STEM_WIDTH + flag_w);
+                        ink_right = ink_right.max(head_width - strokes.stem_width + flag_w);
                     }
                     // The tremolo bars of an up stem reach past the head.
                     if let ChordRestKind::Chord(chord) = &cr.kind {
@@ -4811,6 +4815,7 @@ fn compute_staff(
                                 Some((tremolo, chord.tremolo_two_chord)),
                                 chord_up,
                                 head_width,
+                                strokes,
                             )
                             .map_or(ink_right, |right| ink_right.max(right));
                         }
@@ -5322,7 +5327,7 @@ fn compute_staff(
                     }
                 }
                 let info: alloc::vec::Vec<_> = colliding.iter().map(|&(_, chord)| chord).collect();
-                let offsets = voice_collision_offsets(&info);
+                let offsets = voice_collision_offsets(&info, strokes);
                 let unison_shared = shared_unison(&info);
                 for ((index, _), offset) in colliding.iter().zip(offsets.iter()) {
                     if *offset != 0 {
@@ -5416,6 +5421,7 @@ fn compute_staff(
                     &mut events[segment_start..],
                     x,
                     bracketed_accidental_padding,
+                    strokes,
                     |voice| {
                         beamed_for_segment
                             .get(voice as usize)
@@ -5460,7 +5466,8 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent = crate::arpeggios::extent(event, bracketed_accidental_padding)?;
+                        let extent =
+                            crate::arpeggios::extent(event, bracketed_accidental_padding, strokes)?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -5509,6 +5516,7 @@ fn compute_staff(
                     dot_note_distance,
                     dot_dot_distance,
                     spatium_mm: style.spatium_mm,
+                    strokes,
                 };
                 // Port of `minHorizontalDistance`
                 // (`horizontalspacing.cpp:1216-1283`) for the accidentals of
@@ -5685,7 +5693,8 @@ fn compute_staff(
                             .copied()
                             .unwrap_or(false);
                     let offset = event.x - x;
-                    let mut parts = crate::side_shapes::right_parts(event, offset, flagged, style);
+                    let mut parts =
+                        crate::side_shapes::right_parts(event, offset, flagged, style, strokes);
                     if event.chord_line.is_some() {
                         let params = chordline_params(event);
                         if let Some(part) = crate::chord_lines::right_part(event, offset, &params) {
@@ -8126,34 +8135,43 @@ mod tests {
         // A shared unison keeps one notehead x (same value, same head type,
         // no differing dots): `chordlayout.cpp:1946-2004` (`shareHeads`).
         let unison = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
-        assert_eq!(voice_collision_offsets(&unison), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&unison, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Differing value (black vs white) does not fuse: the down-stem
         // chord shifts (`chordlayout.cpp:2114-2117`).
         let mut diff_value = [chord(0, true, 4, 0), chord(1, false, 4, 0)];
         diff_value[1].duration = 3;
         diff_value[1].head_width = glyph_width("noteheadHalf");
-        assert_ne!(voice_collision_offsets(&diff_value), alloc::vec![0, 0]);
+        assert_ne!(
+            voice_collision_offsets(&diff_value, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Differing dots do not fuse (`chordlayout.cpp:2112-2117`).
         let diff_dots = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
-        assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
+        assert_ne!(
+            voice_collision_offsets(&diff_dots, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // A second: the down-stem chord shifts so that both stems align.
         let second = [chord(0, true, 4, 0), chord(1, false, 5, 0)];
         assert_eq!(
-            voice_collision_offsets(&second),
-            alloc::vec![0, head - STEM_WIDTH]
+            voice_collision_offsets(&second, Strokes::default()),
+            alloc::vec![0, head - Strokes::default().stem_width]
         );
         // An overlap that cannot share heads: when the down voice carries
         // the dot, the down-stem chord shifts (`chordlayout.cpp:2114-2117`).
         let overlap = [chord(0, true, 4, 0), chord(1, false, 4, 1)];
         assert_eq!(
-            voice_collision_offsets(&overlap),
+            voice_collision_offsets(&overlap, Strokes::default()),
             alloc::vec![0, head + 154]
         );
         // Branch 1 (`chordlayout.cpp:2112-2113`): up carries the dot, down
         // does not -> up shifts by 0.1 sp.
         let overlap_up = [chord(0, true, 4, 1), chord(1, false, 4, 0)];
         assert_eq!(
-            voice_collision_offsets(&overlap_up),
+            voice_collision_offsets(&overlap_up, Strokes::default()),
             alloc::vec![head + SP / 10, 0]
         );
         // Branch 3 (`chordlayout.cpp:2116-2117`): overlapping notes (not a
@@ -8165,7 +8183,7 @@ mod tests {
         overlap_sep[0].low = 4;
         overlap_sep[1].high = 3;
         assert_eq!(
-            voice_collision_offsets(&overlap_sep),
+            voice_collision_offsets(&overlap_sep, Strokes::default()),
             alloc::vec![head + 154, 0]
         );
         // Overlap (separation < 0) with a dotted up voice: the first branch
@@ -8173,7 +8191,7 @@ mod tests {
         // 0.1 sp, not by the 0.15 sp of the unison/fallback branches.
         let overlap_up_sep = [chord(0, true, 4, 1), chord(1, false, 3, 0)];
         assert_eq!(
-            voice_collision_offsets(&overlap_up_sep),
+            voice_collision_offsets(&overlap_up_sep, Strokes::default()),
             alloc::vec![head + SP / 10, 0]
         );
     }
@@ -8203,21 +8221,30 @@ mod tests {
         // both, `durationtype.cpp:164-199`).
         let noire_croche = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 5)];
         assert!(shared_unison(&noire_croche));
-        assert_eq!(voice_collision_offsets(&noire_croche), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&noire_croche, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Two half notes and two quarters keep their shared head.
         let blanches = [chord(0, true, 4, 0, 3), chord(1, false, 4, 0, 3)];
         assert!(shared_unison(&blanches));
-        assert_eq!(voice_collision_offsets(&blanches), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&blanches, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         let noires = [chord(0, true, 4, 0, 4), chord(1, false, 4, 0, 4)];
         assert!(shared_unison(&noires));
-        assert_eq!(voice_collision_offsets(&noires), alloc::vec![0, 0]);
+        assert_eq!(
+            voice_collision_offsets(&noires, Strokes::default()),
+            alloc::vec![0, 0]
+        );
         // Two whole notes are stemless: `shareHeads` refuses
         // (`chordlayout.cpp:1997-2003`) and the down voice moves by the real
         // whole-note width plus 0.15 sp (`:2114-2115`).
         let rondes = [chord(0, true, 4, 0, 2), chord(1, false, 4, 0, 2)];
         assert!(!shared_unison(&rondes));
         assert_eq!(
-            voice_collision_offsets(&rondes),
+            voice_collision_offsets(&rondes, Strokes::default()),
             alloc::vec![0, glyph_width("noteheadWhole") + 154]
         );
         // A whole and a half are both white but of different head types:
@@ -8225,13 +8252,16 @@ mod tests {
         let ronde_blanche = [chord(0, true, 4, 0, 2), chord(1, false, 4, 0, 3)];
         assert!(!shared_unison(&ronde_blanche));
         assert_eq!(
-            voice_collision_offsets(&ronde_blanche),
+            voice_collision_offsets(&ronde_blanche, Strokes::default()),
             alloc::vec![0, glyph_width("noteheadWhole") + 154]
         );
         // Differing dots: not shared -> offset preserved.
         let diff_dots = [chord(0, true, 4, 0, 4), chord(1, false, 4, 1, 4)];
         assert!(!shared_unison(&diff_dots));
-        assert_ne!(voice_collision_offsets(&diff_dots), alloc::vec![0, 0]);
+        assert_ne!(
+            voice_collision_offsets(&diff_dots, Strokes::default()),
+            alloc::vec![0, 0]
+        );
     }
 
     #[test]
