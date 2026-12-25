@@ -192,3 +192,33 @@ fn layout_elements_measure_7_baritone_clef_puts_do_in_the_first_space() {
         7 * SP / 2
     );
 }
+
+#[test]
+fn a_clef_after_the_time_signature_on_the_first_tick_is_drawn() {
+    // `read400/measurerw.cpp:360-382`: a clef that follows the key or time
+    // signature of the first tick is a `Clef` segment, not the `HeaderClef`
+    // one, so it is drawn after the header and the chord follows it
+    // (`clef-1`, first measure of the 4.7.4 SVG).
+    let mut score = score_with_clef(ClefType::G);
+    let mut change = Segment::new(SegmentType::Clef, Fraction::ZERO, 1);
+    change.set_element(
+        Track::from_raw(0),
+        SegmentItem::Clef(Clef::new(ClefType::F)),
+    );
+    let segments = &mut score.measures[0].segments;
+    let at = segments.len() - 1;
+    segments.insert(at, change);
+    let engraver = Engraver::from_score(&score).expect("engraving");
+    let events = &engraver.atoms(0)[0].events;
+    let clefs: Vec<i32> = events
+        .iter()
+        .filter(|event| matches!(event.kind, AtomKind::Clef { .. }))
+        .map(|event| event.x)
+        .collect();
+    let chord = events
+        .iter()
+        .find(|event| event.kind == AtomKind::Chord)
+        .expect("one chord");
+    assert_eq!(clefs.len(), 2);
+    assert!(chord.x > clefs[1] + SP, "the chord clears the small clef");
+}

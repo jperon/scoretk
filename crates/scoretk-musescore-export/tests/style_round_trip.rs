@@ -83,6 +83,9 @@ const NEW_KEYS: &[&str] = &[
     "keysigNaturalDistance",
     "endBarWidth",
     "endBarDistance",
+    "doubleBarWidth",
+    "doubleBarDistance",
+    "repeatBarlineDotSeparation",
     "minNoteDistance",
     "barNoteDistance",
     "headerToLineStartDistance",
@@ -297,6 +300,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.keysig_natural_distance_sp = 0.45;
     style.end_bar_width_sp = 0.6;
     style.end_bar_distance_sp = 0.4;
+    style.double_bar_width_sp = 0.2;
+    style.double_bar_distance_sp = 0.5;
+    style.repeat_barline_dot_separation_sp = 0.6;
     style.min_note_distance_sp = 0.4;
     style.bar_note_distance_sp = 1.4;
     style.header_to_line_start_distance_sp = 1.3;
@@ -484,6 +490,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         keysig_natural_distance_sp,
         end_bar_width_sp,
         end_bar_distance_sp,
+        double_bar_width_sp,
+        double_bar_distance_sp,
+        repeat_barline_dot_separation_sp,
         min_note_distance_sp,
         bar_note_distance_sp,
         header_to_line_start_distance_sp,

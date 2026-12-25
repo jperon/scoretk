@@ -24,23 +24,26 @@
 //! next measure starts at its right edge.
 
 use crate::atoms::{glyph_width, BarCode};
-use crate::style::{
-    BARLINE_SEPARATION, REPEAT_DOT_SEPARATION, THICK_BARLINE_WIDTH, THIN_BARLINE_WIDTH,
-};
+use crate::bar_style::BarStyle;
 
 /// `barLineWidth` for the [`BarCode`] families.
-pub(crate) fn width(code: BarCode) -> i32 {
-    let thin = THIN_BARLINE_WIDTH;
-    let thick = THICK_BARLINE_WIDTH;
-    let sep = BARLINE_SEPARATION;
+pub(crate) fn width(code: BarCode, style: &BarStyle) -> i32 {
+    let BarStyle {
+        thin,
+        thick,
+        double,
+        double_distance,
+        end_distance,
+        dot_distance,
+    } = *style;
     // A repeat sign's side: separation to the dots, then the dots.
-    let dots = || REPEAT_DOT_SEPARATION + glyph_width("repeatDot");
+    let dots = || dot_distance + glyph_width("repeatDot");
     match code.0 {
         1 => thin,
-        2 => 2 * thin + sep,
-        3 => thick + thin + sep,
-        4 | 5 => thick + thin + sep + dots(),
-        6 => thick + 2 * (thin + sep + dots()),
+        2 => 2 * double + double_distance,
+        3 => thick + thin + end_distance,
+        4 | 5 => thick + thin + end_distance + dots(),
+        6 => thick + 2 * (thin + end_distance + dots()),
         // `barLineWidth` `tlayout.cpp:1011-1015`: BROKEN, NORMAL and DOTTED
         // all use `barWidth`.
         7 | 8 => thin,
@@ -51,11 +54,11 @@ pub(crate) fn width(code: BarCode) -> i32 {
 /// Width the end bar line takes in its measure. A start repeat of the next
 /// measure of the same system replaces a plain end bar line and belongs to that
 /// next measure (`MeasureLayout::createEndBarLines`).
-pub(crate) fn end_width(end_bar: BarCode, next_start: BarCode) -> i32 {
+pub(crate) fn end_width(end_bar: BarCode, next_start: BarCode, style: &BarStyle) -> i32 {
     if end_bar.0 == 1 && next_start.0 == 4 {
         0
     } else {
-        width(end_bar)
+        width(end_bar, style)
     }
 }
 
@@ -66,13 +69,26 @@ mod tests {
     #[test]
     fn widths_follow_bar_line_width() {
         // barWidth 0.18 sp, final bar 0.55 + 0.37 + 0.18 = 1.10 sp.
-        assert_eq!(width(BarCode(1)), 184);
-        assert_eq!(width(BarCode(3)), 563 + 379 + 184);
-        assert_eq!(end_width(BarCode(1), BarCode(4)), 0);
-        assert_eq!(end_width(BarCode(5), BarCode(4)), width(BarCode(5)));
+        let style = BarStyle::default();
+        assert_eq!(width(BarCode(1), &style), 184);
+        assert_eq!(width(BarCode(3), &style), 563 + 379 + 184);
+        assert_eq!(end_width(BarCode(1), BarCode(4), &style), 0);
+        assert_eq!(
+            end_width(BarCode(5), BarCode(4), &style),
+            width(BarCode(5), &style)
+        );
         // `barLineWidth` `tlayout.cpp:1011-1015`: BROKEN/DASHED and DOTTED
         // have the plain `barWidth`.
-        assert_eq!(width(BarCode(7)), 184);
-        assert_eq!(width(BarCode(8)), 184);
+        assert_eq!(width(BarCode(7), &style), 184);
+        assert_eq!(width(BarCode(8), &style), 184);
+    }
+
+    #[test]
+    fn a_3_01_file_has_wider_repeat_bars() {
+        // `legacy-style-defaults-v3.mss:69-74`: barWidth 0.16, endBarWidth
+        // 0.5, endBarDistance 0.73, repeatBarlineDotSeparation 0.63.
+        let style = BarStyle::from_style(&scoretk_core::model::StyleSettings::for_msc_version(301));
+        let dots = glyph_width("repeatDot");
+        assert_eq!(width(BarCode(4), &style), 512 + 164 + 748 + 645 + dots);
     }
 }

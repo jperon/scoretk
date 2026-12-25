@@ -343,7 +343,18 @@ fn style_values_drive_the_header_gap() {
     score.engraving.style.end_bar_distance_sp = 0.2;
     let (_, list) = engrave(&score);
     let style = &score.engraving.style;
-    let thick = thick_lefts(&list)[0];
+    // The strokes are as wide as the style says (`tdraw.cpp:803-813`), so the
+    // thick one is not `THICK_BARLINE_WIDTH` wide here.
+    let width = (style.end_bar_width_sp * SP as f64).round() as i32;
+    let thick = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, w, .. } if item.kind == ItemKind::BarLine && w == width => Some(x),
+            _ => None,
+        })
+        .min()
+        .expect("thick stroke");
     let time_sig_right = list
         .items
         .iter()

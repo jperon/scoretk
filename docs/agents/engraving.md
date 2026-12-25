@@ -7619,6 +7619,40 @@ mise en page (partie masquée) sont perdus, car elle n'entre pas dans
 `moonlight` (mêmes positions qu'avant). Tests : `vertical_gap_tests.rs`,
 `tests/page_fill.rs`.
 
+## 119. Largeurs des mesures simples et coupure des systèmes
+
+Trois causes corrigées (références MuseScore 4.7.4, largeurs de barre à barre).
+
+- **Barres de mesure selon le style du fichier** (`bar_style.rs`) :
+  `barLineWidth` (`tlayout.cpp:979-1020`), `tdraw.cpp:715-870` et, pour les
+  voltas, `volta.cpp:343-422` lisent épaisseurs et écarts dans le style, dont
+  les défauts 3.x diffèrent (`legacy-style-defaults-v*.mss`). C'était le
+  demi-interligne en trop de la première mesure de `repeatNN`.
+- **Clef après la signature au premier tick** : un segment `Clef` distinct du
+  `HeaderClef` (`read400/measurerw.cpp:360-382`) n'était pas dessiné
+  (`clef-1` : largeurs désormais égales à la référence).
+- **Clef en cours de mesure** (`clef_spacing.rs`) : elle ne s'ajoute pas à la
+  durée ; la note suivante est à `max(position naturelle, bord droit du
+  dernier accord + NOTE_CLEF + clef + CLEF_NOTE)`
+  (`horizontalspacing.cpp:327-410, 634-678`, `paddingtable.cpp:60, 116`), la
+  clef étant calée à droite contre elle. `moonlight` m. 42 : 66,6 → 65,9 sp
+  (référence 65,8).
+
+Limites :
+
+- La clef en cours de mesure ne se compare qu'à la forme droite des derniers
+  accords (sans test de recouvrement vertical) ; le cas d'une clef en fin de
+  mesure garde le placement séquentiel.
+- Coupure des systèmes (`change`, `testMultiInstrumentPart3`) : les largeurs
+  naturelles concordent, la cause est l'écart **volontaire** de `breaking.rs`
+  (`squeezable` : la dernière mesure rejoint le système par compression, tests
+  `a_final_measure_*`), là où MuseScore coupe dès que la largeur dépasse
+  (`systemlayout.cpp:206`). Non modifié.
+- `repeat01` : il reste 0,2 à 0,3 sp par mesure en largeur naturelle (ronde
+  jusqu'à la barre), inexpliqué.
+- Les autres usages de `THIN_BARLINE_WIDTH` (demi-décalages, décor) restent
+  constants.
+
 ## 120. N-olets 4:4 bruts et décalage `<offset>` des doigtés (fingoff, 2026-12-25)
 
 Règle (A) : le numéro d'un n-olet affiche les nombres bruts

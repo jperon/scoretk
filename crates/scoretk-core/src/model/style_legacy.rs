@@ -50,6 +50,10 @@ const UP_TO_301: &[(&str, &str)] = &[
     ("timesigLeftMargin", "0.5"),
     ("endBarWidth", "0.5"),
     ("endBarDistance", "0.73"),
+    // `legacy-style-defaults-v{1,2,3}.mss:70,72,74`.
+    ("doubleBarWidth", "0.16"),
+    ("doubleBarDistance", "0.56"),
+    ("repeatBarlineDotSeparation", "0.63"),
     ("noteBarDistance", "1"),
     ("dotNoteDistance", "0.35"),
     ("dotDotDistance", "0.5"),
@@ -97,6 +101,8 @@ const V2: &[(&str, &str)] = &[
     ("clefKeyRightMargin", "1.75"),
     ("clefKeyDistance", "1"),
     ("endBarDistance", "0.63"),
+    // `legacy-style-defaults-v2.mss:72`.
+    ("doubleBarDistance", "0.46"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.25"),
     // `legacy-style-defaults-v2.mss:721` (`-4`, not -2 like v1/v3).
@@ -183,6 +189,9 @@ const V302: &[(&str, &str)] = &[
     ("clefKeyRightMargin", "0.8"),
     ("clefKeyDistance", "1"),
     ("endBarDistance", "0.7"),
+    // `legacy-style-defaults-v302.mss:85,87`.
+    ("doubleBarDistance", "0.55"),
+    ("repeatBarlineDotSeparation", "0.7"),
     ("minMeasureWidth", "5"),
     ("minNoteDistance", "0.2"),
     ("measureNumberFontSpatiumDependent", "0"),

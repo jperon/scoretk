@@ -54,7 +54,7 @@ use crate::lines::LineAtom;
 use crate::options::EngraveOptions;
 use crate::style::{
     LYRIC_WORD_SPACE, MIN_NOTE_DISTANCE, QUARTER_NOTE_SPACE, SP, STEM_WIDTH,
-    SYSTEM_HEADER_MIN_START, THIN_BARLINE_WIDTH,
+    SYSTEM_HEADER_MIN_START,
 };
 use crate::written_key::written_fifths;
 
@@ -684,6 +684,7 @@ impl Default for MeasureAtom {
             end_bar: BarCode(0),
             start_bar_span: crate::barline_types::BarSpan::FULL,
             end_bar_span: crate::barline_types::BarSpan::FULL,
+            bar_style: Default::default(),
             line_break: false,
             page_break: false,
             section_break: false,
@@ -800,6 +801,8 @@ pub struct MeasureAtom {
     /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
     pub start_bar_span: crate::barline_types::BarSpan,
     pub end_bar_span: crate::barline_types::BarSpan,
+    /// Bar line dimensions of the score style.
+    pub bar_style: crate::bar_style::BarStyle,
     /// A `<LayoutBreak>` line ends the system after this measure.
     pub line_break: bool,
     /// A `<LayoutBreak>` page ends the page after this measure (and implies
@@ -2135,11 +2138,14 @@ fn measure_end_bar(
 /// right of its anchor, per `place_repeat_barline` (`layout.rs`) and
 /// `barLineWidth` in `ref-musescore/.../tlayout.cpp:1048-1063`. Used by the
 /// spacing pass so the first symbol after a repeat bar clears the dots.
-fn repeat_bar_right_extent(code: u8) -> i32 {
-    let thin = crate::style::THIN_BARLINE_WIDTH;
-    let thick = crate::style::THICK_BARLINE_WIDTH;
-    let sep = crate::style::BARLINE_SEPARATION;
-    let dot_sep = crate::style::REPEAT_DOT_SEPARATION;
+fn repeat_bar_right_extent(code: u8, style: &crate::bar_style::BarStyle) -> i32 {
+    let crate::bar_style::BarStyle {
+        thin,
+        thick,
+        end_distance: sep,
+        dot_distance: dot_sep,
+        ..
+    } = *style;
     // `repeatDot` bbox width = 104 font units (SMuFL) = 426 in 1/1024 sp.
     let dot_width = glyph_width("repeatDot");
     match code {
@@ -2153,8 +2159,13 @@ fn repeat_bar_right_extent(code: u8) -> i32 {
 /// x coordinate just after a repeat bar whose ink reaches `repeat_bar_right_extent`
 /// to the right of its anchor, leaving the normal `bar_note_distance` gap
 /// (adjusted for the thin-bar half width already contained in that distance).
-fn after_repeat_x(anchor: i32, code: u8, bar_note_distance: i32) -> i32 {
-    anchor + repeat_bar_right_extent(code) + (bar_note_distance - THIN_BARLINE_WIDTH / 2)
+fn after_repeat_x(
+    anchor: i32,
+    code: u8,
+    bar_note_distance: i32,
+    style: &crate::bar_style::BarStyle,
+) -> i32 {
+    anchor + repeat_bar_right_extent(code, style) + (bar_note_distance - style.thin / 2)
 }
 
 /// Whether a chord has notes on the same or adjacent lines, in which case
@@ -3156,6 +3167,7 @@ fn compute_staff(
     let bar_accidental_distance = (style.bar_accidental_distance_sp * SP as f64) as i32;
     let bracketed_accidental_padding = (style.bracketed_accidental_padding_sp * SP as f64) as i32;
     let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_style(style);
+    let bar_style = crate::bar_style::BarStyle::from_style(style);
     // Beam groups in force for this staff. MuseScore's `Staff::group(tick)`
     // selects them per time-signature segment (`groups.cpp:107-162`); a
     // page-local atom keeps the effective beam mode of each event instead.
@@ -3420,7 +3432,7 @@ fn compute_staff(
         // A start repeat drawn over the previous plain end bar line belongs
         // to this measure; a repeat closing the previous one does not.
         if origin_repeat_code == Some(4) && !first && prev_end_bar.0 == 1 {
-            x = crate::barline_width::width(BarCode(4)) + bar_note_distance;
+            x = crate::barline_width::width(BarCode(4), &bar_style) + bar_note_distance;
         }
         x += first_seconds;
         let mut events = Vec::new();
@@ -3894,12 +3906,13 @@ fn compute_staff(
                             start_repeat_style,
                         );
                         x = bar_left
-                            + crate::barline_width::width(BarCode(code))
+                            + crate::barline_width::width(BarCode(code), &bar_style)
                             + bar_note_distance
                             + first_seconds;
                     } else {
                         let code = bar_code(measure.start_bar_line).0;
-                        let inc = after_repeat_x(repeat_anchor, code, bar_note_distance);
+                        let inc =
+                            after_repeat_x(repeat_anchor, code, bar_note_distance, &bar_style);
                         if inc > x {
                             x = inc;
                         }
@@ -3912,6 +3925,7 @@ fn compute_staff(
                                     keyless_anchor,
                                     code,
                                     bar_note_distance,
+                                    &bar_style,
                                 ));
                                 start_repeat_chord_x = Some(
                                     ink_left - segment_shape_left(segment, segment_number, bottom),
@@ -4349,7 +4363,8 @@ fn compute_staff(
                         mid_bars.push((seg, bc, crate::barline_types::span(bar.kind, Some(bar))));
                         // A repeat bar is wider than a thin bar: clear its
                         // full right extent, not just `bar_note_distance`.
-                        let increment = { crate::barline_width::width(bc) + bar_note_distance };
+                        let increment =
+                            { crate::barline_width::width(bc, &bar_style) + bar_note_distance };
                         x += increment;
                         follows_bar_line = true;
                         // The bar line, not the header, is now the previous
@@ -5622,26 +5637,67 @@ fn compute_staff(
                 .filter(|(track, _)| segment_staff(*track))
             {
                 match item {
-                    // The header pass already drew the clef at the measure's
-                    // start tick; a repeated clef with the same value is not a
-                    // change and must not be drawn again (an imported
-                    // `<attributes>` in every measure is the common case).
+                    // The header pass already drew the `HeaderClef` segment; a
+                    // repeated clef with the same value is not a change and
+                    // must not be drawn again (an imported `<attributes>` in
+                    // every measure is the common case). A `Clef` segment on
+                    // the same tick with another value is a segment of its own,
+                    // after the header's key and time signatures
+                    // (`SegmentType` order, `engraving/types/types.h`;
+                    // `read400/measurerw.cpp:360-382`).
                     SegmentItem::Clef(new_clef) if segment.kind.is_clef_type() => {
                         let shown = shown_clef(*new_clef);
                         let unchanged = shown == clef;
-                        if !unchanged && !(has_clef && segment.tick == measure.start_tick) {
+                        if !unchanged && !(has_clef && segment.kind == SegmentType::HeaderClef) {
                             let name = clef_name(shown);
                             let at_start = segment.tick == measure.start_tick && !seen_chordrest;
-                            let clef_x = if at_start && !first {
+                            let clef_x = if at_start && !first && !has_clef {
                                 header_style.clef_left_margin
                             } else {
                                 x + header_style.clef_left_margin
                             };
-                            if at_start && !first && clef_x != x {
+                            if at_start && !first && !has_clef && clef_x != x {
                                 if let Some(base) = segment_bases.last_mut() {
                                     *base = clef_x;
                                 }
                             }
+                            let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
+                            let next =
+                                next_element_after(score, measure, segment_number, staff_index);
+                            let gap = header_layout::after_clef_gap(next, &header_style);
+                            // Inside the measure the clef is right aligned:
+                            // it shares the room of the previous chord.
+                            let mid = if segment.tick > measure.start_tick
+                                && segment.tick < measure.end_tick()
+                            {
+                                crate::clef_spacing::mid_measure(
+                                    x,
+                                    last_parts
+                                        .iter()
+                                        .map(|last| (last.1, last.2, last.3.as_slice())),
+                                    width,
+                                    gap,
+                                )
+                            } else {
+                                None
+                            };
+                            let clef_x = mid.map_or(clef_x, |mid| {
+                                // The segment itself has no width: its glyph
+                                // hangs before the next chord's x.
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = mid.next_x;
+                                }
+                                let (from, needed) = mid.minimum;
+                                reserve_minimum(
+                                    &mut segment_minima,
+                                    &segment_bases,
+                                    mid.next_x,
+                                    from,
+                                    seg,
+                                    needed,
+                                );
+                                mid.clef_x
+                            });
                             events.push(Atom::at_segment(
                                 clef_x,
                                 AtomKind::Clef {
@@ -5651,11 +5707,11 @@ fn compute_staff(
                                 },
                                 seg,
                             ));
-                            let width = glyph_width(name) * SMALL_CLEF_MAG / 1024;
-                            let next =
-                                next_element_after(score, measure, segment_number, staff_index);
-                            x = clef_x + width + header_layout::after_clef_gap(next, &header_style);
+                            x = clef_x + width + gap;
                             repeat_anchor = repeat_anchor.max(clef_x + width);
+                            // The clef now ends the header: the chord follows
+                            // it, not the signature before it.
+                            header_state = None;
                             if segment.tick == measure.end_tick() {
                                 end_clef = Some(EndClef {
                                     segment: seg,
@@ -6014,6 +6070,7 @@ fn compute_staff(
             end_bar,
             start_bar_span,
             end_bar_span,
+            bar_style,
             line_break,
             page_break,
             section_break,
@@ -6076,7 +6133,7 @@ fn compute_staff(
             indices.get(position).copied(),
         );
         line_break |= atom.line_break;
-        system_x += atom.width + crate::barline_width::width(atom.end_bar);
+        system_x += atom.width + crate::barline_width::width(atom.end_bar, &atom.bar_style);
         atoms.push(atom);
         // `HorizontalSpacing` works on one system at a time
         // (`horizontalspacing.cpp:47-89`); a lyric at the start of the next
