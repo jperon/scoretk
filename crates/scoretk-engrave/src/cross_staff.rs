@@ -48,7 +48,7 @@ use crate::breaking::SystemPlan;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{
     beam_stem_x, calc_beam_breaks, is_beamlet_before, max_beam_slope, staff_x, DrawnBeam,
-    BEAMLET_LEN, BEAM_DIST, BEAM_WIDTH, MIN_STEM_LENGTHS,
+    BEAM_DIST, MIN_STEM_LENGTHS,
 };
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
@@ -612,7 +612,7 @@ fn line_y(events: &[(i32, &Atom)], index: usize, line: i32) -> i32 {
 }
 
 /// `chordBeamAnchorY` (`beamtremololayout.cpp:1344-1366`).
-fn anchor_y(events: &[(i32, &Atom)], member: &Member) -> i32 {
+fn anchor_y(events: &[(i32, &Atom)], member: &Member, strokes: Strokes) -> i32 {
     let event = events[member.index].1;
     let Some(chord) = event.chord.as_ref() else {
         return event.dy;
@@ -629,7 +629,7 @@ fn anchor_y(events: &[(i32, &Atom)], member: &Member) -> i32 {
         true,
     );
     let sign = if member.up { -1 } else { 1 };
-    line_y(events, member.index, member.base) + sign * (length - BEAM_WIDTH / 2)
+    line_y(events, member.index, member.base) + sign * (length - strokes.beam_width / 2)
 }
 
 /// One side of the beam: its outer chords and what its inner ones say of the
@@ -809,7 +809,7 @@ pub(crate) fn plan_between(
     if x2 <= x1 {
         return None;
     }
-    let segments = segments(events, group, beam_up, &up_of, &stem_x);
+    let segments = segments(events, group, beam_up, &up_of, &stem_x, strokes);
 
     // The primary beam sits midway between the closest default stem tips of
     // the two sides.
@@ -817,14 +817,14 @@ pub(crate) fn plan_between(
         members
             .iter()
             .filter(move |m| m.up == up)
-            .map(|m| anchor_y(events, m))
+            .map(|m| anchor_y(events, m, strokes))
     };
     let (lowest, highest) = (tips(true).min()?, tips(false).max()?);
     let mut middle = (lowest + highest) / 2;
     // Then centred between the outer beams facing the two chords that decide
     // the staff distance.
     let (above, below) = limiting_chords(events, &members);
-    let floor = beam_floor(events, group, &segments, (above, below), mag);
+    let floor = beam_floor(events, group, &segments, (above, below), mag, strokes);
     if let (Some(above), Some(below)) = (above, below) {
         let outer = |index: usize| {
             let position = group.iter().position(|&i| i == index).unwrap_or(0);
@@ -853,10 +853,10 @@ pub(crate) fn plan_between(
         items.push(DisplayItem::beam(
             ItemKind::Beam,
             staff_x(events[group[segment.from]].0, segment.x1, mag),
-            system_y + beam_y(segment.x1) + segment.offset - BEAM_WIDTH / 2,
+            system_y + beam_y(segment.x1) + segment.offset - strokes.beam_width / 2,
             staff_x(events[group[segment.to]].0, segment.x2, mag),
-            system_y + beam_y(segment.x2) + segment.offset - BEAM_WIDTH / 2,
-            BEAM_WIDTH,
+            system_y + beam_y(segment.x2) + segment.offset - strokes.beam_width / 2,
+            strokes.beam_width,
         ));
     }
 
@@ -889,6 +889,7 @@ fn beam_floor(
     segments: &[Segment],
     limits: (Limit, Limit),
     mag: i32,
+    strokes: Strokes,
 ) -> Option<BeamFloor> {
     let (above, below) = (limits.0?, limits.1?);
     let event = |index: usize| events[index].1;
@@ -898,8 +899,8 @@ fn beam_floor(
     };
     let mut distance = (above.1 - below.1) * mag / 1024;
     if side(above.0) == side(below.0) {
-        let strokes = i32::from(event(above.0).beams.min(event(below.0).beams));
-        distance -= BEAM_WIDTH + (strokes - 1) * BEAM_DIST * mag / 1024;
+        let beam_count = i32::from(event(above.0).beams.min(event(below.0).beams));
+        distance -= strokes.beam_width + (beam_count - 1) * BEAM_DIST * mag / 1024;
     }
     Some(BeamFloor {
         upper: event(above.0).staff_move,
@@ -916,6 +917,7 @@ fn segments(
     beam_up: bool,
     up_of: &dyn Fn(usize) -> bool,
     stem_x: &dyn Fn(usize) -> i32,
+    strokes: Strokes,
 ) -> Vec<Segment> {
     let levels = group
         .iter()
@@ -950,9 +952,9 @@ fn segments(
                 let before = is_beamlet_before(events, group, from, level);
                 let x1 = stem_x(index);
                 let x2 = if before {
-                    x1 - BEAMLET_LEN
+                    x1 - strokes.beam_min_len
                 } else {
-                    x1 + BEAMLET_LEN
+                    x1 + strokes.beam_min_len
                 };
                 let up = up_of(index);
                 let extra = segments

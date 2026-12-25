@@ -32,7 +32,7 @@ use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind, ChordAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::strokes::Strokes;
-use crate::style::{ACCIDENTAL_DISTANCE, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
+use crate::style::{ACCIDENTAL_DISTANCE, SP};
 
 /// `graceNoteMag`, in 1/1024 (`styledef.cpp:474`).
 pub(crate) const GRACE_MAG: i32 = 717;
@@ -257,8 +257,8 @@ fn chord_shapes(
                 y + bottom,
             );
         }
-        let extension = scaled(LEDGER_EXTENSION, mag);
-        let thickness = scaled(LEDGER_WIDTH, mag);
+        let extension = scaled(strokes.ledger_extension, mag);
+        let thickness = scaled(strokes.ledger_width, mag);
         for ledger in ledger_lines(note.line) {
             let y = ledger * SP / 2 - thickness / 2;
             push(

@@ -37,7 +37,7 @@ use crate::accidentals::{glyph_box, head_offsets, Rect};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
 use crate::strokes::Strokes;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
+use crate::style::{HALF_SP, SP};
 
 /// `computeVerticalClearance` when the right item is an accidental
 /// (`horizontalspacing.cpp:1636-1646`).
@@ -153,13 +153,14 @@ pub(crate) fn right_parts(
         }
         // LEDGER_LINE to ACCIDENTAL (`paddingtable.cpp:68-71`): the ledger
         // length is twice its extension past the head.
-        let padding = accidental_note.max(accidental_note.max(NOTE_PADDING) - LEDGER_EXTENSION);
+        let padding =
+            accidental_note.max(accidental_note.max(NOTE_PADDING) - strokes.ledger_extension);
         for ledger in ledger_lines(note.line) {
             let y = ledger * HALF_SP;
             push(
-                y - LEDGER_WIDTH / 2,
-                y + LEDGER_WIDTH / 2,
-                edge + LEDGER_EXTENSION,
+                y - strokes.ledger_width / 2,
+                y + strokes.ledger_width / 2,
+                edge + strokes.ledger_extension,
                 padding,
             );
         }

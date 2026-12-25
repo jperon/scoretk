@@ -897,13 +897,10 @@ impl PageSpec {
     }
 }
 
-/// Beam width (0.5 sp, `styledef.cpp:225`) and distance between successive
-/// beams (`beamSpacing = 3`, `beamlayout.cpp:328-331`: 3/4 sp).
-pub(crate) const BEAM_WIDTH: i32 = 512;
+/// Distance between successive beams (`beamSpacing = 3`,
+/// `beamlayout.cpp:328-331`: 3/4 sp). `beamWidth` and `beamMinLen` come from
+/// the style (`Strokes::beam_width`, `Strokes::beam_min_len`).
 pub(crate) const BEAM_DIST: i32 = 768;
-/// // Port of style `beamMinLen` = 1.1 sp (`styledef.cpp:258`): the length of
-/// a beamlet, measured from the stem anchor (`beamlayout.cpp:1323-1325`).
-pub(crate) const BEAMLET_LEN: i32 = 1126;
 /// // Port of `beamtremololayout.cpp:48` (`_maxSlopes`): the maximum slant
 /// in quarter spaces for a given note interval (seconds, thirds, …).
 const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -1817,8 +1814,8 @@ fn plan_beams(
             // (`chordBeamAnchorY`, `beamtremololayout.cpp:1343-1366`).
             let inset = match (tremolo, up) {
                 (false, _) => 0,
-                (true, true) => BEAM_WIDTH / 2,
-                (true, false) => -BEAM_WIDTH / 2,
+                (true, true) => strokes.beam_width / 2,
+                (true, false) => -strokes.beam_width / 2,
             };
             round_quarter(tip + inset)
         };
@@ -1907,7 +1904,11 @@ fn plan_beams(
         // were half a beam width short. Applying it to the anchors
         // themselves keeps the beam and the stems on the same line.
         if flat {
-            let offset = if up { -BEAM_WIDTH } else { BEAM_WIDTH };
+            let offset = if up {
+                -strokes.beam_width
+            } else {
+                strokes.beam_width
+            };
             dictator += offset;
             pointer += offset;
         }
@@ -1920,7 +1921,11 @@ fn plan_beams(
         // ends together; a slanted one moves its shorter end first.
         // Without this pass the stem of the extreme inner note is drawn
         // backwards, which serialises as a `<rect height="-240">`.
-        let tolerance = if up { -BEAM_WIDTH / 4 } else { BEAM_WIDTH / 4 };
+        let tolerance = if up {
+            -strokes.beam_width / 4
+        } else {
+            strokes.beam_width / 4
+        };
         for (position, &index) in group.iter().enumerate() {
             if position == 0 || position + 1 == group.len() {
                 continue;
@@ -2040,10 +2045,12 @@ fn plan_beams(
                 let note_y = anchor_line(index) * HALF_SP;
                 // `extendStem` takes the stem to the outer edge of the
                 // stroke.
-                let length = (beam_y(stem_x(index)) - note_y).abs() + BEAM_WIDTH / 2;
+                let length = (beam_y(stem_x(index)) - note_y).abs() + strokes.beam_width / 2;
                 plan.stems[index] = Some((up, length));
             }
-            for stroke in crate::tremolos::pair_strokes(x1, y1, x2, y2, up, stroke_count(first)) {
+            for stroke in
+                crate::tremolos::pair_strokes(x1, y1, x2, y2, up, stroke_count(first), strokes)
+            {
                 plan.items.push(DisplayItem::beam(
                     ItemKind::TremoloTwoChord,
                     staff_x(events[first].0, stroke.x1, mag),
@@ -2093,17 +2100,17 @@ fn plan_beams(
                     let before = is_beamlet_before(events, &group, position, level as i32);
                     let stem = stem_x(index);
                     let (x1, x2) = if before {
-                        (stem - BEAMLET_LEN, stem)
+                        (stem - strokes.beam_min_len, stem)
                     } else {
-                        (stem, stem + BEAMLET_LEN)
+                        (stem, stem + strokes.beam_min_len)
                     };
                     plan.items.push(DisplayItem::beam(
                         ItemKind::Beam,
                         staff_x(events[index].0, x1, mag),
-                        system_y + beam_y(x1) + offset - BEAM_WIDTH / 2,
+                        system_y + beam_y(x1) + offset - strokes.beam_width / 2,
                         staff_x(events[index].0, x2, mag),
-                        system_y + beam_y(x2) + offset - BEAM_WIDTH / 2,
-                        BEAM_WIDTH,
+                        system_y + beam_y(x2) + offset - strokes.beam_width / 2,
+                        strokes.beam_width,
                     ));
                     run.clear();
                     return;
@@ -2117,10 +2124,10 @@ fn plan_beams(
                 plan.items.push(DisplayItem::beam(
                     ItemKind::Beam,
                     staff_x(events[run[0].1].0, sx, mag),
-                    system_y + beam_y(sx) + offset - BEAM_WIDTH / 2,
+                    system_y + beam_y(sx) + offset - strokes.beam_width / 2,
                     staff_x(events[run.last().unwrap().1].0, ex, mag),
-                    system_y + beam_y(ex) + offset - BEAM_WIDTH / 2,
-                    BEAM_WIDTH,
+                    system_y + beam_y(ex) + offset - strokes.beam_width / 2,
+                    strokes.beam_width,
                 ));
                 // // Port of `beamlayout.cpp:1262-1307`: level 0 calls
                 // `extendStem(chord, 0.0)`, so every stem stops on the
@@ -3864,6 +3871,7 @@ pub(crate) fn place_credits(
 /// Ledger lines: // Port of `chordlayout.cpp:1310-1314, 1355-1360, 1394-1419`
 /// — notes outside `[-1, lineBelow+1]` need lines on every even line between
 /// the note and the staff, extended by `ledgerLineLength` on both sides.
+#[allow(clippy::too_many_arguments)] // page geometry: note, position and style
 fn place_ledger_lines(
     out: &mut DisplayList,
     head: &str,
@@ -3872,6 +3880,7 @@ fn place_ledger_lines(
     y: i32,
     own: i32,
     hidden: &[i32],
+    strokes: Strokes,
 ) {
     // `chordlayout.cpp:1363-1419`: the line spans `bboxXShift` to
     // `bboxXShift + headWidth`, i.e. the glyph's ink box, extended on both
@@ -3884,13 +3893,13 @@ fn place_ledger_lines(
     });
     // `chordlayout.cpp` scales the extension by the note's magnitude and
     // `tlayout.cpp:3708` the thickness by the chord's.
-    let thickness = scaled(LEDGER_WIDTH, own);
+    let thickness = scaled(strokes.ledger_width, own);
     for ledger in ledger_lines(line).filter(|ledger| !hidden.contains(ledger)) {
         out.push(DisplayItem::rect(
             ItemKind::LedgerLine,
-            head_x + scaled(left, own) - scaled(LEDGER_EXTENSION, own),
+            head_x + scaled(left, own) - scaled(strokes.ledger_extension, own),
             y + ledger * HALF_SP - thickness / 2,
-            scaled(width + 2 * LEDGER_EXTENSION, own),
+            scaled(width + 2 * strokes.ledger_extension, own),
             thickness,
         ));
     }
@@ -4033,7 +4042,16 @@ fn place_chord(
         if !note.hidden {
             push_path(out, ItemKind::Notehead, note.head, head_x, ny, own);
         }
-        place_ledger_lines(out, note.head, head_x, note.line, y, own, &hidden_ledgers);
+        place_ledger_lines(
+            out,
+            note.head,
+            head_x,
+            note.line,
+            y,
+            own,
+            &hidden_ledgers,
+            spec.strokes,
+        );
 
         // Dots: // Port of `chordlayout.cpp:2490-2564` (`placeDots`): the
         // line offset was resolved from the note's voice and its dotted
@@ -6810,6 +6828,7 @@ pub fn build_page_with_skylines(
                     mag: staff_mag,
                     open_end: open_ends.end,
                     continuation: open_ends.start,
+                    strokes: spec.strokes,
                 },
                 &mut glissandos,
             );
@@ -9888,7 +9907,7 @@ mod tests {
         let Geometry::Beam { y1, y2, width, .. } = beam.geometry else {
             panic!("beam must be a slanted rectangle");
         };
-        assert_eq!(width, BEAM_WIDTH);
+        assert_eq!(width, Strokes::default().beam_width);
         // The notes are level, so the beam is horizontal and sits above the
         // staff (up stem) with its centre on the stem tips.
         assert_eq!(y1, y2);
@@ -9902,7 +9921,7 @@ mod tests {
             let Geometry::Rect { y, h, .. } = stem.geometry else {
                 panic!("stem must be a rectangle");
             };
-            assert_eq!(y, y1 + BEAM_WIDTH / 2);
+            assert_eq!(y, y1 + Strokes::default().beam_width / 2);
             assert!(h > 0);
         }
         // The slur anchor needs the ends of the drawn beam (`slurPos`,

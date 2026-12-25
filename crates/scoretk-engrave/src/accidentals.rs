@@ -41,7 +41,7 @@ use crate::accidental_glyph::{self, AccidentalBracket};
 use crate::atoms::ChordAtom;
 use crate::layout::{staff_len, stem_anchor_offset};
 use crate::strokes::Strokes;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
+use crate::style::{HALF_SP, SP};
 
 // Hardcoded engraving parameters (`accidentalslayout.cpp:55-66`).
 const VERTICAL_ACC_TO_ACC: i32 = SP * 15 / 100;
@@ -291,11 +291,11 @@ fn chords_shape(chords: &[(i32, &ChordAtom)], strokes: Strokes) -> Vec<Element> 
             let bbox = glyph_box(note.head);
             let head_w = bbox.right - bbox.left;
             let head_left = staff_len(bbox.left, mag);
-            let thickness = staff_len(LEDGER_WIDTH, mag);
+            let thickness = staff_len(strokes.ledger_width, mag);
             for line in crate::grace::ledger_lines(note.line) {
                 let y = line * HALF_SP;
-                let left = x - staff_len(LEDGER_EXTENSION, mag);
-                let width = staff_len(head_w + 2 * LEDGER_EXTENSION, mag);
+                let left = x - staff_len(strokes.ledger_extension, mag);
+                let width = staff_len(head_w + 2 * strokes.ledger_extension, mag);
                 shape.push(Element {
                     item: Item::Ledger,
                     rect: Rect::new(left, y - thickness / 2, left + width, y + thickness / 2),

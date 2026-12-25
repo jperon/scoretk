@@ -32,7 +32,7 @@ use scoretk_smufl::{anchor, glyph, glyph_index, units_to_fixed};
 use crate::atoms::{flag_name, has_stem, Atom};
 use crate::curves::isqrt;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
-use crate::layout::{staff_len, BEAM_DIST, BEAM_WIDTH};
+use crate::layout::{staff_len, BEAM_DIST};
 use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
 
@@ -251,6 +251,7 @@ pub(crate) fn pair_strokes(
     y2: i32,
     up: bool,
     count: u8,
+    strokes: Strokes,
 ) -> impl Iterator<Item = Stroke> {
     // `stemGapSp` 1 sp, down to 0.4 sp on a short tremolo.
     let short = 3 * SP / 5 - (x2 - x1 - 2 * SP);
@@ -268,7 +269,7 @@ pub(crate) fn pair_strokes(
         dy.abs()
     };
     let square = (dx * dx + held * held) as u64;
-    let width = (i64::from(BEAM_WIDTH) * isqrt(square) as i64 / dx) as i32;
+    let width = (i64::from(strokes.beam_width) * isqrt(square) as i64 / dx) as i32;
     (0..i32::from(count)).map(move |level| {
         let offset = if up { level } else { -level } * BEAM_DIST;
         Stroke {

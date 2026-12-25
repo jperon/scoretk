@@ -35,7 +35,7 @@ use crate::atoms::{Atom, ChordAtom};
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::layout::staff_len;
 use crate::strokes::Strokes;
-use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, LEDGER_EXTENSION, SP};
+use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, SP};
 
 /// `arpeggioNoteDistance` 0.4 sp (`styledef.cpp:551`).
 const NOTE_DISTANCE: i32 = 410;
@@ -253,7 +253,7 @@ fn layout(
         ledger(leftmost.1)
     };
     let mut gap = if on_ledger {
-        LEDGER_DISTANCE + LEDGER_EXTENSION
+        LEDGER_DISTANCE + strokes.ledger_extension
     } else {
         NOTE_DISTANCE
     };

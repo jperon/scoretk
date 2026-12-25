@@ -18,23 +18,31 @@
 //! Stroke widths and beam lengths read from the score style: a 3.x file, a
 //! 4.x file, an explicit `<Style>` value and a reduced staff.
 
-use scoretk_core::model::Score;
+use scoretk_core::model::{
+    BeamMode, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, DurationType, Fraction,
+    Measure, Note, Part, Score, Segment, SegmentItem, SegmentType, Staff, StemDirection, TimeSig,
+    Track,
+};
 use scoretk_engrave::strokes::Strokes;
 use scoretk_engrave::{DisplayList, EngraveOptions, Engraver, Geometry, ItemKind, SP};
 use scoretk_musescore_import::{read::read_score, MsczContainer};
 
-fn score(version: &str, style: &str) -> Score {
+fn score_note(version: &str, style: &str, pitch: u8) -> Score {
     let mscx = format!(
         r#"<museScore version="{version}"><Score>{style}
         <Part><Staff id="1"/></Part>
         <Staff id="1"><Measure><voice><Chord>
           <durationType>quarter</durationType>
-          <Note><pitch>67</pitch></Note>
+          <Note><pitch>{pitch}</pitch></Note>
         </Chord></voice></Measure></Staff>
         </Score></museScore>"#
     );
     let container = MsczContainer::from_bytes(mscx.as_bytes()).expect("container");
     read_score(&container).expect("score")
+}
+
+fn score(version: &str, style: &str) -> Score {
+    score_note(version, style, 67)
 }
 
 fn render(score: &Score, options: &EngraveOptions) -> DisplayList {
@@ -125,4 +133,123 @@ fn a_reduced_staff_scales_the_stroke_widths() {
     assert!((i64::from(stem_rect(&list).1) - expected_stem).abs() <= 1);
     assert!((i64::from(staff_line_height(&list)) - expected_line).abs() <= 1);
     assert!((stem_rect(&list).0 + stem_rect(&list).1 - head_right(&list)).abs() <= 1);
+}
+
+fn ledger_rect(list: &DisplayList) -> (i32, i32) {
+    list.items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Rect { w, h, .. } if item.kind == ItemKind::LedgerLine => Some((w, h)),
+            _ => None,
+        })
+        .expect("ledger line")
+}
+
+fn notehead_width(list: &DisplayList) -> i32 {
+    let (left, _, right, _) = list
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::Notehead)
+        .and_then(|item| item.bbox(list))
+        .expect("notehead");
+    right - left
+}
+
+#[test]
+fn ledger_line_width_and_extension_follow_the_style() {
+    // C6 needs ledger lines in treble clef.
+    let legacy = score_note("3.01", "", 84);
+    let modern = score_note("4.00", "", 84);
+    let legacy_list = render(&legacy, &EngraveOptions::default());
+    let modern_list = render(&modern, &EngraveOptions::default());
+    let legacy_strokes = Strokes::from_style(&legacy.engraving.style);
+    let modern_strokes = Strokes::from_style(&modern.engraving.style);
+    assert_eq!(
+        legacy_strokes.ledger_extension,
+        (0.38 * f64::from(SP)).round() as i32
+    );
+    assert_eq!(
+        modern_strokes.ledger_extension,
+        (0.33 * f64::from(SP)).round() as i32
+    );
+    let (legacy_w, legacy_h) = ledger_rect(&legacy_list);
+    let (modern_w, modern_h) = ledger_rect(&modern_list);
+    let head = notehead_width(&modern_list);
+    assert_eq!(legacy_h, legacy_strokes.ledger_width);
+    assert_eq!(modern_h, modern_strokes.ledger_width);
+    assert_eq!(modern_w, head + 2 * modern_strokes.ledger_extension);
+    assert_eq!(legacy_w, head + 2 * legacy_strokes.ledger_extension);
+
+    let explicit = score_note(
+        "3.01",
+        "<Style><ledgerLineWidth>0.2</ledgerLineWidth>\
+         <ledgerLineLength>0.5</ledgerLineLength></Style>",
+        84,
+    );
+    let explicit_list = render(&explicit, &EngraveOptions::default());
+    let explicit_strokes = Strokes::from_style(&explicit.engraving.style);
+    let (width, height) = ledger_rect(&explicit_list);
+    assert_eq!(height, (0.2 * f64::from(SP)).round() as i32);
+    assert_eq!(width, head + 2 * explicit_strokes.ledger_extension);
+}
+
+fn beamed_score() -> Score {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Voice", "V."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 1));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(
+        Track::from_raw(0),
+        SegmentItem::Clef(Clef::new(ClefType::G)),
+    );
+    measure.add_segment(clef);
+    let mut time = Segment::new(SegmentType::TimeSig, Fraction::ZERO, 1);
+    time.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
+    measure.add_segment(time);
+    let mut tick = Fraction::ZERO;
+    for kind in [
+        DurationType::Eighth,
+        DurationType::Sixteenth,
+        DurationType::Eighth,
+    ] {
+        let duration = Duration::with_dots(kind, 0);
+        let note = score.add_note(Note::new(67, 4));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut rest = ChordRest::chord(duration);
+        rest.kind = ChordRestKind::Chord(chord);
+        rest.engraving.beam_mode = BeamMode::Auto;
+        rest.engraving.beam_direction = Some(StemDirection::Up);
+        let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
+        segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(rest));
+        measure.add_segment(segment);
+        tick += duration.ticks();
+    }
+    score.add_measure(measure);
+    score
+}
+
+#[test]
+fn beam_width_and_beamlet_length_follow_the_style() {
+    let mut score = beamed_score();
+    score.engraving.style.beam_width_sp = 0.6;
+    score.engraving.style.beam_min_len_sp = 1.5;
+    let list = render(&score, &EngraveOptions::default());
+    let beams: Vec<(i32, i32, i32)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item.geometry {
+            Geometry::Beam { x1, x2, width, .. } => Some(((x2 - x1).abs(), width, 0)),
+            _ => None,
+        })
+        .collect();
+    let width = (0.6 * f64::from(SP)).round() as i32;
+    let beamlet = (1.5 * f64::from(SP)).round() as i32;
+    assert!(!beams.is_empty(), "the beamed group draws a beam");
+    assert!(beams.iter().all(|&(_, w, _)| w == width), "{beams:?}");
+    assert!(
+        beams.iter().any(|&(len, _, _)| (len - beamlet).abs() <= 1),
+        "a beamlet of beamMinLen: {beams:?}"
+    );
 }

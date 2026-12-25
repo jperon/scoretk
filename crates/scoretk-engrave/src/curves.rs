@@ -41,7 +41,6 @@ use crate::articulations::EventSigns;
 use crate::atoms::{Atom, AtomKind, MeasureAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
-use crate::layout::BEAM_WIDTH;
 use crate::slur_direction::{cross_beamed, slur_up, SlurEnd};
 use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
@@ -990,9 +989,9 @@ fn resolve(
                             };
                             let y = tip
                                 + if up {
-                                    -(BEAM_WIDTH / 2 + BEAM_CLEARANCE)
+                                    -(strokes.beam_width / 2 + BEAM_CLEARANCE)
                                 } else {
-                                    BEAM_WIDTH / 2 + BEAM_CLEARANCE
+                                    strokes.beam_width / 2 + BEAM_CLEARANCE
                                 };
                             return Some((x, y));
                         }
@@ -1322,7 +1321,7 @@ mod tests {
         let beamed = [Some((true, false)), Some((false, true))];
         let path = slur_path(m, &events, &stems, &beamed);
         let tip = 1000 + 4 * HALF_SP - 3072;
-        let clear = BEAM_WIDTH / 2 + BEAM_CLEARANCE;
+        let clear = Strokes::default().beam_width / 2 + BEAM_CLEARANCE;
         assert_eq!(path.start.1, tip - clear);
         assert_eq!(path.end.1, tip - clear);
         let stem = 100 + head_width("noteheadBlack") - Strokes::default().stem_width / 2;
@@ -1335,7 +1334,7 @@ mod tests {
             stem + 2400 - Strokes::default().stem_width / 2 - BEAM_ANCHOR_INSET
         );
         // The curve stays above the beam between the anchors.
-        let beam_top = tip - BEAM_WIDTH / 2;
+        let beam_top = tip - Strokes::default().beam_width / 2;
         for x in [path.start.0 + SP, path.start.0 + 2 * SP, path.end.0 - SP] {
             let y = cubic_y_at(
                 path.start,

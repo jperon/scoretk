@@ -41,11 +41,11 @@ use crate::accidentals::{glyph_box, head_offsets};
 use crate::atoms::{self, Atom, AtomKind, MeasureAtom};
 use crate::cross_staff;
 use crate::grace::{intrinsic_mag, ledger_lines};
-use crate::layout::{beam_stem_x, calc_beam_breaks, staff_len, BEAMLET_LEN};
+use crate::layout::{beam_stem_x, calc_beam_breaks, staff_len};
 use crate::spacing::{min_shape_distance, Shape, ShapeKind};
 use crate::staffs::StaffInfo;
 use crate::strokes::Strokes;
-use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
+use crate::style::{HALF_SP, SP};
 
 /// `HorizontalSpacing::CrossBeamSpacing` (`horizontalspacing.h:97-105`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,7 +85,7 @@ impl CrossBeamParams {
             min_note_distance: (style.min_note_distance_sp * SP as f64) as i32,
             stem_stem_padding: SP * 85 / 100,
             beam_beam_padding: SP * 35 / 100,
-            beam_min_len: BEAMLET_LEN,
+            beam_min_len: strokes.beam_min_len,
         }
     }
 }
@@ -450,10 +450,10 @@ fn event_shape(event: &Atom, offset: i32, bracket_padding: i32, strokes: Strokes
                 for ledger in ledger_lines(note.line) {
                     let ly = ledger * HALF_SP;
                     shape.push((
-                        left - LEDGER_EXTENSION,
-                        right + LEDGER_EXTENSION,
-                        ly - LEDGER_WIDTH / 2,
-                        ly + LEDGER_WIDTH / 2,
+                        left - strokes.ledger_extension,
+                        right + strokes.ledger_extension,
+                        ly - strokes.ledger_width / 2,
+                        ly + strokes.ledger_width / 2,
                         ShapeKind::Ledger,
                     ));
                 }
