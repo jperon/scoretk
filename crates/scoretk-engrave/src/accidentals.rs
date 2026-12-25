@@ -337,11 +337,7 @@ fn chords_shape(chords: &[(i32, &ChordAtom)], strokes: Strokes) -> Vec<Element> 
             );
         let left = chord_x + stem_left_offset;
         let y = anchor.line * HALF_SP;
-        let near = y + if mag < 1024 {
-            crate::layout::small_stem_anchor_offset(anchor.head, up, mag)
-        } else {
-            staff_len(stem_anchor_offset(anchor.head, up), mag)
-        };
+        let near = y + stem_anchor_offset(anchor.head, up, mag);
         let far = if up {
             y - chord.stem_len
         } else {

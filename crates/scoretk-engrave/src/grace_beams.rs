@@ -142,7 +142,10 @@ fn default_length(top: i32, bottom: i32, head: &str, up: bool, beams: i32) -> i3
             3 => 2,
             _ => (beams - 3) * 3,
         };
-    let anchor = (stem_anchor_offset(head, up).abs() * 4 / SP).max(0);
+    // `stemlayout.cpp:67-69`: `extraHeight` is the far note's SMuFL anchor
+    // divided by the chord's intrinsic magnitude, so in quarter spaces it is
+    // the raw anchor at magnitude 1.
+    let anchor = (stem_anchor_offset(head, up, 1024).abs() * 4 / SP).max(0);
     let shortest = 10 + anchor;
     let end = if up {
         top * 2 - default
@@ -397,8 +400,7 @@ pub(crate) fn plan(
         let required = (minimum * GRACE_MAG + 512) / 1024;
         let default = anchor(member);
         let far_note = if up { member.bottom } else { member.top };
-        let note_anchor =
-            far_note * HALF_SP + scaled(stem_anchor_offset(member.head, up), GRACE_MAG);
+        let note_anchor = far_note * HALF_SP + stem_anchor_offset(member.head, up, GRACE_MAG);
         let x = member.stem_left + stem_width / 2;
         let tolerance = -side * strokes.beam_width / 4;
         loop {

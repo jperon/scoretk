@@ -348,11 +348,7 @@ fn chord_geometry(
     } else {
         -head_left + scaled(strokes.stem_left(anchor_x, up), mag)
     };
-    let anchor_y = if mag < 1024 {
-        crate::layout::small_stem_anchor_offset(head_name, up, mag)
-    } else {
-        scaled(crate::layout::stem_anchor_offset(head_name, up), mag)
-    };
+    let anchor_y = crate::layout::stem_anchor_offset(head_name, up, mag);
     let y_anchor = (if up { bottom } else { top }) * HALF_SP;
     let (first_y, second_y) = if up {
         (y_anchor - chord.stem_len, y_anchor + anchor_y)

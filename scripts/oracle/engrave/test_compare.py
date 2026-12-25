@@ -262,6 +262,25 @@ def measure(reference: str, ours: str) -> dict:
         return compare_signs(paths[:1], paths[1:])
 
 
+class StemPairingTest(unittest.TestCase):
+    def test_same_height_stems_are_paired_by_both_axes(self) -> None:
+        # Two stems share a centre y but have different lengths, and each
+        # side lists them in a different order. Pairing by y alone swaps
+        # them and reports both lengths as wrong; pairing by both axes
+        # matches each stem with itself.
+        def stem(x: float, length: float) -> str:
+            return (
+                f'<rect class="Stem" x="{x - 1}" y="{20 - length / 2}" '
+                f'width="2" height="{length}" />'
+            )
+
+        reference = svg_with_body(stem(100, 40) + stem(200, 20))
+        ours = svg_with_body(stem(200, 20) + stem(100, 40))
+        result = compare_svgs(reference, ours)
+        self.assertEqual(result["matched_stems"], 2)
+        self.assertEqual(result["stem_length"], 1.0)
+
+
 class SignBoxTest(unittest.TestCase):
     def box(self, element: str) -> tuple:
         return element_box(ET.fromstring(element))
