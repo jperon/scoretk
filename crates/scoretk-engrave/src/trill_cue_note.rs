@@ -729,6 +729,7 @@ pub(crate) fn layout_cue(
             spelling: (cue.tpc, cue.pitch),
             id: crate::identity::NoteIdentity::default(),
             hidden: false,
+            dot_offset: 0,
         };
         let chord = ChordAtom {
             duration: 2,
@@ -794,8 +795,15 @@ pub(crate) fn layout_cue(
 /// Ink boxes of a rest as horizontal spacing sees it (`Rest::shape()` /
 /// `RestLayout::fillShape`, `restlayout.cpp:652-672`), relative to the staff
 /// top and the rest segment's origin.
-pub(crate) fn rest_shape(event: &Atom, offset_voices: bool, voice: u8) -> Vec<Shape> {
-    crate::rests::shape_boxes(event, 0, 0, offset_voices)
+pub(crate) fn rest_shape(
+    event: &Atom,
+    offset_voices: bool,
+    voice: u8,
+    style: &StyleSettings,
+) -> Vec<Shape> {
+    let dot_note = (style.dot_note_distance_sp * f64::from(SP)) as i32;
+    let dot_dot = (style.dot_dot_distance_sp * f64::from(SP)) as i32;
+    crate::rests::shape_boxes(event, 0, 0, offset_voices, dot_note, dot_dot)
         .into_iter()
         .map(|(x0, y0, x1, y1)| Shape {
             kind: ShapeKind::Rest,

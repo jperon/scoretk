@@ -292,7 +292,12 @@ fn collect_systems_leading(
             let proj_stretch_sum = stretch_sum + spring;
             let proj_available = printable - proj_fixed_extra - proj_minimum_sum - tail;
             let last_measure = first + count == atoms.len() - 1;
-            let squeezable = last_measure
+            // Screen and host-size pages keep the historical squeeze; print
+            // pages follow MuseScore (`systemlayout.cpp:206`): cut as soon as
+            // the width exceeds, never compress the last measure into the
+            // previous system.
+            let squeezable = spec.squeeze_last_measure
+                && last_measure
                 && proj_available >= 0
                 && proj_stretch_sum > 0
                 && proj_available * 1024 / proj_stretch_sum >= SQUEEZE_FLOOR;
@@ -1138,6 +1143,7 @@ mod tests {
                             accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
+                            dot_offset: 0,
                         }],
                         shared_head: false,
                     }),

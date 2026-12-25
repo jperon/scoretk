@@ -543,10 +543,11 @@ fn draw(out: &mut DisplayList, half: &Half, segment: Segment, em: i32) {
     };
     let baseline = -(descender + staff_len(raise, half.mag));
     let mut pen = (length - (right - left)) / 2;
+    let mut first = true;
     for codepoint in text.chars().filter_map(|c| u16::try_from(c).ok()) {
         // The glyphs stay upright, on a slanted baseline.
         let (tx, ty) = at(pen, baseline);
-        out.push(DisplayItem::text_styled(
+        let mut item = DisplayItem::text_styled(
             ItemKind::GlissandoSegment,
             codepoint,
             tx,
@@ -554,7 +555,12 @@ fn draw(out: &mut DisplayList, half: &Half, segment: Segment, em: i32) {
             em,
             false,
             true,
-        ));
+        );
+        if first {
+            item.text_fragment_start = true;
+            first = false;
+        }
+        out.push(item);
         pen += text_run_width(text_of(codepoint).as_str(), em, false, true);
     }
 }

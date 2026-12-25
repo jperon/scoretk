@@ -311,8 +311,9 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
     let mut pen = center - (left + right) / 2;
     out.set_measure(event.measure, context.part);
     out.set_note(Some(note.id));
+    let mut first = true;
     for codepoint in text.chars().filter_map(|c| u16::try_from(c).ok()) {
-        out.push(DisplayItem::text_styled(
+        let mut item = DisplayItem::text_styled(
             ItemKind::Fingering,
             codepoint,
             pen,
@@ -320,7 +321,12 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
             em,
             false,
             false,
-        ));
+        );
+        if first {
+            item.text_fragment_start = true;
+            first = false;
+        }
+        out.push(item);
         pen += text_advance(codepoint, em_x, false, false);
     }
     out.set_note(None);

@@ -592,14 +592,20 @@ pub(crate) fn emit_at_baseline<F>(
         let advance_em = staff_len(run.em.max(1), mag).max(1);
         let mut pen = pen_start + placed.x;
         let start = pen;
+        let mut first = true;
         for character in run.text.chars() {
             let Some(codepoint) = u16::try_from(character).ok() else {
                 continue;
             };
             if text_glyph(codepoint, run.bold, run.italic).is_some() {
-                push(DisplayItem::text_styled(
+                let mut item = DisplayItem::text_styled(
                     kind, codepoint, pen, baseline, run.em, run.bold, run.italic,
-                ));
+                );
+                if first {
+                    item.text_fragment_start = true;
+                    first = false;
+                }
+                push(item);
             }
             pen += text_advance(codepoint, advance_em, run.bold, run.italic);
         }

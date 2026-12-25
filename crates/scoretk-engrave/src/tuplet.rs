@@ -854,6 +854,13 @@ fn layout_tuplet(
         crate::tuplet_autoplace::autoplace(
             out, item_start, is_up, &bracket_l, &bracket_r, l1, staff_y, mag, horizon,
         );
+    } else {
+        // `Autoplace::autoplaceMeasureElement` (`autoplace.cpp:136-198`)
+        // wraps the skyline add in `if (item->autoplace())`: the drawn ink
+        // of a n-olet with `<autoplace>0` stays out of every later skyline.
+        for item in &mut out.items[item_start..] {
+            item.skyline_ignored = true;
+        }
     }
 }
 
@@ -914,13 +921,14 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
     }
     let baseline = cy - (top + bottom) / 2;
     let mut pen = cx - (left + right) / 2;
+    let mut first = true;
     for character in text.chars() {
         let Ok(codepoint) = u16::try_from(character) else {
             continue;
         };
         if text_glyph(codepoint, false, true).is_some() {
             // `tupletFontStyle` is italic (`styledef.cpp:731`).
-            out.push(DisplayItem::text_styled(
+            let mut item = DisplayItem::text_styled(
                 ItemKind::Tuplet,
                 codepoint,
                 pen,
@@ -928,7 +936,12 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
                 em,
                 false,
                 true,
-            ));
+            );
+            if first {
+                item.text_fragment_start = true;
+                first = false;
+            }
+            out.push(item);
         }
         pen += text_advance(codepoint, advance_em, false, true);
     }
@@ -1001,6 +1014,7 @@ mod tests {
                 accidental_bracket: Default::default(),
                 accidental_x: None,
                 id: NoteIdentity::default(),
+                dot_offset: 0,
             }],
             shared_head: false,
         });

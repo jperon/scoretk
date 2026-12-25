@@ -400,6 +400,14 @@ pub struct StyleSettings {
     /// `systemFrameDistance`: the default gap above a vertical frame
     /// (`styledef.cpp:139`, `box.cpp:51`).
     pub system_frame_distance_sp: f64,
+    /// Clearance between a system and a following vertical frame
+    /// (`paddingToNotationAbove`, `styledef.cpp:141`, 2 sp in 4.7.4; 0 in
+    /// files older than 4.60, measured).
+    pub padding_to_notation_above_sp: f64,
+    /// Clearance between a vertical frame and the following system
+    /// (`paddingToNotationBelow`, `styledef.cpp:142`, 2 sp in 4.7.4; 0 in
+    /// files older than 4.60, measured).
+    pub padding_to_notation_below_sp: f64,
     /// Gap between an instrument name and the staff (`Sid::instrumentNameOffset`).
     pub instrument_name_offset_sp: f64,
     /// Font sizes of the long and short instrument names
@@ -783,6 +791,8 @@ impl StyleSettings {
             staff_lower_border_sp: 7.0,
             frame_system_distance_sp: 7.0,
             system_frame_distance_sp: 7.0,
+            padding_to_notation_above_sp: 2.0,
+            padding_to_notation_below_sp: 2.0,
             instrument_name_offset_sp: 1.0,
             long_instrument_font_size: 10.0,
             short_instrument_font_size: 10.0,
@@ -1030,6 +1040,12 @@ impl StyleSettings {
             "staffLowerBorder" => Self::set_positive(&mut self.staff_lower_border_sp, value),
             "systemFrameDistance" => Self::set_number(&mut self.system_frame_distance_sp, value),
             "frameSystemDistance" => Self::set_positive(&mut self.frame_system_distance_sp, value),
+            "paddingToNotationAbove" => {
+                Self::set_number(&mut self.padding_to_notation_above_sp, value);
+            }
+            "paddingToNotationBelow" => {
+                Self::set_number(&mut self.padding_to_notation_below_sp, value);
+            }
             "instrumentNameOffset" => {
                 Self::set_positive(&mut self.instrument_name_offset_sp, value);
             }

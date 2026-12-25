@@ -42,9 +42,10 @@ use scoretk_core::model::{Placement, Score, SegmentType, SpannerType, Tick};
 
 use crate::atoms::MeasureAtom;
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
+use crate::folded_line_ends::hairpin_end_anchor;
 use crate::folded_measures::{
-    atom_containing, atom_covers_span, atom_ending_at_tick, begins_on_system, ends_on_system,
-    folded_chord_anchor, segment_before_anchor,
+    atom_containing, atom_covers_span, atom_ending_at_tick, atom_last_measure, begins_on_system,
+    ends_on_system, folded_chord_anchor, is_folded, segment_before_anchor,
 };
 use crate::hairpin_lines::HairpinLine;
 use crate::hairpin_text::{HairpinText, WedgeTexts};
@@ -134,6 +135,9 @@ pub struct HairpinAtom {
     /// (`findStartDynamicOrExpression`, `findEndDynamicOrExpression`).
     pub snap_start: Option<(usize, u16)>,
     pub snap_end: Option<(usize, u16)>,
+    /// The end is the first chord/rest of the atom following a folded
+    /// multi-measure rest (`Hairpin::linePos`, `dom/hairpin.cpp:802-825`).
+    pub folded_mmrest_end: bool,
 }
 
 impl HairpinAtom {
@@ -171,9 +175,12 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
         let Some(start) = start_anchor_in(score, atoms, spanner.start.tick) else {
             continue;
         };
-        let Some(end) = end_anchor_in(score, atoms, spanner.end.tick) else {
+        let Some(end) = hairpin_end_anchor(score, atoms, spanner.start.tick, spanner.end.tick)
+        else {
             continue;
         };
+        let folded_mmrest_end = atom_ending_at_tick(atoms, score, spanner.end.tick)
+            .is_some_and(|index| is_folded(&atoms[index]));
         let hairpin = HairpinAtom {
             id,
             crescendo: kind == scoretk_core::model::HairpinType::Crescendo,
@@ -188,6 +195,7 @@ pub(crate) fn attach(score: &Score, staff: usize, atoms: &mut [MeasureAtom]) {
             snap_end: (spanner.end.tick != spanner.start.tick)
                 .then(|| segment_at(score, spanner.end.tick))
                 .flatten(),
+            folded_mmrest_end,
         };
         id += 1;
         for atom in atoms.iter_mut() {
@@ -285,11 +293,10 @@ fn segment_at(score: &Score, tick: Tick) -> Option<(usize, u16)> {
         .then_some((anchor.measure, segment))
 }
 
-/// `Hairpin::linePos(Grip::END)` (`hairpin.cpp:802-825`): a hairpin ending
-/// on a measure boundary ends on the bar line before it. An end inside a
-/// folded rest resolves like `Spanner::endSegment` (`dom/spanner.cpp:1101-
-/// 1130`) to the folded measure's first rest, but only at the end of the
-/// displayed atom, not at an interior source-measure boundary.
+/// Legacy end anchor (`Hairpin::linePos`, `hairpin.cpp:802-825`) kept as the
+/// fallback of the per-family resolvers in [`crate::folded_line_ends`]: a
+/// line ending on a measure boundary ends on the bar line before it; an end
+/// inside a folded rest resolves to the folded measure's first rest.
 pub(crate) fn end_anchor_in(
     score: &Score,
     atoms: &[MeasureAtom],
@@ -418,13 +425,35 @@ pub(crate) fn place_system(
             break;
         };
         let begins = begins_on_system(first, hairpin.start.measure);
-        let ends = ends_on_system(last, hairpin.end.measure);
+        // The folded multi-measure rest ends this system while the resolved
+        // end anchor (first chord/rest of the next atom) lies on the next
+        // system. Measured against MuseScore 4.7.4: the single segment stays
+        // on the system of the folded rest (`layoutSystemSLine` uses SINGLE
+        // when `tick2() == etick`, `tlayout.cpp:6599-6617`), with the
+        // one-spatium minimum of the wedge (`layoutHairpinSegment`), and
+        // nothing is drawn on the following system (`:6662-6670` with
+        // `len = max(0, p2.x - x1) <= 0`).
+        let cross_mm_end = hairpin.folded_mmrest_end
+            && hairpin.end.segment.is_some()
+            && is_folded(last)
+            && atom_last_measure(last).saturating_add(1) == hairpin.end.measure
+            && !ends_on_system(last, hairpin.end.measure);
+        if hairpin.folded_mmrest_end
+            && !begins
+            && hairpin.end.segment.is_some()
+            && hairpin.end.measure == first.ordinal
+        {
+            continue;
+        }
+        let ends = ends_on_system(last, hairpin.end.measure) || cross_mm_end;
         let x = if begins {
             page.x(hairpin.start)
         } else {
             Some(page.continuation_x)
         };
-        let end = if ends {
+        let end = if cross_mm_end {
+            x
+        } else if ends {
             page.end_x(hairpin.end)
         } else {
             Some(page.open_end_x())

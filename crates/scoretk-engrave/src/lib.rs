@@ -70,16 +70,20 @@ mod clef;
 mod clef_spacing;
 pub mod courtesy;
 mod credits;
+mod cross_beam_spacing;
 mod cross_staff;
 mod curve_shape;
 pub mod curves;
 pub mod decor;
 mod direction_offset;
 pub mod display;
+mod dot_position;
 mod dynamic_text;
 mod figured_bass;
 mod fingerings;
+mod folded_line_ends;
 mod folded_measures;
+mod frame_margins;
 mod frames;
 mod glissandos;
 mod grace;
@@ -103,6 +107,7 @@ pub mod lines;
 pub mod lyrics_audit;
 mod measure_number;
 mod measure_number_barline;
+mod measure_number_placement;
 mod measure_repeat;
 mod mmrest_timesig;
 pub mod notehead;
@@ -127,6 +132,7 @@ mod start_repeat;
 pub mod style;
 mod system_header;
 mod text_lines;
+pub mod text_shape;
 mod tie_direction;
 mod timesig;
 mod timetick;
@@ -147,6 +153,7 @@ pub use atoms::{Atom, AtomKind, BarCode, ChordAtom, MeasureAtom, NoteAtom};
 pub use barline_types::BarSpan;
 pub use breaking::SystemPlan;
 pub use display::{DisplayItem, DisplayList, Geometry, ItemKind};
+pub use frame_margins::FrameMargins;
 pub use identity::{GraceIdentity, NoteIdentity, NoteSourceRange, SourceRef};
 pub use layout::PageSpec;
 pub use layout_data::{BBox, MeasureLayout, NoteLayout, PageLayout, SystemLayout};
@@ -341,19 +348,6 @@ impl Engraver {
         let skylines =
             layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits, &canonical_pages);
         vertical::apply_skylines(&mut systems, &skylines, &staffs, &spec);
-        if !spec.vertical_frames.is_empty() {
-            let mut below = spec.clone();
-            below.frame_skyline = true;
-            let skylines = layout::all_skylines(
-                &atoms,
-                &below,
-                &systems,
-                &staffs,
-                &credits,
-                &canonical_pages,
-            );
-            vertical_frames::set_min_tops(&mut systems, &spec, &skylines, &canonical_pages);
-        }
         breaking::repaginate(&mut systems, &spec);
         if spec.header_footer.is_some() {
             for _ in 0..3 {

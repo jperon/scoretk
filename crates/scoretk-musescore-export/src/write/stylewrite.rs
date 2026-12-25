@@ -289,6 +289,19 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.frame_system_distance_sp,
         defaults.frame_system_distance_sp,
     );
+    // `styledef.cpp:141-142`.
+    number_if_changed(
+        xml,
+        "paddingToNotationAbove",
+        style.padding_to_notation_above_sp,
+        defaults.padding_to_notation_above_sp,
+    );
+    number_if_changed(
+        xml,
+        "paddingToNotationBelow",
+        style.padding_to_notation_below_sp,
+        defaults.padding_to_notation_below_sp,
+    );
     number_if_changed(
         xml,
         "minMeasureWidth",
