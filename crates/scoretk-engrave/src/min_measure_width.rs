@@ -198,8 +198,12 @@ pub(crate) fn info_for(
                     .as_ref()
                     .is_some_and(|chord| chord.notes.iter().any(|note| note.accidental.is_some()))
             });
-            let parts =
-                crate::clef_spacing::following_left_parts(&seg_events, 0, bracket_padding, strokes);
+            let parts = crate::right_aligned::following_left_parts(
+                &seg_events,
+                0,
+                bracket_padding,
+                strokes,
+            );
             if let Some(min_left) = parts.iter().map(|part| part.left).min() {
                 ink_offset = min_left - base;
             }

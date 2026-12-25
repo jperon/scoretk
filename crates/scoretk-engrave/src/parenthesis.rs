@@ -60,6 +60,8 @@ pub(crate) enum ShapeKind {
     KeySig,
     TimeSig,
     ChordLine,
+    Breath,
+    Arpeggio,
 }
 
 /// One rectangle of a chord shape, relative to its chord origin (x) and the
@@ -346,11 +348,7 @@ fn chord_geometry(
     } else {
         -head_left + scaled(strokes.stem_left(anchor_x, up), mag)
     };
-    let anchor_y = if mag < 1024 {
-        crate::layout::small_stem_anchor_offset(head_name, up, mag)
-    } else {
-        scaled(crate::layout::stem_anchor_offset(head_name, up), mag)
-    };
+    let anchor_y = crate::layout::stem_anchor_offset(head_name, up, mag);
     let y_anchor = (if up { bottom } else { top }) * HALF_SP;
     let (first_y, second_y) = if up {
         (y_anchor - chord.stem_len, y_anchor + anchor_y)
@@ -504,7 +502,11 @@ pub(crate) fn external_paren_padding(
             ShapeKind::Note => acc_note.max(35 * SP / 100),
             ShapeKind::Stem | ShapeKind::Rest => min_note,
             // `m_parenAfter` has no HOOK/NOTEDOT/CHORDLINE entry: default 0.1 sp.
-            ShapeKind::Hook | ShapeKind::NoteDot | ShapeKind::ChordLine => SP / 10,
+            ShapeKind::Hook
+            | ShapeKind::NoteDot
+            | ShapeKind::ChordLine
+            | ShapeKind::Breath
+            | ShapeKind::Arpeggio => SP / 10,
             ShapeKind::Parenthesis => min_note / 2,
         }
     } else {
@@ -520,7 +522,7 @@ pub(crate) fn external_paren_padding(
             ShapeKind::Rest => 45 * SP / 100,
             // `m_parenBefore[NOTEDOT]` = 0.35 sp (`paddingtable.cpp:327`).
             ShapeKind::NoteDot => 35 * SP / 100,
-            ShapeKind::ChordLine => SP / 10,
+            ShapeKind::ChordLine | ShapeKind::Breath | ShapeKind::Arpeggio => SP / 10,
             ShapeKind::Parenthesis => min_note / 2,
             ShapeKind::TimeSig => 8 * SP / 10,
         }
@@ -596,7 +598,12 @@ fn padding(
 fn limited(kind: ShapeKind) -> bool {
     matches!(
         kind,
-        ShapeKind::Note | ShapeKind::NoteDot | ShapeKind::Stem | ShapeKind::Rest
+        ShapeKind::Note
+            | ShapeKind::NoteDot
+            | ShapeKind::Stem
+            | ShapeKind::Rest
+            | ShapeKind::ChordLine
+            | ShapeKind::Breath
     )
 }
 
