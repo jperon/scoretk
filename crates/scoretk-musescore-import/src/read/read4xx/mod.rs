@@ -1405,6 +1405,7 @@ impl Reader {
                             placement: text.placement,
                             visible: text.visible,
                             snap_to_dynamics: true,
+                            style_italic: Some(text.style_italic),
                         })
                     } else {
                         Annotation::StaffText(StaffText {
@@ -1412,6 +1413,7 @@ impl Reader {
                             placement: text.placement,
                             visible: text.visible,
                             snap_to_dynamics: true,
+                            style_italic: Some(text.style_italic),
                         })
                     };
                     if old_expression {
@@ -1450,6 +1452,7 @@ impl Reader {
                             visible: text.visible,
                             // `rw/read410/tread.cpp:797-798`.
                             snap_to_dynamics: text_snap_to_dynamics(child),
+                            style_italic: Some(text.style_italic),
                         }),
                     );
                 }
@@ -2681,6 +2684,7 @@ struct ParsedTextBase {
     text: RichText,
     placement: Placement,
     visible: bool,
+    style_italic: bool,
 }
 
 /// `<snapToDynamics>` d'une `<Expression>` (`rw/read410/tread.cpp:797-798`),
@@ -2702,12 +2706,20 @@ fn read_text_base(element: &Element) -> ParsedTextBase {
         .map_or("", |node| node.raw_inner.as_str());
     // Le style fixe le placement et la police de départ (`TextBase`), puis les
     // propriétés `italic`/`bold`/`underline`/`strike` du texte les écrasent.
-    let (style_placement, mut format) = text_style_defaults(
-        element
-            .child("style")
-            .map(Element::text)
-            .unwrap_or_default(),
-    );
+    let style_text = element
+        .child("style")
+        .map(Element::text)
+        .unwrap_or_default();
+    let (style_placement, mut format) = text_style_defaults(style_text);
+    // Base italique du style, avant le balisage `<i>`/`</i>` : une
+    // `<Expression>` sans `<style>` utilise le style Expression (italique,
+    // `expressionFontStyle`, `style/styledef.cpp:1132`), puis `<italic>`
+    // l'écrase (`TextBase::fontStyle`).
+    let mut style_italic = if style_text.trim().is_empty() && element.name == "Expression" {
+        true
+    } else {
+        format.italic
+    };
     for (name, value) in [
         ("bold", &mut format.bold),
         ("italic", &mut format.italic),
@@ -2716,6 +2728,9 @@ fn read_text_base(element: &Element) -> ParsedTextBase {
     ] {
         if let Some(flag) = element.child(name).and_then(Element::int) {
             *value = flag != 0;
+            if name == "italic" {
+                style_italic = flag != 0;
+            }
         }
     }
     if let Some(size) = element
@@ -2735,6 +2750,7 @@ fn read_text_base(element: &Element) -> ParsedTextBase {
             .child("placement")
             .map_or(style_placement, |node| placement(Some(node))),
         visible: visible(element),
+        style_italic,
     }
 }
 

@@ -294,6 +294,11 @@ pub struct StaffText {
     /// with an explicit offset from an old `StaffText` is detached from the
     /// dynamic snapping chain (`dom/expression.cpp:158-163`).
     pub snap_to_dynamics: bool,
+    /// Base italique du style et de la propriété `<italic>`, avant le
+    /// balisage `<i>`/`</i>` : `expressionFontStyle` est italique
+    /// (`style/styledef.cpp:1132`), `staffTextFontStyle` droit (`:1314`).
+    /// `None` pour un texte construit hors d'un lecteur MuseScore.
+    pub style_italic: Option<bool>,
 }
 
 impl StaffText {
@@ -304,6 +309,7 @@ impl StaffText {
             placement: Placement::Above,
             visible: true,
             snap_to_dynamics: true,
+            style_italic: None,
         }
     }
 }

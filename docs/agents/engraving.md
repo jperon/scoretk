@@ -4808,8 +4808,9 @@ Limits:
 - A trill does not stop before a clef or grace notes.
 - Staff texts are placed before these lines; MuseScore places them after ottavas
   and pedals.
-- An `<Expression>` without `<style>` is not set in italics, and a style override
-  of `expressionPlacement` is not applied.
+- An `<Expression>` without `<style>` keeps upright fragment bits in the
+  model (the engraver applies its style face through `style_italic`, § 132),
+  and a style override of `expressionPlacement` is not applied.
 
 ## 71. Cross-staff chords (engrave-cross)
 
@@ -6290,9 +6291,12 @@ conformes à leurs tables.
 measured in italic, and the raster backend and SVG outlines draw that face.
 Italic defaults come from `style/styledef.cpp`: hairpin `:293`, tuplet `:731`,
 dynamics text `:1117`, expression `:1132`, measure number `:1213`, multimeasure
-rest range `:1256`, glissando `:1491`. A segment text is italic when its style
-is Expression or all its non-blank fragments are (`italic_text.rs`), which
-covers `<StaffText><style>expression</style>`.
+rest range `:1256`, glissando `:1491`. A segment text takes the style face
+(`StaffText::style_italic`, `expressionFontStyle` italic, `staffTextFontStyle`
+normal `:1314`), then each fragment's `<i>`/`</i>` decides (`TextFormat::
+italic_explicit`, `rich_text::split_lines`) : `expression-1` measure 4 has
+italic « expr » and upright underlined « text » (`expression-1.ref.musicxml:
+166-167`).
 Text lines take italic from their font or from a wholly italic markup
 (`textLineFontStyle` is normal, `:1452`), and the texts of wedge hairpins from
 their markup fragments (italic by default) or the hairpin's own font; both are
@@ -6302,11 +6306,10 @@ The cap height turning a top anchor into a baseline stays on the upright face:
 italic digits are a few units taller, which gave neighbouring measure numbers
 different baselines.
 
-**Limits.** Mixed rich text (`<i>` on part of a string) is drawn with the face
-of its element style; file overrides of `expressionFontStyle`, and the italic
-bit of the volta, tempo, rehearsal and staff text styles, are not applied; no
-kerning. `tests/corpus/v4/expression-1.mscx` measure 4 (mixed text) stays
-upright.
+**Limits.** Mixed rich text follows each fragment's `<i>`/`</i>` when the
+reader has filled `StaffText::style_italic`; file overrides of
+`expressionFontStyle`, and the italic bit of the volta, tempo, rehearsal and
+staff text styles, are not applied; no kerning.
 
 **Expression size.** `StyleSettings::expression_font_size` is 10 pt
 (`styledef.cpp:1129`), 11 pt for files older than 3.02
@@ -8778,6 +8781,64 @@ départ du soufflet vient de `findStartDynamicOrExpression`
 `hairpins.rs` : le « mf » de `layout_elements` est le `<beginText>` du
 soufflet, pas une `<Dynamic>` ; c'est l'expression du même segment qui sert
 d'élément d'accroche avant le soufflet.
+
+**Visage italique des fragments (correction du test `rich_text`).** Pour
+l'ancien `StaffText` de `expression-1` mesure 4,
+`replaceOldWithNewExpressions` crée une `Expression`, copie seulement le
+balisage (`newExpression->setXmlText(oldExpression->xmlText())`,
+`rw/compat/compatutils.cpp:399`), et `mapPropertiesFromOldExpressions`
+(`dom/expression.cpp:148-170`) ne recopie ni `FONT_STYLE` ni `<italic>`.
+`expressionFontStyle` est italique (`style/styledef.cpp:1132`) : la nouvelle
+`Expression` part donc italique (`TextCursor::init`, `dom/textbase.cpp:
+166-179` ; `createBlocks`, `:1659-1765`). Dans
+`<text><i>expr </i><u>text</u></text>`, `prepareFormat("i")` met l'italique
+puis `prepareFormat("/i")` le retire (`:1771-1785`) : « text » reste droit et
+souligné, ce que confirme la référence (`expression-1.ref.musicxml:166-167` :
+`font-style="italic"` pour « expr », `font-style="normal" underline="1"` pour
+« text »). Vérifié avec `mscore` 4.7.4 : un ancien `StaffText` de style
+Expression portant `<italic>0</italic><text>plain</text>` ressort en
+`<words font-style="italic">plain</words>` — la propriété n'est pas copiée ;
+le droit vient du `</i>` du balisage.
+
+Correction dans le graveur : `TextFormat::italic_explicit`
+(`scoretk-core/src/model/text.rs`) marque l'italique fixé par une balise
+`<i>`/`</i>` ; l'égalité des formats l'ignore, donc ni la fusion des fragments
+ni les exports ne changent. `StaffText::style_italic`
+(`model/annotation.rs`, `Option<bool>`) porte le visage du style après la
+propriété `<italic>` mais avant le balisage : les lecteurs le calculent
+(`expressionFontStyle` italique pour une `<Expression>` sans `<style>`,
+`staffTextFontStyle` droit, `style/styledef.cpp:1132,1314`), et la conversion
+`< 410` le force à `true` pour une ancienne expression (la nouvelle
+`Expression` du C++ ne recopie pas `<italic>`). `rich_text::split_lines` décide
+fragment par fragment : `italic_explicit` donne le format du fragment, sinon
+`format.italic || base.italic` ; `italic_text::drawn_italic` lit
+`style_italic` au lieu de forcer toute `Expression` en italique.
+
+Cas vérifiés (`crates/scoretk-engrave/tests/expression_faces.rs`) :
+
+- `<Expression>` 4.10+ sans `<style>` : fragments inchangés (`italic=false`,
+  export identique), `style_italic=Some(true)` → rendu italique comme
+  MuseScore ;
+- `<Expression><italic>0</italic>` : `style_italic=Some(false)`, fragments
+  droits → rendu droit (auparavant italique à tort ; sonde `mscore` : `<words>`
+  sans `font-style`) ; avec `<i>ital </i><u>upright</u>`, chaque fragment suit
+  son balisage ;
+- ancien `StaffText` de style Expression avec `<italic>0>` : converti en
+  `Expression` italique comme `mscore` ; `</i>` clôt l'italique ;
+- expression venue du MusicXML : `StaffText` sans `style_italic` ; le markup
+  `<i>` produit par `font-style="italic"` donne l'italique, l'absence
+  d'attribut le droit — inchangé.
+
+**Exports et témoins (visage italique).** Octets identiques avant/après sur
+`layout_elements`, `expression-1`, `moonlight` et une sonde `<Expression>`
+sans `<style>` / `<italic>0>` pour MusicXML, MIDI, LilyPond, ABC, MEI et
+`.mscx` : la correction reste dans le graveur et un champ de modèle non
+exporté. SVG : `layout_elements` et `moonlight` identiques octet pour octet ;
+`expression-1` ne change qu'à la mesure 4 (« text » droit et souligné, comme
+la référence). Limite conservée : les fragments d'une `<Expression>` sans
+`<style>` restent droits dans le modèle, donc son export MusicXML ne porte
+pas encore `font-style="italic"` (écart antérieur, laissé tel quel pour ne
+pas changer un octet d'export).
 
 **Mesure sur `v3/layout_elements.mscx`, mesure 3** (sp dans la page, rendu
 SVG haute résolution ; référence MuseScore 4.7.4, avant/après) :

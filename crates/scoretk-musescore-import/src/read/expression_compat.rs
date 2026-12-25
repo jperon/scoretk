@@ -76,6 +76,14 @@ fn default_offset(placement: Placement) -> UserOffset {
 /// default stays styled and keeps snapping.
 pub(crate) fn flush(score: &mut Score, pending: Vec<PendingExpression>) {
     for mut item in pending {
+        if let Annotation::Expression(text) = &mut item.annotation {
+            // `replaceOldWithNewExpressions` creates a new `Expression` whose
+            // font style comes from the Expression style (`expressionFontStyle`
+            // italic, `style/styledef.cpp:1132`); `mapPropertiesFromOldExpressions`
+            // (`dom/expression.cpp:148-170`) does not copy the old `<italic>`
+            // property, only the markup (`setXmlText`, `rw/compat/compatutils.cpp:399`).
+            text.style_italic = Some(true);
+        }
         if let Some(offset) = item.offset {
             let default = default_offset(item.annotation.placement());
             if offset.x == default.x && offset.y == default.y {

@@ -95,6 +95,18 @@ pub(crate) fn read(
     if style_name.eq_ignore_ascii_case("expression") {
         style_format.font_size = Some(11.0);
     }
+    // Base italique du style, avant les balises `<i>`/`</i>` : une
+    // `<Expression>` sans `<style>` utilise le style Expression (italique,
+    // `expressionFontStyle`, `style/styledef.cpp:1132`) ; la propriété
+    // `<italic>` l'écrase (`TextBase::fontStyle`).
+    let mut style_italic = if style_name.trim().is_empty() && node.name() == "Expression" {
+        true
+    } else {
+        style_format.italic
+    };
+    if let Some(flag) = node.child("italic").and_then(Node::int_text) {
+        style_italic = flag != 0;
+    }
 
     let annotation = match node.name() {
         "Dynamic" => {
@@ -107,6 +119,7 @@ pub(crate) fn read(
                 placement: placement.unwrap_or(style_placement),
                 visible: visible(node),
                 snap_to_dynamics: true,
+                style_italic: Some(style_italic),
             };
             // `CompatUtils::replaceOldWithNewExpressions`
             // (`rw/compat/compatutils.cpp:166-168,370-412`): a `StaffText`
@@ -177,6 +190,7 @@ pub(crate) fn read(
             // `TRead::read(Expression*)` (`rw/read400/tread.cpp:597-598`,
             // `rw/read410/tread.cpp:797-798`).
             snap_to_dynamics: snap_to_dynamics(node),
+            style_italic: Some(style_italic),
         }),
         "InstrumentChange" => {
             let instrument_node = node.child("Instrument");
