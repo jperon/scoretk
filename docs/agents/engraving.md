@@ -7652,3 +7652,94 @@ Limites :
   jusqu'à la barre), inexpliqué.
 - Les autres usages de `THIN_BARLINE_WIDTH` (demi-décalages, décor) restent
   constants.
+
+## 122. Cadre de titre : distances, marges et dernière mesure (engrave-title-box)
+
+### A. Distance entre un cadre et le système suivant
+
+Règle (`SystemLayout::minDistance`, `systemlayout.cpp:2900-2930`) :
+système → cadre `max(topGap, minBottom + paddingToNotationAbove)`
+(`:2915`), cadre → système `max(bottomGap, minTop + paddingToNotationBelow)`
+(`:2912`), cadre → cadre somme des gaps (`:2917-2924`). `paddingToNotationAbove`
+et `paddingToNotationBelow` sont deux champs de `StyleSettings`
+(`padding_to_notation_above_sp`, `padding_to_notation_below_sp`,
+`styledef.cpp:141-142`, 2 sp par défaut), lus/écrits par `style.rs` /
+`stylewrite.rs` et dans `style_round_trip.rs`. Mesuré avec MuseScore 4.7.4 :
+2 sp si la version du fichier est ≥ 4.60, **0 avant** (3.01, 4.00, 4.20, 4.40,
+4.50) ; une source sans version MuseScore (MusicXML, LilyPond…) garde 2 sp.
+Le C++ lu ne montre pas l'origine de ce 0 : `for_msc_version` le pose pour
+`version < 460` (`style_legacy.rs`), `read4xx` utilise désormais
+`for_msc_version(version)` et non `for_version(major)`. Les fichiers
+`legacy-style-defaults-v{1,2,3,302}.mss` ne portent pas les clés. Sonde
+`paddingToNotationAbove` : petit score deux mesures, note grave dans la
+première, `VBox` de 5 sp (`topGap` 1) après elle : distance système → cadre
++1,98 sp entre 3.01 et 4.60, soit le même seuil. Sonde `volta` : une volta
+au-dessus du premier système l'éloigne du cadre de 1,385 sp comme un tempo
+(`x_tempo`).
+
+`vertical_frames.rs` emploie `spec.padding_to_notation_above` (système →
+cadre) et `spec.padding_to_notation_below` (cadre → système) ; le cadre de
+titre unique (`vertical.rs`) emploie `spec.padding_to_notation_below`, et son
+`bottomGap` (`spec.title_frame_bottom_gap`, lu sur le `VBox` ou
+`frameSystemDistance` par défaut) remplace le style `frameSystemDistance`
+pour la distance au premier système (`minDistance`, `:2912`). La protection
+`descended_credits` garde ses 2 sp fixes (`style::PADDING_TO_NOTATION_BELOW`).
+`ignored_below_frame` (tempo et volta ignorés) était une mauvaise lecture de
+la marge nulle : supprimé avec `PageSpec::frame_skyline` et `set_min_tops`.
+
+Un n-olet `<autoplace>0` n'entre dans aucune skyline
+(`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:136-198` : l'ajout est
+dans `if (item->autoplace())`) : `DisplayItem::skyline_ignored` est posé sur
+la plage d'items d'un n-olet non automatique (`tuplet.rs`) et
+`layout::skyline_from_items` la saute, donc pour les écarts entre portées,
+systèmes et le cadre. `testTuplets8` page 1 : première portée à 22,669 sp =
+5,669 (marge 10 mm) + 10 (`VBox`) + 7 (`bottomGap`) sp, soit 7 sp exactement
+sous le cadre ; `min_top` retombe sous 6 sp (le crochet manuel à ~6,5 sp est
+ignoré). Limites : la règle autoplace n'est portée que pour les n-olets
+(seul item du modèle qui porte ce champ) ; écrans et tailles d'hôte
+héritent des paddings de la partition via `from_score_with_options`.
+
+### B. Marges du cadre de titre unique
+
+Règle (`TextLayout::layoutBaseTextBase1`, `textlayout.cpp:80-135`) : chaque
+texte d'un `VBox` est placé seul ; `yoff = topMargin` et
+`h = height - topMargin - bottomMargin`, aligné en bas il finit à
+`yoff + h` (`:88-97,111-119`), en haut à `yoff - bb.top()` (`:118-120`).
+Horizontalement `textHorizontalLayout` retire `leftMargin + rightMargin` de
+la largeur utile et décale de `leftMargin` (`:181-188`), le cadre ayant la
+largeur du système (`BoxLayout::layoutVBox`, `boxlayout.cpp:112-114`). Le
+décalage de style du sous-titre est `(0, 10 mm)` (`subTitleOffset`,
+`styledef.cpp:850-851`, `textstyle.cpp:78`) ; `styleValue` le multiplie par
+`DPMM` car le texte de cadre n'est pas spatium-dépendant
+(`engravingobject.cpp:791-793`).
+
+`credits/paper.rs` applique ces règles quand `PageSpec::title_frame_margins`
+est `Some` (cadre `VBox` de tête unique d'une page papier, renseigné par
+`PageSpec::from_score_plain`) : contenu entre marges, ancrage haut ou bas,
+centrage/alignement sur la largeur utile, décalage du sous-titre 10 mm.
+`credits.rs` garde l'ancien chemin pour l'écran (`spec.screen`), les tailles
+d'hôte (`options.page_width_px`/`height_px`/`measure_range`/
+`one_system_per_page`) et les cadres multiples. Mesures : `moonlight` et
+`layout_elements` (marges 5 mm) — titre 5 mm plus bas, compositeur 5 mm plus
+à gauche et 5 mm plus haut, parolier 5 mm plus à droite et plus haut,
+sous-titre 10 mm sous le haut du contenu ; `testTuplets8` sous-titre à
+19,99 mm de la page contre 20,013 mm en référence (l'ancien
+`title_em + 0,5 sp` le mettait à 18,64 mm). L'évitement de collision reste
+une protection à nous : sur papier il ne se déclenche que si les encres
+s'intersectent réellement (un écart positif, même < 0,5 em, ne pile plus) ;
+avec marges nulles et sans recouvrement le rendu papier est identique à
+l'ancien (hors décalage du sous-titre). Les textes à ancre propre (`Frame`,
+`instrument_excerpt`) restent à leur position de style.
+
+Limites : la police 3.x FreeSerif n'est pas embarquée ; les textes restent
+en Edwin et aux tailles de crédit par défaut 4.x (`CreditStyle` : titre
+22 pt au lieu de 24 pt avant 3.02, compositeur/parolier 10 pt au lieu de
+12 pt ; `StyleSettings::credit_font_size` n'est pas employé par le graveur),
+d'où les largeurs/hauteurs différentes (`testTuplets8` : haut du titre
+inchangé à 0,014 mm près, ligne de base et bas d'encre ~0,35–0,4 mm plus
+hauts, largeur du titre en Edwin). Le C++ `yoff = -bb.top()` aligne bien le
+haut d'encre comme ici : l'écart restant est une métrique de police. Les
+marges ne s'appliquent pas aux crédits des cadres multiples (chemin
+`vertical_frames.rs`), ni écran/tailles d'hôte.
+`boxAutoSize` et les autres `<offset>` de texte de cadre ne sont pas portés.
+

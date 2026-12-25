@@ -103,10 +103,13 @@ pub struct PageSpec {
     /// added above the first system. Zero when the score has no title frame.
     pub title_frame_height: i32,
     /// Gap between the leading title `VBox` and the first system: the frame's
-    /// `<bottomGap>` (`dom/box.cpp:187`, used by
-    /// `systemlayout.cpp:2911`) when one is set, otherwise
-    /// `frameSystemDistance`.
+    /// `<bottomGap>` (`dom/box.cpp:187`, used by `systemlayout.cpp:2911`)
+    /// when one is set, otherwise `frameSystemDistance`.
     pub title_frame_bottom_gap: i32,
+    /// Margins of the leading title `VBox`, in millimetres. `Some` only on a
+    /// print page whose single title frame comes from a MuseScore `VBox`;
+    /// screen geometries and host page sizes keep `None` (historical layout).
+    pub title_frame_margins: Option<crate::frame_margins::FrameMargins>,
     /// `paddingToNotationAbove` (`styledef.cpp:141`), between a system and a
     /// following vertical frame. Zero for MuseScore files older than 4.60
     /// (measured).
@@ -391,6 +394,7 @@ impl Default for PageSpec {
             display_spatium_mm: 1.75,
             title_frame_height: 0,
             title_frame_bottom_gap: 7 * SP,
+            title_frame_margins: None,
             padding_to_notation_above: 2 * SP,
             padding_to_notation_below: 2 * SP,
             vertical_frames: Vec::new(),
@@ -529,6 +533,13 @@ impl PageSpec {
         score: &Score,
         options: &crate::options::EngraveOptions,
     ) -> Self {
+        // Same gate as `vertical_frames::applies` for the options that turn
+        // the page into a screen or a host-sized page rather than the print
+        // page. Host geometries keep their historical title layout.
+        let host = options.page_width_px.is_some()
+            || options.page_height_px.is_some()
+            || options.measure_range.is_some()
+            || options.one_system_per_page;
         if options.page_width_px.is_none()
             && options.page_height_px.is_none()
             && options.scale == 1.0
@@ -539,7 +550,11 @@ impl PageSpec {
             && options.syllabic_beams
             && options.transpose_semitones == 0
         {
-            return Self::from_score_plain(score);
+            let mut spec = Self::from_score_plain(score);
+            if host {
+                spec.title_frame_margins = None;
+            }
+            return spec;
         }
         let print = Self::from_score_plain(score);
         // Host values are bounded before any arithmetic sees them.
@@ -616,6 +631,9 @@ impl PageSpec {
         spec.padding_to_notation_below = print.padding_to_notation_below;
         spec.credit_bold_runs = print.credit_bold_runs;
         spec.ragged_lines = print.ragged_lines;
+        if host || spec.screen {
+            spec.title_frame_margins = None;
+        }
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
             .clamp(0.0, 1.0);
@@ -630,16 +648,22 @@ impl PageSpec {
         let left = style.page_odd_left_margin_in * 25.4;
         let top = style.page_odd_top_margin_in * 25.4;
         let bottom = style.page_odd_bottom_margin_in * 25.4;
-        // The bottom gap of the leading title `VBox` (`systemlayout.cpp:2911`)
-        // only applies to the single title-frame path (`credits.rs`,
-        // `vertical.rs`); a score with several frames lays each one out in
-        // `vertical_frames.rs`.
+        // The margins and bottom gap of the leading title `VBox`
+        // (`systemlayout.cpp:2911`) only apply to the single title-frame path
+        // (`credits.rs`, `vertical.rs`); a score with several frames lays each
+        // one out in `vertical_frames.rs`.
         let title_frame = match score.engraving.vertical_frames.as_slice() {
             [frame] if frame.measure == 0 && frame.kind == VerticalFrameKind::Vertical => {
                 Some(frame)
             }
             _ => None,
         };
+        let title_frame_margins = title_frame.map(|frame| crate::frame_margins::FrameMargins {
+            left: frame.left_margin,
+            right: frame.right_margin,
+            top: frame.top_margin,
+            bottom: frame.bottom_margin,
+        });
         let title_frame_bottom_gap = (title_frame
             .and_then(|frame| frame.bottom_gap)
             .unwrap_or(style.frame_system_distance_sp)
@@ -764,6 +788,7 @@ impl PageSpec {
                 .max()
                 .map_or(0, |height| height + title_frame_bottom_gap),
             title_frame_bottom_gap,
+            title_frame_margins,
             padding_to_notation_above: (style.padding_to_notation_above_sp * SP as f64).round()
                 as i32,
             padding_to_notation_below: (style.padding_to_notation_below_sp * SP as f64).round()

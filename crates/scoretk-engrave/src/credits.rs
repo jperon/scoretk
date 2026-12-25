@@ -41,6 +41,8 @@ use scoretk_core::model::{Credit, CreditJustify, CreditStyle};
 use crate::layout::{text_cap_height, text_em, PageSpec};
 use crate::style::SP;
 
+mod paper;
+
 /// One drawn line of a credit, in page coordinates (1/1024 staff space).
 pub(crate) struct CreditLine {
     /// Styled glyph runs, advances and ink box of the line.
@@ -261,6 +263,9 @@ fn too_close(left: (i32, i32, i32), right: (i32, i32, i32)) -> bool {
 /// sharing an anchor are stacked on successive lines and the frame grows by
 /// the same amount.
 pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -> CreditLayout {
+    if spec.title_frame_margins.is_some() {
+        return paper::layout_credits(credits, spec, page);
+    }
     let mut blocks = build_blocks(credits, spec, page);
     if blocks.is_empty() {
         return CreditLayout {
