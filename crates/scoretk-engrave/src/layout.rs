@@ -5479,6 +5479,7 @@ fn place_directions(
                 text,
                 style,
                 italic,
+                ..
             } => {
                 // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`). A
                 // legacy file also carries the older staff-text position
@@ -5797,13 +5798,12 @@ fn place_directions(
         }
         // `TLayout::layoutExpression`: beside the dynamic of its segment.
         let mut snapped_to = None;
-        if matches!(
-            direction.kind,
-            DirectionKind::StaffText {
-                style: FreeTextStyle::Expression,
-                ..
-            }
-        ) {
+        if let DirectionKind::StaffText {
+            style: FreeTextStyle::Expression,
+            snap_to_dynamics,
+            ..
+        } = direction.kind
+        {
             let dynamic = attached
                 .iter()
                 .position(|a| a.dynamic && a.at == (atom.ordinal, direction.segment));
@@ -5820,7 +5820,11 @@ fn place_directions(
                     0,
                     staff_mag,
                 );
-                snapped_to = Some(index);
+                // `TLayout::layoutExpression` (`tlayout.cpp:1883-1884`):
+                // `if (item->snapToDynamics()) connectItemSnappedBefore`.
+                if snap_to_dynamics {
+                    snapped_to = Some(index);
+                }
             }
         }
         let is_dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });

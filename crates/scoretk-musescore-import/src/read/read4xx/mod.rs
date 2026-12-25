@@ -274,6 +274,9 @@ struct Reader {
     /// Vrai si le style active les silences multi-mesures
     /// (`<createMultiMeasureRests>`).
     create_multi_measure_rests: bool,
+    /// Converted old `StaffText` expressions, to append at the end of their
+    /// segment's annotations (`rw/compat/compatutils.cpp:370-412`).
+    old_expressions: Vec<crate::read::expression_compat::PendingExpression>,
 }
 
 impl Reader {
@@ -299,6 +302,7 @@ impl Reader {
             pedal_halves: Vec::new(),
             measure_repeats: Vec::new(),
             create_multi_measure_rests: false,
+            old_expressions: Vec::new(),
         }
     }
 
@@ -366,6 +370,10 @@ impl Reader {
         pedals::resolve(&mut self.score, &self.pedal_halves);
         notations::resolve(self);
         ottava::resolve(&mut self.score, &self.ottava_halves);
+        crate::read::expression_compat::flush(
+            &mut self.score,
+            core::mem::take(&mut self.old_expressions),
+        );
         // Après les résolutions de spanners : la copie d'une mesure répétée
         // reprend ceux de la mesure source.
         for repeat in std::mem::take(&mut self.measure_repeats) {
@@ -1383,17 +1391,42 @@ impl Reader {
                 }
                 "StaffText" => {
                     let text = read_text_base(child);
-                    self.add_annotation(
-                        child,
-                        measure_index,
-                        tick,
-                        track,
+                    // `CompatUtils::replaceOldWithNewExpressions`
+                    // (`rw/compat/compatutils.cpp:166-168,370-412`): a
+                    // `StaffText` with the `Expression` style becomes an
+                    // `Expression` when the file is older than 4.10.
+                    let old_expression = self.version < 410
+                        && child.child("style").is_some_and(|style| {
+                            crate::read::expression_compat::is_expression_style(style.text())
+                        });
+                    let annotation = if old_expression {
+                        Annotation::Expression(StaffText {
+                            text: text.text,
+                            placement: text.placement,
+                            visible: text.visible,
+                            snap_to_dynamics: true,
+                        })
+                    } else {
                         Annotation::StaffText(StaffText {
                             text: text.text,
                             placement: text.placement,
                             visible: text.visible,
-                        }),
-                    );
+                            snap_to_dynamics: true,
+                        })
+                    };
+                    if old_expression {
+                        self.old_expressions.push(
+                            crate::read::expression_compat::PendingExpression {
+                                measure: measure_index,
+                                tick,
+                                track,
+                                offset: annotation_offset(child),
+                                annotation,
+                            },
+                        );
+                    } else {
+                        self.add_annotation(child, measure_index, tick, track, annotation);
+                    }
                 }
                 "Expression" => {
                     let mut text = read_text_base(child);
@@ -1411,6 +1444,8 @@ impl Reader {
                             text: text.text,
                             placement: text.placement,
                             visible: text.visible,
+                            // `rw/read410/tread.cpp:797-798`.
+                            snap_to_dynamics: text_snap_to_dynamics(child),
                         }),
                     );
                 }
@@ -2642,6 +2677,15 @@ struct ParsedTextBase {
     text: RichText,
     placement: Placement,
     visible: bool,
+}
+
+/// `<snapToDynamics>` d'une `<Expression>` (`rw/read410/tread.cpp:797-798`),
+/// vrai par défaut (`style/styledef.cpp:767`).
+fn text_snap_to_dynamics(element: &Element) -> bool {
+    element
+        .child("snapToDynamics")
+        .and_then(Element::int)
+        .is_none_or(|value| value != 0)
 }
 
 /// Lit un texte MuseScore : balisage, placement et visibilité.

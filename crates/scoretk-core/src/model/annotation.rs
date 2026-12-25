@@ -288,6 +288,12 @@ pub struct StaffText {
     pub placement: Placement,
     /// Vrai si le texte est visible.
     pub visible: bool,
+    /// `Expression::snapToDynamics` (`engraving/dom/expression.h:31`,
+    /// default `true` in `style/styledef.cpp:767`, read from
+    /// `<snapToDynamics>` in `rw/read410/tread.cpp:797-798`): an expression
+    /// with an explicit offset from an old `StaffText` is detached from the
+    /// dynamic snapping chain (`dom/expression.cpp:158-163`).
+    pub snap_to_dynamics: bool,
 }
 
 impl StaffText {
@@ -297,6 +303,7 @@ impl StaffText {
             text: RichText::new(text),
             placement: Placement::Above,
             visible: true,
+            snap_to_dynamics: true,
         }
     }
 }

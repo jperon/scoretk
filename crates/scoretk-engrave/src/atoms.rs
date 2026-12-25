@@ -425,6 +425,9 @@ pub enum DirectionKind {
         /// Base italic of the annotation style (the fragments already carry
         /// their own `<i>`/`</i>` state).
         italic: bool,
+        /// `Expression::snapToDynamics`: whether the expression joins the
+        /// dynamic's vertical snapping chain (`dom/expression.cpp:160`).
+        snap_to_dynamics: bool,
     },
     /// Instrument-change marking (`Annotation::InstrumentChange`,
     /// `InstrumentChange` in `dom/instrchange.h`): a free left/baseline text
@@ -4105,6 +4108,10 @@ fn compute_staff(
                                 Annotation::SystemText(_) => FreeTextStyle::System,
                                 _ => FreeTextStyle::Staff,
                             };
+                            let snap_to_dynamics = match &annotation.annotation {
+                                Annotation::Expression(value) => value.snap_to_dynamics,
+                                _ => true,
+                            };
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: rich.clone(),
@@ -4112,6 +4119,7 @@ fn compute_staff(
                                         &annotation.annotation,
                                     ),
                                     style,
+                                    snap_to_dynamics,
                                 },
                                 x,
                                 segment: seg,
