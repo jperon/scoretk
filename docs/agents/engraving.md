@@ -7743,3 +7743,16 @@ marges ne s'appliquent pas aux crédits des cadres multiples (chemin
 `vertical_frames.rs`), ni écran/tailles d'hôte.
 `boxAutoSize` et les autres `<offset>` de texte de cadre ne sont pas portés.
 
+### C. Dernière mesure serrée
+
+`breaking.rs` (`squeezable`) ne laisse la dernière mesure rejoindre le
+système par compression que si `PageSpec::squeeze_last_measure` est vrai :
+écran/taille d'hôte (défaut et `for_px`/`from_score_with_options` hôte)
+gardent l'écart historique, `PageSpec::from_score_plain` (papier) le met à
+faux pour suivre MuseScore (`SystemLayout::collectSystem` coupe dès que
+`curSysWidth > targetSystemWidth`, `systemlayout.cpp:206`). Tests
+`a_final_measure_*` conservés pour l'écran, nouveau test papier :
+`change` page 1 coupe 7 mesures puis 1 (`tests/last_measure_squeeze.rs`).
+Limites : les deux passes de `squeezeSystemToFit` sur un système trop large
+restent inchangées ; seule la dernière mesure ne rejoint plus le système
+précédent sur papier.

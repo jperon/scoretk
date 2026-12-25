@@ -118,6 +118,11 @@ pub struct PageSpec {
     /// frame and the following system. Zero for MuseScore files older than
     /// 4.60 (measured).
     pub padding_to_notation_below: i32,
+    /// Whether the last measure of the piece may join the previous system by
+    /// compression. True on screen and host page sizes (historical), false on
+    /// print pages, which cut as soon as the width exceeds
+    /// (`systemlayout.cpp:206`).
+    pub squeeze_last_measure: bool,
     /// Bottom-aligned title-frame credits that the credit layout moved below
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
@@ -397,6 +402,7 @@ impl Default for PageSpec {
             title_frame_margins: None,
             padding_to_notation_above: 2 * SP,
             padding_to_notation_below: 2 * SP,
+            squeeze_last_measure: true,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -535,7 +541,8 @@ impl PageSpec {
     ) -> Self {
         // Same gate as `vertical_frames::applies` for the options that turn
         // the page into a screen or a host-sized page rather than the print
-        // page. Host geometries keep their historical title layout.
+        // page. Host geometries keep their historical title layout and
+        // last-measure squeeze.
         let host = options.page_width_px.is_some()
             || options.page_height_px.is_some()
             || options.measure_range.is_some()
@@ -553,6 +560,7 @@ impl PageSpec {
             let mut spec = Self::from_score_plain(score);
             if host {
                 spec.title_frame_margins = None;
+                spec.squeeze_last_measure = true;
             }
             return spec;
         }
@@ -633,6 +641,7 @@ impl PageSpec {
         spec.ragged_lines = print.ragged_lines;
         if host || spec.screen {
             spec.title_frame_margins = None;
+            spec.squeeze_last_measure = true;
         }
         spec.text_scale = (spec.printable_width.max(1) as f64
             / print.printable_width.max(1) as f64)
@@ -793,6 +802,7 @@ impl PageSpec {
                 as i32,
             padding_to_notation_below: (style.padding_to_notation_below_sp * SP as f64).round()
                 as i32,
+            squeeze_last_measure: false,
             text_scale: 1.0,
             user_text_scale: 1.0,
             notation_text_scale: 1.0,
