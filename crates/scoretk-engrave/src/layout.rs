@@ -83,6 +83,14 @@ pub struct PageSpec {
     /// spaces: gap between an accidental and its parentheses or brackets
     /// (`TLayout::layoutAccidental`, `rendering/score/tlayout.cpp:576`).
     pub bracketed_accidental_padding: i32,
+    /// `Sid::dotNoteDistance` (`styledef.cpp:264`, 0.5 sp in 4.7.4; 0.35 sp
+    /// in legacy v3 styles, `style_legacy.rs`), in fixed staff spaces. Read
+    /// by `ChordLayout` (`chordlayout.cpp:266, 621, 3146-3147`),
+    /// `RestLayout` (`restlayout.cpp:139`) and `TDraw` (`tdraw.cpp:2581`).
+    pub dot_note_distance: i32,
+    /// `Sid::dotDotDistance` (`styledef.cpp:266`, 0.65 sp in 4.7.4; 0.5 sp
+    /// in legacy v3 styles), in fixed staff spaces.
+    pub dot_dot_distance: i32,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -392,6 +400,8 @@ impl Default for PageSpec {
             max_system_distance: 15 * SP,
             last_system_fill_limit: 307,
             bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
+            dot_note_distance: 512,            // styledef.cpp:264 (0.5 sp)
+            dot_dot_distance: 665,             // styledef.cpp:266 (0.65 sp)
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -695,6 +705,8 @@ impl PageSpec {
             last_system_fill_limit: (style.last_system_fill_limit * 1024.0) as i32,
             bracketed_accidental_padding: (style.bracketed_accidental_padding_sp * SP as f64)
                 as i32,
+            dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
+            dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -3904,7 +3916,7 @@ fn place_chord(
     y: i32,
     beam: Option<(bool, i32)>,
     mag: i32,
-    bracketed_accidental_padding: i32,
+    spec: &PageSpec,
 ) {
     let up = beam.map_or(chord.stem_up, |(up, _)| up);
     // A grace chord is reduced as a whole (`grace.rs`): `own` sizes its items,
@@ -3967,7 +3979,7 @@ fn place_chord(
             let accidental_layout = crate::accidental_glyph::layout(
                 name,
                 note.accidental_bracket,
-                bracketed_accidental_padding,
+                spec.bracketed_accidental_padding,
             );
             let accidental_x = note.accidental_x.map_or_else(
                 || {
@@ -4003,7 +4015,10 @@ fn place_chord(
             let dot_offset = note.dot_offset;
             for index in 0..usize::from(chord.dots) {
                 let dx = dot_origin
-                    + staff_len(DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE, size);
+                    + staff_len(
+                        spec.dot_note_distance + index as i32 * spec.dot_dot_distance,
+                        size,
+                    );
                 let dy = y + (note.line + dot_offset) * HALF_SP;
                 push_glyph(out, ItemKind::Dot, "augmentationDot", dx, dy, own);
             }
@@ -4141,15 +4156,7 @@ fn place_event(
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
-                place_chord(
-                    out,
-                    chord,
-                    x,
-                    y,
-                    beam,
-                    mag,
-                    spec.bracketed_accidental_padding,
-                );
+                place_chord(out, chord, x, y, beam, mag, spec);
             }
         }
         AtomKind::MeasureRepeat => {
@@ -4347,7 +4354,10 @@ fn place_event(
                     "augmentationDot",
                     staff_x(
                         rest_x,
-                        rest_x + no_ledger + DOT_NOTE_DISTANCE + index as i32 * DOT_DOT_DISTANCE,
+                        rest_x
+                            + no_ledger
+                            + spec.dot_note_distance
+                            + index as i32 * spec.dot_dot_distance,
                         mag,
                     ),
                     dot_y,
@@ -6225,8 +6235,14 @@ pub fn build_page_with_skylines(
                 .get(staff_index)
                 .is_some_and(|staff| staff.merge_matching_rests);
             let skip_rests = plan_rest_merges(&events, &mut offset_voices, merge_matching);
-            let mut rest_offsets =
-                plan_rest_offsets(&events, &offset_voices, &plan.stems, &skip_rests);
+            let mut rest_offsets = plan_rest_offsets(
+                &events,
+                &offset_voices,
+                &plan.stems,
+                &skip_rests,
+                spec.dot_note_distance,
+                spec.dot_dot_distance,
+            );
             let beam_start = out.items.len();
             for item in &plan.items {
                 out.push(*item);
@@ -6274,6 +6290,8 @@ pub fn build_page_with_skylines(
                         &plan.stems,
                         &skip_rests,
                         &mut rest_offsets,
+                        spec.dot_note_distance,
+                        spec.dot_dot_distance,
                     );
                 }
                 place_measure(
@@ -6328,7 +6346,7 @@ pub fn build_page_with_skylines(
                     y + event.dy,
                     plan.stems.get(index).copied().flatten(),
                     staff_mag,
-                    spec.bracketed_accidental_padding,
+                    spec,
                 );
                 moved.push(
                     crate::cross_staff::Moved {
@@ -6402,6 +6420,8 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 part,
                 spec.bracketed_accidental_padding,
+                spec.dot_note_distance,
+                spec.dot_dot_distance,
                 spec.spatium_mm,
             );
             if signed || fingered {
@@ -8469,9 +8489,22 @@ mod tests {
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
         let events = vec![(4 * SP, &rest), (4 * SP, &chord)];
-        let offsets = plan_rest_offsets(&events, &[true, true], &[None, None], &[]);
+        let offsets = plan_rest_offsets(
+            &events,
+            &[true, true],
+            &[None, None],
+            &[],
+            PageSpec::default().dot_note_distance,
+            PageSpec::default().dot_dot_distance,
+        );
         // Voice 1 of a quarter rest: middle line (2 sp) one line up.
-        let (_, rest_shape) = rest_shape(&rest, 5 * SP + 2 * SP - SP + offsets[0]).unwrap();
+        let (_, rest_shape) = rest_shape(
+            &rest,
+            5 * SP + 2 * SP - SP + offsets[0],
+            PageSpec::default().dot_note_distance,
+            PageSpec::default().dot_dot_distance,
+        )
+        .unwrap();
         let (chord_top, _) = chord_shape(&chord, 5 * SP, None).unwrap();
         assert!(
             offsets[0] < 0,
@@ -8483,7 +8516,14 @@ mod tests {
             "rest and chord must clear each other by 0.35 sp"
         );
         // With one voice only, no collision correction is applied.
-        let offsets = plan_rest_offsets(&events[..1], &[false], &[None], &[]);
+        let offsets = plan_rest_offsets(
+            &events[..1],
+            &[false],
+            &[None],
+            &[],
+            PageSpec::default().dot_note_distance,
+            PageSpec::default().dot_dot_distance,
+        );
         assert_eq!(offsets, vec![0]);
     }
 
@@ -8534,7 +8574,14 @@ mod tests {
             )
         };
         let events = vec![(4 * SP, &chord), (4 * SP, &rest)];
-        let offsets = plan_rest_offsets(&events, &[true, true], &[None, None], &[]);
+        let offsets = plan_rest_offsets(
+            &events,
+            &[true, true],
+            &[None, None],
+            &[],
+            PageSpec::default().dot_note_distance,
+            PageSpec::default().dot_dot_distance,
+        );
         // The chord's top head (line 0) sits above the rest: the rest moves up.
         assert!(
             offsets[1] <= -SP,
@@ -8566,7 +8613,14 @@ mod tests {
         let first = rest(0);
         let second = rest(1);
         let events = vec![(4 * SP, &first), (4 * SP, &second)];
-        let offsets = plan_rest_offsets(&events, &[false, false], &[None, None], &[]);
+        let offsets = plan_rest_offsets(
+            &events,
+            &[false, false],
+            &[None, None],
+            &[],
+            PageSpec::default().dot_note_distance,
+            PageSpec::default().dot_dot_distance,
+        );
         assert_eq!(offsets, vec![-2 * SP, 2 * SP]);
     }
 
@@ -8775,7 +8829,7 @@ mod tests {
                 + units_to_fixed(
                     glyph("restQuarter").unwrap().bbox[2] - glyph("restQuarter").unwrap().bbox[0]
                 )
-                + DOT_NOTE_DISTANCE
+                + PageSpec::default().dot_note_distance
         );
         let (_, rest_y, dot) = place_one_rest(7, 1, false, false, 0);
         assert_eq!(dot.unwrap().1, rest_y - 3 * HALF_SP);

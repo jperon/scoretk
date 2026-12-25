@@ -8128,19 +8128,24 @@ Règle (`crates/scoretk-engrave/src/dot_position.rs`, câblage dans
   la seconde au-dessous est présente sans seconde au-dessus, et reste `AUTO`
   sur un unisson ; sur un interligne, un unisson avec la note au-dessus donne
   `UP` à la voix paire, fait passer la note au-dessus à `UP` si celle-ci est
-  paire, sinon `DOWN`. Un voisin ne compte que s'il est visible, a des points
-  non masqués et un accord pointé (`combineVoice`, cf. limites). Un `AUTO`
-  restant prend la parité de la voix : voix impaire (`voice() & 1`, donc 2 et
-  4) `DOWN`, voix paire `UP`. `placeDots` (`chordlayout.cpp:2468-2564`) traite
-  ensuite les notes triées comme MuseScore (`Chord::notes` décroissant par
-  ligne, `dom/utils.cpp:1945-1972`), en haut/en bas selon la voix
+  paire, sinon `DOWN`. La résolution ne s'applique qu'à une note elle-même
+  visible et aux points non masqués, quand `nNotes > 1` (`:2655`) ; un voisin
+  ne compte que s'il est visible, a des points non masqués et un accord pointé
+  (`combineVoice`, cf. limites). Un `AUTO` restant prend la parité de la voix :
+  voix impaire (`voice() & 1`, donc 2 et 4) `DOWN`, voix paire `UP`.
+  `placeDots` (`chordlayout.cpp:2468-2564`) traite ensuite les notes triées
+  comme MuseScore (`Chord::notes` décroissant par ligne,
+  `dom/utils.cpp:1945-1972`), en haut/en bas selon la voix
   (`getNoteListForDots`, `:2794-2894`), avec les places déjà prises
-  (`anchoredDots`) et l'alternative opposée ; sur un interligne le point reste
-  à la hauteur de la note (décalage 0), sauf unisson dans le même accord
-  (`±2`, `:2549-2560`). `Measure::hasVoices` (`dom/measure.cpp:2360-2419`)
-  est consultée comme en C++, avec `considerInvisible = true`. Le décalage
-  final, en demi-espaces (`Note::setDotRelativeLine`, `dom/note.cpp:2054-2105`),
-  est stocké dans `NoteAtom::dot_offset` (`-1`, `0`, `+1`, `±2`).
+  (`anchoredDots`) et l'alternative opposée ; sa table `alreadyAdded` est une
+  table ordinaire (`alreadyAdded[clé] = note` remplace la note précédente,
+  `:2513, 2539`, portée par `BTreeMap::insert`) ; sur un interligne le point
+  reste à la hauteur de la note (décalage 0), sauf unisson dans le même
+  accord (`±2`, `:2549-2560`). `Measure::hasVoices`
+  (`dom/measure.cpp:2360-2419`) est consultée comme en C++, avec
+  `considerInvisible = true`. Le décalage final, en demi-espaces
+  (`Note::setDotRelativeLine`, `dom/note.cpp:2054-2105`), est stocké dans
+  `NoteAtom::dot_offset` (`-1`, `0`, `+1`, `±2`).
 - **Calcul et lecture** : le module est appelé une fois par segment
   ChordRest, quand toutes les voix de la portée à ce tick sont connues, après
   `shared_head` et avant `AccidentalsLayout::layoutAccidentals`
@@ -8149,13 +8154,21 @@ Règle (`crates/scoretk-engrave/src/dot_position.rs`, câblage dans
 - **Boîte du point** (`side_shapes.rs::right_parts`) : c'est le glyphe
   `augmentationDot` à la hauteur réelle `(line + dot_offset) * HALF_SP`,
   largeur du glyphe, et non la bande `y ± HALF_SP` de la tête
-  (`TLayout::fillNoteShape`, `tlayout.cpp:4110-4125`). Marge avant
-  l'altération suivante : `NOTEDOT` de `rendering/paddingtable.cpp:93-104`
-  (ligne 98, 0,35 sp). L'horizontale reprend les constantes réellement
-  tracées (`DOT_NOTE_DISTANCE`, `DOT_DOT_DISTANCE`, `crate::layout`) : les
-  styles v3 donnent 0,35/0,50 sp dans `style_legacy.rs` alors que le tracé
-  emploie 0,5/0,65 sp ; la forme doit border le glyphe effectivement dessiné,
-  sinon l'altération suivante est sous-réservée.
+  (`TLayout::fillNoteShape`, `tlayout.cpp:4110-4125`). Elle n'est ajoutée que
+  si les points sont dessinés (`chord.dots > 0`, ni `shared_head` ni note
+  cachée), comme au tracé et aux lignes d'accord. Marge avant l'altération
+  suivante : `NOTEDOT` de `rendering/paddingtable.cpp:93-104` (ligne 98,
+  0,35 sp). Les distances horizontales `dotNoteDistance` et `dotDotDistance`
+  sont celles du style de la partition (`StyleSettings::dot_note_distance_sp`
+  / `dot_dot_distance_sp`, portées dans
+  `PageSpec::dot_note_distance` / `dot_dot_distance` en espaces fixes) et non
+  plus des constantes : `ChordLayout` (`chordlayout.cpp:266-267, 621-622,
+  3146-3147`), `RestLayout` (`restlayout.cpp:139-140`) et `TDraw`
+  (`tdraw.cpp:2581-2582`) lisent le style ; elles valent 0,35/0,5 sp en v3
+  legacy (`style_legacy.rs`) et 0,5/0,65 sp en 4.x. `layout.rs`, `rests.rs`,
+  `chord_lines.rs` et `side_shapes.rs` les emploient partout avec la réduction
+  de taille existante (`staff_len` / `staff_x`), et les constantes
+  `DOT_NOTE_DISTANCE` / `DOT_DOT_DISTANCE` ont disparu.
 - **Limites** : `<dotPosition>` (`userDotPosition`) n'est pas dans le modèle
   ni dans les lecteurs, donc il n'est pas appliqué (on reste toujours à
   `AUTO`, sans l'ajouter) ; `combineVoice` n'est pas dans le modèle, les
@@ -8165,22 +8178,28 @@ Règle (`crates/scoretk-engrave/src/dot_position.rs`, câblage dans
   et ceux venus d'une portée voisine manquent ; un accord de grâce est traité
   seul sans `hasVoices` (son tick n'est pas la mesure). Les portées de
   tablature ne sont pas traitées spécialement.
-- **Mesures** : `moonlight.mscx` mesure 12 (page 2) : le point passe de
-  y 2,5 sp à y 3,5 sp sous la ligne du haut, comme l'oracle 4.7.4
-  (3,500 sp) ; l'altération naturelle suivante (y 5,0 sp) passe de 0,695 sp
-  trop à gauche à 0,006 sp près s'agissant de son écart à la note pointée
-  (en absolu, écart résiduel 0,073 sp lié à la largeur d'en-tête/mesure déjà
-  présente) ; la mesure passe de 47,752 à 48,247 sp pour une référence à
-  48,387 sp (écart résiduel 0,140 sp). Sur les 56 fichiers `.mscx` de
-  `tests/corpus/{v3,v4}` (67 pages SVG) gravés avant/après, seules les pages
-  1 à 5 de `moonlight` changent (5 SVG ; les 62 autres sont identiques octet
-  pour octet). Les 42 `NoteDot` de `moonlight` comparés aux références
-  `oracle-base17` : 30 points déplacés d'un espace vers la valeur de
-  l'oracle (les 12 déjà justes restent à leur valeur) ; les 42 points
-  concordent ensuite avec l'oracle (6/6, 7/7, 4/4, 9/9, 16/16 par page).
-  Nouveaux tests `crates/scoretk-engrave/tests/dot_position.rs` (8) : voix 1
-  hampe en bas, voix 2, seconde au-dessus, seconde au-dessous, accord de trois
-  notes en tierces/seconde, deux voix pointées, unisson dans un accord (±2),
-  altération après un point en bas ; `cargo test -p scoretk-engrave --lib`
-  (385 tests), `clippy -D warnings` de `scoretk-engrave` et `cargo fmt --all`
-  passent.
+- **Mesures** : sur `moonlight.mscx`, après le second passage (style lu),
+  les 42 `NoteDot` sont tous à 1,6494 sp de l'origine de leur tête, contre
+  1,65 sp dans la référence Leland `r_sysL-1.svg` (1 sp = 73,89), écart
+  0,0006 sp (tolérance 0,01) ; leurs hauteurs relatives aux lignes restent
+  celles du premier lot et concordent avec `oracle-base17` (6/6, 7/7, 4/4,
+  9/9, 16/16 par page). Mesure 12 : le point reste à y 3,5 sp sous la ligne
+  du haut ; l'altération naturelle suivante (y 5,0 sp) est à 2,399 sp de la
+  note pointée, contre 2,400 sp dans `r_sysL` (0,001 sp), avec un écart
+  point-altération de 0,750 sp identique à la référence ; sa position passe
+  de 14,222 à 14,071 sp relatives à la gauche de la portée et la largeur de
+  la mesure de 48,247 à 48,141 sp (la référence Leland sur son système non
+  justifié mesure 47,244 sp ; `oracle-base17` 48,387 sp, l'écart de
+  justification antérieur reste). Sur les 56 fichiers `.mscx` de
+  `tests/corpus/{v3,v4}` (67 pages SVG) gravés avant/après ce second
+  passage, 8 SVG changent, tous en 3.x : `layout_elements-1`,
+  `moonlight-1..5`, `testChordSymbols-1`, `timesig-05-1` ; chacun a ses
+  points à 1,6494 sp de leur tête (contre 1,80/1,804 avant), hauteurs
+  verticales inchangées et concordantes avec l'oracle ; `changevisibility-1`
+  (4.x, notes pointées) et les 59 autres SVG sont identiques octet pour
+  octet. Tests `crates/scoretk-engrave/tests/dot_position.rs` (12) : les huit
+  cas de direction/colonne ci-dessus, un fichier 3.x et un fichier 4.x pour
+  les distances simple et double point (notes et silences), une tête
+  partagée dont les points masqués n'élargissent pas la forme ; `cargo test -p scoretk-engrave --lib`
+  (385 tests), `--test dot_position`, `--test chord_lines`, `clippy -D
+  warnings` de `scoretk-engrave` et `cargo fmt --all` passent.

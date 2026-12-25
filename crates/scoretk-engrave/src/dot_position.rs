@@ -39,6 +39,7 @@
 //! Cross-staff notes are not available in the source staff's segment and are
 //! left out (see the limitations of § 128 of `docs/agents/engraving.md`).
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
@@ -197,7 +198,15 @@ fn resolve_group(
     for position in (0..order.len()).rev() {
         let note_index = order[position];
         let mut direction = Direction::Auto; // `userDotPosition()` (AUTO: absent from model)
-        if notes[note_index].chord_dots > 0 {
+                                             // `layoutChords3` (`chordlayout.cpp:2655`): neighbours are resolved
+                                             // only for a visible note with visible dots when the segment holds
+                                             // more than one note.
+        if notes[note_index].chord_dots > 0
+            && order.len() > 1
+            && notes[note_index].visible
+            && !notes[note_index].dots_hidden
+            && direction == Direction::Auto
+        {
             // `Above`/`below` are relative to the note's line: in the
             // descending-line list, `notes[i + 1]` is above (smaller line) and
             // `notes[i - 1]` is below (larger line).
@@ -334,7 +343,7 @@ fn resolve_group(
     for &note_index in &order {
         let on_line = notes[note_index].line & 1 == 0;
         if on_line {
-            let mut already_added: Vec<(i32, usize)> = Vec::new();
+            let mut already_added: BTreeMap<i32, usize> = BTreeMap::new();
             let mut finished = false;
             for &other_index in &bottom_up {
                 // Invisible dots must not affect visible dots, but still get
@@ -348,13 +357,11 @@ fn resolve_group(
                     1
                 };
                 let other_dot_loc = notes[other_index].line + dot_move;
-                let added = already_added
-                    .iter()
-                    .position(|&(location, _)| location == other_dot_loc);
+                let added = already_added.get(&other_dot_loc).copied();
                 if added.is_none() && anchored_dots.contains(&other_dot_loc) {
                     dot_move = -dot_move;
-                } else if let Some(index) = added {
-                    if already_added[index].1 != other_index {
+                } else if let Some(existing) = added {
+                    if existing != other_index {
                         dot_move = -dot_move;
                     }
                 }
@@ -362,7 +369,9 @@ fn resolve_group(
                     notes[note_index].offset = dot_move;
                     finished = true;
                     anchored_dots.push(notes[note_index].line + dot_move);
-                    already_added.push((notes[other_index].line + dot_move, other_index));
+                    // `alreadyAdded[loc] = note` replaces any existing entry
+                    // (`chordlayout.cpp:2513`).
+                    already_added.insert(notes[other_index].line + dot_move, other_index);
                     break;
                 }
             }
@@ -378,13 +387,11 @@ fn resolve_group(
                         -1
                     };
                     let other_dot_loc = notes[other_index].line + dot_move;
-                    let added = already_added
-                        .iter()
-                        .position(|&(location, _)| location == other_dot_loc);
+                    let added = already_added.get(&other_dot_loc).copied();
                     if added.is_none() && anchored_dots.contains(&other_dot_loc) {
                         dot_move = -dot_move;
-                    } else if let Some(index) = added {
-                        if already_added[index].1 != other_index {
+                    } else if let Some(existing) = added {
+                        if existing != other_index {
                             dot_move = -dot_move;
                         }
                     }
@@ -395,7 +402,9 @@ fn resolve_group(
                         break;
                     }
                     if added.is_none() {
-                        already_added.push((notes[other_index].line + dot_move, other_index));
+                        // `alreadyAdded[loc] = note` replaces the entry
+                        // (`chordlayout.cpp:2539`).
+                        already_added.insert(notes[other_index].line + dot_move, other_index);
                     }
                 }
             }

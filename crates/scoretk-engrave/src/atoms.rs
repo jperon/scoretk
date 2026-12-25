@@ -4636,9 +4636,15 @@ fn compute_staff(
                     };
                     let mut ink_right = head_width;
                     if cr.duration.dots > 0 {
-                        ink_right += cr.duration.dots as i32
-                            * (glyph_width("augmentationDot")
-                                + (style.dot_note_distance_sp * SP as f64) as i32);
+                        // `ChordLayout::fillShape` dot column
+                        // (`chordlayout.cpp:265-269`): `dotNoteDistance`
+                        // once, then `dotDotDistance` between dots, plus the
+                        // `augmentationDot` glyph, from the score style.
+                        let dot_note = (style.dot_note_distance_sp * SP as f64) as i32;
+                        let dot_dot = (style.dot_dot_distance_sp * SP as f64) as i32;
+                        ink_right += dot_note
+                            + (i32::from(cr.duration.dots) - 1) * dot_dot
+                            + glyph_width("augmentationDot");
                     }
                     // Heads mirrored across the stem belong to the shape, on
                     // the right of an up stem and the left of a down one.

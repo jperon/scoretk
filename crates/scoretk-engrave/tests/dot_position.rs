@@ -29,7 +29,9 @@ use scoretk_core::model::{
     Measure, Note, Part, Score, Segment, SegmentItem, SegmentType, Staff, StemDirection, Track,
 };
 use scoretk_engrave::atoms;
-use scoretk_engrave::{DisplayList, Engraver, ItemKind, SP};
+use scoretk_engrave::{DisplayList, Engraver, ItemKind, PageSpec, SP};
+use scoretk_musescore_import::{read::read_score, MsczContainer};
+use scoretk_smufl::units_to_fixed;
 
 type Box4 = (i32, i32, i32, i32);
 
@@ -335,4 +337,201 @@ fn an_accidental_after_a_dot_below_clears_the_real_glyph_box() {
         (dot_center - (line_y + SP / 2)).abs() <= 4,
         "dot centre {dot_center} vs line {line_y}"
     );
+}
+
+fn dot_gaps(version: &str) -> Vec<Vec<i32>> {
+    let part_id = if version.starts_with('3') {
+        ""
+    } else {
+        " id=\"1\""
+    };
+    let mscx = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><museScore version="{version}"><Score>
+<Division>480</Division><Part{part_id}><Staff id="1"/><trackName>Piano</trackName>
+<Instrument id="piano"><longName>Piano</longName><trackName>Piano</trackName></Instrument></Part>
+<Staff id="1"><Measure><voice>
+<Chord><durationType>quarter</durationType><dots>1</dots><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+<Chord><durationType>quarter</durationType><dots>2</dots><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+</voice></Measure></Staff></Score></museScore>"#
+    );
+    let score =
+        read_score(&MsczContainer::from_bytes(mscx.as_bytes()).expect("container")).expect("score");
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mut notes: Vec<i32> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Notehead)
+        .map(|item| item.origin().0)
+        .collect();
+    notes.sort_unstable();
+    let mut dots: Vec<i32> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Dot)
+        .map(|item| item.origin().0)
+        .collect();
+    dots.sort_unstable();
+    let mut grouped = vec![Vec::new(); notes.len()];
+    for dot in dots {
+        let index = notes
+            .iter()
+            .rposition(|&note| note <= dot)
+            .expect("dot after a notehead");
+        grouped[index].push(dot - notes[index]);
+    }
+    grouped
+}
+
+#[test]
+fn a_3x_score_uses_its_style_dot_distances_for_single_and_double_dots() {
+    let head_width = units_to_fixed(325); // noteheadBlack width in fixed sp
+    let dot_note = (0.35_f64 * SP as f64) as i32;
+    let dot_dot = (0.5_f64 * SP as f64) as i32;
+    let gaps = dot_gaps("3.01");
+    assert_eq!(gaps.len(), 2);
+    assert_eq!(gaps[0].len(), 1);
+    assert_eq!(gaps[1].len(), 2);
+    assert!((gaps[0][0] - (head_width + dot_note)).abs() <= 2);
+    assert!((gaps[1][0] - (head_width + dot_note)).abs() <= 2);
+    assert!((gaps[1][1] - gaps[1][0] - dot_dot).abs() <= 2);
+}
+
+#[test]
+fn a_4x_score_uses_its_style_dot_distances_for_single_and_double_dots() {
+    let head_width = units_to_fixed(325);
+    let dot_note = (0.5_f64 * SP as f64) as i32;
+    let dot_dot = (0.65_f64 * SP as f64) as i32;
+    let gaps = dot_gaps("4.60");
+    assert_eq!(gaps.len(), 2);
+    assert_eq!(gaps[0].len(), 1);
+    assert_eq!(gaps[1].len(), 2);
+    assert!((gaps[0][0] - (head_width + dot_note)).abs() <= 2);
+    assert!((gaps[1][0] - (head_width + dot_note)).abs() <= 2);
+    assert!((gaps[1][1] - gaps[1][0] - dot_dot).abs() <= 2);
+}
+
+#[test]
+fn hidden_dots_of_a_shared_head_do_not_widen_the_shape() {
+    let dotted_eighth = Duration::with_dots(DurationType::Eighth, 1);
+    let next = Duration::with_dots(DurationType::Eighth, 0);
+    let make = |shared: bool| {
+        let mut first = vec![(
+            0,
+            dotted_eighth,
+            Some(StemDirection::Up),
+            vec![(G4.0, G4.1, None)],
+        )];
+        if shared {
+            first.push((
+                1,
+                dotted_eighth,
+                Some(StemDirection::Down),
+                vec![(G4.0, G4.1, None)],
+            ));
+        }
+        score(&[
+            (Fraction::ZERO, first),
+            (
+                dotted_eighth.ticks(),
+                vec![(
+                    0,
+                    next,
+                    Some(StemDirection::Up),
+                    vec![(C4.0, C4.1, Some(AccidentalType::Natural))],
+                )],
+            ),
+        ])
+    };
+    let single = make(false);
+    let shared = make(true);
+    let shared_atoms = atoms::compute(&shared);
+    let chords: Vec<_> = shared_atoms[0][0]
+        .events
+        .iter()
+        .filter(|event| event.tick == 0)
+        .filter_map(|event| event.chord.as_ref())
+        .collect();
+    assert_eq!(chords.len(), 2);
+    assert!(
+        chords.iter().any(|chord| chord.shared_head),
+        "the down-stem unison must share its head"
+    );
+    let single_acc = bounds(&page(&single), ItemKind::Accidental)[0].0;
+    let shared_page = page(&shared);
+    let shared_acc = bounds(&shared_page, ItemKind::Accidental)[0].0;
+    assert_eq!(
+        shared_acc, single_acc,
+        "the shared head's hidden dot must not push the following accidental"
+    );
+    assert_eq!(
+        bounds(&shared_page, ItemKind::Dot).len(),
+        1,
+        "only the up-stem voice's dot is drawn"
+    );
+}
+
+fn rest_dot_gaps(version: &str) -> (Vec<i32>, Vec<i32>) {
+    let part_id = if version.starts_with('3') {
+        ""
+    } else {
+        " id=\"1\""
+    };
+    let mscx = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><museScore version="{version}"><Score>
+<Division>480</Division><Part{part_id}><Staff id="1"/><trackName>Piano</trackName>
+<Instrument id="piano"><longName>Piano</longName><trackName>Piano</trackName></Instrument></Part>
+<Staff id="1"><Measure><voice>
+<Rest><durationType>quarter</durationType><dots>1</dots></Rest>
+<Rest><durationType>quarter</durationType><dots>2</dots></Rest>
+</voice></Measure></Staff></Score></museScore>"#
+    );
+    let score =
+        read_score(&MsczContainer::from_bytes(mscx.as_bytes()).expect("container")).expect("score");
+    let page = Engraver::new(&score, PageSpec::from_score(&score))
+        .expect("engrave")
+        .page(0);
+    let mut rests: Vec<i32> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Rest)
+        .map(|item| item.origin().0)
+        .collect();
+    rests.sort_unstable();
+    let mut dots: Vec<i32> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Dot)
+        .map(|item| item.origin().0)
+        .collect();
+    dots.sort_unstable();
+    let mut grouped = vec![Vec::new(); rests.len()];
+    for dot in dots {
+        let index = rests
+            .iter()
+            .rposition(|&rest| rest <= dot)
+            .expect("dot after a rest");
+        grouped[index].push(dot - rests[index]);
+    }
+    assert_eq!(grouped.len(), 2);
+    assert_eq!(grouped[0].len(), 1);
+    assert_eq!(grouped[1].len(), 2);
+    (grouped[0].clone(), grouped[1].clone())
+}
+
+#[test]
+fn rest_dots_of_3x_and_4x_use_the_score_style_distances() {
+    let width = units_to_fixed(
+        scoretk_smufl::glyph("restQuarter").unwrap().bbox[2]
+            - scoretk_smufl::glyph("restQuarter").unwrap().bbox[0],
+    );
+    for (version, dot_note_sp, dot_dot_sp) in [("3.01", 0.35, 0.5), ("4.60", 0.5, 0.65)] {
+        let (single, double) = rest_dot_gaps(version);
+        let dot_note = (dot_note_sp * SP as f64) as i32;
+        let dot_dot = (dot_dot_sp * SP as f64) as i32;
+        assert!((single[0] - (width + dot_note)).abs() <= 2, "{version}");
+        assert!((double[0] - (width + dot_note)).abs() <= 2, "{version}");
+        assert!((double[1] - double[0] - dot_dot).abs() <= 2, "{version}");
+    }
 }

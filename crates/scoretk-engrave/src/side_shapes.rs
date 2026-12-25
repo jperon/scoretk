@@ -36,9 +36,7 @@ use scoretk_smufl::{glyph, units_to_fixed};
 use crate::accidentals::{glyph_box, head_offsets, Rect};
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind};
 use crate::grace::ledger_lines;
-use crate::style::{
-    DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH,
-};
+use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
 
 /// `computeVerticalClearance` when the right item is an accidental
 /// (`horizontalspacing.cpp:1636-1646`).
@@ -97,12 +95,12 @@ pub(crate) fn right_parts(
         return parts;
     };
     let dot_glyph = glyph_box("augmentationDot");
-    // The drawn dots use the constant 4.7.4 distances (`DOT_NOTE_DISTANCE`,
-    // `DOT_DOT_DISTANCE`, `crate::layout`); the shape must use the same x so
-    // its right edge matches the glyph actually drawn (legacy styles differ:
-    // v3 has 0.35/0.5 sp, see `style_legacy.rs`).
-    let dot_note_distance = DOT_NOTE_DISTANCE;
-    let dot_dot_distance = DOT_DOT_DISTANCE;
+    // `ChordLayout::layoutChords3` (`chordlayout.cpp:266-267, 621-622`) and
+    // `TLayout::layoutNote` (`chordlayout.cpp:3146-3147`) read the score
+    // style's `dotNoteDistance` / `dotDotDistance` (0.35/0.5 sp in v3 legacy
+    // styles, 0.5/0.65 sp in 4.x); the shape uses the same values.
+    let dot_note_distance = (style.dot_note_distance_sp * SP as f64) as i32;
+    let dot_dot_distance = (style.dot_dot_distance_sp * SP as f64) as i32;
     let head_offsets = head_offsets(chord);
     let mut push = |top: i32, bottom: i32, right: i32, padding: i32| {
         parts.push(Part {
@@ -133,7 +131,7 @@ pub(crate) fn right_parts(
             edge,
             accidental_note.max(NOTE_PADDING),
         );
-        if chord.dots > 0 {
+        if chord.dots > 0 && !chord.shared_head && !note.hidden {
             // `TLayout::fillNoteShape` (`tlayout.cpp:4110-4125`): each dot is
             // the `augmentationDot` glyph box at its `setDotRelativeLine`
             // height (`dom/note.cpp:2054-2105`), not the notehead's band; the

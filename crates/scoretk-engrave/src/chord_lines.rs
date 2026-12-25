@@ -45,9 +45,7 @@ use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, scaled};
 use crate::layout::staff_len;
 use crate::side_shapes::{self, Part};
-use crate::style::{
-    DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP,
-};
+use crate::style::{HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP};
 
 /// `1.2 * baseLength`, horizontal part of the curve (`tlayout.cpp:1542`).
 const HORIZONTAL_RATIO: f64 = 1.2;
@@ -371,6 +369,8 @@ pub(crate) fn place_system(
     mag: i32,
     part: usize,
     bracket_padding: i32,
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
     spatium_mm: f64,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
@@ -388,8 +388,8 @@ pub(crate) fn place_system(
         let params = Params {
             up,
             bracket_padding,
-            dot_note_distance: DOT_NOTE_DISTANCE,
-            dot_dot_distance: DOT_DOT_DISTANCE,
+            dot_note_distance,
+            dot_dot_distance,
             spatium_mm,
         };
         let Some(metrics) = layout(event, chord, &params) else {
