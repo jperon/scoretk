@@ -823,8 +823,10 @@ pub fn compute_with_atoms(
                     &shape_style,
                     default_begin_bar,
                 )
-                .first()
-                .map_or(0, |prepared| prepared.shift)
+                .iter()
+                .map(|prepared| prepared.shift + prepared.chord_extra)
+                .max()
+                .unwrap_or(0)
             })
         })
         .collect();

@@ -1003,6 +1003,8 @@ impl MeasureAtom {
         let clef_x = prepared.geometry.clef_x;
         let key_x = prepared.geometry.key_x;
         let header_width = prepared.shift;
+        let chord_extra = prepared.chord_extra;
+        let first_segment = prepared.geometry.first_segment;
         let mut events = Vec::with_capacity(self.events.len() + 2);
         events.push(Atom::simple(
             clef_x,
@@ -1025,15 +1027,32 @@ impl MeasureAtom {
         }
         for event in &mut atom.events {
             event.x += header_width;
+            if chord_extra != 0
+                && event.segment != u16::MAX
+                && first_segment.is_some_and(|segment| event.segment >= segment)
+            {
+                event.x += chord_extra;
+            }
         }
-        for base in &mut atom.segment_bases {
+        for (index, base) in atom.segment_bases.iter_mut().enumerate() {
             *base += header_width;
+            if chord_extra != 0
+                && first_segment.is_some_and(|segment| index >= usize::from(segment))
+            {
+                *base += chord_extra;
+            }
         }
         for direction in &mut atom.directions {
             direction.x += header_width;
+            if chord_extra != 0
+                && direction.segment != u16::MAX
+                && first_segment.is_some_and(|segment| direction.segment >= segment)
+            {
+                direction.x += chord_extra;
+            }
         }
-        atom.width += header_width;
-        atom.header_width = header_width;
+        atom.width += header_width + chord_extra;
+        atom.header_width = header_width + chord_extra;
         // Header events keep their own absolute style x; they do not move
         // with the aligned chord segments (segment sentinel u16::MAX).
         for event in &mut events {
@@ -5793,8 +5812,12 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent =
-                            crate::arpeggios::extent(event, bracketed_accidental_padding, strokes)?;
+                        let extent = crate::arpeggios::extent(
+                            event,
+                            bracketed_accidental_padding,
+                            crate::arpeggios::note_distance(style),
+                            strokes,
+                        )?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -5843,6 +5866,7 @@ fn compute_staff(
                     dot_note_distance,
                     dot_dot_distance,
                     spatium_mm: style.spatium_mm,
+                    arpeggio_note_distance: crate::arpeggios::note_distance(style),
                     strokes,
                 };
                 // Port of `minHorizontalDistance`

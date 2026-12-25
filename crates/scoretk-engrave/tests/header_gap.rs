@@ -579,3 +579,53 @@ fn the_first_system_clefs_stay_at_their_own_left_margin() {
         "both header clefs at clefLeftMargin",
     );
 }
+
+#[test]
+fn a_generated_system_with_a_source_time_signature_places_the_arpeggio_after_the_header_gap() {
+    // The measure keeps a source time signature after the generated clef
+    // (`addHeaderKeySig`); the chord after that time signature is still
+    // spaced by `needsHeaderSpacingExceptions` (`horizontalspacing.cpp:
+    // 1346-1362, 1404-1417`): arpeggio left = time right + 1.5 sp.
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Part", "P."));
+    score.add_staff_with(part, Staff::new(part));
+    let mut first = pitched_measure(
+        &mut score,
+        0,
+        None,
+        true,
+        Duration::whole(),
+        None,
+        None,
+        60,
+        14,
+    );
+    first.line_break = true;
+    score.add_measure(first);
+    let start = Fraction::new(1, 1);
+    let mut second = Measure::new(1, start, Fraction::ONE);
+    let mut time = Segment::new(SegmentType::TimeSig, start, 1);
+    time.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(3, 4)));
+    second.add_segment(time);
+    let mut chord = Chord::default();
+    chord.notes.push(score.add_note(Note::new(60, 14)));
+    chord.arpeggio = Some(Arpeggio::new(ArpeggioType::Normal));
+    let mut cr = ChordRest::chord(Duration::quarter());
+    cr.kind = ChordRestKind::Chord(chord);
+    let mut seg = Segment::new(SegmentType::ChordRest, start, 1);
+    seg.set_element(Track::from_raw(0), SegmentItem::ChordRest(cr));
+    second.add_segment(seg);
+    score.add_measure(second);
+    let page = render(&score);
+    let mut times = bounds(&page, ItemKind::TimeSig);
+    times.sort_by_key(|b| b.1);
+    let time_right = times.last().expect("second time signature").2;
+    let mut arpeggios = bounds(&page, ItemKind::Arpeggio);
+    arpeggios.sort_by_key(|b| b.1);
+    let arpeggio_left = arpeggios[0].0;
+    near(
+        arpeggio_left - time_right,
+        3 * SP / 2,
+        "arpeggio after the kept source time signature",
+    );
+}

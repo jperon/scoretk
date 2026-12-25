@@ -525,6 +525,13 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.ledger_line_length_sp,
         defaults.ledger_line_length_sp,
     );
+    // `styledef.cpp:551`.
+    number_if_changed(
+        xml,
+        "arpeggioNoteDistance",
+        style.arpeggio_note_distance_sp,
+        defaults.arpeggio_note_distance_sp,
+    );
     number_if_changed(
         xml,
         "beamWidth",

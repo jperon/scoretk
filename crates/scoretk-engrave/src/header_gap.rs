@@ -53,6 +53,7 @@ pub(crate) struct ShapeStyle {
     pub bracket_padding: i32,
     pub dot_note_distance: i32,
     pub dot_dot_distance: i32,
+    pub arpeggio_note_distance: i32,
     pub spatium_mm: f64,
     pub strokes: Strokes,
 }
@@ -63,6 +64,7 @@ impl ShapeStyle {
             bracket_padding: (style.bracketed_accidental_padding_sp * SP as f64) as i32,
             dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
             dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
+            arpeggio_note_distance: (style.arpeggio_note_distance_sp * SP as f64).round() as i32,
             spatium_mm: style.spatium_mm,
             strokes: Strokes::from_style(style),
         }
@@ -73,6 +75,7 @@ impl ShapeStyle {
             bracket_padding: spec.bracketed_accidental_padding,
             dot_note_distance: spec.dot_note_distance,
             dot_dot_distance: spec.dot_dot_distance,
+            arpeggio_note_distance: spec.arpeggio_note_distance,
             spatium_mm: spec.spatium_mm,
             strokes: spec.strokes,
         }
@@ -108,7 +111,12 @@ pub(crate) fn segment_left(events: &[Atom], origin: i32, shape_style: &ShapeStyl
     let dot_note_distance = shape_style.dot_note_distance;
     let dot_dot_distance = shape_style.dot_dot_distance;
     for event in events {
-        if let Some(extent) = crate::arpeggios::extent(event, bracket_padding, strokes) {
+        if let Some(extent) = crate::arpeggios::extent(
+            event,
+            bracket_padding,
+            shape_style.arpeggio_note_distance,
+            strokes,
+        ) {
             min_left = min_left.max(extent - (event.x - origin));
         }
         let params = crate::chord_lines::Params {
@@ -117,6 +125,7 @@ pub(crate) fn segment_left(events: &[Atom], origin: i32, shape_style: &ShapeStyl
             dot_note_distance,
             dot_dot_distance,
             spatium_mm: shape_style.spatium_mm,
+            arpeggio_note_distance: shape_style.arpeggio_note_distance,
             strokes,
         };
         if let Some(rect) = crate::chord_lines::left_rect(event, event.x - origin, &params) {
@@ -181,6 +190,10 @@ pub(crate) struct HeaderGeometry {
     /// Source time signature x at the measure start, when the measure keeps
     /// one after the generated clef/key.
     pub source_time_x: Option<i32>,
+    /// Right ink edge of that source time signature.
+    pub source_time_right: i32,
+    /// First source chord/rest segment, when the measure has one.
+    pub first_segment: Option<u16>,
     /// Origin x of the first source chord/rest segment.
     pub source_origin: i32,
     /// Left extent of the first chord/rest shape.
@@ -192,6 +205,10 @@ pub(crate) struct HeaderGeometry {
 pub(crate) struct PreparedHeader {
     pub geometry: HeaderGeometry,
     pub shift: i32,
+    /// Extra shift of the source chord/rest segments when the measure keeps a
+    /// source time signature: the system-header gap after that time signature
+    /// differs from the source measure's ordinary spacing.
+    pub chord_extra: i32,
 }
 
 /// Geometry of one staff's generated system header (`measurelayout.cpp:
@@ -225,6 +242,7 @@ pub(crate) fn header_geometry(
     // A source time signature at the measure start stays after the generated
     // clef/key (`addHeaderKeySig` keeps the tick-0 TimeSig).
     let mut source_time_x = None;
+    let mut source_time_right = 0;
     for event in &atom.events {
         if matches!(
             event.kind,
@@ -234,6 +252,7 @@ pub(crate) fn header_geometry(
         }
         if matches!(event.kind, AtomKind::TimeSig { .. }) && event.segment != u16::MAX {
             source_time_x = Some(event.x);
+            source_time_right = event.x + header_layout::element_width(event, style);
         }
     }
     let first_chord = atom.events.iter().find(|event| {
@@ -242,6 +261,7 @@ pub(crate) fn header_geometry(
             AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
         )
     });
+    let mut first_segment = None;
     let (left, source_origin) = first_chord.map_or(
         (
             SegmentLeft {
@@ -251,16 +271,17 @@ pub(crate) fn header_geometry(
             0,
         ),
         |first_chord| {
-            let first_segment = first_chord.segment;
+            let segment = first_chord.segment;
+            first_segment = Some(segment);
             let origin = atom
                 .segment_bases
-                .get(usize::from(first_segment))
+                .get(usize::from(segment))
                 .copied()
                 .unwrap_or(first_chord.x);
             let events: Vec<Atom> = atom
                 .events
                 .iter()
-                .filter(|event| event.segment == first_segment)
+                .filter(|event| event.segment == segment)
                 .cloned()
                 .collect();
             (segment_left(&events, origin, shape_style), origin)
@@ -273,6 +294,8 @@ pub(crate) fn header_geometry(
         header_right,
         has_key,
         source_time_x,
+        source_time_right,
+        first_segment,
         source_origin,
         left,
     }
@@ -343,6 +366,11 @@ pub(crate) fn prepare_system_headers(
             .unwrap_or(0);
         shared_header_right + header_to_origin_gap(false, any_key, &left, style) - source_origin
     };
+    // A source time signature at the measure start is the last header segment
+    // before the chord/rest: the gap after it follows
+    // `needsHeaderSpacingExceptions` (`horizontalspacing.cpp:1346-1362,
+    // 1404-1417`) just like the first system's source header.
+    let time_chord_gap = header_to_origin_gap(true, false, &left, style);
     for geometry in &mut geoms {
         if geometry.has_key {
             geometry.key_x = shared_key_x;
@@ -350,6 +378,17 @@ pub(crate) fn prepare_system_headers(
     }
     geoms
         .into_iter()
-        .map(|geometry| PreparedHeader { geometry, shift })
+        .map(|geometry| {
+            let chord_extra = if has_source_time && geometry.first_segment.is_some() {
+                geometry.source_time_right + time_chord_gap - geometry.source_origin
+            } else {
+                0
+            };
+            PreparedHeader {
+                geometry,
+                shift,
+                chord_extra,
+            }
+        })
         .collect()
 }

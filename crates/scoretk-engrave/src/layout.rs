@@ -92,6 +92,10 @@ pub struct PageSpec {
     /// `Sid::dotDotDistance` (`styledef.cpp:266`, 0.65 sp in 4.7.4; 0.5 sp
     /// in legacy v3 styles), in fixed staff spaces.
     pub dot_dot_distance: i32,
+    /// `Sid::arpeggioNoteDistance` (`styledef.cpp:551`, 0.4 sp in 4.7.4;
+    /// 0.5 sp in legacy v1-v302 styles, `style_legacy.rs`), in fixed staff
+    /// spaces.
+    pub arpeggio_note_distance: i32,
     /// `Sid::stemSlashPosition` (`styledef.cpp:240`, 2.0 sp) in fixed staff
     /// spaces; `TLayout::layoutStemSlash` (`tlayout.cpp:5245-5246`).
     pub stem_slash_position: i32,
@@ -440,6 +444,7 @@ impl Default for PageSpec {
             bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             dot_note_distance: 512,            // styledef.cpp:264 (0.5 sp)
             dot_dot_distance: 665,             // styledef.cpp:266 (0.65 sp)
+            arpeggio_note_distance: 410,       // styledef.cpp:551 (0.4 sp)
             stem_slash_position: 2 * SP,       // styledef.cpp:240 (2.0 sp)
             stem_slash_angle_deg: 40.0,        // styledef.cpp:241
             stem_slash_thickness: SP / 8,      // styledef.cpp:242 (0.125 sp)
@@ -769,6 +774,7 @@ impl PageSpec {
                 as i32,
             dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
             dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
+            arpeggio_note_distance: (style.arpeggio_note_distance_sp * SP as f64).round() as i32,
             stem_slash_position: (style.stem_slash_position_sp * SP as f64).round() as i32,
             stem_slash_angle_deg: style.stem_slash_angle_deg,
             stem_slash_thickness: (style.stem_slash_thickness_sp * SP as f64).round() as i32,
@@ -6787,6 +6793,7 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 part,
                 spec.bracketed_accidental_padding,
+                spec.arpeggio_note_distance,
                 spec.strokes,
             );
             // A chord line is a child of the chord and joins its shape
@@ -6802,6 +6809,7 @@ pub fn build_page_with_skylines(
                 spec.dot_note_distance,
                 spec.dot_dot_distance,
                 spec.spatium_mm,
+                spec.arpeggio_note_distance,
                 spec.strokes,
             );
             if signed || fingered {

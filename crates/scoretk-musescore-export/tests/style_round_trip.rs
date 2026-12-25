@@ -106,6 +106,7 @@ const NEW_KEYS: &[&str] = &[
     "staffLineWidth",
     "ledgerLineWidth",
     "ledgerLineLength",
+    "arpeggioNoteDistance",
     "beamWidth",
     "beamMinLen",
     "hairpinLineWidth",
@@ -368,6 +369,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.staff_line_width_sp = 0.09;
     style.ledger_line_width_sp = 0.18;
     style.ledger_line_length_sp = 0.4;
+    style.arpeggio_note_distance_sp = 0.45;
     style.beam_width_sp = 0.55;
     style.beam_min_len_sp = 1.2;
     style.hairpin_line_width_sp = 0.15;
@@ -604,6 +606,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         staff_line_width_sp,
         ledger_line_width_sp,
         ledger_line_length_sp,
+        arpeggio_note_distance_sp,
         beam_width_sp,
         beam_min_len_sp,
         hairpin_line_width_sp,
