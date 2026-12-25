@@ -107,9 +107,39 @@ pub(crate) struct FromPrevious {
 /// `computePadding` (`horizontalspacing.cpp:1438-1460`): table value scaled
 /// by the average magnitude of the two items, floored at `absoluteMinPadding`
 /// (`:1240`).
-fn padded(base: i32, from_mag: i32, to_mag: i32) -> i32 {
+pub(crate) fn padded(base: i32, from_mag: i32, to_mag: i32) -> i32 {
     let scaled = base * (from_mag + to_mag) / (2 * 1024);
     scaled.max(ABSOLUTE_MIN_PADDING)
+}
+
+fn fixed(value: f64) -> i32 {
+    (value * SP as f64).round() as i32
+}
+
+/// `CLEF -> BAR_LINE` padding (`paddingtable.cpp:123`, `clefBarlineDistance`)
+/// scaled by the average magnitude (`horizontalspacing.cpp:1438-1460`). The
+/// bar line has magnitude 1.0 (`1024`), a clef segment uses `smallClefMag`
+/// (`segmentlayout.cpp:42-48`).
+pub(crate) fn barline_padding(style: &StyleSettings, small: bool) -> i32 {
+    padded(fixed(style.clef_barline_distance_sp), clef_mag(small), 1024)
+}
+
+/// Placement of a right-aligned clef at the end of a measure, combining the
+/// lower bound of the preceding shapes (`spaceAgainstPreviousSegments`,
+/// `horizontalspacing.cpp:391-412`) with the following bar line
+/// (`moveRightAlignedSegments`, `:634-678`):
+/// `clef_right = min(next_x - minHorizontalDistance(clef, next))` but never
+/// left of the previous bound; when that bound pushes the bar line, the bar
+/// line takes the clef's right edge plus the CLEF -> BAR_LINE padding.
+pub(crate) fn end_clef_placement(
+    previous_right: Option<i32>,
+    natural_barline: i32,
+    barline_padding: i32,
+) -> (i32, i32) {
+    let from_barline = natural_barline - barline_padding;
+    let clef_right = previous_right.map_or(from_barline, |r| r.max(from_barline));
+    let barline_base = (clef_right + barline_padding).max(natural_barline);
+    (clef_right, barline_base)
 }
 
 fn clef_mag(small: bool) -> i32 {
@@ -148,12 +178,20 @@ pub(crate) fn from_previous<'a>(
                 ShapeKind::Parenthesis => {
                     external_paren_padding(ShapeKind::Parenthesis, ShapeKind::Clef, style)
                 }
-                // Signs never end a chord or rest segment.
-                ShapeKind::BarLine | ShapeKind::Clef | ShapeKind::KeySig | ShapeKind::TimeSig => {
-                    ABSOLUTE_MIN_PADDING
-                }
+                // `paddingtable.cpp:140-152`: KEYSIG and TIMESIG -> CLEF both
+                // keep the table's 1.0 sp (`minPadUnit` 0.1 sp for the other
+                // signs); both items are `isNeverKernable`, so the padding
+                // applies without a vertical intersection (`horizontalspacing
+                // .cpp:1600-1606`).
+                ShapeKind::KeySig | ShapeKind::TimeSig => SP,
+                ShapeKind::BarLine => fixed(style.clef_left_margin_sp),
+                ShapeKind::Clef => 3 * SP / 4,
             };
             let padding = padded(base_padding, 1024, mag);
+            let non_kerning = matches!(
+                part.kind,
+                ShapeKind::KeySig | ShapeKind::TimeSig | ShapeKind::BarLine
+            );
             let clearance = if part.kind == ShapeKind::Parenthesis {
                 ACCIDENTAL_CLEARANCE
             } else {
@@ -163,7 +201,9 @@ pub(crate) fn from_previous<'a>(
                 let intersection =
                     part.bottom + clearance > rect.top && part.top < rect.bottom + clearance;
                 let zero_width = rect.left == rect.right;
-                let needed = if part.kind == ShapeKind::Note {
+                let needed = if non_kerning {
+                    Some(part.right - rect.left + padding)
+                } else if part.kind == ShapeKind::Note {
                     // `computeNoteKerningType(note, clef)` ->
                     // KERN_UNTIL_RIGHT_EDGE (`:1728-1731`): the padding only
                     // applies when the shapes intersect; otherwise the right
@@ -205,6 +245,46 @@ pub(crate) struct LeftPart {
     /// Item magnitude (`EngravingItem::mag`), averaged with the clef's in
     /// `computePadding` (`horizontalspacing.cpp:1447-1449`).
     pub mag: i32,
+}
+
+/// Right-side shape of a key or time signature event before a right-aligned
+/// clef (`Segment::createShape`, `segment.cpp:2701-2713`;
+/// `TLayout::layoutKeySig`, `tlayout.cpp:3611-3617`). The clef spacing is
+/// `NON_KERNING` for these pairs (`horizontalspacing.cpp:1600-1606`), so the
+/// single right ink edge is enough.
+pub(crate) fn sign_right_parts(
+    kind: &AtomKind,
+    style: &StyleSettings,
+) -> Vec<crate::side_shapes::Part> {
+    let header_style = crate::header_layout::HeaderStyle::from_style(style);
+    let (right, item_kind) = match kind {
+        AtomKind::KeySig {
+            fifths,
+            prev_fifths,
+            naturals,
+            clef,
+        } => (
+            header_style.key_width(*fifths, *prev_fifths, *naturals, *clef),
+            ShapeKind::KeySig,
+        ),
+        AtomKind::TimeSig {
+            numerator,
+            denominator,
+            time_type,
+        } => (
+            crate::header_layout::time_sig_width(*time_type, *numerator, *denominator),
+            ShapeKind::TimeSig,
+        ),
+        _ => return Vec::new(),
+    };
+    alloc::vec![crate::side_shapes::Part {
+        top: 0,
+        bottom: 4 * SP,
+        right,
+        padding: 0,
+        kind: item_kind,
+        chordline: false,
+    }]
 }
 
 fn width_of(name: &str) -> i32 {
@@ -362,22 +442,34 @@ pub(crate) fn to_following(
             ShapeKind::Ledger => (clef_note - ledger / 2).max(SP / 4),
             ShapeKind::Stem => 3 * SP / 4,
             ShapeKind::ChordLine => SP * 35 / 100,
-            // CLEF→HOOK and CLEF→NOTEDOT keep the table's 0.1 sp default.
+            // CLEF→HOOK, CLEF→NOTEDOT keep the table's 0.1 sp default.
             ShapeKind::Hook | ShapeKind::NoteDot => SP / 10,
             ShapeKind::Parenthesis => {
                 external_paren_padding(ShapeKind::Clef, ShapeKind::Parenthesis, style)
             }
-            // Signs never open a chord or rest segment.
-            ShapeKind::BarLine | ShapeKind::Clef | ShapeKind::KeySig | ShapeKind::TimeSig => {
-                SP / 10
-            }
+            // `paddingtable.cpp:123-125`: CLEF→BAR_LINE, CLEF→KEYSIG,
+            // CLEF→TIMESIG.
+            ShapeKind::BarLine => fixed(style.clef_barline_distance_sp),
+            ShapeKind::KeySig => fixed(style.clef_key_distance_sp),
+            ShapeKind::TimeSig => fixed(style.clef_timesig_distance_sp),
+            // `paddingtable.cpp:121`: CLEF→CLEF = 0.75 sp.
+            ShapeKind::Clef => 3 * SP / 4,
         };
         let padding = padded(base_padding, mag, part.mag);
+        // `isNeverKernable` for the bar line, key and time signatures
+        // (`horizontalspacing.cpp:1600-1606`): `computeKerning` returns
+        // NON_KERNING, so the padding applies without a vertical intersection.
+        let non_kerning = matches!(
+            part.kind,
+            ShapeKind::BarLine | ShapeKind::KeySig | ShapeKind::TimeSig
+        );
         for rect in &clef.rects {
             let intersection =
                 rect.bottom + clearance > part.top && rect.top < part.bottom + clearance;
             let zero_width = rect.left == rect.right || part.left == part.right;
-            let needed = if part.kind == ShapeKind::Note {
+            let needed = if non_kerning {
+                Some(rect.right - part.left + padding)
+            } else if part.kind == ShapeKind::Note {
                 // `doComputeKerningType(CLEF, NOTE)` -> KERN_UNTIL_RIGHT_EDGE
                 // (`:1715-1716`); every other following element is KERNING.
                 if intersection || zero_width {

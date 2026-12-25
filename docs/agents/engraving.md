@@ -9416,6 +9416,102 @@ Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
   masque la grille sans être listé ; un `<placement>` propre à la grille n'est
   pas porté dans le modèle.
 
+## 138. Clef de fin de mesure calée à droite (`engrave-end-clef`, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/clef_spacing.rs`, câblage dans
+`atoms.rs`, champ de style dans `scoretk-core/src/model/style.rs`) : un
+segment `isRightAligned()` (clef ou respiration, `dom/segment.h:325`) se pose
+au x minimal imposé par les formes précédentes, portée par portée
+(`HorizontalSpacing::spaceAgainstPreviousSegments`,
+`rendering/score/horizontalspacing.cpp:345-412`) ; à la ligne 412 son x n'est
+pas celui du curseur. La clef de fin de mesure
+(`segment.tick == measure.end_tick()`, strictement après le début) entre
+maintenant dans la même branche que la clef de milieu de mesure, avec un état
+différé `PendingEndClef` résolu après la boucle des segments. `from_previous`
+reçoit aussi les formes des armures et chiffrages de fin qui précèdent la
+clef au même tick (`SegmentType::KeySig`/`TimeSig` avant `Clef`,
+`dom/segment.h:41-77`) : `sign_right_parts` donne leur bord droit, et
+`paddingtable.cpp:140-152` donne KEYSIG→CLEF = TIMESIG→CLEF = 1,0 sp, mis à
+l'échelle par la moyenne des magnitudes (0,8 pour la petite clef, 1,0 pour le
+signe : 0,9 sp) ; ces couples sont `NON_KERNING` (`isNeverKernable`,
+`horizontalspacing.cpp:1600-1606`). Les clefs de début de mesure et de
+système, les clefs de milieu de mesure (§ 129) et les fins sans changement ne
+sont pas touchées.
+
+**Face à la barre** (`moveRightAlignedSegments`, `horizontalspacing.cpp:
+634-678`, et `prevCRSeg->addWidthOffset(-nextSegX + x)`) :
+`end_clef_placement` place le bord droit de la clef à
+`x = min(xSuivant − minHorizontalDistance(clef, suivant))`, soit ici
+`barre − padding`, sans jamais passer à gauche de la borne `R` des formes
+précédentes de sa portée ; si `R` dépasse cette position, la barre recule à
+`R + padding`. Le padding CLEF→BAR_LINE est `clefBarlineDistance`
+(`paddingtable.cpp:123`) multiplié par la moyenne des magnitudes
+(`horizontalspacing.cpp:1438-1460`) : 0,5 sp × 0,9 = 0,45 sp pour une petite
+clef et une barre. Le segment de clef partage ensuite la base de la barre : sa
+largeur propre est nulle et le ressort de l'accord précédent garde toute sa
+largeur (équivalent de `width − widthOffset`), donc aucune place n'est
+réservée à la clef. `reserve_minimum` garde en revanche le minimum
+`(R − xAccordPrécédent) + padding` entre le segment précédent et la clef. Le
+champ de style `clef_barline_distance_sp` (`clefBarlineDistance`,
+`styledef.cpp:190`) est lu, écrit et testé en aller-retour ; il vaut 0,5 sp par
+défaut et 0,18 sp en 1.x (`legacy-style-defaults-v1.mss:102`).
+`clefKeyDistance`/`clefTimesigDistance` servent désormais aussi dans
+`to_following` (`paddingtable.cpp:124-125`).
+
+**Autres portées.** Chaque portée calcule sa propre borne `R` avec ses seules
+formes ; `align_staves` partage ensuite la grille et retient le maximum des
+bases. La clef d'une portée peut donc surplomber horizontalement la dernière
+note de l'autre portée, sans que celle-ci l'écarte ni n'élargisse la mesure :
+seule la barre partagée la borne. Une clef cachée en fin de système
+(`courtesy.rs::settle`/`drop_clef`) n'avait déjà plus de place propre, donc
+`close_room` ne retire rien et la mesure garde exactement sa largeur sans
+clef.
+
+**Mesure** (`moonL.mscx`, Leland, page 2 = `--page 1`, rendu direct contre
+`oracle-base17/refs/moonlight-2.svg`, largeurs de barre à barre en sp) :
+
+| mesure | référence 4.7.4 | avant | après | écart après |
+|---|---:|---:|---:|---:|
+| 20 | 47,697 | 46,596 | **47,701** | +0,004 |
+| 21 | 37,092 | 35,866 | **36,971** | −0,121 |
+| 22 | 36,652 | 38,979 | **36,769** | +0,117 |
+
+La somme reste 121,440 sp. La petite clef de la mesure 22 (portée du haut) est
+ramenée en x local de portée à gauche 118,882 / droite 120,913 sp, contre
+118,894 / 120,912 en référence (avant : 118,831 / 120,862, avec l'ancien écart
+non mis à l'échelle de 0,5 sp jusqu'à la barre) ; l'écart bord droit de la clef
+→ bord gauche de la barre est 0,447 sp contre 0,448 en référence. En retirant
+la clef de fin de la mesure 22 du fichier, le nouveau binaire rend exactement
+les mêmes largeurs (47,701 / 36,971 / 36,769) : l'écart résiduel de ~0,12 sp
+sur les mesures 21–22 n'est pas dû à la clef, il vient de notre espacement /
+justification préexistant de ces mesures (cause non identifiée ici, aucune
+règle C++ de ce lot ne le porte).
+
+**Tests** (`crates/scoretk-engrave/tests/end_clef.rs`, 5) : une portée avec
+clef avant la barre, bord droit à `clefBarlineDistance` × 0,9 = 0,45 sp de la
+barre ; deux portées dont une seule change de clef, la clef surplombe la
+dernière note de l'autre portée et toutes les barres restent aux mêmes x sans
+la clef ; clef cachée en fin de système (rappel refusé), même largeur que sans
+clef et aucune petite clef ; clef suivie d'une armure de fin de système
+(`Trailer` de `courtesy::prepare`, traitée après la barre) ; armure explicite
+de fin avant la clef, KEYSIG→CLEF = 0,9 sp et barre élargie en conséquence.
+Les tests `mid_clef_kerning`, `repeated_clef`, `empty_staff_headers`,
+`clef_lines`, `clef_octave`, `style_legacy` et `style_round_trip` passent.
+
+**Limites** : les respirations (`SegmentType::Breath`) relèvent de la même
+règle C++ (`isRightAligned`) mais ne sont pas traitées ici. Les segments
+`KeySigAnnounce`/`TimeSigAnnounce` présents tels quels dans le modèle source ne
+sont pas positionnés par cette passe (l'armure/le chiffrage de fin de notre
+pipeline sont le `Trailer` de `courtesy.rs`, dessiné après la barre, où la
+contrainte de la barre l'emporte aux styles 4.x par défaut ; en 1.x avec
+`clefBarlineDistance` 0,18 sp, l'armure pourrait être plus contraignante et
+n'est pas consultée) ; les segments de `rtick` nul de la mesure suivante ne
+sont pas consultés non plus (ils ne l'emportent pas sur la barre aux styles
+par défaut). Les multi-silences gardent leur placement séquentiel actuel
+(`mm_end_clef`), et les fins d'armure/chiffrage explicites avant la clef
+gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
+(les deux formes sont supposées se rencontrer verticalement).
+
 ## 139. Ancres SMuFL des hampes normales, crochet et appariement de l'oracle (`engrave-stem-anchor`, 2026-12-25)
 
 **Règle et sources** (`src/engraving/rendering/score/tlayout.cpp:5180-5196`, `dom/note.cpp:1163-1175`, `dom/engravingitem.cpp:298-301, 1830-1833`, `dom/hook.cpp:52-55`, `dom/stem.cpp:75-78`, `rendering/score/stemlayout.cpp:345-397` de MuseScore Studio 4.7.4). Code : `crates/scoretk-engrave/src/layout.rs` (`stem_anchor_offset` unique, `glyph_anchor_page_y`, `hook_anchor_offset`, `place_chord`, `plan_beams`), `style.rs` (suppression de `STEM_ANCHOR_OFFSET`), `atoms.rs` (plafond du crochet traditionnel), appelants `accidentals.rs`, `parenthesis.rs`, `grace_beams.rs`, `slur_collisions.rs` ; nouveau test `crates/scoretk-engrave/tests/stem_anchors.rs` (4 tests). — Ancre de tête : `TLayout::layoutStem` place le début de la hampe sur `note->stemUpSE().y()` (hampe montante) ou `note->stemDownNW().y()` (hampe descendante) ; `Note::stemUpSE` / `stemDownNW` passent par `EngravingItem::symSmuflAnchor`, qui multiplie l'ancre de la police par `magS()` (magnitude intrinsèque et spatium). Une seule fonction `stem_anchor_offset(head, up, own)` lit l'ancre SMuFL réelle du glyphe de tête (y SMuFL vers le haut changé de signe, multiplié par `own/1024`) pour toutes les tailles ; l'ancienne constante calibrée `STEM_ANCHOR_OFFSET` 240/1024 sp et `small_stem_anchor_offset` sont supprimées, et tous les appelants sont alignés (formes d'accidentals et de parenthèses, collisions de liaisons, ligatures de grâces et `plan_beams`). Leland `noteheadBlack` : `stemUpSE` = 40 unités = 0,16 sp (3,5 − 0,16 = 3,34 sp) et `stemDownNW` = −42 unités = 0,168 sp (3,5 − 0,168 = 3,332 sp) ; `noteheadXBlack` (tête en croix) = ±106 unités = ±0,424 sp. — Crochet : `y2 += hook->smuflAnchor().y()` si crochet et pas de ligature (`tlayout.cpp:5192-5196`) pour toutes les tailles ; `Hook::smuflAnchor` lit `stemUpNW` (montante) / `stemDownSW` (descendante) et le résultat est multiplié par la magnitude intrinsèque ; Leland `flag8thUp` `stemUpNW` = −2 unités → +2/250 = +0,008 sp en y page, `flag8thDown` `stemDownSW` = 1 unité → −0,004 sp. L'origine du crochet reste à la longueur non ajustée (`Stem::flagPosition`, `dom/stem.cpp:75-78`). — Plafond de réduction : `StemLayout::maxReduction` (`stemlayout.cpp:390-391`) plafonne la réduction à 1 quart d'espace avec un crochet traditionnel aussi pour les notes normales (l'ancienne valeur 2 compensait l'ancre et le crochet faux) ; la branche `< 1` garde le même plafond. Le balayage normal de `atoms::tests` est recalculé depuis le C++ : 88 entrées à crochet hors portée passent de 3072 à 3328 (13 quarts = 3,25 sp au lieu de 3,0 sp), les autres sont inchangées ; aucun autre test de `scoretk-engrave` ne change de valeur attendue. Les nouveaux tests calculés à la main depuis le C++ (noire montante/descendante 3420/3412 unités = 3,34/3,332 sp, tête en croix 3150 = 3,076 sp, croches à crochet au milieu 3156/3152 et hors portée 3924/3408, origine du crochet à la longueur non ajustée) échouaient avant : l'ancienne ancre donnait 3344 pour la noire, le crochet n'était pas allongé pour les notes normales et le plafond était à 2 quarts. — Oracle : `scripts/oracle/engrave/compare.py` apparie désormais les hampes de `stem_length` par les deux axes (`(dx² + dy²)` via `pair_by_nearest`, comme la boucle `Note`/`Stem`/`BarLine`) et non plus par `|dy|` seul, qui échangeait deux hampes de même hauteur et de longueurs différentes ; test `StemPairingTest.test_same_height_stems_are_paired_by_both_axes` dans `scripts/oracle/engrave/test_compare.py` (deux hampes de même ordonnée et de longueurs 4 et 2 sp, listées en ordre inverse : 0/2 avant, 2/2 après) ; aucune autre mesure de l'oracle n'est modifiée. — Mesure : références SVG Leland déjà rendues (`oracle-leland/refs`, MuseScore 4.7.4) ; longueurs de hampe appariées par les deux axes, `exact` = |Δ| ≤ 0,002 sp, `tol` = |Δ| ≤ 0,1 sp, `|Δ|moy` en sp :

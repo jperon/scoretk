@@ -78,6 +78,7 @@ const NEW_KEYS: &[&str] = &[
     "clefKeyRightMargin",
     "clefKeyDistance",
     "clefTimesigDistance",
+    "clefBarlineDistance",
     "keyTimesigDistance",
     "keysigAccidentalDistance",
     "keysigNaturalDistance",
@@ -341,6 +342,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.clef_key_right_margin_sp = 0.9;
     style.clef_key_distance_sp = 0.85;
     style.clef_timesig_distance_sp = 1.1;
+    style.clef_barline_distance_sp = 0.55;
     style.key_timesig_distance_sp = 1.2;
     style.keysig_accidental_distance_sp = 0.35;
     style.keysig_natural_distance_sp = 0.45;
@@ -576,6 +578,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         clef_key_right_margin_sp,
         clef_key_distance_sp,
         clef_timesig_distance_sp,
+        clef_barline_distance_sp,
         key_timesig_distance_sp,
         keysig_accidental_distance_sp,
         keysig_natural_distance_sp,
