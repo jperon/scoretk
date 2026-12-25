@@ -1178,6 +1178,7 @@ mod tests {
                 duration: 4,
                 dots: 0,
                 grace,
+                slash: false,
                 stem_up: up,
                 stem_len: 7 * HALF_SP,
                 notes: vec![note(2), note(6)],

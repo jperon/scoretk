@@ -126,6 +126,9 @@ pub enum ItemKind {
     /// A fall, doit, plop or scoop (`TDraw::draw(const ChordLine*)`,
     /// `tdraw.cpp:1161-1179`).
     ChordLine,
+    /// The slashed stem of an acciaccatura (`TDraw::draw(const StemSlash*)`,
+    /// `tdraw.cpp:2866-2872`).
+    StemSlash,
 }
 
 impl ItemKind {
@@ -177,6 +180,7 @@ impl ItemKind {
             Self::TremoloTwoChord => "TremoloTwoChord",
             Self::GlissandoSegment => "GlissandoSegment",
             Self::ChordLine => "ChordLine",
+            Self::StemSlash => "StemSlash",
         }
     }
 }
@@ -653,7 +657,11 @@ impl DisplayItem {
             Geometry::Rect { x, y, w, h } => Some((x, y, x + w, y + h)),
             Geometry::Curve(path) => Some(path.bbox()),
             Geometry::Stroke {
-                start, c1, c2, end, ..
+                start,
+                c1,
+                c2,
+                end,
+                width,
             } => {
                 // The cubic lies inside the convex hull of its four points.
                 let xs = [start.0, c1.0, c2.0, end.0];
@@ -662,7 +670,18 @@ impl DisplayItem {
                 let right = xs.into_iter().max()?;
                 let top = ys.into_iter().min()?;
                 let bottom = ys.into_iter().max()?;
-                Some((left, top, right, bottom))
+                if self.kind == ItemKind::StemSlash {
+                    // `TLayout::layoutStemSlash` (`tlayout.cpp:5281-5283`):
+                    // `normalized().adjusted(-w / 2, -w / 2, w, w)`.
+                    Some((
+                        left - width / 2,
+                        top - width / 2,
+                        right + width,
+                        bottom + width,
+                    ))
+                } else {
+                    Some((left, top, right, bottom))
+                }
             }
             Geometry::Beam {
                 x1,

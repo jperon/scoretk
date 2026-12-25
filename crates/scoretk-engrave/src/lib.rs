@@ -130,6 +130,7 @@ mod snapping;
 pub mod spacing;
 pub mod staffs;
 mod start_repeat;
+mod stem_slash;
 pub mod style;
 mod system_header;
 mod text_lines;

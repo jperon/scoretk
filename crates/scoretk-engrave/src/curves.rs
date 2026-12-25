@@ -1174,6 +1174,7 @@ mod tests {
                 duration: 5,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up,
                 stem_len: 0,
                 notes: Vec::new(),
@@ -1191,6 +1192,7 @@ mod tests {
             duration: 4,
             dots: 0,
             grace: false,
+            slash: false,
             stem_up,
             stem_len,
             notes: lines

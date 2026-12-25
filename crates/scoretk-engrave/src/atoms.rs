@@ -135,6 +135,10 @@ pub struct ChordAtom {
     pub dots: u8,
     /// A cue/grace chord: smaller stem anchor (`graceNoteMag` 0.7).
     pub grace: bool,
+    /// Whether the chord draws the slash of an acciaccatura:
+    /// `Chord::showStemSlash()` (`dom/chord.cpp:294`, true for an
+    /// `ACCIACCATURA` by default) or the model's `grace_slash`.
+    pub slash: bool,
     pub stem_up: bool,
     /// Stem length in 1/1024 staff space, already computed from the C++ rule.
     pub stem_len: i32,
@@ -5040,11 +5044,12 @@ fn compute_staff(
                                         track as u8,
                                         g_up,
                                     );
-                                    // Measured against the 4.7.4 SVG: grace
-                                    // stems are ~0.82 of a full stem after the
-                                    // anchor and minimum-length corrections
-                                    // (`stemlayout.cpp:60-161`, intrinsicMag
-                                    // 0.7 with a different middle-line rule).
+                                    // `StemLayout::calcDefaultStemLength`
+                                    // (`stemlayout.cpp:164`): the stem length is
+                                    // multiplied by `intrinsicMag()` (0.7 for a
+                                    // grace chord, `chord.cpp:2059-2064`). The
+                                    // old 0.82 factor made an isolated grace
+                                    // stem 0.40 sp longer than MuseScore 4.7.4.
                                     let stem_len = stem_length(
                                         &lines,
                                         &heads,
@@ -5052,8 +5057,8 @@ fn compute_staff(
                                         g_duration,
                                         g_duration.saturating_sub(4),
                                         false,
-                                    ) * 82
-                                        / 100;
+                                    ) * 7
+                                        / 10;
                                     let grace_id =
                                         notes.first().map_or(grace_identity, |note| note.id);
                                     let fingerings =
@@ -5065,6 +5070,9 @@ fn compute_staff(
                                             duration: g_duration,
                                             dots: grace.duration.dots,
                                             grace: true,
+                                            slash: grace.chord.grace_slash
+                                                || grace.chord.grace
+                                                    == Some(GraceType::Acciaccatura),
                                             stem_up: g_up,
                                             stem_len,
                                             notes,
@@ -5160,6 +5168,8 @@ fn compute_staff(
                                 duration,
                                 dots: cr.duration.dots,
                                 grace: false,
+                                slash: chord.grace_slash
+                                    || chord.grace == Some(GraceType::Acciaccatura),
                                 stem_up: up,
                                 stem_len: crate::tremolos::stem_length(
                                     tremolo, &lines, &heads, up, duration, beams, beamed,
@@ -5619,6 +5629,7 @@ fn compute_staff(
                     &mut events[segment_start..],
                     x,
                     bracketed_accidental_padding,
+                    style,
                     |voice| {
                         beamed_for_segment
                             .get(voice as usize)

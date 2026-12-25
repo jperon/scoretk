@@ -29,6 +29,8 @@ use alloc::vec::Vec;
 
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed};
 
+use scoretk_core::model::StyleSettings;
+
 use crate::atoms::{flag_name, has_stem, rest_name, Atom, AtomKind, ChordAtom};
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::style::{ACCIDENTAL_DISTANCE, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
@@ -50,6 +52,7 @@ enum Kind {
     Accidental,
     Ledger,
     Rest,
+    StemSlash,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +60,9 @@ struct Shape {
     kind: Kind,
     voice: u32,
     grace: bool,
+    /// Beam group of the chord, when beamed (`computeStemSlashKerningType`,
+    /// `horizontalspacing.cpp:1767-1790`).
+    beam_group: Option<usize>,
     left: i32,
     right: i32,
     top: i32,
@@ -200,6 +206,7 @@ fn accidental_bbox(
 }
 
 /// Shapes of a chord whose origin is at `x`, staff top line at y = 0.
+#[allow(clippy::too_many_arguments)] // chord shape: geometry, hook, slash and style
 fn chord_shapes(
     chord: &ChordAtom,
     voice: u32,
@@ -207,6 +214,10 @@ fn chord_shapes(
     mag: i32,
     hook: bool,
     bracket_padding: i32,
+    slash_style: &crate::stem_slash::Style,
+    beam_group: Option<usize>,
+    has_beam: bool,
+    draw_slash: bool,
     out: &mut Vec<Shape>,
 ) {
     let grace = chord.grace;
@@ -215,6 +226,7 @@ fn chord_shapes(
             kind,
             voice,
             grace,
+            beam_group,
             left,
             right,
             top,
@@ -296,11 +308,46 @@ fn chord_shapes(
             tip + bottom,
         );
     }
+    if draw_slash {
+        let flag = hook
+            .then(|| flag_name(chord.duration, chord.stem_up))
+            .flatten()
+            .map(|name| (name, stem_x, tip));
+        let line = crate::stem_slash::line(
+            &crate::stem_slash::Input {
+                up: chord.stem_up,
+                own_mag: mag,
+                staff_mag: 1024,
+                stem_x,
+                stem_top: top,
+                stem_bottom: bottom,
+                flag,
+                beamed: has_beam,
+                // Horizontal beam: the page pass knows the slant after the
+                // atoms; grace spacing keeps the zero-angle shape.
+                beam_axis: None,
+            },
+            slash_style,
+        );
+        let w = line.width;
+        let left = line.start.0.min(line.end.0);
+        let right = line.start.0.max(line.end.0);
+        let top = line.start.1.min(line.end.1);
+        let bottom = line.start.1.max(line.end.1);
+        // `tlayout.cpp:5281-5283`: `adjusted(-w/2, -w/2, w, w)`.
+        push(
+            Kind::StemSlash,
+            left - w / 2,
+            right + w,
+            top - w / 2,
+            bottom + w,
+        );
+    }
 }
 
 /// `computePadding` for `a` on the left of `b`.
 fn padding(a: &Shape, b: &Shape) -> i32 {
-    use Kind::{Accidental, Head, Hook, Ledger, Rest, Stem};
+    use Kind::{Accidental, Head, Hook, Ledger, Rest, Stem, StemSlash};
     // `graceToGraceNoteDist` / `graceToMainNoteDist` are applied after the
     // magnitude (`computeNotePadding`).
     if a.kind == Head && matches!(b.kind, Head | Rest) {
@@ -319,6 +366,8 @@ fn padding(a: &Shape, b: &Shape) -> i32 {
         (_, Hook) | (Accidental, _) => 102,
         (Hook, Ledger) => 256,
         (Ledger, Accidental | Ledger) => 256,
+        // `paddingtable.cpp` leaves STEM_SLASH at the default 0.1 sp.
+        (_, StemSlash) | (StemSlash, _) => 102,
         _ => 358,
     };
     scaled(base, (a.mag() + b.mag()) / 2)
@@ -330,6 +379,12 @@ fn distance(left: &[Shape], right: &[Shape]) -> Option<i32> {
     let mut result = None;
     for b in right {
         for a in left {
+            // `HorizontalSpacing::computeStemSlashKerningType`
+            // (`horizontalspacing.cpp:1767-1790`): the slash may collide
+            // with items of the same grace beam group.
+            if a.kind == Kind::StemSlash && a.beam_group.is_some() && a.beam_group == b.beam_group {
+                continue;
+            }
             let clearance = if b.kind == Kind::Accidental {
                 SP / 10
             } else {
@@ -358,9 +413,11 @@ pub(crate) fn place(
     events: &mut [Atom],
     x: i32,
     bracket_padding: i32,
+    style: &StyleSettings,
     beamed: impl Fn(u32) -> bool,
 ) -> Vec<GraceExtent> {
     let mut extents = Vec::new();
+    let slash_style = crate::stem_slash::Style::from_settings(style);
     if !events.iter().any(is_before_grace) {
         return extents;
     }
@@ -375,6 +432,10 @@ pub(crate) fn place(
                 1024,
                 !beamed(event.voice),
                 bracket_padding,
+                &slash_style,
+                None,
+                false,
+                false,
                 &mut staff,
             ),
             (
@@ -390,6 +451,7 @@ pub(crate) fn place(
                     kind: Kind::Rest,
                     voice: event.voice,
                     grace: false,
+                    beam_group: None,
                     left,
                     right,
                     top: 2 * SP + top,
@@ -413,7 +475,8 @@ pub(crate) fn place(
         let mut offsets = alloc::vec![0; indices.len()];
         let mut lines = Vec::new();
         // A beamed grace note has no hook, hence needs no room for one.
-        let beamed = crate::grace_beams::runs(&indices, |index| events[index].beams).concat();
+        let runs = crate::grace_beams::runs(&indices, |index| events[index].beams);
+        let beamed: Vec<usize> = runs.iter().flatten().copied().collect();
         for (slot, &index) in indices.iter().enumerate().rev() {
             let Some(chord) = &events[index].chord else {
                 continue;
@@ -421,6 +484,10 @@ pub(crate) fn place(
             lines.extend(chord.notes.iter().map(|note| note.line));
             let mut shapes = Vec::new();
             let hook = !beamed.contains(&index);
+            let beam_group = runs.iter().position(|run| run.contains(&index));
+            let has_beam = beam_group.is_some();
+            let first_of_beam = runs.iter().any(|run| run.first() == Some(&index));
+            let draw_slash = chord.slash && (!has_beam || first_of_beam);
             chord_shapes(
                 chord,
                 voice,
@@ -428,6 +495,10 @@ pub(crate) fn place(
                 GRACE_MAG,
                 hook,
                 bracket_padding,
+                &slash_style,
+                beam_group.map(|index| index + 1),
+                has_beam,
+                draw_slash,
                 &mut shapes,
             );
             let offset = -distance(&shapes, &group).unwrap_or(0).max(0);

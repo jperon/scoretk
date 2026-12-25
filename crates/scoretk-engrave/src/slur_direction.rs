@@ -278,6 +278,7 @@ mod tests {
                 duration: 2,
                 dots: 0,
                 grace,
+                slash: false,
                 stem_up,
                 stem_len: 0,
                 notes: alloc::vec![NoteAtom {

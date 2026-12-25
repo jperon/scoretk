@@ -91,6 +91,16 @@ pub struct PageSpec {
     /// `Sid::dotDotDistance` (`styledef.cpp:266`, 0.65 sp in 4.7.4; 0.5 sp
     /// in legacy v3 styles), in fixed staff spaces.
     pub dot_dot_distance: i32,
+    /// `Sid::stemSlashPosition` (`styledef.cpp:240`, 2.0 sp) in fixed staff
+    /// spaces; `TLayout::layoutStemSlash` (`tlayout.cpp:5245-5246`).
+    pub stem_slash_position: i32,
+    /// `Sid::stemSlashAngle` (`styledef.cpp:241`, 40 degrees).
+    pub stem_slash_angle_deg: f64,
+    /// `Sid::stemSlashThickness` (`styledef.cpp:242`, 0.125 sp) in fixed
+    /// staff spaces; `tlayout.cpp:5279`.
+    pub stem_slash_thickness: i32,
+    /// `Sid::useStraightNoteFlags` (`styledef.cpp:216`, false).
+    pub use_straight_note_flags: bool,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -402,6 +412,10 @@ impl Default for PageSpec {
             bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             dot_note_distance: 512,            // styledef.cpp:264 (0.5 sp)
             dot_dot_distance: 665,             // styledef.cpp:266 (0.65 sp)
+            stem_slash_position: 2 * SP,       // styledef.cpp:240 (2.0 sp)
+            stem_slash_angle_deg: 40.0,        // styledef.cpp:241
+            stem_slash_thickness: SP / 8,      // styledef.cpp:242 (0.125 sp)
+            use_straight_note_flags: false,    // styledef.cpp:216
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -707,6 +721,10 @@ impl PageSpec {
                 as i32,
             dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
             dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
+            stem_slash_position: (style.stem_slash_position_sp * SP as f64).round() as i32,
+            stem_slash_angle_deg: style.stem_slash_angle_deg,
+            stem_slash_thickness: (style.stem_slash_thickness_sp * SP as f64).round() as i32,
+            use_straight_note_flags: style.use_straight_note_flags,
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -890,6 +908,9 @@ impl PageSpec {
     }
 }
 
+/// Start and end anchors of a beam centre line, in final page coordinates.
+pub(crate) type BeamAxis = ((i32, i32), (i32, i32));
+
 /// Beam width (0.5 sp, `styledef.cpp:225`) and distance between successive
 /// beams (`beamSpacing = 3`, `beamlayout.cpp:328-331`: 3/4 sp).
 pub(crate) const BEAM_WIDTH: i32 = 512;
@@ -920,6 +941,9 @@ struct BeamPlan {
     /// time order: the slur anchor needs the ends of the beam
     /// (`Beam::elements()` in `SlurTieLayout::slurPos`).
     beam_ends: Vec<Option<(bool, bool)>>,
+    /// Centre-line anchors of the beam each event belongs to, in final page
+    /// coordinates; read by the stem slash (`tlayout.cpp:5261-5264`).
+    beam_axes: Vec<Option<BeamAxis>>,
 }
 
 fn round_quarter(value: i32) -> i32 {
@@ -1688,6 +1712,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         moved: Vec::new(),
         floors: Vec::new(),
         beam_ends: vec![None; events.len()],
+        beam_axes: vec![None; events.len()],
     };
     for beam in drawn_beams(events, syllabic_beams) {
         let DrawnBeam {
@@ -1738,6 +1763,7 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
                 mag,
                 &mut plan.items,
                 &mut plan.stems,
+                &mut plan.beam_axes,
             );
             continue;
         }
@@ -2009,6 +2035,15 @@ fn plan_beams(events: &[(i32, &Atom)], system_y: i32, mag: i32, syllabic_beams: 
         let y2 = if start_dictator { pointer } else { dictator };
         let beam_y =
             |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
+        if !tremolo {
+            let ax1 = staff_x(events[first].0, x1, mag);
+            let ax2 = staff_x(events[last].0, x2, mag);
+            let ay1 = system_y + staff_len(y1, mag);
+            let ay2 = system_y + staff_len(y2, mag);
+            for &index in &group {
+                plan.beam_axes[index] = Some(((ax1, ay1), (ax2, ay2)));
+            }
+        }
         let max_beams = group
             .iter()
             .map(|&index| usize::from(events[index].1.beams))
@@ -2607,6 +2642,12 @@ fn place_measure(
             atom.numbering,
             mm_rest_number,
             plan.stems.get(event_offset + index).copied().flatten(),
+            plan.beam_axes.get(event_offset + index).copied().flatten(),
+            plan.beam_ends
+                .get(event_offset + index)
+                .copied()
+                .flatten()
+                .is_none_or(|(first, _)| first),
             lyrics_em,
             spec,
             offset_voices
@@ -3914,12 +3955,15 @@ pub(crate) fn stem_anchor_x(head: &str, up: bool) -> i32 {
         })
 }
 
+#[allow(clippy::too_many_arguments)] // chord geometry, beam override and style values
 fn place_chord(
     out: &mut DisplayList,
     chord: &ChordAtom,
     x: i32,
     y: i32,
     beam: Option<(bool, i32)>,
+    beam_axis: Option<BeamAxis>,
+    beam_first: bool,
     mag: i32,
     spec: &PageSpec,
 ) {
@@ -4098,12 +4142,34 @@ fn place_chord(
         scaled(STEM_WIDTH, own),
         ey - sy,
     ));
+    let mut flag = None;
     if beam.is_none() {
         if let Some(name) = flag_name(chord.duration, up) {
             let _ = (top, bottom);
             let flag_y = if up { sy } else { ey };
             push_glyph(out, ItemKind::Flag, name, stem_x, flag_y, own);
+            flag = Some((name, stem_x, flag_y));
         }
+    }
+    // `ChordLayout::layoutStem` (`chordlayout.cpp:1266-1272`): the slash
+    // exists for an acciaccatura and only on the first chord of a beam.
+    if chord.slash && (beam.is_none() || beam_first) {
+        let style = crate::stem_slash::Style::from_page(spec);
+        let line = crate::stem_slash::line(
+            &crate::stem_slash::Input {
+                up,
+                own_mag: own,
+                staff_mag: mag,
+                stem_x,
+                stem_top: sy,
+                stem_bottom: ey,
+                flag,
+                beamed: beam.is_some(),
+                beam_axis,
+            },
+            &style,
+        );
+        crate::stem_slash::place(out, line);
     }
     out.set_note(None);
 }
@@ -4122,6 +4188,8 @@ fn place_event(
     measure_numbering: i32,
     mm_rest_number: MmRestNumber,
     beam: Option<(bool, i32)>,
+    beam_axis: Option<BeamAxis>,
+    beam_first: bool,
     _lyrics_em: i32,
     spec: &PageSpec,
     offset_voices: bool,
@@ -4166,7 +4234,7 @@ fn place_event(
         } => place_time_sig(out, numerator, denominator, x, y),
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
-                place_chord(out, chord, x, y, beam, mag, spec);
+                place_chord(out, chord, x, y, beam, beam_axis, beam_first, mag, spec);
                 if let Some(cue) = &event.trill_cue {
                     crate::trill_cue_note::place(
                         out,
@@ -6394,6 +6462,12 @@ pub fn build_page_with_skylines(
                     event_x,
                     y + event.dy,
                     plan.stems.get(index).copied().flatten(),
+                    plan.beam_axes.get(index).copied().flatten(),
+                    plan.beam_ends
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .is_none_or(|(first, _)| first),
                     staff_mag,
                     spec,
                 );
@@ -7272,6 +7346,7 @@ mod tests {
                     duration: 4,
                     dots: 0,
                     grace: false,
+                    slash: false,
                     stem_up: true,
                     stem_len: 3584,
                     notes: vec![NoteAtom {
@@ -7739,6 +7814,7 @@ mod tests {
                 duration: 4,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
@@ -7788,6 +7864,7 @@ mod tests {
                 duration: 4,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up: true,
                 stem_len: 3584,
                 notes: vec![NoteAtom {
@@ -8532,6 +8609,7 @@ mod tests {
             duration: 4,
             dots: 0,
             grace: false,
+            slash: false,
             stem_up: true,
             stem_len: 0,
             notes: alloc::vec![note(2), note(4)],
@@ -8620,6 +8698,7 @@ mod tests {
                 duration: 2,
                 dots: 0,
                 grace: false,
+                slash: false,
                 stem_up: true,
                 stem_len: 0,
                 notes: alloc::vec![note(0), note(8)],
@@ -8728,6 +8807,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             true,
@@ -8748,6 +8829,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             true,
@@ -8773,6 +8856,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             false,
@@ -8818,6 +8903,8 @@ mod tests {
             0,
             MmRestNumber::Above,
             None,
+            None,
+            true,
             0,
             &PageSpec::default(),
             offset_voices,
@@ -9666,6 +9753,7 @@ mod tests {
                         duration: 4,
                         dots: 0,
                         grace: false,
+                        slash: false,
                         stem_up: true,
                         stem_len: 3072,
                         notes: vec![NoteAtom {
@@ -9745,6 +9833,7 @@ mod tests {
                     duration: 4,
                     dots: 0,
                     grace: false,
+                    slash: false,
                     stem_up: true,
                     stem_len: 3072,
                     notes: vec![NoteAtom {
