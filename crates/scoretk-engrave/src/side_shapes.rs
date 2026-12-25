@@ -48,6 +48,9 @@ const NOTE_PADDING: i32 = SP * 35 / 100;
 const REST_PADDING: i32 = SP * 45 / 100;
 /// Unbeamed stem length (`styledef.cpp`, 3.5 sp).
 const STEM_LENGTH: i32 = SP * 7 / 2;
+/// `NOTEDOT` → `ACCIDENTAL` (`paddingtable.cpp:98`): 0.35 sp, the
+/// `NOTEDOT` row of the padding table (`:94-104`).
+const DOT_PADDING: i32 = SP * 35 / 100;
 
 /// One box of the right side of a shape and its padding before an accidental.
 #[derive(Clone, Copy, Debug)]
@@ -91,8 +94,13 @@ pub(crate) fn right_parts(
     let Some(chord) = &event.chord else {
         return parts;
     };
-    let dots = i32::from(chord.dots)
-        * (width_of("augmentationDot") + (style.dot_note_distance_sp * SP as f64) as i32);
+    let dot_glyph = glyph_box("augmentationDot");
+    // `ChordLayout::layoutChords3` (`chordlayout.cpp:266-267, 621-622`) and
+    // `TLayout::layoutNote` (`chordlayout.cpp:3146-3147`) read the score
+    // style's `dotNoteDistance` / `dotDotDistance` (0.35/0.5 sp in v3 legacy
+    // styles, 0.5/0.65 sp in 4.x); the shape uses the same values.
+    let dot_note_distance = (style.dot_note_distance_sp * SP as f64) as i32;
+    let dot_dot_distance = (style.dot_dot_distance_sp * SP as f64) as i32;
     let head_offsets = head_offsets(chord);
     let mut push = |top: i32, bottom: i32, right: i32, padding: i32| {
         parts.push(Part {
@@ -123,8 +131,23 @@ pub(crate) fn right_parts(
             edge,
             accidental_note.max(NOTE_PADDING),
         );
-        if dots > 0 {
-            push(y - HALF_SP, y + HALF_SP, dot_origin + dots, NOTE_PADDING);
+        if chord.dots > 0 && !chord.shared_head && !note.hidden {
+            // `TLayout::fillNoteShape` (`tlayout.cpp:4110-4125`): each dot is
+            // the `augmentationDot` glyph box at its `setDotRelativeLine`
+            // height (`dom/note.cpp:2054-2105`), not the notehead's band; the
+            // following accidental spaces from this real box
+            // (`paddingtable.cpp:94-104`).
+            let dot_y = y + note.dot_offset * HALF_SP;
+            let dot_right = dot_origin
+                + dot_note_distance
+                + i32::from(chord.dots.saturating_sub(1)) * dot_dot_distance
+                + dot_glyph.right;
+            push(
+                dot_y + dot_glyph.top,
+                dot_y + dot_glyph.bottom,
+                dot_right,
+                DOT_PADDING,
+            );
         }
         // LEDGER_LINE to ACCIDENTAL (`paddingtable.cpp:68-71`): the ledger
         // length is twice its extension past the head.

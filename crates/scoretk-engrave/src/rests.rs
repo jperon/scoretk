@@ -36,7 +36,7 @@ use scoretk_smufl::{glyph, units_to_fixed};
 
 use crate::atoms::{has_stem, rest_name, Atom, AtomKind, NoteAtom};
 use crate::grace::{intrinsic_mag, scaled, stem_left};
-use crate::style::{DOT_DOT_DISTANCE, DOT_NOTE_DISTANCE, HALF_SP, SP, STEM_WIDTH};
+use crate::style::{HALF_SP, SP, STEM_WIDTH};
 use crate::voices::actual_ticks;
 use scoretk_core::model::BeamMode;
 
@@ -321,7 +321,13 @@ fn envelope(shape: &[InkBox]) -> Option<(i32, i32)> {
 
 /// Ink of a rest glyph and its dots at `(x, y)`.
 // // Port of `RestLayout::fillShape` (`restlayout.cpp:823-840`).
-fn rest_ink(event: &Atom, x: i32, y: i32) -> Vec<InkBox> {
+fn rest_ink(
+    event: &Atom,
+    x: i32,
+    y: i32,
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
+) -> Vec<InkBox> {
     let AtomKind::Rest {
         duration,
         dots,
@@ -348,8 +354,10 @@ fn rest_ink(event: &Atom, x: i32, y: i32) -> Vec<InkBox> {
     }
     if let Some(dot) = glyph("augmentationDot") {
         let dot_y = y + dot_line(duration) * HALF_SP;
+        // `RestLayout::layoutRest` (`restlayout.cpp:139-140`): the style's
+        // `dotNoteDistance` / `dotDotDistance`, scaled by the item magnitude.
         let mut dot_x =
-            x + rest_width_no_ledger(duration, measure, event.ticks) + DOT_NOTE_DISTANCE;
+            x + rest_width_no_ledger(duration, measure, event.ticks) + dot_note_distance;
         for _ in 0..dots {
             shape.push(InkBox {
                 x0: dot_x + units_to_fixed(dot.bbox[0]),
@@ -357,7 +365,7 @@ fn rest_ink(event: &Atom, x: i32, y: i32) -> Vec<InkBox> {
                 top: dot_y - units_to_fixed(dot.bbox[3]),
                 bottom: dot_y - units_to_fixed(dot.bbox[1]),
             });
-            dot_x += DOT_DOT_DISTANCE;
+            dot_x += dot_dot_distance;
         }
     }
     shape
@@ -445,8 +453,38 @@ fn extreme_note_box(event: &Atom, x: i32, staff_y: i32, above: bool) -> Option<I
 /// Vertical extent of a rest glyph at `centre`, in staff-local coordinates.
 /// // Port of `RestLayout::fillShape` (`restlayout.cpp:145-149`): collision
 /// resolution uses the glyph's shape, not its origin.
-pub(crate) fn rest_shape(event: &Atom, centre: i32) -> Option<(i32, i32)> {
-    envelope(&rest_ink(event, 0, centre))
+pub(crate) fn rest_shape(
+    event: &Atom,
+    centre: i32,
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
+) -> Option<(i32, i32)> {
+    envelope(&rest_ink(
+        event,
+        0,
+        centre,
+        dot_note_distance,
+        dot_dot_distance,
+    ))
+}
+
+/// Ink boxes `(left, top, right, bottom)` of a rest glyph and its dots,
+/// relative to the staff top when `staff_y` is 0. Used by horizontal spacing
+/// for a cue note followed by a rest (`RestLayout::fillShape`, same shape as
+/// collision resolution).
+pub(crate) fn shape_boxes(
+    event: &Atom,
+    x: i32,
+    staff_y: i32,
+    offset_voices: bool,
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    let y = rest_base_y(event, staff_y, offset_voices);
+    rest_ink(event, x, y, dot_note_distance, dot_dot_distance)
+        .into_iter()
+        .map(|b| (b.x0, b.top, b.x1, b.bottom))
+        .collect()
 }
 
 /// Vertical extent of a chord's noteheads and stem, staff-local. Only the
@@ -580,6 +618,8 @@ fn resolve_rest_vs_chord(
     stems: &[Option<(bool, i32)>],
     offsets: &mut [i32],
     clearance: &mut [RestClearance],
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
 ) {
     for &rest_index in rests {
         let rest = events[rest_index].1;
@@ -599,7 +639,13 @@ fn resolve_rest_vs_chord(
             let rest_above = rest.voice < chord.voice;
             let rest_y =
                 rest_base_y(rest, staff_y, offset_voices[rest_index]) + offsets[rest_index];
-            let rest_ink = rest_ink(rest, events[rest_index].0, rest_y);
+            let rest_ink = rest_ink(
+                rest,
+                events[rest_index].0,
+                rest_y,
+                dot_note_distance,
+                dot_dot_distance,
+            );
             let chord_ink = chord_ink(
                 chord,
                 events[chord_index].0,
@@ -646,7 +692,9 @@ fn resolve_rest_vs_chord(
                 continue;
             }
             clearance[rest_index].locked = true;
-            let Some((rest_top, rest_bottom)) = rest_shape(rest, rest_y) else {
+            let Some((rest_top, rest_bottom)) =
+                rest_shape(rest, rest_y, dot_note_distance, dot_dot_distance)
+            else {
                 continue;
             };
             let out_above_staff = rest_above && rest_bottom + margin < min_clearance;
@@ -684,6 +732,7 @@ fn split_steps(steps: i32, max_step1: i32, max_step2: i32) -> (i32, i32) {
 
 /// // Port of `RestLayout::resolveRestVSRest` (`restlayout.cpp:278-362`),
 /// without the beam part (a rest is never beamed in this model).
+#[allow(clippy::too_many_arguments)] // dot distances come from the score style
 fn resolve_rest_vs_rest(
     events: &[(i32, &Atom)],
     rests: &[usize],
@@ -691,6 +740,8 @@ fn resolve_rest_vs_rest(
     offset_voices: &[bool],
     offsets: &mut [i32],
     clearance: &mut [RestClearance],
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
 ) {
     for position in 0..rests.len() - 1 {
         let first = rests[position];
@@ -699,8 +750,20 @@ fn resolve_rest_vs_rest(
         let second_event = events[second].1;
         let first_y = rest_base_y(first_event, staff_y, offset_voices[first]) + offsets[first];
         let second_y = rest_base_y(second_event, staff_y, offset_voices[second]) + offsets[second];
-        let first_shape = rest_ink(first_event, events[first].0, first_y);
-        let second_shape = rest_ink(second_event, events[second].0, second_y);
+        let first_shape = rest_ink(
+            first_event,
+            events[first].0,
+            first_y,
+            dot_note_distance,
+            dot_dot_distance,
+        );
+        let second_shape = rest_ink(
+            second_event,
+            events[second].0,
+            second_y,
+            dot_note_distance,
+            dot_dot_distance,
+        );
         let first_above = first_event.voice < second_event.voice;
         let Some(clearance_value) = (if first_above {
             vertical_clearance(&first_shape, &second_shape, 0)
@@ -749,6 +812,8 @@ pub(crate) fn plan_rest_offsets(
     offset_voices: &[bool],
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
 ) -> Vec<i32> {
     // Collisions are resolved relative to the staff top, as upstream: the
     // staff limits and the ledger-line variants depend on it.
@@ -794,6 +859,8 @@ pub(crate) fn plan_rest_offsets(
                 stems,
                 &mut offsets,
                 &mut clearance,
+                dot_note_distance,
+                dot_dot_distance,
             );
         }
         if rests.len() >= 2 {
@@ -804,6 +871,8 @@ pub(crate) fn plan_rest_offsets(
                 offset_voices,
                 &mut offsets,
                 &mut clearance,
+                dot_note_distance,
+                dot_dot_distance,
             );
         }
     }
@@ -949,6 +1018,8 @@ pub(crate) fn plan_full_measure_rest(
     stems: &[Option<(bool, i32)>],
     skipped: &[bool],
     offsets: &mut [i32],
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
 ) {
     let is_full =
         |index: usize| matches!(events[index].1.kind, AtomKind::Rest { measure: true, .. });
@@ -975,12 +1046,12 @@ pub(crate) fn plan_full_measure_rest(
             measure_ink.extend(chord_ink(event, x, 0, stem));
         } else {
             let y = rest_base_y(event, 0, offset_voice(index)) + offsets[index];
-            measure_ink.extend(rest_ink(event, x, y));
+            measure_ink.extend(rest_ink(event, x, y, dot_note_distance, dot_dot_distance));
         }
     }
     let y = rest_base_y(rest, 0, offset_voice(rest_index)) + offsets[rest_index];
     let x = full_rest_x(header_end, measure_end, rest_glyph(rest, y));
-    let shape = rest_ink(rest, x, y);
+    let shape = rest_ink(rest, x, y, dot_note_distance, dot_dot_distance);
     let align_above = rest.voice == 0;
     let clearance = if align_above {
         vertical_clearance(&shape, &measure_ink, 4 * SP)
@@ -1099,6 +1170,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            dot_offset: 0,
         };
         Atom {
             chord: Some(crate::atoms::ChordAtom {
@@ -1183,7 +1255,7 @@ mod tests {
             chord.notes[0].line = -2;
         }
         let events = [(4 * SP, &rest), (4 * SP, &high)];
-        let offsets = plan_rest_offsets(&events, &[true, false], &[None, None], &[]);
+        let offsets = plan_rest_offsets(&events, &[true, false], &[None, None], &[], 512, 665);
         assert_eq!(offsets[0], -9 * HALF_SP);
     }
 
@@ -1213,7 +1285,7 @@ mod tests {
             chord.notes[0].line = 10;
         }
         let events = [(4 * SP, &quarter), (8 * SP, &half), (4 * SP, &low)];
-        let offsets = plan_rest_offsets(&events, &[true, true, false], &[None; 3], &[]);
+        let offsets = plan_rest_offsets(&events, &[true, true, false], &[None; 3], &[], 512, 665);
         let y = |index: usize| rest_base_y(events[index].1, 0, true) + offsets[index];
         assert!(offsets[0] > 0, "the chord pushes the first rest down");
         assert_eq!(y(1), y(0));
