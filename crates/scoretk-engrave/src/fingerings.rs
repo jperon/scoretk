@@ -40,7 +40,7 @@ use crate::articulations::{geometry, item_boxes, StaffContext};
 use crate::atoms::NoteAtom;
 use crate::display::{DisplayItem, DisplayList, Geometry, ItemKind};
 use crate::grace::{intrinsic_mag, scaled};
-use crate::layout::{display_text, notation_text_em, text_em, PageSpec};
+use crate::layout::{display_text, notation_text_em, staff_len, text_em, PageSpec};
 use crate::style::{HALF_SP, SP, STAFF_HEIGHT};
 
 /// `fingeringFontSize` (`styledef.cpp:894-990`).
@@ -188,7 +188,7 @@ pub(crate) fn place_system(
     }
 }
 
-/// // Port of `TLayout::layoutFingering` (`tlayout.cpp:2239-2393`), the
+/// // Port of `TLayout::layoutFingering` (`tlayout.cpp:2239-2397`), the
 /// // `FINGERING` style with `autoplace`.
 fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32) {
     let (x, event) = context.events[item.event];
@@ -209,63 +209,103 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
     let head_width =
         scoretk_smufl::glyph(note.head).map_or(0, |g| units_to_fixed(g.bbox[2] - g.bbox[0]));
     let size = scaled(intrinsic_mag(atom), context.mag);
-    let mut center = x + scaled(head_width, size) / 2;
     let note_y = head.line * HALF_SP;
-    // `tight`: one note in a voice that is not alone and has no beam.
-    let tight = chord.has_voices && atom.notes.len() == 1 && !chord.beamed;
     let staff_y = context.y + event.dy;
-    let cy = if tight {
-        if chord.stem.is_some() {
-            let dx = scaled(TIGHT_X, context.mag);
-            center += if item.above { -dx } else { dx };
-        }
-        note_y + if item.above { -TIGHT_Y } else { TIGHT_Y }
+    // `Pid::OFFSET` is read in staff spaces (`TRead::readProperty`,
+    // `rw/read410/tread.cpp:475-489`) and added by `EngravingItem::pos()` =
+    // `ldata()->pos() + m_offset` (`dom/engravingitem.h:680`). `y` is scaled
+    // by the staff range pass; `x` is not, so scale it here as
+    // `DirectionOffset::dx` does.
+    let (offset_x, offset_y) = match item.fingering.offset {
+        Some(offset) => (
+            staff_len((offset.x * f64::from(SP)).round() as i32, context.mag),
+            (offset.y * f64::from(SP)).round() as i32,
+        ),
+        None => (0, 0),
+    };
+    let (center, cy) = if !item.fingering.autoplace {
+        // `layoutFingering` (`tlayout.cpp:2255-2256,2258,2392-2394`): without
+        // autoplace, `ldata->pos()` stays at the origin after
+        // `layoutBaseTextBase` and `setPosY(0)`; the item is drawn at the
+        // parent note plus `m_offset` (no head-width centring, tight shift
+        // nor skyline).
+        (x + offset_x, note_y + offset_y)
     } else {
-        let span = (center - (right - left) / 2, center + (right - left) / 2);
-        let mut boxes = Vec::new();
-        for drawn in &out.items[context.staff_start..] {
-            // A bar line through several staves is not in the skyline.
-            if drawn.kind == ItemKind::BarLine
-                && matches!(drawn.geometry, Geometry::Rect { h, .. } if h > STAFF_HEIGHT + SP)
-            {
-                continue;
+        let mut center = x + scaled(head_width, size) / 2 + offset_x;
+        // `tight`: one note in a voice that is not alone and has no beam.
+        let tight = chord.has_voices && atom.notes.len() == 1 && !chord.beamed;
+        let cy = if tight {
+            if chord.stem.is_some() {
+                let dx = scaled(TIGHT_X, context.mag);
+                center += if item.above { -dx } else { dx };
             }
-            item_boxes(drawn, out, staff_y, span, &mut boxes);
-        }
-        if item.above {
-            let mut bottom = note_y + height / 2;
-            // `sk.minDistance(staff->skyline().north())`.
-            if let Some(skyline) = boxes.iter().map(|b| b.1).min() {
-                if bottom > skyline {
-                    bottom = skyline - height / 4;
-                }
-            }
-            let stem = chord.stem.filter(|_| chord.up && chord.beamed);
-            let top = stem.map_or_else(
-                || {
-                    let up_head = chord.up_head();
-                    (up_head.line * HALF_SP - up_head.height / 2).min(0)
-                },
-                |stem| stem.tip,
-            );
-            bottom.min(top - MIN_DISTANCE) - height / 2
+            note_y + offset_y + if item.above { -TIGHT_Y } else { TIGHT_Y }
         } else {
-            let mut top = note_y - height / 2;
-            if let Some(skyline) = boxes.iter().map(|b| b.3).max() {
-                if skyline > top {
-                    top = skyline + height / 4;
+            let span = (center - (right - left) / 2, center + (right - left) / 2);
+            let mut boxes = Vec::new();
+            for drawn in &out.items[context.staff_start..] {
+                // A bar line through several staves is not in the skyline.
+                if drawn.kind == ItemKind::BarLine
+                    && matches!(drawn.geometry, Geometry::Rect { h, .. } if h > STAFF_HEIGHT + SP)
+                {
+                    continue;
+                }
+                item_boxes(drawn, out, staff_y, span, &mut boxes);
+            }
+            let mut yd = 0;
+            if item.above {
+                // `tlayout.cpp:2313-2316`: the rectangle compared with the
+                // staff skyline is translated by `item->pos()`, which includes
+                // the user offset (`ldata->pos() + m_offset`).
+                if let Some(skyline) = boxes.iter().map(|b| b.1).min() {
+                    let d = note_y + offset_y + height / 2 - skyline;
+                    if d > 0 {
+                        yd -= d + height / 4;
+                    }
+                }
+                let stem = chord.stem.filter(|_| chord.up && chord.beamed);
+                let top = stem.map_or_else(
+                    || {
+                        let up_head = chord.up_head();
+                        (up_head.line * HALF_SP - up_head.height / 2).min(0)
+                    },
+                    |stem| stem.tip,
+                );
+                // `tlayout.cpp:2330`: `diff` uses `ldata->pos().y()`
+                // (still 0 before `moveY`), without the user offset.
+                let diff = note_y + height / 2 + yd - (top - MIN_DISTANCE);
+                if diff > 0 {
+                    yd -= diff;
+                }
+            } else {
+                // `tlayout.cpp:2349-2352`: symmetric south check, with the
+                // offset in the skyline rectangle only.
+                if let Some(skyline) = boxes.iter().map(|b| b.3).max() {
+                    let d = skyline - (note_y + offset_y - height / 2);
+                    if d > 0 {
+                        yd += d + height / 4;
+                    }
+                }
+                let stem = chord.stem.filter(|_| !chord.up && chord.beamed);
+                let bottom = stem.map_or_else(
+                    || {
+                        let down_head = chord.down_head();
+                        (down_head.line * HALF_SP + down_head.height / 2)
+                            .max((chord.lines - 1) * SP)
+                    },
+                    |stem| stem.tip,
+                );
+                // `tlayout.cpp:2366`.
+                let diff = bottom + MIN_DISTANCE - (note_y - height / 2 + yd);
+                if diff > 0 {
+                    yd += diff;
                 }
             }
-            let stem = chord.stem.filter(|_| !chord.up && chord.beamed);
-            let bottom = stem.map_or_else(
-                || {
-                    let down_head = chord.down_head();
-                    (down_head.line * HALF_SP + down_head.height / 2).max((chord.lines - 1) * SP)
-                },
-                |stem| stem.tip,
-            );
-            top.max(bottom + MIN_DISTANCE) + height / 2
-        }
+            // `tlayout.cpp:2376`: `ldata->moveY(yd)`; `EngravingItem::pos()`
+            // adds `m_offset.y` on top (`dom/engravingitem.h:680`).
+            note_y + offset_y + yd
+        };
+        (center, cy)
     };
     let baseline = staff_y + cy + shift;
     let mut pen = center - (left + right) / 2;

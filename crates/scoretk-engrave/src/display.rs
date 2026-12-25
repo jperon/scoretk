@@ -121,6 +121,9 @@ pub enum ItemKind {
     /// One stroke of a tremolo between two chords.
     TremoloTwoChord,
     GlissandoSegment,
+    /// A fall, doit, plop or scoop (`TDraw::draw(const ChordLine*)`,
+    /// `tdraw.cpp:1161-1179`).
+    ChordLine,
 }
 
 impl ItemKind {
@@ -170,6 +173,7 @@ impl ItemKind {
             Self::TremoloSingleChord => "TremoloSingleChord",
             Self::TremoloTwoChord => "TremoloTwoChord",
             Self::GlissandoSegment => "GlissandoSegment",
+            Self::ChordLine => "ChordLine",
         }
     }
 }
@@ -275,6 +279,18 @@ pub enum Geometry {
     },
     /// A filled tie or slur outline.
     Curve(CurvePath),
+    /// An open cubic Bézier stroke, used by a chord line: `TLayout::
+    /// layoutChordLine` builds the path with `cubicTo` (`tlayout.cpp:1546-1559`)
+    /// and `TDraw::draw(const ChordLine*)` strokes it (`tdraw.cpp:1161-1172`).
+    /// Coordinates are fixed-point staff spaces, y growing downward.
+    Stroke {
+        start: (i32, i32),
+        c1: (i32, i32),
+        c2: (i32, i32),
+        end: (i32, i32),
+        /// Stroke width in fixed-point staff spaces.
+        width: i32,
+    },
     /// A SMuFL glyph turned about its origin, as the `painter->rotate` of
     /// arpeggios and wavy glissandos (`tdraw.cpp`). `cos`/`sin` are the
     /// rotation in 1/1024, clockwise on the page (y down).
@@ -450,6 +466,30 @@ impl DisplayItem {
         }
     }
 
+    /// An open cubic stroke (`TDraw::draw(const ChordLine*)`,
+    /// `tdraw.cpp:1161-1172`).
+    pub const fn stroke(
+        kind: ItemKind,
+        start: (i32, i32),
+        c1: (i32, i32),
+        c2: (i32, i32),
+        end: (i32, i32),
+        width: i32,
+    ) -> Self {
+        Self {
+            kind,
+            geometry: Geometry::Stroke {
+                start,
+                c1,
+                c2,
+                end,
+                width,
+            },
+            source: SourceRef::none(),
+            skyline_ignored: false,
+        }
+    }
+
     /// Moves one drawn item by `(dx, dy)`, used by lyric autoplace and by the
     /// user offset of a direction.
     pub fn translate(&mut self, dx: i32, dy: i32) {
@@ -478,6 +518,14 @@ impl DisplayItem {
                     &mut path.back1,
                     &mut path.back2,
                 ] {
+                    point.0 += dx;
+                    point.1 += dy;
+                }
+            }
+            Geometry::Stroke {
+                start, c1, c2, end, ..
+            } => {
+                for point in [start, c1, c2, end] {
                     point.0 += dx;
                     point.1 += dy;
                 }
@@ -544,6 +592,19 @@ impl DisplayItem {
                     point.1 = at(point.1);
                 }
             }
+            Geometry::Stroke {
+                start,
+                c1,
+                c2,
+                end,
+                width,
+            } => {
+                start.1 = at(start.1);
+                c1.1 = at(c1.1);
+                c2.1 = at(c2.1);
+                end.1 = at(end.1);
+                *width = scaled(*width);
+            }
             // Braces are stretched to the bracket height by `decor`, in
             // absolute staff spaces, and are not part of a staff's ink.
             Geometry::Scaled { .. } => {}
@@ -560,6 +621,7 @@ impl DisplayItem {
             | Geometry::Rotated { x, y, .. } => (x, y),
             Geometry::Rect { x, y, .. } | Geometry::Beam { x1: x, y1: y, .. } => (x, y),
             Geometry::Curve(path) => path.start,
+            Geometry::Stroke { start, .. } => start,
         }
     }
 
@@ -572,6 +634,18 @@ impl DisplayItem {
         match self.geometry {
             Geometry::Rect { x, y, w, h } => Some((x, y, x + w, y + h)),
             Geometry::Curve(path) => Some(path.bbox()),
+            Geometry::Stroke {
+                start, c1, c2, end, ..
+            } => {
+                // The cubic lies inside the convex hull of its four points.
+                let xs = [start.0, c1.0, c2.0, end.0];
+                let ys = [start.1, c1.1, c2.1, end.1];
+                let left = xs.into_iter().min()?;
+                let right = xs.into_iter().max()?;
+                let top = ys.into_iter().min()?;
+                let bottom = ys.into_iter().max()?;
+                Some((left, top, right, bottom))
+            }
             Geometry::Beam {
                 x1,
                 y1,
@@ -765,7 +839,8 @@ impl DisplayList {
             | Geometry::Beam { .. }
             | Geometry::Text { .. }
             | Geometry::Scaled { .. }
-            | Geometry::Curve(_) => None,
+            | Geometry::Curve(_)
+            | Geometry::Stroke { .. } => None,
         }
     }
 }

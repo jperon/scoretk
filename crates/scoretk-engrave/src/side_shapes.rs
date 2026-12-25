@@ -50,11 +50,17 @@ const REST_PADDING: i32 = SP * 45 / 100;
 const STEM_LENGTH: i32 = SP * 7 / 2;
 
 /// One box of the right side of a shape and its padding before an accidental.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Part {
-    top: i32,
-    bottom: i32,
-    right: i32,
-    padding: i32,
+    pub(crate) top: i32,
+    pub(crate) bottom: i32,
+    pub(crate) right: i32,
+    pub(crate) padding: i32,
+    /// True for the right side of a chord line: its padding is the
+    /// `CHORDLINE` row of the padding table (`paddingtable.cpp:190-195`),
+    /// 0.35 sp against any item, and it only kerns (`KERNING`) against the
+    /// next segment's shape.
+    pub(crate) chordline: bool,
 }
 
 fn width_of(name: &str) -> i32 {
@@ -78,6 +84,7 @@ pub(crate) fn right_parts(
             bottom: shape.bottom,
             right: shape.right,
             padding: REST_PADDING,
+            chordline: false,
         });
         return parts;
     }
@@ -93,6 +100,7 @@ pub(crate) fn right_parts(
             bottom,
             right,
             padding,
+            chordline: false,
         });
     };
     // The stem stays beside the unmirrored heads; the dots of every note
@@ -196,6 +204,18 @@ pub(crate) fn rightmost(parts: &[Part]) -> Option<i32> {
     parts.iter().map(|part| part.right).max()
 }
 
+/// A chord line's right side as a shape part: padding 0.35 sp against every
+/// item (`paddingtable.cpp:190-193`).
+pub(crate) fn chordline_part(top: i32, bottom: i32, right: i32) -> Part {
+    Part {
+        top,
+        bottom,
+        right,
+        padding: SP * 35 / 100,
+        chordline: true,
+    }
+}
+
 /// The least distance from the segment of `previous` to the one of `current`,
 /// if any two of their boxes are level. Accidentals kern: boxes at different
 /// heights ignore each other (`computeKerning`,
@@ -210,6 +230,32 @@ pub(crate) fn distance(previous: &[Part], current: &[Rect]) -> Option<i32> {
                     part.bottom + CLEARANCE > rect.top && part.top < rect.bottom + CLEARANCE
                 })
                 .map(move |part| part.right - rect.left + part.padding)
+        })
+        .max()
+}
+
+/// `minHorizontalDistance` where one of the two items is a chord line:
+/// `paddingtable.cpp:190-195` fills both its row and its column with 0.35 sp,
+/// and `computeVerticalClearance` (`horizontalspacing.cpp:1636-1646`) adds
+/// 0.2 sp unless the other item is an accidental. A same-voice pair of
+/// note-level items is `NON_KERNING` (`horizontalspacing.cpp:1614-1631`):
+/// every pair of boxes counts regardless of vertical overlap.
+pub(crate) fn distance_chordline(
+    previous: &[Part],
+    current: &[Rect],
+    same_voice: bool,
+) -> Option<i32> {
+    let padding = SP * 35 / 100;
+    current
+        .iter()
+        .flat_map(|rect| {
+            previous
+                .iter()
+                .filter(move |part| {
+                    same_voice
+                        || (part.bottom + SP / 5 > rect.top && part.top < rect.bottom + SP / 5)
+                })
+                .map(move |part| part.right - rect.left + padding)
         })
         .max()
 }

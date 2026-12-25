@@ -18,7 +18,7 @@
 //! Fingerings, placed relative to the chord (`tlayout.cpp:2239-2393`,
 //! `chordlayout.cpp:3028-3065`).
 
-use scoretk_core::model::{Fingering, Placement, Score};
+use scoretk_core::model::{Fingering, Placement, Score, UserOffset};
 use scoretk_engrave::style::SP;
 use scoretk_engrave::{DisplayList, Engraver, ItemKind};
 
@@ -60,6 +60,8 @@ fn finger(score: &mut Score, rank: usize, text: &str, placement: Option<Placemen
         text: text.into(),
         placement,
         visible: true,
+        offset: None,
+        autoplace: true,
     });
 }
 
@@ -196,6 +198,50 @@ fn a_small_staff_reduces_the_fingering() {
     let small = one(&small_page);
     near(small.3 - small.1, (full.3 - full.1) * 7 / 10);
     near(small.3, lines(&small_page)[0] - SP * 7 / 20);
+}
+
+#[test]
+fn a_user_offset_moves_the_fingering_by_staff_spaces() {
+    // `Pid::OFFSET` (`tlayout.cpp:2303-2329`): `EngravingItem::pos()` adds
+    // `m_offset` to `ldata()->pos()`, in staff spaces.
+    let source = r"\fixed c' { c'4 r r2 }";
+    let base = one(&fingered(source, "1", None));
+    let mut score = read(source);
+    finger(&mut score, 0, "1", None);
+    score.notes[0].fingerings[0].offset = Some(UserOffset { x: 1.0, y: -4.0 });
+    let shifted = one(&page(&score));
+    near(shifted.0 - base.0, SP);
+    near(shifted.1 - base.1, -4 * SP);
+
+    // At a reduced staff magnitude the offset follows the staff's spatium.
+    let mut small = read(source);
+    finger(&mut small, 0, "1", None);
+    small.staves[0].small = true;
+    let small_base = one(&page(&small));
+    let mut small_shifted = read(source);
+    finger(&mut small_shifted, 0, "1", None);
+    small_shifted.notes[0].fingerings[0].offset = Some(UserOffset { x: 1.0, y: -4.0 });
+    small_shifted.staves[0].small = true;
+    let small_digit = one(&page(&small_shifted));
+    near(small_digit.0 - small_base.0, SP * 7 / 10);
+    near(small_digit.1 - small_base.1, -4 * SP * 7 / 10);
+}
+
+#[test]
+fn without_autoplace_a_fingering_uses_the_note_origin_and_its_offset() {
+    // `layoutFingering` (`tlayout.cpp:2392-2394`): without autoplace,
+    // `ldata->pos()` stays at the origin; only the user offset moves the item.
+    let source = r"\fixed c' { c'4 r r2 }";
+    let mut score = read(source);
+    finger(&mut score, 0, "2", None);
+    let fingering = score.notes[0].fingerings.last_mut().expect("fingering");
+    fingering.autoplace = false;
+    fingering.offset = Some(UserOffset { x: 1.5, y: 2.0 });
+    let page = page(&score);
+    let digit = one(&page);
+    let head = bounds(&page, ItemKind::Notehead)[0];
+    near((digit.0 + digit.2) / 2, head.0 + 3 * SP / 2);
+    near((digit.1 + digit.3) / 2, (head.1 + head.3) / 2 + 2 * SP);
 }
 
 #[test]

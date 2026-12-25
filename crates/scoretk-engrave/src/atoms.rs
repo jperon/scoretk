@@ -148,10 +148,12 @@ pub struct ChordAtom {
 pub struct TupletAtom {
     /// Index in `Score::tuplets`: identity shared by every element.
     pub id: usize,
-    /// `Tuplet::ratio()` numerator and denominator, e.g. `3/2` for a triplet
-    /// (`dom/tuplet.h:39-43`). The number shows the numerator
-    /// (`SHOW_NUMBER`) or `numerator:denominator` (`SHOW_RELATION`),
-    /// `tupletlayout.cpp:186-188`.
+    /// `Tuplet::ratio()` numerator and denominator as MuseScore keeps them:
+    /// the raw `<actualNotes>`/`<normalNotes>` numbers, not reduced
+    /// (`dom/tuplet.cpp:590-592`, `types/fraction.h:54-60`: `setNumerator` and
+    /// `setDenominator` do not reduce; `dom/tuplet.cpp:626-630`). The number
+    /// shows the numerator (`SHOW_NUMBER`) or `numerator:denominator`
+    /// (`SHOW_RELATION`), `tupletlayout.cpp:186-188`.
     pub ratio_num: i64,
     pub ratio_den: i64,
     /// `TupletNumberType`: number, ratio or nothing (`dom/tuplet.h:32-35`).
@@ -649,6 +651,10 @@ pub struct Atom {
     pub fingerings: Vec<(usize, Fingering)>,
     /// Visible arpeggio of the chord (`crate::arpeggios`).
     pub arpeggio: Option<scoretk_core::model::ArpeggioType>,
+    /// Chord line of the chord (`crate::chord_lines`): fall, doit, plop or
+    /// scoop (`Chord::chord_line`). The model stores it on the chord because
+    /// the anchor note is lost.
+    pub chord_line: Option<scoretk_core::model::ChordLineType>,
     /// Tremolo of the chord and whether it joins two chords
     /// (`crate::tremolos`).
     pub tremolo: crate::tremolos::Sign,
@@ -679,6 +685,7 @@ impl Default for MeasureAtom {
             spring: 0,
             events: Vec::new(),
             start_bar: BarCode(0),
+            begin_bar: BarCode(0),
             end_bar: BarCode(0),
             start_bar_span: crate::barline_types::BarSpan::FULL,
             end_bar_span: crate::barline_types::BarSpan::FULL,
@@ -753,6 +760,7 @@ impl Atom {
             ornaments: Vec::new(),
             fingerings: Vec::new(),
             arpeggio: None,
+            chord_line: None,
             tremolo: None,
         }
     }
@@ -795,6 +803,9 @@ pub struct MeasureAtom {
     pub spring: i32,
     pub events: Vec<Atom>,
     pub start_bar: BarCode,
+    /// Explicit `SegmentType::BeginBarLine` bar line of the measure, if any
+    /// (`read_bar_line` `read4xx`/`read302`, `measurelayout.cpp:2843-2884`).
+    pub begin_bar: BarCode,
     pub end_bar: BarCode,
     /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
     pub start_bar_span: crate::barline_types::BarSpan,
@@ -2956,8 +2967,11 @@ fn tuplet_atom(score: &Score, id: TupletId) -> TupletAtom {
     let tuplet = score.tuplet(id);
     TupletAtom {
         id: id.index(),
-        ratio_num: tuplet.ratio.numerator(),
-        ratio_den: tuplet.ratio.denominator(),
+        // `Tuplet::ratio()` is `m_ratio`, filled raw by `setNumerator`/
+        // `setDenominator` (`dom/tuplet.cpp:626-630`, `types/fraction.h:54-60`);
+        // both are read back raw (`dom/tuplet.cpp:590-592`), so 4:4 shows 4.
+        ratio_num: tuplet.actual_notes,
+        ratio_den: tuplet.normal_notes,
         number_type: tuplet.number_type,
         // `Tuplet::calcHasBracket` only trusts `bracketType` when it is not
         // `AUTO_BRACKET` (`dom/tuplet.cpp:206-209`).
@@ -3852,6 +3866,10 @@ fn compute_staff(
         };
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
+            // Whether the previous boundary of this segment was a system
+            // header (time or key signature) rather than a bar line:
+            // `needsHeaderSpacingExceptions` (`horizontalspacing.cpp:1346-1362`).
+            let mut header_before: Option<bool> = None;
             if !first
                 && !seen_chordrest
                 && measure.start_bar_line.is_repeat_start()
@@ -3935,6 +3953,7 @@ fn compute_staff(
                     && !measure.start_bar_line.is_repeat_start()
                 {
                     if let Some((right, is_time, is_key)) = header_state {
+                        header_before = Some(is_time);
                         x = if first {
                             right + header_layout::header_exception_gap(is_time, &header_style)
                         } else {
@@ -5030,6 +5049,7 @@ fn compute_staff(
                                     .as_ref()
                                     .filter(|a| a.visible && chord.grace.is_none())
                                     .map(|a| a.kind),
+                                chord_line: chord.chord_line,
                                 tremolo,
                                 tuplets: tuplet_chain(score, cr.tuplet),
                                 stem_dir: match chord.engraving.stem {
@@ -5351,6 +5371,15 @@ fn compute_staff(
                         );
                     }
                 }
+                let dot_note_distance = (style.dot_note_distance_sp * SP as f64) as i32;
+                let dot_dot_distance = (style.dot_dot_distance_sp * SP as f64) as i32;
+                let chordline_params = |event: &Atom| crate::chord_lines::Params {
+                    up: event.chord.as_ref().is_some_and(|chord| chord.stem_up),
+                    bracket_padding: bracketed_accidental_padding,
+                    dot_note_distance,
+                    dot_dot_distance,
+                    spatium_mm: style.spatium_mm,
+                };
                 // Port of `minHorizontalDistance`
                 // (`horizontalspacing.cpp:1216-1283`) for the accidentals of
                 // this segment, against each voice's previous shape.
@@ -5379,13 +5408,117 @@ fn compute_staff(
                         needed,
                     );
                 }
+                // A chord line is in the segment's shape too
+                // (`chordlayout.cpp:299-310, 682-692`; `segment.cpp:2583-2720`):
+                // its left side spaces against the previous segment's right
+                // shape, and a previous right chord line kerns against the
+                // current chord's left shape.
+                let chord_left_rects: Vec<(u32, crate::accidentals::Rect)> = events
+                    [segment_start..]
+                    .iter()
+                    .filter(|event| !event.grace && event.staff_move == 0)
+                    .filter_map(|event| {
+                        let params = chordline_params(event);
+                        crate::chord_lines::left_rect(event, event.x - x, &params)
+                            .map(|rect| (event.voice, rect))
+                    })
+                    .collect();
+                let previous_has_chordline = last_parts
+                    .iter()
+                    .any(|(_, _, _, parts)| parts.iter().any(|part| part.chordline));
+                if !chord_left_rects.is_empty() || previous_has_chordline {
+                    for event in events[segment_start..]
+                        .iter()
+                        .filter(|event| !event.grace && event.staff_move == 0)
+                    {
+                        let offset = event.x - x;
+                        let params = chordline_params(event);
+                        if let Some(rect) = crate::chord_lines::left_rect(event, offset, &params) {
+                            for (last_voice, last_segment, last_x, parts) in &last_parts {
+                                let same_voice = *last_voice == event.voice;
+                                let Some(needed) = crate::side_shapes::distance_chordline(
+                                    parts,
+                                    core::slice::from_ref(&rect),
+                                    same_voice,
+                                ) else {
+                                    continue;
+                                };
+                                min_deficit = min_deficit.max(needed - (x - *last_x));
+                                reserve_minimum(
+                                    &mut segment_minima,
+                                    &segment_bases,
+                                    x,
+                                    *last_segment,
+                                    seg,
+                                    needed,
+                                );
+                            }
+                        }
+                        if !previous_has_chordline {
+                            continue;
+                        }
+                        let shapes = crate::chord_lines::shape_rects(event, offset, &params);
+                        if shapes.is_empty() {
+                            continue;
+                        }
+                        for (last_voice, last_segment, last_x, parts) in &last_parts {
+                            if !parts.iter().any(|part| part.chordline) {
+                                continue;
+                            }
+                            let chord_parts: Vec<_> = parts
+                                .iter()
+                                .copied()
+                                .filter(|part| part.chordline)
+                                .collect();
+                            let same_voice = *last_voice == event.voice;
+                            let Some(needed) = crate::side_shapes::distance_chordline(
+                                &chord_parts,
+                                &shapes,
+                                same_voice,
+                            ) else {
+                                continue;
+                            };
+                            min_deficit = min_deficit.max(needed - (x - *last_x));
+                            reserve_minimum(
+                                &mut segment_minima,
+                                &segment_bases,
+                                x,
+                                *last_segment,
+                                seg,
+                                needed,
+                            );
+                        }
+                    }
+                }
                 // The first note of a measure sits `barAccidentalDistance`
                 // after its leftmost sign instead of `barNoteDistance` after
                 // its head (`horizontalspacing.cpp:1185-1215`).
                 if follows_bar_line && graces.is_empty() {
-                    if let Some(left) = lefts.iter().map(|rect| rect.left).min() {
+                    let min_acc = lefts.iter().map(|rect| rect.left).min();
+                    let min_chord = chord_left_rects.iter().map(|(_, rect)| rect.left).min();
+                    if let Some(left) = min_acc {
                         min_deficit =
                             min_deficit.max(bar_accidental_distance - left - bar_note_distance);
+                    }
+                    if let Some(left) = min_chord {
+                        // `shape.left()` is positive in MuseScore
+                        // (`shape.cpp:308-318`); L is the chord line's reach
+                        // left of the segment. Against a bar line the
+                        // `BAR_LINE` -> `CHORDLINE` padding is 0.65 sp
+                        // (`paddingtable.cpp:194-195`); after a system header
+                        // the floor `absoluteMinHeaderDist` 1.5 sp applies and
+                        // the chordline padding column is 0.35 sp
+                        // (`horizontalspacing.cpp:1346-1362`,
+                        // `paddingtable.cpp:190-193`).
+                        let reach = -left;
+                        let extra = if let Some(is_time) = header_before {
+                            let header_gap =
+                                header_layout::header_exception_gap(is_time, &header_style);
+                            (reach + 3 * SP / 2 - header_gap).max(0)
+                        } else {
+                            (reach + crate::chord_lines::BARLINE_PADDING - bar_note_distance).max(0)
+                        };
+                        min_deficit = min_deficit.max(extra);
                     }
                 }
                 if min_deficit > 0 {
@@ -5422,7 +5555,13 @@ fn compute_staff(
                             .copied()
                             .unwrap_or(false);
                     let offset = event.x - x;
-                    let parts = crate::side_shapes::right_parts(event, offset, flagged, style);
+                    let mut parts = crate::side_shapes::right_parts(event, offset, flagged, style);
+                    if event.chord_line.is_some() {
+                        let params = chordline_params(event);
+                        if let Some(part) = crate::chord_lines::right_part(event, offset, &params) {
+                            parts.push(part);
+                        }
+                    }
                     match parts_now.iter_mut().find(|now| now.0 == event.voice) {
                         Some(now) => now.1.extend(parts),
                         None => parts_now.push((event.voice, parts)),
@@ -6032,6 +6171,9 @@ fn compute_staff(
             &[SegmentType::StartRepeatBarLine, SegmentType::BeginBarLine],
         );
         let mut start_bar = bar_code(start_kind);
+        let begin_bar = bar_element(measure, staff_index, &[SegmentType::BeginBarLine])
+            .map(|bar| bar_code(bar.kind))
+            .unwrap_or(BarCode(0));
         let mut start_bar_span = crate::barline_types::span(start_kind, start_elem);
         let (mut end_bar, mut end_bar_span) = if mm_count > 1 || mm_rest_one {
             measure_end_bar(last, staff_index)
@@ -6062,6 +6204,7 @@ fn compute_staff(
             spring,
             events,
             start_bar,
+            begin_bar,
             end_bar,
             start_bar_span,
             end_bar_span,
@@ -8634,6 +8777,26 @@ mod tests {
             dense[0][0].segment_bases[2], sparse[0][0].segment_bases[1],
             "empty segments between two notes must not move the second note"
         );
+    }
+
+    #[test]
+    fn a_tuplet_atom_keeps_the_raw_actual_and_normal_notes() {
+        // `Tuplet::ratio()` holds the raw `<actualNotes>`/`<normalNotes>`
+        // (`dom/tuplet.cpp:590-592,626-630`; `types/fraction.h:54-60`):
+        // 4:4 must reach the layout as 4/4, not reduced to 1/1.
+        use scoretk_core::model::{Fraction, Tuplet};
+        let mut score = Score::new();
+        let mut tuplet = Tuplet::new(
+            Fraction::ONE,
+            Fraction::new(1, 8),
+            Fraction::ZERO,
+            Fraction::new(1, 2),
+        );
+        tuplet.actual_notes = 4;
+        tuplet.normal_notes = 4;
+        let id = score.add_tuplet(tuplet);
+        let atom = tuplet_atom(&score, id);
+        assert_eq!((atom.ratio_num, atom.ratio_den), (4, 4));
     }
 
     #[test]

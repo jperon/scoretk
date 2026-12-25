@@ -433,6 +433,9 @@ pub(crate) fn add_ink(ink: &mut Ink, item: &DisplayItem, options: &SvgOptions) {
             add_cubic(ink, [path.start, path.c1, path.c2, path.end]);
             add_cubic(ink, [path.end, path.back2, path.back1, path.start]);
         }
+        Geometry::Stroke {
+            start, c1, c2, end, ..
+        } => add_cubic(ink, [start, c1, c2, end]),
         Geometry::Text {
             codepoint,
             x,

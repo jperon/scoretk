@@ -6016,6 +6016,7 @@ pub fn build_page_with_skylines(
                 visible,
                 left,
                 sy,
+                start_repeat_left: common_start_repeat,
             },
         );
         // Decor is defined on the score's staves, not on this system's
@@ -6340,6 +6341,18 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 part,
                 spec.bracketed_accidental_padding,
+            );
+            // A chord line is a child of the chord and joins its shape
+            // (`chordlayout.cpp:299-310`, `fillShape :3431`), hence the skyline.
+            crate::chord_lines::place_system(
+                &mut out,
+                &events,
+                &plan.stems,
+                y,
+                staff_mag,
+                part,
+                spec.bracketed_accidental_padding,
+                spec.spatium_mm,
             );
             if signed || fingered {
                 draw_curves(&mut out, Some(crate::curves::CurveKind::Tie), &[]);
