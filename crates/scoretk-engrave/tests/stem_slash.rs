@@ -146,18 +146,49 @@ fn grace_id<'a>(list: &'a DisplayList, item: &'a scoretk_engrave::DisplayItem) -
         .is_some_and(|id| id.contains("-g"))
 }
 
-fn grace_heads(list: &DisplayList) -> Vec<i32> {
-    let mut heads: Vec<i32> = list
+fn grace_heads(list: &DisplayList) -> Vec<(i32, i32)> {
+    let mut heads: Vec<(i32, i32)> = list
         .items
         .iter()
         .filter(|item| item.kind == ItemKind::Notehead && grace_id(list, item))
         .filter_map(|item| match item.geometry {
-            Geometry::Path { x, .. } => Some(x),
+            Geometry::Path { x, y, .. } => Some((x, y)),
             _ => None,
         })
         .collect();
     heads.sort_unstable();
     heads
+}
+
+/// `StemLayout::calcDefaultStemLength` for one grace note with a hook:
+/// chord height 0, stem part `14/4 * 0.7 sp`, no reduction in the middle
+/// staff (`linked-ties` rules). The notehead anchor and the hook anchor are
+/// the raw SMuFL anchors scaled by `graceNoteMag` (`Note::stemUpSE` /
+/// `stemDownNW`, `Hook::smuflAnchor`).
+fn hand_stem_top_and_bottom(head_y: i32, up: bool) -> (i32, i32) {
+    // Pitch 67 (line 6). Up: `stemEndPositionMag = 12 - 9.8 = -1.8 > -3`,
+    // no reduction, `stemLength = 14` quarter spaces. Down:
+    // `stemEndPositionMag = 12 + 9.8 = 21.8 >= 19`,
+    // extension = `ceil(21.8) - 19 = 3`, half-spaces 1, reduction row 0 = 2
+    // capped at 1 by the traditional hook (`stemlayout.cpp:378-383`), so
+    // `stemLength = 13`; both scale only the stem part (`:120`).
+    let stem_qs = if up { 14.0 } else { 13.0 };
+    let stem_len = (stem_qs / 4.0 * SP_F * OWN_RATIO).round() as i32;
+    let note_anchor = if up {
+        (-40.0 * SP_F / 250.0 * OWN_RATIO).round() as i32
+    } else {
+        (42.0 * SP_F / 250.0 * OWN_RATIO).round() as i32
+    };
+    let hook_anchor = if up {
+        (2.0 * SP_F / 250.0 * OWN_RATIO).round() as i32
+    } else {
+        (-SP_F / 250.0 * OWN_RATIO).round() as i32
+    };
+    if up {
+        (head_y - stem_len + hook_anchor, head_y + note_anchor)
+    } else {
+        (head_y + note_anchor, head_y + stem_len + hook_anchor)
+    }
 }
 
 /// `(x, y, w, h)` of the grace stems, left to right.
@@ -189,6 +220,7 @@ fn isolated_eighth_stem_up_follows_the_hook_case() {
     let slash = slashes(&list);
     assert_eq!(slash.len(), 1, "one stem slash");
     let stem = grace_stems(&list)[0];
+    let head = grace_heads(&list)[0];
     let line = slash[0];
     let stem_x = f64::from(stem.0);
     let stem_width = 102.0 * OWN_RATIO;
@@ -196,7 +228,10 @@ fn isolated_eighth_stem_up_follows_the_hook_case() {
     // `tlayout.cpp:5244-5246`: startX = stem right - leftHang,
     // startY = stem tip + 0.7 * 2 sp (hook, no height reduction 0.66).
     let start_x = stem_x + stem_width - left_hang;
-    let start_y = f64::from(stem.1) + POSITION * OWN_RATIO;
+    let (hand_top, hand_bottom) = hand_stem_top_and_bottom(head.1, true);
+    near(stem.1, f64::from(hand_top), "stem top");
+    near(stem.1 + stem.3, f64::from(hand_bottom), "stem bottom");
+    let start_y = f64::from(hand_top) + POSITION * OWN_RATIO;
     // `tlayout.cpp:5258-5259`: endX = hook bbox right,
     // endY = startY + up * (endX - startX) * tan(40 deg), up = -1.
     let end_x = stem_x + FLAG_UP_RIGHT * OWN_RATIO;
@@ -215,13 +250,17 @@ fn isolated_eighth_stem_down_uses_the_down_flag() {
     let slash = slashes(&list);
     assert_eq!(slash.len(), 1, "one stem slash");
     let stem = grace_stems(&list)[0];
+    let head = grace_heads(&list)[0];
     let line = slash[0];
     let stem_x = f64::from(stem.0);
     let stem_width = 102.0 * OWN_RATIO;
     let left_hang = HEAD_W * OWN_RATIO / 2.0;
     let start_x = stem_x + stem_width - left_hang;
     // Stem tip is the bottom of the rect; up sign is +1 for a down stem.
-    let stem_tip_y = f64::from(stem.1 + stem.3);
+    let (hand_top, hand_bottom) = hand_stem_top_and_bottom(head.1, false);
+    near(stem.1, f64::from(hand_top), "stem top");
+    near(stem.1 + stem.3, f64::from(hand_bottom), "stem bottom");
+    let stem_tip_y = f64::from(hand_bottom);
     let start_y = stem_tip_y - POSITION * OWN_RATIO;
     let end_x = stem_x + FLAG_DOWN_RIGHT * OWN_RATIO;
     let end_y = start_y + (end_x - start_x) * TAN_40;
@@ -241,7 +280,7 @@ fn a_beamed_grace_group_draws_one_slash_on_its_first_note() {
     assert_eq!(slash.len(), 1, "one slash for the beam group");
     let heads = grace_heads(&list);
     assert_eq!(heads.len(), 2);
-    assert!(heads[0] < heads[1], "two grace heads left to right");
+    assert!(heads[0].0 < heads[1].0, "two grace heads left to right");
     let stems = grace_stems(&list);
     assert_eq!(stems.len(), 2);
     let line = slash[0];
