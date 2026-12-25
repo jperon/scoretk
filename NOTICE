@@ -351,8 +351,10 @@ The font is **Bravura**, Copyright © 2015 Steinberg Media Technologies GmbH,
 with reserved font name « Bravura », licensed under the **SIL Open Font
 License 1.1**. `scripts/gen-smufl-subset.py` reads only the explicit
 `BRAVURA_GLYPHS` list — the glyphs of MuseScore's `noteHeads` table
-(`engraving/dom/note.cpp:89-318`) absent from Leland — and converts their CFF
-outlines, bounding boxes, advances and anchors into the same generated
+(`engraving/dom/note.cpp:89-318`) and the breath/caesura signs of
+`Breath::BREATH_LIST` (`engraving/dom/breath.cpp:39-50`) absent from Leland —
+and converts their CFF outlines, bounding boxes, advances and anchors into the
+same generated
 `crates/scoretk-smufl/src/glyphs.rs`. No other Bravura glyph is embedded, no
 font file is shipped in a binary, and the generated subset uses no font name
 (so the reserved name « Bravura » is not used); only the generated constants
