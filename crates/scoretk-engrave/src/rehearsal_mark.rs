@@ -354,9 +354,9 @@ fn draw_circle_frame(out: &mut DisplayList, x0: i32, y0: i32, x1: i32, y1: i32, 
     }
 }
 
-/// Reduced-range sin/cos, only for the rare circle-frame approximation
-/// (`no_std` has no libm).
-fn sin_cos(mut x: f64) -> (f64, f64) {
+/// Reduced-range sin/cos (`no_std` has no libm), shared by the circle-frame
+/// approximation and the parenthesis shape sampling.
+pub(crate) fn sin_cos(mut x: f64) -> (f64, f64) {
     const PI: f64 = core::f64::consts::PI;
     while x > PI {
         x -= 2.0 * PI;

@@ -6,9 +6,9 @@
 # Données de `fonts/leland/` de MuseScore Studio 4.7.4 (tag v4.7.4, commit
 # 7688c005ad963ba09ee715aae53dbc7e8c9d5ef8), Copyright (C) MuseScore BVBA and
 # Klaus Rettinghaus, sous SIL Open Font License 1.1, et des glyphes de tête de
-# note de `fonts/bravura/` (même étiquette), Copyright © 2015 Steinberg Media
-# Technologies GmbH, sous SIL Open Font License 1.1, convertis en Rust
-# (fichier généré) en 2026.
+# note et de respiration de `fonts/bravura/` (même étiquette), Copyright © 2015
+# Steinberg Media Technologies GmbH, sous SIL Open Font License 1.1, convertis
+# en Rust (fichier généré) en 2026.
 #
 # This program is free software: you can redistribute it and/or modify it
 # under the terms of the GNU General Public License version 3 as published by
@@ -41,7 +41,8 @@ l'avance et la bbox de chaque glyphe, les ancres SMuFL et les
 
 Le dossier voisin `bravura/` (à côté de `<dossier-fonts>`) fournit `Bravura.otf`
 et `bravura_metadata.json` : seuls les glyphes de la table `noteHeads`
-(`dom/note.cpp:89-318`) absents de Leland sont lus dans Bravura, d'après la
+(`dom/note.cpp:89-318`) et les respirations/césures de `Breath::BREATH_LIST`
+(`dom/breath.cpp:39-50`) absents de Leland sont lus dans Bravura, d'après la
 liste explicite `BRAVURA_GLYPHS` ci-dessous (leurs codepoints SMuFL).
 """
 
@@ -96,10 +97,15 @@ EXPLICIT = frozenset((
     "accidentalBracketLeft", "accidentalBracketRight",
 ))
 
-# Glyphes de la table `noteHeads[2][group][type]` (`engraving/dom/note.cpp:89-318`)
-# absents de Leland : nom SMuFL → codepoint (SMuFL `fonts/smufl/glyphnames.json`).
-# Aucun autre glyphe de Bravura n'est embarqué.
+# Glyphes absents de Leland : table `noteHeads[2][group][type]`
+# (`engraving/dom/note.cpp:89-318`) et `Breath::BREATH_LIST`
+# (`engraving/dom/breath.cpp:39-50`). Nom SMuFL → codepoint (SMuFL
+# `fonts/smufl/glyphnames.json`). Aucun autre glyphe de Bravura n'est embarqué.
 BRAVURA_GLYPHS = {
+    "breathMarkSalzedo": 0xE4D5,
+    "breathMarkTick": 0xE4CF,
+    "breathMarkUpbow": 0xE4D0,
+    "caesuraThick": 0xE4D2,
     "noteABlack": 0xE197,
     "noteAFlatBlack": 0xE196,
     "noteAFlatHalf": 0xE17F,
@@ -1119,8 +1125,8 @@ def main():
             if anchor_name not in initial_anchor_names:
                 initial_anchor_names.append(anchor_name)
 
-    # Glyphes de tête de note absents de Leland : liste explicite uniquement,
-    # lus dans la police de repli Bravura (`fonts/bravura/`).
+    # Glyphes de tête de note et de respiration absents de Leland : liste
+    # explicite uniquement, lus dans la police de repli Bravura (`fonts/bravura/`).
     bravura_count = 0
     bravura_dir = os.path.join(os.path.dirname(font_dir), "bravura")
     bravura_font = os.path.join(bravura_dir, "Bravura.otf")
@@ -1163,9 +1169,9 @@ def main():
 //
 // Données de `fonts/leland/` de MuseScore Studio 4.7.4, Copyright (C)
 // MuseScore BVBA and Klaus Rettinghaus, sous SIL Open Font License 1.1, et
-// des glyphes de tête de note de `fonts/bravura/` (même étiquette),
-// Copyright © 2015 Steinberg Media Technologies GmbH, sous SIL Open Font
-// License 1.1, converties en Rust (fichier généré) en 2026.
+// des glyphes de tête de note et de respiration de `fonts/bravura/` (même
+// étiquette), Copyright © 2015 Steinberg Media Technologies GmbH, sous SIL
+// Open Font License 1.1, converties en Rust (fichier généré) en 2026.
 //
 // This program is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License version 3 as published by
@@ -1186,8 +1192,9 @@ def main():
 //! Régénéré par `python3 -I scripts/gen-smufl-subset.py
 //! crates/scoretk-smufl/fonts/leland crates/scoretk-smufl/src/glyphs.rs`.
 //! `GLYPHS`/`EDGES` viennent de `Leland.otf` (notation), complété par les
-//! seuls glyphes de la table `noteHeads` absents de Leland, lus dans
-//! `fonts/bravura/Bravura.otf` (liste explicite `BRAVURA_GLYPHS`) ;
+//! seuls glyphes de la table `noteHeads` et de `Breath::BREATH_LIST` absents
+//! de Leland, lus dans `fonts/bravura/Bravura.otf` (liste explicite
+//! `BRAVURA_GLYPHS`) ;
 //! `TEXT_GLYPHS`/`TEXT_EDGES` de `LelandText.otf` (`musicalTextFont`, les
 //! `<sym>` d'un texte), qui dessine les mêmes symboles plus petits.
 //! Coordonnées en font units (em = 1000, une portée = 250 unités) ; les

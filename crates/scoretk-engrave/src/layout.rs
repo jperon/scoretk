@@ -4162,6 +4162,16 @@ fn place_event(
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
                 place_chord(out, chord, x, y, beam, mag, spec);
+                if let Some(cue) = &event.trill_cue {
+                    crate::trill_cue_note::place(
+                        out,
+                        cue,
+                        x,
+                        y,
+                        mag,
+                        spec.bracketed_accidental_padding,
+                    );
+                }
             }
         }
         AtomKind::MeasureRepeat => {
@@ -4393,8 +4403,10 @@ pub(crate) fn skyline_from_items(
     // `computeTextHighResShape` (`:139-172`), one box per character, is for
     // lyrics only. The other items keep their ordinary box.
     let is_curve_spanner = |item: &DisplayItem| {
-        matches!(item.kind, ItemKind::Slur | ItemKind::Tie)
-            && matches!(item.geometry, Geometry::Curve(_))
+        matches!(
+            item.kind,
+            ItemKind::Slur | ItemKind::Tie | ItemKind::Parenthesis
+        ) && matches!(item.geometry, Geometry::Curve(_))
     };
     let frames = crate::text_shape::frames_where(items, list, |item| {
         if !include_lyrics && item.kind == ItemKind::Lyrics {
@@ -4451,8 +4463,10 @@ pub(crate) fn skyline_from_items(
         if item.skyline_ignored {
             continue;
         }
-        // A slur or a tie enters the skyline with the composite shape of its
-        // curve, not with the box of its control points. The only other
+        // A slur, a tie or a parenthesis enters the skyline with the composite
+        // shape of its curve, not with the box of its control points
+        // (`ParenthesisLayout::createPathAndShape`,
+        // `parenthesislayout.cpp:313-334`). The only other
         // curves, the rings of a niente hairpin tip, keep their box: it lies
         // inside the box of the hairpin's strokes, which is all
         // `TLayout::layoutHairpinSegment` gives a skyline.
@@ -6374,6 +6388,16 @@ pub fn build_page_with_skylines(
                     staff_mag,
                     spec,
                 );
+                if let Some(cue) = &event.trill_cue {
+                    crate::trill_cue_note::place(
+                        &mut out,
+                        cue,
+                        event_x,
+                        y + event.dy,
+                        staff_mag,
+                        spec.bracketed_accidental_padding,
+                    );
+                }
                 moved.push(
                     crate::cross_staff::Moved {
                         items: 0..out.items.len() - start,

@@ -147,7 +147,7 @@ pub use mmrest::{derived_mmrest_runs, valid_mmrest_measure, MultiMeasureRests};
 pub use notation::{
     Arpeggio, ArpeggioType, ChordLineType, Fermata, FermataType, Fingering, Glissando,
     GlissandoType, LineStyle, Ornament, OrnamentAccidental, OrnamentType, Slur, SpannerNotation,
-    Tremolo, TremoloKind, Trill, TrillType,
+    Tremolo, TremoloKind, Trill, TrillCueNote, TrillCueNoteShow, TrillOrnament, TrillType,
 };
 pub use note::{
     tpc, Accidental, AccidentalType, Note, NoteHeadGroup, NoteHeadType, NoteSource, VeloType,

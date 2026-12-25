@@ -101,6 +101,7 @@ const NEW_KEYS: &[&str] = &[
     "dotNoteDistance",
     "dotDotDistance",
     "lastSystemFillLimit",
+    "trillAlwaysShowCueNote",
     "smallStaffMag",
     "mmRestNumberPos",
     "mmRestBetweenStaves",
@@ -319,6 +320,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.dot_note_distance_sp = 0.6;
     style.dot_dot_distance_sp = 0.7;
     style.last_system_fill_limit = 0.45;
+    style.trill_always_show_cue_note = true;
     style.small_staff_mag = 0.85;
     style.mm_rest_number_pos_sp = -0.75;
     style.mm_rest_between_staves = false;
@@ -565,6 +567,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         mm_rest_number_mask_h_bar,
         single_measure_mm_rest_use_normal_rest,
         single_measure_mm_rest_show_number,
+        trill_always_show_cue_note,
         enable_indentation_on_first_system,
         measure_number_font_spatium_dependent,
         mm_rest_show_measure_number_range,

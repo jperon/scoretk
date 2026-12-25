@@ -137,6 +137,7 @@ mod tie_direction;
 mod timesig;
 mod timetick;
 mod tremolos;
+pub mod trill_cue_note;
 pub mod tuplet;
 mod tuplet_autoplace;
 pub mod vertical;

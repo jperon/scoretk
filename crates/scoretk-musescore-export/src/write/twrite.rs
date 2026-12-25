@@ -33,7 +33,8 @@ use scoretk_core::model::{
     GraceChord, Hairpin, HairpinType, Harmony, Instrument, Key, KeyMode, KeySig, Lyrics, Note,
     NoteHeadGroup, NoteHeadType, Ornament, PedalInfo, Placement, RehearsalFrame, SegmentItem,
     SpannerNotation, StaffText, StemDirection, SwingUnit, Tempo, TempoKind, TextLineInfo, TimeSig,
-    TimeSigType, Tremolo, TremoloBar, TremoloKind, Tuplet, TupletNumberType, VoltaInfo,
+    TimeSigType, Tremolo, TremoloBar, TremoloKind, TrillCueNoteShow, TrillOrnament, Tuplet,
+    TupletNumberType, VoltaInfo,
 };
 
 use crate::names;
@@ -1554,6 +1555,73 @@ pub(crate) fn write_volta(xml: &mut XmlWriter, volta: &VoltaInfo, text: Option<&
     xml.end_element();
 }
 
+/// Écrit l'`<Ornament>` d'un `<Trill>` (`TWrite::write(const Ornament*)`,
+/// `rw/write/twrite.cpp:725-748`) : accord auxiliaire, intervalle supérieur,
+/// mode d'affichage de la note auxiliaire, puis sous-type.
+fn write_trill_ornament(xml: &mut XmlWriter, ornament: &TrillOrnament) {
+    xml.start_element("Ornament", &[]);
+    if let Some(cue) = &ornament.cue_note {
+        xml.start_element("Chord", &[]);
+        // `Ornament::updateCueNote` (`dom/ornament.cpp:414-424`): the cue
+        // chord is small (`smallNoteMag` 0.7).
+        xml.tag("small", "1");
+        xml.start_element("Note", &[]);
+        if let Some(accidental) = &cue.accidental {
+            xml.start_element("Accidental", &[]);
+            if let Some(subtype) = names::accidental_type(accidental.kind) {
+                xml.tag("subtype", &subtype);
+            }
+            // `AccidentalBracket` (`dom/accidental.h:218-223`, written as one
+            // integer by `rw/write/twrite.cpp:602`).
+            if accidental.bracket {
+                xml.tag("bracket", "2");
+            } else if accidental.parentheses {
+                xml.tag("bracket", "1");
+            }
+            if accidental.user {
+                xml.tag("role", "1");
+            }
+            if accidental.small {
+                xml.tag("small", "1");
+            }
+            if !accidental.visible {
+                xml.tag("visible", "0");
+            }
+            xml.end_element();
+        }
+        if cue.parentheses {
+            // `doMigrateNoteParens` (`rw/read460/tread.cpp:1931-1934`): two
+            // `<Symbol>` elements were migrated to `Note::parentheses`.
+            for name in ["noteheadParenthesisLeft", "noteheadParenthesisRight"] {
+                xml.start_element("Symbol", &[]);
+                xml.tag("name", name);
+                xml.end_element();
+            }
+        }
+        xml.tag("pitch", &cue.pitch.to_string());
+        xml.tag("tpc", &cue.tpc.to_string());
+        if cue.head != NoteHeadType::Auto {
+            if let Some(head) = names::head_type(cue.head) {
+                xml.tag("headType", head);
+            }
+        }
+        xml.end_element();
+        xml.end_element();
+    }
+    if let Some(interval) = &ornament.interval_above {
+        xml.tag("intervalAbove", interval);
+    }
+    match ornament.show_cue_note {
+        TrillCueNoteShow::Auto => {}
+        TrillCueNoteShow::On => xml.tag("ornamentShowCueNote", "on"),
+        TrillCueNoteShow::Off => xml.tag("ornamentShowCueNote", "off"),
+    }
+    // `TWrite::writeProperties(Articulation*)` (`rw/write/twrite.cpp:707`)
+    // writes the ornament's symbol name.
+    xml.tag("subtype", "ornamentTrill");
+    xml.end_element();
+}
+
 /// Écrit la charge d'une liaison d'expression, d'un trille ou d'un glissando.
 pub(crate) fn write_notation(xml: &mut XmlWriter, notation: &SpannerNotation) {
     match notation {
@@ -1582,6 +1650,9 @@ pub(crate) fn write_notation(xml: &mut XmlWriter, notation: &SpannerNotation) {
                     xml.tag("subtype", &subtype);
                 }
                 xml.end_element();
+            }
+            if let Some(ornament) = &trill.ornament {
+                write_trill_ornament(xml, ornament);
             }
             xml.end_element();
         }
