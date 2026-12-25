@@ -119,36 +119,6 @@ fn min_stem(tremolo: Tremolo, up: bool, line: i32, duration: u8, beams: u8, beam
     length
 }
 
-/// `StemLayout::stemOpticalAdjustment` (`stemlayout.cpp:399-412`) as
-/// `calcDefaultStemLength` applies it (`:92-117`): with one or two
-/// strokes, a stem that stays near the staff and would end on the middle
-/// of a space between lines is a quarter space shorter.
-fn optical_adjustment(lines: &[i32], up: bool, count: u8, length: i32) -> i32 {
-    let tip_line = if up {
-        lines.iter().min()
-    } else {
-        lines.iter().max()
-    };
-    let Some(&tip_line) = tip_line else {
-        return 0;
-    };
-    // Quarter spaces from the top line; `minStaffOverlap` (`:185-206`).
-    let (end, near) = if up {
-        let end = tip_line * 2 - 14;
-        (end, end > -3 && end <= 16 - 8)
-    } else {
-        let end = tip_line * 2 + 14;
-        (end, (8..19).contains(&end))
-    };
-    let quarter = SP / 4;
-    // Never below the minimum the length already had to honour.
-    if count > 2 || !near || (end + 4).rem_euclid(4) != 2 || length < 14 * quarter {
-        0
-    } else {
-        quarter
-    }
-}
-
 /// [`crate::atoms::stem_length`] of a chord that may carry a tremolo. A
 /// two-chord tremolo counts its strokes as beams (`StemLayout::calcBeamCount`,
 /// `stemlayout.cpp:514-518`) and takes the flag away (`chord.cpp:1067-1069`).
@@ -164,8 +134,7 @@ pub(crate) fn stem_length(
     let strokes = strokes(sign);
     if strokes > 0 {
         let count = beams + strokes;
-        let length = crate::atoms::stem_length(lines, heads, up, duration, count, true);
-        return length - optical_adjustment(lines, up, count, length);
+        return crate::atoms::stem_length(lines, heads, up, duration, count, true);
     }
     let tip_line = if up {
         lines.iter().min()

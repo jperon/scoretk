@@ -650,6 +650,10 @@ pub struct StyleSettings {
     /// `Sid::useStraightNoteFlags` (false by default, `styledef.cpp:216`):
     /// straight flags shorten the stem-slash hang (`tlayout.cpp:5245-5246`).
     pub use_straight_note_flags: bool,
+    /// `Sid::useWideBeams` (false by default, `styledef.cpp:257`): wide
+    /// beam spacing (1 sp instead of 0.75 sp), read by `BeamTremoloLayout`
+    /// (`beamtremololayout.cpp:80`) and `StemLayout` (`stemlayout.cpp:64`).
+    pub use_wide_beams: bool,
     /// Stroke widths and beam lengths from the style
     /// (`engraving/style/styledef.cpp:217,237-239,258`,
     /// `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`). The defaults
@@ -996,6 +1000,7 @@ impl StyleSettings {
             stem_slash_angle_deg: 40.0,
             stem_slash_thickness_sp: 0.125,
             use_straight_note_flags: false,
+            use_wide_beams: false,
             // `styledef.cpp:217,237-239,258` 4.7.4 defaults; the legacy
             // default files carry per-generation values (`style_legacy.rs`).
             stem_width_sp: if legacy { 0.13 } else { 0.10 },
@@ -1528,6 +1533,7 @@ impl StyleSettings {
             "useStraightNoteFlags" => {
                 self.use_straight_note_flags = flag(value);
             }
+            "useWideBeams" => self.use_wide_beams = flag(value),
             "stemWidth" => Self::set_positive(&mut self.stem_width_sp, value),
             "staffLineWidth" => Self::set_positive(&mut self.staff_line_width_sp, value),
             "ledgerLineWidth" => Self::set_positive(&mut self.ledger_line_width_sp, value),

@@ -1972,6 +1972,34 @@ fn shared_unison(chords: &[CollisionChord]) -> bool {
     })
 }
 
+/// // Port of `StemLayout::minStaffOverlap` (`stemlayout.cpp:162-183`): the
+/// middle-line target in quarter spaces.
+pub(crate) fn min_staff_overlap(
+    up: bool,
+    staff_lines: i32,
+    beam_count: i32,
+    has_hook: bool,
+    beam_spacing: f64,
+    use_wide_beams: bool,
+    is_full_size: bool,
+) -> i32 {
+    let mut beam_overlap = 8i32;
+    if is_full_size {
+        if beam_count == 3 && !has_hook {
+            beam_overlap = 12;
+        } else if beam_count >= 4 && !has_hook {
+            beam_overlap = ((f64::from(beam_count - 4) * beam_spacing)
+                + if use_wide_beams { 16.0 } else { 14.0 }) as i32;
+        }
+    }
+    let staff_line_offset = if is_full_size { 1 } else { 4 };
+    let staff_overlap = beam_overlap.min((staff_lines - staff_line_offset) * 4);
+    if !up {
+        return staff_overlap;
+    }
+    (staff_lines - 1) * 4 - staff_overlap
+}
+
 /// // Port of `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`):
 /// all internal arithmetic is in quarter spaces; with line distance 1 and
 /// magnitude 1, `defaultStemLength = stemLength * 4 = 14`, `quarterSpacesPerLine
@@ -2078,6 +2106,8 @@ pub(crate) fn stem_length_at_least_mag(
     };
     let default_qs = 14 + beam_addition;
     let mut stem_qs = default_qs;
+    let full_size = !small;
+    let middle_line_qs = min_staff_overlap(up, 5, i32::from(beams), hook, 3.0, false, full_size);
     // // Port of `stemlayout.cpp:77-117`: with `shortStemStartLocation` 1 the
     // shortening starts at 3 (up) / 19 (down) quarter spaces outside the staff.
     let short_start = 3;
@@ -2135,6 +2165,32 @@ pub(crate) fn stem_length_at_least_mag(
             }
         }
         stem_qs = (stem_qs - reduction).max(shortest_qs);
+    } else {
+        // // Port of `stemlayout.cpp:92-98,108-114` and
+        // `StemLayout::stemOpticalAdjustment` (`:399-413`).
+        let stem_end_position = if up {
+            top * 2 - default_qs
+        } else {
+            bottom * 2 + default_qs
+        };
+        let skip_optical = if up {
+            stem_end_position > middle_line_qs
+        } else {
+            stem_end_position < middle_line_qs
+        };
+        if !skip_optical {
+            let beam_count = if beamed { i32::from(beams) } else { 0 };
+            let hook_without_beam = hook && !beamed;
+            let optical = if hook_without_beam || beam_count == 0 || beam_count > 2 {
+                0
+            } else if (stem_end_position + 4) % 4 == 2 {
+                1
+            } else {
+                0
+            };
+            stem_qs -= optical;
+            stem_qs = stem_qs.max(shortest_qs);
+        }
     }
     // // Port of `StemLayout::calcMinStemLength` (`stemlayout.cpp:415-471`):
     // an inner stem of a beamed group must leave room for the beam height.
@@ -2147,6 +2203,22 @@ pub(crate) fn stem_length_at_least_mag(
         min_qs = min_qs.max(minimum);
     }
     stem_qs = stem_qs.max(min_qs);
+    // // Port of `StemLayout::calc4BeamsException` (`stemlayout.cpp:473-491`).
+    if beams == 4 && !hook {
+        let staff_lines_half = (5 - 1) * 2;
+        let difference = if up && top > staff_lines_half {
+            top - staff_lines_half
+        } else if !up && bottom < 0 {
+            bottom.abs()
+        } else {
+            0
+        };
+        match difference {
+            2 => stem_qs = stem_qs.max(21),
+            3 | 4 => stem_qs = stem_qs.max(23),
+            _ => {}
+        }
+    }
     // `stemlayout.cpp:120`: the intrinsic magnitude multiplies only the stem
     // length, never the chord height.
     let chord_fixed = chord_height_qs * 256;
@@ -2166,21 +2238,6 @@ pub(crate) fn stem_length_at_least_mag(
         start_fixed - final_fixed
     } else {
         start_fixed + final_fixed
-    };
-    let full_size = !small;
-    let beam_overlap = if full_size && !hook && beams == 3 {
-        12
-    } else if full_size && !hook && beams >= 4 {
-        (i32::from(beams) - 4) * 3 + 14
-    } else {
-        8
-    };
-    let staff_line_offset = if full_size { 1 } else { 4 };
-    let staff_overlap = beam_overlap.min((5 - staff_line_offset) * 4);
-    let middle_line_qs = if up {
-        (5 - 1) * 4 - staff_overlap
-    } else {
-        staff_overlap
     };
     let target_fixed = middle_line_qs * 256;
     let extra_fixed = if up {
@@ -8974,20 +9031,20 @@ mod tests {
             3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
             3328, 3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
             5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 2816, 2560, 2560,
-            2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
-            3584, 3584, 3072, 3072, 3072, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816,
-            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3328, 3328, 3328,
+            2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3328, 3584, 3328,
+            3584, 3328, 3072, 3072, 3072, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816,
+            5120, 4608, 4096, 3584, 3328, 3584, 3328, 3584, 3328, 3584, 3328, 3328, 3328, 3328,
             3328, 3328, 3328, 3328, 3328, 3328, 3328, 6144, 5632, 5120, 4608, 4096, 4096, 4096,
             4096, 4096, 4096, 4096, 4096, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840,
-            6656, 6144, 5632, 5120, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
+            6656, 6144, 5888, 5888, 5376, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
             4608, 4608, 4608, 4608, 4608, 4608, 4608, 2560, 2560, 2560, 2560, 2560, 2560, 2560,
             2560, 2560, 2816, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
-            2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 3072, 3072, 3072, 3584, 3584,
-            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
-            3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 3072, 3072, 3072, 3328, 3584,
+            3328, 3584, 3328, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3584, 3328, 3584, 3328, 3584, 3328, 3584, 4096, 4608, 5120,
             3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 4096, 4096, 4096, 4096, 4096,
             4096, 4096, 4096, 4608, 5120, 5632, 6144, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
-            4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 5120, 5632, 6144, 6656,
+            4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 5376, 5888, 5888, 6144, 6656,
         ];
         let mut values = Vec::with_capacity(EXPECTED.len());
         for beamed in [false, true] {

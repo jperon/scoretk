@@ -44,12 +44,11 @@ use core::ops::Range;
 use scoretk_core::model::{AccidentalState, AccidentalType, ClefType, Score, SegmentItem};
 
 use crate::atoms::{self, Atom, AtomKind, MeasureAtom};
-use crate::beam_anchors::max_beam_slope;
+use crate::beam_anchors::{max_beam_slope, MIN_STEM_LENGTHS};
 use crate::breaking::SystemPlan;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{
     beam_anchor_x, beam_stem_x, calc_beam_breaks, is_beamlet_before, staff_x, DrawnBeam, BEAM_DIST,
-    MIN_STEM_LENGTHS,
 };
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
@@ -837,7 +836,7 @@ pub(crate) fn plan_between(
         middle -= (outer(above.0) + outer(below.0)) / 4;
     }
 
-    let max_slope = max_beam_slope((x2 - x1) / SP);
+    let max_slope = max_beam_slope(x2 - x1);
     let note_y = |m: &Member| line_y(events, m.index, m.base);
     let single = members.iter().filter(|m| m.up).count() == 1
         && members.iter().filter(|m| !m.up).count() == 1;
