@@ -194,7 +194,7 @@ fn ledger_line_width_and_extension_follow_the_style() {
     assert_eq!(width, head + 2 * explicit_strokes.ledger_extension);
 }
 
-fn beamed_score() -> Score {
+fn beam_score(durations: &[(DurationType, u8)], up: bool) -> Score {
     let mut score = Score::new();
     let part = score.add_part(Part::new("Voice", "V."));
     score.add_staff_with(part, Staff::new(part));
@@ -209,19 +209,19 @@ fn beamed_score() -> Score {
     time.set_element(Track::from_raw(0), SegmentItem::TimeSig(TimeSig::new(4, 4)));
     measure.add_segment(time);
     let mut tick = Fraction::ZERO;
-    for kind in [
-        DurationType::Eighth,
-        DurationType::Sixteenth,
-        DurationType::Eighth,
-    ] {
-        let duration = Duration::with_dots(kind, 0);
+    for &(kind, dots) in durations {
+        let duration = Duration::with_dots(kind, dots);
         let note = score.add_note(Note::new(67, 4));
         let mut chord = Chord::default();
         chord.notes.push(note);
         let mut rest = ChordRest::chord(duration);
         rest.kind = ChordRestKind::Chord(chord);
         rest.engraving.beam_mode = BeamMode::Auto;
-        rest.engraving.beam_direction = Some(StemDirection::Up);
+        rest.engraving.beam_direction = Some(if up {
+            StemDirection::Up
+        } else {
+            StemDirection::Down
+        });
         let mut segment = Segment::new(SegmentType::ChordRest, tick, 1);
         segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(rest));
         measure.add_segment(segment);
@@ -229,6 +229,17 @@ fn beamed_score() -> Score {
     }
     score.add_measure(measure);
     score
+}
+
+fn beamed_score() -> Score {
+    beam_score(
+        &[
+            (DurationType::Eighth, 0),
+            (DurationType::Sixteenth, 0),
+            (DurationType::Eighth, 0),
+        ],
+        true,
+    )
 }
 
 #[test]
@@ -337,4 +348,74 @@ fn slur_contour_and_mid_thickness_follow_the_style() {
             "version {version}"
         );
     }
+}
+
+fn stem_rects(list: &DisplayList) -> Vec<(i32, i32)> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Stem)
+        .filter_map(|item| match item.geometry {
+            Geometry::Rect { x, w, .. } => Some((x, w)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn beam_spans(list: &DisplayList) -> Vec<(i32, i32)> {
+    list.items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Beam)
+        .filter_map(|item| match item.geometry {
+            Geometry::Beam { x1, x2, .. } => Some((x1.min(x2), x1.max(x2))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_beam_spans_first_stem_left_to_last_stem_right() {
+    for up in [true, false] {
+        let score = beam_score(&[(DurationType::Eighth, 0), (DurationType::Eighth, 0)], up);
+        let list = render(&score, &EngraveOptions::default());
+        let stems = stem_rects(&list);
+        assert_eq!(stems.len(), 2);
+        let left = stems.iter().map(|&(x, _)| x).min().expect("left stem");
+        let right = stems.iter().map(|&(x, w)| x + w).max().expect("right stem");
+        let spans = beam_spans(&list);
+        assert_eq!(spans.len(), 1, "up {up}: {spans:?}");
+        let (beam_left, beam_right) = spans[0];
+        assert!(
+            (beam_left - left).abs() <= 1,
+            "up {up}: beam left {beam_left}, stem left {left}"
+        );
+        assert!(
+            (beam_right - right).abs() <= 1,
+            "up {up}: beam right {beam_right}, stem right {right}"
+        );
+    }
+}
+
+#[test]
+fn a_backward_beamlet_starts_at_the_stem_right_edge() {
+    let score = beam_score(
+        &[(DurationType::Eighth, 1), (DurationType::Sixteenth, 0)],
+        true,
+    );
+    let list = render(&score, &EngraveOptions::default());
+    let min_len = Strokes::default().beam_min_len;
+    let beamlet = beam_spans(&list)
+        .into_iter()
+        .find(|&(left, right)| (right - left - min_len).abs() <= 1)
+        .expect("a beamlet");
+    let stems = stem_rects(&list);
+    let right = stems
+        .iter()
+        .map(|&(x, w)| x + w)
+        .max()
+        .expect("the last stem");
+    assert!(
+        (beamlet.1 - right).abs() <= 1,
+        "beamlet right {} vs last stem right {right}",
+        beamlet.1
+    );
 }

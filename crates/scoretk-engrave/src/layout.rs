@@ -1544,6 +1544,28 @@ pub(crate) fn beam_stem_x(x: i32, event: &Atom, up: bool, strokes: Strokes) -> i
     x - left + strokes.stem_left(stem_anchor_x(head, up), up)
 }
 
+/// Horizontal anchor of a beam endpoint, as
+/// `BeamTremoloLayout::chordBeamAnchorX` (`rendering/score/
+/// beamtremololayout.cpp:1293-1342`) distinguishes `Start` and `End`:
+/// `Start` is the stem's left edge (`stemPosX - stemWidth` for an up stem,
+/// `stemPosX` for a down stem) and `End` its right edge (`stemPosX` for an
+/// up stem, `stemPosX + stemWidth` for a down stem). A rest or stemless
+/// chord adds no stem width (`:1298-1305`).
+///
+/// `end == false` is `ChordBeamAnchorType::Start`, `end == true` is `End`.
+pub(crate) fn beam_anchor_x(x: i32, event: &Atom, up: bool, strokes: Strokes, end: bool) -> i32 {
+    let left = beam_stem_x(x, event, up, strokes);
+    let has_stem = event
+        .chord
+        .as_ref()
+        .is_some_and(|chord| crate::atoms::has_stem(chord.duration));
+    if end && has_stem {
+        left + strokes.stem_width
+    } else {
+        left
+    }
+}
+
 pub(crate) fn drawn_beams(events: &[(i32, &Atom)], syllabic_beams: bool) -> Vec<DrawnBeam> {
     let mut beams = Vec::new();
     let mut voices = Vec::new();
@@ -1830,7 +1852,7 @@ fn plan_beams(
             if tremolo {
                 events[index].0 + crate::tremolos::anchor_x(events[index].1, up, start, strokes)
             } else {
-                stem_x(index)
+                beam_anchor_x(events[index].0, events[index].1, up, strokes, !start)
             }
         };
         let x1 = end_x(first, true);
@@ -2098,11 +2120,15 @@ fn plan_beams(
                         return;
                     }
                     let before = is_beamlet_before(events, &group, position, level as i32);
-                    let stem = stem_x(index);
+                    // `createBeamletSegment` (`beamlayout.cpp:1316-1325`):
+                    // a backward hook starts at `End`, a forward one at
+                    // `Start`; then extends by `beamMinLen`.
+                    let origin =
+                        beam_anchor_x(events[index].0, events[index].1, up, strokes, before);
                     let (x1, x2) = if before {
-                        (stem - strokes.beam_min_len, stem)
+                        (origin - strokes.beam_min_len, origin)
                     } else {
-                        (stem, stem + strokes.beam_min_len)
+                        (origin, origin + strokes.beam_min_len)
                     };
                     plan.items.push(DisplayItem::beam(
                         ItemKind::Beam,
@@ -2115,8 +2141,16 @@ fn plan_beams(
                     run.clear();
                     return;
                 }
-                let sx = stem_x(run[0].1);
-                let ex = stem_x(run.last().unwrap().1);
+                let start_index = run[0].1;
+                let end_index = run.last().unwrap().1;
+                let sx = beam_anchor_x(
+                    events[start_index].0,
+                    events[start_index].1,
+                    up,
+                    strokes,
+                    false,
+                );
+                let ex = beam_anchor_x(events[end_index].0, events[end_index].1, up, strokes, true);
                 // // Port of `BeamLayout::createBeamSegment`
                 // (`beamlayout.cpp:1165-1314`): one slab from the first
                 // to the last chord of the run, at the level's offset

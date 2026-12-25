@@ -47,8 +47,8 @@ use crate::atoms::{self, Atom, AtomKind, MeasureAtom};
 use crate::breaking::SystemPlan;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{
-    beam_stem_x, calc_beam_breaks, is_beamlet_before, max_beam_slope, staff_x, DrawnBeam,
-    BEAM_DIST, MIN_STEM_LENGTHS,
+    beam_anchor_x, beam_stem_x, calc_beam_breaks, is_beamlet_before, max_beam_slope, staff_x,
+    DrawnBeam, BEAM_DIST, MIN_STEM_LENGTHS,
 };
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
@@ -804,12 +804,15 @@ pub(crate) fn plan_between(
     };
     let stem_x =
         |index: usize| beam_stem_x(events[index].0, events[index].1, up_of(index), strokes);
-    let x1 = stem_x(chords[0]);
-    let x2 = stem_x(chords[chords.len() - 1]);
+    let anchor_x = |index: usize, end: bool| {
+        beam_anchor_x(events[index].0, events[index].1, up_of(index), strokes, end)
+    };
+    let x1 = anchor_x(chords[0], false);
+    let x2 = anchor_x(chords[chords.len() - 1], true);
     if x2 <= x1 {
         return None;
     }
-    let segments = segments(events, group, beam_up, &up_of, &stem_x, strokes);
+    let segments = segments(events, group, beam_up, &up_of, &anchor_x, strokes);
 
     // The primary beam sits midway between the closest default stem tips of
     // the two sides.
@@ -916,7 +919,7 @@ fn segments(
     group: &[usize],
     beam_up: bool,
     up_of: &dyn Fn(usize) -> bool,
-    stem_x: &dyn Fn(usize) -> i32,
+    anchor_x: &dyn Fn(usize, bool) -> i32,
     strokes: Strokes,
 ) -> Vec<Segment> {
     let levels = group
@@ -950,7 +953,8 @@ fn segments(
                 // `createBeamletSegment` (`beamlayout.cpp:1316-1375`).
                 let index = group[from];
                 let before = is_beamlet_before(events, group, from, level);
-                let x1 = stem_x(index);
+                // `createBeamletSegment` (`beamlayout.cpp:1316-1325`).
+                let x1 = anchor_x(index, before);
                 let x2 = if before {
                     x1 - strokes.beam_min_len
                 } else {
@@ -984,8 +988,8 @@ fn segments(
                     to,
                     level,
                     above: !up,
-                    x1: stem_x(group[from]),
-                    x2: stem_x(group[to]),
+                    x1: anchor_x(group[from], false),
+                    x2: anchor_x(group[to], true),
                     offset: if level == 0 {
                         0
                     } else {

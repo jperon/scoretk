@@ -8597,6 +8597,18 @@ largeur totale de la ligne (tête 1,300 sp + 2 × 0,380 sp) mesure 2109/1024
 largeur de tête Leland (1,317 sp dans la référence). Une hampe montante a
 maintenant son bord droit sur le bord droit de la tête.
 
+- Extrémités des ligatures : `BeamTremoloLayout::chordBeamAnchorX`
+  (`beamtremololayout.cpp:1293-1342`) distingue `Start` (bord gauche de la
+  hampe : `stemPosX - w` en montante, `stemPosX` en descendante) et `End`
+  (bord droit : `stemPosX` en montante, `stemPosX + w` en descendante) ; un
+  silence ou un accord sans hampe n'ajoute aucune largeur (`:1298-1305`).
+  `layout::beam_anchor_x` porte cette règle unique pour le début et la fin
+  des segments (`plan_beams`, `cross_staff::plan_between`) et pour
+  `createBeamletSegment` (`beamlayout.cpp:1316-1325`, un beamlet arrière
+  part de `End`). Les ligatures de petites notes (`grace_beams.rs`) et les
+  trémolos à deux accords (`tremolos::anchor_x`) distinguaient déjà les
+  deux bords.
+
 **Limites et garde-fou** : le fixe de l'alignement des hampes
 (`tlayout.cpp:5143-5215`, signalé comme limite au § 117) change
 nécessairement les SVG des fichiers 4.x `changevisibility` et
