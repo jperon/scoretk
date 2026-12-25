@@ -596,6 +596,19 @@ pub struct StyleSettings {
     pub bracketed_accidental_padding_sp: f64,
     pub dot_note_distance_sp: f64,
     pub dot_dot_distance_sp: f64,
+    /// Stroke widths and beam lengths from the style
+    /// (`engraving/style/styledef.cpp:217,237-239,258`,
+    /// `data/styles/legacy-style-defaults-v{1,2,3,302}.mss`). The defaults
+    /// are the 4.7.4 ones; `style_legacy.rs` overrides the legacy values.
+    /// `ledger_line_length_sp` is the extension on each side of a notehead
+    /// (`ChordLayout::layoutLedgerLines`, `chordlayout.cpp`), not a total
+    /// length (`Sid::ledgerLineLength`).
+    pub stem_width_sp: f64,
+    pub staff_line_width_sp: f64,
+    pub ledger_line_width_sp: f64,
+    pub ledger_line_length_sp: f64,
+    pub beam_width_sp: f64,
+    pub beam_min_len_sp: f64,
 }
 
 impl StyleSettings {
@@ -877,6 +890,14 @@ impl StyleSettings {
             bracketed_accidental_padding_sp: 0.175,
             dot_note_distance_sp: 0.5,
             dot_dot_distance_sp: 0.65,
+            // `styledef.cpp:217,237-239,258` 4.7.4 defaults; the legacy
+            // default files carry per-generation values (`style_legacy.rs`).
+            stem_width_sp: if legacy { 0.13 } else { 0.10 },
+            staff_line_width_sp: if legacy { 0.08 } else { 0.11 },
+            ledger_line_width_sp: 0.16,
+            ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
+            beam_width_sp: 0.5,
+            beam_min_len_sp: if legacy { 1.32 } else { 1.1 },
         }
     }
 
@@ -1303,6 +1324,12 @@ impl StyleSettings {
             }
             "dotNoteDistance" => Self::set_positive(&mut self.dot_note_distance_sp, value),
             "dotDotDistance" => Self::set_positive(&mut self.dot_dot_distance_sp, value),
+            "stemWidth" => Self::set_positive(&mut self.stem_width_sp, value),
+            "staffLineWidth" => Self::set_positive(&mut self.staff_line_width_sp, value),
+            "ledgerLineWidth" => Self::set_positive(&mut self.ledger_line_width_sp, value),
+            "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
+            "beamWidth" => Self::set_positive(&mut self.beam_width_sp, value),
+            "beamMinLen" => Self::set_positive(&mut self.beam_min_len_sp, value),
             _ => {}
         }
     }

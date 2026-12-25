@@ -492,6 +492,43 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.dot_dot_distance_sp,
         defaults.dot_dot_distance_sp,
     );
+    // `styledef.cpp:217,237-239,258`.
+    number_if_changed(
+        xml,
+        "stemWidth",
+        style.stem_width_sp,
+        defaults.stem_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "staffLineWidth",
+        style.staff_line_width_sp,
+        defaults.staff_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "ledgerLineWidth",
+        style.ledger_line_width_sp,
+        defaults.ledger_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "ledgerLineLength",
+        style.ledger_line_length_sp,
+        defaults.ledger_line_length_sp,
+    );
+    number_if_changed(
+        xml,
+        "beamWidth",
+        style.beam_width_sp,
+        defaults.beam_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "beamMinLen",
+        style.beam_min_len_sp,
+        defaults.beam_min_len_sp,
+    );
     // `styledef.cpp:279,477`.
     number_if_changed(
         xml,

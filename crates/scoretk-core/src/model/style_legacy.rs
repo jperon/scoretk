@@ -92,6 +92,10 @@ const V1: &[(&str, &str)] = &[
     ("minNoteDistance", "0.4"),
     ("frameSystemDistance", "1"),
     ("lyricsDashForce", "0"),
+    // `legacy-style-defaults-v1.mss:115,119,121`.
+    ("ledgerLineWidth", "0.12"),
+    ("beamWidth", "0.48"),
+    ("beamMinLen", "1.25"),
 ];
 
 /// `legacy-style-defaults-v2.mss` (1.15–2.06), over [`UP_TO_301`].
@@ -205,6 +209,11 @@ const V302: &[(&str, &str)] = &[
     ("lyricsDashMaxLength", "0.8"),
     ("lyricsDashLineThickness", "0.15"),
     ("lyricsMelismaPad", "0.1"),
+    // `legacy-style-defaults-v302.mss:117,127,129,136`.
+    ("stemWidth", "0.11"),
+    ("staffLineWidth", "0.11"),
+    ("ledgerLineLength", "0.35"),
+    ("beamMinLen", "1.3"),
 ];
 
 impl StyleSettings {
@@ -356,6 +365,30 @@ mod tests {
             assert_eq!(style.line_end_to_barline_distance_sp, 0.25);
             assert_eq!(style.barline_to_line_start_distance_sp, 0.65);
         }
+        // `legacy-style-defaults-v{1,2,3,302}.mss`: stroke widths and beam
+        // lengths (`stemWidth`, `staffLineWidth`, `ledgerLineWidth`,
+        // `ledgerLineLength`, `beamWidth`, `beamMinLen`).
+        assert_eq!(style(114).stem_width_sp, 0.13);
+        assert_eq!(style(301).stem_width_sp, 0.13);
+        assert_eq!(style(302).stem_width_sp, 0.11);
+        assert_eq!(style(400).stem_width_sp, 0.10);
+        assert_eq!(style(301).staff_line_width_sp, 0.08);
+        assert_eq!(style(302).staff_line_width_sp, 0.11);
+        assert_eq!(style(400).staff_line_width_sp, 0.11);
+        assert_eq!(style(114).ledger_line_width_sp, 0.12);
+        assert_eq!(style(206).ledger_line_width_sp, 0.16);
+        assert_eq!(style(301).ledger_line_width_sp, 0.16);
+        assert_eq!(style(302).ledger_line_width_sp, 0.16);
+        assert_eq!(style(301).ledger_line_length_sp, 0.38);
+        assert_eq!(style(302).ledger_line_length_sp, 0.35);
+        assert_eq!(style(400).ledger_line_length_sp, 0.33);
+        assert_eq!(style(114).beam_width_sp, 0.48);
+        assert_eq!(style(206).beam_width_sp, 0.5);
+        assert_eq!(style(302).beam_width_sp, 0.5);
+        assert_eq!(style(114).beam_min_len_sp, 1.25);
+        assert_eq!(style(301).beam_min_len_sp, 1.32);
+        assert_eq!(style(302).beam_min_len_sp, 1.3);
+        assert_eq!(style(400).beam_min_len_sp, 1.1);
         // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
         // and the 4.x defaults write 0.175.
         assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);
