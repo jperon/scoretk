@@ -37,7 +37,9 @@ use scoretk_core::model::{FretDiagram, FretDot, FretDotType, FretMarkerType};
 use scoretk_core::model::{StyleSettings, UserOffset};
 
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
-use crate::layout::{text_cap_height, text_descent, text_em, text_run_width, PageSpec};
+use crate::layout::{
+    text_cap_height, text_descent, text_em, text_ink_bounds, text_run_width, PageSpec,
+};
 use crate::style::SP;
 
 /// Style values needed by the fretboard-diagram geometry.
@@ -117,11 +119,13 @@ struct Metrics {
     string_extend_top: i32,
     string_extend_bottom: i32,
     dot_diameter: i32,
-    /// Shape rectangle in item-local coordinates.
+    /// Full shape rectangle in item-local coordinates, including fingerings.
     shape_x: i32,
     shape_y: i32,
     shape_w: i32,
     shape_h: i32,
+    /// Bottom of the grid rectangle (`y + h`) before fingering boxes.
+    grid_bottom: i32,
     /// `FretDiagram::mainWidth` (`fret.cpp:263-272`).
     main_width: i32,
     fret_num_padding: i32,
@@ -230,6 +234,36 @@ fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
         fret_num_padding = padding;
         fret_text = Some(text);
     }
+    // `layoutFretDiagram` adds each fingering's tight bounding rectangle to
+    // the shape before `setPos(..., -(shape().bottom() + fretY))`
+    // (`tlayout.cpp:2458-2517`). Their baseline stays computed from the grid's
+    // own `y + h`, not from the enlarged shape.
+    let grid_bottom = y + h;
+    let mut shape_left = x;
+    let mut shape_top = y;
+    let mut shape_right = x + w;
+    let mut shape_bottom = grid_bottom;
+    if diagram.show_fingering && !diagram.fingering.is_empty() {
+        let padding = round(0.2 * SP as f64 * mag);
+        for (index, &finger) in diagram.fingering.iter().enumerate() {
+            if finger == 0 {
+                continue;
+            }
+            let text = format!("{}", finger);
+            let cap = text_cap_height(&text, fingering_em, false);
+            let baseline = grid_bottom + cap + padding;
+            let string = strings - 1 - index as i32;
+            let center_x = string_dist * string;
+            let advance = text_run_width(&text, fingering_em, false, false);
+            let pen = center_x - advance / 2;
+            let (ink_left, ink_right) = text_ink_bounds(&text, fingering_em, false, false);
+            let descent = text_descent(&text, fingering_em, false);
+            shape_left = shape_left.min(pen + ink_left);
+            shape_top = shape_top.min(baseline - cap);
+            shape_right = shape_right.max(pen + ink_right);
+            shape_bottom = shape_bottom.max(baseline + descent);
+        }
+    }
     Some(Metrics {
         string_line_width,
         nut_line_width,
@@ -241,10 +275,11 @@ fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
         string_extend_top,
         string_extend_bottom,
         dot_diameter,
-        shape_x: x,
-        shape_y: y,
-        shape_w: w,
-        shape_h: h,
+        shape_x: shape_left,
+        shape_y: shape_top,
+        shape_w: shape_right - shape_left,
+        shape_h: shape_bottom - shape_top,
+        grid_bottom,
         main_width: string_span,
         fret_num_padding,
         fret_text,
@@ -655,7 +690,7 @@ pub(crate) fn draw(
 
     // Fingerings (`tlayout.cpp:2467-2488`, `tdraw.cpp:1507-1520`).
     if diagram.show_fingering && !diagram.fingering.is_empty() {
-        let shape_bottom = oy + metrics.shape_bottom();
+        let grid_bottom = oy + metrics.grid_bottom;
         let padding = (0.2 * SP as f64 * metrics.user_mag).round() as i32;
         for (index, &finger) in diagram.fingering.iter().enumerate() {
             if finger == 0 {
@@ -665,7 +700,7 @@ pub(crate) fn draw(
             let cap = text_cap_height(&text, metrics.fingering_em, false);
             let string = i32::from(diagram.strings) - 1 - index as i32;
             let x = ox + metrics.string_dist * string;
-            let baseline = shape_bottom + cap + padding;
+            let baseline = grid_bottom + cap + padding;
             crate::layout::place_text_baseline(
                 out,
                 ItemKind::Text,
@@ -710,4 +745,42 @@ pub(crate) fn draw(
         );
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use scoretk_core::model::{FretDiagram, FretOrientation, StyleSettings};
+
+    #[test]
+    fn extent_includes_fingering_ink() {
+        let mut diagram = FretDiagram {
+            show_fingering: true,
+            fingering: vec![4, 0, 2, 0, 0, 4],
+            ..FretDiagram::default()
+        };
+        diagram.orientation = FretOrientation::Vertical;
+        let style = StyleSettings::default();
+        let extent = extent(&diagram, &style, 1331).expect("extent");
+        let string_dist = 717;
+        let em = 1238;
+        let advance = 556 * em / 1000;
+        let half = advance / 2;
+        let ink4_left = 28 * em / 1000;
+        let ink4_right = 527 * em / 1000;
+        let shape_left = -half + ink4_left;
+        let shape_right = 5 * string_dist - half + ink4_right;
+        let panel_bottom = 4 * 717 + 41;
+        let cap = 704 * em / 1000;
+        let padding = (0.2 * SP as f64).round() as i32;
+        let shape_bottom = panel_bottom + cap + padding;
+        let shape_top = -1076;
+        let item_x = (1331 - 5 * string_dist) / 2;
+        let item_y = -(shape_bottom + SP);
+        assert_eq!(extent.left, item_x + shape_left);
+        assert_eq!(extent.right, item_x + shape_right);
+        assert_eq!(extent.top, item_y + shape_top);
+        assert_eq!(extent.bottom, item_y + shape_bottom);
+    }
 }

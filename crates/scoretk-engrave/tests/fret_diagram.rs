@@ -628,3 +628,92 @@ fn slur_style_barre_draws_the_curve_and_dot_style_fill() {
         .count();
     assert_eq!(dots, 6);
 }
+
+#[test]
+fn fingerings_enter_the_shape_and_shift_the_diagram_up() {
+    let mut diagram = open_c_major();
+    diagram.show_fingering = true;
+    diagram.fingering = vec![4, 0, 2, 0, 0, 4];
+    let score = score(Some(diagram), "", 1);
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+
+    let string_dist = 717;
+    let fret_dist = 717;
+    let nut_w = 307;
+    let base_h = 4 * fret_dist + 41 + 1076;
+    let grid_bottom = -1076 + base_h;
+    let em = 1238;
+    let cap = 704 * em / 1000;
+    let padding = (0.2 * SP as f64).round() as i32;
+    let baseline = grid_bottom + cap + padding;
+    let full_bottom = baseline;
+    let full_top = -1076;
+    let advance = 556 * em / 1000;
+    let half = advance / 2;
+    let ink4_left = 28 * em / 1000;
+    let ink4_right = 527 * em / 1000;
+    let full_left = -half + ink4_left;
+    let full_right = 5 * string_dist - half + ink4_right;
+    let ox = segment + (1331 - 5 * string_dist) / 2;
+    let oy = top - (full_bottom + 1024);
+
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    near(shape.0, ox + full_left, "shape left with fingerings");
+    near(shape.1, oy + full_top, "shape top with fingerings");
+    near(
+        shape.2 - shape.0,
+        full_right - full_left,
+        "shape width with fingerings",
+    );
+    near(
+        shape.3 - shape.1,
+        full_bottom - full_top,
+        "shape height with fingerings",
+    );
+    assert!(
+        full_bottom > grid_bottom && full_top == -1076,
+        "test expects fingerings below the grid"
+    );
+
+    let nut = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, _)| match geometry {
+            Geometry::Rect { y, h, .. } if h == nut_w => Some(y + h / 2),
+            _ => None,
+        })
+        .expect("nut line");
+    near(nut, oy - 113, "nut follows the shifted origin");
+
+    let mut fours: Vec<(i32, i32)> = page
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (
+                ItemKind::Text,
+                Geometry::Text {
+                    codepoint, x, y, ..
+                },
+            ) if char::from_u32(u32::from(codepoint)) == Some('4') => Some((x, y)),
+            _ => None,
+        })
+        .collect();
+    fours.sort_unstable();
+    assert_eq!(fours.len(), 2, "deux doigtés 4 attendus : {fours:?}");
+    near(fours[0].0, ox - half, "fingering on string 0 x");
+    near(
+        fours[1].0,
+        ox + 5 * string_dist - half,
+        "fingering on string 5 x",
+    );
+    for (_, y) in &fours {
+        near(*y, oy + baseline, "fingering baseline from grid y + h");
+    }
+}
