@@ -557,3 +557,25 @@ fn two_staves_share_a_generated_system_header_origin_and_left_extent() {
         "accidental clears the shared header right",
     );
 }
+
+#[test]
+fn the_first_system_clefs_stay_at_their_own_left_margin() {
+    // The synthetic header clef is not a chord/rest segment: aligning the
+    // staves' header segment grids must not push the narrower clef right by
+    // another staff's wider clef (fClef vs gClef width difference).
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Piano", "Pno."));
+    let first = score.add_staff_with(part, Staff::new(part));
+    let second = score.add_staff_with(part, Staff::new(part));
+    let measure = two_staff_measure(&mut score, first, second, 0, true, true);
+    score.add_measure(measure);
+    let page = render(&score);
+    let mut clefs = bounds(&page, ItemKind::Clef);
+    clefs.sort_by_key(|b| b.1);
+    assert_eq!(clefs.len(), 2);
+    near(
+        clefs[0].0,
+        clefs[1].0,
+        "both header clefs at clefLeftMargin",
+    );
+}

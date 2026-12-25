@@ -7600,7 +7600,13 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                 *base = common;
                 if delta != 0 {
                     for event in &mut atoms[measure].events {
-                        if usize::from(event.segment) == segment {
+                        // The first measure's initial clef is a header element
+                        // at `clefLeftMargin` (`horizontalspacing.cpp:1199-
+                        // 1207`): a wider clef header on another staff aligns
+                        // the shared segment grid but must not move this clef
+                        // (`genClef`, `measurelayout.cpp:2530-2590`).
+                        let header_clef = matches!(event.kind, AtomKind::Clef { small: false, .. });
+                        if usize::from(event.segment) == segment && !header_clef {
                             event.x += delta;
                         }
                     }
