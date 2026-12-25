@@ -29,7 +29,8 @@
 //! MuseScore reads every one of them from the style (`Sid::stemWidth`
 //! `styledef.cpp:217`, `staffLineWidth` `:237`, `ledgerLineWidth` `:238`,
 //! `ledgerLineLength` `:239`, `beamWidth` `:225`, `beamMinLen` `:258`,
-//! `hairpinLineWidth` `:288`, `slurEndWidth` `:562`, `slurMidWidth` `:563`),
+//! `hairpinLineWidth` `:288`, `slurEndWidth` `:562`, `slurMidWidth` `:563`,
+//! `tieEndWidth` `:566`, `tieMidWidth` `:567`),
 //! so a 3.x file keeps the thinner or thicker strokes of its inherited style
 //! (`data/styles/legacy-style-defaults-v*.mss`). The page spec carries the
 //! converted values; no module falls back to a private constant.
@@ -74,9 +75,15 @@ pub struct Strokes {
     /// `Sid::slurEndWidth` (`styledef.cpp:562`): contour stroke width of a
     /// slur or tie (`dom/slur.cpp:347-350`).
     pub slur_end_width: i32,
-    /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur or
-    /// tie (`slurtielayout.cpp:3178-3185`).
+    /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur
+    /// (`slurtielayout.cpp:3178-3185`).
     pub slur_mid_width: i32,
+    /// `Sid::tieEndWidth` (`styledef.cpp:566`): tie contour stroke width
+    /// (`dom/tie.cpp:209-212`, `tdraw.cpp:3112`).
+    pub tie_end_width: i32,
+    /// `Sid::tieMidWidth` (`styledef.cpp:567`): tie mid thickness
+    /// (`dom/tie.cpp:214-217`, `slurtielayout.cpp:3178-3185`).
+    pub tie_mid_width: i32,
 }
 
 impl Strokes {
@@ -120,6 +127,8 @@ impl Strokes {
             hairpin_line_width: fixed(style.hairpin_line_width_sp),
             slur_end_width: fixed(style.slur_end_width_sp),
             slur_mid_width: fixed(style.slur_mid_width_sp),
+            tie_end_width: fixed(style.tie_end_width_sp),
+            tie_mid_width: fixed(style.tie_mid_width_sp),
         }
     }
 }

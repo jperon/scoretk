@@ -20,8 +20,8 @@
 
 use scoretk_core::model::{
     BeamMode, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, DurationType, Fraction,
-    Hairpin, HairpinType, Measure, Note, Part, Placement, Score, Segment, SegmentItem, SegmentType,
-    Slur, Spanner, SpannerAnchor, SpannerNotation, SpannerType, Staff, StemDirection,
+    Hairpin, HairpinType, Measure, Note, NoteId, Part, Placement, Score, Segment, SegmentItem,
+    SegmentType, Slur, Spanner, SpannerAnchor, SpannerNotation, SpannerType, Staff, StemDirection,
     StyleSettings, TimeSig, Track,
 };
 use scoretk_engrave::strokes::Strokes;
@@ -266,7 +266,7 @@ fn beam_width_and_beamlet_length_follow_the_style() {
     );
 }
 
-fn two_quarter_score() -> (Score, Track) {
+fn two_quarter_score() -> (Score, Track, Vec<NoteId>) {
     let mut score = Score::new();
     let part = score.add_part(Part::new("Voice", "V."));
     let staff = score.add_staff_with(part, Staff::new(part));
@@ -275,9 +275,11 @@ fn two_quarter_score() -> (Score, Track) {
     let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
     clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
     measure.add_segment(clef);
+    let mut notes = Vec::new();
     for beat in 0..2 {
         let duration = Duration::quarter();
         let note = score.add_note(Note::new(67, 4));
+        notes.push(note);
         let mut chord = Chord::default();
         chord.notes.push(note);
         let mut cr = ChordRest::chord(duration);
@@ -287,13 +289,13 @@ fn two_quarter_score() -> (Score, Track) {
         measure.add_segment(segment);
     }
     score.add_measure(measure);
-    (score, track)
+    (score, track, notes)
 }
 
 #[test]
 fn hairpin_width_follows_the_style() {
     for (version, expected) in [(301, 133), (400, 123)] {
-        let (mut score, track) = two_quarter_score();
+        let (mut score, track, _) = two_quarter_score();
         score.engraving.style = StyleSettings::for_msc_version(version);
         let mut spanner = Spanner::new(
             SpannerType::Hairpin(HairpinType::Crescendo),
@@ -318,7 +320,7 @@ fn hairpin_width_follows_the_style() {
 #[test]
 fn slur_contour_and_mid_thickness_follow_the_style() {
     for (version, end, mid) in [(301, 72, 82), (400, 51, 164)] {
-        let (mut score, track) = two_quarter_score();
+        let (mut score, track, _) = two_quarter_score();
         score.engraving.style = StyleSettings::for_msc_version(version);
         let mut spanner = Spanner::new(
             SpannerType::Slur,
@@ -417,5 +419,80 @@ fn a_backward_beamlet_starts_at_the_stem_right_edge() {
         (beamlet.1 - right).abs() <= 1,
         "beamlet right {} vs last stem right {right}",
         beamlet.1
+    );
+}
+
+fn tied_and_slurred_score(style: StyleSettings) -> Score {
+    let (mut score, track, notes) = two_quarter_score();
+    score.engraving.style = style;
+    let (first, second) = (notes[0], notes[1]);
+    score.notes[first.index()].tie_forward = Some(second);
+    score.notes[first.index()].tie_forward_visible = true;
+    score.notes[second.index()].tie_back = Some(first);
+    let mut spanner = Spanner::new(
+        SpannerType::Slur,
+        SpannerAnchor::new(Fraction::ZERO, track),
+        SpannerAnchor::new(Fraction::new(1, 4), track),
+    );
+    spanner.notation = Some(SpannerNotation::Slur(Slur {
+        placement: Some(Placement::Above),
+        visible: true,
+    }));
+    score.add_spanner(spanner);
+    score
+}
+
+fn curve_of(list: &DisplayList, kind: ItemKind) -> scoretk_engrave::display::CurvePath {
+    list.items
+        .iter()
+        .find_map(|item| match item.geometry {
+            Geometry::Curve(path) if item.kind == kind => Some(path),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a {kind:?} outline"))
+}
+
+#[test]
+fn tie_and_slur_widths_use_their_own_style_keys_by_version() {
+    let fixed = |value: f64| (value * f64::from(SP)).round() as i32;
+    // 4.50: tieEndWidth changes the tie only, not the slur.
+    let style = score_note("4.50", "<Style><tieEndWidth>0.1</tieEndWidth></Style>", 67)
+        .engraving
+        .style;
+    let list = render(&tied_and_slurred_score(style), &EngraveOptions::default());
+    let tie = curve_of(&list, ItemKind::Tie);
+    let slur = curve_of(&list, ItemKind::Slur);
+    assert_eq!(tie.stroke, fixed(0.1));
+    assert_eq!(slur.stroke, fixed(0.05));
+    assert_eq!(
+        (tie.back1.1 - tie.c1.1).abs(),
+        2 * (fixed(0.21) - fixed(0.1))
+    );
+    assert_eq!(
+        (slur.back1.1 - slur.c1.1).abs(),
+        2 * (fixed(0.21) - fixed(0.05))
+    );
+
+    // 3.01: slurEndWidth applies to both the slur and the tie
+    // (`style/style.cpp:438-453`).
+    let style = score_note(
+        "3.01",
+        "<Style><slurEndWidth>0.1</slurEndWidth></Style>",
+        67,
+    )
+    .engraving
+    .style;
+    let list = render(&tied_and_slurred_score(style), &EngraveOptions::default());
+    let tie = curve_of(&list, ItemKind::Tie);
+    let slur = curve_of(&list, ItemKind::Slur);
+    assert_eq!(tie.stroke, fixed(0.1));
+    assert_eq!(slur.stroke, fixed(0.1));
+    assert_eq!(
+        (tie.back1.1 - tie.c1.1).abs(),
+        2 * (fixed(0.15) - fixed(0.1))
+    );
+    assert_eq!(
+        (slur.back1.1 - slur.c1.1).abs(),
+        2 * (fixed(0.15) - fixed(0.1))
     );
 }

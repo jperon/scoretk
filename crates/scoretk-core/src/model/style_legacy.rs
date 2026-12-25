@@ -216,6 +216,7 @@ const V302: &[(&str, &str)] = &[
     ("beamMinLen", "1.3"),
     ("hairpinWidth", "0.12"),
     ("slurMidWidth", "0.21"),
+    ("tieMidWidth", "0.21"),
 ];
 
 impl StyleSettings {
@@ -400,6 +401,12 @@ mod tests {
         assert_eq!(style(301).slur_mid_width_sp, 0.15);
         assert_eq!(style(302).slur_mid_width_sp, 0.21);
         assert_eq!(style(400).slur_mid_width_sp, 0.21);
+        assert_eq!(style(301).tie_end_width_sp, 0.07);
+        assert_eq!(style(302).tie_end_width_sp, 0.07);
+        assert_eq!(style(400).tie_end_width_sp, 0.05);
+        assert_eq!(style(301).tie_mid_width_sp, 0.15);
+        assert_eq!(style(302).tie_mid_width_sp, 0.21);
+        assert_eq!(style(400).tie_mid_width_sp, 0.21);
         // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
         // and the 4.x defaults write 0.175.
         assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);

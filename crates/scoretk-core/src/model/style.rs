@@ -619,6 +619,12 @@ pub struct StyleSettings {
     /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur or
     /// tie (`SlurTieLayout::computeMidThickness`, `slurtielayout.cpp:3178-3185`).
     pub slur_mid_width_sp: f64,
+    /// `Sid::tieEndWidth` (`styledef.cpp:566`): tie contour stroke width
+    /// (`dom/tie.cpp:209-212`, `tdraw.cpp:3112`).
+    pub tie_end_width_sp: f64,
+    /// `Sid::tieMidWidth` (`styledef.cpp:567`): tie mid thickness
+    /// (`dom/tie.cpp:214-217`, `slurtielayout.cpp:3178-3185`).
+    pub tie_mid_width_sp: f64,
 }
 
 impl StyleSettings {
@@ -913,6 +919,11 @@ impl StyleSettings {
             hairpin_line_width_sp: if legacy { 0.13 } else { 0.12 },
             slur_end_width_sp: if legacy { 0.07 } else { 0.05 },
             slur_mid_width_sp: if legacy { 0.15 } else { 0.21 },
+            // Pre-4.30 ties inherit the slur widths (`style/style.cpp:438-453`),
+            // so the legacy generations keep those values too; v302 updates
+            // both mid widths (`style_legacy.rs`).
+            tie_end_width_sp: if legacy { 0.07 } else { 0.05 },
+            tie_mid_width_sp: if legacy { 0.15 } else { 0.21 },
         }
     }
 
@@ -1351,6 +1362,8 @@ impl StyleSettings {
             }
             "slurEndWidth" => Self::set_positive(&mut self.slur_end_width_sp, value),
             "slurMidWidth" => Self::set_positive(&mut self.slur_mid_width_sp, value),
+            "tieEndWidth" => Self::set_positive(&mut self.tie_end_width_sp, value),
+            "tieMidWidth" => Self::set_positive(&mut self.tie_mid_width_sp, value),
             _ => {}
         }
     }

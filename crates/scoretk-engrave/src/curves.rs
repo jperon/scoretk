@@ -1080,7 +1080,7 @@ fn shape(
     let add = |a: (i32, i32), b: (i32, i32)| (a.0 + b.0, a.1 + b.1);
     let c1 = add(along(first), normal(shoulder));
     let c2 = add(along(second), normal(shoulder));
-    let thickness = mid_thickness(length, strokes);
+    let thickness = mid_thickness(length, kind, strokes);
     let offset = normal(thickness);
     let sub = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0, a.1 - b.1);
     CurvePath {
@@ -1090,9 +1090,9 @@ fn shape(
         c2: sub(c2, offset),
         back1: add(c1, offset),
         back2: add(c2, offset),
-        // `TDraw::draw(SlurSegment*)` (`tdraw.cpp:2666`): the contour pen
-        // width is `slurEndWidth` (`dom/slur.cpp:347-350`).
-        stroke: strokes.slur_end_width,
+        // `TDraw::draw(SlurSegment*)` / `draw(TieSegment*)`
+        // (`tdraw.cpp:2666, 3112`): contour pen width.
+        stroke: curve_widths(kind, strokes).0,
     }
 }
 
@@ -1138,14 +1138,28 @@ fn shoulder_width(kind: CurveKind, length: i32) -> i32 {
     }
 }
 
+/// Contour stroke and mid width of a tie or slur, in fixed staff spaces:
+/// `dom/tie.cpp:209-217` (`tieEndWidth`, `tieMidWidth`) and
+/// `dom/slur.cpp:347-354` (`slurEndWidth`, `slurMidWidth`).
+///
+/// Returns `(endWidth, midWidth)`.
+pub(crate) fn curve_widths(kind: CurveKind, strokes: Strokes) -> (i32, i32) {
+    match kind {
+        CurveKind::Tie => (strokes.tie_end_width, strokes.tie_mid_width),
+        CurveKind::Slur => (strokes.slur_end_width, strokes.slur_mid_width),
+    }
+}
+
 /// Half the maximal thickness of the outline, in fixed staff spaces.
 ///
 /// Port of `SlurTieLayout::computeMidThickness` (`slurtielayout.cpp:3176-
-/// 3204`) with the 4.7.4 style widths: normal thickness `midWidth -
-/// endWidth`, tapering linearly to `0.15 sp - endWidth` below 4 sp.
-pub(crate) fn mid_thickness(length: i32, strokes: Strokes) -> i32 {
-    let normal = strokes.slur_mid_width - strokes.slur_end_width;
-    let minimum = 3 * SP / 20 - strokes.slur_end_width;
+/// 3204`): normal thickness `midWidth - endWidth`, tapering linearly to
+/// `0.15 sp - endWidth` below 4 sp; the tie reads its own style keys
+/// (`dom/tie.cpp:211-216`), the slur its own (`dom/slur.cpp:347-354`).
+pub(crate) fn mid_thickness(length: i32, kind: CurveKind, strokes: Strokes) -> i32 {
+    let (end_width, mid_width) = curve_widths(kind, strokes);
+    let normal = mid_width - end_width;
+    let minimum = 3 * SP / 20 - end_width;
     if length >= SHORT_TIE_LIMIT {
         return normal;
     }

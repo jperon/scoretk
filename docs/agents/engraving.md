@@ -8609,6 +8609,15 @@ maintenant son bord droit sur le bord droit de la tête.
   trémolos à deux accords (`tremolos::anchor_x`) distinguaient déjà les
   deux bords.
 
+- Liaisons de prolongation : `tieEndWidth` et `tieMidWidth`
+  (`styledef.cpp:566-567`, lus par `dom/tie.cpp:209-217`) sont distincts de
+  `slurEndWidth`/`slurMidWidth` à partir de la version 430 ; avant, les clés
+  de liaison d'expression s'appliquent aux deux (`style/style.cpp:438-453`,
+  `read4xx/style.rs` et `read302/credits.rs`). Défauts 4.7.4 0,05/0,21 sp ;
+  hérités v1-v3 0,07/0,15 sp et v302 0,07/0,21 sp. `curves::curve_widths`
+  choisit le couple selon `CurveKind`, utilisé par `shape`,
+  `mid_thickness` et `slur_collisions`.
+
 **Limites et garde-fou** : le fixe de l'alignement des hampes
 (`tlayout.cpp:5143-5215`, signalé comme limite au § 117) change
 nécessairement les SVG des fichiers 4.x `changevisibility` et

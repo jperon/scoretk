@@ -548,6 +548,19 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.slur_mid_width_sp,
         defaults.slur_mid_width_sp,
     );
+    // `styledef.cpp:566-567`.
+    number_if_changed(
+        xml,
+        "tieEndWidth",
+        style.tie_end_width_sp,
+        defaults.tie_end_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "tieMidWidth",
+        style.tie_mid_width_sp,
+        defaults.tie_mid_width_sp,
+    );
     // `styledef.cpp:279,477`.
     number_if_changed(
         xml,
