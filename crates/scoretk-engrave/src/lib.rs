@@ -117,6 +117,7 @@ pub mod options;
 mod ornaments;
 pub mod parts;
 mod rehearsal_mark;
+mod repeated_clef;
 mod rests;
 mod rich_text;
 pub mod screen;

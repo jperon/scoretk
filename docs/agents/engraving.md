@@ -8729,19 +8729,20 @@ sa règle verticale particulière (`1.5 sp`) n'est donc pas appliquée.
 
 ## 134. Clef répétée dessinée (engrave-repeated-clef, 2026-12-25)
 
-**Règle** (`src/atoms.rs`, branche `SegmentItem::Clef` de `compute_staff`) :
-une clef répétée est dessinée quand son segment est de type
-`SegmentType::Clef` et que son tick est strictement après le début de la
-mesure (`segment.tick > measure.start_tick`), donc à l'intérieur ou à la fin de
-la mesure. Aucune règle C++ ne compare une clef à la précédente :
-`MeasureLayout::setClefSegVisibility` (`measurelayout.cpp:1751-1809`) ne cache
-la clef de fin de mesure qu'à la dernière mesure, avant un saut de section ou
-quand le rappel est refusé ; `SegmentLayout::layoutItem`
-(`segmentlayout.cpp:42-47`) dessine tout segment `SegmentType::Clef` à
-`smallClefMag`. Le saut pour clef inchangée reste pour `HeaderClef` et pour un
-segment `Clef` au tick de début de mesure (la passe d'en-tête a déjà dessiné
-la clef, et un lecteur qui placerait une clef répétée au début de chaque
-mesure ne produit ainsi aucune clef en plus).
+**Règle** (`src/atoms.rs`, branche `SegmentItem::Clef` de `compute_staff`,
+décision dans `src/repeated_clef.rs::draws_repeated_clef`) : une clef répétée
+est dessinée quand son segment est de type `SegmentType::Clef`, que son tick
+est strictement après le début de la mesure (`segment.tick >
+measure.start_tick`, donc à l'intérieur ou à la fin de la mesure) et que la
+partition vient de MuseScore (`ScoreMetadata::msc_version` non vide, avec le
+repli de provenance décrit ci-dessous). Aucune règle C++ ne compare une clef à
+la précédente : `MeasureLayout::setClefSegVisibility`
+(`measurelayout.cpp:1751-1809`) ne cache la clef de fin de mesure qu'à la
+dernière mesure, avant un saut de section ou quand le rappel est refusé ;
+`SegmentLayout::layoutItem` (`segmentlayout.cpp:42-47`) dessine tout segment
+`SegmentType::Clef` à `smallClefMag`. Le saut pour clef inchangée reste pour
+`HeaderClef`, pour un segment `Clef` au tick de début de mesure et pour une
+partition importée d'un autre format qu'un `.mscx`/`.mscz` MuseScore.
 
 La clef répétée à la fin de la mesure enregistre `end_clef` et passe par
 `courtesy.rs::prepare_clefs` (`setClefSegVisibility`) comme les autres : elle
@@ -8749,21 +8750,33 @@ disparaît à la fin de la partition, devant un saut de section, ou à la fin
 d'un système si `genCourtesyClef` est faux ou que `<showCourtesyClef>` est
 faux.
 
-**MusicXML importé** : `MusicXmlParserPass2::clef` (`importmusicxmlpass2.cpp:
-6259-6269`) place une clef de début de mesure dans la mesure précédente
-(`prevMeasure()->getSegment(Clef, tick)`), puis `setClefSegVisibility` la
-dessine : MuseScore 4.7.4 affiche donc une petite clef à la fin de chaque
-mesure précédente quand un MusicXML répète `<clef>` à chaque mesure. Vérifié
-avec `mscore -f -o repeat-clef.svg repeat-clef.musicxml` sur trois mesures en
-sol : trois `class="Clef"` dans le SVG (une clef d'en-tête et deux petites
-clefs avant les barres de mesures 1 et 2, dans un `.mscx` exporté aux deux
-fins de mesure). `crates/scoretk-musicxml-import/src/pass2.rs:1258-1264`
-applique le même placement ; le graveur donne maintenant les mêmes deux
-petites clefs. La correction d'un lecteur qui voudrait les supprimer
-n'est pas faite (elle changerait les exports).
+**Écart volontaire avec MuseScore** : un MusicXML qui réécrit `<attributes>`
+à chaque mesure fait dessiner par MuseScore 4.7.4 de petites clefs redondantes
+(`MusicXmlParserPass2::clef`, `importmusicxmlpass2.cpp:6259-6269`, place la
+clef au tick de la mesure dans la mesure précédente ; vérifié avec `mscore -f`
+sur trois mesures : une clef d'en-tête et deux petites clefs aux fins des
+mesures 1 et 2). Le projet supprime volontairement ces répétitions à l'écran
+depuis le commit `fed070f8` (`tests/empty_staff_headers.rs`) ; cette décision
+est maintenue. Une vraie clef différente (par exemple G puis F) reste
+dessinée en fin de mesure précédente. `scoretk-musicxml-import/src/pass2.rs:
+1258-1264` garde le placement MuseScore (le changer modifierait les exports).
 
-**Témoin `moonlight.mscx`** : la clef G répétée de la mesure 22 est dessinée
-(elle est à la fin de la mesure 22, cinquième système de la page 2) en petite
+**Provenance et écart vérifié sur les lecteurs** : les lecteurs MuseScore ne
+remplissent pas toujours `metadata.msc_version` : `read302` et `read4xx` ne le
+lisent que depuis un `<metaTag name="mscVersion">` présent,
+`read206` délègue au même lecteur ; 54 des 56 `.mscx` du corpus n'ont pas ce
+metaTag (dont `moonlight.mscx`). Le lecteur Capella, lui, le remplit avec
+`encodingSoftware` ; le lecteur MusicXML le remplit si un
+`<miscellaneous-field name="mscVersion">` est présent. Pour garder la règle
+sur les partitions MuseScore sans toucher aux lecteurs ni aux exports,
+`draws_repeated_clef` teste donc `!msc_version.is_empty()` ou, à défaut, le
+`platform` par défaut de MuseScore (`Linux`, vide seulement quand le lecteur
+MusicXML ne trouve aucun `<miscellaneous-field name="platform">`). Limite :
+un MusicXML exporté par MuseScore qui porte ce champ `platform` est traité
+comme une partition MuseScore.
+
+**Témoin `moonlight.mscx`** : la clef G répétée de la mesure 22 est toujours
+dessinée (page 2 inchangée par rapport à l'état de la branche) en petite
 taille (0,8). Écart à la référence `moonlight-2.svg` : 0,063 sp en x au bord
 gauche de l'encre (125,225 sp contre 125,288 sp depuis le bord de page, soit
 118,83 contre 118,89 sp depuis le bord de portée) ; en y, elle est sur la
@@ -8785,19 +8798,23 @@ les bornes d'avant (largeurs de barres à barres 47,62 / 37,09 / 36,65 sp) :
 l'espacement de la clef de fin de mesure est hors de ce lot (§ 129).
 
 **Fichiers du corpus** : sur les 67 pages SVG des 56 fichiers
-`tests/corpus/{v3,v4}`, un seul change : `v3/moonlight.mscx` page 2
-(`moonlight-2.svg`) ; les 66 autres pages sont identiques octet pour octet.
-Ce changement est justifié par la référence `moonlight-2.svg`, qui porte bien
-la petite clef G en fin de mesure 22 sur la portée du haut.
+`tests/corpus/{v3,v4}`, un seul change par rapport à avant la règle :
+`v3/moonlight.mscx` page 2 (`moonlight-2.svg`) ; les 66 autres pages sont
+identiques octet pour octet. Ce changement est justifié par la référence
+`moonlight-2.svg`, qui porte bien la petite clef G en fin de mesure 22 sur la
+portée du haut.
 
 Nouveaux tests : `crates/scoretk-engrave/tests/repeated_clef.rs` (clef
 répétée en fin de mesure, au milieu, au début non dessinée, fin de partition,
-saut de section, rappel refusé, MusicXML répétant `<clef>` à chaque mesure
-avec les deux petites clefs de MuseScore).
+saut de section, rappel refusé, MusicXML répétant `<clef>` : aucune clef
+redondante, mais un vrai changement G→F dessiné) ; `empty_staff_headers.rs`
+reste inchangé.
 
 **Limites** : l'espacement des clefs au milieu d'une mesure et l'alignement à
 droite d'une clef de fin de mesure ne sont pas modifiés (§ 129) ; le rendu
 d'une clef répétée en fin de mesure suit le placement séquentiel existant,
 d'où la redistribution des largeurs ci-dessus par rapport à la référence ;
-un lecteur MusicXML qui répète `<clef>` affichera ces clefs à chaque mesure
-comme MuseScore, seule la suppression côté lecteur (non faite) les éviterait.
+les lecteurs MuseScore ne remplissent `metadata.msc_version` que si le
+fichier porte `<metaTag name="mscVersion">` (le repli `platform` compense pour
+`moonlight.mscx`) ; un MusicXML répétant `<clef>` reste sans clef redondante
+à l'écran, en écart volontaire avec MuseScore 4.7.4.

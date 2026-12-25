@@ -38,6 +38,7 @@ use scoretk_engrave::{AtomKind, Engraver, MeasureAtom};
 /// Two 4/4 measures, each with a whole-measure rest; the caller adds clefs.
 fn two_measures() -> Score {
     let mut score = Score::new();
+    score.metadata.msc_version = "4.00".to_owned();
     let part = score.add_part(Part::new("T", "T."));
     score.add_staff_with(part, Staff::new(part));
     for index in 0..2usize {
@@ -124,6 +125,7 @@ fn a_repeated_clef_at_the_end_of_a_measure_is_drawn_as_courtesy() {
 #[test]
 fn a_repeated_clef_inside_the_measure_is_drawn() {
     let mut score = Score::new();
+    score.metadata.msc_version = "4.00".to_owned();
     let part = score.add_part(Part::new("T", "T."));
     score.add_staff_with(part, Staff::new(part));
     let mut first = Measure::new(0, Fraction::ZERO, Fraction::ONE);
@@ -185,6 +187,7 @@ fn a_repeated_clef_at_the_measure_start_is_not_drawn() {
 #[test]
 fn a_repeated_clef_is_hidden_at_the_end_of_the_score() {
     let mut score = Score::new();
+    score.metadata.msc_version = "4.00".to_owned();
     let part = score.add_part(Part::new("T", "T."));
     score.add_staff_with(part, Staff::new(part));
     let mut measure = Measure::new(0, Fraction::ZERO, Fraction::ONE);
@@ -282,36 +285,58 @@ const REPEATED_MUSICXML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
       <note><pitch><step>d</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>
     </measure>
     <measure number="3">
-      <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
-      <note><pitch><step>e</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note>
+      <attributes><clef><sign>F</sign><line>4</line></clef></attributes>
+      <note><pitch><step>e</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
     </measure>
   </part>
 </score-partwise>
 "#;
 
 #[test]
-fn musicxml_repeating_clef_every_measure_draws_end_of_measure_clefs() {
+fn musicxml_repeated_clefs_are_hidden_but_a_real_change_is_drawn() {
     // `MusicXmlParserPass2::clef` (`importmusicxmlpass2.cpp:6259-6285`)
-    // moves a measure-start clef to `prevMeasure()->getSegment(Clef, tick)`;
-    // MuseScore 4.7.4 then draws it at the end of the previous measure
-    // (verified with `mscore -f -o x.svg` on this score: one header clef and
-    // two small clefs before the barlines of measures 1 and 2). The engraver
-    // therefore shows exactly those two repeated clefs and no clef at the
-    // start tick of measures 2 and 3.
+    // moves a measure-start clef to `prevMeasure()->getSegment(Clef, tick)`.
+    // MuseScore 4.7.4 draws the repeated G clefs at the ends of measures 1
+    // and 2, but the project deliberately keeps hiding them for imported
+    // MusicXML (commit fed070f8); the genuine G-to-F change at measure 3
+    // stays drawn at the end of measure 2.
     let score = scoretk_musicxml_import::read_musicxml(REPEATED_MUSICXML.as_bytes())
         .expect("MusicXML import");
     let atoms = engrave(&score);
-    let small: usize = atoms
+    let small: Vec<(usize, i32, ClefType)> = atoms
         .iter()
-        .map(|atom| clefs(atom).iter().filter(|(_, small)| *small).count())
-        .sum();
+        .enumerate()
+        .flat_map(|(index, atom)| {
+            atom.events
+                .iter()
+                .filter_map(move |event| match event.kind {
+                    AtomKind::Clef {
+                        clef, small: true, ..
+                    } => Some((index, event.x, clef)),
+                    _ => None,
+                })
+        })
+        .collect();
     assert_eq!(
-        small, 2,
-        "two repeated clefs at the ends of measures 1 and 2"
+        small.len(),
+        1,
+        "only the real clef change remains: {small:?}"
     );
+    assert_eq!(small[0].0, 1, "the F clef is drawn at the end of measure 2");
+    assert_eq!(small[0].2, ClefType::F);
     let headers = atoms
         .iter()
-        .map(|atom| clefs(atom).iter().filter(|(_, small)| !*small).count())
-        .sum::<usize>();
+        .flat_map(|atom| &atom.events)
+        .filter(|event| {
+            matches!(
+                event.kind,
+                AtomKind::Clef {
+                    small: false,
+                    clef: ClefType::G,
+                    ..
+                }
+            )
+        })
+        .count();
     assert_eq!(headers, 1, "a single header clef");
 }

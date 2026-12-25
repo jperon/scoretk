@@ -6076,7 +6076,10 @@ fn compute_staff(
                     // (`MeasureLayout::setClefSegVisibility`,
                     // `measurelayout.cpp:1751-1809`; `SegmentLayout::layoutItem`
                     // draws every `SegmentType::Clef` at `smallClefMag`,
-                    // `segmentlayout.cpp:42-47`). A `Clef` segment on the same
+                    // `segmentlayout.cpp:42-47`), except for redundant clefs of
+                    // an imported MusicXML, whose source is tested by
+                    // `repeated_clef::draws_repeated_clef` (commit fed070f8).
+                    // A `Clef` segment on the same
                     // tick with another value is a segment of its own, after
                     // the header's key and time signatures (`SegmentType`
                     // order, `engraving/types/types.h`;
@@ -6086,7 +6089,9 @@ fn compute_staff(
                         let unchanged = shown == clef;
                         let repeated_in_measure =
                             segment.kind == SegmentType::Clef && segment.tick > measure.start_tick;
-                        let changed = !unchanged || repeated_in_measure;
+                        let changed = !unchanged
+                            || (repeated_in_measure
+                                && crate::repeated_clef::draws_repeated_clef(score));
                         if changed && !(has_clef && segment.kind == SegmentType::HeaderClef) {
                             let name = clef_name(shown);
                             let at_start = segment.tick == measure.start_tick && !seen_chordrest;
