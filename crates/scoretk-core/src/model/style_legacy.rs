@@ -121,6 +121,9 @@ const V3: &[(&str, &str)] = &[
 
 /// `legacy-style-defaults-v302.mss` (3.02–3.x).
 const V302: &[(&str, &str)] = &[
+    // `legacy-style-defaults-v302.mss:352`: Leland (v1–v3 default to
+    // Emmentaler, which has no SMuFL cut-out shape).
+    ("musicalSymbolFont", "Leland"),
     ("Spatium", "1.74978"),
     ("pageWidth", "8.26772"),
     ("pageHeight", "11.6929"),
@@ -189,6 +192,8 @@ const V302: &[(&str, &str)] = &[
     ("clefKeyRightMargin", "0.8"),
     ("clefKeyDistance", "1"),
     ("endBarDistance", "0.7"),
+    // `legacy-style-defaults-v302.mss:129`: 0.35 sp instead of 0.38 sp.
+    ("ledgerLineLength", "0.35"),
     // `legacy-style-defaults-v302.mss:85,87`.
     ("doubleBarDistance", "0.55"),
     ("repeatBarlineDotSeparation", "0.7"),

@@ -322,6 +322,12 @@ pub struct StyleSettings {
     /// Left margin of a time signature (`Sid::timesigLeftMargin`, 0.63 sp,
     /// `styledef.cpp:178`).
     pub timesig_left_margin_sp: f64,
+    /// Extra length of a ledger line on each side of the note head
+    /// (`Sid::ledgerLineLength`, 0.33 sp, `styledef.cpp:239`; 0.38 sp in
+    /// `legacy-style-defaults-v{1,2,3}.mss:116`, 0.35 sp in
+    /// `legacy-style-defaults-v302.mss:129`). Also scales the LEDGER_LINE
+    /// padding rows (`paddingtable.cpp:47-48, 66-81, 117-118`).
+    pub ledger_line_length_sp: f64,
     /// Clef → note/rest padding (`Sid::clefKeyRightMargin`, 0.8 sp,
     /// `styledef.cpp:180`, `paddingtable.cpp:116-120`), not clef → key.
     pub clef_key_right_margin_sp: f64,
@@ -456,6 +462,12 @@ pub struct StyleSettings {
     pub tempo_font_size: f64,
     pub tempo_font_style: u8,
     pub tempo_musical_symbol_size: f64,
+    /// Whether `musicalSymbolFont` is Leland. The engraver always draws the
+    /// embedded Leland outlines, but the spacing shape of a mid-measure clef
+    /// follows `EngravingFont::shapeWithCutouts` (`engravingfont.cpp:973-1045`):
+    /// Leland has SMuFL cut-out anchors, while the legacy 1.x–3.01 default
+    /// Emmentaler has none and falls back to its bounding box.
+    pub musical_symbol_font_is_leland: bool,
     /// Whether `musicalTextFont` is « Leland Text » (the text-metric variant
     /// of the music font we carry). Other values (MScore Text, Bravura Text)
     /// fall back to the notation Leland subset.
@@ -756,6 +768,7 @@ impl StyleSettings {
             clef_left_margin_sp: 0.75,
             keysig_left_margin_sp: 0.5,
             timesig_left_margin_sp: 0.63,
+            ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
             clef_key_right_margin_sp: 0.8,
             clef_key_distance_sp: 0.75,
             clef_timesig_distance_sp: 1.0,
@@ -810,6 +823,7 @@ impl StyleSettings {
             tempo_font_size: 12.0,
             tempo_font_style: 1,
             tempo_musical_symbol_size: 20.0,
+            musical_symbol_font_is_leland: !legacy,
             musical_text_font_is_leland: true,
             rehearsal_mark_font_size: 14.0,
             rehearsal_mark_font_style: 1,
@@ -998,6 +1012,7 @@ impl StyleSettings {
                 Self::set_positive(&mut self.repeat_barline_dot_separation_sp, value)
             }
             "barWidth" => Self::set_positive(&mut self.bar_width_sp, value),
+            "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
             "clefLeftMargin" => Self::set_positive(&mut self.clef_left_margin_sp, value),
             "keysigLeftMargin" => Self::set_positive(&mut self.keysig_left_margin_sp, value),
             "timesigLeftMargin" => Self::set_positive(&mut self.timesig_left_margin_sp, value),
@@ -1085,6 +1100,10 @@ impl StyleSettings {
             }
             "musicalTextFont" => {
                 self.musical_text_font_is_leland = value.to_ascii_lowercase().starts_with("leland");
+            }
+            "musicalSymbolFont" => {
+                self.musical_symbol_font_is_leland =
+                    value.to_ascii_lowercase().starts_with("leland");
             }
             "rehearsalMarkFontSize" => {
                 Self::set_positive(&mut self.rehearsal_mark_font_size, value);

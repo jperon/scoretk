@@ -49,9 +49,33 @@ const REST_PADDING: i32 = SP * 45 / 100;
 /// Unbeamed stem length (`styledef.cpp`, 3.5 sp).
 const STEM_LENGTH: i32 = SP * 7 / 2;
 
+/// The element a [`Part`] belongs to: `minHorizontalDistance` picks the
+/// padding and kerning rule from the pair of element types
+/// (`horizontalspacing.cpp:1670-1732`, `paddingtable.cpp:60-125, 235-246`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PartKind {
+    /// A note head (`NOTE`).
+    Head,
+    /// A stem (`STEM`).
+    Stem,
+    /// A flag (`HOOK`).
+    Hook,
+    /// An augmentation dot (`NOTEDOT`).
+    Dot,
+    /// A ledger line (`LEDGER_LINE`).
+    LedgerLine,
+    /// A rest (`REST`).
+    Rest,
+    /// An accidental (`ACCIDENTAL`), on the left side of a following chord.
+    Accidental,
+    /// A right-facing chord line (`CHORDLINE`).
+    ChordLine,
+}
+
 /// One box of the right side of a shape and its padding before an accidental.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Part {
+    pub(crate) kind: PartKind,
     pub(crate) top: i32,
     pub(crate) bottom: i32,
     pub(crate) right: i32,
@@ -80,6 +104,7 @@ pub(crate) fn right_parts(
         let line = if duration == 0 { SP } else { 2 * SP };
         let shape = glyph_box(rest_name(duration)).moved(offset, line);
         parts.push(Part {
+            kind: PartKind::Rest,
             top: shape.top,
             bottom: shape.bottom,
             right: shape.right,
@@ -94,8 +119,9 @@ pub(crate) fn right_parts(
     let dots = i32::from(chord.dots)
         * (width_of("augmentationDot") + (style.dot_note_distance_sp * SP as f64) as i32);
     let head_offsets = head_offsets(chord);
-    let mut push = |top: i32, bottom: i32, right: i32, padding: i32| {
+    let mut push = |kind: PartKind, top: i32, bottom: i32, right: i32, padding: i32| {
         parts.push(Part {
+            kind,
             top,
             bottom,
             right,
@@ -118,13 +144,20 @@ pub(crate) fn right_parts(
         let edge = offset + head_x + width_of(note.head);
         right = right.max(offset + width_of(note.head));
         push(
+            PartKind::Head,
             y - HALF_SP,
             y + HALF_SP,
             edge,
             accidental_note.max(NOTE_PADDING),
         );
         if dots > 0 {
-            push(y - HALF_SP, y + HALF_SP, dot_origin + dots, NOTE_PADDING);
+            push(
+                PartKind::Dot,
+                y - HALF_SP,
+                y + HALF_SP,
+                dot_origin + dots,
+                NOTE_PADDING,
+            );
         }
         // LEDGER_LINE to ACCIDENTAL (`paddingtable.cpp:68-71`): the ledger
         // length is twice its extension past the head.
@@ -132,6 +165,7 @@ pub(crate) fn right_parts(
         for ledger in ledger_lines(note.line) {
             let y = ledger * HALF_SP;
             push(
+                PartKind::LedgerLine,
                 y - LEDGER_WIDTH / 2,
                 y + LEDGER_WIDTH / 2,
                 edge + LEDGER_EXTENSION,
@@ -155,13 +189,14 @@ pub(crate) fn right_parts(
             offset + STEM_WIDTH,
         )
     };
-    push(top, bottom, stem_right, NOTE_PADDING);
+    push(PartKind::Stem, top, bottom, stem_right, NOTE_PADDING);
     if flagged {
         if let Some(flag) = flag_name(chord.duration, chord.stem_up) {
             let flag = glyph_box(flag);
             let origin = stem_right - STEM_WIDTH;
             let tip = if chord.stem_up { top } else { bottom };
             push(
+                PartKind::Hook,
                 tip + flag.top,
                 tip + flag.bottom,
                 origin + flag.right,
@@ -199,15 +234,11 @@ pub(crate) fn accidental_rects(event: &Atom, offset: i32, bracket_padding: i32) 
         .collect()
 }
 
-/// The right edge of `parts`, from their segment.
-pub(crate) fn rightmost(parts: &[Part]) -> Option<i32> {
-    parts.iter().map(|part| part.right).max()
-}
-
 /// A chord line's right side as a shape part: padding 0.35 sp against every
 /// item (`paddingtable.cpp:190-193`).
 pub(crate) fn chordline_part(top: i32, bottom: i32, right: i32) -> Part {
     Part {
+        kind: PartKind::ChordLine,
         top,
         bottom,
         right,

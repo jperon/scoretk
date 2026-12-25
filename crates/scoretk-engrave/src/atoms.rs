@@ -2551,6 +2551,48 @@ fn reserve_minimum(minima: &mut [i32], bases: &[i32], width: i32, from: u16, to:
     }
 }
 
+/// State of a mid-measure clef waiting for the segment that follows it:
+/// the right-aligned clef is placed against the following shape
+/// (`moveRightAlignedSegments`, `horizontalspacing.cpp:634-678`) once that
+/// shape is known, while its right edge is first bounded by the previous
+/// shapes (`minHorizontalDistance`, `:1216-1283`).
+struct PendingClef {
+    segment: u16,
+    event_index: usize,
+    clef: crate::clef_spacing::ClefBox,
+    /// Right edge required by the previous shapes (`spaceAgainstPreviousSegments`).
+    right: i32,
+    previous: crate::clef_spacing::FromPrevious,
+    /// Fallback gap to a non-chord segment (`after_clef_gap`).
+    gap: i32,
+}
+
+fn finish_pending_clef_fallback(
+    pending: PendingClef,
+    x: &mut i32,
+    events: &mut [Atom],
+    segment_bases: &mut [i32],
+    segment_minima: &mut [i32],
+) {
+    let next_x = (*x).max(pending.right + pending.gap);
+    if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
+        *base = next_x;
+    }
+    if let Some(event) = events.get_mut(pending.event_index) {
+        event.x = pending.right - pending.clef.right;
+    }
+    let needed = (pending.right - pending.previous.x) + pending.gap;
+    reserve_minimum(
+        segment_minima,
+        segment_bases,
+        next_x,
+        pending.previous.segment,
+        pending.segment,
+        needed,
+    );
+    *x = next_x;
+}
+
 /// Reserves a text demand (lyric or chord-symbol distance) in both the total
 /// minimum and the text-only minimum: the second compression level may only
 /// give up note spacing, never this.
@@ -3607,6 +3649,8 @@ fn compute_staff(
         // drawn beside it (`measurelayout.cpp:1552-1583`, `tdraw.cpp:706-900`):
         // MuseScore does not duplicate the two bars.
         let mut closing_bar: Option<(BarCode, crate::barline_types::BarSpan)> = None;
+        let mut pending_clef: Option<PendingClef> = None;
+        let ledger_extension = crate::clef_spacing::ledger_extension(style);
 
         // // Port of `layout::beamed_flags` (`beam_groups`,
         // `beamlayout.cpp:622-809`): determine, per voice and per segment,
@@ -5521,6 +5565,24 @@ fn compute_staff(
                         min_deficit = min_deficit.max(extra);
                     }
                 }
+                let mut clef_finish: Option<(PendingClef, i32)> = None;
+                if let Some(pending) = pending_clef.take() {
+                    let lefts = crate::clef_spacing::following_left_parts(
+                        &events[segment_start..],
+                        x,
+                        bracketed_accidental_padding,
+                        ledger_extension,
+                    );
+                    let d = crate::clef_spacing::to_following(
+                        &pending.clef,
+                        true,
+                        &lefts,
+                        header_style.clef_key_right_margin,
+                        ledger_extension,
+                    );
+                    min_deficit = min_deficit.max(pending.right + d - x);
+                    clef_finish = Some((pending, d));
+                }
                 if min_deficit > 0 {
                     if let Some(base) = segment_bases.last_mut() {
                         apply_segment_reserve(
@@ -5533,6 +5595,24 @@ fn compute_staff(
                             min_deficit,
                         );
                     }
+                }
+                if let Some((pending, d)) = clef_finish {
+                    let s_final = x;
+                    if let Some(event) = events.get_mut(pending.event_index) {
+                        event.x = s_final - d - pending.clef.right;
+                    }
+                    if let Some(base) = segment_bases.get_mut(usize::from(pending.segment)) {
+                        *base = s_final;
+                    }
+                    let needed = (pending.right - pending.previous.x) + d;
+                    reserve_minimum(
+                        &mut segment_minima,
+                        &segment_bases,
+                        s_final,
+                        pending.previous.segment,
+                        pending.segment,
+                        needed,
+                    );
                 }
                 for (track_key, segment, ink, rest, lines) in current_shapes {
                     if let Some(shape) =
@@ -5766,6 +5846,15 @@ fn compute_staff(
                 continue;
             }
 
+            if let Some(pending) = pending_clef.take() {
+                finish_pending_clef_fallback(
+                    pending,
+                    &mut x,
+                    &mut events,
+                    &mut segment_bases,
+                    &mut segment_minima,
+                );
+            }
             for (_track, item) in segment
                 .iter_elements()
                 .filter(|(track, _)| segment_staff(*track))
@@ -5800,49 +5889,82 @@ fn compute_staff(
                                 next_element_after(score, measure, segment_number, staff_index);
                             let gap = header_layout::after_clef_gap(next, &header_style);
                             // Inside the measure the clef is right aligned:
-                            // it shares the room of the previous chord.
+                            // its right edge clears the previous shapes
+                            // (`minHorizontalDistance`, `horizontalspacing.cpp:
+                            // 1216-1283`) and is then placed against the
+                            // following segment (`moveRightAlignedSegments`,
+                            // `:634-678`).
                             let mid = if segment.tick > measure.start_tick
                                 && segment.tick < measure.end_tick()
                             {
-                                crate::clef_spacing::mid_measure(
-                                    x,
+                                let box_ = crate::clef_spacing::ClefBox::new(
+                                    name,
+                                    shown,
+                                    true,
+                                    style.musical_symbol_font_is_leland,
+                                );
+                                crate::clef_spacing::from_previous(
                                     last_parts
                                         .iter()
                                         .map(|last| (last.1, last.2, last.3.as_slice())),
-                                    width,
-                                    gap,
+                                    &box_,
+                                    true,
+                                    ledger_extension,
                                 )
+                                .map(|previous| (box_, previous))
                             } else {
                                 None
                             };
-                            let clef_x = mid.map_or(clef_x, |mid| {
-                                // The segment itself has no width: its glyph
-                                // hangs before the next chord's x.
-                                if let Some(base) = segment_bases.last_mut() {
-                                    *base = mid.next_x;
+                            if let Some((box_, previous)) = mid {
+                                if let Some(pending) = pending_clef.take() {
+                                    finish_pending_clef_fallback(
+                                        pending,
+                                        &mut x,
+                                        &mut events,
+                                        &mut segment_bases,
+                                        &mut segment_minima,
+                                    );
                                 }
-                                let (from, needed) = mid.minimum;
-                                reserve_minimum(
-                                    &mut segment_minima,
-                                    &segment_bases,
-                                    mid.next_x,
-                                    from,
+                                let origin = previous.right - box_.right;
+                                let event_index = events.len();
+                                events.push(Atom::at_segment(
+                                    origin,
+                                    AtomKind::Clef {
+                                        name,
+                                        clef: shown,
+                                        small: true,
+                                    },
                                     seg,
-                                    needed,
-                                );
-                                mid.clef_x
-                            });
-                            events.push(Atom::at_segment(
-                                clef_x,
-                                AtomKind::Clef {
-                                    name,
-                                    clef: shown,
-                                    small: true,
-                                },
-                                seg,
-                            ));
-                            x = clef_x + width + gap;
-                            repeat_anchor = repeat_anchor.max(clef_x + width);
+                                ));
+                                // `spaceAgainstPreviousSegments` raises the
+                                // cursor to a right-aligned segment's x
+                                // (`horizontalspacing.cpp:391-412`).
+                                x = x.max(previous.right);
+                                if let Some(base) = segment_bases.last_mut() {
+                                    *base = x;
+                                }
+                                repeat_anchor = repeat_anchor.max(previous.right);
+                                pending_clef = Some(PendingClef {
+                                    segment: seg,
+                                    event_index,
+                                    clef: box_,
+                                    right: previous.right,
+                                    previous,
+                                    gap,
+                                });
+                            } else {
+                                events.push(Atom::at_segment(
+                                    clef_x,
+                                    AtomKind::Clef {
+                                        name,
+                                        clef: shown,
+                                        small: true,
+                                    },
+                                    seg,
+                                ));
+                                x = clef_x + width + gap;
+                                repeat_anchor = repeat_anchor.max(clef_x + width);
+                            }
                             // The clef now ends the header: the chord follows
                             // it, not the signature before it.
                             header_state = None;
@@ -6085,6 +6207,15 @@ fn compute_staff(
                     measure_harmony = Some((x, width));
                 }
             }
+        }
+        if let Some(pending) = pending_clef.take() {
+            finish_pending_clef_fallback(
+                pending,
+                &mut x,
+                &mut events,
+                &mut segment_bases,
+                &mut segment_minima,
+            );
         }
         if repeat_one_bar && !repeat_placed {
             // A mark on a measure without chord/rest segments still draws its

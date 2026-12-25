@@ -8115,3 +8115,94 @@ paroles dans notre flux (MuseScore les place après `layoutLyrics`) ; les
 repères/voltas gardent la passe tardive déjà en place. `itemsShouldIgnoreEachOther`
 n'est appliquée que par l'équivalence « numéros sans numéro dans la skyline »
 (pas de chaîne de snapping pour un numéro, aucun autre type ignoré).
+
+## 129. Clef en milieu de mesure : crénage contre les pièces avant et après (engrave-mid-clef-kerning)
+
+Règle (`src/clef_spacing.rs`, câblage différé dans `atoms.rs`) :
+
+- **Boîte réelle de la petite clef** (`ClefBox::new`) : les rectangles de
+  `EngravingFont::constructShapeWithCutouts` (`engravingfont.cpp:973-1045`),
+  via `glyph_shape`, sont mis à l'échelle `smallClefMag` (819/1024) et
+  descendus de `origin_offset(clef, SP)` (`tlayout.cpp:1696-1732`) ; la
+  droite du glyphe est ramenée à l'origine du segment (`x = -shape.right()`,
+  `tlayout.cpp:1727-1732`). Pour un fichier 1.x–3.01 qui n'écrit pas
+  `musicalSymbolFont`, MuseScore utilise la police par défaut Emmentaler,
+  sans ancres SMuFL : `shapeWithCutouts` y retombe sur la boîte englobante
+  (`:993-995`). Le champ `StyleSettings::musical_symbol_font_is_leland`
+  distingue les deux cas (Leland : v302 explicite ou 4.x ; l'écriture reste
+  Leland dans les deux cas). La longueur de ligne supplémentaire vient du
+  style (`ledger_line_length_sp`, 0,38 sp en 1.x–3.01, 0,35 sp en 3.02–3.x,
+  0,33 sp en 4.x ; `styledef.cpp:239`, `legacy-style-defaults-v{1,2,3}.mss:116`,
+  `legacy-style-defaults-v302.mss:129`).
+- **Avant la clef** (`from_previous`, `spaceAgainstPreviousSegments` /
+  `minHorizontalDistance(prevShape, clefShape)`, `horizontalspacing.cpp:
+  1216-1283, 327-412`) : pour chaque rectangle de la clef et chaque pièce de
+  la forme précédente (`PartKind` : tête, hampe, crochet, point, ligne
+  supplémentaire, silence, altération, ligne d'accord), la règle est
+  `part.right - rect.left` ; le padding de la table (`computePadding`, `:1438-
+  1460`, table `paddingtable.cpp:48-246`, multiplié par la moyenne des
+  magnitudes et plancher `absoluteMinPadding` 0,1 sp, `:1218`) n'est ajouté
+  que si les formes se chevauchent verticalement (clearance 0,2 sp,
+  `computeVerticalClearance`, `:1636-1646`). Exception `computeNoteKerningType
+  (note, clef)` → `KERN_UNTIL_RIGHT_EDGE` (`:1728-1731`) : sans intersection la
+  tête ne prend pas de padding et borne la clef par sa seule largeur
+  (`:1272-1274`). La ligne supplémentaire → CLEF vaut
+  `max(0,8 sp - ledger / 2, 0,25 sp)` (`paddingtable.cpp:66-74`) ;
+  accident → CLEF garde le défaut 0,1 sp (`:44-45, 116-118`). Le maximum sur
+  les paires et les segments précédents donne `FromPrevious { right, segment,
+  x }`.
+- **Après la clef** (`following_left_parts` / `to_following`,
+  `minHorizontalDistance(clefShape, followingShape)`, `:1216-1283`) : boîtes
+  gauches des silences, altérations, têtes, lignes supplémentaires et hampes
+  du segment suivant. Clearance 0,1 sp devant une altération, 0,2 sp sinon ;
+  paddings CLEF → NOTE/REST = `clefKeyRightMargin` (0,8 sp, 0,72 sp après
+  échelle 0,9 pour la petite clef à 0,8 et la note à 1,0), CLEF → ALTÉRATION
+  0,6 sp, CLEF → LIGNE_SUPPLÉMENTAIRE = `max(clefKeyRightMargin - ledger / 2,
+  0,25 sp)`, CLEF → HAMPE 0,75 sp, CLEF → LIGNE_ACCORD 0,35 sp, CLEF →
+  CROCHET/POINT 0,1 sp. `KERN_UNTIL_RIGHT_EDGE` pour une tête (`:1715-1716`),
+  `KERNING` pour les autres (`:1694-1724`) : hors intersection, rien n'est
+  imposé aux non-têtes et la tête garde `rect.right - part.left` sans padding.
+- **Placement différé** (`atoms.rs`, `PendingClef`) : la clef de milieu de
+  mesure borne d'abord son segment à `max(x, previous.right)` ; au premier
+  segment `ChordRest` suivant, `d = to_following(...)` est réservé par
+  `reserve_minimum` et la clef est calée à droite contre lui
+  (`event.x = s_final - d - clef.right`, segment de clef posé sur `s_final`),
+  comme `moveRightAlignedSegments` (`:634-678`) après que le curseur a été
+  relevé par la borne précédente (`spaceAgainstPreviousSegments`, `:391-412`).
+  Un segment non-`ChordRest` ou la fin de mesure retombe sur
+  `after_clef_gap` (`finish_pending_clef_fallback`).
+
+Mesures (`sysL.mscx`, page 0 ; largeurs en sp, référence 4.7.4 / ancien / nouveau) :
+mesure 37 : 36,6789 / 37,611 / **36,7314** (+0,0525) ; mesure 42 :
+47,9630 / 49,361 / **47,9131** (−0,0499) ; mesure 64 : 37,8797 / 38,374 /
+**37,8838** (+0,0041). Pas de régression : mesure 63 : 48,4137 / 48,573 /
+**48,3682** (−0,0455) ; mesures 38 et 43 : +0,0053 et −0,0455. Les trois
+mesures demandées sont dans ±0,1 sp.
+
+Contrôles de non-régression (56 fichiers `.mscx` du corpus, 86 pages rendues
+avec l'ancien et le nouveau binaire) : seuls `moonlight-3`, `moonlight-4`,
+`moonlight-5` et `partExclusion-1` changent d'octets, tous porteurs d'une
+clef en milieu de mesure ; tous les autres fichiers sans clef en milieu de
+mesure sont identiques octet pour octet (`clef-1`, `change` et
+`layout_elements`, `copypaste_parts` inchangés compris). Sur `moonlight-4`,
+la règle restaure les coupures de système de la référence (mêmes groupes
+`[3, 2, 3, 3, 3, 1]`), les largeurs des mesures 42/43 passent de
+65,94/55,50 à 65,79/55,65 contre 65,82/55,62 en référence, et le nombre de
+mesures hors ±0,1 sp de la page baisse de 6 à 4 ; `partExclusion` conserve ses
+largeurs (erreur maximale 0,011 sp). Les pages 1, 2 et 6 de `moonlight` sont
+inchangées ; les pages 3 et 5 ne changent que par le placement de la clef,
+leurs largeurs de mesure restant identiques.
+
+Tests (`crates/scoretk-engrave/tests/mid_clef_kerning.rs`) : note haute avant
+la clef sans marge, note à la hauteur de la clef avec le padding NOTE→CLEF
+(0,72 sp), clef suivie d'une altération en dehors de sa hauteur et d'une tête
+basse, silence avant la clef avec marge REST→CLEF, note pointée avant la clef
+avec marge NOTEDOT→CLEF (0,9 sp).
+
+Limites : la forme gauche d'un accord inclut silences, altérations, têtes,
+lignes supplémentaires et hampes, mais pas les crochets, points ni lignes
+d'accord du segment suivant ; les éléments hors portée et les voix de grâce
+sont ignorés. La longueur **dessinée** des lignes supplémentaires reste
+`LEDGER_EXTENSION` (0,33 sp) dans `layout.rs` pour ne pas modifier les SVG
+sans clef en milieu de mesure ; seule la boîte d'espacement et le padding
+CLEF → LIGNE_SUPPLÉMENTAIRE emploient la valeur de style par version.
