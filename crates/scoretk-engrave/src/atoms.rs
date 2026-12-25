@@ -2531,7 +2531,14 @@ fn harmony_reserve_deficit(
 /// with the reserve the caller is about to apply to it (`needed - total`), so
 /// no share exceeds it. The rest of a span is duration spring and may be
 /// squeezed.
-fn reserve_minimum(minima: &mut [i32], bases: &[i32], width: i32, from: u16, to: u16, needed: i32) {
+pub(crate) fn reserve_minimum(
+    minima: &mut [i32],
+    bases: &[i32],
+    width: i32,
+    from: u16,
+    to: u16,
+    needed: i32,
+) {
     let from = usize::from(from);
     let to = usize::from(to).min(bases.len());
     if needed <= 0 || from >= to {
@@ -2855,6 +2862,11 @@ pub(crate) fn chord_stem_up(
     let chord_len = crate::voices::model_ticks(score, cr, 0);
     let multi_voice =
         crate::voices::has_voices(voice_spans.iter().copied(), tick, tick + chord_len);
+    // `ChordLayout::computeUp` (`chordlayout.cpp:1595-1605`): with no beam,
+    // voices and grace, a moved chord stems toward its own staff.
+    if chord.engraving.stem == StemDirection::Auto && !multi_voice && chord.staff_move != 0 {
+        return chord.staff_move > 0;
+    }
     stem_up(&lines, chord.engraving.stem, multi_voice, voice)
 }
 
@@ -3717,6 +3729,87 @@ fn compute_staff(
             &per_track_events,
             &per_track_segments,
         );
+        // `ChordLayout::computeUpBeamCase` (`chordlayout.cpp:1276-1279`) and
+        // `ChordRest::isBelowCrossBeam` (`chordrest.cpp:1297-1299`): a
+        // cross-staff beam gives each chord its side of the beam before
+        // spacing (its shape and `computeCrossBeamSpacing` read `up()`).
+        // Groups without any move keep the existing per-chord rule so files
+        // without cross-staff beams are untouched.
+        let moved_ups: alloc::vec::Vec<alloc::vec::Vec<Option<bool>>> = (0..4)
+            .map(|voice| {
+                let mut ups = alloc::vec![None; measure.segments.len()];
+                for group in crate::layout::beamed_index_groups(&per_track_events[voice]) {
+                    let mut members: Vec<(usize, i8)> = Vec::new();
+                    for &event_index in &group {
+                        let Some(&segment_number) = per_track_segments[voice].get(event_index)
+                        else {
+                            continue;
+                        };
+                        let Some(segment) = measure.segments.get(segment_number) else {
+                            continue;
+                        };
+                        let Some(cr) = segment.iter_elements().find_map(|(track, item)| {
+                            if track.staff().index() == staff_index
+                                && usize::from(track.voice()) == voice
+                            {
+                                match item {
+                                    SegmentItem::ChordRest(cr) => Some(cr),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            }
+                        }) else {
+                            continue;
+                        };
+                        if let ChordRestKind::Chord(chord) = &cr.kind {
+                            members.push((segment_number, chord.staff_move));
+                        }
+                    }
+                    if members.is_empty() || members.iter().all(|&(_, m)| m == 0) {
+                        continue;
+                    }
+                    let min = members.iter().map(|&(_, m)| m).min().unwrap_or(0);
+                    let max = members.iter().map(|&(_, m)| m).max().unwrap_or(0);
+                    if let Some(cross) = crate::cross_staff::cross_index_bounds(min, max) {
+                        for &(segment_number, staff_move) in &members {
+                            ups[segment_number] =
+                                Some(crate::cross_staff::cross_beam_chord_up(staff_move, cross));
+                        }
+                    } else {
+                        let first_segment = group.first().and_then(|&event_index| {
+                            per_track_segments[voice].get(event_index).copied()
+                        });
+                        let explicit = first_segment
+                            .and_then(|segment_number| measure.segments.get(segment_number))
+                            .and_then(|segment| {
+                                segment.iter_elements().find_map(|(track, item)| {
+                                    if track.staff().index() == staff_index
+                                        && usize::from(track.voice()) == voice
+                                    {
+                                        match item {
+                                            SegmentItem::ChordRest(cr) => cr
+                                                .engraving
+                                                .beam_direction
+                                                .map(|d| d == StemDirection::Up),
+                                            _ => None,
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                })
+                            });
+                        if let Some(up) = crate::cross_staff::beam_up_for_moved(min, max, explicit)
+                        {
+                            for &(segment_number, _) in &members {
+                                ups[segment_number] = Some(up);
+                            }
+                        }
+                    }
+                }
+                ups
+            })
+            .collect();
 
         let mut seen_chordrest = false;
         // Last placed shape of each voice on this staff, for
@@ -3747,9 +3840,14 @@ fn compute_staff(
                     let inverse =
                         crate::written_pitch::staff_inverse(score, staff_index, segment.tick);
                     let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
-                    let up = beam_ups
+                    let up = moved_ups
                         .get(track.voice() as usize)
                         .and_then(|ups| ups.get(segment_number).copied().flatten())
+                        .or_else(|| {
+                            beam_ups
+                                .get(track.voice() as usize)
+                                .and_then(|ups| ups.get(segment_number).copied().flatten())
+                        })
                         .unwrap_or_else(|| {
                             chord_stem_up(
                                 chord,
@@ -4585,9 +4683,14 @@ fn compute_staff(
                     // Stem direction of this chord (beam override included),
                     // needed for the notehead table and the chord shape.
                     let chord_up = match &cr.kind {
-                        ChordRestKind::Chord(chord) => beam_ups
+                        ChordRestKind::Chord(chord) => moved_ups
                             .get(track as usize)
-                            .and_then(|ups| ups[segment_number])
+                            .and_then(|ups| ups.get(segment_number).copied().flatten())
+                            .or_else(|| {
+                                beam_ups
+                                    .get(track as usize)
+                                    .and_then(|ups| ups[segment_number])
+                            })
                             .unwrap_or_else(|| {
                                 chord_stem_up(
                                     chord,
@@ -4950,9 +5053,14 @@ fn compute_staff(
                             // A beamed chord takes its beam's direction
                             // before `layoutChords1` weighs it
                             // (`crate::beam_up`).
-                            let up = beam_ups
+                            let up = moved_ups
                                 .get(track as usize)
-                                .and_then(|ups| ups[segment_number])
+                                .and_then(|ups| ups.get(segment_number).copied().flatten())
+                                .or_else(|| {
+                                    beam_ups
+                                        .get(track as usize)
+                                        .and_then(|ups| ups[segment_number])
+                                })
                                 .unwrap_or_else(|| {
                                     stem_up(&lines, chord.engraving.stem, multi_voice, track)
                                 });
@@ -6646,6 +6754,13 @@ pub fn compute_with_metrics(
     }
     crate::cross_staff::resolve(score, &staffs, &mut all);
     let mut all = align_staves(all);
+    crate::cross_beam_spacing::apply(
+        score,
+        &staffs,
+        &score.engraving.style,
+        &mut all,
+        options.syllabic_beams,
+    );
     crate::courtesy::prepare(&mut all, &score.engraving.style);
     all
 }

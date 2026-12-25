@@ -484,12 +484,13 @@ pub(crate) fn place_dynamic(
             }
             Fragment::Text { text, bold, italic } => {
                 let mut x = anchor_x + staff_len(x0 + fragment.pos, staff_mag);
+                let mut first = true;
                 for character in text.chars() {
                     let Some(codepoint) = u16::try_from(character).ok() else {
                         continue;
                     };
                     if text_glyph(codepoint, *bold, *italic).is_some() {
-                        out.push(DisplayItem::text_styled(
+                        let mut item = DisplayItem::text_styled(
                             ItemKind::Dynamic,
                             codepoint,
                             x,
@@ -497,7 +498,12 @@ pub(crate) fn place_dynamic(
                             text_em,
                             *bold,
                             *italic,
-                        ));
+                        );
+                        if first {
+                            item.text_fragment_start = true;
+                            first = false;
+                        }
+                        out.push(item);
                     }
                     x += staff_len(text_advance(codepoint, text_em, *bold, *italic), staff_mag);
                 }

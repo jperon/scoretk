@@ -921,13 +921,14 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
     }
     let baseline = cy - (top + bottom) / 2;
     let mut pen = cx - (left + right) / 2;
+    let mut first = true;
     for character in text.chars() {
         let Ok(codepoint) = u16::try_from(character) else {
             continue;
         };
         if text_glyph(codepoint, false, true).is_some() {
             // `tupletFontStyle` is italic (`styledef.cpp:731`).
-            out.push(DisplayItem::text_styled(
+            let mut item = DisplayItem::text_styled(
                 ItemKind::Tuplet,
                 codepoint,
                 pen,
@@ -935,7 +936,12 @@ fn place_number(out: &mut DisplayList, text: &str, cx: i32, cy: i32, em: i32, ma
                 em,
                 false,
                 true,
-            ));
+            );
+            if first {
+                item.text_fragment_start = true;
+                first = false;
+            }
+            out.push(item);
         }
         pen += text_advance(codepoint, advance_em, false, true);
     }
