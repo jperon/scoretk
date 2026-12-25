@@ -7927,10 +7927,12 @@ marges ne s'appliquent pas aux crédits des cadres multiples (chemin
 
 `breaking.rs` (`squeezable`) ne laisse la dernière mesure rejoindre le
 système par compression que si `PageSpec::squeeze_last_measure` est vrai :
-écran/taille d'hôte (défaut et `for_px`/`from_score_with_options` hôte)
-gardent l'écart historique, `PageSpec::from_score_plain` (papier) le met à
-faux pour suivre MuseScore (`SystemLayout::collectSystem` coupe dès que
-`curSysWidth > targetSystemWidth`, `systemlayout.cpp:206`). Tests
+l'écran et une taille d'hôte (`page_width_px`/`page_height_px`,
+`one_system_per_page`) gardent l'écart historique, tandis que
+`PageSpec::from_score_plain` (papier) le met à faux pour suivre MuseScore
+(`SystemLayout::collectSystem` coupe dès que `curSysWidth > targetSystemWidth`,
+`systemlayout.cpp:206`) ; une `measure_range`, qui ne change pas le format de
+la page, suit la règle papier. Tests
 `a_final_measure_*` conservés pour l'écran, nouveau test papier :
 `change` page 1 coupe 7 mesures puis 1 (`tests/last_measure_squeeze.rs`).
 Limites : les deux passes de `squeezeSystemToFit` sur un système trop large

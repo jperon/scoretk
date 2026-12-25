@@ -541,11 +541,16 @@ impl PageSpec {
     ) -> Self {
         // Same gate as `vertical_frames::applies` for the options that turn
         // the page into a screen or a host-sized page rather than the print
-        // page. Host geometries keep their historical title layout and
-        // last-measure squeeze.
+        // page. Host geometries keep their historical title layout.
         let host = options.page_width_px.is_some()
             || options.page_height_px.is_some()
             || options.measure_range.is_some()
+            || options.one_system_per_page;
+        // The last-measure squeeze follows the page format only: it stays for
+        // a host page size, the screen and `one_system_per_page`; a measure
+        // range alone keeps the print rule (`systemlayout.cpp:206`).
+        let squeeze_host = options.page_width_px.is_some()
+            || options.page_height_px.is_some()
             || options.one_system_per_page;
         if options.page_width_px.is_none()
             && options.page_height_px.is_none()
@@ -560,6 +565,8 @@ impl PageSpec {
             let mut spec = Self::from_score_plain(score);
             if host {
                 spec.title_frame_margins = None;
+            }
+            if squeeze_host {
                 spec.squeeze_last_measure = true;
             }
             return spec;
@@ -641,6 +648,8 @@ impl PageSpec {
         spec.ragged_lines = print.ragged_lines;
         if host || spec.screen {
             spec.title_frame_margins = None;
+        }
+        if squeeze_host || spec.screen {
             spec.squeeze_last_measure = true;
         }
         spec.text_scale = (spec.printable_width.max(1) as f64
