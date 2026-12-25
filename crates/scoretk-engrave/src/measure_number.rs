@@ -32,23 +32,15 @@
 //! `SHOW` or `HIDE` with `<measureNumberMode>`. Positions follow
 //! `MeasureNumberLayout` (`measurenumberlayout.cpp:33-118`).
 
-use alloc::format;
 use alloc::vec::Vec;
 
 use scoretk_core::model::{MeasureNumberMode, MeasureNumberPlacement};
 
 use crate::atoms::{Atom, AtomKind, MeasureAtom};
 use crate::breaking::SystemPlan;
-use crate::display::{DisplayList, ItemKind};
-use crate::layout::{
-    measure_header_end, place_text_kind_styled, shared_event_x, text_cap_height, PageSpec,
-    SharedMeasure,
-};
-use crate::measure_number_barline::{
-    backward_ref_barline, clear_barline, forward_ref_barline, ink_pen_x, RefBarline,
-};
+use crate::layout::{measure_header_end, shared_event_x, PageSpec, SharedMeasure};
+use crate::measure_number_barline::{backward_ref_barline, forward_ref_barline, RefBarline};
 use crate::staffs::StaffInfo;
-use crate::style::{MEASURE_NUMBER_FONT_SIZE, SP, STAFF_HEIGHT};
 
 /// Whether `Measure::showMeasureNumber()` is true for `atom` at `index` in
 /// the score's measure atoms (`measure.cpp:615-625`).
@@ -137,124 +129,44 @@ pub(crate) struct MeasureNumberLayout<'a> {
     pub staffs: &'a [StaffInfo],
     pub visible: &'a [usize],
     pub left: i32,
-    pub sy: i32,
+    /// SVG/system index, used for the system-level source reference of the
+    /// number items (`DisplayList::set_system`).
+    pub system_index: usize,
     /// Left edge of the start-repeat bar line that opens the system, when it
     /// has one (`start_repeat.rs` / `layout.rs`'s `common_start_repeat`).
     pub start_repeat_left: Option<i32>,
 }
 
-/// Places the measure numbers of one system. Called before the staves so they
-/// join the first staff's north skyline, as `layoutSystemElements`
-/// (`systemlayout.cpp:1280-1287`) adds them before directions.
-pub(crate) fn place_system(out: &mut DisplayList, ctx: &MeasureNumberLayout<'_>) {
-    let spec = ctx.spec;
-    let em = crate::layout::text_font_em(
-        spec,
-        MEASURE_NUMBER_FONT_SIZE,
-        spec.measure_number_font_spatium_dependent,
-    );
-    let h_placement = spec.measure_number_h_placement;
-    let initial_barline = crate::decor::initial_barline_drawn(ctx.staffs, ctx.visible);
-    let mut measure_x = ctx.left;
-    for (mi, grid) in ctx.grids.iter().enumerate() {
-        // Room of the horizontal frames before the measure.
-        measure_x += grid.lead;
-        let index = ctx.system.first + mi;
-        let Some(atom) = ctx.atoms.get(index) else {
-            break;
-        };
-        if should_show(atom, index, ctx.atoms, spec, ctx.system.first) {
-            let label = format!("{}", atom.numbering.saturating_add(1));
-            let (anchor, collision_bar) =
-                horizontal_anchor(atom, ctx, mi, grid, measure_x, initial_barline);
-            for (position, below) in target_staves(spec, ctx.visible) {
-                let staff_top =
-                    ctx.sy + ctx.system.staff_offsets.get(position).copied().unwrap_or(0);
-                let info = ctx.visible.get(position).and_then(|&i| ctx.staffs.get(i));
-                let lines = info.map_or(5, |staff| staff.lines);
-                let staff_height = info.map_or(STAFF_HEIGHT, StaffInfo::height);
-                let mut target = anchor;
-                clear_barline(
-                    &mut target,
-                    collision_bar.as_ref(),
-                    measure_x,
-                    h_placement,
-                    below,
-                    position,
-                    ctx.staffs,
-                    ctx.visible,
-                );
-                let baseline = if below {
-                    // `layoutMeasureNumberBase` (`measurenumberlayout.cpp:128-138`):
-                    // below, the text top is at staff height plus
-                    // `measureNumberPosBelow` (2 sp); `lines == 1` adds
-                    // 2 spatia (`:132-136`).
-                    let top = staff_top
-                        + staff_height
-                        + spec.measure_number_pos_below
-                        + if lines == 1 { 2 * SP } else { 0 };
-                    top + text_cap_height(&label, em, false)
-                } else {
-                    // `layoutMeasureNumberBase` (`:139-148`) with the
-                    // `OFFSET` style `measureNumberPosAbove`
-                    // (`textstyle.cpp:573`, `textbase.cpp:2845-2846`): the
-                    // baseline is at the staff top plus that offset (-2 sp by
-                    // default); `lines == 1` adds -2 spatia (`:143-145`).
-                    staff_top + spec.measure_number_pos_above + if lines == 1 { -2 * SP } else { 0 }
-                };
-                let pen_x = ink_pen_x(
-                    &label,
-                    em,
-                    spec.measure_number_font_italic,
-                    h_placement,
-                    target,
-                );
-                let top = baseline - text_cap_height(&label, em, false);
-                place_text_kind_styled(
-                    out,
-                    ItemKind::Text,
-                    &label,
-                    pen_x,
-                    top,
-                    em,
-                    false,
-                    spec.measure_number_font_italic,
-                    0,
-                    1024,
-                );
-            }
-        }
-        measure_x += grid.end();
-    }
-}
-
-/// `(visible-staff position, placed below)` for `shouldShowMeasureNumbers`
-/// (`staff.cpp:235-253`) and `MeasureNumberPlacement`.
-fn target_staves(spec: &PageSpec, visible: &[usize]) -> Vec<(usize, bool)> {
-    if visible.is_empty() {
-        return Vec::new();
+/// `Some(below)` when the visible-staff `position` shows measure numbers, for
+/// `shouldShowMeasureNumbers` (`staff.cpp:235-253`) and
+/// `MeasureNumberPlacement` (`measurenumberlayout.cpp:36-41,62-66`).
+pub(crate) fn target_for_staff(
+    spec: &PageSpec,
+    visible: &[usize],
+    position: usize,
+) -> Option<bool> {
+    if position >= visible.len() {
+        return None;
     }
     match spec.measure_number_placement_mode {
         MeasureNumberPlacement::AboveSystem | MeasureNumberPlacement::OnSystemObjectStaves => {
             // Staff::shouldShowMeasureNumbers returns only the first staff
             // (system object staves' per-staff flag is not modelled).
-            alloc::vec![(0, false)]
+            (position == 0).then_some(false)
         }
         MeasureNumberPlacement::BelowSystem => {
             // `MeasureNumber::isSystemObjectBelowBottomStaff`
             // (`measurenumber.cpp:62-66`) forces placement below the last
             // visible staff.
-            alloc::vec![(visible.len() - 1, true)]
+            (position + 1 == visible.len()).then_some(true)
         }
-        MeasureNumberPlacement::OnAllStaves => (0..visible.len())
-            .map(|position| (position, spec.measure_number_below))
-            .collect(),
+        MeasureNumberPlacement::OnAllStaves => Some(spec.measure_number_below),
     }
 }
 
 /// Horizontal ink anchor and reference bar line in page coordinates
 /// (`measurenumberlayout.cpp:46-93, 156-179`).
-fn horizontal_anchor(
+pub(crate) fn horizontal_anchor(
     atom: &MeasureAtom,
     ctx: &MeasureNumberLayout<'_>,
     mi: usize,

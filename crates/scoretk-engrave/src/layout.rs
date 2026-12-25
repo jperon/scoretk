@@ -4838,6 +4838,10 @@ fn place_directions(
     staff_mag: i32,
     staff_start: usize,
     phase: DirectionPhase,
+    measure_numbers: Option<(
+        &crate::measure_number::MeasureNumberLayout<'_>,
+        crate::measure_number_placement::StaffTarget,
+    )>,
 ) -> Vec<crate::snapping::Node> {
     // Most text families go through `text_font_em`: with cantus' `lyricSize`
     // they keep their 4.7.4 style ratio to the effective lyric em (10/10 for
@@ -5000,17 +5004,30 @@ fn place_directions(
     let pass = |&(measure, index): &(usize, usize)| {
         let atom = &atoms[system.first + measure];
         let direction = &atom.directions[index];
+        let shares_tempo = atom.directions.iter().any(|other| {
+            other.segment == direction.segment && matches!(other.kind, DirectionKind::Tempo { .. })
+        });
         match &direction.kind {
+            // `SystemLayout::layoutSystemElements` (`systemlayout.cpp:1269-
+            // 1276`): figured bass and the dynamics/expressions/hairpins pass
+            // come before the text lines, measure numbers and ottavas.
             DirectionKind::FiguredBass(..) => -1,
-            DirectionKind::Tempo { .. } => 1,
-            DirectionKind::RehearsalMark { .. }
-                if !atom.directions.iter().any(|other| {
-                    other.segment == direction.segment
-                        && matches!(other.kind, DirectionKind::Tempo { .. })
-                }) =>
-            {
-                2
-            }
+            DirectionKind::StaffText {
+                style: FreeTextStyle::Expression,
+                ..
+            } => 0,
+            // Harmonies (chord symbols), staff/system texts and instrument
+            // changes follow the measure numbers and ottavas
+            // (`systemlayout.cpp:1305-1326`), so they see their shapes.
+            DirectionKind::Harmony { .. }
+            | DirectionKind::InstrumentChange { .. }
+            | DirectionKind::StaffText { .. } => 1,
+            // A rehearsal mark sharing a tempo's segment is laid out first so
+            // `layoutTempoText` can place the tempo beside it
+            // (`tlayout.cpp:5580-5598`); it still follows the measure numbers.
+            DirectionKind::RehearsalMark { .. } if shares_tempo => 1,
+            DirectionKind::Tempo { .. } => 2,
+            DirectionKind::RehearsalMark { .. } => 3,
             _ => 0,
         }
     };
@@ -5066,6 +5083,7 @@ fn place_directions(
     }
     let mut attached: Vec<crate::hairpins::Attached> = Vec::new();
     let mut snapped_nodes = Vec::new();
+    let mut drawn_text_lines: Option<core::ops::Range<usize>> = None;
     // The end of the list is a step of its own, for a system without tempo.
     for (at, entry) in order.iter().map(Some).chain([None]).enumerate() {
         if phase != DirectionPhase::AfterVolta && at == lines_at {
@@ -5113,7 +5131,39 @@ fn place_directions(
                     .collect();
                 text_skyline.merge(skyline_from_items(&placed, out, y, spec, true));
                 let drawn = crate::text_lines::place_system(out, &hairpin_page, &text_skyline);
-                base.merge(skyline_from_items(&out.items[drawn], out, y, spec, true));
+                base.merge(skyline_from_items(
+                    &out.items[drawn.clone()],
+                    out,
+                    y,
+                    spec,
+                    true,
+                ));
+                drawn_text_lines = Some(drawn);
+            }
+            // Measure numbers follow the text lines (`systemlayout.cpp:1280-
+            // 1287`) and join their own staff's skyline before ottavas/pedals,
+            // lyrics, harmonies, texts and voltas.
+            if phase != DirectionPhase::AfterVolta {
+                if let Some((numbers, target)) = measure_numbers {
+                    let mut number_skyline = base.clone();
+                    if let Some(range) = drawn_text_lines.as_ref() {
+                        crate::measure_number_placement::merge_text_line_runs(
+                            &mut number_skyline,
+                            &out.items[range.clone()],
+                            out,
+                            y,
+                        );
+                    }
+                    crate::measure_number_placement::place_staff(
+                        out,
+                        numbers,
+                        target,
+                        y,
+                        staff_mag,
+                        &number_skyline,
+                        &mut base,
+                    );
+                }
             }
             // Ottavas and pedals follow the hairpins of the whole system
             // (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1294`).
@@ -5934,21 +5984,19 @@ pub fn build_page_with_skylines(
         // // Port of `Measure::showMeasureNumber` (`measure.cpp:556-625`)
         // and `MeasureNumberLayout` (`measurelayout.cpp:1323-1353`,
         // `measurenumberlayout.cpp:33-118`): style rules select every shown
-        // measure of the system and place it over its own measure.
-        crate::measure_number::place_system(
-            &mut out,
-            &crate::measure_number::MeasureNumberLayout {
-                atoms: &atoms[0],
-                system,
-                grids: &grids,
-                spec,
-                staffs,
-                visible,
-                left,
-                sy,
-                start_repeat_left: common_start_repeat,
-            },
-        );
+        // measure of the system; each staff's numbers are placed during its
+        // own pass, after its text lines (`systemlayout.cpp:1278-1287`).
+        let measure_numbers = crate::measure_number::MeasureNumberLayout {
+            atoms: &atoms[0],
+            system,
+            grids: &grids,
+            spec,
+            staffs,
+            visible,
+            left,
+            system_index,
+            start_repeat_left: common_start_repeat,
+        };
         // Decor is defined on the score's staves, not on this system's
         // visible subset: a bracket or spanning bar line whose carrier staff
         // is condensed still belongs to the group of the remaining staves.
@@ -6339,10 +6387,9 @@ pub fn build_page_with_skylines(
             // Staff ink without the system prefix, for text lines: MuseScore
             // lays them out before the measure numbers (`systemlayout.cpp:1278`).
             let ink_base = base.clone();
-            // The measure number is a system-level item drawn before the
-            // staves. It must join the first staff's north skyline: the
-            // framed rehearsal mark of that staff is autoplaced against it
-            // (`autoplace.cpp:75-119`), as in MuseScore 4.7.4.
+            // Items emitted before the first staff (brackets, instrument
+            // names, initial bar line) join its skyline; measure numbers are
+            // now placed on their own staff with it, after the text lines.
             if position == 0 {
                 base.merge(skyline_from_items(
                     &out.items[system_start..staff_start],
@@ -6356,6 +6403,8 @@ pub fn build_page_with_skylines(
                 && atoms[0][system.first..system.first + system.count]
                     .iter()
                     .any(|atom| !atom.voltas.is_empty());
+            let number_target = crate::measure_number::target_for_staff(spec, visible, position)
+                .map(|below| crate::measure_number_placement::StaffTarget { position, below });
             let nodes = place_directions(
                 &mut out,
                 staff_atoms,
@@ -6376,6 +6425,7 @@ pub fn build_page_with_skylines(
                 } else {
                     DirectionPhase::All
                 },
+                number_target.map(|target| (&measure_numbers, target)),
             );
             staff_nodes.push(nodes);
             // // Port of `LyricsLayout::layout` (`lyricslayout.cpp:515-535`):
@@ -6535,6 +6585,7 @@ pub fn build_page_with_skylines(
                     staff_mag,
                     staff_start,
                     DirectionPhase::AfterVolta,
+                    None,
                 );
                 if let Some(nodes) = staff_nodes.last_mut() {
                     nodes.extend(late_nodes);

@@ -7780,9 +7780,11 @@ Règle (`src/measure_number_barline.rs`, `src/measure_number.rs`) :
   référence est bien à −2,000 sp (et le haut d'encre à ≈ −3,13 sp avec
   l'italique Edwin).
 - **Limites** : `Autoplace::autoplaceMeasureElement`
-  (`systemlayout.cpp:1280-1287`, `autoplace.cpp:128-200`) n'est toujours pas
-  porté : le dernier numéro de `repeat66` qui chevauche une volta reste
-  0,72 sp trop bas. Les polices de texte historiques (FreeSerif des styles
+  (`systemlayout.cpp:1280-1287`, `autoplace.cpp:128-200`) n'est pas encore
+  porté dans ce lot : le numéro 5 de `repeat66` reste 0,72 sp trop bas, et il
+  ne chevauche pas une volta mais le « 3x », `<endText>` d'une
+  `<Spanner type="TextLine">` invisible (`lineVisible` 0), cause corrigée au
+  § 124. Les polices de texte historiques (FreeSerif des styles
   1.x–3.01) ne sont pas embarquées : les nombres restent en Edwin, d'où
   l'écart de largeur des nombres à deux chiffres (`moonlight` « 11 ») et le
   demi-écart correspondant. Les largeurs de barres 3.x gardent les constantes
@@ -7828,7 +7830,88 @@ repeat66 mesure 2 (+0,101, position de la reprise initiale préexistante),
 repeat01 mesure 2 (+0,179, largeur/position de reprise 3.x préexistante) et
 moonlight « 11 » (−0,122, largeur de deux chiffres FreeSerif vs Edwin). En
 hauteur, tous les nombres sans autoplace sont à ±0,008 sp ; repeat66 « 5 »
-reste à +0,74 sp (volta, autoplace non porté). Tests unitaires :
+restait à +0,74 sp (texte `3x` d'une TextLine invisible, autoplace non porté
+dans ce lot ; voir § 124). Tests unitaires :
 `measure_number_barline.rs` (barre de référence arrière/avant, ancrage
 d'encre, collision sur portée à barre traversante) ; `measure_number_style.rs`
 et les tests de `layout.rs` inchangés.
+
+## 124. Numéros de mesure : autoplace vertical et ordre de placement (engrave-number-autoplace)
+
+Règle (`src/measure_number_placement.rs`, câblage dans `layout.rs` et
+`measure_number.rs`) :
+
+- **Ordre** (`SystemLayout::layoutSystemElements`, `systemlayout.cpp:1231-1362`) :
+  articulations, n-olets, liaisons, trilles, doigtés, points d'orgue, basse
+  chiffrée, nuances/expressions/soufflets, `allOtherSpanners` (lignes de texte),
+  PUIS les numéros de mesure (`:1280-1287`), puis `mmrRanges`, ottavas,
+  pédales, paroles, accords, textes de portée, changements d'instrument, textes
+  de système, voltas, repères, tempos, marques/sauts. Dans `place_directions`,
+  la passe 0 garde nuances, expressions (`FreeTextStyle::Expression`), points
+  d'orgue et soufflets avant les lignes de texte ; le numéro est placé juste
+  après `text_lines::place_system` et avant `lines::place_system`
+  (ottavas/pédales). Les accords, textes de portée/système et changements
+  d'instrument (passe 1) viennent après le numéro et les ottavas ; repères et
+  tempos restent en dernier (`:1328-1338`).
+- **Autoplace** (`Autoplace::autoplaceMeasureElement`, `autoplace.cpp:128-200`) :
+  la forme du numéro est sa boîte d'encre de bloc de texte
+  (`TextLayout::layoutTextBlock` / `TextBlock::shape`, `textlayout.cpp:370-373`),
+  comparée à la skyline nord (au-dessus) ou sud (au-dessous) de sa portée. Avec
+  `d` la distance de `Skyline::minDistance` (`skyline.cpp:198-206`), si
+  `d > -minDistance` le numéro bouge de `d + minDistance`, négatif au-dessus ;
+  `minDistance = measureNumberMinDistance` (0,5 sp, `styledef.cpp:1220`,
+  `dom/measurenumber.cpp:37`, `autoplace.cpp:188`) `× staffMag`. Ici la forme et
+  la position sont encore non réduites par `staffMag` : `scale_staff_range`
+  multiplie la position et l'encre une seule fois en fin de portée, donc
+  `measure_number_min_distance` s'emploie non multiplié (ne pas réduire deux
+  fois). Comme dans `systemlayout.cpp:1285-1286`, la boîte du numéro entre dans
+  la skyline de sa portée pour les passes suivantes ; les numéros s'ignorent
+  entre eux (`itemsShouldIgnoreEachOther`, `autoplace.cpp:416-425`), donc ils
+  sont tous mesurés contre la skyline sans numéro puis ajoutés après la boucle.
+- **Lignes de texte** : `TLayout::layoutTextLineBaseSegment` ajoute chaque
+  texte comme la boîte serrée entière de son bloc (`tlayout.cpp:6034-6043`),
+  pas glyphe par glyphe ; `merge_text_line_runs` regroupe les glyphes de la
+  liste d'affichage en une boîte par ligne de texte pour la skyline de
+  mesure du numéro.
+- **Portées multiples** : chaque portée visible cible (`target_for_staff` :
+  première portée au-dessus, dernière au-dessous, toutes pour
+  `OnAllStaves`, au-dessous pour `measureNumberBelow`) place ses numéros
+  pendant sa propre passe ; chacun entre dans la skyline de **sa** portée, et
+  compte une seule fois dans `all_skylines`/`vertical.rs` (plus de report de
+  tout le préfixe système sur la première portée). La source reste
+  `SourceRef::system` (`DisplayList::set_system` sur une liste temporaire)
+  pour que le SVG garde les mêmes attributs.
+
+**État antérieur** (établi avant ce changement) : `measure_number::place_system`
+émettait tous les numéros dans le préfixe du système, avant `staff_start`. Les
+passes suivantes ne les voyaient **que** par `if position == 0 { base.merge(
+skyline_from_items(&out.items[system_start..staff_start])) }` : la première
+portée les voyait tous dès le début des directions (y compris les numéros
+sous-portée ou destinés à une autre portée), les autres portées jamais, et
+`ink_base` (lignes de texte) ne les voyait pas. Les skylines finales
+n'ajoutaient ce préfixe qu'à la première portée : les numéros d'une autre
+portée ou au-dessous étaient comptés sur la portée 1 pour l'espacement
+vertical.
+
+Mesures (sp, depuis le début de la portée et la première ligne ; référence
+4.7.4 / avant / après, `repeat66` page 1, les deux systèmes) : numéros 1 à 4
+inchangés (ex. n° 1 : x 0,007 / -3,137 / -2,007 en haut et bas ; n° 2 x
+23,816, etc.) ; numéro 5 : x 77,111 inchangé, haut −3,867 / −3,127 / −3,853,
+base −2,719 / −1,980 / −2,705 (ligne de base du texte −2,726 ; écart d'encre
+résiduel 0,014 sp dû à la position de la ligne de texte, 0,009 sp plus basse
+que la référence). Témoins sans obstacle (`repeat01`, `beamStemDir`,
+`moonlight`, `testNoteheads2`) : lignes de base à −2,000 sp relatives à la
+portée, positions inchangées ; `barline01` et `testExcludeInvisibleElements`
+ont le même multiset d'éléments SVG avant/après (seul l'ordre change : les
+numéros sont émis pendant la passe de leur portée au lieu du préfixe système).
+Contrôles : `measure_number_style` (6), `mmrest_number_between_staves` (1),
+`rehearsal_marks` (16) passent ; nouveaux tests
+`crates/scoretk-engrave/tests/measure_number_autoplace.rs` (numéro repoussé
+par une ligne de texte, numéro sans obstacle sur sa ligne de base, texte de
+portée placé après qui évite le numéro).
+
+Limites : les accords et textes de portée/système restent placés avant les
+paroles dans notre flux (MuseScore les place après `layoutLyrics`) ; les
+repères/voltas gardent la passe tardive déjà en place. `itemsShouldIgnoreEachOther`
+n'est appliquée que par l'équivalence « numéros sans numéro dans la skyline »
+(pas de chaîne de snapping pour un numéro, aucun autre type ignoré).
