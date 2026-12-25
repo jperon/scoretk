@@ -44,11 +44,12 @@ use core::ops::Range;
 use scoretk_core::model::{AccidentalState, AccidentalType, ClefType, Score, SegmentItem};
 
 use crate::atoms::{self, Atom, AtomKind, MeasureAtom};
+use crate::beam_anchors::max_beam_slope;
 use crate::breaking::SystemPlan;
 use crate::display::{DisplayItem, DisplayList, ItemKind};
 use crate::layout::{
-    beam_anchor_x, beam_stem_x, calc_beam_breaks, is_beamlet_before, max_beam_slope, staff_x,
-    DrawnBeam, BEAM_DIST, MIN_STEM_LENGTHS,
+    beam_anchor_x, beam_stem_x, calc_beam_breaks, is_beamlet_before, staff_x, DrawnBeam, BEAM_DIST,
+    MIN_STEM_LENGTHS,
 };
 use crate::skyline::Skyline;
 use crate::staffs::StaffInfo;
