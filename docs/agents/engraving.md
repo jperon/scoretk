@@ -6345,9 +6345,9 @@ Limites :
 - pas de texte de continuation sur un soufflet coupé : le modèle ne porte pas
   `continueText` pour un coin ;
 - un balisage autre que `sym`, `b`, `i` reste non gravé et déclaré ;
-- témoin : le texte de portée de style « Expression » n'est pas converti en
-  expression à la lecture, le soufflet ne s'y accroche donc pas (MuseScore
-  place « mf » après lui).
+- témoin : le texte de portée de style « Expression » est désormais converti
+  en expression à la lecture (§ 132), le soufflet s'y accroche donc comme
+  dans MuseScore.
 
 ## 99. Hauteur écrite des instruments transpositeurs (engrave-written-tpc)
 
@@ -8348,3 +8348,77 @@ forme `symShapeWithCutouts` des dynamiques est conservée). Les champs de style
 `dynamicsMinDistance`, `staffTextMinDistance`, etc. ne sont pas encore lus
 dans `StyleSettings` : leurs défauts 4.7.4 valent tous 0,5 sp et sont portés
 par les constantes ci-dessus.
+
+## 132. Anciennes expressions : conversion dans les lecteurs (engrave-old-expressions, 2026-12-25)
+
+**Règle et source.** `CompatUtils::doCompatibilityConversions`
+(`rw/compat/compatutils.cpp:166-168`) appelle `replaceOldWithNewExpressions`
+(`:370-412`) quand `mscVersion() < 410` : tout `StaffText` dont
+`textStyleType() == EXPRESSION` (`:377`) devient une `Expression`. L'ancien
+texte est retiré et la nouvelle expression est **ajoutée en fin** de la liste
+des annotations du segment (`parentSegment->add` `:408` avant
+`removeAnnotation` `:409`). `Expression::mapPropertiesFromOldExpressions`
+(`dom/expression.cpp:148-170`) reprend le placement (`:154-157`) et l'offset
+(`:158-163`) ; un offset explicite coupe l'aimantation aux nuances
+(`setSnapToDynamics(false)`, `:160`). `snapToDynamics` vaut `true` par défaut
+(`style/styledef.cpp:767`) et se lit dans `<snapToDynamics>`
+(`rw/read400/tread.cpp:597-598`, `rw/read410/tread.cpp:797-798`,
+`rw/read460/tread.cpp:798-799`). Les fichiers 4.10 et plus gardent leurs
+`StaffText` tels quels.
+
+Le portage est dans `crates/scoretk-musescore-import/src/read/expression_compat.rs`
+(`PendingExpression`, `flush`) : les lecteurs 3.x/2.x (`read302`) et 4.x
+(`read4xx`, versions `< 410`) défèrent les anciennes expressions et les
+ajoutent après la lecture, avant la copie des mesures répétées, dans l'ordre
+du fichier (le C++ les traite via un `std::set<StaffText*>`, ordre de pointeurs
+non reproductible). Le placement et l'offset sont portés par le modèle déjà
+existant ; `snap_to_dynamics` est ajouté à `StaffText`
+(`scoretk-core/src/model/annotation.rs`) et `DirectionKind::StaffText`
+(`scoretk-engrave/src/atoms.rs`), lu/écrit en `.mscx`
+(`write/twrite.rs:write_text_base`).
+
+**Placement : déjà porté, rien de neuf.** La règle horizontale de
+`TLayout::layoutExpression` (`tlayout.cpp:1876-1881`) et l'aimantation
+verticale conditionnée par `snapToDynamics` (`:1883-1884`) étaient déjà dans
+`snapping.rs::place_beside` et `layout.rs` ; seul le drapeau manquait. Le
+départ du soufflet vient de `findStartDynamicOrExpression`
+(`dom/hairpin.cpp:361-413`), `findElementToSnapBefore` (`:313-342`) et
+`manageHairpinSnapping` (`tlayout.cpp:3043-3109`), déjà portés dans
+`hairpins.rs` : le « mf » de `layout_elements` est le `<beginText>` du
+soufflet, pas une `<Dynamic>` ; c'est l'expression du même segment qui sert
+d'élément d'accroche avant le soufflet.
+
+**Mesure sur `v3/layout_elements.mscx`, mesure 3** (sp dans la page, rendu
+SVG haute résolution ; référence MuseScore 4.7.4, avant/après) :
+
+| Élément | Référence | Avant | Après |
+| --- | ---: | ---: | ---: |
+| `Expression` ligne de base | ~31,31 | 34,18 | 31,30 |
+| `Expression` encre (haut / bas) | 29,93 / 31,84 | — | 29,67 / 31,75 |
+| `mf` du soufflet (haut / bas) | 29,87 / 31,91 | 29,70 / 32,08 | 29,59 / 31,96 |
+| soufflet, centre y | 30,89 | 30,89 | 30,78 |
+
+L'expression est maintenant sur la même ligne que « mf » et à gauche : son
+encre s'arrête à 76,77 sp, « mf » commence à 77,29 sp (0,52 sp d'écart, aucun
+chevauchement) et le soufflet part à 80,58 sp (référence 80,60). Les centres
+verticaux sont à ≤ 0,18 sp de la référence (le haut du `E` Edwin dépasse de
+0,24 sp celui de FreeSerif : lettre plus haute, comme la largeur : encre de
+`Expression` 11,0 sp contre 9,1 sp, son bord droit reste à 0,15 sp de celui de
+la référence). Le soufflet finit à 82,07 sp contre 84,76 sp : écart antérieur
+de largeur de mesure/espacement horizontal, hors de cette conversion.
+
+**Exports et témoins.** Sur `layout_elements`, les sorties MusicXML, MIDI,
+LilyPond, ABC et MEI sont identiques octet pour octet avant/après (l'export
+MusicXML écrit `<words>` pour `StaffText` comme pour `Expression` et place
+cette direction avant celle de nuance/soufflet, conforme à
+`layout_elements.ref.musicxml:451-456`). Les SVG de `moonlight` et
+`testHairpinDynamics` page 0 sont identiques octet pour octet.
+
+**Limites.** Les objets liés (`LinkedObjects`) ne sont pas dans le modèle
+courant : la conversion ne les suit pas. `minDistance` et le cadre d'une
+ancienne expression ne sont pas portés par `StaffText` (ils ne le sont pas
+pour les expressions natives non plus). Les expressions natives portant
+`<snapToDynamics>0</snapToDynamics>` sont lues et écrites, mais les autres
+propriétés non stylées du nœud ne le sont pas. Les mesures répétées copient
+l'annotation convertie sans son offset (limite antérieure de la copie des
+annotations).
