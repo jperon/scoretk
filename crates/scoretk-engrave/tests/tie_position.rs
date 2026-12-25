@@ -262,6 +262,85 @@ fn a_dotted_note_keeps_its_outside_tie_on_the_optical_centre() {
     assert_near(path.start.1 - centre, -746, "dotted start y");
 }
 
+#[test]
+fn a_stem_on_the_tie_side_pushes_the_start_past_the_stem() {
+    // `avoidStem` (`slurtielayout.cpp:2228-2235`): stem up, explicit tie up:
+    // the chord shape (endpoint head removed) keeps the stem, whose right
+    // edge is the head right edge (1.3 sp); the start clears it by the
+    // 0.2 sp padding. The end has no obstacle on its left and stays at the
+    // optical centre -0.1 sp.
+    let list = render_mcsx(&mscx(
+        "<Chord><durationType>half</durationType><StemDirection>up</StemDirection><Note><Spanner type=\"Tie\"><Tie><up>up</up></Tie><next><location><fractions>1/2</fractions></location></next></Spanner><pitch>71</pitch><tpc>19</tpc></Note></Chord>",
+        "<Chord><durationType>half</durationType><StemDirection>up</StemDirection><Note><Spanner type=\"Tie\"><prev><location><fractions>-1/2</fractions></location></prev></Spanner><pitch>71</pitch><tpc>19</tpc></Note></Chord>",
+        "",
+    ));
+    let path = tie_paths(&list)[0];
+    let heads = noteheads(&list);
+    let stem = list
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::Stem)
+        .and_then(|item| item.bbox(&list))
+        .expect("stem");
+    assert_near(path.start.0, stem.2 + SP / 5, "start after stem");
+    assert_near(path.end.0 - heads[1].0, 643, "end optical centre");
+    assert_near(path.start.1 - head_center_y(heads[0]), -746, "start y");
+}
+
+#[test]
+fn two_note_and_three_note_chords_use_the_chord_style() {
+    // Chords C5/E5 (two notes) and C5/E5/G5 (three notes), stem down.
+    // 4.7.4 `tiePlacementChord` is OUTSIDE: the outer ties have the same
+    // optical anchors as a single note, while a non-outer tie (middle E5 of
+    // the three-note chord) is pushed by `adjustX` to the chord shape:
+    // start = head right edge (1.3 sp) + 0.2 sp padding = 1.5 sp = 1536
+    // fixed (1331 + 205), end = 0 - 0.2 sp = -205 (rounded -204).
+    let two = render_mcsx(&mscx(
+        &chords(&[(72, 14), (76, 18)], "half", false, "down", None),
+        "",
+        "",
+    ));
+    let two_ties = tie_paths(&two);
+    assert_eq!(two_ties.len(), 2);
+    let heads = noteheads(&two);
+    assert_near(two_ties[0].start.0 - heads[0].0, 731, "chord2 low start");
+    assert_near(two_ties[0].end.0 - heads[2].0, -204, "chord2 low end");
+    assert_near(two_ties[1].start.0 - heads[0].0, 847, "chord2 high start");
+    assert_near(two_ties[1].end.0 - heads[2].0, 643, "chord2 high end");
+
+    let three = render_mcsx(&mscx(
+        &chords(&[(72, 14), (76, 18), (79, 15)], "half", false, "down", None),
+        "",
+        "",
+    ));
+    let three_ties = tie_paths(&three);
+    assert_eq!(three_ties.len(), 3);
+    let heads = noteheads(&three);
+    assert_near(three_ties[0].start.0 - heads[0].0, 731, "chord3 low start");
+    assert_near(three_ties[0].end.0 - heads[3].0, -204, "chord3 low end");
+    assert_near(
+        three_ties[1].start.0 - heads[0].0,
+        1535,
+        "chord3 middle start",
+    );
+    assert_near(three_ties[1].end.0 - heads[3].0, -204, "chord3 middle end");
+    assert_near(three_ties[2].start.0 - heads[0].0, 847, "chord3 high start");
+    assert_near(three_ties[2].end.0 - heads[3].0, 643, "chord3 high end");
+
+    let inside = render_mcsx(&mscx(
+        &chords(&[(72, 14), (76, 18)], "half", false, "down", None),
+        "",
+        "<tiePlacementChord>inside</tiePlacementChord>",
+    ));
+    let inside_ties = tie_paths(&inside);
+    assert_eq!(inside_ties.len(), 2);
+    let heads = noteheads(&inside);
+    for path in &inside_ties {
+        assert_near(path.start.0 - heads[0].0, 1535, "inside chord start");
+        assert_near(path.end.0 - heads[2].0, -204, "inside chord end");
+    }
+}
+
 fn two_system_tie() -> Score {
     let mut score = Score::new();
     score.engraving.style = scoretk_core::model::StyleSettings::for_version(4);
@@ -338,4 +417,38 @@ fn a_tie_across_a_system_break_keeps_the_outside_height_on_both_systems() {
     }
     assert!(ties[0].1.end.0 > ties[0].1.start.0);
     assert!(ties[1].1.end.0 > ties[1].1.start.0);
+}
+
+#[test]
+fn a_middle_chord_tie_clears_dots_placed_after_it() {
+    // `clearAllDots` (`slurtielayout.cpp:2203-2217`), with
+    // `tieDotsPlacement` = AFTER_DOTS: a non-outer start tie begins at the
+    // right edge of the chord's dots plus 0.2 sp padding.
+    let first = r#"<Chord><durationType>half</durationType><dots>1</dots><StemDirection>down</StemDirection>
+        <Note><Spanner type="Tie"><Tie/><next><location><fractions>3/4</fractions></location></next></Spanner><pitch>72</pitch><tpc>14</tpc></Note>
+        <Note><Spanner type="Tie"><Tie/><next><location><fractions>3/4</fractions></location></next></Spanner><pitch>76</pitch><tpc>18</tpc></Note>
+        <Note><Spanner type="Tie"><Tie/><next><location><fractions>3/4</fractions></location></next></Spanner><pitch>79</pitch><tpc>15</tpc></Note></Chord>"#;
+    let second = r#"<Chord><durationType>quarter</durationType><StemDirection>down</StemDirection>
+        <Note><Spanner type="Tie"><prev><location><fractions>-3/4</fractions></location></prev></Spanner><pitch>72</pitch><tpc>14</tpc></Note>
+        <Note><Spanner type="Tie"><prev><location><fractions>-3/4</fractions></location></prev></Spanner><pitch>76</pitch><tpc>18</tpc></Note>
+        <Note><Spanner type="Tie"><prev><location><fractions>-3/4</fractions></location></prev></Spanner><pitch>79</pitch><tpc>15</tpc></Note></Chord>"#;
+    let list = render_mcsx(&mscx(
+        first,
+        second,
+        "<tieDotsPlacement>after</tieDotsPlacement>",
+    ));
+    let dot_right = list
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Dot)
+        .filter_map(|item| item.bbox(&list))
+        .map(|bbox| bbox.2)
+        .max()
+        .expect("dots");
+    let paths = tie_paths(&list);
+    let middle_start = paths
+        .iter()
+        .map(|path| path.start.0)
+        .fold(i32::MIN, i32::max);
+    assert_near(middle_start, dot_right + SP / 5, "start after dots");
 }

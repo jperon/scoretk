@@ -27,7 +27,7 @@
 //! passes (`adjustX`, `adjustY`, ledger lines and vertical collisions).
 //! Units are the engraver's fixed 1/1024 staff space (`SP`); y grows downward.
 
-#![allow(dead_code, unused_imports, unused_variables)]
+#![allow(dead_code, unused_imports, unused_variables, unused_assignments)]
 
 use alloc::vec::Vec;
 
@@ -963,6 +963,44 @@ pub(crate) fn place_tie(
                 p1.1 = outer_y;
                 p2.1 = outer_y;
             }
+        }
+    }
+
+    // `adjustX` (`slurtielayout.cpp:2168-2276`): BEGIN adjusts the start
+    // only, END the end only, SINGLE both.
+    let mut outer_start = false;
+    let mut outer_end = false;
+    if start_inside {
+        if let (Some(sn), Some(se)) = (start_note, start_event) {
+            outer_start = is_outer_of_chord(se, start_id, up, inside);
+            p1.0 = adjust_x(
+                se, start_id, sn, end_event, curve, true, inside, up, staff_y, style, strokes,
+                curves, items, list, lines, p1.0, p1.1,
+            );
+        }
+    }
+    if end_inside {
+        if let (Some(en), Some(ee)) = (end_note, end_event) {
+            outer_end = is_outer_of_chord(ee, end_id, up, inside);
+            p2.0 = adjust_x(
+                ee,
+                end_id,
+                en,
+                start_event,
+                curve,
+                false,
+                inside,
+                up,
+                staff_y,
+                style,
+                strokes,
+                curves,
+                items,
+                list,
+                lines,
+                p2.0,
+                p2.1,
+            );
         }
     }
 
