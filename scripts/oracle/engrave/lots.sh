@@ -24,21 +24,47 @@
 # S'y ajoutent les partitions synthétiques `signes/signe-*.mscx` : le corpus
 # contient trop peu de signes pour les mesurer. compare.py les totalise à part.
 #
-# Usage : scripts/oracle/engrave/lots.sh <dossier-de-sortie>
+# Usage : scripts/oracle/engrave/lots.sh <dossier-de-sortie> [--leland]
+#
+# Avec --leland, chaque fichier est copié dans <out>/src/<nom>.mscx avec
+# `musicalSymbolFont` = Leland et `musicalTextFont` = Leland Text dans le
+# <Style> de la partition principale (force_leland.py) ; corpus.txt liste ces
+# copies. Sans l'option, le comportement est inchangé.
 
 set -euo pipefail
 
 OUT=${1:?dossier de sortie exigé}
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+LELAND=${2:-}
+if [[ -n $LELAND && $LELAND != "--leland" ]] || [[ $# -gt 2 ]]; then
+  echo "usage : $0 <dossier-de-sortie> [--leland]" >&2
+  exit 2
+fi
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$DIR/../../.." && pwd)
 mkdir -p "$OUT/lots"
 : > "$OUT/lots/corpus.txt"
+if [[ $LELAND == "--leland" ]]; then
+  mkdir -p "$OUT/src"
+fi
 
 for dir in "$ROOT/tests/corpus/v3" "$ROOT/tests/corpus/v4" \
     "$ROOT/scripts/oracle/engrave/signes"; do
   [[ -d "$dir" ]] || continue
   for file in "$dir"/*.mscx; do
     [[ -f "$file" ]] || continue
-    printf '%s\n' "$file" >> "$OUT/lots/corpus.txt"
+    if [[ $LELAND == "--leland" ]]; then
+      name=$(basename "$file")
+      dest="$OUT/src/$name"
+      python3 -I "$DIR/force_leland.py" "$file" "$dest"
+      printf '%s\n' "$dest" >> "$OUT/lots/corpus.txt"
+    else
+      printf '%s\n' "$file" >> "$OUT/lots/corpus.txt"
+    fi
   done
 done
-printf 'lots %s fichiers (toutes portées confondues)\n' "$(wc -l < "$OUT/lots/corpus.txt")"
+if [[ $LELAND == "--leland" ]]; then
+  printf 'lots %s fichiers (toutes portées confondues, Leland imposé)\n' \
+    "$(wc -l < "$OUT/lots/corpus.txt")"
+else
+  printf 'lots %s fichiers (toutes portées confondues)\n' "$(wc -l < "$OUT/lots/corpus.txt")"
+fi

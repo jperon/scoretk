@@ -188,6 +188,30 @@ Performance figures: peak heap (counting allocator in tests, `heaptrack` on
 the host, `/proc/self/status` on the device), time to first page, time per
 page, library size; for each corpus lot, worst case and median.
 
+## Oracle fonts: forced Leland
+
+MuseScore 4.7.4 engraves files older than 3.6 with Emmentaler: the legacy
+defaults of 1.x–3.01 set `musicalSymbolFont` to Emmentaler and
+`musicalTextFont` to MScore Text
+(`engraving/data/styles/legacy-style-defaults-v3.mss:325-326`,
+`legacy-style-defaults-v1.mss:326-327`, `legacy-style-defaults-v2.mss:326-327`;
+selected by `engraving/rw/compat/readstyle.cpp:62-85` and
+`engraving/style/defaultstyle.cpp:121-160`), whereas 3.02 and later set
+Leland (`legacy-style-defaults-v302.mss:352-353`,
+`engraving/style/styledef.cpp:590-591`).
+We embed only Leland, so part of the gap on 24 of the 57 references measures
+the font rather than the algorithm. `scripts/oracle/engrave/lots.sh <out>
+--leland` copies every `.mscx` to `<out>/src/` and rewrites only the primary
+score's `<Style>` keys (`force_leland.py`), then both MuseScore and scoretk
+read the same copies. The two figures are published side by side without
+replacing each other; the main figure remains the one with the file's own
+font. On 25 December 2026, with Leland forced on both sides: measure widths
+within 0.1 sp 283/362 → 309/362; elements within 0.1 sp on both axes
+0.4669 → 0.5777; system breaks 55/56 → 54/56. A second known cause, not
+removed by this option, is the FreeSerif text faces of the same legacy
+defaults (`legacy-style-defaults-v3.mss:39,50,480,532,580,592`), not embedded
+either: they affect the `voices` and `barline01` files.
+
 ## 7. Risks
 
 | Risk | Mitigation |

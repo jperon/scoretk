@@ -16,6 +16,8 @@ files and writes SVGs into an unversioned output directory.
    pedals, trills, ornaments and fingerings, arpeggios, tremolos and
    glissandos), since the corpus holds too few signs. `compare.py` totals
    them apart: the corpus figures remain comparable with past measurements.
+   `lots.sh <out> --leland` copies every file to `<out>/src/<name>.mscx`
+   with Leland forced in the primary score's `<Style>` (see below).
 2. `refs.sh` exports one SVG per file with `mscore -o`, at most **two in
    parallel** (`xargs -P 2`), under `timeout` with a neutralised
    `LD_LIBRARY_PATH` and `QT_QPA_PLATFORM=offscreen` — as the other oracles
@@ -109,6 +111,24 @@ files and writes SVGs into an unversioned output directory.
    reporting the share within 0.5 sp, the mean absolute error on matched
    pairs, both mean gaps and the number of overlapping pairs. Failures,
    missing pages and unmatched systems or gaps remain in every denominator.
+
+## Forcing Leland (`--leland`)
+
+MuseScore 4.7.4 engraves files older than 3.6 with Emmentaler, which we do
+not embed; 24 of the 57 references therefore measure part of a font
+difference. `lots.sh <out> --leland` runs `force_leland.py` on each selected
+`.mscx`: it copies the file to `<out>/src/<name>.mscx` and only sets
+`musicalSymbolFont` to `Leland` and `musicalTextFont` to `Leland Text` in the
+primary score's `<Style>` (creating the `<Style>` after `<Division>` when
+absent, replacing the keys when present, all other bytes and nested part
+scores unchanged). `<out>/lots/corpus.txt` then lists those copies, so
+MuseScore and scoretk both engrave the same forced-Leland input.
+
+The two figures are published side by side and never replace each other: the
+main oracle figure remains the one with the file's own font; the forced-Leland
+run is a separate measurement that isolates the engraver from the font of
+legacy files. Use a separate `<out>` directory for it so the references are
+not mixed with the default run.
 
 ## Signs
 
