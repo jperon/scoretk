@@ -237,6 +237,41 @@ fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
             write_outline(out, glyph);
             out.push_str("\"/>");
         }
+        Geometry::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+            round_cap,
+        } => {
+            let _ = write!(
+                out,
+                "<line class=\"{class}\" x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" \
+                 stroke=\"#000000\" stroke-width=\"{width}\" stroke-linecap=\"{}\" />",
+                if round_cap { "round" } else { "butt" }
+            );
+        }
+        Geometry::Ellipse { x, y, w, h, stroke } => {
+            let cx = x + w / 2;
+            let cy = y + h / 2;
+            let rx = w / 2;
+            let ry = h / 2;
+            if stroke <= 0 {
+                let _ = write!(
+                    out,
+                    "<ellipse class=\"{class}\" cx=\"{cx}\" cy=\"{cy}\" rx=\"{rx}\" \
+                     ry=\"{ry}\" fill=\"#000000\" />"
+                );
+            } else {
+                let _ = write!(
+                    out,
+                    "<ellipse class=\"{class}\" cx=\"{cx}\" cy=\"{cy}\" rx=\"{rx}\" \
+                     ry=\"{ry}\" fill=\"none\" stroke=\"#000000\" stroke-width=\"{stroke}\" />"
+                );
+            }
+        }
+        Geometry::Box { .. } => {}
         Geometry::Glyph { glyph, x, y, mag } | Geometry::Path { glyph, x, y, mag } => {
             if mag == 1024 {
                 let _ = write!(

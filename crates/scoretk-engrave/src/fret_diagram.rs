@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Copyright (C) 2026 jperon
+//
+// Port of `TLayout::layoutFretDiagram` (`engraving/rendering/score/tlayout.cpp:2399-2527`),
+// `TDraw::draw(const FretDiagram*)` (`engraving/rendering/score/tdraw.cpp:1331-1515`),
+// `FretDiagram::mainWidth` (`engraving/dom/fret.cpp:263-272`) and the fret
+// style defaults of MuseScore Studio 4.7.4, Copyright (C) MuseScore Limited
+// and others, modified (rewritten in Rust) in 2026.
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License version 3 as published by
+// the Free Software Foundation.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details.
+//
+// You should have received a copy of the GNU General Public License along with
+// this program. If not, see the LICENSE file at the root of this repository or
+// <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+//! Fretboard diagrams (`FretDiagram`): geometry, drawing and extent.
+//!
+//! The geometry follows the 4.7.4 C++ (`TLayout::layoutFretDiagram`,
+//! `tlayout.cpp:2399-2527`; `TDraw::draw(const FretDiagram*)`,
+//! `tdraw.cpp:1331-1515`). The number and fingering fonts are FreeSans in
+//! MuseScore; this module uses Edwin (the only text face embedded here),
+//! which is documented as a limit.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use scoretk_core::model::{FretDiagram, FretDot, FretDotType, FretMarkerType};
+use scoretk_core::model::{StyleSettings, UserOffset};
+
+use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
+use crate::layout::{text_cap_height, text_descent, text_em, text_run_width, PageSpec};
+use crate::style::SP;
+
+/// Style values needed by the fretboard-diagram geometry.
+struct Params<'a> {
+    fret_y: i32,
+    string_spacing: i32,
+    fret_spacing: i32,
+    dot_spatium_size: i32,
+    nut_thickness: i32,
+    num_pos: i32,
+    use_custom_suffix: bool,
+    custom_suffix: &'a str,
+    style_extended: bool,
+    barre_line_width: f64,
+    barre_appearance_slur: bool,
+    num_font_size: f64,
+    num_font_spatium_dependent: bool,
+    fingering_font_size: f64,
+    fingering_font_spatium_dependent: bool,
+    spatium_mm: f64,
+}
+
+impl<'a> Params<'a> {
+    fn from_style(style: &'a StyleSettings) -> Self {
+        let fixed = |value: f64| (value * SP as f64).round() as i32;
+        Self {
+            fret_y: fixed(style.fret_y_sp),
+            string_spacing: fixed(style.fret_string_spacing_sp),
+            fret_spacing: fixed(style.fret_fret_spacing_sp),
+            dot_spatium_size: fixed(style.fret_dot_spatium_size_sp),
+            nut_thickness: fixed(style.fret_nut_thickness_sp),
+            num_pos: style.fret_num_pos,
+            use_custom_suffix: style.fret_use_custom_suffix,
+            custom_suffix: &style.fret_custom_suffix,
+            style_extended: style.fret_style_extended,
+            barre_line_width: style.barre_line_width,
+            barre_appearance_slur: style.barre_appearance_slur,
+            num_font_size: style.fret_num_font_size,
+            num_font_spatium_dependent: style.fret_num_font_spatium_dependent,
+            fingering_font_size: style.fret_fingering_font_size,
+            fingering_font_spatium_dependent: style.fret_fingering_font_spatium_dependent,
+            spatium_mm: style.spatium_mm.max(0.1),
+        }
+    }
+
+    fn from_page(spec: &'a PageSpec) -> Self {
+        Self {
+            fret_y: spec.fret_y,
+            string_spacing: spec.fret_string_spacing,
+            fret_spacing: spec.fret_fret_spacing,
+            dot_spatium_size: spec.fret_dot_spatium_size,
+            nut_thickness: spec.fret_nut_thickness,
+            num_pos: spec.fret_num_pos,
+            use_custom_suffix: spec.fret_use_custom_suffix,
+            custom_suffix: &spec.fret_custom_suffix,
+            style_extended: spec.fret_style_extended,
+            barre_line_width: spec.barre_line_width,
+            barre_appearance_slur: spec.barre_appearance_slur,
+            num_font_size: spec.fret_num_font_size,
+            num_font_spatium_dependent: spec.fret_num_font_spatium_dependent,
+            fingering_font_size: spec.fret_fingering_font_size,
+            fingering_font_spatium_dependent: spec.fret_fingering_font_spatium_dependent,
+            spatium_mm: spec.spatium_mm.max(0.1),
+        }
+    }
+}
+
+/// `TLayout::layoutFretDiagram` local geometry, in fixed staff spaces.
+struct Metrics {
+    string_line_width: i32,
+    nut_line_width: i32,
+    nut_y: i32,
+    string_dist: i32,
+    fret_dist: i32,
+    marker_size: i32,
+    marker_y: i32,
+    string_extend_top: i32,
+    string_extend_bottom: i32,
+    dot_diameter: i32,
+    /// Shape rectangle in item-local coordinates.
+    shape_x: i32,
+    shape_y: i32,
+    shape_w: i32,
+    shape_h: i32,
+    /// `FretDiagram::mainWidth` (`fret.cpp:263-272`).
+    main_width: i32,
+    fret_num_padding: i32,
+    fret_text: Option<String>,
+    fret_num_em: i32,
+    fingering_em: i32,
+    user_mag: f64,
+}
+
+impl Metrics {
+    fn shape_bottom(&self) -> i32 {
+        self.shape_y + self.shape_h
+    }
+}
+
+fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
+    // Horizontal orientation is not drawn yet (kept in `omitted`); see
+    // docs/agents/engraving.md § 137.
+    if diagram.orientation != scoretk_core::model::FretOrientation::Vertical {
+        return None;
+    }
+    let mag = if diagram.mag.is_finite() && diagram.mag > 0.0 {
+        diagram.mag
+    } else {
+        1.0
+    };
+    let round = |value: f64| value.round() as i32;
+    let spatium = round(SP as f64 * mag);
+    let string_line_width = round(spatium as f64 * 0.08);
+    let nut_line_width = if diagram.fret_offset != 0 || !diagram.show_nut {
+        string_line_width
+    } else {
+        round(params.nut_thickness as f64 * mag)
+    };
+    let nut_y = round(-0.5 * (nut_line_width - string_line_width) as f64);
+    let string_dist = round(params.string_spacing as f64 * mag);
+    let fret_dist = round(params.fret_spacing as f64 * mag);
+    let marker_size = round(string_dist as f64 * 0.8);
+    let marker_y =
+        nut_y - round(0.5 * nut_line_width as f64) - marker_size - round(0.20 * spatium as f64);
+    let string_extend_top = if diagram.fret_offset != 0 && params.style_extended {
+        round(-spatium as f64 * 0.2)
+    } else {
+        0
+    };
+    let string_extend_bottom = if params.style_extended {
+        round(0.5 * fret_dist as f64)
+    } else {
+        0
+    };
+    let dot_diameter = round(params.dot_spatium_size as f64 * mag);
+    let strings = i32::from(diagram.strings);
+    let frets = i32::from(diagram.frets);
+    let string_span = string_dist * (strings - 1).max(0);
+    let shape_margin_above = round(1.5 * fret_dist as f64);
+    let mut w = string_span + marker_size;
+    let h = frets * fret_dist
+        + string_extend_bottom
+        + round(0.5 * string_line_width as f64)
+        + shape_margin_above;
+    let mut x = -round(marker_size as f64 * 0.5);
+    let y = -shape_margin_above;
+    let num_em_base = text_em(
+        params.num_font_size,
+        params.spatium_mm,
+        params.num_font_spatium_dependent,
+        1.0,
+    );
+    let fret_num_em = round(num_em_base as f64 * mag);
+    let fingering_base = text_em(
+        params.fingering_font_size,
+        params.spatium_mm,
+        params.fingering_font_spatium_dependent,
+        1.0,
+    );
+    let fingering_em = round(fingering_base as f64 * mag);
+
+    let mut fret_num_padding = 0;
+    let mut fret_text = None;
+    if diagram.fret_offset > 0 {
+        let mut padding = 0.4 * string_dist as f64;
+        for barre in &diagram.barres {
+            if barre.start < 0 {
+                continue;
+            }
+            let start = i32::from(barre.start);
+            let end = i32::from(barre.end);
+            if (start == 0 && params.num_pos == 0)
+                || ((end == -1 || end == strings - 1) && params.num_pos == 1)
+            {
+                padding += 0.20 * dot_diameter as f64 * params.barre_line_width;
+                break;
+            }
+        }
+        let mut text = format!("{}", diagram.fret_offset + 1);
+        if params.use_custom_suffix {
+            text.push_str(params.custom_suffix);
+        }
+        let numw = text_run_width(&text, fret_num_em, false, false);
+        let padding = round(padding);
+        let xdiff = numw + padding;
+        w += xdiff;
+        if params.num_pos == 0 {
+            x -= xdiff;
+        }
+        fret_num_padding = padding;
+        fret_text = Some(text);
+    }
+    Some(Metrics {
+        string_line_width,
+        nut_line_width,
+        nut_y,
+        string_dist,
+        fret_dist,
+        marker_size,
+        marker_y,
+        string_extend_top,
+        string_extend_bottom,
+        dot_diameter,
+        shape_x: x,
+        shape_y: y,
+        shape_w: w,
+        shape_h: h,
+        main_width: string_span,
+        fret_num_padding,
+        fret_text,
+        fret_num_em,
+        fingering_em,
+        user_mag: mag,
+    })
+}
+
+/// Local top-left of the diagram item: `(noteheadWidth - mainWidth) / 2`,
+/// `-(shape.bottom() + fretY)` (`tlayout.cpp:2515-2517`).
+fn item_origin(
+    diagram: &FretDiagram,
+    metrics: &Metrics,
+    params: &Params,
+    head_width: i32,
+) -> (i32, i32) {
+    let offset = diagram.offset.unwrap_or(UserOffset { x: 0.0, y: 0.0 });
+    let dx = (offset.x * SP as f64).round() as i32;
+    let dy = (offset.y * SP as f64).round() as i32;
+    (
+        (head_width - metrics.main_width) / 2 + dx,
+        -(metrics.shape_bottom() + params.fret_y) + dy,
+    )
+}
+
+/// Horizontal extent `(left, right)` of the diagram shape relative to the
+/// segment x (`TLayout::layoutFretDiagram` shape + position).
+#[allow(dead_code)] // wired into the horizontal spacing pass next
+pub(crate) fn horizontal_extent(
+    diagram: &FretDiagram,
+    style: &StyleSettings,
+    head_width: i32,
+) -> Option<(i32, i32)> {
+    if !diagram.visible {
+        return None;
+    }
+    let params = Params::from_style(style);
+    let metrics = metrics(diagram, &params)?;
+    let (x, _) = item_origin(diagram, &metrics, &params, head_width);
+    let left = x + metrics.shape_x;
+    Some((left, left + metrics.shape_w))
+}
+
+/// Whether this diagram is drawn (vertical orientation and visible); used by
+/// the omitted report.
+pub(crate) fn drawn(diagram: &FretDiagram) -> bool {
+    diagram.visible && diagram.orientation == scoretk_core::model::FretOrientation::Vertical
+}
+
+fn h_line(out: &mut DisplayList, x0: i32, x1: i32, y: i32, width: i32) {
+    let (a, b) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+    out.push(DisplayItem::rect(
+        ItemKind::FretDiagram,
+        a,
+        y - width / 2,
+        (b - a).max(1),
+        width.max(1),
+    ));
+}
+
+fn v_line(out: &mut DisplayList, x: i32, y0: i32, y1: i32, width: i32) {
+    let (a, b) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+    out.push(DisplayItem::rect(
+        ItemKind::FretDiagram,
+        x - width / 2,
+        a,
+        width.max(1),
+        (b - a).max(1),
+    ));
+}
+
+fn line(out: &mut DisplayList, x1: i32, y1: i32, x2: i32, y2: i32, width: i32, round_cap: bool) {
+    out.push(DisplayItem::line(
+        ItemKind::FretDiagram,
+        x1,
+        y1,
+        x2,
+        y2,
+        width.max(1),
+        round_cap,
+    ));
+}
+
+fn ellipse(out: &mut DisplayList, x: i32, y: i32, w: i32, h: i32, stroke: i32) {
+    out.push(DisplayItem::ellipse(
+        ItemKind::FretDiagram,
+        x,
+        y,
+        w.max(1),
+        h.max(1),
+        stroke,
+    ));
+}
+
+fn apply_barres(diagram: &FretDiagram, slur_style: bool) -> Vec<FretDot> {
+    let mut dots = diagram.dots.clone();
+    let strings = i32::from(diagram.strings);
+    for barre in &diagram.barres {
+        if barre.start < 0 {
+            continue;
+        }
+        let start = i32::from(barre.start);
+        let end = if barre.end == -1 {
+            strings - 1
+        } else {
+            i32::from(barre.end)
+        };
+        if end < start {
+            continue;
+        }
+        if slur_style {
+            // `FretDiagram::addDotForDotStyleBarre` (`dom/fret.cpp:398-403`).
+            for string in start..=end {
+                if !dots.iter().any(|dot| i32::from(dot.string) == string) {
+                    dots.push(FretDot {
+                        string: string as u8,
+                        fret: barre.fret,
+                        kind: FretDotType::Normal,
+                    });
+                }
+            }
+        } else {
+            // `FretDiagram::removeDotForDotStyleBarre` (`dom/fret.cpp:405-408`).
+            dots.retain(|dot| {
+                !(i32::from(dot.string) >= start
+                    && i32::from(dot.string) <= end
+                    && dot.fret == barre.fret)
+            });
+        }
+    }
+    dots
+}
+
+fn barre_paths(diagram: &FretDiagram, metrics: &Metrics, ox: i32, oy: i32) -> Vec<CurvePath> {
+    let mut paths = Vec::new();
+    let strings = i32::from(diagram.strings);
+    let round = |value: f64| value.round() as i32;
+    let string_dist = metrics.string_dist as f64;
+    let fret_dist = metrics.fret_dist as f64;
+    let slw = metrics.string_line_width as f64;
+    let nut = metrics.nut_line_width as f64;
+    for barre in &diagram.barres {
+        if barre.start < 0 {
+            continue;
+        }
+        let start = barre.start;
+        let end = if barre.end == -1 {
+            strings - 1
+        } else {
+            i32::from(barre.end)
+        };
+        let fret = i32::from(barre.fret);
+        let length = end - i32::from(start);
+        let inset_x = if length < 2 { 1.25 } else { 2.0 } * slw;
+        let inset_y = if fret == 1 {
+            nut + slw
+        } else if length < 2 {
+            2.0 * slw
+        } else {
+            inset_x
+        };
+        let start_x = string_dist * i32::from(start) as f64 + inset_x;
+        let end_x = string_dist * end as f64 - inset_x;
+        let shoulder_x = 0.2 * (end_x - start_x);
+        let start_end_y = fret_dist * (fret - 1) as f64 - inset_y;
+        let shoulder_y = start_end_y
+            - (if length < 2 {
+                0.3
+            } else if length < 3 {
+                0.4
+            } else {
+                0.5
+            }) * fret_dist;
+        let slur_thickness = (if length < 2 { 0.08 } else { 0.1 }) * SP as f64 * metrics.user_mag;
+        let shoulder_y_for = shoulder_y - slur_thickness;
+        let shoulder_y_back = shoulder_y + slur_thickness;
+        let point = |x: f64, y: f64| (ox + round(x), oy + round(y));
+        paths.push(CurvePath {
+            start: point(start_x, start_end_y),
+            end: point(end_x, start_end_y),
+            c1: point(start_x + shoulder_x, shoulder_y_for),
+            c2: point(end_x - shoulder_x, shoulder_y_for),
+            back1: point(start_x + shoulder_x, shoulder_y_back),
+            back2: point(end_x - shoulder_x, shoulder_y_back),
+        });
+    }
+    paths
+}
+
+/// Draws one vertical diagram and its chord symbol above it. Returns `false`
+/// when the diagram is not drawn (horizontal orientation), leaving the
+/// outline in `omitted`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw(
+    out: &mut DisplayList,
+    diagram: &FretDiagram,
+    harmony_text: &str,
+    segment_x: i32,
+    staff_y: i32,
+    head_width: i32,
+    spec: &PageSpec,
+    staff_mag: i32,
+    harmony_em: i32,
+) -> bool {
+    if !diagram.visible {
+        return false;
+    }
+    let params = Params::from_page(spec);
+    let Some(metrics) = metrics(diagram, &params) else {
+        return false;
+    };
+    let (local_x, local_y) = item_origin(diagram, &metrics, &params, head_width);
+    let ox = segment_x + local_x;
+    let oy = staff_y + local_y;
+    let x2 = metrics.string_dist * (i32::from(diagram.strings) - 1).max(0);
+    let slw = metrics.string_line_width;
+
+    // Shape footprint for autoplace and skylines
+    // (`TLayout::layoutFretDiagram`, `tlayout.cpp:2458-2465`).
+    out.push(DisplayItem::footprint(
+        ItemKind::FretDiagram,
+        ox + metrics.shape_x,
+        oy + metrics.shape_y,
+        metrics.shape_w,
+        metrics.shape_h,
+    ));
+
+    // Nut (`tdraw.cpp:1351-1357`).
+    let nut_half = (slw as f64 * 0.5).round() as i32;
+    h_line(
+        out,
+        ox - nut_half,
+        ox + x2 + nut_half,
+        oy + metrics.nut_y,
+        metrics.nut_line_width,
+    );
+    // Strings and frets (`tdraw.cpp:1360-1371`).
+    let y2 = metrics.fret_dist * i32::from(diagram.frets)
+        + (metrics.string_line_width as f64 * 0.5).round() as i32
+        + metrics.string_extend_bottom;
+    for i in 0..i32::from(diagram.strings) {
+        v_line(
+            out,
+            ox + metrics.string_dist * i,
+            oy + metrics.string_extend_top,
+            oy + y2,
+            slw,
+        );
+    }
+    for i in 1..=i32::from(diagram.frets) {
+        h_line(out, ox, ox + x2, oy + metrics.fret_dist * i, slw);
+    }
+
+    let dots = apply_barres(diagram, params.barre_appearance_slur);
+    let sym_width = (slw as f64 * 1.2).round() as i32;
+    let dotd = metrics.dot_diameter;
+    let dot_half = (dotd as f64 * 0.5).round() as i32;
+    for dot in &dots {
+        if dot.fret == 0 {
+            continue;
+        }
+        let x = ox + metrics.string_dist * i32::from(dot.string) - dot_half;
+        let y =
+            oy + (metrics.fret_dist as f64 * (f64::from(dot.fret) - 0.5)).round() as i32 - dot_half;
+        match dot.kind {
+            FretDotType::Cross => {
+                let width = (sym_width as f64 * 1.5).round() as i32;
+                line(out, x, y, x + dotd, y + dotd, width, false);
+                line(out, x + dotd, y, x, y + dotd, width, false);
+            }
+            FretDotType::Square => {
+                let half = sym_width / 2;
+                h_line(out, x - half, x + dotd + half, y - half, sym_width);
+                h_line(out, x - half, x + dotd + half, y + dotd - half, sym_width);
+                v_line(out, x - half, y - half, y + dotd + half, sym_width);
+                v_line(out, x + dotd - half, y - half, y + dotd + half, sym_width);
+            }
+            FretDotType::Triangle => {
+                let half = dotd / 2;
+                line(out, x, y + dotd, x + half, y, sym_width, false);
+                line(out, x + half, y, x + dotd, y + dotd, sym_width, false);
+                line(out, x + dotd, y + dotd, x, y + dotd, sym_width, false);
+            }
+            _ => {
+                ellipse(out, x, y, dotd, dotd, 0);
+            }
+        }
+    }
+
+    // Markers (`tdraw.cpp:1411-1437`).
+    let marker_half = (metrics.marker_size as f64 * 0.5).round() as i32;
+    for marker in &diagram.markers {
+        let x = ox + metrics.string_dist * i32::from(marker.string) - marker_half;
+        let y = oy + metrics.marker_y;
+        match marker.kind {
+            FretMarkerType::Circle => {
+                ellipse(
+                    out,
+                    x,
+                    y,
+                    metrics.marker_size,
+                    metrics.marker_size,
+                    sym_width,
+                );
+            }
+            FretMarkerType::Cross => {
+                line(
+                    out,
+                    x,
+                    y,
+                    x + metrics.marker_size,
+                    y + metrics.marker_size,
+                    sym_width,
+                    false,
+                );
+                line(
+                    out,
+                    x,
+                    y + metrics.marker_size,
+                    x + metrics.marker_size,
+                    y,
+                    sym_width,
+                    false,
+                );
+            }
+            FretMarkerType::Other => {}
+        }
+    }
+
+    // Barres (`tdraw.cpp:1442-1477`).
+    let slur_paths = if params.barre_appearance_slur {
+        barre_paths(diagram, &metrics, ox, oy)
+    } else {
+        Vec::new()
+    };
+    for barre in &diagram.barres {
+        if barre.start < 0 {
+            continue;
+        }
+        let start = i32::from(barre.start);
+        let end = if barre.end == -1 {
+            i32::from(diagram.strings) - 1
+        } else {
+            i32::from(barre.end)
+        };
+        if params.barre_appearance_slur {
+            for path in &slur_paths {
+                out.push(DisplayItem::curve(ItemKind::FretDiagram, *path));
+            }
+        } else {
+            let x1 = ox + metrics.string_dist * start;
+            let end_x = ox + metrics.string_dist * end;
+            let y = oy + (metrics.fret_dist as f64 * (f64::from(barre.fret) - 0.5)).round() as i32;
+            let width = (dotd as f64 * params.barre_line_width).round() as i32;
+            line(out, x1, y, end_x, y, width, true);
+        }
+    }
+
+    // Fret number (`tdraw.cpp:1479-1505`).
+    if diagram.fret_offset > 0 {
+        if let Some(text) = &metrics.fret_text {
+            let cap = text_cap_height(text, metrics.fret_num_em, false);
+            let baseline = oy + metrics.fret_dist / 2 + cap / 2;
+            if params.num_pos == 0 {
+                crate::layout::place_text_baseline(
+                    out,
+                    ItemKind::Text,
+                    text,
+                    ox - metrics.fret_num_padding,
+                    baseline,
+                    metrics.fret_num_em,
+                    false,
+                    false,
+                    2,
+                    staff_mag,
+                );
+            } else {
+                crate::layout::place_text_baseline(
+                    out,
+                    ItemKind::Text,
+                    text,
+                    ox + x2 + metrics.fret_num_padding,
+                    baseline,
+                    metrics.fret_num_em,
+                    false,
+                    false,
+                    0,
+                    staff_mag,
+                );
+            }
+        }
+    }
+
+    // Fingerings (`tlayout.cpp:2467-2488`, `tdraw.cpp:1507-1520`).
+    if diagram.show_fingering && !diagram.fingering.is_empty() {
+        let shape_bottom = oy + metrics.shape_bottom();
+        let padding = (0.2 * SP as f64 * metrics.user_mag).round() as i32;
+        for (index, &finger) in diagram.fingering.iter().enumerate() {
+            if finger == 0 {
+                continue;
+            }
+            let text = format!("{}", finger);
+            let cap = text_cap_height(&text, metrics.fingering_em, false);
+            let string = i32::from(diagram.strings) - 1 - index as i32;
+            let x = ox + metrics.string_dist * string;
+            let baseline = shape_bottom + cap + padding;
+            crate::layout::place_text_baseline(
+                out,
+                ItemKind::Text,
+                &text,
+                x,
+                baseline,
+                metrics.fingering_em,
+                false,
+                false,
+                1,
+                staff_mag,
+            );
+        }
+    }
+
+    // Associated chord symbol, aligned to the diagram
+    // (`harmonylayout.cpp:75-173`, `tlayout.cpp:2519-2527`).
+    if !harmony_text.is_empty() {
+        let mut baseline = oy - spec.harmony_fret_dist - metrics.nut_line_width;
+        let descent = text_descent(harmony_text, harmony_em, false);
+        let shape_top = oy + metrics.shape_y;
+        let diff = (shape_top - (baseline + descent)) - spec.min_harmony_distance;
+        if diff < 0 {
+            baseline += diff;
+        }
+        let (x, align) = match spec.chord_alignment_to_fretboard {
+            scoretk_core::model::AlignH::Left | scoretk_core::model::AlignH::Justify => (ox, 0),
+            scoretk_core::model::AlignH::HCenter => (ox + metrics.main_width / 2, 1),
+            scoretk_core::model::AlignH::Right => (ox + metrics.main_width, 2),
+        };
+        crate::layout::place_text_baseline(
+            out,
+            ItemKind::Harmony,
+            harmony_text,
+            x,
+            baseline,
+            harmony_em,
+            false,
+            false,
+            align,
+            staff_mag,
+        );
+    }
+    true
+}

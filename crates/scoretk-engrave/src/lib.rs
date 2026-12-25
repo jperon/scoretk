@@ -85,6 +85,7 @@ mod folded_line_ends;
 mod folded_measures;
 mod frame_margins;
 mod frames;
+mod fret_diagram;
 mod glissandos;
 mod grace;
 mod grace_beams;

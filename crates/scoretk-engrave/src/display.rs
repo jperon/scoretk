@@ -126,6 +126,10 @@ pub enum ItemKind {
     /// A fall, doit, plop or scoop (`TDraw::draw(const ChordLine*)`,
     /// `tdraw.cpp:1161-1179`).
     ChordLine,
+    /// A fretboard diagram (`TDraw::draw(const FretDiagram*)`,
+    /// `tdraw.cpp:1331-1515`): its nuts, strings, frets, dots, markers,
+    /// barres and numbers.
+    FretDiagram,
 }
 
 impl ItemKind {
@@ -177,6 +181,7 @@ impl ItemKind {
             Self::TremoloTwoChord => "TremoloTwoChord",
             Self::GlissandoSegment => "GlissandoSegment",
             Self::ChordLine => "ChordLine",
+            Self::FretDiagram => "FretDiagram",
         }
     }
 }
@@ -304,6 +309,36 @@ pub enum Geometry {
         mag: i32,
         cos: i32,
         sin: i32,
+    },
+    /// A straight stroke with flat or round caps (`Painter::drawLine` with
+    /// `PenCapStyle::FlatCap`/`RoundCap` in `TDraw::draw(const FretDiagram*)`,
+    /// `tdraw.cpp:1331-1515`): crosses, triangle dots, markers and barres.
+    Line {
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        width: i32,
+        round_cap: bool,
+    },
+    /// An ellipse inside `(x, y, w, h)`: filled when `stroke == 0`, else an
+    /// outline of that pen width (`drawEllipse` of fret dots and circle
+    /// markers, `tdraw.cpp:1408-1437`).
+    Ellipse {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        stroke: i32,
+    },
+    /// A footprint with no ink: the diagram's layout shape
+    /// (`TLayout::layoutFretDiagram`, `tlayout.cpp:2417-2465`), used for
+    /// autoplace and vertical skylines without drawing anything.
+    Box {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
     },
 }
 
@@ -472,6 +507,55 @@ impl DisplayItem {
         }
     }
 
+    /// A straight stroke with flat or round caps.
+    #[allow(clippy::too_many_arguments)] // geometry fields
+    pub const fn line(
+        kind: ItemKind,
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        width: i32,
+        round_cap: bool,
+    ) -> Self {
+        Self {
+            kind,
+            geometry: Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                round_cap,
+            },
+            source: SourceRef::none(),
+            skyline_ignored: false,
+            text_fragment_start: false,
+        }
+    }
+
+    /// A filled or stroked ellipse.
+    pub const fn ellipse(kind: ItemKind, x: i32, y: i32, w: i32, h: i32, stroke: i32) -> Self {
+        Self {
+            kind,
+            geometry: Geometry::Ellipse { x, y, w, h, stroke },
+            source: SourceRef::none(),
+            skyline_ignored: false,
+            text_fragment_start: false,
+        }
+    }
+
+    /// A skyline-only footprint (`Geometry::Box`).
+    pub const fn footprint(kind: ItemKind, x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self {
+            kind,
+            geometry: Geometry::Box { x, y, w, h },
+            source: SourceRef::none(),
+            skyline_ignored: false,
+            text_fragment_start: false,
+        }
+    }
+
     /// A filled tie/slur outline.
     pub const fn curve(kind: ItemKind, path: CurvePath) -> Self {
         Self {
@@ -526,6 +610,16 @@ impl DisplayItem {
                 *y1 += dy;
                 *x2 += dx;
                 *y2 += dy;
+            }
+            Geometry::Line { x1, y1, x2, y2, .. } => {
+                *x1 += dx;
+                *y1 += dy;
+                *x2 += dx;
+                *y2 += dy;
+            }
+            Geometry::Ellipse { x, y, .. } | Geometry::Box { x, y, .. } => {
+                *x += dx;
+                *y += dy;
             }
             Geometry::Curve(path) => {
                 for point in [
@@ -598,6 +692,24 @@ impl DisplayItem {
                 *y2 = at(*y2);
                 *width = scaled(*width);
             }
+            Geometry::Line { y1, y2, width, .. } => {
+                *y1 = at(*y1);
+                *y2 = at(*y2);
+                *width = scaled(*width);
+            }
+            Geometry::Ellipse {
+                y, w, h, stroke, ..
+            } => {
+                *y = at(*y);
+                *w = scaled(*w);
+                *h = scaled(*h);
+                *stroke = scaled(*stroke);
+            }
+            Geometry::Box { y, w, h, .. } => {
+                *y = at(*y);
+                *w = scaled(*w);
+                *h = scaled(*h);
+            }
             Geometry::Curve(path) => {
                 for point in [
                     &mut path.start,
@@ -637,7 +749,11 @@ impl DisplayItem {
             | Geometry::Text { x, y, .. }
             | Geometry::Scaled { x, y, .. }
             | Geometry::Rotated { x, y, .. } => (x, y),
-            Geometry::Rect { x, y, .. } | Geometry::Beam { x1: x, y1: y, .. } => (x, y),
+            Geometry::Rect { x, y, .. }
+            | Geometry::Beam { x1: x, y1: y, .. }
+            | Geometry::Ellipse { x, y, .. }
+            | Geometry::Box { x, y, .. } => (x, y),
+            Geometry::Line { x1: x, y1: y, .. } => (x, y),
             Geometry::Curve(path) => path.start,
             Geometry::Stroke { start, .. } => start,
         }
@@ -650,7 +766,30 @@ impl DisplayItem {
     /// `y - bbox[3]`.
     pub fn bbox(&self, list: &DisplayList) -> Option<(i32, i32, i32, i32)> {
         match self.geometry {
-            Geometry::Rect { x, y, w, h } => Some((x, y, x + w, y + h)),
+            Geometry::Rect { x, y, w, h } | Geometry::Box { x, y, w, h } => {
+                Some((x, y, x + w, y + h))
+            }
+            Geometry::Ellipse { x, y, w, h, stroke } => {
+                let half = stroke.max(0) / 2;
+                Some((x - half, y - half, x + w + half, y + h + half))
+            }
+            Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                round_cap,
+            } => {
+                let half = width / 2;
+                let grows = if round_cap { half } else { 0 };
+                Some((
+                    x1.min(x2) - half - grows,
+                    y1.min(y2) - half - grows,
+                    x1.max(x2) + half + grows,
+                    y1.max(y2) + half + grows,
+                ))
+            }
             Geometry::Curve(path) => Some(path.bbox()),
             Geometry::Stroke {
                 start, c1, c2, end, ..
@@ -858,7 +997,10 @@ impl DisplayList {
             | Geometry::Text { .. }
             | Geometry::Scaled { .. }
             | Geometry::Curve(_)
-            | Geometry::Stroke { .. } => None,
+            | Geometry::Stroke { .. }
+            | Geometry::Line { .. }
+            | Geometry::Ellipse { .. }
+            | Geometry::Box { .. } => None,
         }
     }
 }

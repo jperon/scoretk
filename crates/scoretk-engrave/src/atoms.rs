@@ -457,6 +457,13 @@ pub enum DirectionKind {
         grid: bool,
         chord_changes: bool,
     },
+    /// Fretboard diagram (`Annotation::Harmony::fret_diagram`) with its
+    /// optional chord symbol above it (`TLayout::layoutFretDiagram`,
+    /// `tlayout.cpp:2399-2527`).
+    FretDiagram {
+        diagram: scoretk_core::model::FretDiagram,
+        text: String,
+    },
     /// Rehearsal mark (`Annotation::RehearsalMark`), 14 pt bold and centred
     /// (`styledef.cpp:1363,1366-1368`).
     RehearsalMark { text: String, frame: RehearsalFrame },
@@ -4400,7 +4407,25 @@ fn compute_staff(
                         } else {
                             harmony.text.as_str()
                         };
-                        if !text.is_empty() {
+                        let diagram = harmony
+                            .fret_diagram
+                            .as_ref()
+                            .filter(|diagram| crate::fret_diagram::drawn(diagram));
+                        if let Some(diagram) = diagram {
+                            directions.push(DirectionAtom {
+                                kind: DirectionKind::FretDiagram {
+                                    diagram: diagram.clone(),
+                                    text: String::from(text),
+                                },
+                                x,
+                                segment: seg,
+                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
+                                placement: Placement::Above,
+                                measure: ordinal,
+                                offset: None,
+                                time: None,
+                            });
+                        } else if !text.is_empty() {
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::Harmony {
                                     text: String::from(text),

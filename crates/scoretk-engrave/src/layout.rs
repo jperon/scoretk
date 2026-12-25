@@ -385,6 +385,29 @@ pub struct PageSpec {
     pub key_timesig_distance: i32,
     pub keysig_accidental_distance: i32,
     pub keysig_natural_distance: i32,
+    /// Fretboard-diagram geometry and typography, frozen from the style
+    /// (`styledef.cpp:356-357, 440-462, 513, 1330-1360`): distances in fixed
+    /// staff spaces, the percussion number position/suffix, and the two
+    /// number/fingering point sizes (drawn in Edwin, see `fret_diagram.rs`).
+    pub harmony_fret_dist: i32,
+    pub min_harmony_distance: i32,
+    pub chord_alignment_to_fretboard: AlignH,
+    pub fret_num_pos: i32,
+    pub fret_y: i32,
+    pub fret_min_distance: i32,
+    pub fret_string_spacing: i32,
+    pub fret_fret_spacing: i32,
+    pub fret_dot_spatium_size: i32,
+    pub fret_nut_thickness: i32,
+    pub fret_use_custom_suffix: bool,
+    pub fret_custom_suffix: String,
+    pub barre_appearance_slur: bool,
+    pub barre_line_width: f64,
+    pub fret_style_extended: bool,
+    pub fret_num_font_size: f64,
+    pub fret_num_font_spatium_dependent: bool,
+    pub fret_fingering_font_size: f64,
+    pub fret_fingering_font_spatium_dependent: bool,
 }
 
 impl Default for PageSpec {
@@ -528,6 +551,25 @@ impl Default for PageSpec {
             key_timesig_distance: 1024,
             keysig_accidental_distance: 307,
             keysig_natural_distance: 410,
+            harmony_fret_dist: SP,
+            min_harmony_distance: SP / 2,
+            chord_alignment_to_fretboard: AlignH::HCenter,
+            fret_num_pos: 0,
+            fret_y: SP,
+            fret_min_distance: SP / 2,
+            fret_string_spacing: 717,
+            fret_fret_spacing: 717,
+            fret_dot_spatium_size: SP / 2,
+            fret_nut_thickness: 307,
+            fret_use_custom_suffix: false,
+            fret_custom_suffix: String::from("fr"),
+            barre_appearance_slur: false,
+            barre_line_width: 0.85,
+            fret_style_extended: false,
+            fret_num_font_size: 6.0,
+            fret_num_font_spatium_dependent: true,
+            fret_fingering_font_size: 6.0,
+            fret_fingering_font_spatium_dependent: true,
         }
     }
 }
@@ -866,6 +908,25 @@ impl PageSpec {
             keysig_accidental_distance: (style.keysig_accidental_distance_sp * SP as f64).round()
                 as i32,
             keysig_natural_distance: (style.keysig_natural_distance_sp * SP as f64).round() as i32,
+            harmony_fret_dist: (style.harmony_fret_dist_sp * SP as f64).round() as i32,
+            min_harmony_distance: (style.min_harmony_distance_sp * SP as f64).round() as i32,
+            chord_alignment_to_fretboard: style.chord_alignment_to_fretboard,
+            fret_num_pos: style.fret_num_pos,
+            fret_y: (style.fret_y_sp * SP as f64).round() as i32,
+            fret_min_distance: (style.fret_min_distance_sp * SP as f64).round() as i32,
+            fret_string_spacing: (style.fret_string_spacing_sp * SP as f64).round() as i32,
+            fret_fret_spacing: (style.fret_fret_spacing_sp * SP as f64).round() as i32,
+            fret_dot_spatium_size: (style.fret_dot_spatium_size_sp * SP as f64).round() as i32,
+            fret_nut_thickness: (style.fret_nut_thickness_sp * SP as f64).round() as i32,
+            fret_use_custom_suffix: style.fret_use_custom_suffix,
+            fret_custom_suffix: style.fret_custom_suffix.clone(),
+            barre_appearance_slur: style.barre_appearance_slur,
+            barre_line_width: style.barre_line_width,
+            fret_style_extended: style.fret_style_extended,
+            fret_num_font_size: style.fret_num_font_size,
+            fret_num_font_spatium_dependent: style.fret_num_font_spatium_dependent,
+            fret_fingering_font_size: style.fret_fingering_font_size,
+            fret_fingering_font_spatium_dependent: style.fret_fingering_font_spatium_dependent,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
@@ -5147,6 +5208,7 @@ fn place_directions(
             // changes follow the measure numbers and ottavas
             // (`systemlayout.cpp:1305-1326`), so they see their shapes.
             DirectionKind::Harmony { .. }
+            | DirectionKind::FretDiagram { .. }
             | DirectionKind::InstrumentChange { .. }
             | DirectionKind::StaffText { .. } => 1,
             // A rehearsal mark sharing a tempo's segment is laid out first so
@@ -5709,6 +5771,35 @@ fn place_directions(
                     false,
                     0,
                     staff_mag,
+                );
+            }
+            DirectionKind::FretDiagram { diagram, text } => {
+                // `TLayout::layoutFretDiagram` uses the first note or rest of
+                // the segment (`pSeg->firstElementOfSegment`, `tlayout.cpp:
+                // 2492-2513`), which is the grace chord when one is written.
+                let first = events[event_offset..event_offset + atom.events.len()]
+                    .iter()
+                    .find(|(_, event)| event.segment == direction.segment)
+                    .map(|(_, event)| *event);
+                let head_width = match first {
+                    Some(event) => match &event.chord {
+                        Some(chord) => chord.notes.first().map_or(
+                            crate::atoms::glyph_width("noteheadBlack"),
+                            |note| {
+                                crate::atoms::glyph_width(note.head) * intrinsic_mag(chord) / 1024
+                            },
+                        ),
+                        None => match event.kind {
+                            AtomKind::Rest { duration, .. } => {
+                                crate::atoms::glyph_width(rest_name(duration))
+                            }
+                            _ => crate::atoms::glyph_width("noteheadBlack"),
+                        },
+                    },
+                    None => crate::atoms::glyph_width("noteheadBlack"),
+                };
+                crate::fret_diagram::draw(
+                    out, diagram, text, x, y, head_width, spec, staff_mag, harmony_em,
                 );
             }
             DirectionKind::Tempo { text } => {

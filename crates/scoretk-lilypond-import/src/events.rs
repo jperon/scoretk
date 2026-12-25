@@ -61,6 +61,7 @@ pub(crate) struct VoiceEvent {
 
 /// Contenu d'un événement de voix.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum EventKind {
     /// Accord, silence ou silence multi-mesures.
     Chord(Box<ChordEvent>),
