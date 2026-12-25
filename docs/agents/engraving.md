@@ -8115,3 +8115,74 @@ paroles dans notre flux (MuseScore les place après `layoutLyrics`) ; les
 repères/voltas gardent la passe tardive déjà en place. `itemsShouldIgnoreEachOther`
 n'est appliquée que par l'équivalence « numéros sans numéro dans la skyline »
 (pas de chaîne de snapping pour un numéro, aucun autre type ignoré).
+
+## 130. Espacement des ligatures à cheval sur deux portées (engrave-cross-beam-spacing, 2026-12-25)
+
+**Règle** (`src/cross_beam_spacing.rs`, câblage dans `atoms.rs` à la fin de
+`compute_with_metrics`, après `align_staves` ; `cross_staff.rs` partage le
+calcul des directions) : les quatre fonctions de
+`rendering/score/horizontalspacing.cpp` sont portées telles quelles, relevés
+C++ en commentaire :
+
+- `computeCrossBeamSpacing` (`:913-1010`) : `preventCrossStaffKerning` et
+  `ensureMinStemDistance` depuis les `staffMove` des accords de même piste
+  entre deux segments voisins, puis `upDown` / `downUp`, `canBeAdjusted`
+  (absence d'accord/silence non ligaturé dont `actualTicks <= segmentTicks`),
+  `hasOpposingBeamlets` ; les retours anticipés de `:987` et `:999` gardent
+  les seuls drapeaux déjà renseignés, comme en C++.
+- `applyCrossBeamSpacingCorrection` (`:836-870`) : `displacement =
+  noteHeadWidth - stemWidth` (1,3 − 0,1 sp), `width ± displacement` selon
+  `upDown`/`downUp` et `canBeAdjusted`, planchers `2 * displacement` ou
+  `displacement + 2 * beamMinLen + BEAM/BEAM` pour les beamlets opposés,
+  `noteHeadWidth + padding` / `STEM/STEM` (0,85 sp) sinon.
+- `minStemDistOnNonAdjacentCross` (`:872-911`) : distance
+  `x_hampe_précédente - x_hampe_suivante + STEM/STEM` entre deux accords
+  voisins dans une ligature croisée, le premier en hampe haute et le suivant
+  en hampe basse.
+- `checkCollisionsWithCrossStaffStems` (`:682-728`) : forme de la hampe
+  précédente étendue verticalement à l'infini contre la forme du segment
+  suivant sur la portée visée (`minHorizontalDistance`), avec les retours
+  anticipés de `:706-714`.
+
+Les directions de hampe des accords déplacés sont établies **avant**
+l'espacement : `ChordLayout::computeUpBeamCase` / `isBelowCrossBeam`
+(`chordlayout.cpp:1276-1279`, `chordrest.cpp:1297-1299`) et
+`BeamLayout::layout1` (`beamlayout.cpp:237-287`) sont factorisés dans
+`cross_staff.rs` (`cross_index_bounds`, `cross_beam_chord_up`,
+`beam_up_for_moved`) et employés par le calcul d'atomes ; `move_chord` ne
+réécrit plus la direction d'un accord ligaturé. Le minimum entre boîtes reste
+calculé par le passage d'espacement ; la correction de largeur s'ajoute
+ensuite à la largeur naturelle du segment (`chordRestSegWidth`) et avance donc
+le segment suivant et l'étirement ; les minima croisés passeront par
+`reserve_minimum` dans l'étirement et la compression. Le fichier sans
+`staffMove` non nul sort immédiatement : son espacement est inchangé.
+
+**Mesures** (`sysL.mscx`, largeur naturelle en sp, référence / avant / après) :
+
+- mes. 23 : 48,00 / 46,93 / 48,13 (correction `upDown` +1,20 ; reliquat +0,13
+  dû à l'écart préexistant de début de système : première tête à +0,09 sp
+  dans notre gravure, plus ~0,02 sp de largeur de portée de hampe) ;
+- mes. 30 : 36,54 / 35,38 / 36,58 (+1,20, reliquat +0,04) ;
+- mes. 21 : 35,88 / 35,49 / 35,49 inchangée : ses groupes sont entièrement
+  déplacés (`staffMove = 1` partout, donc `Beam::cross()` faux) ; l'écart
+  −0,39 sp vient de l'accidental de l'accord déplacé (pitch 63, dièse), qui
+  n'entre pas encore dans l'espacement `side_shapes` des accords déplacés
+  (`event.staff_move == 0`), hors de ces quatre règles. Même cause pour la
+  mes. 12 (−0,75 sp, inchangée) ; aucune autre mesure du fichier ne varie.
+- `tests/corpus/{v3,v4}` (56 `.mscx`, page 0, le seul fichier avec
+  `staffMove` étant `v3/moonlight.mscx`) : SVG identiques octet pour octet.
+
+Nouveaux tests : `crates/scoretk-engrave/tests/cross_beam_spacing.rs` (hampe
+haute puis basse, basse puis haute, même sens sur deux portées, groupe non
+croisé inchangé, distance minimale des hampes) et test unitaire de
+`minStemDistOnNonAdjacentCross` dans `src/cross_beam_spacing.rs`.
+
+**Limites** : les groupes de ligature sont reconstitués par mesure (une
+ligature croisée qui traverse la barre de mesure n'est pas vue) ; la forme du
+segment suivante est réduite aux têtes, accidentales, lignes supplémentaires,
+hampes et silences (points et crochets omis, sans effet sur le bord gauche
+contre une hampe de hauteur infinie) ; `widthOffset` n'est pas un champ
+séparé, la part de correction entre dans la largeur naturelle étirée ; les
+directions ne sont recalculées avant espacement que pour les groupes
+contenant un accord déplacé, afin de laisser intact tout fichier sans
+`staffMove`.

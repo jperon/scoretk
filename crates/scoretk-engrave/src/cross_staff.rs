@@ -206,18 +206,25 @@ fn move_chord(
     if grace {
         return;
     }
-    chord.stem_up = match stem {
-        Some(direction) => direction == scoretk_core::model::StemDirection::Up,
-        None if voices => voice.is_multiple_of(2),
-        None => down_move,
-    };
-    let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
-    let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
     let beamed = beams > 0
         && !matches!(
             beam_mode,
             scoretk_core::model::BeamMode::Auto | scoretk_core::model::BeamMode::None
         );
+    // `ChordLayout::computeUp` (`chordlayout.cpp:1576-1595`): a chord in a
+    // beam takes the beam's direction (`computeUpBeamCase`), already resolved
+    // before spacing by `atoms` (including cross-staff beams, where
+    // `isBelowCrossBeam` decides per chord, `chordrest.cpp:1297-1299`). Only
+    // an unbeamed chord falls back to the move direction here.
+    if !beamed {
+        chord.stem_up = match stem {
+            Some(direction) => direction == scoretk_core::model::StemDirection::Up,
+            None if voices => voice.is_multiple_of(2),
+            None => down_move,
+        };
+    }
+    let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
+    let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
     chord.stem_len = crate::tremolos::stem_length(
         event.tremolo,
         &lines,
@@ -367,6 +374,43 @@ pub(crate) fn receives(all: &[Vec<MeasureAtom>], staff: usize, first: usize, cou
     })
 }
 
+/// `BeamBase::defaultCrossStaffIdx` (`beambase.cpp:113-117`): the staff
+/// boundary of a beam whose chords have moves in `min..=max`, or `None` when
+/// they all stay on one staff (`Beam::cross()`,
+/// `beamlayout.cpp:228`).
+pub(crate) fn cross_index_bounds(min: i8, max: i8) -> Option<i8> {
+    let sum = i16::from(min) + i16::from(max);
+    (min != max).then(|| (sum + 1).div_euclid(2) as i8)
+}
+
+/// `ChordRest::isBelowCrossBeam` (`chordrest.cpp:1297-1299`) and
+/// `ChordLayout::computeUpBeamCase` (`chordlayout.cpp:1276-1279`): a chord
+/// below a cross beam stems up, one above stems down.
+pub(crate) fn cross_beam_chord_up(staff_move: i8, cross: i8) -> bool {
+    staff_move >= cross
+}
+
+/// The direction `BeamLayout::layout1` (`beamlayout.cpp:237-287`) gives a
+/// beam whose chords carry non-zero moves: an explicit direction wins; a
+/// beam moved entirely to another staff stems toward that move
+/// (`:278-284`); a mixed beam stems down when a chord goes to a lower staff
+/// and up when one goes above (`:242-245`).
+pub(crate) fn beam_up_for_moved(min: i8, max: i8, explicit: Option<bool>) -> Option<bool> {
+    if min == 0 && max == 0 {
+        return None;
+    }
+    if let Some(up) = explicit {
+        return Some(up);
+    }
+    if min == max {
+        return Some(min > 0);
+    }
+    if max > 0 {
+        return Some(false);
+    }
+    Some(true)
+}
+
 /// The direction `Beam::layout1` (`beamlayout.cpp:135-330`) gives a beam with
 /// moved chords and no explicit direction: all moved alike, toward the move;
 /// mixed, down when a chord goes to a lower staff, up when one goes above.
@@ -374,13 +418,7 @@ pub(crate) fn beam_up(events: &[(i32, &Atom)], chords: &[usize]) -> Option<bool>
     let moves = chords.iter().map(|&index| events[index].1.staff_move);
     let min = moves.clone().min()?;
     let max = moves.max()?;
-    if min == 0 && max == 0 {
-        None
-    } else if min == max {
-        Some(min > 0)
-    } else {
-        Some(max <= 0)
-    }
+    beam_up_for_moved(min, max, None)
 }
 
 /// One staff's atoms with every moved chord offset to the staff it is drawn
@@ -519,8 +557,7 @@ fn cross_index(events: &[(i32, &Atom)], chords: &[usize]) -> Option<i8> {
     let moves = chords.iter().map(|&index| events[index].1.staff_move);
     let min = moves.clone().min()?;
     let max = moves.max()?;
-    let sum = i16::from(min) + i16::from(max);
-    (min != max).then(|| (sum + 1).div_euclid(2) as i8)
+    cross_index_bounds(min, max)
 }
 
 /// Whether the beam of these chords runs between two staves.

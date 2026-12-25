@@ -70,6 +70,7 @@ mod clef;
 mod clef_spacing;
 pub mod courtesy;
 mod credits;
+mod cross_beam_spacing;
 mod cross_staff;
 mod curve_shape;
 pub mod curves;
