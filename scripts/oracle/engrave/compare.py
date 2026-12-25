@@ -1184,6 +1184,11 @@ def page_numbers(path: Path) -> list[int]:
     return sorted(numbers)
 
 
+def barline_counts(parsed: dict) -> list[int]:
+    """Number of bar-line boundaries per staff system: the system-break figure."""
+    return [len(bars) for bars in parsed["barlines_by_system"]]
+
+
 def pages(reference: list[Path], ours: list[Path]) -> dict:
     """Page count, page breaks and staff y positions of a whole score.
 
@@ -1192,6 +1197,8 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
     """
     same_count = len(reference) == len(ours)
     per_page_equal = 0
+    per_page_system_counts_equal = 0
+    break_diffs: list[dict] = []
     y_total = 0
     y_within = 0
     y_error = 0.0
@@ -1339,22 +1346,57 @@ def pages(reference: list[Path], ours: list[Path]) -> dict:
         overlaps_ref += sum(gap < 0 for gap in ref_gaps)
         overlaps_ours += sum(gap < 0 for gap in our_gaps)
 
-    for number in range(min(len(reference), len(ours))):
+    common = min(len(reference), len(ours))
+    for number in range(common):
         ref = parse_svg(reference[number])
         our = parse_svg(ours[number])
-        per_page_equal += int(len(ref["systems"]) == len(our["systems"]))
+        ref_bars = barline_counts(ref)
+        our_bars = barline_counts(our)
+        same_breaks = ref_bars == our_bars
+        per_page_equal += int(same_breaks)
+        per_page_system_counts_equal += int(
+            len(ref["systems"]) == len(our["systems"])
+        )
+        if not same_breaks:
+            break_diffs.append(
+                {"page": number + 1, "reference": ref_bars, "ours": our_bars}
+            )
         vertical(ref, our)
     # Pages present on only one side count as missing staff positions and
-    # missing adjacent-staff gaps: use the other side's counts.
-    for extra in reference[len(ours):] + ours[len(reference):]:
+    # missing adjacent-staff gaps: use the other side's counts. They also
+    # count as different system breaks, with no list on the missing side.
+    extras: list[tuple[str, int, Path]] = []
+    if len(reference) > len(ours):
+        extras = [
+            ("reference", number, path)
+            for number, path in enumerate(reference[common:], start=common)
+        ]
+    elif len(ours) > len(reference):
+        extras = [
+            ("ours", number, path)
+            for number, path in enumerate(ours[common:], start=common)
+        ]
+    for side, number, extra in extras:
         parsed = parse_svg(extra)
+        break_diffs.append(
+            {
+                "page": number + 1,
+                "reference": barline_counts(parsed) if side == "reference" else None,
+                "ours": barline_counts(parsed) if side == "ours" else None,
+            }
+        )
         vertical(parsed, {"systems": [], "staff_gaps": []})
         vertical({"systems": [], "staff_gaps": []}, parsed)
     return {
         "page_count_equal": int(same_count),
         "page_count_ref": len(reference),
         "page_count_ours": len(ours),
+        "pages_total": max(len(reference), len(ours)),
+        "pages_common": min(len(reference), len(ours)),
         "breaks_equal": per_page_equal,
+        "system_counts_equal": per_page_system_counts_equal,
+        "all_breaks_equal": same_count and per_page_equal == len(reference),
+        "break_diffs": break_diffs,
         "staff_y_total": y_total,
         "staff_y_within": y_within,
         "staff_y_error": y_error / y_matched if y_matched else 0.0,
@@ -1505,8 +1547,7 @@ def compare(reference: dict, ours: dict) -> dict:
         "note_x_within": note_x_within,
         "note_x_error": note_x_error,
         "note_x_matched": note_x_matched,
-        "systems_equal": [len(bars) for bars in reference["barlines_by_system"]]
-        == [len(bars) for bars in ours["barlines_by_system"]],
+        "systems_equal": barline_counts(reference) == barline_counts(ours),
         "counts": counts,
         "within": within,
         "within_x": within_x,
@@ -1529,8 +1570,9 @@ def new_totals() -> dict:
         "stem": 0.0, "x": 0, "y": 0, "widths": 0, "widths_total": 0,
         "width_error": 0.0,
         "note_x": 0, "note_x_error": 0.0, "note_x_matched": 0,
-        "systems_equal": 0,
-        "page_count": 0, "breaks": 0, "pages_total": 0,
+        "systems_equal": 0, "files_breaks_equal": 0,
+        "page_count": 0, "breaks": 0, "system_counts_equal": 0,
+        "pages_total": 0, "pages_common": 0,
         "staff_y": 0, "staff_y_total": 0, "staff_y_error": 0.0, "staff_y_matched": 0,
         "staff_gap": 0, "staff_gap_total": 0, "staff_gap_error": 0.0,
         "staff_gap_matched": 0, "staff_gap_ref": 0.0, "staff_gap_ours": 0.0,
@@ -1571,11 +1613,12 @@ def add_file(totals: dict, row: dict) -> None:
     totals["note_x_matched"] += values["note_x_matched"]
     totals["systems_equal"] += int(values["systems_equal"])
     page_values = row["pages"]
+    totals["files_breaks_equal"] += int(page_values["all_breaks_equal"])
     totals["page_count"] += page_values["page_count_equal"]
     totals["breaks"] += page_values["breaks_equal"]
-    totals["pages_total"] += min(
-        page_values["page_count_ref"], page_values["page_count_ours"]
-    )
+    totals["system_counts_equal"] += page_values["system_counts_equal"]
+    totals["pages_total"] += page_values["pages_total"]
+    totals["pages_common"] += page_values["pages_common"]
     totals["staff_y"] += page_values["staff_y_within"]
     totals["staff_y_total"] += page_values["staff_y_total"]
     totals["staff_y_error"] += page_values["staff_y_error"] * page_values["staff_y_matched"]
@@ -1662,10 +1705,14 @@ def summary_lines(totals: dict) -> list[str]:
         f"{totals['note_x_error'] / totals['note_x_matched'] if totals['note_x_matched'] else 0.0:.3f} "
         f"({totals['note_x_matched']} matched) |",
         f"| Files with identical system breaks | "
+        f"{totals['files_breaks_equal']}/{totals['files']} |",
+        f"| Page 1 with identical system breaks | "
         f"{totals['systems_equal']}/{totals['files']} |",
         f"| Files with the oracle page count | {totals['page_count']}/{totals['files']} |",
         f"| Pages with identical system breaks | "
         f"{totals['breaks']}/{totals['pages_total']} |",
+        f"| Pages with the same number of systems | "
+        f"{totals['system_counts_equal']}/{totals['pages_common']} |",
         f"| Staff system tops within 0.5 sp | "
         f"{totals['staff_y']}/{totals['staff_y_total']} |",
         f"| Staff top mean abs. error, sp (matched positions) | "
@@ -1805,6 +1852,23 @@ def main() -> int:
         for row in rows for key in ("error", "signs_error") if key in row
     ]
     lines += failures or ["- none"]
+    lines += ["", "## Files and pages with different system breaks", ""]
+    break_diffs = []
+    for row in rows:
+        for diff in row.get("pages", {}).get("break_diffs", []):
+            reference = (
+                "missing" if diff["reference"] is None
+                else "[" + ", ".join(map(str, diff["reference"])) + "]"
+            )
+            ours = (
+                "missing" if diff["ours"] is None
+                else "[" + ", ".join(map(str, diff["ours"])) + "]"
+            )
+            break_diffs.append(
+                f"- `{row['id']}` page {diff['page']}: "
+                f"reference {reference}; ours {ours}"
+            )
+    lines += break_diffs or ["- none"]
     lines.append("")
     (out / "resume.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines[:12]))

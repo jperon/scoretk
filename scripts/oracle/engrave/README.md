@@ -92,7 +92,18 @@ files and writes SVGs into an unversioned output directory.
    default), unmatched elements included.
    The P5 figures compare the page count, the number of staff systems on
    each page and each system's top-line y (0.5 sp tolerance) across all
-   pages. The vertical-spacing figures additionally group the five-line
+   pages. System breaks are compared by the list of bar-line boundary counts
+   per staff system (`barlines_by_system`), for every page. Four summary rows
+   keep the new and past measurements comparable: `Files with identical
+   system breaks` requires the same page count and the same boundary counts
+   on every page; `Page 1 with identical system breaks` is the former
+   first-page-only check; `Pages with identical system breaks` counts matching
+   pages over the larger of the two page counts (a page present on one side
+   only counts as different); `Pages with the same number of systems` is the
+   former per-page system-count comparison over the common (minimum) pages.
+   The files and pages whose break lists differ are listed at the end of
+   `resume.md` with both lists, and appear as `pages.break_diffs` in
+   `raw.jsonl`. The vertical-spacing figures additionally group the five-line
    staves of each multi-staff system by their shared x extent and compare
    the gap between adjacent staves (`next_top - previous_top - 4 sp`),
    reporting the share within 0.5 sp, the mean absolute error on matched

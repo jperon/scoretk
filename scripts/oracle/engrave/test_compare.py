@@ -42,6 +42,7 @@ from compare import (  # noqa: E402
     exact_bbox_of_path,
     lyric_collision_pairs,
     main,
+    pages,
     parse_signs,
     parse_svg,
 )
@@ -136,6 +137,14 @@ class ParseSvgTest(unittest.TestCase):
         without_start = parse(svg([200, 500, 900]))
         self.assertEqual(len(with_start["BarLine"]), 4)
         self.assertEqual(len(without_start["BarLine"]), 3)
+
+    def test_superposed_and_double_barlines_count_once(self) -> None:
+        # Two strokes at x=700 are superposed; x=505 is 0.5 sp after x=500,
+        # like a double bar line (MuseScore 0.6-1.1 sp, scoretk 0.37 sp).
+        parsed = parse(svg([200, 500, 505, 700, 700, 900]))
+        self.assertEqual(
+            parsed["barlines_by_system"], [[0.0, 20.0, 50.0, 70.0, 90.0]]
+        )
 
 
 class TextMetricsTest(unittest.TestCase):
@@ -349,6 +358,50 @@ class SignMeasureTest(unittest.TestCase):
     def test_the_parts_of_one_sign_do_not_collide(self) -> None:
         body = sign("TrillSegment", 100, 60) + sign("TrillSegment", 105, 60)
         self.assertEqual(measure(body, "")["TrillSegment"]["hits_ref"], 0)
+
+
+class PagesTest(unittest.TestCase):
+    def test_different_breaks_on_page_2_with_same_system_count(self) -> None:
+        page_1 = barline(200) + barline(500) + barline(800)
+        ref_page_2 = barline(200) + barline(500) + barline(800)
+        our_page_2 = barline(300) + barline(600)
+        with pages_of(page_1, ref_page_2) as references, \
+                pages_of(page_1, our_page_2) as ours:
+            values = pages(references, ours)
+        self.assertEqual(values["breaks_equal"], 1)
+        self.assertEqual(values["system_counts_equal"], 2)
+        self.assertFalse(values["all_breaks_equal"])
+        self.assertEqual(
+            values["break_diffs"],
+            [{"page": 2, "reference": [4], "ours": [3]}],
+        )
+
+    def test_missing_page_counts_as_different_breaks(self) -> None:
+        body = barline(200) + barline(500) + barline(800)
+        with pages_of(body, body) as references, pages_of(body) as ours:
+            values = pages(references, ours)
+        self.assertEqual(values["page_count_equal"], 0)
+        self.assertEqual(values["breaks_equal"], 1)
+        self.assertEqual(values["system_counts_equal"], 1)
+        self.assertEqual(values["pages_total"], 2)
+        self.assertEqual(values["pages_common"], 1)
+        self.assertFalse(values["all_breaks_equal"])
+        self.assertEqual(
+            values["break_diffs"],
+            [{"page": 2, "reference": [4], "ours": None}],
+        )
+
+    def test_identical_pages_have_identical_breaks(self) -> None:
+        body = barline(200) + barline(500) + barline(800)
+        with pages_of(body, body) as references, pages_of(body, body) as ours:
+            values = pages(references, ours)
+        self.assertEqual(values["page_count_equal"], 1)
+        self.assertEqual(values["breaks_equal"], 2)
+        self.assertEqual(values["system_counts_equal"], 2)
+        self.assertEqual(values["pages_total"], 2)
+        self.assertEqual(values["pages_common"], 2)
+        self.assertTrue(values["all_breaks_equal"])
+        self.assertEqual(values["break_diffs"], [])
 
 
 class SignTotalsTest(unittest.TestCase):
