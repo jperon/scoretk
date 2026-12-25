@@ -521,9 +521,6 @@ impl Walk<'_> {
         }) {
             self.lose(Layers::EVENTS, "tremolo", tick, track);
         }
-        if chord.chord_line.is_some() {
-            self.lose(Layers::EVENTS, "chord-line", tick, track);
-        }
         // Grace notes are drawn, without the slash of an acciaccatura.
         if chord.grace_slash || chord.grace == Some(GraceType::Acciaccatura) {
             self.lose(Layers::EVENTS, "grace-slash", tick, track);

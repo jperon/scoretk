@@ -7652,3 +7652,97 @@ Limites :
   jusqu'à la barre), inexpliqué.
 - Les autres usages de `THIN_BARLINE_WIDTH` (demi-décalages, décor) restent
   constants.
+
+## 123. Lignes d'accord : chutes, montées, plops et scoops (engrave-chord-lines)
+
+Règle, source `tlayout.cpp:1511-1620` (`TLayout::layoutChordLine`),
+`tdraw.cpp:1161-1179` (`TDraw::draw(const ChordLine*)`), `dom/chordline.h:97-98`
+(`isToTheLeft`, `isBelow`), `chordlayout.cpp:299-310, 682-692`,
+`horizontalspacing.cpp:1685-1687` et `paddingtable.cpp:190-195` ; code dans
+`crates/scoretk-engrave/src/chord_lines.rs`, géométrie `Geometry::Stroke`
+(`display.rs`), câblage `atoms.rs`, `layout.rs`, `side_shapes.rs` et
+`omitted.rs` (le signe n'est plus listé comme non gravé).
+
+- **Tracé.** Longueur de base `spatium × intrinsicMag` (échelle de portée et
+  de grâce), horizontale `1,2 ×` cette longueur, verticale `±1 ×`. Courbe
+  cubique : à droite `cubicTo(x2/2, 0, x2, y2/2, x2, y2)`, à gauche
+  `cubicTo(0, y2/2, x2/2, y2, x2, y2)` (`tlayout.cpp:1546-1559`). Le côté et
+  le sens viennent de `dom/chordline.h:97-98` : Fall = droite/bas, Doit =
+  droite/haut, Plop = gauche/haut, Scoop = gauche/bas. Le trait est un
+  chemin ouvert de largeur `chordlineThickness` 0,16 sp
+  (`styledef.cpp:2013`) × `mag`, bouts carrés et jointure biseau
+  (`tdraw.cpp:1169-1172`). Aucun champ `StyleSettings` n'est ajouté : le
+  style historique < 4.1 ignore cette clé (`style.cpp:413-415`), et les
+  défauts hérités examinés (`legacy-style-defaults-v{1,2,3,302}.mss`) ne la
+  portent pas ; seule v450 la fixe à 0,16.
+- **Placement.** Le signe part du bord gauche ou droit de la forme de
+  l'accord à la hauteur de la courbe : `y = note.y ± 0,25 sp`, intervalle
+  vertical `[y, y + hauteur du chemin]`, puis `0,33 sp` de marge
+  (`tlayout.cpp:1562-1612`). La forme de l'accord est celle de
+  `ChordLayout::fillShape` (`chordlayout.cpp:3352-3469`) sans la ligne
+  d'accord, les harmonies ni les paroles : têtes, altérations, points,
+  lignes supplémentaires et arpège ; les têtes, lignes supplémentaires et
+  altérations sont celles déjà dessinées par le graveur (`side_shapes`,
+  `accidentals`, `glyph_box`). À droite la ligne reste toujours après le
+  point le plus à droite (`xMin`, `tlayout.cpp:1588-1598`). Les lignes
+  supplémentaires comptent : sur un accord C4–E4, la chute ancrée sur E4
+  part après la ligne de C4 (écart 0,66 sp = 0,33 + 0,33, mesuré sur la
+  référence 4.7.4).
+- **Note d'ancrage.** `layoutChordLine` cherche `findNote(item->note()->pitch())`
+  puis retombe sur `upNote()` (`tlayout.cpp:1519-1526`). Le modèle pivot ne
+  garde que `Chord::chord_line: Option<ChordLineType>` sur l'accord : la note
+  porteuse d'origine est perdue. On suit donc toujours `upNote()` (note la
+  plus aiguë, `chord.notes.first()` après tri par ligne) ; un signe posé sur
+  une autre note de l'accord s'ancre sur la note supérieure.
+- **Troncature de `setBbox`.** `TLayout::layoutChordLine` affecte le rectangle
+  local à des `int` (unités internes MuseScore, 1200 dpi, `DPMM = DPI/INCH`,
+  `dom/mscore.h:70-71`) avant `setBbox(int x1, int y1, int width, int
+  height)` (`tlayout.cpp:1598-1608`). À 1,75 mm par sp (82,68 unités
+  internes), la largeur passe de 1,2 sp à 1,1977 sp et la hauteur de 1 sp à
+  0,9918 sp : moins de 0,01 sp. La boîte tronquée sert à la place prise dans
+  l'espacement (`chordlayout.cpp:299-310, 682-692`) ; la skyline utilise la
+  boîte du chemin. L'écart est trop petit pour déplacer un espacement
+  visible, mais la troncature est reproduite dans `Metrics::shape`.
+- **Espacement.** La ligne d'accord est dans la forme du segment
+  (`segment.cpp:2583-2720`) : à droite elle fournit une `Part` à
+  `side_shapes` (padding 0,35 sp, table `CHORDLINE` à 0,35 sp et
+  `BAR_LINE` 0,65 sp, `paddingtable.cpp:190-195`), à gauche un rectangle de
+  `lefts` ; les paires mêlant une ligne d'accord emploient
+  `distance_chordline` (même mécanisme `Part`/`Rect`/distance, mêmes-voix
+  `NON_KERNING` sans test de hauteur, `horizontalspacing.cpp:1614-1631`). Au
+  bord gauche d'une mesure, la barre de mesure utilise le padding 0,65 sp de
+  `BAR_LINE → CHORDLINE`, et l'en-tête de système le plancher
+  `absoluteMinHeaderDist` 1,5 sp (`horizontalspacing.cpp:1346-1362`) avec la
+  colonne `CHORDLINE` à 0,35 sp. Mesure sur un plop en tête de portée :
+  +1,027 sp exactement comme MuseScore ; après une barre de mesure :
+  +0,927 sp. Une chute ou une montée à droite est en `ALLOW_COLLISION` avec
+  la barre (`horizontalspacing.cpp:1703`), donc n'élargit pas la mesure.
+- **Skyline.** Oui : `ChordLayout::fillShape` ajoute chaque élément de
+  `Chord::el()` dont `addToSkyline()` est vrai (`chordlayout.cpp:3429-3432`),
+  `ChordLine` étant un `EngravingItem` visible (`engravingitem.h:427`), puis
+  `SystemLayout::createSkylines` ajoute la forme de l'accord
+  (`systemlayout.cpp:1710-1713`). Le `Geometry::Stroke` émis avant la
+  construction des skylines y entre donc par son contour.
+- **Mesures.** Sonde à quatre signes sur note seule, accord C4–E4 et note
+  pointée : coordonnées des `<path class="ChordLine">` relatives à la tête
+  ancre concordantes avec MuseScore 4.7.4 à 0,004 sp près (forme, côté,
+  sens, écart 0,66 sp sur la ligne supplémentaire, 0,33 sp après le point
+  extrême) ; première note de `copypaste_parts.mscx` : 0,0012 sp en x et
+  0,0004 sp en y. `moonlight`, `voices` et `signe-arpeges` (sans
+  `<ChordLine>`) rendent un SVG identique octet pour octet.
+
+Limites :
+
+- Seules les quatre lignes courbes ordinaires sont portées. `<straight>`,
+  `<wavy>` et un `<Path>` modifié à la main ne sont pas dans le modèle et
+  n'ont pas été ajoutés ; un fichier qui les porte est lu comme la courbe
+  ordinaire de son sous-type.
+- La note d'ancrage n'est pas conservée (voir ci-dessus) ; `<visible>0`
+  n'est pas porté par `ChordLine` dans le modèle ; les accords en petites
+  notes (`Chord::small`, `smallNoteMag`) ne sont pas distingués dans
+  `ChordAtom`, seul le facteur de grâce l'est.
+- La forme de l'accord utilisée pour le placement omet hampe et crochet,
+  qui restent dans la largeur de la tête ou hors de la bande de hauteur de
+  la ligne ; un accord avec arpège utilise l'extension gauche de l'arpège.
+- Les tests sont dans `crates/scoretk-engrave/tests/chord_lines.rs` (quatre
+  directions, écart avec le point, ligne supplémentaire, place prise).

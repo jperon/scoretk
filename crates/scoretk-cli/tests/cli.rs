@@ -610,12 +610,14 @@ fn one_note_musicxml(before: &str, after: &str) -> String {
 #[test]
 fn elements_non_graves_resumes_sur_la_sortie_d_erreur() {
     let dir = temp_dir();
-    let scoop = one_note_musicxml("", "").replace(
+    // A chord line (`scoop`) is engraved now; a curlew fermata is still
+    // reported as omitted.
+    let curlew = one_note_musicxml("", "").replace(
         "<type>whole</type>",
-        "<type>whole</type><notations><articulations><scoop/></articulations></notations>",
+        "<type>whole</type><notations><fermata>curlew</fermata></notations>",
     );
     let cases = [
-        (scoop, "scoretk : éléments non gravés : 1 chord-line\n"),
+        (curlew, "scoretk : éléments non gravés : 1 fermata\n"),
         (one_note_musicxml("", ""), ""),
     ];
     for (number, (source, expected)) in cases.iter().enumerate() {

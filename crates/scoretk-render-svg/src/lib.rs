@@ -202,6 +202,24 @@ fn write_item(out: &mut String, item: &DisplayItem, options: &SvgOptions) {
                 path.start.1,
             );
         }
+        Geometry::Stroke {
+            start,
+            c1,
+            c2,
+            end,
+            width,
+        } => {
+            // `TDraw::draw(const ChordLine*)` (`tdraw.cpp:1161-1172`): an open
+            // path with a square cap, bevel joins and no fill.
+            let _ = write!(
+                out,
+                "<path class=\"{class}\" fill=\"none\" stroke=\"#000000\" \
+                 stroke-width=\"{width}\" stroke-linecap=\"square\" \
+                 stroke-linejoin=\"bevel\" fill-rule=\"evenodd\" \
+                 d=\"M{},{} C{},{} {},{} {},{}\"/>",
+                start.0, start.1, c1.0, c1.1, c2.0, c2.1, end.0, end.1,
+            );
+        }
         Geometry::Rotated {
             glyph,
             x,
