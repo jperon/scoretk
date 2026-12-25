@@ -1961,6 +1961,20 @@ pub(crate) fn stem_length(
     stem_length_at_least(lines, heads, up, duration, beams, beamed, 0)
 }
 
+/// [`stem_length`] for a chord of intrinsic magnitude `mag` in 1/1024
+/// (`Chord::intrinsicMag()`, 1024 for a normal chord, 717 for a grace note).
+pub(crate) fn stem_length_mag(
+    lines: &[i32],
+    heads: &[&str],
+    up: bool,
+    duration: u8,
+    beams: u8,
+    beamed: bool,
+    mag: i32,
+) -> i32 {
+    stem_length_at_least_mag(lines, heads, up, duration, beams, beamed, 0, mag)
+}
+
 /// [`stem_length`] with a further minimum in quarter spaces, the one a
 /// single-chord tremolo asks of `calcMinStemLength` (`crate::tremolos`).
 pub(crate) fn stem_length_at_least(
@@ -1972,16 +1986,49 @@ pub(crate) fn stem_length_at_least(
     beamed: bool,
     minimum: i32,
 ) -> i32 {
+    stem_length_at_least_mag(lines, heads, up, duration, beams, beamed, minimum, 1024)
+}
+
+/// [`stem_length_at_least`] with the chord's intrinsic magnitude in 1/1024.
+///
+/// The normal (`mag == 1024`) path keeps the previously measured results and
+/// its traditional-hook cap (`2` quarter spaces). A smaller magnitude uses the
+/// scale-dependent parts of `StemLayout::calcDefaultStemLength`:
+/// `stemEndPositionMag` (`stemlayout.cpp:81-83, 99-101`), the
+/// `intrinsicMag() < 1` branch of `maxReduction` (`:378-383`, traditional hook
+/// capped at one quarter), `shortestStem` with `extraHeight` divided by the
+/// magnitude (`:60-63`), `minStaffOverlap` with `isFullSize = false`
+/// (`:162-182`) and the final length with the magnitude on the stem part only
+/// (`:120`).
+#[allow(clippy::too_many_arguments)] // calcDefaultStemLength inputs plus the intrinsic magnitude
+pub(crate) fn stem_length_at_least_mag(
+    lines: &[i32],
+    heads: &[&str],
+    up: bool,
+    duration: u8,
+    beams: u8,
+    beamed: bool,
+    minimum: i32,
+    mag: i32,
+) -> i32 {
     if lines.is_empty() {
         return 3584;
     }
+    let mag = mag.max(1);
+    let small = mag < 1024;
     // // Port of `stemlayout.cpp:60-63`: `extraHeight` reads the stem anchor
     // of `upNote()` for an up stem and of `downNote()` for a down stem. The
     // model stores the notes in pitch order, so those are the last and first
-    // heads respectively (`chord.cpp:107-164`).
+    // heads respectively (`chord.cpp:107-164`). `extraHeight` is divided by
+    // `intrinsicMag()` (`stemlayout.cpp:60-61`).
     let anchor_head = if up { heads.last() } else { heads.first() };
     let anchor_units = anchor_head.map_or(40, |name| stem_anchor_units(name, up));
-    let mut min_qs = 10 + (i32::from(anchor_units).abs() * 4 / 250).max(0);
+    let abs_anchor = i64::from(anchor_units).abs();
+    let shortest_qs = if small {
+        ((10 * 250 * i64::from(mag) + abs_anchor * 4 * 1024) / (250 * i64::from(mag))) as i32
+    } else {
+        10 + (abs_anchor * 4 / 250) as i32
+    };
     let top = *lines.iter().min().unwrap();
     let bottom = *lines.iter().max().unwrap();
     let chord_height_qs = (bottom - top) * 2;
@@ -2003,21 +2050,26 @@ pub(crate) fn stem_length_at_least(
     // shortening starts at 3 (up) / 19 (down) quarter spaces outside the staff.
     let short_start = 3;
     let down_short_start = (5 - 1) * (2 * 2) + short_start;
-    let end = if up {
-        top * 2 - default_qs
-    } else {
-        bottom * 2 + default_qs
-    };
     let outside = if up {
-        if end <= -short_start {
-            Some((-end - short_start).abs())
+        // `stemEndPositionMag = upLine * 2 - defaultStemLength * mag`
+        // (`stemlayout.cpp:81-83`), in quarter spaces scaled by 1024.
+        let end_mag = i64::from(top) * 2 * 1024 - i64::from(default_qs) * i64::from(mag);
+        if end_mag <= -i64::from(short_start) * 1024 {
+            let floor_qs = end_mag.div_euclid(1024);
+            Some((floor_qs + i64::from(short_start)).abs() as i32)
         } else {
             None
         }
-    } else if end >= down_short_start {
-        Some((end - down_short_start).abs())
     } else {
-        None
+        // `stemEndPositionMag = downLine * 2 + defaultStemLength * mag`
+        // (`stemlayout.cpp:99-101`).
+        let end_mag = i64::from(bottom) * 2 * 1024 + i64::from(default_qs) * i64::from(mag);
+        if end_mag >= i64::from(down_short_start) * 1024 {
+            let ceil_qs = (end_mag + 1023).div_euclid(1024);
+            Some((ceil_qs - i64::from(down_short_start)).abs() as i32)
+        } else {
+            None
+        }
     };
     if let Some(extension) = outside {
         // // Port of `StemLayout::maxReduction` (`stemlayout.cpp:345-397`),
@@ -2031,22 +2083,30 @@ pub(crate) fn stem_length_at_least(
         let half_spaces = (extension / 2).min(4) as usize;
         let row = REDUCTIONS.get(beam_count).copied().unwrap_or([0; 5]);
         let mut reduction = row[half_spaces];
-        // Exceptions for normal-sized chords (`stemlayout.cpp:379-390`).
-        if beam_count == 1 && half_spaces < 2 {
-            reduction = 2;
-        } else if beam_count == 3 && half_spaces == 3 {
-            reduction = 0;
+        if small {
+            // `stemlayout.cpp:378-383`: below full size the only exception is
+            // the traditional hook, capped at half a space (one quarter).
+            if hook {
+                reduction = reduction.min(1);
+            }
+        } else {
+            // Exceptions for normal-sized chords (`stemlayout.cpp:384-391`).
+            if beam_count == 1 && half_spaces < 2 {
+                reduction = 2;
+            } else if beam_count == 3 && half_spaces == 3 {
+                reduction = 0;
+            }
+            if hook {
+                // Traditional flags cap the reduction measured for normal
+                // notes (`stemlayout.cpp:389-391`).
+                reduction = reduction.min(2);
+            }
         }
-        if hook {
-            // Traditional flags cap the reduction (`stemlayout.cpp:389-391`).
-            // Measured against 4.7.4: Leland's flags are shorter than the
-            // metadata predicts, so the observed cap is two quarter spaces.
-            reduction = reduction.min(2);
-        }
-        stem_qs = (stem_qs - reduction).max(min_qs);
+        stem_qs = (stem_qs - reduction).max(shortest_qs);
     }
     // // Port of `StemLayout::calcMinStemLength` (`stemlayout.cpp:415-471`):
     // an inner stem of a beamed group must leave room for the beam height.
+    let mut min_qs = shortest_qs;
     if beamed {
         const INNER: [i32; 4] = [10, 9, 8, 7];
         let beams_height = 3 * i32::from(beams) - 1;
@@ -2055,37 +2115,49 @@ pub(crate) fn stem_length_at_least(
         min_qs = min_qs.max(minimum);
     }
     stem_qs = stem_qs.max(min_qs);
-    let mut final_qs = chord_height_qs + stem_qs;
-    // // Port of `stemlayout.cpp:122-159` and `minStaffOverlap` (`:165-182`):
-    // a normal-sized chord's stem is extended until its far end reaches the
-    // middle staff line. Beams move that target toward the staff edge.
-    let start = if up { bottom * 2 } else { top * 2 };
-    let stem_end = if up {
-        start - final_qs
+    // `stemlayout.cpp:120`: the intrinsic magnitude multiplies only the stem
+    // length, never the chord height.
+    let chord_fixed = chord_height_qs * 256;
+    let stem_fixed = if !small {
+        stem_qs * 256
     } else {
-        start + final_qs
+        ((i64::from(stem_qs) * 256 * i64::from(mag) + 512) / 1024) as i32
     };
-    let beam_overlap = if !hook && beams == 3 {
+    let final_fixed = chord_fixed + stem_fixed;
+    // // Port of `stemlayout.cpp:122-159` and `minStaffOverlap` (`:165-182`):
+    // a stem is extended until its far end reaches the middle staff line. The
+    // target uses the scaled length and `isFullSize = !(isGrace || isSmall)`:
+    // a small chord uses a staff-line offset of 4 and the default overlap 8.
+    let start_qs = if up { bottom * 2 } else { top * 2 };
+    let start_fixed = start_qs * 256;
+    let stem_end_fixed = if up {
+        start_fixed - final_fixed
+    } else {
+        start_fixed + final_fixed
+    };
+    let full_size = !small;
+    let beam_overlap = if full_size && !hook && beams == 3 {
         12
-    } else if !hook && beams >= 4 {
+    } else if full_size && !hook && beams >= 4 {
         (i32::from(beams) - 4) * 3 + 14
     } else {
         8
     };
-    let staff_overlap = beam_overlap.min((5 - 1) * 4);
+    let staff_line_offset = if full_size { 1 } else { 4 };
+    let staff_overlap = beam_overlap.min((5 - staff_line_offset) * 4);
     let middle_line_qs = if up {
         (5 - 1) * 4 - staff_overlap
     } else {
         staff_overlap
     };
-    let extra_qs = if up {
-        (stem_end - middle_line_qs).max(0)
+    let target_fixed = middle_line_qs * 256;
+    let extra_fixed = if up {
+        (stem_end_fixed - target_fixed).max(0)
     } else {
-        (middle_line_qs - stem_end).max(0)
+        (target_fixed - stem_end_fixed).max(0)
     };
-    final_qs += extra_qs;
     let _ = duration; // duration is only used through `beams` and `hook`.
-    final_qs * 256 // quarter spaces in 1/1024 staff-space units
+    final_fixed + extra_fixed
 }
 
 pub(crate) fn bar_code(kind: BarLineType) -> BarCode {
@@ -5093,20 +5165,20 @@ fn compute_staff(
                                         g_up,
                                     );
                                     // `StemLayout::calcDefaultStemLength`
-                                    // (`stemlayout.cpp:164`): the stem length is
-                                    // multiplied by `intrinsicMag()` (0.7 for a
-                                    // grace chord, `chord.cpp:2059-2064`). The
-                                    // old 0.82 factor made an isolated grace
-                                    // stem 0.40 sp longer than MuseScore 4.7.4.
-                                    let stem_len = stem_length(
+                                    // (`stemlayout.cpp:42-160`) with the chord's
+                                    // `intrinsicMag()` (0.7 for a grace chord,
+                                    // `chord.cpp:2059-2064`): only the stem part
+                                    // is scaled, and the reductions and the
+                                    // middle-line target use the scaled end.
+                                    let stem_len = stem_length_mag(
                                         &lines,
                                         &heads,
                                         g_up,
                                         g_duration,
                                         g_duration.saturating_sub(4),
                                         false,
-                                    ) * 7
-                                        / 10;
+                                        crate::grace::GRACE_MAG,
+                                    );
                                     let grace_id =
                                         notes.first().map_or(grace_identity, |note| note.id);
                                     let fingerings =
@@ -8633,6 +8705,81 @@ mod tests {
             stem_length(&[4], &["noteheadBlack"], false, 4, 0, false),
             12 * 256
         );
+    }
+
+    #[test]
+    fn stem_length_keeps_the_frozen_normal_results() {
+        // Sweep lines -6..=14, both stem directions, 0..=4 beams and both
+        // beamed and hooked (traditional) states; the table is the output of
+        // the previous implementation for magnitude 1, frozen so the
+        // intrinsic-magnitude port cannot change a normal note.
+        const FROZEN: [i32; 420] = [
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 2816, 2560, 2560,
+            2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
+            3584, 3584, 3328, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 3072, 3072, 3072,
+            3072, 3072, 3072, 3072, 3072, 3072, 3072, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
+            3584, 3584, 3328, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 3072, 3072, 3072,
+            3072, 3072, 3072, 3072, 3072, 3072, 3072, 2560, 2560, 2560, 2560, 2560, 2560, 2560,
+            2560, 2560, 2816, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3328, 3584, 3584,
+            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
+            3072, 3072, 3072, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3328, 3584, 3584,
+            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
+            3072, 3072, 3072, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 2816, 2560, 2560,
+            2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
+            3584, 3584, 3072, 3072, 3072, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816,
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3328, 3328, 3328, 6144, 5632, 5120, 4608, 4096, 4096, 4096,
+            4096, 4096, 4096, 4096, 4096, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840,
+            6656, 6144, 5632, 5120, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
+            4608, 4608, 4608, 4608, 4608, 4608, 4608, 2560, 2560, 2560, 2560, 2560, 2560, 2560,
+            2560, 2560, 2816, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 3072, 3072, 3072, 3584, 3584,
+            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 4096, 4096, 4096, 4096, 4096,
+            4096, 4096, 4096, 4608, 5120, 5632, 6144, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
+            4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 5120, 5632, 6144, 6656,
+        ];
+        let mut values = Vec::with_capacity(FROZEN.len());
+        for beamed in [false, true] {
+            for up in [false, true] {
+                for beams in 0..=4u8 {
+                    for line in -6..=14 {
+                        values.push(stem_length(
+                            &[line],
+                            &["noteheadBlack"],
+                            up,
+                            4 + beams,
+                            beams,
+                            beamed,
+                        ));
+                    }
+                }
+            }
+        }
+        assert_eq!(values, FROZEN);
+    }
+
+    #[test]
+    fn grace_stem_length_uses_the_small_magnitude_rules() {
+        // linked-ties: middle line, up stem, one beam (hook), grace magnitude
+        // 717/1024. `8 - 14 * 0.7 = -1.8 > -3`: no reduction; the stem part is
+        // `14/4 * 0.7 = 2.45 sp` from the note centre, chord height 0.
+        let stem = stem_length_mag(
+            &[4],
+            &["noteheadBlack"],
+            true,
+            5,
+            1,
+            false,
+            crate::grace::GRACE_MAG,
+        );
+        assert_eq!(stem, 2510);
     }
 
     #[test]
