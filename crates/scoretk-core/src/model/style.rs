@@ -231,6 +231,9 @@ pub struct StyleSettings {
     pub concert_pitch: bool,
     /// Reconstruire les multi-repos à la mise en page (`Sid::createMultiMeasureRests`).
     pub create_multi_measure_rests: bool,
+    /// Afficher toujours la note auxiliaire d'un trille (`Sid::trillAlwaysShowCueNote`,
+    /// `styledef.cpp:278`, faux par défaut), en plus de la règle d'intervalle.
+    pub trill_always_show_cue_note: bool,
     /// Annoncer en fin de système la métrique qui change au système suivant
     /// (`Sid::genCourtesyTimesig`, `styledef.cpp:483`).
     pub gen_courtesy_timesig: bool,
@@ -753,6 +756,7 @@ impl StyleSettings {
             dont_hide_staves_in_first_system: true,
             concert_pitch: false,
             create_multi_measure_rests: false,
+            trill_always_show_cue_note: false,
             gen_courtesy_timesig: true,
             gen_courtesy_keysig: true,
             gen_courtesy_clef: true,
@@ -984,6 +988,7 @@ impl StyleSettings {
             }
             "concertPitch" | "displayInConcertPitch" => self.concert_pitch = flag(value),
             "createMultiMeasureRests" => self.create_multi_measure_rests = flag(value),
+            "trillAlwaysShowCueNote" => self.trill_always_show_cue_note = flag(value),
             "genCourtesyTimesig" => self.gen_courtesy_timesig = flag(value),
             "genCourtesyKeysig" => self.gen_courtesy_keysig = flag(value),
             "genCourtesyClef" => self.gen_courtesy_clef = flag(value),

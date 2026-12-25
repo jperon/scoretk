@@ -21,7 +21,7 @@
 // this program. If not, see the LICENSE file at the root of this repository or
 // <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-//! Sous-ensemble SMuFL Leland (et glyphes de tête de repli Bravura) pour la
+//! Sous-ensemble SMuFL Leland (et glyphes de tête et de respiration de repli Bravura) pour la
 //! gravure sur appareils contraints.
 //!
 //! `no_std`, sans dépendance : le tableau [`glyphs`] est généré par

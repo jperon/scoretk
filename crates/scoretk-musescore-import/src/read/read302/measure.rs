@@ -256,6 +256,7 @@ fn read_voice(
                 } else {
                     Placement::Above
                 };
+                let old_expression = annotations::is_old_staff_expression(reader, child);
                 if let Some(annotation) = annotations::read(reader, child, fermata_placement) {
                     // `Segment::add` enregistre l'instrument d'un changement au
                     // tick du segment (`part->setInstrument`).
@@ -268,15 +269,40 @@ fn read_voice(
                                 .set_instrument_at(ctx.tick, instrument.clone());
                         }
                     }
-                    let segment = segment_mut(
-                        &mut reader.score.measures[index],
-                        SegmentType::ChordRest,
-                        ctx.tick,
-                    );
-                    segment.add_annotation(ctx.track, annotation);
-                    if let Some(offset) = annotations::read_offset(child) {
-                        if let Some(entry) = segment.annotations.last_mut() {
-                            entry.offset = Some(offset);
+                    let offset = annotations::read_offset(child);
+                    if old_expression {
+                        // Create the chord/rest segment like any other
+                        // annotation (`Measure::getSegment` in the C++): it
+                        // must exist even at a tick without a chord or rest.
+                        let _ = segment_mut(
+                            &mut reader.score.measures[index],
+                            SegmentType::ChordRest,
+                            ctx.tick,
+                        );
+                        // `CompatUtils::replaceOldWithNewExpressions` removes
+                        // the old text then appends the expression at the end
+                        // of the segment's annotations
+                        // (`rw/compat/compatutils.cpp:408-409`).
+                        reader.old_expressions.push(
+                            crate::read::expression_compat::PendingExpression {
+                                measure: index,
+                                tick: ctx.tick,
+                                track: ctx.track,
+                                offset,
+                                annotation,
+                            },
+                        );
+                    } else {
+                        let segment = segment_mut(
+                            &mut reader.score.measures[index],
+                            SegmentType::ChordRest,
+                            ctx.tick,
+                        );
+                        segment.add_annotation(ctx.track, annotation);
+                        if let Some(offset) = offset {
+                            if let Some(entry) = segment.annotations.last_mut() {
+                                entry.offset = Some(offset);
+                            }
                         }
                     }
                 }

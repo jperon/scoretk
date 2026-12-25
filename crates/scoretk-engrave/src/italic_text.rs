@@ -23,21 +23,22 @@
 
 use scoretk_core::model::{Annotation, RichText};
 
-/// Whether a staff, system or expression text is drawn in italic.
+/// Whether a staff, system or expression text is drawn in italic by default.
 ///
 /// `staffTextFontStyle` and `systemTextFontStyle` are normal
-/// (`styledef.cpp:1316`, `:1294`), `expressionFontStyle` is italic (`:1132`).
-/// A `<StaffText>` given the expression style keeps its element kind in the
-/// model; only the italic flag of its fragments says so. Mixed rich text is
-/// drawn with the face of its element style.
+/// (`styledef.cpp:1314`, `:1294`), `expressionFontStyle` is italic (`:1132`).
+/// For texts read from MuseScore, `style_italic` is the style face after the
+/// `<italic>` property (before markup); the fragments carry their own
+/// `<i>`/`</i>` state (`rich_text::split_lines`). A `<StaffText>` given the
+/// expression style keeps its element kind in the model; `style_italic` and
+/// its fragment tags decide its face. Mixed rich text is decided per fragment.
 pub(crate) fn drawn_italic(annotation: &Annotation) -> bool {
-    let (expression, text) = match annotation {
-        Annotation::Expression(text) => (true, &text.text),
-        Annotation::StaffText(text) => (false, &text.text),
-        Annotation::SystemText(text) => (false, &text.text),
-        _ => return false,
-    };
-    expression || all_italic(text)
+    match annotation {
+        Annotation::Expression(text) => text.style_italic.unwrap_or(true),
+        Annotation::StaffText(text) => text.style_italic.unwrap_or_else(|| all_italic(&text.text)),
+        Annotation::SystemText(text) => all_italic(&text.text),
+        _ => false,
+    }
 }
 
 /// Whether a rich text has visible fragments and all of them are italic.

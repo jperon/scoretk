@@ -1203,6 +1203,7 @@ mod tests {
                 stem_len: 0,
                 notes: Vec::new(),
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         }
@@ -1228,10 +1229,12 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    parentheses: false,
                     dot_offset: 0,
                 })
                 .collect(),
             shared_head: false,
+            note_parens: Vec::new(),
         });
         atom
     }

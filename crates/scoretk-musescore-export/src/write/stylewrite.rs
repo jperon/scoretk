@@ -568,6 +568,12 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.last_system_fill_limit,
         defaults.last_system_fill_limit,
     );
+    bool_if_changed(
+        xml,
+        "trillAlwaysShowCueNote",
+        style.trill_always_show_cue_note,
+        defaults.trill_always_show_cue_note,
+    );
     number_if_changed(
         xml,
         "smallStaffMag",

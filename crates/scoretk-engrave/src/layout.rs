@@ -4106,6 +4106,11 @@ fn place_chord(
         }
     }
 
+    // Notehead parentheses are chord-level items
+    // (`ParenthesisLayout::layoutChordParentheses`,
+    // `parenthesislayout.cpp:65-87`).
+    out.set_note(None);
+    crate::parenthesis::place_note_parentheses(out, chord, x, y, mag);
     // The stem and its flag belong to the chord's anchor notehead.
     if let Some(anchor) = chord.notes.first() {
         out.set_note(Some(anchor.id));
@@ -4238,6 +4243,17 @@ fn place_event(
         AtomKind::Chord => {
             if let Some(chord) = event.chord.as_ref().filter(|_| event.dy == 0) {
                 place_chord(out, chord, x, y, beam, mag, spec);
+                if let Some(cue) = &event.trill_cue {
+                    crate::trill_cue_note::place(
+                        out,
+                        cue,
+                        x,
+                        y,
+                        mag,
+                        spec.bracketed_accidental_padding,
+                        spec.strokes,
+                    );
+                }
             }
         }
         AtomKind::MeasureRepeat => {
@@ -4469,8 +4485,10 @@ pub(crate) fn skyline_from_items(
     // `computeTextHighResShape` (`:139-172`), one box per character, is for
     // lyrics only. The other items keep their ordinary box.
     let is_curve_spanner = |item: &DisplayItem| {
-        matches!(item.kind, ItemKind::Slur | ItemKind::Tie)
-            && matches!(item.geometry, Geometry::Curve(_))
+        matches!(
+            item.kind,
+            ItemKind::Slur | ItemKind::Tie | ItemKind::Parenthesis
+        ) && matches!(item.geometry, Geometry::Curve(_))
     };
     let frames = crate::text_shape::frames_where(items, list, |item| {
         if !include_lyrics && item.kind == ItemKind::Lyrics {
@@ -4527,8 +4545,10 @@ pub(crate) fn skyline_from_items(
         if item.skyline_ignored {
             continue;
         }
-        // A slur or a tie enters the skyline with the composite shape of its
-        // curve, not with the box of its control points. The only other
+        // A slur, a tie or a parenthesis enters the skyline with the composite
+        // shape of its curve, not with the box of its control points
+        // (`ParenthesisLayout::createPathAndShape`,
+        // `parenthesislayout.cpp:313-334`). The only other
         // curves, the rings of a niente hairpin tip, keep their box: it lies
         // inside the box of the hairpin's strokes, which is all
         // `TLayout::layoutHairpinSegment` gives a skyline.
@@ -5558,6 +5578,7 @@ fn place_directions(
                 text,
                 style,
                 italic,
+                ..
             } => {
                 // `staffTextAlign` is LEFT/BASELINE (`styledef.cpp:1316-1319`). A
                 // legacy file also carries the older staff-text position
@@ -5876,13 +5897,12 @@ fn place_directions(
         }
         // `TLayout::layoutExpression`: beside the dynamic of its segment.
         let mut snapped_to = None;
-        if matches!(
-            direction.kind,
-            DirectionKind::StaffText {
-                style: FreeTextStyle::Expression,
-                ..
-            }
-        ) {
+        if let DirectionKind::StaffText {
+            style: FreeTextStyle::Expression,
+            snap_to_dynamics,
+            ..
+        } = direction.kind
+        {
             let dynamic = attached
                 .iter()
                 .position(|a| a.dynamic && a.at == (atom.ordinal, direction.segment));
@@ -5899,7 +5919,11 @@ fn place_directions(
                     0,
                     staff_mag,
                 );
-                snapped_to = Some(index);
+                // `TLayout::layoutExpression` (`tlayout.cpp:1883-1884`):
+                // `if (item->snapToDynamics()) connectItemSnappedBefore`.
+                if snap_to_dynamics {
+                    snapped_to = Some(index);
+                }
             }
         }
         let is_dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
@@ -6452,6 +6476,17 @@ pub fn build_page_with_skylines(
                     staff_mag,
                     spec,
                 );
+                if let Some(cue) = &event.trill_cue {
+                    crate::trill_cue_note::place(
+                        &mut out,
+                        cue,
+                        event_x,
+                        y + event.dy,
+                        staff_mag,
+                        spec.bracketed_accidental_padding,
+                        spec.strokes,
+                    );
+                }
                 moved.push(
                     crate::cross_staff::Moved {
                         items: 0..out.items.len() - start,
@@ -7334,9 +7369,11 @@ mod tests {
                         accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
+                        parentheses: false,
                         dot_offset: 0,
                     }],
                     shared_head: false,
+                    note_parens: Vec::new(),
                 }),
                 voice: 0,
                 measure: 0,
@@ -7799,9 +7836,11 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    parentheses: false,
                     dot_offset: 0,
                 }],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(x, AtomKind::Chord, segment)
         };
@@ -7846,9 +7885,11 @@ mod tests {
                     accidental_bracket: Default::default(),
                     accidental_x: None,
                     id: NoteIdentity::default(),
+                    parentheses: false,
                     dot_offset: 0,
                 }],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(x, AtomKind::Chord, 0)
         };
@@ -8570,6 +8611,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         let chord_atom = ChordAtom {
@@ -8580,6 +8622,7 @@ mod tests {
             stem_len: 0,
             notes: alloc::vec![note(2), note(4)],
             shared_head: false,
+            note_parens: Vec::new(),
         };
         let rest = Atom {
             voice: 0,
@@ -8655,6 +8698,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         let chord = Atom {
@@ -8669,6 +8713,7 @@ mod tests {
                 stem_len: 0,
                 notes: alloc::vec![note(0), note(8)],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         };
@@ -9723,9 +9768,11 @@ mod tests {
                             accidental_bracket: Default::default(),
                             accidental_x: None,
                             id: NoteIdentity::default(),
+                            parentheses: false,
                             dot_offset: 0,
                         }],
                         shared_head: false,
+                        note_parens: Vec::new(),
                     }),
                     voice: 0,
                     measure: 0,
@@ -9800,9 +9847,11 @@ mod tests {
                         accidental_bracket: Default::default(),
                         accidental_x: None,
                         id: NoteIdentity::default(),
+                        parentheses: false,
                         dot_offset: 0,
                     }],
                     shared_head: false,
+                    note_parens: Vec::new(),
                 }),
                 voice: 0,
                 measure: 0,

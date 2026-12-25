@@ -77,7 +77,7 @@ const HEIGHT: u32 = 800;
 /// with § 122 (distance between the title frame and the first staff); page 0
 /// checked on the image, not re-run on a device.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0xeaad_2ff7_580b_32c1;
+const EXPECTED_PAGE0_FNV1A: u64 = 0xb8f3_7781_2d4b_6157;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

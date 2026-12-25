@@ -45,6 +45,7 @@ pub mod read302;
 /// Lecteur des partitions MuseScore 4.00 à 5.00 (portage de `read4xx`).
 pub mod read4xx;
 
+mod expression_compat;
 mod measure_repeat;
 mod notation_names;
 

@@ -36,7 +36,7 @@
 //! variantes.
 
 use super::annotation::{Placement, UserOffset};
-use super::note::Accidental;
+use super::note::{Accidental, NoteHeadType};
 
 /// Type de point d'orgue.
 ///
@@ -356,6 +356,93 @@ pub enum TrillType {
     DownPrallLine,
 }
 
+/// Mode d'affichage de la note auxiliaire d'un trille (`AutoOnOff`,
+/// `engraving/types/types.h:338-342`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TrillCueNoteShow {
+    /// Automatique (`ornamentShowCueNote` absent).
+    #[default]
+    Auto,
+    /// Toujours affichée (`on`).
+    On,
+    /// Jamais affichée (`off`).
+    Off,
+}
+
+/// Note auxiliaire (`<Ornament><Chord>`) d'un trille.
+///
+/// Correspond à l'accord auxiliaire porté par `Ornament::m_cueNoteChord`
+/// (`engraving/dom/ornament.h:95`) : une note, son altération et ses
+/// parenthèses de tête (`<Symbol>noteheadParenthesis…`). Le modèle ne crée
+/// jamais cette note : elle n'est conservée que si le fichier la porte.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrillCueNote {
+    /// Hauteur écrite (`<pitch>`).
+    pub pitch: u8,
+    /// Classe tonale écrite (`<tpc>`).
+    pub tpc: i8,
+    /// Tête demandée (`<headType>`), `Auto` quand le fichier ne la donne pas.
+    pub head: NoteHeadType,
+    /// Altération portée par la note (`<Accidental>`).
+    pub accidental: Option<Accidental>,
+    /// Vrai si la tête est entre parenthèses (`<Symbol>` gauche/droite).
+    pub parentheses: bool,
+}
+
+impl TrillCueNote {
+    /// Construit la note auxiliaire d'un trille, sans altération ni
+    /// parenthèses, avec une tête noire (`Ornament::updateCueNote`,
+    /// `engraving/dom/ornament.cpp:414-425`).
+    pub const fn new(pitch: u8, tpc: i8) -> Self {
+        Self {
+            pitch,
+            tpc,
+            head: NoteHeadType::Quarter,
+            accidental: None,
+            parentheses: false,
+        }
+    }
+}
+
+/// Ornement porté par un `<Trill>` (`<Ornament>`).
+///
+/// Correspond aux propriétés de `Ornament` lues pour un trille
+/// (`TRead::readProperties(Ornament*)`, `engraving/rw/read460/tread.cpp:
+/// 1907-1940`) : intervalle supérieur, mode d'affichage de la note auxiliaire
+/// et accord auxiliaire éventuel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrillOrnament {
+    /// Accord auxiliaire du fichier, s'il y en a un.
+    pub cue_note: Option<TrillCueNote>,
+    /// `<intervalAbove>` brut (`OrnamentInterval`), `None` quand absent
+    /// (défaut `second,auto`, `types.h:739`).
+    pub interval_above: Option<String>,
+    /// `<ornamentShowCueNote>` (`AutoOnOff`, défaut `Auto`).
+    pub show_cue_note: TrillCueNoteShow,
+}
+
+impl TrillOrnament {
+    /// Vrai si l'intervalle supérieur vaut une seconde (ou est absent ou
+    /// invalide, `TConv::fromXml` retombant sur `second,auto`).
+    pub fn interval_is_second(&self) -> bool {
+        let Some(raw) = &self.interval_above else {
+            return true;
+        };
+        let Some((step, kind)) = raw.split_once(',') else {
+            return true;
+        };
+        let valid_step = matches!(
+            step.trim(),
+            "unison" | "second" | "third" | "fourth" | "fifth" | "sixth" | "seventh" | "octave"
+        );
+        let valid_kind = matches!(
+            kind.trim(),
+            "auto" | "minor" | "major" | "perfect" | "diminished" | "augmented"
+        );
+        valid_step && valid_kind && step.trim() == "second"
+    }
+}
+
 /// Trille sous forme de spanner (`Spanner type="Trill"`).
 ///
 /// Correspond à `Trill` dans `engraving/dom/trill.h` : l'export écrit le
@@ -367,6 +454,8 @@ pub struct Trill {
     pub kind: TrillType,
     /// Altération éventuellement affichée avec le trille.
     pub accidental: Option<Accidental>,
+    /// Ornement du trille (`<Ornament>`), s'il est présent dans le fichier.
+    pub ornament: Option<TrillOrnament>,
 }
 
 impl Trill {
@@ -375,6 +464,33 @@ impl Trill {
         Self {
             kind,
             accidental: None,
+            ornament: None,
+        }
+    }
+
+    /// `Ornament::hasFullIntervalChoice()` (`engraving/dom/ornament.cpp:240-
+    /// 244`) : seul `ornamentTrill`, issu de `TRILL_LINE` ou
+    /// `PRALLPRALL_LINE` (`Ornament::fromTrillType`, `:429-442`), a le choix
+    /// complet d'intervalle.
+    fn has_full_interval_choice(&self) -> bool {
+        matches!(self.kind, TrillType::TrillLine | TrillType::PrallPrallLine)
+    }
+
+    /// `Ornament::showCueNote()` (`engraving/dom/ornament.cpp:242-249`) :
+    /// en mode `Auto`, `(hasFullIntervalChoice() &&
+    /// trillAlwaysShowCueNote) || intervalAbove.step != SECOND` ; sinon `On`.
+    /// Sans `<Ornament>`, il n'y a pas d'ornement à montrer.
+    pub fn shows_cue_note(&self, trill_always_show_cue_note: bool) -> bool {
+        let Some(ornament) = &self.ornament else {
+            return false;
+        };
+        match ornament.show_cue_note {
+            TrillCueNoteShow::Auto => {
+                (self.has_full_interval_choice() && trill_always_show_cue_note)
+                    || !ornament.interval_is_second()
+            }
+            TrillCueNoteShow::On => true,
+            TrillCueNoteShow::Off => false,
         }
     }
 }

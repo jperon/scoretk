@@ -37,8 +37,8 @@ use scoretk_core::model::{
     BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
     Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
     Ornament, Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType,
-    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    SpannerNotation, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType,
+    Track, Transpose, TrillCueNote, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
@@ -119,6 +119,9 @@ pub struct NoteAtom {
     /// `<visible>0</visible>`: no head nor dots, but the note still sets the
     /// stem and keeps its own accidental (`crate::invisible_items`).
     pub hidden: bool,
+    /// `Note::parentheses` (`HAS_PARENTHESES`, `<Symbol>
+    /// noteheadParenthesisLeft/Right` or MusicXML `<notehead parentheses>`).
+    pub parentheses: bool,
     /// Dot line offset in half-spaces (`Note::setDotRelativeLine`,
     /// `dom/note.cpp:2054-2105`): -1/0/+1 on ordinary notes, ±2 for a unison
     /// inside one chord. Computed once per segment by `crate::dot_position`.
@@ -139,6 +142,9 @@ pub struct ChordAtom {
     /// Head is shared with the opposite-stem voice: do not draw the notehead
     /// or its dots (they are drawn by the other voice).
     pub shared_head: bool,
+    /// Laid-out notehead parentheses (`crate::parenthesis`), relative to the
+    /// chord origin and staff top.
+    pub(crate) note_parens: Vec<crate::parenthesis::NoteParen>,
 }
 
 /// One n-olet of an event's tuplet chain, innermost first.
@@ -429,6 +435,9 @@ pub enum DirectionKind {
         /// Base italic of the annotation style (the fragments already carry
         /// their own `<i>`/`</i>` state).
         italic: bool,
+        /// `Expression::snapToDynamics`: whether the expression joins the
+        /// dynamic's vertical snapping chain (`dom/expression.cpp:160`).
+        snap_to_dynamics: bool,
     },
     /// Instrument-change marking (`Annotation::InstrumentChange`,
     /// `InstrumentChange` in `dom/instrchange.h`): a free left/baseline text
@@ -543,19 +552,25 @@ pub(crate) fn dynamic_glyph(text: &str) -> Option<&'static str> {
 }
 
 /// SMuFL symbol of a breath/caesura. // Port of `Breath::BREATH_LIST`
-/// (`engraving/dom/breath.cpp:33-44`): the `isCaesura` flag selects the
+/// (`engraving/dom/breath.cpp:39-50`): the `isCaesura` flag selects the
 /// centred placement in `TLayout::layoutBreath` (`tlayout.cpp:1485-1491`).
-/// Leland ships the five names below (`leland_metadata.json`); the other
-/// SMuFL breath symbols have no outline in the bundled subset.
-fn breath_glyph(kind: BreathType) -> Option<&'static str> {
-    Some(match kind {
+/// Leland ships `breathMarkComma`, `caesura`, `caesuraCurved`, `caesuraShort`
+/// and `caesuraSingleStroke`; `breathMarkTick`, `breathMarkSalzedo`,
+/// `breathMarkUpbow` and `caesuraThick` come from the Bravura fallback
+/// (`scripts/gen-smufl-subset.py`, `BRAVURA_GLYPHS`). `chantCaesura` has no
+/// variant in the model: the readers map it to `CaesuraSingle`.
+fn breath_glyph(kind: BreathType) -> &'static str {
+    match kind {
         BreathType::Comma => "breathMarkComma",
         BreathType::Caesura => "caesura",
         BreathType::CaesuraCurved => "caesuraCurved",
         BreathType::CaesuraShort => "caesuraShort",
+        BreathType::CaesuraThick => "caesuraThick",
         BreathType::CaesuraSingle => "caesuraSingleStroke",
-        _ => return None,
-    })
+        BreathType::Tick => "breathMarkTick",
+        BreathType::Upbow => "breathMarkUpbow",
+        BreathType::Salzedo => "breathMarkSalzedo",
+    }
 }
 
 /// SMuFL glyph of a point d'orgue. `Fermata::subtype()` keeps the `Above`
@@ -662,6 +677,8 @@ pub struct Atom {
     /// Tremolo of the chord and whether it joins two chords
     /// (`crate::tremolos`).
     pub tremolo: crate::tremolos::Sign,
+    /// Small cue note of a trill starting on this chord (`crate::trill_cue_note`).
+    pub trill_cue: Option<crate::trill_cue_note::TrillCueAtom>,
 }
 
 impl Default for Atom {
@@ -766,6 +783,7 @@ impl Atom {
             arpeggio: None,
             chord_line: None,
             tremolo: None,
+            trill_cue: None,
         }
     }
 }
@@ -2297,6 +2315,7 @@ fn note_atoms(
             spelling: (written_tpc, written_pitch),
             id: note_identity,
             hidden: !note.visible,
+            parentheses: note.parentheses,
             dot_offset: 0,
         });
     }
@@ -3191,6 +3210,31 @@ fn compute_staff(
     // measure by 0.2 sp.
     let style = &score.engraving.style;
     let strokes = Strokes::from_style(style);
+    // Trill cue notes (`Ornament::showCueNote`, `dom/ornament.cpp:242-249`):
+    // only a drawn trill line whose start chord is on this staff, with a cue
+    // chord read from the file, contributes one.
+    let trill_cues: Vec<(Fraction, u8, TrillCueNote)> = score
+        .spanners
+        .iter()
+        .filter_map(|spanner| {
+            if !spanner.visible
+                || spanner.kind != SpannerType::Trill
+                || spanner.start.track.staff().index() != staff_index
+            {
+                return None;
+            }
+            let SpannerNotation::Trill(trill) = spanner.notation.as_ref()? else {
+                return None;
+            };
+            if !crate::lines::trill_drawn(trill.kind)
+                || !trill.shows_cue_note(style.trill_always_show_cue_note)
+            {
+                return None;
+            }
+            let cue = trill.ornament.as_ref()?.cue_note.clone()?;
+            Some((spanner.start.tick, spanner.start.track.voice(), cue))
+        })
+        .collect();
     let header_style = HeaderStyle::from_style(style);
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
@@ -3823,6 +3867,10 @@ fn compute_staff(
         // *existing* shapes, never inside a segment that has nothing on this
         // staff in the neighbouring segment.
         let mut last_cr_shapes: Vec<(u32, u16, i32, i32, bool, Vec<i32>)> = Vec::new();
+        // Cue note shapes of the last chord/rest segment, for spacing the
+        // following segment (`Segment::addArticulationsToShape`,
+        // `dom/segment.cpp:2741-2756`).
+        let mut last_cue_shapes: Vec<(u16, i32, Vec<crate::trill_cue_note::Shape>)> = Vec::new();
         // Shape left edge of the previous chord/rest segment of this measure
         // (`chordlayout.cpp:2728-2758`), to keep the chord-origin cursor in
         // step with our ink-left coordinates.
@@ -4212,6 +4260,10 @@ fn compute_staff(
                                 Annotation::SystemText(_) => FreeTextStyle::System,
                                 _ => FreeTextStyle::Staff,
                             };
+                            let snap_to_dynamics = match &annotation.annotation {
+                                Annotation::Expression(value) => value.snap_to_dynamics,
+                                _ => true,
+                            };
                             directions.push(DirectionAtom {
                                 kind: DirectionKind::StaffText {
                                     text: rich.clone(),
@@ -4219,6 +4271,7 @@ fn compute_staff(
                                         &annotation.annotation,
                                     ),
                                     style,
+                                    snap_to_dynamics,
                                 },
                                 x,
                                 segment: seg,
@@ -5021,6 +5074,7 @@ fn compute_staff(
                                             stem_len,
                                             notes,
                                             shared_head: false,
+                                            note_parens: Vec::new(),
                                         }),
                                         voice: track,
                                         measure: measure.number,
@@ -5117,7 +5171,29 @@ fn compute_staff(
                                 ),
                                 notes,
                                 shared_head: false,
+                                note_parens: Vec::new(),
                             };
+                            let trill_cue = trill_cues
+                                .iter()
+                                .find(|(tick_value, voice, _)| {
+                                    *tick_value == segment.tick && *voice == track as u8
+                                })
+                                .map(|(_, _, cue)| {
+                                    let line = note_line(cue.tpc, cue.pitch, bottom);
+                                    let head = crate::notehead::head_name(
+                                        cue.head,
+                                        &scoretk_core::model::NoteHeadGroup::Normal,
+                                        DurationType::Quarter,
+                                        up,
+                                    );
+                                    crate::trill_cue_note::layout_cue(
+                                        cue,
+                                        line,
+                                        head,
+                                        style,
+                                        track as u8,
+                                    )
+                                });
                             let mut chord_event = Atom {
                                 x: chord_x,
                                 kind: AtomKind::Chord,
@@ -5223,6 +5299,7 @@ fn compute_staff(
                                 }
                                 prev_beam.push((voice, duration_ticks(duration, cr.duration.dots)));
                             }
+                            chord_event.trill_cue = trill_cue;
                             events.push(chord_event);
                         }
                         ChordRestKind::Rest(_) => {
@@ -5391,6 +5468,132 @@ fn compute_staff(
                         crate::accidentals::apply(chord, &found[0]);
                     }
                 }
+                // `ParenthesisLayout::layoutChordParentheses`
+                // (`parenthesislayout.cpp:65-87`): the notehead parentheses
+                // are laid out after the accidentals and dots, then added to
+                // the chord's spacing shape at its left and right edges.
+                for event in events.iter_mut().skip(segment_start) {
+                    let Some(chord) = event.chord.as_ref() else {
+                        continue;
+                    };
+                    let parens = crate::parenthesis::layout_chord_parentheses(
+                        chord,
+                        event.voice as u8,
+                        style,
+                        bracketed_accidental_padding,
+                    );
+                    if parens.is_empty() {
+                        continue;
+                    }
+                    let offset = event.x - x;
+                    let Some(chord) = event.chord.as_mut() else {
+                        continue;
+                    };
+                    chord.note_parens = parens;
+                    if event.grace || event.staff_move != 0 {
+                        continue;
+                    }
+                    if let Some(right) = crate::parenthesis::right_rects(chord, offset)
+                        .into_iter()
+                        .map(|rect| rect.right)
+                        .max()
+                    {
+                        for shape in current_shapes
+                            .iter_mut()
+                            .filter(|shape| shape.0 == event.voice)
+                        {
+                            shape.2 = shape.2.max(right);
+                        }
+                        max_ink_right = max_ink_right.max(right);
+                    }
+                }
+                // `TLayout::layoutOrnamentCueNote` (`tlayout.cpp:4256-4268`)
+                // compares the cue shape with every chord of the segment.
+                if events[segment_start..]
+                    .iter()
+                    .any(|event| event.trill_cue.is_some())
+                {
+                    let segment_chords: Vec<(ChordAtom, u8)> = events[segment_start..]
+                        .iter()
+                        .filter_map(|event| {
+                            let chord = event.chord.as_ref()?;
+                            (!event.grace && event.staff_move == 0)
+                                .then(|| (chord.clone(), event.voice as u8))
+                        })
+                        .collect();
+                    let refs: Vec<(&ChordAtom, u8)> = segment_chords
+                        .iter()
+                        .map(|(chord, voice)| (chord, *voice))
+                        .collect();
+                    for event in events[segment_start..].iter_mut() {
+                        if let Some(cue) = event.trill_cue.as_mut() {
+                            crate::trill_cue_note::place_against_segment(
+                                cue,
+                                event.voice as u8,
+                                &refs,
+                                style,
+                                bracketed_accidental_padding,
+                            );
+                        }
+                    }
+                }
+                // A cue note is part of its segment's shape
+                // (`dom/segment.cpp:2741-2756`, `ChordLayout::fillShape`).
+                if !last_cue_shapes.is_empty() {
+                    let offset_flags = crate::rests::plan_voice_offsets(
+                        &events
+                            .iter()
+                            .enumerate()
+                            .map(|(index, event)| (index as i32, event))
+                            .collect::<Vec<_>>(),
+                    );
+                    let mut current_shape: Vec<crate::trill_cue_note::Shape> = Vec::new();
+                    for (index, event) in events[segment_start..].iter().enumerate() {
+                        if event.grace || event.staff_move != 0 {
+                            continue;
+                        }
+                        if let Some(chord) = event.chord.as_ref() {
+                            current_shape.extend(crate::trill_cue_note::chord_shape(
+                                chord,
+                                event.voice as u8,
+                                style,
+                                bracketed_accidental_padding,
+                            ));
+                        } else if matches!(event.kind, AtomKind::Rest { .. }) {
+                            let offset_voices = offset_flags
+                                .get(segment_start + index)
+                                .copied()
+                                .unwrap_or(event.voice > 0);
+                            current_shape.extend(crate::trill_cue_note::rest_shape(
+                                event,
+                                offset_voices,
+                                event.voice as u8,
+                                style,
+                            ));
+                        }
+                    }
+                    if !current_shape.is_empty() {
+                        for (last_seg, last_x, profile) in &last_cue_shapes {
+                            if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
+                                profile,
+                                &current_shape,
+                                false,
+                                style,
+                            ) {
+                                min_deficit = min_deficit.max(needed - (x - *last_x));
+                                reserve_minimum(
+                                    &mut segment_minima,
+                                    &segment_bases,
+                                    x,
+                                    *last_seg,
+                                    seg,
+                                    needed,
+                                );
+                            }
+                        }
+                    }
+                    last_cue_shapes.clear();
+                }
                 // One spring per segment, as `justifySystem` collects one
                 // `Spring` per ChordRest segment (`horizontalspacing.cpp:
                 // 198-209`), not one per voice sharing that segment.
@@ -5546,6 +5749,38 @@ fn compute_staff(
                         needed,
                     );
                 }
+                // The left notehead parentheses are part of the segment's
+                // left side (`ParenthesisLayout::layoutChordParentheses`,
+                // `parenthesislayout.cpp:65-87`).
+                let paren_lefts: Vec<_> = events[segment_start..]
+                    .iter()
+                    .filter(|event| !event.grace && event.staff_move == 0)
+                    .flat_map(|event| {
+                        event
+                            .chord
+                            .as_ref()
+                            .map(|chord| crate::parenthesis::left_rects(chord, event.x - x))
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                if !paren_lefts.is_empty() {
+                    for (_, last_segment, last_x, parts) in &last_parts {
+                        let Some(needed) =
+                            crate::side_shapes::distance_paren_left(parts, &paren_lefts, style)
+                        else {
+                            continue;
+                        };
+                        min_deficit = min_deficit.max(needed - (x - last_x));
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x,
+                            *last_segment,
+                            seg,
+                            needed,
+                        );
+                    }
+                }
                 // A chord line is in the segment's shape too
                 // (`chordlayout.cpp:299-310, 682-692`; `segment.cpp:2583-2720`):
                 // its left side spaces against the previous segment's right
@@ -5632,7 +5867,19 @@ fn compute_staff(
                 // after its leftmost sign instead of `barNoteDistance` after
                 // its head (`horizontalspacing.cpp:1185-1215`).
                 if follows_bar_line && graces.is_empty() {
-                    let min_acc = lefts.iter().map(|rect| rect.left).min();
+                    // After a system header the header gap owns the first
+                    // chord's left distance; the barline formula below is
+                    // only the bar-line case (the existing accidental path is
+                    // kept as it was).
+                    let min_acc = lefts
+                        .iter()
+                        .chain(if header_before.is_none() {
+                            paren_lefts.iter()
+                        } else {
+                            [].iter()
+                        })
+                        .map(|rect| rect.left)
+                        .min();
                     let min_chord = chord_left_rects.iter().map(|(_, rect)| rect.left).min();
                     if let Some(left) = min_acc {
                         min_deficit =
@@ -5680,6 +5927,24 @@ fn compute_staff(
                     } else {
                         last_cr_shapes.push((track_key, segment, x, ink, rest, lines));
                     }
+                }
+                if events[segment_start..]
+                    .iter()
+                    .any(|event| event.trill_cue.is_some())
+                {
+                    let mut profile = Vec::new();
+                    for event in &events[segment_start..] {
+                        if let Some(cue) = &event.trill_cue {
+                            profile.extend(crate::trill_cue_note::segment_profile(
+                                cue,
+                                event.x - x,
+                                event.voice as u8,
+                                bracketed_accidental_padding,
+                                strokes,
+                            ));
+                        }
+                    }
+                    last_cue_shapes.push((seg, x, profile));
                 }
                 let mut parts_now: Vec<(u32, Vec<crate::side_shapes::Part>)> = Vec::new();
                 for event in &events[segment_start..] {
@@ -6164,18 +6429,18 @@ fn compute_staff(
                     // separates, so its x is the cursor after that event
                     // (`notations.rs:348-353` of the MusicXML reader).
                     SegmentItem::Breath(breath) if segment.kind == SegmentType::Breath => {
-                        if let Some(glyph) = breath_glyph(breath.kind) {
-                            directions.push(DirectionAtom {
-                                kind: DirectionKind::Breath { glyph },
-                                x,
-                                segment: seg,
-                                tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
-                                placement: breath.placement,
-                                measure: ordinal,
-                                offset: None,
-                                time: None,
-                            });
-                        }
+                        directions.push(DirectionAtom {
+                            kind: DirectionKind::Breath {
+                                glyph: breath_glyph(breath.kind),
+                            },
+                            x,
+                            segment: seg,
+                            tick: (segment.tick - measure.start_tick).ticks(1920) as i32,
+                            placement: breath.placement,
+                            measure: ordinal,
+                            offset: None,
+                            time: None,
+                        });
                     }
                     _ => {}
                 }
@@ -6292,6 +6557,100 @@ fn compute_staff(
         // two consecutive labels, and it must use the em the page draws.
         if let Some((label_x, width)) = measure_harmony {
             x = x.max(label_x + width + metrics.harmony_distance);
+        }
+        // At the end of a measure, a cue note on the last chord/rest faces
+        // the next segment: a trailing clef/key/time signature when one is
+        // drawn, or the end bar line (`HorizontalSpacing::minHorizontalDistance`,
+        // `horizontalspacing.cpp:1216-1283`; `paddingtable.cpp`).
+        if !last_cue_shapes.is_empty() {
+            let pending = core::mem::take(&mut last_cue_shapes);
+            for (cue_seg, cue_x, profile) in pending {
+                let cue_base = segment_bases
+                    .get(usize::from(cue_seg))
+                    .copied()
+                    .unwrap_or(cue_x);
+                let cue_shift = cue_x - cue_base;
+                let mut left_rel: Vec<crate::trill_cue_note::Shape> = profile;
+                for shape in &mut left_rel {
+                    shape.rect = shape.rect.moved(cue_shift, 0);
+                }
+                let mut target: Option<(u16, usize)> = None;
+                for (index, event) in events.iter().enumerate() {
+                    if event.segment == u16::MAX || event.segment <= cue_seg {
+                        continue;
+                    }
+                    if !matches!(
+                        event.kind,
+                        AtomKind::Clef { .. } | AtomKind::KeySig { .. } | AtomKind::TimeSig { .. }
+                    ) {
+                        continue;
+                    }
+                    if target.is_none_or(|(segment, _)| event.segment < segment) {
+                        target = Some((event.segment, index));
+                    }
+                }
+                if let Some((target_seg, target_index)) = target {
+                    let target_base = segment_bases
+                        .get(usize::from(target_seg))
+                        .copied()
+                        .unwrap_or(x);
+                    let sign = crate::trill_cue_note::sign_shape(
+                        &events[target_index],
+                        events[target_index].x - target_base,
+                        style,
+                    );
+                    if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
+                        &left_rel, &sign, false, style,
+                    ) {
+                        let have = target_base - cue_base;
+                        let deficit = needed - have;
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x + text_extra,
+                            cue_seg,
+                            target_seg,
+                            needed,
+                        );
+                        if deficit > 0 {
+                            for base in segment_bases.iter_mut().skip(usize::from(target_seg)) {
+                                *base += deficit;
+                            }
+                            for event in &mut events {
+                                if event.segment != u16::MAX && event.segment >= target_seg {
+                                    event.x += deficit;
+                                }
+                            }
+                            for direction in &mut directions {
+                                if direction.segment >= target_seg && direction.measure == ordinal {
+                                    direction.x += deficit;
+                                }
+                            }
+                            x += deficit;
+                        }
+                    }
+                } else {
+                    let bar_width = crate::barline_width::width(BarCode(1), &bar_style).max(1);
+                    let barline = crate::trill_cue_note::barline_shape(bar_width);
+                    if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
+                        &left_rel, &barline, false, style,
+                    ) {
+                        let have = (x + text_extra) - cue_x;
+                        let deficit = needed - have;
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x + text_extra,
+                            cue_seg,
+                            segment_bases.len() as u16,
+                            needed,
+                        );
+                        if deficit > 0 {
+                            x += deficit;
+                        }
+                    }
+                }
+            }
         }
 
         // An MMRest ends with the bar line of its last underlying measure

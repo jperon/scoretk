@@ -475,6 +475,25 @@ pub(crate) fn rest_shape(
     ))
 }
 
+/// Ink boxes `(left, top, right, bottom)` of a rest glyph and its dots,
+/// relative to the staff top when `staff_y` is 0. Used by horizontal spacing
+/// for a cue note followed by a rest (`RestLayout::fillShape`, same shape as
+/// collision resolution).
+pub(crate) fn shape_boxes(
+    event: &Atom,
+    x: i32,
+    staff_y: i32,
+    offset_voices: bool,
+    dot_note_distance: i32,
+    dot_dot_distance: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    let y = rest_base_y(event, staff_y, offset_voices);
+    rest_ink(event, x, y, dot_note_distance, dot_dot_distance)
+        .into_iter()
+        .map(|b| (b.x0, b.top, b.x1, b.bottom))
+        .collect()
+}
+
 /// Vertical extent of a chord's noteheads and stem, staff-local. Only the
 /// tests ask for the envelope of a chord: the collision pass needs its boxes.
 #[cfg(test)]
@@ -1164,6 +1183,7 @@ mod tests {
             accidental_bracket: Default::default(),
             accidental_x: None,
             id: NoteIdentity::default(),
+            parentheses: false,
             dot_offset: 0,
         };
         Atom {
@@ -1175,6 +1195,7 @@ mod tests {
                 stem_len: 7 * HALF_SP,
                 notes: vec![note(2), note(6)],
                 shared_head: false,
+                note_parens: Vec::new(),
             }),
             ..Atom::at_segment(0, AtomKind::Chord, 0)
         }
