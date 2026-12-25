@@ -274,7 +274,7 @@ pub(crate) fn layout_credits(credits: &[Credit], spec: &PageSpec, page: usize) -
     let frame_bottom = top
         + spec
             .title_frame_height
-            .saturating_sub(spec.frame_system_distance);
+            .saturating_sub(spec.title_frame_bottom_gap);
 
     // Top-aligned credits flow downward from their preferred top, except a
     // text whose own style anchors it at the frame top (`Frame`,
@@ -445,7 +445,7 @@ pub(crate) fn title_frame_height(
         .map(|line| line.y + line.em)
         .max()
         .unwrap_or(spec.margin_top);
-    let required = (bottom - spec.margin_top + spec.frame_system_distance).max(0);
+    let required = (bottom - spec.margin_top + spec.title_frame_bottom_gap).max(0);
     // Port of `layout/layout.cpp` / `rendering/score/boxlayout.cpp` and
     // `pagelayout.cpp`: a VBox never clips its texts, it only keeps the
     // stored height when `boxAutoSize` is off (`boxlayout.cpp:115-126`).

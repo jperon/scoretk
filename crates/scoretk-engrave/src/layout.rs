@@ -32,7 +32,7 @@ use alloc::vec::Vec;
 
 use scoretk_core::model::{
     AlignH, BeamMode, ClefType, Credit, LyricsSyllabic, MeasureNumberPlacement, Placement,
-    RaggedLines, RehearsalFrame, Score, StemDirection,
+    RaggedLines, RehearsalFrame, Score, StemDirection, VerticalFrameKind,
 };
 use scoretk_smufl::{
     anchor, glyph, glyph_by_codepoint, glyph_index, text_advance, text_glyph, text_symbol,
@@ -102,6 +102,19 @@ pub struct PageSpec {
     /// Height of the first-page VBox plus `frameSystemDistance` (7 sp),
     /// added above the first system. Zero when the score has no title frame.
     pub title_frame_height: i32,
+    /// Gap between the leading title `VBox` and the first system: the frame's
+    /// `<bottomGap>` (`dom/box.cpp:187`, used by
+    /// `systemlayout.cpp:2911`) when one is set, otherwise
+    /// `frameSystemDistance`.
+    pub title_frame_bottom_gap: i32,
+    /// `paddingToNotationAbove` (`styledef.cpp:141`), between a system and a
+    /// following vertical frame. Zero for MuseScore files older than 4.60
+    /// (measured).
+    pub padding_to_notation_above: i32,
+    /// `paddingToNotationBelow` (`styledef.cpp:142`), between a vertical
+    /// frame and the following system. Zero for MuseScore files older than
+    /// 4.60 (measured).
+    pub padding_to_notation_below: i32,
     /// Bottom-aligned title-frame credits that the credit layout moved below
     /// a top-aligned one, as page-coordinate ink boxes. The first system must
     /// keep its own ink clear of them.
@@ -116,8 +129,6 @@ pub struct PageSpec {
     /// Page headers and footers, when the `header_footer` engraving option
     /// is on and the page is in page mode.
     pub header_footer: Option<crate::header_footer::HeaderFooter>,
-    /// Build the skylines that space a system from the frame above it.
-    pub frame_skyline: bool,
     /// `StyleSettings::credit_bold_runs`.
     pub credit_bold_runs: bool,
     /// // Port of `styledef.cpp:55` (`staffDistance` 6.5 sp): gap between
@@ -379,11 +390,13 @@ impl Default for PageSpec {
             spatium_mm: 1.75,
             display_spatium_mm: 1.75,
             title_frame_height: 0,
+            title_frame_bottom_gap: 7 * SP,
+            padding_to_notation_above: 2 * SP,
+            padding_to_notation_below: 2 * SP,
             vertical_frames: Vec::new(),
             placed_frames: Vec::new(),
             screen: false,
             header_footer: None,
-            frame_skyline: false,
             descended_credits: Vec::new(),
             credit_bold_runs: false,
             staff_distance: 6656,
@@ -598,6 +611,9 @@ impl PageSpec {
         }
         spec.syllabic_beams = options.syllabic_beams;
         spec.title_frame_height = print.title_frame_height;
+        spec.title_frame_bottom_gap = print.title_frame_bottom_gap;
+        spec.padding_to_notation_above = print.padding_to_notation_above;
+        spec.padding_to_notation_below = print.padding_to_notation_below;
         spec.credit_bold_runs = print.credit_bold_runs;
         spec.ragged_lines = print.ragged_lines;
         spec.text_scale = (spec.printable_width.max(1) as f64
@@ -614,6 +630,20 @@ impl PageSpec {
         let left = style.page_odd_left_margin_in * 25.4;
         let top = style.page_odd_top_margin_in * 25.4;
         let bottom = style.page_odd_bottom_margin_in * 25.4;
+        // The bottom gap of the leading title `VBox` (`systemlayout.cpp:2911`)
+        // only applies to the single title-frame path (`credits.rs`,
+        // `vertical.rs`); a score with several frames lays each one out in
+        // `vertical_frames.rs`.
+        let title_frame = match score.engraving.vertical_frames.as_slice() {
+            [frame] if frame.measure == 0 && frame.kind == VerticalFrameKind::Vertical => {
+                Some(frame)
+            }
+            _ => None,
+        };
+        let title_frame_bottom_gap = (title_frame
+            .and_then(|frame| frame.bottom_gap)
+            .unwrap_or(style.frame_system_distance_sp)
+            * f64::from(SP)) as i32;
         Self {
             printable_width: to_fixed(style.page_printable_width_in * 25.4),
             margin_left: to_fixed(left),
@@ -732,9 +762,12 @@ impl PageSpec {
                 .filter(|credit| credit.page == 1)
                 .map(|credit| (credit.vbox_height * SP as f64) as i32)
                 .max()
-                .map_or(0, |height| {
-                    height + (style.frame_system_distance_sp * SP as f64) as i32
-                }),
+                .map_or(0, |height| height + title_frame_bottom_gap),
+            title_frame_bottom_gap,
+            padding_to_notation_above: (style.padding_to_notation_above_sp * SP as f64).round()
+                as i32,
+            padding_to_notation_below: (style.padding_to_notation_below_sp * SP as f64).round()
+                as i32,
             text_scale: 1.0,
             user_text_scale: 1.0,
             notation_text_scale: 1.0,
@@ -781,7 +814,6 @@ impl PageSpec {
             placed_frames: Vec::new(),
             screen: false,
             header_footer: None,
-            frame_skyline: false,
         }
     }
 
@@ -4308,7 +4340,10 @@ pub(crate) fn skyline_from_items(
         if !include_lyrics && item.kind == ItemKind::Lyrics {
             continue;
         }
-        if spec.frame_skyline && crate::vertical_frames::ignored_below_frame(item.kind) {
+        // `Autoplace::autoplaceMeasureElement` (`autoplace.cpp:136-198`)
+        // only adds an item to the skyline inside `if (item->autoplace())`:
+        // a n-olet with `<autoplace>0` stays out of every skyline.
+        if item.skyline_ignored {
             continue;
         }
         // Choir brackets, piano braces and instrument names are drawn by

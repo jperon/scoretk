@@ -338,19 +338,6 @@ impl Engraver {
         let skylines =
             layout::all_skylines(&atoms, &spec, &systems, &staffs, &credits, &canonical_pages);
         vertical::apply_skylines(&mut systems, &skylines, &staffs, &spec);
-        if !spec.vertical_frames.is_empty() {
-            let mut below = spec.clone();
-            below.frame_skyline = true;
-            let skylines = layout::all_skylines(
-                &atoms,
-                &below,
-                &systems,
-                &staffs,
-                &credits,
-                &canonical_pages,
-            );
-            vertical_frames::set_min_tops(&mut systems, &spec, &skylines, &canonical_pages);
-        }
         breaking::repaginate(&mut systems, &spec);
         if spec.header_footer.is_some() {
             for _ in 0..3 {

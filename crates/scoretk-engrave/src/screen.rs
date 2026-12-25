@@ -192,6 +192,9 @@ impl PageSpec {
         let mut spec = Self::for_px(width_px, height_px, scale);
         let print = Self::from_score(score);
         spec.title_frame_height = print.title_frame_height;
+        spec.title_frame_bottom_gap = print.title_frame_bottom_gap;
+        spec.padding_to_notation_above = print.padding_to_notation_above;
+        spec.padding_to_notation_below = print.padding_to_notation_below;
         spec.ragged_lines = print.ragged_lines;
         spec.text_scale =
             (spec.printable_width as f64 / print.printable_width.max(SP) as f64).clamp(0.0, 1.0);

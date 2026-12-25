@@ -234,6 +234,15 @@ impl StyleSettings {
             }
             style
         };
+        // Measured on MuseScore 4.7.4 (`sondes/t8gap1`, `v4.00`-`v4.50`,
+        // `v46_gap1`, `haut_gap1`): files older than 4.60 keep
+        // `paddingToNotationAbove` and `paddingToNotationBelow` at 0, not the
+        // 2 sp of the 4.7.4 style defaults (`styledef.cpp:141-142`). The
+        // legacy `.mss` files do not write either key.
+        if version < 460 {
+            style.padding_to_notation_above_sp = 0.0;
+            style.padding_to_notation_below_sp = 0.0;
+        }
         // `rw/compat/compatutils.cpp:180-181`: before 4.4 the copyright and
         // page-number styles follow the header/footer styles.
         if version < 440 {
