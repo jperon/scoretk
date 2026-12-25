@@ -41,7 +41,18 @@ use super::pitch;
 ///
 /// `offset` est la position de l'accord par rapport au début du segment qui le
 /// porte, quand MuseScore le rattache à un accord ou un silence précédent.
-pub(crate) fn write(out: &mut Out, harmony: &Harmony, offset: Tick, staff: Option<usize>) {
+pub(crate) fn write(
+    out: &mut Out,
+    harmony: &Harmony,
+    diagram: Option<&scoretk_core::model::FretDiagram>,
+    offset: Tick,
+    staff: Option<usize>,
+) {
+    // `ExportMusicXml::harmony` (`exportmusicxml.cpp:9135`) ignore un accord
+    // sans accord enfant : une grille seule n'a rien à écrire ici.
+    if !harmony.has_chord() {
+        return;
+    }
     out.attr(false);
     let mut attributes: Vec<(&str, String)> = Vec::new();
     if harmony.placement == Placement::Below {
@@ -68,7 +79,7 @@ pub(crate) fn write(out: &mut Out, harmony: &Harmony, offset: Tick, staff: Optio
     }
 
     // `harmony()` écrit le `<frame>` après l'`<offset>` (`:9244-9249`).
-    if let Some(diagram) = &harmony.fret_diagram {
+    if let Some(diagram) = diagram {
         fret::write_frame(out, diagram);
     }
 

@@ -898,7 +898,9 @@ fn write_fret_diagram(
     if !diagram.visible {
         xml.tag("visible", "0");
     }
-    write_harmony(xml, harmony, key);
+    if harmony.has_chord() {
+        write_harmony(xml, harmony, key);
+    }
     xml.start_element("fretDiagram", &[]);
     let mut strings: Vec<u8> = diagram
         .dots

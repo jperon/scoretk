@@ -71,7 +71,7 @@ fn intervals(name: &str) -> &'static [i32] {
 
 /// Hauteurs réalisées pour un symbole (`generateNotes`, style `AUTO`).
 pub(crate) fn realize(harmony: &Harmony) -> Vec<u8> {
-    if harmony.root_tpc == scoretk_core::model::tpc::INVALID {
+    if !harmony.has_chord() || harmony.root_tpc == scoretk_core::model::tpc::INVALID {
         return Vec::new();
     }
     let root = pitch_class(harmony.root_tpc);
@@ -100,6 +100,9 @@ pub(crate) fn events(score: &Score, staff: StaffId) -> Vec<(i64, Track, Vec<u8>)
                     continue;
                 }
                 if let Annotation::Harmony(harmony) = &entry.annotation {
+                    if !harmony.has_chord() {
+                        continue;
+                    }
                     // `renderHarmony` n'est appelé que si `h->play()`
                     // (`compatmidirenderinternal.cpp:1196-1208`) : un symbole
                     // désactivé reste affiché mais ne sonne pas.

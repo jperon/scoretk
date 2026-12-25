@@ -933,17 +933,18 @@ impl<'a> Context<'a> {
         out.xml.end_element();
     }
 
-    /// Vrai si la partie contient un accord chiffré.
+    /// Vrai si la partie contient un accord chiffré (`Harmony::has_chord`).
     ///
     /// `Part::updateHarmonyChannels` ajoute un canal « harmony » à son premier
-    /// instrument, ce qui décale les canaux MIDI des instruments suivants.
+    /// instrument, ce qui décale les canaux MIDI des instruments suivants ;
+    /// une grille de doigtés sans accord n'en ajoute pas.
     fn part_has_harmony(&self, part: &Part) -> bool {
         part.staves.iter().any(|staff_id| {
             self.score.measures.iter().any(|measure| {
                 measure.segments.iter().any(|segment| {
                     segment.annotations.iter().any(|entry| {
                         entry.track.staff() == *staff_id
-                            && matches!(entry.annotation, Annotation::Harmony(_))
+                            && matches!(&entry.annotation, Annotation::Harmony(harmony) if harmony.has_chord())
                     })
                 })
             })
@@ -3129,13 +3130,39 @@ impl Context<'_> {
         } else {
             None
         };
+        // `segmentHarmonies` (`exportmusicxml.cpp:6672-6700`) sépare d'abord
+        // les grilles des accords : une grille écrit son accord enfant, sinon
+        // emprunte le dernier `<Harmony>` indépendant de la même piste (retiré
+        // ensuite de la liste), sinon rien.
+        let mut diagrams = Vec::new();
+        let mut harmonies = Vec::new();
         for entry in &segment.annotations {
             if entry.track != track || entry.track.staff() != staff_id {
                 continue;
             }
             if let Annotation::Harmony(harmony) = &entry.annotation {
-                harmony::write(out, harmony, offset, staff);
+                if harmony.fret_diagram.is_some() {
+                    diagrams.push(harmony);
+                } else if harmony.has_chord() {
+                    harmonies.push(harmony);
+                }
             }
+        }
+        for diagram in diagrams {
+            if diagram.has_chord() {
+                harmony::write(out, diagram, diagram.fret_diagram.as_ref(), offset, staff);
+            } else if let Some(default_harmony) = harmonies.pop() {
+                harmony::write(
+                    out,
+                    default_harmony,
+                    diagram.fret_diagram.as_ref(),
+                    offset,
+                    staff,
+                );
+            }
+        }
+        for harmony in harmonies {
+            harmony::write(out, harmony, None, offset, staff);
         }
     }
 

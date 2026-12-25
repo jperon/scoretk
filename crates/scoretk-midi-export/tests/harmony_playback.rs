@@ -261,3 +261,51 @@ fn accord_chiffre_joue_avec_le_voicing_proche() {
     ];
     assert_eq!(got, expected, "accord chiffré joué");
 }
+
+#[test]
+fn grille_sans_accord_ne_cree_pas_de_canal_harmony() {
+    let source = r#"<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.10">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Guitare</trackName>
+      <Instrument id="pluck.guitar">
+        <trackName>Guitare</trackName><instrumentId>pluck.guitar</instrumentId>
+        <Channel><program value="24"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <FretDiagram>
+          <frets>4</frets>
+          <fretDiagram>
+            <string no="0"><dot fret="3">normal</dot></string>
+          </fretDiagram>
+        </FretDiagram>
+        <Chord><durationType>whole</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+  </Score>
+</museScore>
+"#;
+    let container = MsczContainer::from_bytes(source.as_bytes()).expect("conteneur");
+    let score = scoretk_musescore_import::read::read_score(&container).expect("lecture");
+    let midi = scoretk_midi_export::write_midi(&score).expect("écriture MIDI");
+    let smf = Smf::parse(&midi).expect("SMF valide");
+    let mut channels = std::collections::BTreeSet::new();
+    for track in &smf.tracks {
+        for event in track {
+            if let TrackEventKind::Midi { channel, .. } = event.kind {
+                channels.insert(channel.as_int());
+            }
+        }
+    }
+    assert_eq!(
+        channels,
+        [0].into_iter().collect(),
+        "aucun canal harmony ne doit être créé pour une grille sans accord"
+    );
+}
