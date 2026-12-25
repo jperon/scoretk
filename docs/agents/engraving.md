@@ -7934,7 +7934,8 @@ Règle, sources `dom/ornament.cpp:242-249,367-435` (`showCueNote`,
 (`TLayout::layoutOrnamentCueNote`), `parenthesislayout.cpp:89-172,280-334,
 420-475` (`layoutParentheses`, `createPathAndShape`, `setChordValues`),
 `chordlayout.cpp:1287-1360,3352-3469` (`updateLedgerLines`, `fillShape`),
-`horizontalspacing.cpp:1216-1276,1438-1465,1614-1648`
+`restlayout.cpp:157-170,652-672` (`fillShape` du silence),
+`horizontalspacing.cpp:1216-1283,1438-1465,1614-1648`
 (`minHorizontalDistance`, `computePadding`, `computeKerning`),
 `paddingtable.cpp:300-343`, `dom/segment.cpp:2741-2756`,
 `systemlayout.cpp:1669-1724` et `rw/read460/tread.cpp:1907-1940,4642-4648`,
@@ -7969,22 +7970,38 @@ Tests : `crates/scoretk-engrave/tests/trill_cue_note.rs`.
   la cubique `M start C c1 c2 end C back2 back1 start` avec les contrôles
   décalés de `shoulder ± mid` ; la forme d'espacement est celle de
   `createPathAndShape` : `round(2 H_sp)` boîtes (bornées 3 à 10), paramètre
-  `sin²(π/2 · i/nb)`, épaisseur `(1 − 2|0,5 − p|) · 2 mid` lorsque la boîte
-  est plus étroite. Les deux parenthèses sont placées par
+  `sin²(π/2 · i/nb)` (via le `sin_cos` partagé de `rehearsal_mark.rs`),
+  épaisseur `(1 − 2|0,5 − p|) · 2 mid` lorsque la boîte est plus étroite.
+  Les deux parenthèses sont placées par
   `minHorizontalDistance` contre la forme de la tête, de l'altération et des
   lignes supplémentaires, puis la droite contre la gauche.
 - **Placement et espacement.** La note auxiliaire est attachée à l'événement
   du début du trille (même tick et même piste) ; sa forme est comparée à
   chaque accord du segment (`layoutOrnamentCueNote`) puis ajoutée à la forme
   du segment (`segment_profile`) pour que `minHorizontalDistance` pousse le
-  segment suivant. Les paires note/note, note/hampe et hampe/hampe de même
-  voix sont `NON_KERNING` ; les parenthèses utilisent
+  segment suivant. Le segment suivant peut être un accord, un **silence**
+  dont la boîte réelle est celle de `RestLayout::fillShape` (glyphe et points,
+  décalage de voix et de silence de mesure, `rests::shape_boxes`), ou, en fin
+  de mesure, un **signe de fin** (clef, armure, chiffrage) ou la **barre de
+  fin**. Les signes de fin sont comparés au premier segment visible qui suit
+  la note auxiliaire, avec la forme du glyphe pour la clef et la boîte de la
+  suite de signes pour l'armure et le chiffrage ; s'il n'y a pas de signe
+  visible, la forme de la note auxiliaire est comparée à la barre de fin
+  (`TLayout::updateBarlineShape`, hauteur de portée, bord gauche à la fin du
+  contenu), et le déficit éventuel décale les signes/barres suivants ou la
+  largeur de la mesure. Les paires note/note, note/hampe, hampe/hampe,
+  note/silence, etc. de même voix sont `NON_KERNING` ; les paires avec
+  `BAR_LINE`, `KEYSIG` ou `TIMESIG` sont `NON_KERNING` par
+  `isNeverKernable`, la note contre une clef de fin est
+  `KERN_UNTIL_RIGHT_EDGE`, et les parenthèses utilisent
   `NoteParenPaddingTable` (`parenBefore`/`parenAfter`) et les paires
-  ordinaires la table `PaddingTable` (0,35 sp note/accident, 0,33 sp
-  note/ligne, etc.), avec moyenne des magnitudes et plancher 0,1 sp.
-  L'accord de la note auxiliaire n'ayant pas de hampe, seule sa tête, son
-  altération, ses parenthèses et ses lignes supplémentaires entrent dans la
-  forme.
+  ordinaires la table `PaddingTable` (0,35 sp note/accident, 0,5 sp
+  note/silence, `noteBarDistance` note/barre, 0,8 sp note/clef, 0,75 sp
+  note/armure ou chiffrage, 1,65 sp silence/barre, `barAccidentalDistance`
+  parenthèse/barre avant, etc.), avec moyenne des magnitudes et plancher
+  0,1 sp. L'accord de la note auxiliaire n'ayant pas de hampe, seule sa tête,
+  son altération, ses parenthèses et ses lignes supplémentaires entrent dans
+  la forme.
 - **Skyline.** La parenthèse émise avant la construction des skylines utilise
   `curve_shape::boxes` (comme les liaisons) pour son empreinte verticale,
   au lieu de la boîte des contrôles ; la tête, l'altération et les lignes
@@ -8013,6 +8030,23 @@ Tests : `crates/scoretk-engrave/tests/trill_cue_note.rs`.
   poussée de 0,853 sp par rapport à notre sortie sans note auxiliaire) ;
   `layout_elements`, `moonlight`, `signe-ornements` et `changevisibility`
   (page 1, SVG par défaut) restent identiques octet pour octet avant/après.
+- **Variantes de fin de mesure.** Deux variantes temporaires de
+  `copypaste_parts.mscx` (trille sur la dernière note d'une mesure dont la clef de fin
+  est retirée pour que la barre suive immédiatement ; trille suivi d'un
+  silence) donnent, en
+  positions relatives à la tête principale et en sp :
+
+  | variante | élément | MuseScore 4.7.4 | nous | écart |
+  |---|---|---:|---:|---:|
+  | dernière note | tête auxiliaire | 2,1371 | 2,1348 | −0,0023 |
+  | dernière note | parenthèse droite (départ) | 3,4883 | 3,4854 | −0,0029 |
+  | dernière note | barre de fin (gauche) | 4,8804 | 4,8770 | −0,0035 |
+  | silence suivant | tête auxiliaire | 2,9464 | 2,9424 | −0,0040 |
+  | silence suivant | parenthèse droite (départ) | 4,2177 | 4,2129 | −0,0048 |
+  | silence suivant | silence (encre gauche) | 4,3456 | 4,2910 | −0,0546 |
+
+  Tous les écarts sont ≤ 0,055 sp (seuil 0,1 sp) ; la barre de fin n'est plus
+  chevauchée par la parenthèse et le silence suivant est repoussé.
 
 Limites :
 
@@ -8031,12 +8065,21 @@ Limites :
   déjà plus large que le padding interne (0,70 sp), donc le cas ne se
   présente pas sur les têtes prises en charge.
 - L'espacement exact de la forme de la note auxiliaire s'applique aux accords
-  du segment suivant (`staff_move == 0`, hors grâces) ; les silences et les
-  accords déplacés sur une autre portée ne sont pas comparés à cette forme
-  comme le ferait `Segment::staffShape`, et le placement contre les autres
-  accords du même segment reprend les formes locales des accords sans leurs
-  décalages de collision.
+  et silences du segment suivant (`staff_move == 0`, hors grâces) et au
+  premier signe de fin ou à la barre de fin ; les accords déplacés sur une
+  autre portée ne sont pas comparés à cette forme comme le ferait
+  `Segment::staffShape`, et le placement contre les autres accords du même
+  segment reprend les formes locales des accords sans leurs décalages de
+  collision. Pour un signe de fin déjà placé par le layout courant, la forme
+  de la note auxiliaire ne peut que l'éloigner davantage (`deficit > 0`) :
+  un signe déjà plus loin que le minimum C++ n'est pas rapproché, et
+  l'armure/le chiffrage de fin sont approchés par une boîte englobante.
+- La boîte du silence suit `RestLayout::fillShape` et son décalage de voix
+  naturel, mais ignore le déplacement vertical de collision, les silences
+  fusionnés et les silences `gap`/invisibles ; le décalage de voix est
+  estimé sur les événements connus au moment de l'espacement.
 - Les tests de `crates/scoretk-engrave/tests/trill_cue_note.rs` couvrent la
   tierce dessinée et la note suivante poussée, la seconde cachée en `Auto`,
-  `Off`, `On` sur une seconde et le signalement d'une note auxiliaire
-  absente.
+  `Off`, `On` sur une seconde, la barre de fin qui ne chevauche pas la
+  parenthèse, le silence suivant repoussé et le signalement d'une note
+  auxiliaire absente.

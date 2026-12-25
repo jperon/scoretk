@@ -40,9 +40,10 @@ use scoretk_smufl::{glyph, units_to_fixed};
 
 use crate::accidental_glyph::{self, AccidentalBracket};
 use crate::accidentals::{glyph_box, Rect};
-use crate::atoms::{ChordAtom, NoteAtom};
+use crate::atoms::{Atom, AtomKind, ChordAtom, NoteAtom};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::grace::{intrinsic_mag, ledger_lines, push_glyph, push_path, scaled};
+use crate::header_layout::HeaderStyle;
 use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, LEDGER_EXTENSION, LEDGER_WIDTH, SP, STEM_WIDTH};
 
 /// `smallNoteMag` (`styledef.cpp:472`), in 1/1024: the cue chord is small
@@ -59,8 +60,11 @@ pub(crate) enum ShapeKind {
     Ledger,
     Stem,
     Parenthesis,
-    #[allow(dead_code)] // padding-table row kept for rests built elsewhere
     Rest,
+    BarLine,
+    Clef,
+    KeySig,
+    TimeSig,
 }
 
 /// One rectangle of a chord shape, relative to its chord origin (x) and the
@@ -170,18 +174,6 @@ fn pow_f64(base: f64, exponent: f64) -> f64 {
         return 0.0;
     }
     exp_f64(exponent * ln_f64(base))
-}
-
-fn sin_f64(x: f64) -> f64 {
-    // Input is in [0, pi/2].
-    let x2 = x * x;
-    let mut term = x;
-    let mut sum = x;
-    for k in 1..=6 {
-        term *= -x2 / f64::from(2 * k * (2 * k + 1));
-        sum += term;
-    }
-    sum
 }
 
 fn round_i32(value: f64) -> i32 {
@@ -375,7 +367,7 @@ fn parenthesis_shape(
     let approx_center = 2 * mid_thickness;
     for i in 1..=nb {
         let angle = core::f64::consts::FRAC_PI_2 * f64::from(i) / f64::from(nb);
-        let s = sin_f64(angle);
+        let s = crate::rehearsal_mark::sin_cos(angle).0;
         let percent = s * s;
         let r = 1.0 - percent;
         let x = 3.0 * percent * r * f64::from(dir * shoulder);
@@ -444,19 +436,24 @@ fn internal_paren_padding(kind1: ShapeKind, kind2: ShapeKind) -> i32 {
             3 * SP / 10
         }
         ShapeKind::Parenthesis => SP,
-        ShapeKind::Rest => SP / 10,
+        _ => SP / 10,
     }
 }
 
 fn external_paren_padding(kind1: ShapeKind, kind2: ShapeKind, style: &StyleSettings) -> i32 {
     let acc_note = (style.accidental_note_distance_sp * f64::from(SP)) as i32;
     let min_note = (style.min_note_distance_sp * f64::from(SP)) as i32;
+    let bar_acc = (style.bar_accidental_distance_sp * f64::from(SP)) as i32;
+    let note_bar = (style.note_bar_distance_sp * f64::from(SP)) as i32;
     let paren_first = kind1 == ShapeKind::Parenthesis;
     let other = if paren_first { kind2 } else { kind1 };
     if paren_first {
         // `NoteParenPaddingTable::m_parenAfter` (`paddingtable.cpp:327-343`).
         match other {
             ShapeKind::Accidental => acc_note.max(35 * SP / 100),
+            ShapeKind::BarLine => note_bar,
+            ShapeKind::Clef => 8 * SP / 10,
+            ShapeKind::KeySig | ShapeKind::TimeSig => 75 * SP / 100,
             ShapeKind::Ledger => 35 * SP / 100,
             ShapeKind::Note => acc_note.max(35 * SP / 100),
             ShapeKind::Stem | ShapeKind::Rest => min_note,
@@ -466,11 +463,15 @@ fn external_paren_padding(kind1: ShapeKind, kind2: ShapeKind, style: &StyleSetti
         // `m_parenBefore` (`paddingtable.cpp:319-326`).
         match other {
             ShapeKind::Accidental => SP / 10,
+            ShapeKind::BarLine => bar_acc,
+            ShapeKind::Clef => 6 * SP / 10,
+            ShapeKind::KeySig => 16 * SP / 10,
             ShapeKind::Ledger => acc_note,
             ShapeKind::Note => 35 * SP / 100,
             ShapeKind::Stem => 35 * SP / 100,
             ShapeKind::Rest => 45 * SP / 100,
             ShapeKind::Parenthesis => min_note / 2,
+            ShapeKind::TimeSig => 8 * SP / 10,
         }
     }
 }
@@ -486,6 +487,7 @@ fn padding(
     use ShapeKind::*;
     let acc_note = (style.accidental_note_distance_sp * f64::from(SP)) as i32;
     let min_note = (style.min_note_distance_sp * f64::from(SP)) as i32;
+    let note_bar = (style.note_bar_distance_sp * f64::from(SP)) as i32;
     let ledger_len = LEDGER_EXTENSION;
     let base = if matches!(kind1, Parenthesis) || matches!(kind2, Parenthesis) {
         if same_chord {
@@ -495,12 +497,32 @@ fn padding(
         }
     } else {
         let note_acc = acc_note.max(35 * SP / 100);
+        let note_bar_ledger = (note_bar - ledger_len).max(SP / 4);
+        let note_clef = 8 * SP / 10;
+        let ledger_clef = (note_clef - ledger_len / 2).max(SP / 4);
+        let note_keysig = 75 * SP / 100;
+        let ledger_keysig = (note_keysig - ledger_len / 2).max(SP / 4);
         match (kind1, kind2) {
             (Note, Note) => SP / 10,
             (Note, Stem) | (Stem, Note) => min_note,
             (Note, Accidental) | (Accidental, Note) => note_acc,
             (Note, Ledger) | (Ledger, Note) => 35 * SP / 100,
             (Note, Rest) | (Rest, Note) => SP / 2,
+            (Note, BarLine) => note_bar,
+            (Stem, BarLine) => note_bar,
+            (Ledger, BarLine) => note_bar_ledger,
+            (Note, Clef) => note_clef,
+            (Stem, Clef) => note_clef,
+            (Ledger, Clef) => ledger_clef,
+            (Rest, Clef) => note_clef,
+            (Note, KeySig) => note_keysig,
+            (Stem, KeySig) => note_keysig,
+            (Ledger, KeySig) => ledger_keysig,
+            (Rest, KeySig) => 15 * SP / 10,
+            (Note, TimeSig) => note_keysig,
+            (Stem, TimeSig) => note_keysig,
+            (Ledger, TimeSig) => ledger_keysig,
+            (Rest, TimeSig) => 15 * SP / 10,
             (Ledger, Ledger) => SP / 4,
             (Ledger, Accidental) => acc_note.max(note_acc - ledger_len / 2),
             (Accidental, Ledger) => 18 * SP / 100,
@@ -522,6 +544,40 @@ fn padding(
 
 fn limited(kind: ShapeKind) -> bool {
     matches!(kind, ShapeKind::Note | ShapeKind::Stem | ShapeKind::Rest)
+}
+
+fn never_kernable(kind: ShapeKind) -> bool {
+    matches!(
+        kind,
+        ShapeKind::BarLine | ShapeKind::KeySig | ShapeKind::TimeSig
+    )
+}
+
+fn always_kernable(kind: ShapeKind) -> bool {
+    kind == ShapeKind::Parenthesis
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kern {
+    Kerning,
+    NonKerning,
+    UntilRightEdge,
+}
+
+fn kerning(kind1: ShapeKind, kind2: ShapeKind, same_voice: bool) -> Kern {
+    if same_voice && limited(kind1) && limited(kind2) {
+        return Kern::NonKerning;
+    }
+    if (never_kernable(kind1) || never_kernable(kind2))
+        && !(always_kernable(kind1) || always_kernable(kind2))
+    {
+        return Kern::NonKerning;
+    }
+    match kind1 {
+        ShapeKind::Note if kind2 == ShapeKind::Clef => Kern::UntilRightEdge,
+        ShapeKind::Parenthesis if kind2 == ShapeKind::BarLine => Kern::NonKerning,
+        _ => Kern::Kerning,
+    }
 }
 
 fn vertical_clearance(kind1: ShapeKind, kind2: ShapeKind) -> i32 {
@@ -571,9 +627,14 @@ pub(crate) fn min_horizontal_distance(
             );
             let mut pad = padding(r1.kind, r2.kind, r1.mag, r2.mag, same_chord, style);
             pad = pad.max(absolute_min);
-            let non_kerning = r1.voice == r2.voice && limited(r1.kind) && limited(r2.kind);
-            if non_kerning || intersection {
-                let distance = r1.rect.right - r2.rect.left + pad;
+            let kern = kerning(r1.kind, r2.kind, r1.voice == r2.voice);
+            let distance = match kern {
+                Kern::NonKerning => Some(r1.rect.right - r2.rect.left + pad),
+                Kern::UntilRightEdge if !intersection => Some(r1.rect.right - r2.rect.left),
+                _ if intersection => Some(r1.rect.right - r2.rect.left + pad),
+                _ => None,
+            };
+            if let Some(distance) = distance {
                 result = Some(result.map_or(distance, |value: i32| value.max(distance)));
             }
         }
@@ -727,6 +788,182 @@ pub(crate) fn layout_cue(
         accidental_x,
         parens,
         x: 0,
+    }
+}
+
+/// Ink boxes of a rest as horizontal spacing sees it (`Rest::shape()` /
+/// `RestLayout::fillShape`, `restlayout.cpp:652-672`), relative to the staff
+/// top and the rest segment's origin.
+pub(crate) fn rest_shape(event: &Atom, offset_voices: bool, voice: u8) -> Vec<Shape> {
+    crate::rests::shape_boxes(event, 0, 0, offset_voices)
+        .into_iter()
+        .map(|(x0, y0, x1, y1)| Shape {
+            kind: ShapeKind::Rest,
+            rect: Rect {
+                left: x0,
+                top: y0,
+                right: x1,
+                bottom: y1,
+            },
+            mag: 1024,
+            voice,
+        })
+        .collect()
+}
+
+/// The bar line at the end of a measure (`TLayout::updateBarlineShape`,
+/// `tlayout.cpp:1143-1188`): its left edge is the measure content end and it
+/// spans the staff height. A non-zero width keeps `ShapeElement::isNull`
+/// false; only its left edge and height enter `minHorizontalDistance`.
+pub(crate) fn barline_shape(width: i32) -> Vec<Shape> {
+    vec![Shape {
+        kind: ShapeKind::BarLine,
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: width.max(1),
+            bottom: 4 * SP,
+        },
+        mag: 1024,
+        voice: 0,
+    }]
+}
+
+fn time_sig_digit_name(value: u8) -> &'static str {
+    match value {
+        0 => "timeSig0",
+        1 => "timeSig1",
+        2 => "timeSig2",
+        3 => "timeSig3",
+        4 => "timeSig4",
+        5 => "timeSig5",
+        6 => "timeSig6",
+        7 => "timeSig7",
+        8 => "timeSig8",
+        _ => "timeSig9",
+    }
+}
+
+fn decimal_digits(mut value: u32) -> Vec<u8> {
+    if value == 0 {
+        return vec![0];
+    }
+    let mut digits = Vec::new();
+    while value > 0 {
+        digits.push((value % 10) as u8);
+        value /= 10;
+    }
+    digits.reverse();
+    digits
+}
+
+fn glyph_advance(name: &str) -> i32 {
+    glyph(name).map_or(SP, |item| units_to_fixed(item.advance))
+}
+
+/// Shape of a trailing clef, key signature or time signature at `origin_x`
+/// relative to its segment origin (`Segment::createShape`, `segment.cpp:
+/// 2581-2633`, plus the glyph layouts used by `place_event`). A single
+/// bounding rectangle is enough for `minHorizontalDistance`: only its left
+/// edge and vertical interval enter the pair loop.
+pub(crate) fn sign_shape(event: &Atom, origin_x: i32, style: &StyleSettings) -> Vec<Shape> {
+    let push = |kind: ShapeKind, rect: Rect, mag: i32| {
+        vec![Shape {
+            kind,
+            rect,
+            mag,
+            voice: 0,
+        }]
+    };
+    match event.kind {
+        AtomKind::Clef { name, clef, small } => {
+            let mag = crate::courtesy::clef_mag(small);
+            let rect = scaled_rect(glyph_box(name), mag)
+                .moved(origin_x, crate::clef::origin_offset(clef, SP));
+            push(ShapeKind::Clef, rect, mag)
+        }
+        AtomKind::KeySig {
+            fifths,
+            prev_fifths,
+            naturals,
+            clef,
+        } => {
+            let header = HeaderStyle::from_style(style);
+            let run = header.key_layout(fifths, prev_fifths, naturals, clef);
+            let mut bounds: Option<Rect> = None;
+            for symbol in &run.symbols {
+                let rect =
+                    glyph_box(symbol.glyph).moved(origin_x + symbol.x, symbol.line * HALF_SP);
+                bounds = Some(match bounds {
+                    Some(b) => Rect {
+                        left: b.left.min(rect.left),
+                        top: b.top.min(rect.top),
+                        right: b.right.max(rect.right),
+                        bottom: b.bottom.max(rect.bottom),
+                    },
+                    None => rect,
+                });
+            }
+            bounds.map_or_else(Vec::new, |rect| push(ShapeKind::KeySig, rect, 1024))
+        }
+        AtomKind::TimeSig {
+            numerator,
+            denominator,
+            time_type,
+        } => {
+            if !matches!(time_type, scoretk_core::model::TimeSigType::Normal) {
+                let width = crate::layout::time_sig_ink_width(crate::courtesy::StartTime {
+                    numerator,
+                    denominator,
+                    time_type,
+                    show_courtesy: true,
+                });
+                return push(
+                    ShapeKind::TimeSig,
+                    Rect {
+                        left: origin_x,
+                        top: SP / 2,
+                        right: origin_x + width.max(1),
+                        bottom: 7 * SP / 2,
+                    },
+                    1024,
+                );
+            }
+            let left = crate::header_layout::time_sig_left(time_type, numerator, denominator);
+            let base_x = origin_x - left;
+            let (num_w, num_h) = crate::layout::time_sig_rect(u32::from(numerator));
+            let (den_w, den_h) = crate::layout::time_sig_rect(u32::from(denominator));
+            let middle = 2 * SP;
+            let (num_x, den_x) = if num_w >= den_w {
+                (0, (num_w - den_w) / 2)
+            } else {
+                ((den_w - num_w) / 2, 0)
+            };
+            let num_y = middle - num_h / 2;
+            let den_y = middle + den_h / 2;
+            let mut bounds: Option<Rect> = None;
+            let add_run = |value: u32, start_x: i32, run_y: i32, bounds: &mut Option<Rect>| {
+                let mut pen = base_x + start_x;
+                for digit in decimal_digits(value) {
+                    let name = time_sig_digit_name(digit);
+                    let rect = glyph_box(name).moved(pen, run_y);
+                    *bounds = Some(match *bounds {
+                        Some(b) => Rect {
+                            left: b.left.min(rect.left),
+                            top: b.top.min(rect.top),
+                            right: b.right.max(rect.right),
+                            bottom: b.bottom.max(rect.bottom),
+                        },
+                        None => rect,
+                    });
+                    pen += glyph_advance(name);
+                }
+            };
+            add_run(u32::from(numerator), num_x, num_y, &mut bounds);
+            add_run(u32::from(denominator), den_x, den_y, &mut bounds);
+            bounds.map_or_else(Vec::new, |rect| push(ShapeKind::TimeSig, rect, 1024))
+        }
+        _ => Vec::new(),
     }
 }
 

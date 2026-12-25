@@ -46,20 +46,28 @@ fn sharp_cue() -> TrillCueNote {
     }
 }
 
-/// Four quarter notes in 4/4, with an optional trill from the first to the
-/// second note.
-fn score(trill: Option<Trill>) -> Score {
+/// Four quarter notes (or one rest) in 4/4, with an optional trill.
+fn score_with(
+    trill: Option<Trill>,
+    start: Fraction,
+    end: Fraction,
+    rest_beat: Option<usize>,
+) -> Score {
     let mut score = Score::new();
     let part = score.add_part(Part::new("Piano", "Pno."));
     score.add_staff_with(part, Staff::new(part));
     let mut measure = Measure::new(0, Fraction::new(0, 1), Fraction::new(1, 1));
-    for beat in 0..4 {
-        let mut chord = Chord::default();
-        let note = score.add_note(Note::new(71, 19));
-        chord.notes.push(note);
+    for beat in 0usize..4 {
         let mut rest = ChordRest::chord(Duration::quarter());
-        rest.kind = ChordRestKind::Chord(chord);
-        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(beat, 4), 1);
+        if rest_beat == Some(beat) {
+            rest.kind = ChordRestKind::Rest(scoretk_core::model::Rest::default());
+        } else {
+            let mut chord = Chord::default();
+            let note = score.add_note(Note::new(71, 19));
+            chord.notes.push(note);
+            rest.kind = ChordRestKind::Chord(chord);
+        }
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(beat as i64, 4), 1);
         segment.set_element(Track::from_raw(0), SegmentItem::ChordRest(rest));
         measure.add_segment(segment);
     }
@@ -68,13 +76,19 @@ fn score(trill: Option<Trill>) -> Score {
         let track = Track::from_raw(0);
         let mut spanner = Spanner::new(
             SpannerType::Trill,
-            SpannerAnchor::new(Fraction::new(0, 1), track),
-            SpannerAnchor::new(Fraction::new(1, 4), track),
+            SpannerAnchor::new(start, track),
+            SpannerAnchor::new(end, track),
         );
         spanner.notation = Some(SpannerNotation::Trill(trill));
         score.add_spanner(spanner);
     }
     score
+}
+
+/// Four quarter notes in 4/4, with an optional trill from the first to the
+/// second note.
+fn score(trill: Option<Trill>) -> Score {
+    score_with(trill, Fraction::new(0, 1), Fraction::new(1, 4), None)
 }
 
 fn page(score: &Score) -> DisplayList {
@@ -226,5 +240,68 @@ fn a_missing_cue_chord_is_reported_not_invented() {
             .any(|loss| loss.item == "trill-cue-note"),
         "{:?}",
         report.losses
+    );
+}
+#[test]
+fn an_end_bar_line_keeps_clear_of_the_cue_parenthesis() {
+    let score = score_with(
+        Some(trill(Some(ornament(
+            TrillCueNoteShow::Auto,
+            Some(sharp_cue()),
+            "third,major",
+        )))),
+        Fraction::new(3, 4),
+        Fraction::new(1, 1),
+        None,
+    );
+    let page = page(&score);
+    let parens = bounds(&page, ItemKind::Parenthesis);
+    assert_eq!(parens.len(), 2, "the cue parentheses are drawn");
+    let paren_right = parens.iter().map(|b| b.2).max().unwrap();
+    let bar_left = bounds(&page, ItemKind::BarLine)
+        .into_iter()
+        .map(|b| b.0)
+        .min()
+        .expect("end bar line");
+    assert!(
+        bar_left > paren_right,
+        "bar line {bar_left} must not overlap the cue parenthesis right edge {paren_right}"
+    );
+}
+
+#[test]
+fn a_following_rest_is_pushed_by_the_cue_note() {
+    let visible = page(&score_with(
+        Some(trill(Some(ornament(
+            TrillCueNoteShow::Auto,
+            Some(sharp_cue()),
+            "third,major",
+        )))),
+        Fraction::new(0, 1),
+        Fraction::new(1, 4),
+        Some(1),
+    ));
+    let hidden = page(&score_with(
+        Some(trill(Some(ornament(
+            TrillCueNoteShow::Off,
+            None,
+            "third,major",
+        )))),
+        Fraction::new(0, 1),
+        Fraction::new(1, 4),
+        Some(1),
+    ));
+    let rest_x = |list: &DisplayList| {
+        bounds(list, ItemKind::Rest)
+            .into_iter()
+            .map(|b| b.0)
+            .min()
+            .expect("following rest")
+    };
+    assert!(
+        rest_x(&visible) > rest_x(&hidden),
+        "rest {} must move right of {}",
+        rest_x(&visible),
+        rest_x(&hidden)
     );
 }

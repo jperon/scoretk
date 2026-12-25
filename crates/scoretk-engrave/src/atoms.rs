@@ -5343,21 +5343,37 @@ fn compute_staff(
                 // A cue note is part of its segment's shape
                 // (`dom/segment.cpp:2741-2756`, `ChordLayout::fillShape`).
                 if !last_cue_shapes.is_empty() {
-                    let current_shape: Vec<crate::trill_cue_note::Shape> = events[segment_start..]
-                        .iter()
-                        .filter_map(|event| {
-                            let chord = event.chord.as_ref()?;
-                            (!event.grace && event.staff_move == 0).then(|| {
-                                crate::trill_cue_note::chord_shape(
-                                    chord,
-                                    event.voice as u8,
-                                    style,
-                                    bracketed_accidental_padding,
-                                )
-                            })
-                        })
-                        .flatten()
-                        .collect();
+                    let offset_flags = crate::rests::plan_voice_offsets(
+                        &events
+                            .iter()
+                            .enumerate()
+                            .map(|(index, event)| (index as i32, event))
+                            .collect::<Vec<_>>(),
+                    );
+                    let mut current_shape: Vec<crate::trill_cue_note::Shape> = Vec::new();
+                    for (index, event) in events[segment_start..].iter().enumerate() {
+                        if event.grace || event.staff_move != 0 {
+                            continue;
+                        }
+                        if let Some(chord) = event.chord.as_ref() {
+                            current_shape.extend(crate::trill_cue_note::chord_shape(
+                                chord,
+                                event.voice as u8,
+                                style,
+                                bracketed_accidental_padding,
+                            ));
+                        } else if matches!(event.kind, AtomKind::Rest { .. }) {
+                            let offset_voices = offset_flags
+                                .get(segment_start + index)
+                                .copied()
+                                .unwrap_or(event.voice > 0);
+                            current_shape.extend(crate::trill_cue_note::rest_shape(
+                                event,
+                                offset_voices,
+                                event.voice as u8,
+                            ));
+                        }
+                    }
                     if !current_shape.is_empty() {
                         for (last_seg, last_x, profile) in &last_cue_shapes {
                             if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
@@ -6294,6 +6310,100 @@ fn compute_staff(
         // two consecutive labels, and it must use the em the page draws.
         if let Some((label_x, width)) = measure_harmony {
             x = x.max(label_x + width + metrics.harmony_distance);
+        }
+        // At the end of a measure, a cue note on the last chord/rest faces
+        // the next segment: a trailing clef/key/time signature when one is
+        // drawn, or the end bar line (`HorizontalSpacing::minHorizontalDistance`,
+        // `horizontalspacing.cpp:1216-1283`; `paddingtable.cpp`).
+        if !last_cue_shapes.is_empty() {
+            let pending = core::mem::take(&mut last_cue_shapes);
+            for (cue_seg, cue_x, profile) in pending {
+                let cue_base = segment_bases
+                    .get(usize::from(cue_seg))
+                    .copied()
+                    .unwrap_or(cue_x);
+                let cue_shift = cue_x - cue_base;
+                let mut left_rel: Vec<crate::trill_cue_note::Shape> = profile;
+                for shape in &mut left_rel {
+                    shape.rect = shape.rect.moved(cue_shift, 0);
+                }
+                let mut target: Option<(u16, usize)> = None;
+                for (index, event) in events.iter().enumerate() {
+                    if event.segment == u16::MAX || event.segment <= cue_seg {
+                        continue;
+                    }
+                    if !matches!(
+                        event.kind,
+                        AtomKind::Clef { .. } | AtomKind::KeySig { .. } | AtomKind::TimeSig { .. }
+                    ) {
+                        continue;
+                    }
+                    if target.is_none_or(|(segment, _)| event.segment < segment) {
+                        target = Some((event.segment, index));
+                    }
+                }
+                if let Some((target_seg, target_index)) = target {
+                    let target_base = segment_bases
+                        .get(usize::from(target_seg))
+                        .copied()
+                        .unwrap_or(x);
+                    let sign = crate::trill_cue_note::sign_shape(
+                        &events[target_index],
+                        events[target_index].x - target_base,
+                        style,
+                    );
+                    if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
+                        &left_rel, &sign, false, style,
+                    ) {
+                        let have = target_base - cue_base;
+                        let deficit = needed - have;
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x + text_extra,
+                            cue_seg,
+                            target_seg,
+                            needed,
+                        );
+                        if deficit > 0 {
+                            for base in segment_bases.iter_mut().skip(usize::from(target_seg)) {
+                                *base += deficit;
+                            }
+                            for event in &mut events {
+                                if event.segment != u16::MAX && event.segment >= target_seg {
+                                    event.x += deficit;
+                                }
+                            }
+                            for direction in &mut directions {
+                                if direction.segment >= target_seg && direction.measure == ordinal {
+                                    direction.x += deficit;
+                                }
+                            }
+                            x += deficit;
+                        }
+                    }
+                } else {
+                    let bar_width = crate::barline_width::width(BarCode(1), &bar_style).max(1);
+                    let barline = crate::trill_cue_note::barline_shape(bar_width);
+                    if let Some(needed) = crate::trill_cue_note::min_horizontal_distance(
+                        &left_rel, &barline, false, style,
+                    ) {
+                        let have = (x + text_extra) - cue_x;
+                        let deficit = needed - have;
+                        reserve_minimum(
+                            &mut segment_minima,
+                            &segment_bases,
+                            x + text_extra,
+                            cue_seg,
+                            segment_bases.len() as u16,
+                            needed,
+                        );
+                        if deficit > 0 {
+                            x += deficit;
+                        }
+                    }
+                }
+            }
         }
 
         // An MMRest ends with the bar line of its last underlying measure
