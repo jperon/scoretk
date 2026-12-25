@@ -148,10 +148,12 @@ pub struct ChordAtom {
 pub struct TupletAtom {
     /// Index in `Score::tuplets`: identity shared by every element.
     pub id: usize,
-    /// `Tuplet::ratio()` numerator and denominator, e.g. `3/2` for a triplet
-    /// (`dom/tuplet.h:39-43`). The number shows the numerator
-    /// (`SHOW_NUMBER`) or `numerator:denominator` (`SHOW_RELATION`),
-    /// `tupletlayout.cpp:186-188`.
+    /// `Tuplet::ratio()` numerator and denominator as MuseScore keeps them:
+    /// the raw `<actualNotes>`/`<normalNotes>` numbers, not reduced
+    /// (`dom/tuplet.cpp:590-592`, `types/fraction.h:54-60`: `setNumerator` and
+    /// `setDenominator` do not reduce; `dom/tuplet.cpp:626-630`). The number
+    /// shows the numerator (`SHOW_NUMBER`) or `numerator:denominator`
+    /// (`SHOW_RELATION`), `tupletlayout.cpp:186-188`.
     pub ratio_num: i64,
     pub ratio_den: i64,
     /// `TupletNumberType`: number, ratio or nothing (`dom/tuplet.h:32-35`).
@@ -683,6 +685,7 @@ impl Default for MeasureAtom {
             spring: 0,
             events: Vec::new(),
             start_bar: BarCode(0),
+            begin_bar: BarCode(0),
             end_bar: BarCode(0),
             start_bar_span: crate::barline_types::BarSpan::FULL,
             end_bar_span: crate::barline_types::BarSpan::FULL,
@@ -800,6 +803,9 @@ pub struct MeasureAtom {
     pub spring: i32,
     pub events: Vec<Atom>,
     pub start_bar: BarCode,
+    /// Explicit `SegmentType::BeginBarLine` bar line of the measure, if any
+    /// (`read_bar_line` `read4xx`/`read302`, `measurelayout.cpp:2843-2884`).
+    pub begin_bar: BarCode,
     pub end_bar: BarCode,
     /// Vertical extent of the start/end bar line (`tlayout.cpp:1060-1062`).
     pub start_bar_span: crate::barline_types::BarSpan,
@@ -2961,8 +2967,11 @@ fn tuplet_atom(score: &Score, id: TupletId) -> TupletAtom {
     let tuplet = score.tuplet(id);
     TupletAtom {
         id: id.index(),
-        ratio_num: tuplet.ratio.numerator(),
-        ratio_den: tuplet.ratio.denominator(),
+        // `Tuplet::ratio()` is `m_ratio`, filled raw by `setNumerator`/
+        // `setDenominator` (`dom/tuplet.cpp:626-630`, `types/fraction.h:54-60`);
+        // both are read back raw (`dom/tuplet.cpp:590-592`), so 4:4 shows 4.
+        ratio_num: tuplet.actual_notes,
+        ratio_den: tuplet.normal_notes,
         number_type: tuplet.number_type,
         // `Tuplet::calcHasBracket` only trusts `bracketType` when it is not
         // `AUTO_BRACKET` (`dom/tuplet.cpp:206-209`).
@@ -6162,6 +6171,9 @@ fn compute_staff(
             &[SegmentType::StartRepeatBarLine, SegmentType::BeginBarLine],
         );
         let mut start_bar = bar_code(start_kind);
+        let begin_bar = bar_element(measure, staff_index, &[SegmentType::BeginBarLine])
+            .map(|bar| bar_code(bar.kind))
+            .unwrap_or(BarCode(0));
         let mut start_bar_span = crate::barline_types::span(start_kind, start_elem);
         let (mut end_bar, mut end_bar_span) = if mm_count > 1 || mm_rest_one {
             measure_end_bar(last, staff_index)
@@ -6192,6 +6204,7 @@ fn compute_staff(
             spring,
             events,
             start_bar,
+            begin_bar,
             end_bar,
             start_bar_span,
             end_bar_span,
@@ -8764,6 +8777,26 @@ mod tests {
             dense[0][0].segment_bases[2], sparse[0][0].segment_bases[1],
             "empty segments between two notes must not move the second note"
         );
+    }
+
+    #[test]
+    fn a_tuplet_atom_keeps_the_raw_actual_and_normal_notes() {
+        // `Tuplet::ratio()` holds the raw `<actualNotes>`/`<normalNotes>`
+        // (`dom/tuplet.cpp:590-592,626-630`; `types/fraction.h:54-60`):
+        // 4:4 must reach the layout as 4/4, not reduced to 1/1.
+        use scoretk_core::model::{Fraction, Tuplet};
+        let mut score = Score::new();
+        let mut tuplet = Tuplet::new(
+            Fraction::ONE,
+            Fraction::new(1, 8),
+            Fraction::ZERO,
+            Fraction::new(1, 2),
+        );
+        tuplet.actual_notes = 4;
+        tuplet.normal_notes = 4;
+        let id = score.add_tuplet(tuplet);
+        let atom = tuplet_atom(&score, id);
+        assert_eq!((atom.ratio_num, atom.ratio_den), (4, 4));
     }
 
     #[test]

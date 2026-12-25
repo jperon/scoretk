@@ -228,6 +228,9 @@ pub(crate) fn read_fingering(node: &Node) -> Option<Fingering> {
     if text.is_empty() {
         return None;
     }
+    // `TRead::read(Fingering*)` (`rw/read400/tread.cpp:2595-2602`) delegates to
+    // `readProperties(TextBase*)` (`:4283-4349`), which ends with
+    // `readItemProperties` (`:352-354`): `Pid::OFFSET` and `Pid::AUTOPLACE`.
     Some(Fingering {
         text,
         placement: node
@@ -235,6 +238,11 @@ pub(crate) fn read_fingering(node: &Node) -> Option<Fingering> {
             .map(|child| tables::placement(&child.trimmed_text())),
         visible: node
             .child("visible")
+            .and_then(Node::int_text)
+            .is_none_or(|value| value != 0),
+        offset: super::annotations::read_offset(node),
+        autoplace: node
+            .child("autoplace")
             .and_then(Node::int_text)
             .is_none_or(|value| value != 0),
     })

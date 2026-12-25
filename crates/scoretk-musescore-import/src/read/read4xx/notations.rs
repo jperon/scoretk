@@ -255,6 +255,9 @@ pub(crate) fn read_fingering(element: &Element) -> Option<Fingering> {
     if text.is_empty() {
         return None;
     }
+    // `TRead::read(Fingering*)` (`rw/read410/tread.cpp:2788-2795`) delegates to
+    // `readProperties(TextBase*)` (`:4482-4551`), which ends with
+    // `readItemProperties` (`:529-531`): `Pid::OFFSET` and `Pid::AUTOPLACE`.
     Some(Fingering {
         text: text.to_owned(),
         placement: element
@@ -262,6 +265,11 @@ pub(crate) fn read_fingering(element: &Element) -> Option<Fingering> {
             .map(|child| placement(Some(child))),
         visible: !element
             .child("visible")
+            .and_then(Element::int)
+            .is_some_and(|value| value == 0),
+        offset: super::annotation_offset(element),
+        autoplace: !element
+            .child("autoplace")
             .and_then(Element::int)
             .is_some_and(|value| value == 0),
     })

@@ -7653,6 +7653,186 @@ Limites :
 - Les autres usages de `THIN_BARLINE_WIDTH` (demi-décalages, décor) restent
   constants.
 
+## 120. N-olets 4:4 bruts et décalage `<offset>` des doigtés (fingoff, 2026-12-25)
+
+Règle (A) : le numéro d'un n-olet affiche les nombres bruts
+`<actualNotes>`/`<normalNotes>`, non réduits. `Tuplet::ratio()` est `m_ratio`
+rempli tel quel par `setNumerator`/`setDenominator`
+(`dom/tuplet.cpp:590-592,626-630` ; `types/fraction.h:54-60` ne réduit pas), et
+`TupletLayout::createNumber` écrit `ratio().numerator()` ou
+`numerator:denominator()` (`rendering/score/tupletlayout.cpp:186-188`). Le
+modèle porte déjà les nombres bruts (`Tuplet::actual_notes`/`normal_notes`) ;
+`atoms.rs::tuplet_atom` les recopie dans `TupletAtom::ratio_num`/`ratio_den`
+au lieu du ratio réduit. `voices.rs` n'en prend que le quotient pour
+`actualTicks`, inchangé. Source : `tlayout`/`tupletlayout.cpp` ci-dessus.
+Mesure : dans `voiceswitching` page 1, les quatre nombres 4:4 passent de « 1 »
+à « 4 » (les onze nombres 3:2 restent « 3 »). Tests :
+`atoms::tests::a_tuplet_atom_keeps_the_raw_actual_and_normal_notes`,
+`tuplet::tests::a_4_4_tuplet_shows_the_raw_numbers` ; `SHOW_RELATION` donne
+« 4:4 ».
+
+Règle (B) : le `<offset>` et `<autoplace>` d'un doigté sont lus, écrits et
+appliqués comme `TLayout::layoutFingering` (`rendering/score/tlayout.cpp:2239-2397`).
+Le modèle `Fingering` porte `offset: Option<UserOffset>` et `autoplace`
+(vrai par défaut) ; les lecteurs 3.x (`read302/notations.rs`, `read_fingering`
+portant `TRead::read(Fingering*)`, `rw/read400/tread.cpp:2595-2602` puis
+`readProperties(TextBase*)` `:4283-4349` et `readItemProperties` `:352-354`)
+et 4.x (`read4xx/notations.rs`, `rw/read410/tread.cpp:2788-2795`, `:4482-4551`,
+`:529-531`) réutilisent `read_offset`/`annotation_offset` et lisent
+`<autoplace>`. Aucune conversion 3.x propre au doigté dans `rw/read302/` ni
+`rw/compat/compatutils.cpp` (seuls les styles `fingeringAlign`/
+`fingeringPosition` y sont migrés). L'écriture (`write_fingering`,
+`rw/write/twrite.cpp:1428-1436,1320-1351,550-576`) écrit `<autoplace>0` s'il
+est faux et `<offset>` via `point_if_set` seulement s'il est présent et
+diffère du défaut nul (`writeProperty`, `:415-436`).
+
+Gravure (`fingerings.rs::place`) : en autoplace, la boîte comparée à la
+skyline est translatée par `item->pos()` = `ldata->pos() + m_offset`
+(`dom/engravingitem.h:680`), donc contient le décalage de l'utilisateur
+(`tlayout.cpp:2313-2316,2349-2352`), tandis que `diff` (`top`/`bottom`) emploie
+`ldata->pos().y()` sans le décalage (`:2330,2366`) ; le décalage
+s'ajoute enfin à la position dessinée. L'unité est l'espace de la portée
+(lecture `TRead::readProperty` multipliant par le spatium,
+`rw/read410/tread.cpp:475-489`) : `x` est mis à l'échelle du `mag` de la
+portée comme les autres décalages (`staff_len`), `y` est ajouté avant
+`scale_staff_range`. Avec `autoplace` faux, `ldata->pos()` reste à l'origine
+(`tlayout.cpp:2255-2256,2258,2392-2394`) : position de base = origine de la note +
+décalage, sans centrage `headWidth`, sans `tight` ni skyline. Les branches
+`offsetChanged`/`rebaseOffset`/`rebaseMinDistance` sont omises : elles ne
+servent qu'au glisser interactif (`dom/engravingitem.h:504`, remis à `NONE`
+en fin de layout, `tlayout.cpp:2396`).
+
+Mesures `voices.mscx` page 1, boîte d'encre du « 2 » relative à la première
+ligne de sa portée (en sp) : référence `voices-1.svg` haut +0,2855, bas
++1,3711, centre +0,8283 ; nous avant +5,5031 au centre, après haut +0,2612,
+bas +1,3950, centre +0,8281 (écart de centre 0,0002 sp, soit bien moins que
+0,1 sp). Contrôle sans `<offset>` : SVG de `layout_elements` et de
+`testExcludeInvisibleElements` page 1 identiques octet pour octet avant/après.
+Tests : `crates/scoretk-engrave/tests/fingerings.rs` (dont
+`a_user_offset_moves_the_fingering_by_staff_spaces`,
+`without_autoplace_a_fingering_uses_the_note_origin_and_its_offset`),
+`crates/scoretk-musescore-export/tests/fingering_offsets.rs`.
+
+Limites : les styles `LH_GUITAR_FINGERING`/`STRING_NUMBER` et leurs
+placements particuliers (`tlayout.cpp:2379-2387`) ne sont pas modélisés ;
+le décalage glissé à la souris (`offsetChanged`) n'est pas porté pas plus
+que `rebaseMinDistance` ; `<offset>` des doigtés n'est pas exporté en
+MusicXML/MIDI/LilyPond (inchangés par ce lot).
+
+## 121. Numéros de mesure : barre de référence, encre et hauteur (engrave-number-barline)
+
+Règle (`src/measure_number_barline.rs`, `src/measure_number.rs`) :
+
+- **Barre de référence** (`MeasureNumberLayout::refBarlineSegment`,
+  `measurenumberlayout.cpp:156-179`). Avec `measureNumberAlignToBarline` ou
+  `measureNumberHPlacement == LEFT` (recherche arrière, `:160-167`) : la
+  `BeginBarLine` active (générée au début d'un système ou après un cadre par
+  `createSystemBeginBarLine`, `measurelayout.cpp:2843-2884`, ou explicite dans
+  la mesure), sinon la `StartRepeatBarLine` de la mesure si elle est le premier
+  segment (pas d'en-tête de clef/armure/chiffrage avant elle), sinon la barre
+  finale de la mesure précédente **du même système** ; une barre finale
+  remplacée par la reprise initiale de la mesure suivante est désactivée
+  (`createEndBarLines`, `measurelayout.cpp:1654-1680`) et ne compte pas.
+  Sans `alignToBarline`, `HCENTER`/`RIGHT` recherchent vers l'avant depuis le
+  premier `ChordRest` (`:168-175`) : une barre interne de la mesure, sinon la
+  barre finale, ou la reprise initiale de la mesure suivante au même tick
+  quand la barre finale est désactivée. `BeginBarLine` et reprises sont à
+  l'origine de la mesure ; la barre finale précédente est à
+  `-(cadre avant + SharedMeasure.bar)` (elle inclut les points, vérifié par
+  `barline_width::width`). Les largeurs de `SharedMeasure.bar` sont celles du
+  dessin ; les fichiers 3.x gardent donc l'écart de largeur de barre déjà
+  connu (§100).
+- **Ancrage horizontal sur l'encre** (`measurenumberlayout.cpp:46-92`) : avec
+  `alignToBarline`, `posX = barre.pageX - mesure.pageX + (0, 1/2 ou 1) ×
+  largeur` ; sans barre de référence, `0`. Sans `alignToBarline`, `LEFT` avec
+  en-tête garde `firstNoteRestSegmentX` (approximé par le premier
+  accord/silence ou la fin d'en-tête, comme avant), sinon la barre de référence
+  ou `0` ; `HCENTER` garde `0.5 × (x1 + x2)` de `getMeasureStartEndPos` ;
+  `RIGHT` prend le bord droit de la barre de référence avant, sinon `x2`.
+  Ensuite le bord **d'encre** est décalé (`moveX(-bbox.left)`,
+  `-0.5 × (bbox.right + bbox.left)`, `-bbox.right`) : `ink_pen_x` calcule les
+  bornes d'encre Edwin avec la même fonte italique que le dessin. Les nombres
+  de mesure ne portent plus le décalage d'origine du texte ; les autres textes
+  ne changent pas.
+- **Collision avec une barre qui traverse les portées**
+  (`checkBarlineCollisions`, `measurenumberlayout.cpp:181-223`) : sauté pour
+  `HCENTER` ; pour un nombre au-dessus d'une portée, la barre considérée est
+  celle de la portée visible précédente, en dessous celle de sa portée ; la
+  condition exige une `BeginBarLine` ou `Staff::barLineSpan()` ; marge
+  `0.25 sp` (`:201`) : bord gauche de l'encre au moins à
+  `barre.pageX + largeur + 0.25 sp` (`LEFT`), bord droit au plus à
+  `barre.pageX - 0.25 sp` (sinon). Vérifié sur `on-all-staves` (piano) :
+  les numéros de la portée inférieure s'écartent de 0,43 sp.
+- **Hauteur** (`measurenumberlayout.cpp:119-154`, `style/textstyle.cpp:565-585`,
+  `textbase.cpp:2817-2860`) : `measureNumberPosAbove/Below` sont des
+  `Pid::OFFSET` de style, appliqués à la **ligne de base** du texte
+  (`TextStyleType::MEASURE_NUMBER`, `TextLayout::layoutBaseTextBase1` avec
+  `AlignV::BASELINE`). Au-dessus, la ligne de base est à
+  `staff_top + measureNumberPosAbove` (-2 sp par défaut, y compris en
+  3.02 où `legacy-style-defaults-v302.mss:769` `measureNumberPosAbove` est en
+  fait l'ancien `mmRestRangePosAbove` avant 4.4, `style/style.cpp:463-464` ;
+  le décalage mesure vient de `measureNumberOffset`, ligne 750) et la portée à
+  une ligne ajoute −2 sp. En dessous, le haut de l'encre reste à `staff_top +
+  staff_height + measureNumberPosBelow` (2 sp en v1–v3, 1 sp en v302
+  `legacy-style-defaults-v302.mss:770`, porté par `style_legacy.rs`), comme
+  avant. La constante
+  « calibrée » `-3 sp` de §87 est supprimée : la ligne de base de la
+  référence est bien à −2,000 sp (et le haut d'encre à ≈ −3,13 sp avec
+  l'italique Edwin).
+- **Limites** : `Autoplace::autoplaceMeasureElement`
+  (`systemlayout.cpp:1280-1287`, `autoplace.cpp:128-200`) n'est toujours pas
+  porté : le dernier numéro de `repeat66` qui chevauche une volta reste
+  0,72 sp trop bas. Les polices de texte historiques (FreeSerif des styles
+  1.x–3.01) ne sont pas embarquées : les nombres restent en Edwin, d'où
+  l'écart de largeur des nombres à deux chiffres (`moonlight` « 11 ») et le
+  demi-écart correspondant. Les largeurs de barres 3.x gardent les constantes
+  SMuFL du dessin (§100) ; l'écart de position des reprises 3.x se reporte
+  sur le numéro centré (repeat01 mesure 2 : 0,18 sp). Une barre `BeginBarLine`
+  générée est modélisée par `decor::initial_barline_drawn` ; une barre
+  `BeginBarLine` explicite est portée par `MeasureAtom::begin_bar`.
+
+Mesures (sp, depuis le début de la portée et la première ligne ; x = bord
+gauche de l'encre ; y haut = haut de l'encre, y base = bas de l'encre/ligne de
+base ; référence 4.7.4 / avant / après) :
+
+| Fichier | N° | x réf / av / apr | y haut réf / av / apr | y base réf / av / apr |
+| --- | --- | --- | --- | --- |
+| repeat66 | 1 | 0.008 / 0.086 / 0.007 | -3.130 / -3.011 / -3.137 | -2.000 / -1.881 / -2.007 |
+| repeat66 | 2 | 23.715 / 23.762 / 23.816 | -3.124 / -2.995 / -3.121 | -2.000 / -1.874 / -2.000 |
+| repeat66 | 3 | 42.640 / 42.832 / 42.654 | -3.124 / -2.999 / -3.125 | -1.976 / -1.853 / -1.979 |
+| repeat66 | 4 | 59.857 / 60.050 / 59.882 | -3.130 / -3.007 / -3.133 | -2.000 / -1.878 / -2.004 |
+| repeat66 | 5 | 77.067 / 79.003 / 77.111 | -3.867 / -3.001 / -3.127 | -2.719 / -1.854 / -1.980 |
+| repeat66 (2e système) | 1 | 0.008 / 0.086 / 0.007 | -3.130 / -3.011 / -3.137 | -2.000 / -1.881 / -2.007 |
+| repeat66 (2e système) | 2 | 21.945 / 21.954 / 22.009 | -3.124 / -2.995 / -3.121 | -2.000 / -1.874 / -2.000 |
+| repeat66 (2e système) | 3 | 41.313 / 41.524 / 41.347 | -3.124 / -2.999 / -3.125 | -1.976 / -1.853 / -1.979 |
+| repeat66 (2e système) | 4 | 58.972 / 59.146 / 58.978 | -3.130 / -3.007 / -3.133 | -2.000 / -1.878 / -2.004 |
+| repeat66 (2e système) | 5 | 76.624 / 78.503 / 76.611 | -3.867 / -3.001 / -3.127 | -2.719 / -1.854 / -1.980 |
+| repeat01 | 1 | -0.223 / -0.284 / -0.317 | -3.087 / -3.001 / -3.136 | -2.000 / -1.872 / -2.006 |
+| repeat01 | 2 | 23.369 / 22.593 / 23.548 | -3.085 / -2.997 / -3.131 | -2.000 / -1.863 / -1.998 |
+| repeat01 | 3 | 40.423 / 40.576 / 40.499 | -3.087 / -2.999 / -3.133 | -1.977 / -1.834 / -1.969 |
+| repeat01 | 4 | 57.364 / 58.346 / 57.402 | -3.087 / -2.998 / -3.132 | -2.000 / -1.870 / -2.004 |
+| repeat01 | 5 | 74.411 / 74.367 / 74.284 | -3.106 / -3.000 / -3.134 | -1.977 / -1.838 / -1.973 |
+| repeat01 | 6 | 90.237 / 90.449 / 90.357 | -3.100 / -2.999 / -3.133 | -1.977 / -1.842 / -1.977 |
+| beamStemDir | 9 | 0.011 / 0.015 / 0.004 | -3.133 / -2.998 / -3.132 | -1.976 / -1.841 / -1.976 |
+| beamStemDir | 19 | 0.008 / 0.088 / 0.008 | -3.139 / -3.012 / -3.147 | -1.976 / -1.841 / -1.976 |
+| beamStemDir | 29 | 0.004 / -0.060 / -0.004 | -3.132 / -2.998 / -3.132 | -1.975 / -1.841 / -1.976 |
+| testNoteheads2 | 11 | 0.008 / 0.088 / 0.008 | -3.139 / -3.012 / -3.147 | -2.000 / -1.874 / -2.008 |
+| moonlight | 3 | -0.237 / -0.378 / -0.275 | -3.089 / -2.999 / -3.133 | -1.977 / -1.834 / -1.969 |
+| moonlight | 4 | -0.293 / -0.402 / -0.312 | -3.089 / -2.998 / -3.132 | -2.000 / -1.870 / -2.004 |
+| moonlight | 7 | -0.267 / -0.355 / -0.274 | -3.066 / -3.000 / -3.134 | -1.987 / -1.848 / -1.983 |
+| moonlight | 8 | -0.229 / -0.383 / -0.291 | -3.092 / -2.999 / -3.133 | -1.977 / -1.844 / -1.979 |
+| moonlight | 11 | -0.553 / -0.732 / -0.675 | -3.089 / -3.001 / -3.136 | -2.001 / -1.872 / -2.006 |
+
+Écarts résiduels après (x, en sp) : ≤ 0,07 sur tous les témoins sauf
+repeat66 mesure 2 (+0,101, position de la reprise initiale préexistante),
+repeat01 mesure 2 (+0,179, largeur/position de reprise 3.x préexistante) et
+moonlight « 11 » (−0,122, largeur de deux chiffres FreeSerif vs Edwin). En
+hauteur, tous les nombres sans autoplace sont à ±0,008 sp ; repeat66 « 5 »
+reste à +0,74 sp (volta, autoplace non porté). Tests unitaires :
+`measure_number_barline.rs` (barre de référence arrière/avant, ancrage
+d'encre, collision sur portée à barre traversante) ; `measure_number_style.rs`
+et les tests de `layout.rs` inchangés.
+
 ## 123. Lignes d'accord : chutes, montées, plops et scoops (engrave-chord-lines)
 
 Règle, source `tlayout.cpp:1511-1620` (`TLayout::layoutChordLine`),

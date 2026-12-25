@@ -35,13 +35,17 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use scoretk_core::model::{AlignH, MeasureNumberMode, MeasureNumberPlacement};
+use scoretk_core::model::{MeasureNumberMode, MeasureNumberPlacement};
 
 use crate::atoms::{Atom, AtomKind, MeasureAtom};
 use crate::breaking::SystemPlan;
 use crate::display::{DisplayList, ItemKind};
 use crate::layout::{
-    measure_header_end, place_text_kind_styled, shared_event_x, PageSpec, SharedMeasure,
+    measure_header_end, place_text_kind_styled, shared_event_x, text_cap_height, PageSpec,
+    SharedMeasure,
+};
+use crate::measure_number_barline::{
+    backward_ref_barline, clear_barline, forward_ref_barline, ink_pen_x, RefBarline,
 };
 use crate::staffs::StaffInfo;
 use crate::style::{MEASURE_NUMBER_FONT_SIZE, SP, STAFF_HEIGHT};
@@ -134,6 +138,9 @@ pub(crate) struct MeasureNumberLayout<'a> {
     pub visible: &'a [usize],
     pub left: i32,
     pub sy: i32,
+    /// Left edge of the start-repeat bar line that opens the system, when it
+    /// has one (`start_repeat.rs` / `layout.rs`'s `common_start_repeat`).
+    pub start_repeat_left: Option<i32>,
 }
 
 /// Places the measure numbers of one system. Called before the staves so they
@@ -146,11 +153,8 @@ pub(crate) fn place_system(out: &mut DisplayList, ctx: &MeasureNumberLayout<'_>)
         MEASURE_NUMBER_FONT_SIZE,
         spec.measure_number_font_spatium_dependent,
     );
-    let align = match spec.measure_number_h_placement {
-        AlignH::Left => 0,
-        AlignH::HCenter => 1,
-        AlignH::Right | AlignH::Justify => 2,
-    };
+    let h_placement = spec.measure_number_h_placement;
+    let initial_barline = crate::decor::initial_barline_drawn(ctx.staffs, ctx.visible);
     let mut measure_x = ctx.left;
     for (mi, grid) in ctx.grids.iter().enumerate() {
         // Room of the horizontal frames before the measure.
@@ -161,40 +165,61 @@ pub(crate) fn place_system(out: &mut DisplayList, ctx: &MeasureNumberLayout<'_>)
         };
         if should_show(atom, index, ctx.atoms, spec, ctx.system.first) {
             let label = format!("{}", atom.numbering.saturating_add(1));
-            let anchor = horizontal_anchor(atom, ctx, grid, measure_x);
+            let (anchor, collision_bar) =
+                horizontal_anchor(atom, ctx, mi, grid, measure_x, initial_barline);
             for (position, below) in target_staves(spec, ctx.visible) {
                 let staff_top =
                     ctx.sy + ctx.system.staff_offsets.get(position).copied().unwrap_or(0);
                 let info = ctx.visible.get(position).and_then(|&i| ctx.staffs.get(i));
                 let lines = info.map_or(5, |staff| staff.lines);
                 let staff_height = info.map_or(STAFF_HEIGHT, StaffInfo::height);
-                let y = if below {
-                    // `layoutMeasureNumberBase` (`measurenumberlayout.cpp:128-149`):
-                    // below, the baseline is at staff height plus the glyph
-                    // box and `measureNumberPosBelow` (2 sp). `lines == 1`
-                    // adds 2 spatia (`:132-136`).
-                    staff_top
+                let mut target = anchor;
+                clear_barline(
+                    &mut target,
+                    collision_bar.as_ref(),
+                    measure_x,
+                    h_placement,
+                    below,
+                    position,
+                    ctx.staffs,
+                    ctx.visible,
+                );
+                let baseline = if below {
+                    // `layoutMeasureNumberBase` (`measurenumberlayout.cpp:128-138`):
+                    // below, the text top is at staff height plus
+                    // `measureNumberPosBelow` (2 sp); `lines == 1` adds
+                    // 2 spatia (`:132-136`).
+                    let top = staff_top
                         + staff_height
                         + spec.measure_number_pos_below
-                        + if lines == 1 { 2 * SP } else { 0 }
+                        + if lines == 1 { 2 * SP } else { 0 };
+                    top + text_cap_height(&label, em, false)
                 } else {
-                    // Above, the baseline carries `measureNumberPosAbove`
-                    // (-2 sp); the engraver's calibrated top anchor is one
-                    // spatium higher, which keeps the existing default output
-                    // byte-identical (`-3 sp` at the default -2 sp).
-                    staff_top + spec.measure_number_pos_above - SP
-                        + if lines == 1 { -2 * SP } else { 0 }
+                    // `layoutMeasureNumberBase` (`:139-148`) with the
+                    // `OFFSET` style `measureNumberPosAbove`
+                    // (`textstyle.cpp:573`, `textbase.cpp:2845-2846`): the
+                    // baseline is at the staff top plus that offset (-2 sp by
+                    // default); `lines == 1` adds -2 spatia (`:143-145`).
+                    staff_top + spec.measure_number_pos_above + if lines == 1 { -2 * SP } else { 0 }
                 };
+                let pen_x = ink_pen_x(
+                    &label,
+                    em,
+                    spec.measure_number_font_italic,
+                    h_placement,
+                    target,
+                );
+                let top = baseline - text_cap_height(&label, em, false);
                 place_text_kind_styled(
                     out,
                     ItemKind::Text,
                     &label,
-                    anchor,
-                    y,
+                    pen_x,
+                    top,
                     em,
                     false,
                     spec.measure_number_font_italic,
-                    align,
+                    0,
                     1024,
                 );
             }
@@ -227,23 +252,19 @@ fn target_staves(spec: &PageSpec, visible: &[usize]) -> Vec<(usize, bool)> {
     }
 }
 
-/// Horizontal anchor in page coordinates (`measurenumberlayout.cpp:46-93`).
-///
-/// The explicit measure-start bar line that `refBarlineSegment` searches is
-/// not modelled in the atom grid, so its absence takes the C++ fallback
-/// (`setPosX(0)` when aligning to the bar line, the measure start/end pair of
-/// `getMeasureStartEndPos` otherwise).
+/// Horizontal ink anchor and reference bar line in page coordinates
+/// (`measurenumberlayout.cpp:46-93, 156-179`).
 fn horizontal_anchor(
     atom: &MeasureAtom,
     ctx: &MeasureNumberLayout<'_>,
+    mi: usize,
     grid: &SharedMeasure,
     measure_x: i32,
-) -> i32 {
+    initial_barline: bool,
+) -> (i32, Option<RefBarline>) {
     let spec = ctx.spec;
-    if spec.measure_number_align_to_barline {
-        return measure_x;
-    }
     let h = spec.measure_number_h_placement;
+    let index = ctx.system.first + mi;
     let events: Vec<(i32, &Atom)> = atom
         .events
         .iter()
@@ -277,40 +298,108 @@ fn horizontal_anchor(
                 AtomKind::Clef { .. } | AtomKind::KeySig { .. } | AtomKind::TimeSig { .. }
             )
         });
-    match h {
-        AlignH::Left => {
-            if has_header {
-                first_cr.map(|(x, _)| *x).unwrap_or_else(|| header_end)
-            } else {
-                measure_x
+
+    let previous = if mi > 0 {
+        ctx.grids.get(mi - 1).and_then(|previous_grid| {
+            ctx.atoms
+                .get(index - 1)
+                .map(|previous| (previous, previous_grid))
+        })
+    } else {
+        None
+    };
+    let start_repeat_left = if mi == 0 {
+        ctx.start_repeat_left.map(|left| left - measure_x)
+    } else {
+        None
+    };
+    let begin_active = (mi == 0 || grid.lead > 0) && initial_barline;
+    let backward = backward_ref_barline(
+        atom,
+        grid,
+        previous,
+        has_header,
+        begin_active,
+        start_repeat_left,
+        atom.begin_bar,
+    );
+    let next = if mi + 1 < ctx.system.count {
+        ctx.grids
+            .get(mi + 1)
+            .and_then(|next_grid| ctx.atoms.get(index + 1).map(|next| (next, next_grid)))
+    } else {
+        None
+    };
+    let first_cr_segment = first_cr.map(|(_, event)| event.segment);
+    let forward = forward_ref_barline(atom, grid, first_cr_segment, next);
+
+    let x2 = match first_cr {
+        Some((_, event)) => grid
+            .xs
+            .get(usize::from(event.segment) + 1)
+            .copied()
+            .unwrap_or(grid.end() - grid.bar),
+        None => grid.end() - grid.bar,
+    };
+
+    let anchor = if spec.measure_number_align_to_barline {
+        // `layoutMeasureNumber` (`measurenumberlayout.cpp:54-61`): xRef is the
+        // reference bar line's left edge, shifted by half or all of its width
+        // for centre and right placement; no reference bar line gives 0.
+        if let Some(bar) = backward {
+            let factor = match h {
+                scoretk_core::model::AlignH::Left => 0,
+                scoretk_core::model::AlignH::HCenter => bar.width / 2,
+                scoretk_core::model::AlignH::Right | scoretk_core::model::AlignH::Justify => {
+                    bar.width
+                }
+            };
+            measure_x + bar.left + factor
+        } else {
+            measure_x
+        }
+    } else {
+        match h {
+            scoretk_core::model::AlignH::Left => {
+                if has_header {
+                    // `firstNoteRestSegmentX(true) - measure->systemPos().x()`
+                    // (`measurenumberlayout.cpp:68-69`).
+                    first_cr.map(|(x, _)| *x).unwrap_or(header_end)
+                } else {
+                    // `:70-72`: reference bar line's left edge, else 0.
+                    measure_x + backward.map_or(0, |bar| bar.left)
+                }
+            }
+            scoretk_core::model::AlignH::HCenter => {
+                // `:74-75` with `getMeasureStartEndPos`
+                // (`measurelayout.cpp:1396-1443`).
+                let x1 = if has_header {
+                    header_end - measure_x
+                } else {
+                    0
+                };
+                measure_x + (x1 + x2) / 2
+            }
+            scoretk_core::model::AlignH::Right | scoretk_core::model::AlignH::Justify => {
+                // `:76-82`: reference bar line's right edge, else x2.
+                if let Some(bar) = forward {
+                    measure_x + bar.left + bar.width
+                } else {
+                    measure_x + x2
+                }
             }
         }
-        AlignH::HCenter => {
-            let x1 = if has_header {
-                header_end - measure_x
-            } else {
-                0
-            };
-            let x2 = match first_cr {
-                Some((_, event)) => grid
-                    .xs
-                    .get(usize::from(event.segment) + 1)
-                    .copied()
-                    .unwrap_or(grid.end() - grid.bar),
-                None => grid.end() - grid.bar,
-            };
-            measure_x + (x1 + x2) / 2
-        }
-        AlignH::Right | AlignH::Justify => {
-            let x2 = match first_cr {
-                Some((_, event)) => grid
-                    .xs
-                    .get(usize::from(event.segment) + 1)
-                    .copied()
-                    .unwrap_or(grid.end() - grid.bar),
-                None => grid.end() - grid.bar,
-            };
-            measure_x + x2
-        }
-    }
+    };
+    let collision_bar =
+        if spec.measure_number_align_to_barline || matches!(h, scoretk_core::model::AlignH::Left) {
+            backward
+        } else if matches!(
+            h,
+            scoretk_core::model::AlignH::Right | scoretk_core::model::AlignH::Justify
+        ) {
+            forward
+        } else {
+            None
+        };
+    (anchor, collision_bar)
 }

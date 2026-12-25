@@ -5946,6 +5946,7 @@ pub fn build_page_with_skylines(
                 visible,
                 left,
                 sy,
+                start_repeat_left: common_start_repeat,
             },
         );
         // Decor is defined on the score's staves, not on this system's
