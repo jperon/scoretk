@@ -1082,7 +1082,7 @@ pub(crate) fn resolve(
     p2 = to_local(pp2);
 
     let length_fixed = (p2.x * SP_F).round() as i32;
-    let thick = f64::from(mid_thickness(length_fixed.max(0))) / SP_F;
+    let thick = f64::from(mid_thickness(length_fixed.max(0), strokes)) / SP_F;
     let thick_local = Point::new(0.0, thick);
     let c1 = to_system(p3 - thick_local);
     let c2 = to_system(p4 - thick_local);
@@ -1096,5 +1096,6 @@ pub(crate) fn resolve(
         c2: (to_fixed(c2.x), to_fixed(c2.y)),
         back1: (to_fixed(back1.x), to_fixed(back1.y)),
         back2: (to_fixed(back2.x), to_fixed(back2.y)),
+        stroke: strokes.slur_end_width,
     })
 }

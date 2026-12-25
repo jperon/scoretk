@@ -28,8 +28,9 @@
 //!
 //! MuseScore reads every one of them from the style (`Sid::stemWidth`
 //! `styledef.cpp:217`, `staffLineWidth` `:237`, `ledgerLineWidth` `:238`,
-//! `ledgerLineLength` `:239`, `beamWidth` `:225`, `beamMinLen` `:258`), so a
-//! 3.x file keeps the thinner or thicker strokes of its inherited style
+//! `ledgerLineLength` `:239`, `beamWidth` `:225`, `beamMinLen` `:258`,
+//! `hairpinLineWidth` `:288`, `slurEndWidth` `:562`, `slurMidWidth` `:563`),
+//! so a 3.x file keeps the thinner or thicker strokes of its inherited style
 //! (`data/styles/legacy-style-defaults-v*.mss`). The page spec carries the
 //! converted values; no module falls back to a private constant.
 
@@ -67,6 +68,15 @@ pub struct Strokes {
     /// `Sid::beamMinLen` (`styledef.cpp:258`), the minimum beamlet length
     /// (`BeamLayout::createBeamletSegment`, `beamlayout.cpp:1323`).
     pub beam_min_len: i32,
+    /// `Sid::hairpinLineWidth` (`styledef.cpp:288`), read by
+    /// `TLayout::layoutHairpinSegment` (`tlayout.cpp:3017`).
+    pub hairpin_line_width: i32,
+    /// `Sid::slurEndWidth` (`styledef.cpp:562`): contour stroke width of a
+    /// slur or tie (`dom/slur.cpp:347-350`).
+    pub slur_end_width: i32,
+    /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur or
+    /// tie (`slurtielayout.cpp:3178-3185`).
+    pub slur_mid_width: i32,
 }
 
 impl Strokes {
@@ -107,6 +117,9 @@ impl Strokes {
             ledger_extension: fixed(style.ledger_line_length_sp),
             beam_width: fixed(style.beam_width_sp),
             beam_min_len: fixed(style.beam_min_len_sp),
+            hairpin_line_width: fixed(style.hairpin_line_width_sp),
+            slur_end_width: fixed(style.slur_end_width_sp),
+            slur_mid_width: fixed(style.slur_mid_width_sp),
         }
     }
 }

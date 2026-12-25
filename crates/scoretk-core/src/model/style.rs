@@ -609,6 +609,16 @@ pub struct StyleSettings {
     pub ledger_line_length_sp: f64,
     pub beam_width_sp: f64,
     pub beam_min_len_sp: f64,
+    /// `Sid::hairpinLineWidth` (`styledef.cpp:288`), read by
+    /// `TLayout::layoutHairpinSegment` (`tlayout.cpp:3017`); pre-4.4 files
+    /// write it as `hairpinWidth` (`style/style.cpp:393-394`).
+    pub hairpin_line_width_sp: f64,
+    /// `Sid::slurEndWidth` (`styledef.cpp:562`): contour stroke width of a
+    /// slur or tie (`dom/slur.cpp:347-350`, `dom/tie.cpp:209-212`).
+    pub slur_end_width_sp: f64,
+    /// `Sid::slurMidWidth` (`styledef.cpp:563`): mid thickness of a slur or
+    /// tie (`SlurTieLayout::computeMidThickness`, `slurtielayout.cpp:3178-3185`).
+    pub slur_mid_width_sp: f64,
 }
 
 impl StyleSettings {
@@ -898,6 +908,11 @@ impl StyleSettings {
             ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
             beam_width_sp: 0.5,
             beam_min_len_sp: if legacy { 1.32 } else { 1.1 },
+            // `styledef.cpp:288,562-563` 4.7.4 defaults; legacy v1-v3
+            // (and v302, `style_legacy.rs`) carry the inherited values.
+            hairpin_line_width_sp: if legacy { 0.13 } else { 0.12 },
+            slur_end_width_sp: if legacy { 0.07 } else { 0.05 },
+            slur_mid_width_sp: if legacy { 0.15 } else { 0.21 },
         }
     }
 
@@ -1330,6 +1345,12 @@ impl StyleSettings {
             "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
             "beamWidth" => Self::set_positive(&mut self.beam_width_sp, value),
             "beamMinLen" => Self::set_positive(&mut self.beam_min_len_sp, value),
+            // `style/style.cpp:393-394` (`hairpinWidth`, pre-4.4 typo).
+            "hairpinLineWidth" | "hairpinWidth" => {
+                Self::set_positive(&mut self.hairpin_line_width_sp, value);
+            }
+            "slurEndWidth" => Self::set_positive(&mut self.slur_end_width_sp, value),
+            "slurMidWidth" => Self::set_positive(&mut self.slur_mid_width_sp, value),
             _ => {}
         }
     }

@@ -20,8 +20,9 @@
 
 use scoretk_core::model::{
     BeamMode, Chord, ChordRest, ChordRestKind, Clef, ClefType, Duration, DurationType, Fraction,
-    Measure, Note, Part, Score, Segment, SegmentItem, SegmentType, Staff, StemDirection, TimeSig,
-    Track,
+    Hairpin, HairpinType, Measure, Note, Part, Placement, Score, Segment, SegmentItem, SegmentType,
+    Slur, Spanner, SpannerAnchor, SpannerNotation, SpannerType, Staff, StemDirection,
+    StyleSettings, TimeSig, Track,
 };
 use scoretk_engrave::strokes::Strokes;
 use scoretk_engrave::{DisplayList, EngraveOptions, Engraver, Geometry, ItemKind, SP};
@@ -252,4 +253,88 @@ fn beam_width_and_beamlet_length_follow_the_style() {
         beams.iter().any(|&(len, _, _)| (len - beamlet).abs() <= 1),
         "a beamlet of beamMinLen: {beams:?}"
     );
+}
+
+fn two_quarter_score() -> (Score, Track) {
+    let mut score = Score::new();
+    let part = score.add_part(Part::new("Voice", "V."));
+    let staff = score.add_staff_with(part, Staff::new(part));
+    let track = Track::new(staff, 0);
+    let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(4, 1));
+    let mut clef = Segment::new(SegmentType::HeaderClef, Fraction::ZERO, 1);
+    clef.set_element(track, SegmentItem::Clef(Clef::new(ClefType::G)));
+    measure.add_segment(clef);
+    for beat in 0..2 {
+        let duration = Duration::quarter();
+        let note = score.add_note(Note::new(67, 4));
+        let mut chord = Chord::default();
+        chord.notes.push(note);
+        let mut cr = ChordRest::chord(duration);
+        cr.kind = ChordRestKind::Chord(chord);
+        let mut segment = Segment::new(SegmentType::ChordRest, Fraction::new(beat, 4), 1);
+        segment.set_element(track, SegmentItem::ChordRest(cr));
+        measure.add_segment(segment);
+    }
+    score.add_measure(measure);
+    (score, track)
+}
+
+#[test]
+fn hairpin_width_follows_the_style() {
+    for (version, expected) in [(301, 133), (400, 123)] {
+        let (mut score, track) = two_quarter_score();
+        score.engraving.style = StyleSettings::for_msc_version(version);
+        let mut spanner = Spanner::new(
+            SpannerType::Hairpin(HairpinType::Crescendo),
+            SpannerAnchor::new(Fraction::ZERO, track),
+            SpannerAnchor::new(Fraction::new(1, 4), track),
+        );
+        spanner.hairpin = Some(Hairpin::new());
+        score.add_spanner(spanner);
+        let list = render(&score, &EngraveOptions::default());
+        let width = list
+            .items
+            .iter()
+            .find_map(|item| match item.geometry {
+                Geometry::Beam { width, .. } if item.kind == ItemKind::Hairpin => Some(width),
+                _ => None,
+            })
+            .expect("a hairpin stroke");
+        assert_eq!(width, expected, "version {version}");
+    }
+}
+
+#[test]
+fn slur_contour_and_mid_thickness_follow_the_style() {
+    for (version, end, mid) in [(301, 72, 82), (400, 51, 164)] {
+        let (mut score, track) = two_quarter_score();
+        score.engraving.style = StyleSettings::for_msc_version(version);
+        let mut spanner = Spanner::new(
+            SpannerType::Slur,
+            SpannerAnchor::new(Fraction::ZERO, track),
+            SpannerAnchor::new(Fraction::new(1, 4), track),
+        );
+        spanner.notation = Some(SpannerNotation::Slur(Slur {
+            placement: Some(Placement::Above),
+            visible: true,
+        }));
+        score.add_spanner(spanner);
+        let list = render(&score, &EngraveOptions::default());
+        let path = list
+            .items
+            .iter()
+            .find_map(|item| match item.geometry {
+                Geometry::Curve(path) if item.kind == ItemKind::Slur => Some(path),
+                _ => None,
+            })
+            .expect("a slur outline");
+        assert_eq!(path.stroke, end, "version {version}");
+        // For a horizontal slur the controls are offset vertically by
+        // `2 * (slurMidWidth - slurEndWidth)` (`slurtielayout.cpp:3185`).
+        assert_eq!(
+            (path.back1.1 - path.c1.1).abs(),
+            2 * mid,
+            "version {version}"
+        );
+    }
 }

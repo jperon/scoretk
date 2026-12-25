@@ -209,11 +209,13 @@ const V302: &[(&str, &str)] = &[
     ("lyricsDashMaxLength", "0.8"),
     ("lyricsDashLineThickness", "0.15"),
     ("lyricsMelismaPad", "0.1"),
-    // `legacy-style-defaults-v302.mss:117,127,129,136`.
+    // `legacy-style-defaults-v302.mss:117,127,129,136,158,347`.
     ("stemWidth", "0.11"),
     ("staffLineWidth", "0.11"),
     ("ledgerLineLength", "0.35"),
     ("beamMinLen", "1.3"),
+    ("hairpinWidth", "0.12"),
+    ("slurMidWidth", "0.21"),
 ];
 
 impl StyleSettings {
@@ -389,6 +391,15 @@ mod tests {
         assert_eq!(style(301).beam_min_len_sp, 1.32);
         assert_eq!(style(302).beam_min_len_sp, 1.3);
         assert_eq!(style(400).beam_min_len_sp, 1.1);
+        assert_eq!(style(301).hairpin_line_width_sp, 0.13);
+        assert_eq!(style(302).hairpin_line_width_sp, 0.12);
+        assert_eq!(style(400).hairpin_line_width_sp, 0.12);
+        assert_eq!(style(301).slur_end_width_sp, 0.07);
+        assert_eq!(style(302).slur_end_width_sp, 0.07);
+        assert_eq!(style(400).slur_end_width_sp, 0.05);
+        assert_eq!(style(301).slur_mid_width_sp, 0.15);
+        assert_eq!(style(302).slur_mid_width_sp, 0.21);
+        assert_eq!(style(400).slur_mid_width_sp, 0.21);
         // `legacy-style-defaults-v{1,2,3}.mss:1127` write 0; v302.mss:132
         // and the 4.x defaults write 0.175.
         assert_eq!(style(301).bracketed_accidental_padding_sp, 0.0);

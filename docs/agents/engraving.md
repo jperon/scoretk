@@ -8507,3 +8507,108 @@ séparé, la part de correction entre dans la largeur naturelle étirée ; les
 directions ne sont recalculées avant espacement que pour les groupes
 contenant un accord déplacé, afin de laisser intact tout fichier sans
 `staffMove`.
+
+## 133. Épaisseurs de trait lues dans le style (engrave-style-strokes, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/strokes.rs`, câblage dans
+`style.rs`, `layout.rs`, `atoms.rs`, `curves.rs`, `hairpins.rs`,
+`curves::shape` et `PageSpec`) : chaque épaisseur et longueur de trait est
+lue dans le style de la partition, jamais dans une constante 4.x. Les champs
+de `StyleSettings` (`scoretk-core/src/model/style.rs`) sont :
+
+- `stemWidth` (`styledef.cpp:217`), `staffLineWidth` (`:237`),
+  `ledgerLineWidth` (`:238`), `ledgerLineLength` (`:239`), `beamWidth`
+  (`:225`), `beamMinLen` (`:258`) ;
+- `hairpinLineWidth` (`:288`, lu aussi sous l'ancien nom `hairpinWidth`,
+  `style/style.cpp:393-394`) ;
+- `slurEndWidth` (`:562`) et `slurMidWidth` (`:563`), distincts : le premier
+  est le contour tracé autour de l'enveloppe remplie (`dom/slur.cpp:347-350`,
+  `tdraw.cpp:2666`), le second l'épaisseur du milieu (remplissage
+  `midWidth - endWidth`, `slurtielayout.cpp:3178-3185`).
+
+Les défauts 4.7.4 valent 0,10 / 0,11 / 0,16 / 0,33 / 0,50 / 1,10 / 0,12 /
+0,05 / 0,21 sp. Les fichiers hérités `legacy-style-defaults-v{1,2,3,302}.mss`
+les remplacent : `stemWidth` 0,13/0,13/0,13/0,11 ; `staffLineWidth`
+0,08/0,08/0,08/0,11 ; `ledgerLineWidth` 0,12/0,16/0,16/0,16 ;
+`ledgerLineLength` 0,38/0,38/0,38/0,35 ; `beamWidth` 0,48/0,50/0,50/0,50 ;
+`beamMinLen` 1,25/1,32/1,32/1,30 ; `hairpinWidth` 0,13/0,13/0,13/0,12 ;
+`slurEndWidth` 0,07 partout ; `slurMidWidth` 0,15/0,15/0,15/0,21.
+`style_legacy.rs` porte ces valeurs ; `set_value`, `stylewrite.rs` et
+`style_round_trip.rs` lisent, écrivent et couvrent les neuf clés.
+
+`Strokes` (copiable, en 1/1024 sp) est construit par
+`Strokes::from_style` et porté par `PageSpec::strokes` ; la passe des atomes
+le construit de la même façon depuis le style de la partition et le transmet
+aux modules (`grace`, `rests`, `accidentals`, `side_shapes`, `chord_lines`,
+`arpeggios`, `curves`, `slur_collisions`, `articulations`, `tremolos`,
+`tuplet`, `cross_staff`, `cross_beam_spacing`, `glissandos`). Aucune variable
+globale ni valeur cachée.
+
+**Sources C++ par famille** :
+
+- tête et hampe : `Stem::lineWidthMag` (`dom/stem.cpp:39,69-71`),
+  `TLayout::layoutNote` (`tlayout.cpp:4570-4578`), `TLayout::layoutStem`
+  (`tlayout.cpp:5143-5215`) : une hampe montante occupe
+  `[ancre - stemWidth, ancre]`, une descendante `[ancre, ancre + stemWidth]`,
+  donc le bord droit d'une hampe montante est le bord droit de la tête ;
+- crochet/drapeau : bord de la hampe au même ancrage (`tlayout.cpp:4576`,
+  `tdraw.cpp:2557`, `stemlayout.cpp:187-198`) ;
+- ligature : `BeamTremoloLayout::chordBeamAnchorX`
+  (`beamtremololayout.cpp:1309-1335`), `Beam::setBeamWidth`
+  (`beamlayout.cpp:333`), `createBeamletSegment` (`beamlayout.cpp:1323`,
+  `beamMinLen`) ; `CrossBeamParams::from_style` lit `stemWidth` et
+  `beamMinLen` (`horizontalspacing.cpp:844,856`) ;
+- espacement : `HorizontalSpacing::applyCrossBeamSpacingCorrection`
+  (`horizontalspacing.cpp:844`), `ChordLayout` collisions
+  (`chordlayout.cpp:1920`) et têtes renversées (`:2721`), `minStemDist`
+  (`horizontalspacing.cpp:904-905`) ;
+- lignes supplémentaires : `ChordLayout::updateLedgerLines` /
+  `layoutLedgerLines` (`chordlayout.cpp:1318,1363-1419`,
+  `tlayout.cpp:4592-4605`) : `ledgerLineLength` est l'extension ajoutée de
+  chaque côté de la boîte d'encre de la tête, pas une longueur totale ni un
+  multiplicateur ; `ledgerLineWidth` est l'épaisseur (`tdraw.cpp:2108,2625`,
+  `tlayout.cpp:4598`). Les formes (altérations, silences, lignes d'accord,
+  arpèges, glissandos, ligatures croisées) emploient les mêmes valeurs ;
+- soufflets : `Hairpin::lineWidth` (`dom/hairpin.cpp:68`, `tlayout.cpp:3017`)
+  pour les coins, les lignes et le cercle `niente` ;
+- liaisons : `TDraw::draw(SlurSegment*)` / `draw(TieSegment*)`
+  (`tdraw.cpp:2666,3112`) trace le remplissage avec un contour arrondi de
+  `slurEndWidth` ; `CurvePath::stroke` porte cette largeur, rendue en SVG
+  (`stroke-width`, `stroke-linecap="round"`) et approchée en raster par des
+  bandes le long des deux cubiques. `mid_thickness` reste
+  `slurMidWidth - slurEndWidth`, avec la pente `0,15 sp - endWidth` sous
+  4 sp (`slurtielayout.cpp:3180-3197`).
+
+**Mesures** (références SVG MuseScore 4.7.4, en espaces de portée ; 1 sp =
+73,89 unités sur `moonlight`/`layout_elements`, 83,33 sur
+`testHairpinDynamics`, 82,68 sur `changevisibility`/`voiceswitching`) :
+
+| Fichier | ligne de portée | hampe | ligne suppl. | soufflet | liaison |
+|---|---|---|---|---|---|
+| `moonlight` 3.01 | 0,0799 → 0,0801 | 0,1301 → 0,1299 | 0,1600 → 0,1602 | — | contour 0,0700 → 0,0703, milieu 0,1598 → 0,1582 |
+| `layout_elements` 3.01 | 0,0799 → 0,0801 | 0,1301 / 0,0909 → 0,1299 / 0,0908 | 0,1600 → 0,1602 | 0,1301 → 0,1299 | contour 0,0700 → 0,0703, milieu 0,1600 → 0,1602 |
+| `testHairpinDynamics` 3.01 | 0,0800 → 0,0801 | 0,1300 → 0,1299 | — | 0,1300 → 0,1299 | — |
+| `changevisibility` 4.00 | 0,1099 → 0,1104 | 0,1000 / 0,0700 → 0,0996 / 0,0693 | — | — | (référence 0,0500 ; notre fichier ne dessine pas cette liaison, antérieur) |
+| `voiceswitching` 4.50 | 0,1099 → 0,1104 | 0,1000 → 0,0996 | — | — | — |
+
+La longueur des lignes supplémentaires est exacte : sur `moonlight`, la
+largeur totale de la ligne (tête 1,300 sp + 2 × 0,380 sp) mesure 2109/1024
+= 2,060 sp, la référence 153,4/73,89 = 2,076 sp, l'écart venant de la
+largeur de tête Leland (1,317 sp dans la référence). Une hampe montante a
+maintenant son bord droit sur le bord droit de la tête.
+
+**Limites et garde-fou** : le fixe de l'alignement des hampes
+(`tlayout.cpp:5143-5215`, signalé comme limite au § 117) change
+nécessairement les SVG des fichiers 4.x `changevisibility` et
+`voiceswitching` : les différences avec la sortie antérieure sont les 13
+hampes et crochets décalés d'une demi-épaisseur, les ligatures qui en
+découlent, une altération de `changevisibility` et 59 nœuds `Tuplet` de
+`voiceswitching` (positions centrées sur la hampe) ; leurs épaisseurs de
+trait, elles, restent exactement celles de 4.7.4. La constante
+`EXPECTED_PAGE0_FNV1A` est caduque pour la même raison (non modifiée ici).
+Les valeurs sont arrondies au 1/1024 sp le plus proche (0,12 sp → 123).
+`EXPECTED_PAGE0_FNV1A` et les références ne sont pas touchées. Tests :
+`style_strokes.rs` (fichier 3.x, fichier 4.x, `<Style>` explicite, portée
+réduite, lignes supplémentaires, ligatures, soufflet, liaison) ;
+`hairpins.rs` et `slur_collisions.rs` mis à jour pour le 1/1024 de
+`hairpinLineWidth` et le champ `stroke`.

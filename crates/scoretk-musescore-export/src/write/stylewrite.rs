@@ -529,6 +529,25 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.beam_min_len_sp,
         defaults.beam_min_len_sp,
     );
+    // `styledef.cpp:288,562-563`.
+    number_if_changed(
+        xml,
+        "hairpinLineWidth",
+        style.hairpin_line_width_sp,
+        defaults.hairpin_line_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "slurEndWidth",
+        style.slur_end_width_sp,
+        defaults.slur_end_width_sp,
+    );
+    number_if_changed(
+        xml,
+        "slurMidWidth",
+        style.slur_mid_width_sp,
+        defaults.slur_mid_width_sp,
+    );
     // `styledef.cpp:279,477`.
     number_if_changed(
         xml,

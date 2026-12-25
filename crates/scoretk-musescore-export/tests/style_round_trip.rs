@@ -106,6 +106,9 @@ const NEW_KEYS: &[&str] = &[
     "ledgerLineLength",
     "beamWidth",
     "beamMinLen",
+    "hairpinLineWidth",
+    "slurEndWidth",
+    "slurMidWidth",
     "lastSystemFillLimit",
     "smallStaffMag",
     "mmRestNumberPos",
@@ -330,6 +333,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.ledger_line_length_sp = 0.4;
     style.beam_width_sp = 0.55;
     style.beam_min_len_sp = 1.2;
+    style.hairpin_line_width_sp = 0.15;
+    style.slur_end_width_sp = 0.08;
+    style.slur_mid_width_sp = 0.24;
     style.last_system_fill_limit = 0.45;
     style.small_staff_mag = 0.85;
     style.mm_rest_number_pos_sp = -0.75;
@@ -528,6 +534,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         ledger_line_length_sp,
         beam_width_sp,
         beam_min_len_sp,
+        hairpin_line_width_sp,
+        slur_end_width_sp,
+        slur_mid_width_sp,
         last_system_fill_limit,
         small_staff_mag,
         mm_rest_number_pos_sp,

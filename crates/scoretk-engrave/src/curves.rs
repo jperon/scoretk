@@ -46,12 +46,6 @@ use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
 use crate::tie_direction::TieNote;
 
-/// SMuFL end width of a tie or slur (`tieEndWidth`/`slurEndWidth`,
-/// `styledef.cpp:562,566`: 0.05 sp), in fixed staff spaces.
-const END_WIDTH: i32 = 51;
-/// SMuFL mid width (`tieMidWidth`/`slurMidWidth`, `styledef.cpp:563,567`:
-/// 0.21 sp).
-const MID_WIDTH: i32 = 215;
 /// Shortest tie considered normal (`minTieLength`, `styledef.cpp:569`: 1 sp).
 const MIN_TIE_LENGTH: i32 = SP;
 /// Below this length the thickness tapers (`computeMidThickness`,
@@ -776,6 +770,7 @@ fn place_curve(
         curve.up,
         0,
         over_beams,
+        strokes,
     );
     let mut outline = outline;
     // `SlurTieLayout::avoidCollisions` + the slur branch of `computeBezier`
@@ -1052,6 +1047,7 @@ fn shape(
     up: bool,
     extra: i32,
     over_beams: bool,
+    strokes: Strokes,
 ) -> CurvePath {
     let (dx, dy) = (end.0 - start.0, end.1 - start.1);
     let length =
@@ -1084,7 +1080,7 @@ fn shape(
     let add = |a: (i32, i32), b: (i32, i32)| (a.0 + b.0, a.1 + b.1);
     let c1 = add(along(first), normal(shoulder));
     let c2 = add(along(second), normal(shoulder));
-    let thickness = mid_thickness(length);
+    let thickness = mid_thickness(length, strokes);
     let offset = normal(thickness);
     let sub = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0, a.1 - b.1);
     CurvePath {
@@ -1094,6 +1090,9 @@ fn shape(
         c2: sub(c2, offset),
         back1: add(c1, offset),
         back2: add(c2, offset),
+        // `TDraw::draw(SlurSegment*)` (`tdraw.cpp:2666`): the contour pen
+        // width is `slurEndWidth` (`dom/slur.cpp:347-350`).
+        stroke: strokes.slur_end_width,
     }
 }
 
@@ -1144,9 +1143,9 @@ fn shoulder_width(kind: CurveKind, length: i32) -> i32 {
 /// Port of `SlurTieLayout::computeMidThickness` (`slurtielayout.cpp:3176-
 /// 3204`) with the 4.7.4 style widths: normal thickness `midWidth -
 /// endWidth`, tapering linearly to `0.15 sp - endWidth` below 4 sp.
-pub(crate) fn mid_thickness(length: i32) -> i32 {
-    let normal = MID_WIDTH - END_WIDTH;
-    let minimum = 3 * SP / 20 - END_WIDTH;
+pub(crate) fn mid_thickness(length: i32, strokes: Strokes) -> i32 {
+    let normal = strokes.slur_mid_width - strokes.slur_end_width;
+    let minimum = 3 * SP / 20 - strokes.slur_end_width;
     if length >= SHORT_TIE_LIMIT {
         return normal;
     }

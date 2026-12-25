@@ -72,7 +72,7 @@ pub(crate) struct CrossBeamParams {
     pub(crate) stem_stem_padding: i32,
     /// `paddingTable` BEAM → BEAM (`paddingtable.cpp:203`), 0.35 sp.
     pub(crate) beam_beam_padding: i32,
-    /// `styleMM(Sid::beamMinLen)` (`styledef.cpp:258`), 1.1 sp.
+    /// `styleMM(Sid::beamMinLen)` (`styledef.cpp:258`), from the score style.
     pub(crate) beam_min_len: i32,
 }
 
