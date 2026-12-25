@@ -2022,15 +2022,16 @@ pub(crate) fn stem_length_at_least(
 
 /// [`stem_length_at_least`] with the chord's intrinsic magnitude in 1/1024.
 ///
-/// The normal (`mag == 1024`) path keeps the previously measured results and
-/// its traditional-hook cap (`2` quarter spaces). A smaller magnitude uses the
-/// scale-dependent parts of `StemLayout::calcDefaultStemLength`:
-/// `stemEndPositionMag` (`stemlayout.cpp:81-83, 99-101`), the
-/// `intrinsicMag() < 1` branch of `maxReduction` (`:378-383`, traditional hook
-/// capped at one quarter), `shortestStem` with `extraHeight` divided by the
-/// magnitude (`:60-63`), `minStaffOverlap` with `isFullSize = false`
-/// (`:162-182`) and the final length with the magnitude on the stem part only
-/// (`:120`).
+/// The normal (`mag == 1024`) path keeps the measured results of
+/// `StemLayout::calcDefaultStemLength` and its traditional-hook cap
+/// (`stemlayout.cpp:390-391`: `reduction = std::min(reduction, 1)`). A
+/// smaller magnitude uses the scale-dependent parts of
+/// `StemLayout::calcDefaultStemLength`: `stemEndPositionMag`
+/// (`stemlayout.cpp:81-83, 99-101`), the `intrinsicMag() < 1` branch of
+/// `maxReduction` (`:373-378`, traditional hook also capped at one quarter),
+/// `shortestStem` with `extraHeight` divided by the magnitude (`:67-69`),
+/// `minStaffOverlap` with `isFullSize = false` (`:162-182`) and the final
+/// length with the magnitude on the stem part only (`:120`).
 #[allow(clippy::too_many_arguments)] // calcDefaultStemLength inputs plus the intrinsic magnitude
 pub(crate) fn stem_length_at_least_mag(
     lines: &[i32],
@@ -2115,7 +2116,7 @@ pub(crate) fn stem_length_at_least_mag(
         let row = REDUCTIONS.get(beam_count).copied().unwrap_or([0; 5]);
         let mut reduction = row[half_spaces];
         if small {
-            // `stemlayout.cpp:378-383`: below full size the only exception is
+            // `stemlayout.cpp:373-378`: below full size the only exception is
             // the traditional hook, capped at half a space (one quarter).
             if hook {
                 reduction = reduction.min(1);
@@ -2128,9 +2129,9 @@ pub(crate) fn stem_length_at_least_mag(
                 reduction = 0;
             }
             if hook {
-                // Traditional flags cap the reduction measured for normal
-                // notes (`stemlayout.cpp:389-391`).
-                reduction = reduction.min(2);
+                // Traditional flags cap the reduction for normal notes
+                // (`stemlayout.cpp:390-391`, `hasTradHook` branch).
+                reduction = reduction.min(1);
             }
         }
         stem_qs = (stem_qs - reduction).max(shortest_qs);
@@ -8809,27 +8810,31 @@ mod tests {
     }
 
     #[test]
-    fn stem_length_keeps_the_frozen_normal_results() {
+    fn stem_length_matches_calc_default_stem_length_for_normal_notes() {
         // Sweep lines -6..=14, both stem directions, 0..=4 beams and both
-        // beamed and hooked (traditional) states; the table is the output of
-        // the previous implementation for magnitude 1, frozen so the
-        // intrinsic-magnitude port cannot change a normal note.
-        const FROZEN: [i32; 420] = [
+        // beamed and hooked (traditional) states, for magnitude 1. The table
+        // follows `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`)
+        // with the notehead's SMuFL stem anchors (`stemUpSE` 40 / `stemDownNW`
+        // -42, `dom/note.cpp:1163-1175`) and the traditional-hook cap of one
+        // quarter space (`stemlayout.cpp:390-391`): hooked lines outside the
+        // staff are one quarter space (256) longer than with the old cap of
+        // two (for example 3328 instead of 3072).
+        const EXPECTED: [i32; 420] = [
             5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 2816, 2560, 2560,
             2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
-            3584, 3584, 3328, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
-            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 3072, 3072, 3072,
-            3072, 3072, 3072, 3072, 3072, 3072, 3072, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
-            3584, 3584, 3328, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
-            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 3072, 3072, 3072,
-            3072, 3072, 3072, 3072, 3072, 3072, 3072, 2560, 2560, 2560, 2560, 2560, 2560, 2560,
+            3584, 3584, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3328, 3328, 3328, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
+            3584, 3584, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3328, 3328, 3328, 2560, 2560, 2560, 2560, 2560, 2560, 2560,
             2560, 2560, 2816, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
-            3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3328, 3584, 3584,
-            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
-            3072, 3072, 3072, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
-            3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3328, 3584, 3584,
-            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3072, 3072, 3072, 3072, 3072, 3072, 3072,
-            3072, 3072, 3072, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3584, 3584,
+            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3328, 3584, 3584,
+            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
             5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 2816, 2560, 2560,
             2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
             3584, 3584, 3072, 3072, 3072, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816,
@@ -8846,7 +8851,7 @@ mod tests {
             4096, 4096, 4096, 4608, 5120, 5632, 6144, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
             4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 5120, 5632, 6144, 6656,
         ];
-        let mut values = Vec::with_capacity(FROZEN.len());
+        let mut values = Vec::with_capacity(EXPECTED.len());
         for beamed in [false, true] {
             for up in [false, true] {
                 for beams in 0..=4u8 {
@@ -8863,7 +8868,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(values, FROZEN);
+        assert_eq!(values, EXPECTED);
     }
 
     #[test]

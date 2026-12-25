@@ -75,10 +75,11 @@ const HEIGHT: u32 = 800;
 /// Then `67c85884afa6b280` to `1afcb530a2ee3013` with the batches of § 111 to
 /// § 119 (vertical spread gaps, bar and clef widths), to `eaad2ff7580b32c1` with
 /// § 122 (distance between the title frame and the first staff), and to the
-/// current value with § 133 (stroke widths read from the style); page 0 checked
-/// on the image, not re-run on a device.
+/// value with § 133 (stroke widths read from the style), then with § 139
+/// (normal-note stem SMuFL anchors and hook anchors); page 0 checked on the
+/// image, not re-run on a device.
 /// `scripts/test-ffi-android.sh` compares the device checksum with this one.
-const EXPECTED_PAGE0_FNV1A: u64 = 0xb8f3_7781_2d4b_6157;
+const EXPECTED_PAGE0_FNV1A: u64 = 0x95ba_a360_fad1_daf1;
 
 // The exported functions are `unsafe extern "C"` (their pointers have C
 // preconditions). These thin wrappers keep the tests readable while still

@@ -1483,7 +1483,8 @@ def compare(reference: dict, ours: dict) -> dict:
         for a, b in note_pairs
     )
     stem_pairs = pair_by_nearest(
-        reference["Stem"], ours["Stem"], lambda a, b: abs(a[1] - b[1])
+        reference["Stem"], ours["Stem"],
+        lambda a, b: (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2,
     )
     ref_lengths = reference["stem_lengths"]
     our_lengths = ours["stem_lengths"]

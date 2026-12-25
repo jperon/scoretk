@@ -80,12 +80,6 @@ pub const BRACKET_WIDTH: i32 = 461; // 0.45 sp
 pub const BRACKET_DISTANCE: i32 = 461; // 0.45 sp
 pub const AKKOLADE_WIDTH: i32 = 1536; // 1.5 sp
 pub const AKKOLADE_BAR_DISTANCE: i32 = 358; // 0.35 sp
-/// Where `tdraw.cpp:2606` starts a stem on a black notehead, in staff spaces.
-/// Leland's `stemUpSE`/`stemDownNW` metadata is 0.16 sp from the head centre,
-/// but the 4.7.4 SVG places the end of the stem 0.235 sp from the note line
-/// (measured on `measure-4` and `barlinedelete` with the geometric oracle).
-pub const STEM_ANCHOR_OFFSET: i32 = 240;
-
 /// Lyric line geometry (`styledef.cpp:75-101`): one text line per verse,
 /// 0.4–0.6 sp dashes, 0.2 sp pad before a melisma line, and 0.1 sp strokes.
 pub const LYRIC_LINE_HEIGHT: i32 = SP;
