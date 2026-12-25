@@ -4081,6 +4081,16 @@ fn place_event(
                     mag,
                     spec.bracketed_accidental_padding,
                 );
+                if let Some(cue) = &event.trill_cue {
+                    crate::trill_cue_note::place(
+                        out,
+                        cue,
+                        x,
+                        y,
+                        mag,
+                        spec.bracketed_accidental_padding,
+                    );
+                }
             }
         }
         AtomKind::MeasureRepeat => {
@@ -6210,6 +6220,16 @@ pub fn build_page_with_skylines(
                     staff_mag,
                     spec.bracketed_accidental_padding,
                 );
+                if let Some(cue) = &event.trill_cue {
+                    crate::trill_cue_note::place(
+                        &mut out,
+                        cue,
+                        event_x,
+                        y + event.dy,
+                        staff_mag,
+                        spec.bracketed_accidental_padding,
+                    );
+                }
                 moved.push(
                     crate::cross_staff::Moved {
                         items: 0..out.items.len() - start,

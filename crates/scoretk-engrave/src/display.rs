@@ -112,6 +112,8 @@ pub enum ItemKind {
     Pedal,
     /// One symbol of a trill line (`TDraw::draw(TrillSegment*)`).
     Trill,
+    /// A parenthesis curve (`ParenthesisLayout::createPathAndShape`).
+    Parenthesis,
     /// A text line (`TDraw::drawTextLineBaseSegment`): its texts and strokes.
     TextLine,
     /// One glyph or stroke of an arpeggio (`TDraw::draw(Arpeggio*)`).
@@ -168,6 +170,7 @@ impl ItemKind {
             Self::Ottava => "OttavaSegment",
             Self::Pedal => "PedalSegment",
             Self::Trill => "TrillSegment",
+            Self::Parenthesis => "Parenthesis",
             Self::TextLine => "TextLineSegment",
             Self::Arpeggio => "Arpeggio",
             Self::TremoloSingleChord => "TremoloSingleChord",

@@ -37,8 +37,8 @@ use scoretk_core::model::{
     BreathType, ChordRestKind, Clef, ClefType, DurationType, FermataType, FiguredBass, Fingering,
     Fraction, GraceType, LyricsSyllabic, MarkerType, Measure, MeasureNumberMode, NoteHeadType,
     Ornament, Placement, RehearsalFrame, RepeatMark, RichText, Score, SegmentItem, SegmentType,
-    StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType, Track, Transpose, TupletId,
-    TupletNumberType, UserOffset,
+    SpannerNotation, SpannerType, StaffId, StemDirection, StyleSettings, TimeSig, TimeSigType,
+    Track, Transpose, TrillCueNote, TupletId, TupletNumberType, UserOffset,
 };
 
 use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
@@ -658,6 +658,8 @@ pub struct Atom {
     /// Tremolo of the chord and whether it joins two chords
     /// (`crate::tremolos`).
     pub tremolo: crate::tremolos::Sign,
+    /// Small cue note of a trill starting on this chord (`crate::trill_cue_note`).
+    pub trill_cue: Option<crate::trill_cue_note::TrillCueAtom>,
 }
 
 impl Default for Atom {
@@ -762,6 +764,7 @@ impl Atom {
             arpeggio: None,
             chord_line: None,
             tremolo: None,
+            trill_cue: None,
         }
     }
 }
@@ -3170,6 +3173,31 @@ fn compute_staff(
     // `:1244`), never added to the style value: adding it widened every
     // measure by 0.2 sp.
     let style = &score.engraving.style;
+    // Trill cue notes (`Ornament::showCueNote`, `dom/ornament.cpp:242-249`):
+    // only a drawn trill line whose start chord is on this staff, with a cue
+    // chord read from the file, contributes one.
+    let trill_cues: Vec<(Fraction, u8, TrillCueNote)> = score
+        .spanners
+        .iter()
+        .filter_map(|spanner| {
+            if !spanner.visible
+                || spanner.kind != SpannerType::Trill
+                || spanner.start.track.staff().index() != staff_index
+            {
+                return None;
+            }
+            let SpannerNotation::Trill(trill) = spanner.notation.as_ref()? else {
+                return None;
+            };
+            if !crate::lines::trill_drawn(trill.kind)
+                || !trill.shows_cue_note(style.trill_always_show_cue_note)
+            {
+                return None;
+            }
+            let cue = trill.ornament.as_ref()?.cue_note.clone()?;
+            Some((spanner.start.tick, spanner.start.track.voice(), cue))
+        })
+        .collect();
     let header_style = HeaderStyle::from_style(style);
     let bar_note_distance = (style.bar_note_distance_sp * SP as f64) as i32;
     let note_bar_distance = (style.note_bar_distance_sp * SP as f64) as i32;
@@ -4994,6 +5022,27 @@ fn compute_staff(
                                 notes,
                                 shared_head: false,
                             };
+                            let trill_cue = trill_cues
+                                .iter()
+                                .find(|(tick_value, voice, _)| {
+                                    *tick_value == segment.tick && *voice == track as u8
+                                })
+                                .map(|(_, _, cue)| {
+                                    let line = note_line(cue.tpc, cue.pitch, bottom);
+                                    let head = crate::notehead::head_name(
+                                        cue.head,
+                                        &scoretk_core::model::NoteHeadGroup::Normal,
+                                        DurationType::Quarter,
+                                        up,
+                                    );
+                                    crate::trill_cue_note::layout_cue(
+                                        cue,
+                                        line,
+                                        head,
+                                        style,
+                                        track as u8,
+                                    )
+                                });
                             let mut chord_event = Atom {
                                 x: chord_x,
                                 kind: AtomKind::Chord,
@@ -5099,6 +5148,7 @@ fn compute_staff(
                                 }
                                 prev_beam.push((voice, duration_ticks(duration, cr.duration.dots)));
                             }
+                            chord_event.trill_cue = trill_cue;
                             events.push(chord_event);
                         }
                         ChordRestKind::Rest(_) => {
@@ -5254,6 +5304,36 @@ fn compute_staff(
                     if let Some(chord) = event.chord.as_mut().filter(|chord| chord.grace) {
                         let found = crate::accidentals::positions(&[(0, chord)], style);
                         crate::accidentals::apply(chord, &found[0]);
+                    }
+                }
+                // `TLayout::layoutOrnamentCueNote` (`tlayout.cpp:4256-4268`)
+                // compares the cue shape with every chord of the segment.
+                if events[segment_start..]
+                    .iter()
+                    .any(|event| event.trill_cue.is_some())
+                {
+                    let segment_chords: Vec<(ChordAtom, u8)> = events[segment_start..]
+                        .iter()
+                        .filter_map(|event| {
+                            let chord = event.chord.as_ref()?;
+                            (!event.grace && event.staff_move == 0)
+                                .then(|| (chord.clone(), event.voice as u8))
+                        })
+                        .collect();
+                    let refs: Vec<(&ChordAtom, u8)> = segment_chords
+                        .iter()
+                        .map(|(chord, voice)| (chord, *voice))
+                        .collect();
+                    for event in events[segment_start..].iter_mut() {
+                        if let Some(cue) = event.trill_cue.as_mut() {
+                            crate::trill_cue_note::place_against_segment(
+                                cue,
+                                event.voice as u8,
+                                &refs,
+                                style,
+                                bracketed_accidental_padding,
+                            );
+                        }
                     }
                 }
                 // One spring per segment, as `justifySystem` collects one

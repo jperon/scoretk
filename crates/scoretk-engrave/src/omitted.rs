@@ -686,10 +686,22 @@ impl Walk<'_> {
                     (Layers::EVENTS, "text-line")
                 }
                 SpannerType::Trill => {
-                    if matches!(&spanner.notation,
-                        Some(SpannerNotation::Trill(trill)) if !crate::lines::trill_drawn(trill.kind))
-                    {
+                    let Some(SpannerNotation::Trill(trill)) = &spanner.notation else {
+                        continue;
+                    };
+                    if !crate::lines::trill_drawn(trill.kind) {
                         (Layers::EVENTS, "trill")
+                    } else if trill
+                        .shows_cue_note(self.score.engraving.style.trill_always_show_cue_note)
+                        && trill
+                            .ornament
+                            .as_ref()
+                            .is_some_and(|ornament| ornament.cue_note.is_none())
+                    {
+                        // The file asks for a cue note (`Ornament::showCueNote`)
+                        // but does not carry its chord: the model never
+                        // invents one, so draw nothing and report it.
+                        (Layers::EVENTS, "trill-cue-note")
                     } else {
                         continue;
                     }
