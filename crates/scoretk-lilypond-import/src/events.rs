@@ -236,6 +236,14 @@ pub(crate) struct NoteEvent {
     /// Vrai pour une musique gravée sans performer MIDI, construction
     /// LilyPond que MuseScore ne peut pas exprimer (`Note::unperformed`).
     pub unperformed: bool,
+    /// Doigtés écrits après **cette** note à l'intérieur d'un accord
+    /// (`<c-1 e-3>`) : LilyPond les met dans les `articulations` de son
+    /// `NoteEvent` (`chord_body_element`, `lily/parser.yy:3164-3177`),
+    /// que `New_fingering_engraver::acknowledge_rhythmic_head` attache à
+    /// cette tête (`lily/new-fingering-engraver.cc:99-138`) ; le modèle,
+    /// lui, exige un parent `Note` (`Fingering(Note*)`,
+    /// `engraving/dom/fingering.h:43-48`).
+    pub fingerings: Vec<String>,
 }
 
 /// Accord d'agrément.
@@ -251,6 +259,13 @@ pub(crate) struct GraceEvent {
     pub slash: bool,
     /// Fraction de la note principale écoulée avant l'ornement après.
     pub fraction: Fraction,
+    /// Doigtés écrits après l'agrément entier (`\grace { <c e>-1 }`,
+    /// `\grace c8-1`) : LilyPond les attache à l'`EventChord`
+    /// (`note_chord_element`, `lily/parser.yy:3126-3142`) et les empile
+    /// sans les lier à une note (`Fingering_engraver`,
+    /// `lily/fingering-engraver.cc:79-89`) ; le constructeur les pose sur
+    /// la première tête, jamais dupliqués.
+    pub fingerings: Vec<String>,
 }
 
 /// Portée cible d'un `\change`, avec la position de la commande pour les
@@ -295,7 +310,13 @@ pub(crate) struct ChordEvent {
     pub stem: StemDirection,
     /// Portée cible d'un `\change` en vigueur pour cet accord.
     pub staff: Option<StaffTarget>,
-    /// Doigtés de la note principale.
+    /// Doigtés écrits après l'accord (`<c e g>-1-3-5`) ou après la figure
+    /// d'une note seule (`c4-1`) : LilyPond les attache à l'`EventChord`
+    /// (`note_chord_element`, `lily/parser.yy:3126-3142`) et les empile
+    /// sans les lier à une note (`Fingering_engraver`,
+    /// `lily/fingering-engraver.cc:79-89`) ; le modèle, lui, exige un
+    /// parent `Note` (`Fingering(Note*)`, `engraving/dom/fingering.h:43-48`),
+    /// le constructeur les met donc sur la première tête, jamais dupliqués.
     pub fingerings: Vec<String>,
     /// Ornements qui précèdent.
     pub grace_before: Vec<GraceEvent>,
@@ -1926,6 +1947,11 @@ impl<'a> Interpreter<'a> {
                     Some(mut notes) => {
                         for note in &mut notes {
                             note.tie = false;
+                            // La durée nue ne reprend que les hauteurs :
+                            // aucun post-événement n'est copié (« This
+                            // does _not_ copy any articulations »,
+                            // `scm/music-functions.scm:963-965`).
+                            note.fingerings.clear();
                         }
                         notes
                     }
@@ -2000,12 +2026,17 @@ impl<'a> Interpreter<'a> {
                 }
             }
             if !notes.is_empty() {
+                // Doigtés écrits après l'agrément (`\grace c8-1`) :
+                // ils appartiennent à l'accord entier, pas à une note
+                // (`note_chord_element`, `lily/parser.yy:3126-3142`).
+                let fingerings = post_fingerings(&chord.posts);
                 let grace = GraceEvent {
                     notes,
                     duration: written,
                     kind,
                     slash,
                     fraction: self.after_grace_fraction,
+                    fingerings,
                 };
                 if let Some(target) = self.grace_after_target {
                     if let Some(VoiceEvent {
@@ -2130,6 +2161,13 @@ impl<'a> Interpreter<'a> {
                     // l'accord suivant (`catacombae`, A3 avalé).
                     for note in &mut notes {
                         note.tie = false;
+                        // `q` ne reprend que les événements rythmiques :
+                        // ni doigtés, ni autres marques de l'accord modèle
+                        // (« don't keep anything but the rhythmic events
+                        // themselves », `ly/chord-repetition-init.ly:22-34` ;
+                        // `copy-repeat-chord` filtre par `keep-element?`,
+                        // `scm/music-functions.scm:864-918`).
+                        note.fingerings.clear();
                     }
                     // Le `q` rempli est lui-même un accord : il devient la
                     // référence des deux mécanismes de répétition.
@@ -2152,6 +2190,11 @@ impl<'a> Interpreter<'a> {
                 Some(mut notes) => {
                     for note in &mut notes {
                         note.tie = false;
+                        // La durée nue ne reprend que les hauteurs : aucun
+                        // post-événement n'est copié (« This does _not_
+                        // copy any articulations »,
+                        // `scm/music-functions.scm:963-965`).
+                        note.fingerings.clear();
                     }
                     chord_name = self.last_chord_name.clone();
                     ChordContent::Notes(notes)
@@ -2208,9 +2251,17 @@ impl<'a> Interpreter<'a> {
             );
         }
         // Post-événements des notes (articulations internes à l'accord).
+        // Les doigtés y font exception : écrits après leur note, ils lui
+        // appartiennent (`chord_body_element`, `lily/parser.yy:3164-3177`)
+        // et sont portés par `NoteEvent::fingerings` (extraits dans
+        // `note_event`) ; les laisser atteindre la liste de l'accord les
+        // donnerait à toutes les têtes.
         if let ChordKind::Notes(notes) = &chord.kind {
             for note in notes {
                 for post in &note.posts {
+                    if matches!(post, PostEvent::Fingering(_)) {
+                        continue;
+                    }
                     self.apply_post(
                         post,
                         &mut articulations,
@@ -2557,6 +2608,7 @@ impl<'a> Interpreter<'a> {
                 visible: !self.invisible_notes,
                 play: !self.silent_notes && !self.tag_muted(),
                 unperformed: self.silent_notes || self.invisible_notes,
+                fingerings: post_fingerings(&note.posts),
             });
         }
         let octave = self.octave.resolve(&note.pitch);
@@ -2615,6 +2667,7 @@ impl<'a> Interpreter<'a> {
             visible: !self.invisible_notes,
             play: !self.silent_notes && !self.tag_muted(),
             unperformed: self.silent_notes || self.invisible_notes,
+            fingerings: post_fingerings(&note.posts),
         })
     }
 
@@ -3203,6 +3256,17 @@ fn tempo_text(text: &str) -> String {
 /// Texte d'une nuance.
 fn dynamic_text(text: &str) -> String {
     text.trim().to_owned()
+}
+
+/// Doigtés d'une liste de post-événements, dans l'ordre écrit.
+fn post_fingerings(posts: &[PostEvent]) -> Vec<String> {
+    posts
+        .iter()
+        .filter_map(|post| match post {
+            PostEvent::Fingering(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Vrai pour une nuance prédéfinie de la sortie MusicXML.

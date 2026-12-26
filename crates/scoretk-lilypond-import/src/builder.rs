@@ -3226,8 +3226,16 @@ fn place_chord(
                                 chord_line: event.chord_line,
                                 ..Chord::default()
                             };
-                            for note in notes {
-                                let id = score.add_note(build_note(note, &event.fingerings));
+                            for (index, note) in notes.iter().enumerate() {
+                                // Doigtés écrits après l'accord : sur sa
+                                // première tête ; une pièce suivant la
+                                // première n'en est plus une.
+                                let chord_fingerings: &[String] = if piece == 0 && index == 0 {
+                                    &event.fingerings
+                                } else {
+                                    &[]
+                                };
+                                let id = score.add_note(build_note(note, chord_fingerings));
                                 chord.notes.push(id);
                             }
                             if cursor == tick {
@@ -3321,8 +3329,11 @@ fn place_chord(
                 chord_line: event.chord_line,
                 ..Chord::default()
             };
-            for note in notes {
-                let id = score.add_note(build_note(note, &event.fingerings));
+            for (index, note) in notes.iter().enumerate() {
+                // Doigtés écrits après l'accord : sur la première tête
+                // seulement, jamais dupliqués sur les autres.
+                let chord_fingerings: &[String] = if index == 0 { &event.fingerings } else { &[] };
+                let id = score.add_note(build_note(note, chord_fingerings));
                 chord.notes.push(id);
             }
             for grace in &event.grace_before {
@@ -3450,7 +3461,11 @@ fn place_chord(
 }
 
 /// Construit une note du modèle.
-fn build_note(note: &crate::events::NoteEvent, fingerings: &[String]) -> Note {
+///
+/// `chord_fingerings` porte les doigtés écrits après l'accord (ou
+/// l'agrément) entier : le constructeur ne les donne qu'à sa première
+/// tête.
+fn build_note(note: &crate::events::NoteEvent, chord_fingerings: &[String]) -> Note {
     let mut value = Note::new(note.pitch, note.tpc);
     value.tpc_transposed = note.tpc_transposed;
     value.head_group = note.head_group.clone();
@@ -3468,8 +3483,12 @@ fn build_note(note: &crate::events::NoteEvent, fingerings: &[String]) -> Note {
             small: false,
         });
     }
-    value.fingerings = fingerings
+    // Doigtés propres à la note d'abord (`<c-1 e-3>`, ordre écrit), puis
+    // ceux de l'accord (`<c e g>-1-3-5`), posés sur sa première tête.
+    value.fingerings = note
+        .fingerings
         .iter()
+        .chain(chord_fingerings)
         .map(|text| Fingering::new(text.clone()))
         .collect();
     value
@@ -3575,8 +3594,10 @@ fn build_grace(
     let mut value = GraceChord::new(grace.kind, grace.duration);
     value.played_offset = played_offset;
     value.chord.grace_slash = grace.slash;
-    for note in &grace.notes {
-        let id = score.add_note(build_note(note, &[]));
+    for (index, note) in grace.notes.iter().enumerate() {
+        // Doigtés écrits après l'agrément entier : sur la première tête.
+        let chord_fingerings: &[String] = if index == 0 { &grace.fingerings } else { &[] };
+        let id = score.add_note(build_note(note, chord_fingerings));
         value.chord.notes.push(id);
     }
     value
