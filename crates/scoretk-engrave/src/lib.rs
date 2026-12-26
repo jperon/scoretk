@@ -112,6 +112,7 @@ mod measure_number;
 mod measure_number_barline;
 mod measure_number_placement;
 mod measure_repeat;
+pub mod min_measure_width;
 mod mmrest_timesig;
 pub mod notehead;
 pub mod omitted;

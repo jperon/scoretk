@@ -264,7 +264,16 @@ fn collect_systems_leading(
                 bar -= crate::barline_width::width(previous, style)
                     - crate::barline_width::end_width(previous, atom.start_bar, style);
             }
-            let break_width = lead + atom.width + bar + header + atom.frame_after;
+            let end_bar_width = crate::barline_width::width(atom.end_bar, &atom.bar_style);
+            let (_, min_extra) = crate::min_measure_width::needed_width(
+                atom,
+                spec,
+                header.max(0),
+                header > 0,
+                printable,
+                end_bar_width,
+            );
+            let break_width = lead + atom.width + bar + header + min_extra + atom.frame_after;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -725,6 +734,10 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.trailer = atom.trailer;
         merged.end_clef = merged.end_clef.or(atom.end_clef);
         merged.hidden_clef = merged.hidden_clef.or(atom.hidden_clef);
+        merged.min_measure = match (merged.min_measure, atom.min_measure) {
+            (Some(previous), Some(info)) => Some(previous.merge(info)),
+            (None, info) | (info, None) => info,
+        };
     }
     merged
 }
@@ -921,6 +934,26 @@ pub fn compute_with_atoms(
             .collect();
         for atoms in augmented.iter_mut() {
             atoms[measure].segment_bases = bases.clone();
+        }
+    }
+    // `HorizontalSpacing::enforceMinimumMeasureWidths`
+    // (`horizontalspacing.cpp:1048-1064`): widen every measure below the
+    // style's minimum width (or the header-relative minimum), before
+    // justification and drawing. The breaking pass above already counted the
+    // same extra width.
+    for system in &systems {
+        let indent = crate::decor::system_left_indent_at(
+            spec,
+            staffs,
+            system.first_system,
+            augmented
+                .first()
+                .and_then(|atoms| atoms.get(system.first))
+                .map_or(0, |atom| atom.ordinal),
+        );
+        let max_sys_width = (spec.printable_width - indent).max(1);
+        for measure in system.first..system.first + system.count {
+            crate::min_measure_width::enforce_measure(&mut augmented, measure, spec, max_sys_width);
         }
     }
     // One visibility decision per system, before any height, skyline or

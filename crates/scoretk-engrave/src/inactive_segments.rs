@@ -43,7 +43,7 @@
 //! whose notes are all invisible still counts in `shortestChordRest`.
 
 use scoretk_core::model::{
-    ChordRestKind, Measure, Score, Segment, SegmentItem, SegmentType, Track,
+    ChordRestKind, Fraction, Measure, Score, Segment, SegmentItem, SegmentType, Track,
 };
 
 /// `Segment::shortestChordRest()` (`dom/segment.cpp:2905-2922`): the shortest
@@ -111,6 +111,148 @@ pub(crate) fn shortest_chord_rest_with_counted(
     (shortest, counted)
 }
 
+/// Exact `actualTicks()` of a chord or rest of the model, as a fraction of a
+/// whole note, like `ChordRest::actualTicks()` (`durationelement.cpp:84-117`):
+/// tuplet ratios multiply without the rounding error of [`crate::voices::model_ticks`].
+pub(crate) fn chord_rest_actual_ticks(
+    score: &Score,
+    cr: &scoretk_core::model::ChordRest,
+    measure_len: Fraction,
+) -> Fraction {
+    if matches!(cr.kind, ChordRestKind::Rest(_))
+        && cr.duration.kind == scoretk_core::model::DurationType::Measure
+    {
+        return if measure_len.is_positive() {
+            measure_len
+        } else {
+            Fraction::new(1, 1920)
+        };
+    }
+    let base = cr.ticks.unwrap_or_else(|| {
+        Fraction::new(
+            i64::from(crate::atoms::duration_ticks(
+                crate::atoms::duration_code(cr.duration.kind),
+                cr.duration.dots,
+            )),
+            1920,
+        )
+    });
+    let mut ticks = base;
+    let mut current = cr.tuplet;
+    while let Some(id) = current {
+        let tuplet = score.tuplet(id);
+        let num = tuplet.ratio.numerator();
+        if num > 0 {
+            ticks *= Fraction::new(tuplet.ratio.denominator(), num);
+        }
+        current = tuplet.parent;
+    }
+    if ticks.is_positive() {
+        ticks
+    } else {
+        Fraction::new(1, 1920)
+    }
+}
+
+/// [`shortest_chord_rest_with_counted`] with exact fractions, as
+/// `Segment::shortestChordRest()` (`dom/segment.cpp:2905-2922`) compares
+/// `actualTicks()` fractions without truncating nested tuplets.
+pub(crate) fn shortest_chord_rest_fraction(
+    score: &Score,
+    measure: &Measure,
+    segment: &Segment,
+    measure_len: Fraction,
+    ignore_track: impl Fn(Track) -> bool,
+) -> (Fraction, bool) {
+    let mut shortest = measure_len;
+    let mut counted = false;
+    for (track, item) in segment.iter_elements() {
+        if score
+            .staves
+            .get(track.staff().index())
+            .is_some_and(|staff| !staff.visible)
+            || ignore_track(track)
+        {
+            continue;
+        }
+        let SegmentItem::ChordRest(cr) = item else {
+            continue;
+        };
+        let visible = match &cr.kind {
+            ChordRestKind::Rest(rest) => {
+                if rest.gap {
+                    continue;
+                }
+                rest.visible
+            }
+            ChordRestKind::Chord(_) => true,
+        };
+        if !visible && measure_has_considered_voices(measure, track.staff().index(), &ignore_track)
+        {
+            continue;
+        }
+        counted = true;
+        let ticks = chord_rest_actual_ticks(score, cr, measure_len);
+        if ticks < shortest {
+            shortest = ticks;
+        }
+    }
+    (shortest, counted)
+}
+
+/// Rounds a fraction of a whole note to `1/1920` ticks.
+fn fraction_to_ticks(ticks: Fraction) -> i32 {
+    let numerator = i128::from(ticks.numerator()) * 1920;
+    let denominator = i128::from(ticks.denominator());
+    let rounded = if numerator >= 0 {
+        (numerator + denominator / 2) / denominator
+    } else {
+        (numerator - denominator / 2) / denominator
+    };
+    i32::try_from(rounded).unwrap_or(i32::MAX).max(1)
+}
+
+/// Multiplies `stretch` by the exact fraction `num / den`, rounding to the
+/// nearest unit of 1/1024 sp.
+fn scale_by_fraction(stretch: i32, num: Fraction, den: Fraction) -> i32 {
+    let numerator =
+        i128::from(stretch) * i128::from(num.numerator()) * i128::from(den.denominator());
+    let denominator = i128::from(num.denominator()) * i128::from(den.numerator());
+    if denominator <= 0 {
+        return stretch;
+    }
+    let rounded = (numerator + denominator / 2) / denominator;
+    i32::try_from(rounded).unwrap_or(i32::MAX)
+}
+
+/// `HorizontalSpacing::computeSegmentDurationStretch`
+/// (`horizontalspacing.cpp:748-781`), without the small-note cue factor, with
+/// exact fractions: its comparisons and ratios use `Fraction` so nested
+/// tuplets whose `1/1920` ticks truncate differently keep
+/// `shortestCR == segTicks` and `prevShortestCR == prevSeg->ticks()` exact,
+/// as in C++. `prev` is `(prevSeg->ticks(), prevSeg->shortestChordRest())` of
+/// the previous chord/rest segment in the measure.
+pub(crate) fn segment_duration_stretch_fraction(
+    slope: f64,
+    seg_ticks: Fraction,
+    shortest: Fraction,
+    prev: Option<(Fraction, Fraction)>,
+) -> i32 {
+    if shortest == seg_ticks {
+        return crate::spacing::duration_stretch(slope, fraction_to_ticks(seg_ticks), 480);
+    }
+    if let Some((prev_ticks, prev_shortest)) = prev {
+        let prev_has_adjacent = prev_shortest == prev_ticks;
+        if !prev_has_adjacent && prev_shortest < shortest {
+            let stretch =
+                crate::spacing::duration_stretch(slope, fraction_to_ticks(prev_shortest), 480);
+            return scale_by_fraction(stretch, seg_ticks, prev_shortest);
+        }
+    }
+    let stretch = crate::spacing::duration_stretch(slope, fraction_to_ticks(shortest), 480);
+    scale_by_fraction(stretch, seg_ticks, shortest)
+}
+
 /// `Measure::hasVoices(staffIdx, tick(), ticks(), considerInvisible = true)`
 /// (`dom/measure.cpp:2360-2415`): any `ChordRest` in voices 2 to 4 of the
 /// staff in the measure, including invisible and gap rests.
@@ -131,33 +273,6 @@ pub(crate) fn measure_has_considered_voices(
                     && matches!(item, SegmentItem::ChordRest(_))
             })
         })
-}
-
-/// `HorizontalSpacing::computeSegmentDurationStretch`
-/// (`horizontalspacing.cpp:748-781`), without the small-note cue factor.
-///
-/// `prev` is `(prevSeg->ticks(), prevSeg->shortestChordRest())` of the previous
-/// chord/rest segment in the measure. A segment whose elements are all skipped
-/// by [`shortest_chord_rest`] has the measure's duration as `shortest`, so it
-/// takes the polyrhythm branch and borrows the previous segment's shortest
-/// duration (`prevShortestCR < shortestCR`) scaled to its own ticks.
-pub(crate) fn segment_duration_stretch(
-    slope: f64,
-    seg_ticks: i32,
-    shortest: i32,
-    prev: Option<(i32, i32)>,
-) -> i32 {
-    if shortest == seg_ticks {
-        return crate::spacing::duration_stretch(slope, seg_ticks, 480);
-    }
-    if let Some((prev_ticks, prev_shortest)) = prev {
-        let prev_has_adjacent = prev_shortest == prev_ticks;
-        if !prev_has_adjacent && prev_shortest < shortest {
-            let stretch = crate::spacing::duration_stretch(slope, prev_shortest, 480);
-            return stretch * seg_ticks / prev_shortest;
-        }
-    }
-    crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks / shortest
 }
 
 #[cfg(test)]
@@ -268,12 +383,13 @@ mod tests {
 
         // `computeSegmentDurationStretch`: each quarter segment takes half of
         // the half-note stretch (slope 1.5), as MuseScore does.
+        let f = |ticks: i32| Fraction::new(i64::from(ticks), 1920);
         let stretch = |index: usize| {
-            let seg_ticks = QUARTER;
-            let prev_ticks = QUARTER;
-            let prev_shortest = if index == 0 { 0 } else { shortest(index - 1) };
+            let seg_ticks = f(QUARTER);
+            let prev_ticks = f(QUARTER);
+            let prev_shortest = f(if index == 0 { 0 } else { shortest(index - 1) });
             let prev = (index != 0).then_some((prev_ticks, prev_shortest));
-            segment_duration_stretch(1.5, seg_ticks, shortest(index), prev)
+            segment_duration_stretch_fraction(1.5, seg_ticks, f(shortest(index)), prev)
         };
         let expected = (1024.0_f64 * 1.5 * 0.5).round() as i32;
         for index in 0..4 {
@@ -357,19 +473,68 @@ mod tests {
     fn segment_duration_stretch_matches_compute_segment_duration_stretch() {
         // `horizontalspacing.cpp:748-781`: polyrhythm uses the previous
         // shortest when it is shorter and not adjacent to its own ticks.
+        let f = |ticks: i32| Fraction::new(i64::from(ticks), 1920);
         let span = crate::spacing::duration_stretch(1.5, QUARTER, 480);
         let half_span = crate::spacing::duration_stretch(1.5, HALF, 480);
         assert_eq!(
-            segment_duration_stretch(1.5, QUARTER, QUARTER, Some((QUARTER, HALF))),
+            segment_duration_stretch_fraction(
+                1.5,
+                f(QUARTER),
+                f(QUARTER),
+                Some((f(QUARTER), f(HALF)))
+            ),
             span
         );
         assert_eq!(
-            segment_duration_stretch(1.5, QUARTER, WHOLE, Some((QUARTER, HALF))),
+            segment_duration_stretch_fraction(
+                1.5,
+                f(QUARTER),
+                f(WHOLE),
+                Some((f(QUARTER), f(HALF)))
+            ),
             half_span * QUARTER / HALF
         );
         assert_eq!(
-            segment_duration_stretch(1.5, QUARTER, WHOLE, None),
+            segment_duration_stretch_fraction(1.5, f(QUARTER), f(WHOLE), None),
             crate::spacing::duration_stretch(1.5, WHOLE, 480) * QUARTER / WHOLE
         );
+    }
+
+    #[test]
+    fn exact_fractions_keep_nested_tuplet_segments_adjacent() {
+        // A 3:2 triplet of eighths sounds 1/27 of a whole (71.111/1920 ticks);
+        // in 1/1920 ticks compared to the segment ticks, truncation made it
+        // 70 vs 71 and wrongly took the polyrhythm branch.
+        let one_twenty_seventh = Fraction::new(1, 27);
+        let quarter = Fraction::new(1, 4);
+        let seg_ticks = Fraction::new(1, 27);
+        let got = segment_duration_stretch_fraction(
+            1.5,
+            seg_ticks,
+            quarter,
+            Some((one_twenty_seventh, one_twenty_seventh)),
+        );
+        let ordinary = scale_by_fraction(
+            crate::spacing::duration_stretch(1.5, fraction_to_ticks(quarter), 480),
+            seg_ticks,
+            quarter,
+        );
+        assert_eq!(
+            got, ordinary,
+            "prev shortest equal to prev ticks is adjacent"
+        );
+        let poly = segment_duration_stretch_fraction(
+            1.5,
+            seg_ticks,
+            quarter,
+            Some((Fraction::new(1, 36), one_twenty_seventh)),
+        );
+        let borrowed = scale_by_fraction(
+            crate::spacing::duration_stretch(1.5, fraction_to_ticks(one_twenty_seventh), 480),
+            seg_ticks,
+            one_twenty_seventh,
+        );
+        assert_eq!(poly, borrowed);
+        assert_ne!(got, poly);
     }
 }

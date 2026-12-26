@@ -7275,9 +7275,9 @@ accord aux notes invisibles compte donc. Pour un segment sans accord/silence
 compté, `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`)
 prend la branche polyrythmique avec le plus court du segment précédent, ce qui
 donne à chaque noire d'un segment invisible la moitié de l'étirement d'une
-blanche ; un segment avec un accord/silence compté garde la règle ordinaire
-existante (l'appliquer aussi aux tuplets de `voiceswitching` déplaçait ses
-mesures de 1,3 sp par rapport à la référence). Vérifié avec `mscore` sur
+blanche ; un segment avec un accord/silence compté gardait alors la règle
+ordinaire existante (restriction levée au § 144 : la branche polyrythmique
+s'applique désormais à tous les segments). Vérifié avec `mscore` sur
 `testWedge4` à page doublée (non justifié) : silences invisibles en voix 2
 sous des blanches = [18,51 ; 11,66] sp, sans les soufflets = [18,51 ; 11,66]
 sp (les soufflets ne changent rien), silences visibles = [18,51 ; 15,25] sp.
@@ -9666,3 +9666,103 @@ modifié ici.
 `signe-tremolos` n'existe ni dans `tests/corpus`, ni dans `scripts/oracle/engrave/signes`, ni dans `oracle-leland/refs` : non mesuré. Les écarts résiduels de `moonlight` 2–4 sont des ligatures **modifiées à la main** (`<Fragment>` des mesures 11, 30 et 34, non conservées par le modèle), des ligatures entre portées (`calculateAnchorsCross`/`cross_staff.rs`, mesures 22 et 29, hors de ce lot), et pour `moonlight` 4–5 un décalage préexistant de rupture de page (6 pages chez nous contre 5 dans la référence, mesures 41–48 décalées) ; `voiceswitching` garde une hampe à tête `plus` hors ligature (ancre de tête) de 0,324 sp. Les tests `beam_*`, `beamlet`, `beamside`, `cross_staff`, `tremolos`, `grace_beams`, `tuplet*` et `satb_syllabic_beams` passent sans modification d'attendu. Nouveaux tests : `crates/scoretk-engrave/tests/beam_anchors.rs` (9 tests, valeurs calculées à la main depuis le C++ : ligatures plates montantes et descendantes, pente 1 quart et pente pleine de 4 quarts, note intérieure extrême, `SMALL_SLOPE`, notes très hors portée et `addMiddleLineSlant`, doubles et triples croches avec espacement des niveaux). Les 9 échouent sur l'état antérieur (§ 139, commit `9518642d`) : par exemple la ligature plate montante donne -1,0 sp avant au lieu de -0,75 sp, la pente 1 quart -0,5 sp au lieu de 0,25 sp, et les triples croches -9 quarts d'espace (-2,25 sp) au lieu de -7 quarts (-1,75 sp).
 
 **Limites** : la tablature n'est pas portée ; les ancres horizontales d'un silence restent `event.x` au lieu du bord de glyphe de `chordBeamAnchorX` ; `<Beam><noSlope>` et `<Beam><userModified>`/`<Fragment>` ne sont pas lus par le modèle, donc `noSlope()` reste faux et les ligatures modifiées à la main sont recalculées ; `useWideBeams` est lu dans `Strokes` et pilote `beam_spacing`/`beamDist` du calcul d'ancre et des segments de ligature, mais `tremolos::pair_strokes`, `grace_beams` et `cross_staff` gardent encore leur constante `BEAM_DIST` de 0,75 sp ; les ligatures entre portées restent dans `cross_staff.rs` (hors calcul d'ancre simple) ; les boucles de `calculate_anchors` sont bornées par `LOOP_GUARD` pour une entrée malformée.
+
+## 144. Branche polyrythmique du ressort de durée ; largeur minimale de mesure
+(`engrave-polyrhythm`, 2026-12-25)
+
+**Polyrythmie** (`crates/scoretk-engrave/src/inactive_segments.rs`, câblage
+`atoms.rs`) — `HorizontalSpacing::computeSegmentDurationStretch`
+(`rendering/score/horizontalspacing.cpp:748-781`) : pour **tout** segment
+`ChordRest`, `segTicks = curSeg->ticks()`, `shortestCR = shortestChordRest()`,
+`prevShortestCR = prevSeg ? prevSeg->shortestChordRest() : 0` ; si
+`shortestCR == segTicks`, `durationStretchForTicks(slope, segTicks)` ; sinon
+`durationStretchForTicks(slope, prevShortestCR) * segTicks / prevShortestCR`
+quand le segment précédent (`prev(SegmentType::ChordRest)`, dans la mesure,
+segments sautés exclus) n'est pas adjacent (`prevShortestCR != prevSeg->ticks()`)
+et que `prevShortestCR < shortestCR`, sinon
+`durationStretchForTicks(slope, shortestCR) * segTicks / shortestCR`. La
+branche s'applique désormais aussi aux segments comptant un accord ou un
+silence (la restriction de § 112 est levée). Les entrées sont des `Fraction`
+exactes (`shortest_chord_rest_fraction`, `chord_rest_actual_ticks`) : les
+n-olets imbriqués de `voiceswitching` (3:2 sur 3:2) avaient des ticks
+tronqués différemment entre la borne de segment et `actualTicks()` (70 contre
+71 pour 1/27 de ronde), ce qui cassait à tort l'égalité
+`prevShortestCR == prevSeg->ticks()` en mesure 6 et déplaçait la justification
+de 1,7 sp.
+
+| `voiceswitching` (Leland), largeur en sp | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| référence 4.7.4 | 52,2 | 45,6 | 48,8 | 54,0 | 51,0 | 51,8 | 49,5 | 52,4 |
+| avant | 52,2 | 45,5 | 49,3 | 53,5 | 50,9 | 51,9 | 49,0 | 52,9 |
+| après | 52,2 | 45,5 | 48,8 | 54,0 | 51,0 | 51,8 | 49,5 | 52,3 |
+
+Contrôles inchangés avant/après : `moonlight` (page 1), `voices`,
+`copypaste_parts`, `timesig-05` (mêmes largeurs). Tests
+`crates/scoretk-engrave/tests/polyrhythm.rs` (2) : triolet de noires contre
+noires, étirements calculés à la main depuis la C++ (`measureSpacing` 1,5 :
+480 → 1024, 320 → 808 ; segment polyrythmique 160 ticks contre 480 avec
+précédent 320 non adjacent → 808 × 160/320 = 404, contre 341 pour l'ancienne
+règle) ; mêmes noires contre blanches sans polyrythmie, étirements
+[1024, 1024, 1024, 1024] inchangés. Tests unitaires
+`inactive_segments.rs` : `segment_duration_stretch_fraction` et égalité exacte
+de n-olet imbriqué.
+
+**Largeur minimale de mesure** (`crates/scoretk-engrave/src/min_measure_width.rs`,
+champs `min_measure_width`/`bar_accidental_distance` de `PageSpec` dérivés du
+style, câblage `atoms.rs`, `breaking.rs`) — port de
+`HorizontalSpacing::computeMinMeasureWidth`, `enforceMinimumMeasureWidths` et
+`stretchMeasureToTargetWidth`/`stretchSegmentsToWidth`
+(`rendering/score/horizontalspacing.cpp:1012-1115`). `minWidth =
+min(styleMM(minMeasureWidth), maxSysWidth)` ; si `ticks() < timesig()`,
+`minWidth *= ticks/timesig` (anacrouse) ; si le premier segment `ChordRest`
+au début de la mesure existe et n'est pas `firstEnabled()`, on ajoute
+`startPosition = firstCR.x - firstCR.minLeft() - (hasAccidentals ?
+barAccidentalDistance : barNoteDistance)` (arrondi à `1/1024 sp`), puis on
+plafonne à `maxSysWidth`. Le dépassement `minWidth - measure.width()` est
+réparti sur les ressorts des segments `ChordRest` visibles par
+`stretchSegmentsToWidth` (tri par prétension `width / stretch`, force
+cumulée, `stretch` inchangé), ce qui devient la largeur naturelle pour la
+justification ; `atom.width` exclut la barre de fin, la cible de contenu est
+donc `minWidth - endBarWidth`. Appliqué avant la justification et compté dans
+le choix des sauts de système ; les atomes construits à la main (sans
+`min_measure`) restent hors passe. `overrideMinMeasureWidth` de la C++
+(`computeSpacingForFullSystem(..., true)` dans la boucle de
+`squeezeSystemToFit`) n'est pas reproduit : notre compression par `scale`
+s'applique après l'application du minimum.
+
+**Mesure 17 de `testExcludeInvisibleElements`** : l'écart de 1,4 sp ne venait
+pas de la place gardée pour l'armure et la métrique invisibles — celles-ci
+sont déjà ignorées (`hidden_signature_segment`, équivalent de
+`Segment::allElementsInvisible`/`ignoreSegmentForSpacing`) — mais du
+`barNoteDistance` de 1,25 sp devant le silence invisible : dans la C++ sa
+forme est vide, `minHorizontalDistance` avec une forme vide renvoie 0
+(`horizontalspacing.cpp:1216-1276`) et le segment reste au x de la barre de
+fin précédente, soit `-barWidth` avant l'origine de la mesure. `atoms.rs`
+place maintenant ce premier segment à `-width(prev_end_bar)` quand aucune
+en-tête visible ne précède et que la forme est vide. La formule minimale
+(`firstEnabled` = armure cachée, donc `startPosition = -barWidth -
+barNoteDistance`) donne 6,57 sp < 7,695 sp naturels : pas d'étirement.
+
+| `testExcludeInvisibleElements`, largeur en sp | réf. | avant | après |
+|---|---:|---:|---:|
+| mesure 16 (en-tête visible + silence de mesure 3/4) | 19,78 | 19,13 | 19,13 |
+| mesure 17 (tout invisible, dernier système non justifié) | 7,9 | 9,3 | 7,9 |
+
+Les 15 premières mesures restent identiques ; la mesure 16 garde l'écart
+d'en-tête (~0,65 sp, dont ~0,3 sp traités par § 141 `header_to_chord_gap`, non
+touché ici). Contrôles inchangés avant/après : `moonlight` (page 1), `voices`,
+`copypaste_parts`, `timesig-05`, `voiceswitching`. Tests
+`crates/scoretk-engrave/tests/min_measure_width.rs` (3) : mesure 1/4 à une
+seule noire élargie à `8 sp - 1126` = 7066 (unité 1/1024 sp) ; anacrouse 1/4
+avec `minMeasureWidth` 32 sp → `32 × 1/4 = 8 sp`, même 7066 ; style 3.x
+(`StyleSettings::for_msc_version(301)`, `minMeasureWidth` 5 sp, barre finale
+0,5 + 0,73 + 0,16 sp = 1424) sur une mesure 1/8 d'un silence de croche →
+`5 sp - 1424` = 3696 (naturel 3414 avant la passe). Chaque nouveau test
+échoue avant le correctif. Limites : `computeMinMeasureWidth` suppose le
+partage multi-portées des segments `ChordRest` (fusion des infos par minimum
+de `inkOffset` et `hasAccidentals` OR, un seul plan d'étirement appliqué à
+toutes les portées) ; les décalages de largeur des segments alignés à droite
+(`widthOffset`, clefs en milieu de mesure) ne sont pas déduits du ressort,
+et les barres de reprise de début de mesure suivante ne modifient pas la
+largeur de fin prise en compte ; `isMMRest` est approximé par
+`mm_rest_one || mm_rest_count > 1`.
