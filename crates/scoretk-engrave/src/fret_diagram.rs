@@ -2,8 +2,8 @@
 //
 // Copyright (C) 2026 jperon
 //
-// Port of `TLayout::layoutFretDiagram` (`engraving/rendering/score/tlayout.cpp:2399-2527`),
-// `TDraw::draw(const FretDiagram*)` (`engraving/rendering/score/tdraw.cpp:1331-1515`),
+// Port of `TLayout::layoutFretDiagram` (`engraving/rendering/score/tlayout.cpp:2399-2569`),
+// `TDraw::draw(const FretDiagram*)` (`engraving/rendering/score/tdraw.cpp:1331-1522`),
 // `FretDiagram::mainWidth` (`engraving/dom/fret.cpp:263-272`) and the fret
 // style defaults of MuseScore Studio 4.7.4, Copyright (C) MuseScore Limited
 // and others, modified (rewritten in Rust) in 2026.
@@ -24,8 +24,8 @@
 //! Fretboard diagrams (`FretDiagram`): geometry, drawing and extent.
 //!
 //! The geometry follows the 4.7.4 C++ (`TLayout::layoutFretDiagram`,
-//! `tlayout.cpp:2399-2527`; `TDraw::draw(const FretDiagram*)`,
-//! `tdraw.cpp:1331-1515`). The number and fingering fonts are FreeSans in
+//! `tlayout.cpp:2399-2569`; `TDraw::draw(const FretDiagram*)`,
+//! `tdraw.cpp:1331-1522`). The number and fingering fonts are FreeSans in
 //! MuseScore; this module uses Edwin (the only text face embedded here),
 //! which is documented as a limit.
 
@@ -33,7 +33,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use scoretk_core::model::{FretDiagram, FretDot, FretDotType, FretMarkerType};
+use scoretk_core::model::{FretDiagram, FretDot, FretDotType, FretMarkerType, FretOrientation};
 use scoretk_core::model::{StyleSettings, UserOffset};
 
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
@@ -107,6 +107,13 @@ impl<'a> Params<'a> {
     }
 }
 
+/// FreeSans `hhea` ascent (900/1000 em) and descent depth (200/1000 em):
+/// the fret-number face is FreeSans (`styledef.cpp:1346`), and the
+/// horizontal number in `TDraw::draw` (`tdraw.cpp:1487-1498`) is anchored by
+/// its line top/bottom, so its baseline sits this far from the anchor.
+const NUMBER_ASCENT_EM: f64 = 0.9;
+const NUMBER_DESCENT_EM: f64 = 0.2;
+
 /// `TLayout::layoutFretDiagram` local geometry, in fixed staff spaces.
 struct Metrics {
     string_line_width: i32,
@@ -124,8 +131,15 @@ struct Metrics {
     shape_y: i32,
     shape_w: i32,
     shape_h: i32,
-    /// Bottom of the grid rectangle (`y + h`) before fingering boxes.
+    /// Horizontal orientation (`Orientation::HORIZONTAL`).
+    horizontal: bool,
+    /// Bottom of the grid rectangle after the horizontal swap (`y + h`)
+    /// before fingering boxes; the vertical fingering baseline hangs from it.
     grid_bottom: i32,
+    /// Right edge of the grid rectangle after the swap (`x + w`) before
+    /// fingering boxes; the horizontal fingerings start past it
+    /// (`tlayout.cpp:2480-2491`).
+    grid_right: i32,
     /// `FretDiagram::mainWidth` (`fret.cpp:263-272`).
     main_width: i32,
     fret_num_padding: i32,
@@ -142,11 +156,7 @@ impl Metrics {
 }
 
 fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
-    // Horizontal orientation is not drawn yet (kept in `omitted`); see
-    // docs/agents/engraving.md § 137.
-    if diagram.orientation != scoretk_core::model::FretOrientation::Vertical {
-        return None;
-    }
+    let horizontal = diagram.orientation == FretOrientation::Horizontal;
     let mag = if diagram.mag.is_finite() && diagram.mag > 0.0 {
         diagram.mag
     } else {
@@ -182,12 +192,12 @@ fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
     let string_span = string_dist * (strings - 1).max(0);
     let shape_margin_above = round(1.5 * fret_dist as f64);
     let mut w = string_span + marker_size;
-    let h = frets * fret_dist
+    let mut h = frets * fret_dist
         + string_extend_bottom
         + round(0.5 * string_line_width as f64)
         + shape_margin_above;
     let mut x = -round(marker_size as f64 * 0.5);
-    let y = -shape_margin_above;
+    let mut y = -shape_margin_above;
     let num_em_base = text_em(
         params.num_font_size,
         params.spatium_mm,
@@ -224,21 +234,35 @@ fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
         if params.use_custom_suffix {
             text.push_str(params.custom_suffix);
         }
-        let numw = text_run_width(&text, fret_num_em, false, false);
+        // `tlayout.cpp:2434-2446`: in horizontal orientation the number
+        // reserves the tight ink height of its text, not its width.
+        let numw = if horizontal {
+            text_cap_height(&text, fret_num_em, false) + text_descent(&text, fret_num_em, false)
+        } else {
+            text_run_width(&text, fret_num_em, false, false)
+        };
         let padding = round(padding);
         let xdiff = numw + padding;
         w += xdiff;
-        if params.num_pos == 0 {
+        // `(numPos == 0) == isVertical` (`tlayout.cpp:2445-2447`): the shift
+        // applies for numPos 0 when vertical, for numPos 1 when horizontal.
+        if (params.num_pos == 0) == !horizontal {
             x -= xdiff;
         }
         fret_num_padding = padding;
         fret_text = Some(text);
     }
+    if horizontal {
+        // `tlayout.cpp:2449-2456`: swap (w, h) and (x, y) wholesale.
+        core::mem::swap(&mut w, &mut h);
+        core::mem::swap(&mut x, &mut y);
+    }
     // `layoutFretDiagram` adds each fingering's tight bounding rectangle to
     // the shape before `setPos(..., -(shape().bottom() + fretY))`
-    // (`tlayout.cpp:2458-2517`). Their baseline stays computed from the grid's
-    // own `y + h`, not from the enlarged shape.
+    // (`tlayout.cpp:2458-2517`). Their positions stay computed from the
+    // grid's own edges, not from the enlarged shape.
     let grid_bottom = y + h;
+    let grid_right = x + w;
     let mut shape_left = x;
     let mut shape_top = y;
     let mut shape_right = x + w;
@@ -251,13 +275,23 @@ fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
             }
             let text = format!("{}", finger);
             let cap = text_cap_height(&text, fingering_em, false);
-            let baseline = grid_bottom + cap + padding;
-            let string = strings - 1 - index as i32;
-            let center_x = string_dist * string;
-            let advance = text_run_width(&text, fingering_em, false, false);
-            let pen = center_x - advance / 2;
-            let (ink_left, ink_right) = text_ink_bounds(&text, fingering_em, false, false);
             let descent = text_descent(&text, fingering_em, false);
+            // `tlayout.cpp:2478-2491`: vertical centres each digit under its
+            // string and drops it below the grid; horizontal puts the pen
+            // left edge past the swapped grid's right edge, on the line of
+            // item index `i`, half the tight ink height down from it.
+            let (pen, baseline) = if horizontal {
+                (
+                    grid_right + padding,
+                    index as i32 * string_dist + round(0.5 * (cap + descent) as f64),
+                )
+            } else {
+                let string = strings - 1 - index as i32;
+                let center_x = string_dist * string;
+                let advance = text_run_width(&text, fingering_em, false, false);
+                (center_x - advance / 2, grid_bottom + cap + padding)
+            };
+            let (ink_left, ink_right) = text_ink_bounds(&text, fingering_em, false, false);
             shape_left = shape_left.min(pen + ink_left);
             shape_top = shape_top.min(baseline - cap);
             shape_right = shape_right.max(pen + ink_right);
@@ -279,8 +313,15 @@ fn metrics(diagram: &FretDiagram, params: &Params) -> Option<Metrics> {
         shape_y: shape_top,
         shape_w: shape_right - shape_left,
         shape_h: shape_bottom - shape_top,
+        horizontal,
         grid_bottom,
-        main_width: string_span,
+        grid_right,
+        // `FretDiagram::mainWidth` (`fret.cpp:263-272`).
+        main_width: if horizontal {
+            fret_dist * frets
+        } else {
+            string_span
+        },
         fret_num_padding,
         fret_text,
         fret_num_em,
@@ -316,7 +357,7 @@ pub(crate) struct Extent {
     pub bottom: i32,
 }
 
-/// Extent of a visible vertical diagram, for the horizontal spacing pass.
+/// Extent of a visible diagram, for the horizontal spacing pass.
 pub(crate) fn extent(
     diagram: &FretDiagram,
     style: &StyleSettings,
@@ -337,35 +378,73 @@ pub(crate) fn extent(
     })
 }
 
-/// Whether this diagram is drawn (vertical orientation and visible); used by
+/// Whether this diagram is drawn (visible, either orientation); used by
 /// the omitted report.
 pub(crate) fn drawn(diagram: &FretDiagram) -> bool {
-    diagram.visible && diagram.orientation == scoretk_core::model::FretOrientation::Vertical
+    diagram.visible
 }
 
-fn h_line(out: &mut DisplayList, x0: i32, x1: i32, y: i32, width: i32) {
+/// Item-local page frame. In horizontal orientation `TDraw::draw` applies
+/// `rotate(-90)` then `translate(-L, 0)` (`tdraw.cpp:1335-1339`), so a point
+/// `(x, y)` of the vertical drawing lands at `(y, L - x)` in item-local
+/// coordinates (`L = stringDist * (strings - 1)`, string 0 at the bottom);
+/// a rectangle `(x, y, w, h)` becomes `(y, L - x - w, h, w)`.
+#[derive(Clone, Copy)]
+struct Frame {
+    ox: i32,
+    oy: i32,
+    span: i32,
+    horizontal: bool,
+}
+
+impl Frame {
+    fn point(&self, x: i32, y: i32) -> (i32, i32) {
+        if self.horizontal {
+            (self.ox + y, self.oy + self.span - x)
+        } else {
+            (self.ox + x, self.oy + y)
+        }
+    }
+
+    /// Barre-path point: local coordinates are rounded first, as before.
+    fn point_rounded(&self, x: f64, y: f64) -> (i32, i32) {
+        self.point(x.round() as i32, y.round() as i32)
+    }
+
+    fn rect(&self, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
+        if self.horizontal {
+            (self.ox + y, self.oy + self.span - x - w, h, w)
+        } else {
+            (self.ox + x, self.oy + y, w, h)
+        }
+    }
+}
+
+fn h_line(out: &mut DisplayList, frame: &Frame, x0: i32, x1: i32, y: i32, width: i32) {
     let (a, b) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
-    out.push(DisplayItem::rect(
-        ItemKind::FretDiagram,
-        a,
-        y - width / 2,
-        (b - a).max(1),
-        width.max(1),
-    ));
+    let (x, y, w, h) = frame.rect(a, y - width / 2, (b - a).max(1), width.max(1));
+    out.push(DisplayItem::rect(ItemKind::FretDiagram, x, y, w, h));
 }
 
-fn v_line(out: &mut DisplayList, x: i32, y0: i32, y1: i32, width: i32) {
+fn v_line(out: &mut DisplayList, frame: &Frame, x: i32, y0: i32, y1: i32, width: i32) {
     let (a, b) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
-    out.push(DisplayItem::rect(
-        ItemKind::FretDiagram,
-        x - width / 2,
-        a,
-        width.max(1),
-        (b - a).max(1),
-    ));
+    let (x, y, w, h) = frame.rect(x - width / 2, a, width.max(1), (b - a).max(1));
+    out.push(DisplayItem::rect(ItemKind::FretDiagram, x, y, w, h));
 }
 
-fn line(out: &mut DisplayList, x1: i32, y1: i32, x2: i32, y2: i32, width: i32, round_cap: bool) {
+#[allow(clippy::too_many_arguments)]
+fn line(
+    out: &mut DisplayList,
+    frame: &Frame,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    width: i32,
+    round_cap: bool,
+) {
+    let (x1, y1) = frame.point(x1, y1);
+    let (x2, y2) = frame.point(x2, y2);
     out.push(DisplayItem::line(
         ItemKind::FretDiagram,
         x1,
@@ -377,13 +456,14 @@ fn line(out: &mut DisplayList, x1: i32, y1: i32, x2: i32, y2: i32, width: i32, r
     ));
 }
 
-fn ellipse(out: &mut DisplayList, x: i32, y: i32, w: i32, h: i32, stroke: i32) {
+fn ellipse(out: &mut DisplayList, frame: &Frame, x: i32, y: i32, w: i32, h: i32, stroke: i32) {
+    let (x, y, w, h) = frame.rect(x, y, w.max(1), h.max(1));
     out.push(DisplayItem::ellipse(
         ItemKind::FretDiagram,
         x,
         y,
-        w.max(1),
-        h.max(1),
+        w,
+        h,
         stroke,
     ));
 }
@@ -427,7 +507,7 @@ fn apply_barres(diagram: &FretDiagram, slur_style: bool) -> Vec<FretDot> {
     dots
 }
 
-fn barre_paths(diagram: &FretDiagram, metrics: &Metrics, ox: i32, oy: i32) -> Vec<CurvePath> {
+fn barre_paths(diagram: &FretDiagram, metrics: &Metrics, frame: &Frame) -> Vec<CurvePath> {
     let mut paths = Vec::new();
     let strings = i32::from(diagram.strings);
     let round = |value: f64| value.round() as i32;
@@ -470,7 +550,7 @@ fn barre_paths(diagram: &FretDiagram, metrics: &Metrics, ox: i32, oy: i32) -> Ve
         let slur_thickness = (if length < 2 { 0.08 } else { 0.1 }) * SP as f64 * metrics.user_mag;
         let shoulder_y_for = shoulder_y - slur_thickness;
         let shoulder_y_back = shoulder_y + slur_thickness;
-        let point = |x: f64, y: f64| (ox + round(x), oy + round(y));
+        let point = |x: f64, y: f64| frame.point_rounded(x, y);
         paths.push(CurvePath {
             start: point(start_x, start_end_y),
             end: point(end_x, start_end_y),
@@ -485,9 +565,8 @@ fn barre_paths(diagram: &FretDiagram, metrics: &Metrics, ox: i32, oy: i32) -> Ve
     paths
 }
 
-/// Draws one vertical diagram and its chord symbol above it. Returns `false`
-/// when the diagram is not drawn (horizontal orientation), leaving the
-/// outline in `omitted`.
+/// Draws one diagram (either orientation) and its chord symbol above it.
+/// Returns `false` when the diagram is not visible.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     out: &mut DisplayList,
@@ -512,6 +591,12 @@ pub(crate) fn draw(
     let oy = staff_y + local_y;
     let x2 = metrics.string_dist * (i32::from(diagram.strings) - 1).max(0);
     let slw = metrics.string_line_width;
+    let frame = Frame {
+        ox,
+        oy,
+        span: x2,
+        horizontal: metrics.horizontal,
+    };
 
     // Shape footprint for autoplace and skylines
     // (`TLayout::layoutFretDiagram`, `tlayout.cpp:2458-2465`).
@@ -527,9 +612,10 @@ pub(crate) fn draw(
     let nut_half = (slw as f64 * 0.5).round() as i32;
     h_line(
         out,
-        ox - nut_half,
-        ox + x2 + nut_half,
-        oy + metrics.nut_y,
+        &frame,
+        -nut_half,
+        x2 + nut_half,
+        metrics.nut_y,
         metrics.nut_line_width,
     );
     // Strings and frets (`tdraw.cpp:1360-1371`).
@@ -539,14 +625,15 @@ pub(crate) fn draw(
     for i in 0..i32::from(diagram.strings) {
         v_line(
             out,
-            ox + metrics.string_dist * i,
-            oy + metrics.string_extend_top,
-            oy + y2,
+            &frame,
+            metrics.string_dist * i,
+            metrics.string_extend_top,
+            y2,
             slw,
         );
     }
     for i in 1..=i32::from(diagram.frets) {
-        h_line(out, ox, ox + x2, oy + metrics.fret_dist * i, slw);
+        h_line(out, &frame, 0, x2, metrics.fret_dist * i, slw);
     }
 
     let dots = apply_barres(diagram, params.barre_appearance_slur);
@@ -558,14 +645,13 @@ pub(crate) fn draw(
         if dot.fret == 0 {
             continue;
         }
-        let x = ox + metrics.string_dist * i32::from(dot.string) - dot_half;
-        let y =
-            oy + (metrics.fret_dist as f64 * (f64::from(dot.fret) - 0.5)).round() as i32 - dot_half;
+        let x = metrics.string_dist * i32::from(dot.string) - dot_half;
+        let y = (metrics.fret_dist as f64 * (f64::from(dot.fret) - 0.5)).round() as i32 - dot_half;
         match dot.kind {
             FretDotType::Cross => {
                 let width = (sym_width_f * 1.5).round() as i32;
-                line(out, x, y, x + dotd, y + dotd, width, false);
-                line(out, x + dotd, y, x, y + dotd, width, false);
+                line(out, &frame, x, y, x + dotd, y + dotd, width, false);
+                line(out, &frame, x + dotd, y, x, y + dotd, width, false);
             }
             FretDotType::Square => {
                 // `painter->drawRect(RectF(x, y, dotd, dotd))`
@@ -573,19 +659,37 @@ pub(crate) fn draw(
                 // border, so the ink spans half a pen width outside it on all
                 // four sides.
                 let half = sym_width / 2;
-                h_line(out, x - half, x + dotd + half, y, sym_width);
-                h_line(out, x - half, x + dotd + half, y + dotd, sym_width);
-                v_line(out, x, y - half, y + dotd + half, sym_width);
-                v_line(out, x + dotd, y - half, y + dotd + half, sym_width);
+                h_line(out, &frame, x - half, x + dotd + half, y, sym_width);
+                h_line(out, &frame, x - half, x + dotd + half, y + dotd, sym_width);
+                v_line(out, &frame, x, y - half, y + dotd + half, sym_width);
+                v_line(out, &frame, x + dotd, y - half, y + dotd + half, sym_width);
             }
             FretDotType::Triangle => {
                 let half = dotd / 2;
-                line(out, x, y + dotd, x + half, y, sym_width, false);
-                line(out, x + half, y, x + dotd, y + dotd, sym_width, false);
-                line(out, x + dotd, y + dotd, x, y + dotd, sym_width, false);
+                line(out, &frame, x, y + dotd, x + half, y, sym_width, false);
+                line(
+                    out,
+                    &frame,
+                    x + half,
+                    y,
+                    x + dotd,
+                    y + dotd,
+                    sym_width,
+                    false,
+                );
+                line(
+                    out,
+                    &frame,
+                    x + dotd,
+                    y + dotd,
+                    x,
+                    y + dotd,
+                    sym_width,
+                    false,
+                );
             }
             _ => {
-                ellipse(out, x, y, dotd, dotd, 0);
+                ellipse(out, &frame, x, y, dotd, dotd, 0);
             }
         }
     }
@@ -593,12 +697,13 @@ pub(crate) fn draw(
     // Markers (`tdraw.cpp:1411-1437`).
     let marker_half = (metrics.marker_size as f64 * 0.5).round() as i32;
     for marker in &diagram.markers {
-        let x = ox + metrics.string_dist * i32::from(marker.string) - marker_half;
-        let y = oy + metrics.marker_y;
+        let x = metrics.string_dist * i32::from(marker.string) - marker_half;
+        let y = metrics.marker_y;
         match marker.kind {
             FretMarkerType::Circle => {
                 ellipse(
                     out,
+                    &frame,
                     x,
                     y,
                     metrics.marker_size,
@@ -609,6 +714,7 @@ pub(crate) fn draw(
             FretMarkerType::Cross => {
                 line(
                     out,
+                    &frame,
                     x,
                     y,
                     x + metrics.marker_size,
@@ -618,6 +724,7 @@ pub(crate) fn draw(
                 );
                 line(
                     out,
+                    &frame,
                     x,
                     y + metrics.marker_size,
                     x + metrics.marker_size,
@@ -634,7 +741,7 @@ pub(crate) fn draw(
     // un tracé par barré : ne le dessiner qu'une fois, pas dans la boucle des
     // barrés.
     if params.barre_appearance_slur {
-        for path in barre_paths(diagram, &metrics, ox, oy) {
+        for path in barre_paths(diagram, &metrics, &frame) {
             out.push(DisplayItem::curve(ItemKind::FretDiagram, path));
         }
     } else {
@@ -648,38 +755,33 @@ pub(crate) fn draw(
             } else {
                 i32::from(barre.end)
             };
-            let x1 = ox + metrics.string_dist * start;
-            let end_x = ox + metrics.string_dist * end;
-            let y = oy + (metrics.fret_dist as f64 * (f64::from(barre.fret) - 0.5)).round() as i32;
+            let x1 = metrics.string_dist * start;
+            let end_x = metrics.string_dist * end;
+            let y = (metrics.fret_dist as f64 * (f64::from(barre.fret) - 0.5)).round() as i32;
             let width = (dotd as f64 * params.barre_line_width).round() as i32;
-            line(out, x1, y, end_x, y, width, true);
+            line(out, &frame, x1, y, end_x, y, width, true);
         }
     }
 
     // Fret number (`tdraw.cpp:1479-1505`).
     if diagram.fret_offset > 0 {
         if let Some(text) = &metrics.fret_text {
-            let cap = text_cap_height(text, metrics.fret_num_em, false);
-            let baseline = oy + metrics.fret_dist / 2 + cap / 2;
-            if params.num_pos == 0 {
+            if metrics.horizontal {
+                // `tdraw.cpp:1487-1498`: the inverse rotation cancels the
+                // diagram rotation, so the text is upright in the unrotated
+                // item frame, left-aligned at x = 0. numPos 0 anchors the
+                // line top at y = L (AlignLeft alone), numPos 1 the line
+                // bottom at y = 0 (AlignBottom).
+                let baseline = if params.num_pos == 0 {
+                    oy + x2 + (NUMBER_ASCENT_EM * metrics.fret_num_em as f64).round() as i32
+                } else {
+                    oy - (NUMBER_DESCENT_EM * metrics.fret_num_em as f64).round() as i32
+                };
                 crate::layout::place_text_baseline(
                     out,
                     ItemKind::Text,
                     text,
-                    ox - metrics.fret_num_padding,
-                    baseline,
-                    metrics.fret_num_em,
-                    false,
-                    false,
-                    2,
-                    staff_mag,
-                );
-            } else {
-                crate::layout::place_text_baseline(
-                    out,
-                    ItemKind::Text,
-                    text,
-                    ox + x2 + metrics.fret_num_padding,
+                    ox,
                     baseline,
                     metrics.fret_num_em,
                     false,
@@ -687,6 +789,36 @@ pub(crate) fn draw(
                     0,
                     staff_mag,
                 );
+            } else {
+                let cap = text_cap_height(text, metrics.fret_num_em, false);
+                let baseline = oy + metrics.fret_dist / 2 + cap / 2;
+                if params.num_pos == 0 {
+                    crate::layout::place_text_baseline(
+                        out,
+                        ItemKind::Text,
+                        text,
+                        ox - metrics.fret_num_padding,
+                        baseline,
+                        metrics.fret_num_em,
+                        false,
+                        false,
+                        2,
+                        staff_mag,
+                    );
+                } else {
+                    crate::layout::place_text_baseline(
+                        out,
+                        ItemKind::Text,
+                        text,
+                        ox + x2 + metrics.fret_num_padding,
+                        baseline,
+                        metrics.fret_num_em,
+                        false,
+                        false,
+                        0,
+                        staff_mag,
+                    );
+                }
             }
         }
     }
@@ -701,9 +833,27 @@ pub(crate) fn draw(
             }
             let text = format!("{}", finger);
             let cap = text_cap_height(&text, metrics.fingering_em, false);
-            let string = i32::from(diagram.strings) - 1 - index as i32;
-            let x = ox + metrics.string_dist * string;
-            let baseline = grid_bottom + cap + padding;
+            // Horizontal (`tdraw.cpp:1503-1517`): the inverse rotation
+            // cancels too, so the digit is upright at its layout position:
+            // pen left edge past the grid's right edge, baseline half the
+            // tight ink height below index `i`'s string line.
+            let (x, baseline, align) = if metrics.horizontal {
+                let descent = text_descent(&text, metrics.fingering_em, false);
+                let digit_height = cap + descent;
+                (
+                    ox + metrics.grid_right + padding,
+                    oy + index as i32 * metrics.string_dist
+                        + (0.5 * digit_height as f64).round() as i32,
+                    0,
+                )
+            } else {
+                let string = i32::from(diagram.strings) - 1 - index as i32;
+                (
+                    ox + metrics.string_dist * string,
+                    grid_bottom + cap + padding,
+                    1,
+                )
+            };
             crate::layout::place_text_baseline(
                 out,
                 ItemKind::Text,
@@ -713,7 +863,7 @@ pub(crate) fn draw(
                 metrics.fingering_em,
                 false,
                 false,
-                1,
+                align,
                 staff_mag,
             );
         }

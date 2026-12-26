@@ -21,8 +21,8 @@
 
 use scoretk_core::model::{
     Annotation, Chord, ChordRest, ChordRestKind, Duration, Fraction, FretBarre, FretDiagram,
-    FretDot, FretDotType, FretMarker, FretMarkerType, Harmony, Measure, Note, Part, Score, Segment,
-    SegmentItem, SegmentType, Staff, Track, VOICES,
+    FretDot, FretDotType, FretMarker, FretMarkerType, FretOrientation, Harmony, Measure, Note,
+    Part, Score, Segment, SegmentItem, SegmentType, Staff, Track, VOICES,
 };
 use scoretk_engrave::display::Geometry;
 use scoretk_engrave::style::SP;
@@ -803,4 +803,307 @@ fn two_slur_barres_draw_each_curve_once() {
         curves[0].start.1, curves[1].start.1,
         "les deux barrés sont sur des frettes différentes"
     );
+}
+
+#[test]
+fn horizontal_open_c_major_draws_nut_strings_frets_dots_and_markers() {
+    let mut diagram = open_c_major();
+    diagram.orientation = FretOrientation::Horizontal;
+    let score = score(Some(diagram), "", 1);
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+
+    // Same constants as the vertical test, swapped (`tlayout.cpp:2449-2456`):
+    // vertical shape 4159 x 3985 at (-287, -1076) becomes 3985 x 4159 at
+    // (-1076, -287), and mainWidth is fretDist * frets = 2868
+    // (`fret.cpp:268-269`). Drawing rotation (`tdraw.cpp:1335-1339`) sends a
+    // vertical point (x, y) to (y, L - x), L = 3585: string 0 at the bottom.
+    let string_dist = 717;
+    let fret_dist = 717;
+    let slw = 82;
+    let nut_w = 307;
+    let marker_size = 574;
+    let dot = 512;
+    let span = 5 * string_dist;
+    let shape_w = 4 * fret_dist + 41 + 1076;
+    let shape_h = span + marker_size;
+    let ox = segment + (1331 - 4 * fret_dist) / 2;
+    let oy = top - ((shape_h - 287) + SP);
+
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    near(shape.0, ox - 1076, "shape left");
+    near(shape.1, oy - 287, "shape top");
+    near(shape.2 - shape.0, shape_w, "shape width");
+    near(shape.3 - shape.1, shape_h, "shape height");
+
+    let rects: Vec<(i32, i32, i32, i32)> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Rect { x, y, w, h } => Some((x, y, w, h)),
+            _ => None,
+        })
+        .collect();
+
+    // Nut becomes the vertical line at x = nutY, from slw/2 left of string 0
+    // (bottom) to slw/2 right of the last string (top).
+    let nut = rects.iter().find(|rect| rect.2 == nut_w).expect("nut line");
+    near(nut.0 + nut.2 / 2, ox - 113, "nut x");
+    near(nut.1, oy - 41, "nut top");
+    near(nut.1 + nut.3, oy + span + 41, "nut bottom");
+
+    // Six horizontal strings: string 0 first, at the bottom (y = L).
+    let strings: Vec<_> = rects
+        .iter()
+        .filter(|rect| rect.3 == slw && rect.2 > 2 * SP)
+        .collect();
+    assert_eq!(strings.len(), 6);
+    for (index, string) in strings.iter().enumerate() {
+        let index = index as i32;
+        near(string.0, ox, "string left");
+        near(string.0 + string.2, ox + 4 * fret_dist + 41, "string right");
+        near(
+            string.1 + slw / 2,
+            oy + span - string_dist * index,
+            "string y",
+        );
+    }
+    assert!(
+        strings[0].1 > strings[5].1,
+        "string 0 must lie below string 5"
+    );
+
+    // Four vertical frets at x = fretDist * i.
+    let frets: Vec<_> = rects
+        .iter()
+        .filter(|rect| rect.2 == slw && rect.3 > 2 * SP)
+        .collect();
+    assert_eq!(frets.len(), 4);
+    for (index, fret) in frets.iter().enumerate() {
+        near(
+            fret.0 + slw / 2,
+            ox + fret_dist * (index as i32 + 1),
+            "fret x",
+        );
+        near(fret.1, oy, "fret top");
+        near(fret.1 + fret.3, oy + span, "fret bottom");
+    }
+
+    // A dot's cell centre (fretDist * (fret - 0.5), stringDist * string)
+    // becomes (ox + that x, oy + L - that y).
+    let dots: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Ellipse {
+                x,
+                y,
+                w,
+                h,
+                stroke: 0,
+            } => Some((x, y, w, h)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dots.len(), 3);
+    for (string, fret, x, y, w, h) in [
+        (1, 3, dots[0].0, dots[0].1, dots[0].2, dots[0].3),
+        (2, 2, dots[1].0, dots[1].1, dots[1].2, dots[1].3),
+        (4, 1, dots[2].0, dots[2].1, dots[2].2, dots[2].3),
+    ] {
+        near(w, dot, "dot width");
+        near(h, dot, "dot height");
+        near(
+            x + dot / 2,
+            ox + (fret_dist as f64 * (fret as f64 - 0.5)).round() as i32,
+            "dot x",
+        );
+        near(y + dot / 2, oy + span - string_dist * string, "dot y");
+    }
+
+    // Circle markers sit left of the nut, centred on their string's line.
+    let marker_y = -1046;
+    let circles: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Ellipse { x, y, w, h, stroke } if stroke > 0 => Some((x, y, w, h, stroke)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(circles.len(), 2);
+    for (string, circle) in [(3, circles[0]), (5, circles[1])] {
+        near(circle.0, ox + marker_y, "circle x");
+        near(
+            circle.1 + circle.3 / 2,
+            oy + span - string_dist * string,
+            "circle y",
+        );
+        near(circle.2, marker_size, "circle size");
+        near(circle.4, 98, "circle pen");
+    }
+
+    // Cross marker on string 0: the two diagonals of its box, at the bottom.
+    let crosses: Vec<_> = fret_items(&page)
+        .into_iter()
+        .filter_map(|(geometry, _)| match geometry {
+            Geometry::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                ..
+            } => Some((x1, y1, x2, y2, width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(crosses.len(), 2);
+    near(crosses[0].0, ox + marker_y, "cross x1");
+    near(crosses[0].1, oy + span + 287, "cross y1");
+    near(crosses[0].2, ox + marker_y + marker_size, "cross x2");
+    near(crosses[0].3, oy + span - 287, "cross y2");
+    near(crosses[0].4, 98, "cross pen");
+}
+
+#[test]
+fn horizontal_fret_number_follows_num_pos() {
+    // numPos 0: no x shift before the swap, the number lands below the grid
+    // (line top at y = L, baseline L + 0.9 em). numPos 1: x shifts by the
+    // number's tight height + padding, the number lands above it (line
+    // bottom at y = 0, baseline -0.2 em). `tlayout.cpp:2434-2456`,
+    // `tdraw.cpp:1487-1498`; em 1238, ascender 0.9 em rounds to 1114,
+    // descender 0.2 em to 248.
+    let em = 1238;
+    let num_height = 704 * em / 1000 + 15 * em / 1000;
+    let padding = 287;
+    let xdiff = num_height + padding;
+    for num_pos in [0, 1] {
+        let mut diagram = FretDiagram {
+            fret_offset: 4,
+            ..FretDiagram::default()
+        };
+        diagram.orientation = FretOrientation::Horizontal;
+        let mut score = delayed_score(diagram);
+        score.engraving.style.fret_num_pos = num_pos;
+        let page = page(&score);
+        let top = staff_tops(&page)[0];
+        let segment = line_host(&page);
+        let ox = segment + (1331 - 4 * 717) / 2;
+        let shape_y = if num_pos == 0 { -287 } else { -287 - xdiff };
+        let shape_bottom = shape_y + 5 * 717 + 574 + xdiff;
+        let oy = top - (shape_bottom + SP);
+
+        let shape = fret_items(&page)
+            .into_iter()
+            .find_map(|(geometry, bbox)| match geometry {
+                Geometry::Box { .. } => Some(bbox),
+                _ => None,
+            })
+            .expect("shape box");
+        near(shape.0, ox - 1076, "shape left");
+        near(shape.1, top - 6359, "shape top");
+        near(shape.2 - shape.0, 3985, "shape width");
+        near(shape.3 - shape.1, 4159 + xdiff, "shape height");
+        near(shape.3, top - SP, "shape bottom");
+
+        let (number_x, number_y) = page
+            .items
+            .iter()
+            .find_map(|item| match (item.kind, item.geometry) {
+                (
+                    ItemKind::Text,
+                    Geometry::Text {
+                        codepoint, x, y, ..
+                    },
+                ) if char::from_u32(u32::from(codepoint)) == Some('5') => Some((x, y)),
+                _ => None,
+            })
+            .expect("fret number");
+        near(number_x, ox, "fret number x");
+        let expected_baseline = if num_pos == 0 {
+            oy + 5 * 717 + 1114
+        } else {
+            oy - 248
+        };
+        near(number_y, expected_baseline, "fret number baseline");
+    }
+}
+
+#[test]
+fn horizontal_fingerings_sit_right_of_the_grid() {
+    let mut diagram = open_c_major();
+    diagram.orientation = FretOrientation::Horizontal;
+    diagram.show_fingering = true;
+    diagram.fingering = vec![4, 0, 2, 0, 0, 4];
+    let score = score(Some(diagram), "", 1);
+    let page = page(&score);
+    let top = staff_tops(&page)[0];
+    let segment = line_host(&page);
+
+    // Swapped grid: right edge -1076 + 3985 = 2909; pen left edge at
+    // 2909 + 205 (`tlayout.cpp:2480-2491`). Baseline of index i:
+    // i * 717 + half the digit ink height (cap 871, descent 0 -> 436).
+    let em = 1238;
+    let cap = 704 * em / 1000;
+    let half_height = 436;
+    let grid_right = 2909;
+    let pen = grid_right + 205;
+    let baselines = [half_height, 2 * 717 + half_height, 5 * 717 + half_height];
+    // Shape: grid unioned with each digit's tight ink rect.
+    let shape_left = -1076;
+    let shape_top = baselines[0] - cap;
+    let shape_right = pen + 527 * em / 1000;
+    let shape_bottom = baselines[2];
+    let ox = segment + (1331 - 4 * 717) / 2;
+    let oy = top - (shape_bottom + SP);
+
+    let shape = fret_items(&page)
+        .into_iter()
+        .find_map(|(geometry, bbox)| match geometry {
+            Geometry::Box { .. } => Some(bbox),
+            _ => None,
+        })
+        .expect("shape box");
+    near(shape.0, ox + shape_left, "shape left with fingerings");
+    near(shape.1, oy + shape_top, "shape top with fingerings");
+    near(
+        shape.2 - shape.0,
+        shape_right - shape_left,
+        "shape width with fingerings",
+    );
+    near(
+        shape.3 - shape.1,
+        shape_bottom - shape_top,
+        "shape height with fingerings",
+    );
+
+    let mut digits: Vec<(char, i32, i32)> = page
+        .items
+        .iter()
+        .filter_map(|item| match (item.kind, item.geometry) {
+            (
+                ItemKind::Text,
+                Geometry::Text {
+                    codepoint, x, y, ..
+                },
+            ) => char::from_u32(u32::from(codepoint))
+                .filter(|c| *c == '4' || *c == '2')
+                .map(|c| (c, x, y)),
+            _ => None,
+        })
+        .collect();
+    digits.sort_by_key(|(_, _, y)| *y);
+    assert_eq!(digits.len(), 3, "trois doigtés attendus : {digits:?}");
+    assert_eq!(digits[0].0, '4');
+    assert_eq!(digits[1].0, '2');
+    assert_eq!(digits[2].0, '4');
+    for (digit, baseline) in digits.iter().zip(baselines) {
+        near(digit.1, ox + pen, "fingering pen x");
+        near(digit.2, oy + baseline, "fingering baseline");
+    }
 }

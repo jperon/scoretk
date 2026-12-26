@@ -410,13 +410,6 @@ impl Walk<'_> {
                     .fret_diagram
                     .as_ref()
                     .is_some_and(crate::fret_diagram::drawn);
-                if let Some(diagram) = &harmony.fret_diagram {
-                    // Horizontal orientation is the only visible diagram shape
-                    // not drawn yet (docs/agents/engraving.md § 137).
-                    if diagram.visible && !diagram_drawn {
-                        self.lose(Layers::TEXT, "fret-diagram", tick, track);
-                    }
-                }
                 let drawn = !harmony.text.is_empty() || !harmony.name.is_empty() || diagram_drawn;
                 let present = drawn || harmony.root_tpc != scoretk_core::model::note::tpc::INVALID;
                 (present && (!drawn || folded)).then_some("harmony")
