@@ -62,6 +62,7 @@ pub mod atoms;
 pub mod bar_style;
 mod barline_types;
 mod barline_width;
+mod beam_anchors;
 mod beam_up;
 pub mod breaking;
 mod centering;

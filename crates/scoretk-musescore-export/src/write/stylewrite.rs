@@ -537,6 +537,13 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.beam_min_len_sp,
         defaults.beam_min_len_sp,
     );
+    // `styledef.cpp:257` (`useWideBeams`).
+    bool_if_changed(
+        xml,
+        "useWideBeams",
+        style.use_wide_beams,
+        defaults.use_wide_beams,
+    );
     // `styledef.cpp:288,562-563`.
     number_if_changed(
         xml,

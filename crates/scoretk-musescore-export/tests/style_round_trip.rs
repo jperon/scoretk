@@ -108,6 +108,7 @@ const NEW_KEYS: &[&str] = &[
     "ledgerLineLength",
     "beamWidth",
     "beamMinLen",
+    "useWideBeams",
     "hairpinLineWidth",
     "slurEndWidth",
     "slurMidWidth",
@@ -511,6 +512,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.stem_slash_angle_deg = 35.0;
     style.stem_slash_thickness_sp = 0.2;
     style.use_straight_note_flags = true;
+    style.use_wide_beams = true;
 }
 
 #[test]
@@ -698,6 +700,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         keysig_naturals,
         keysig_show_naturals_changing_sharps_flats,
         use_straight_note_flags,
+        use_wide_beams,
         show_measure_number,
         show_measure_number_one,
         measure_number_interval,
