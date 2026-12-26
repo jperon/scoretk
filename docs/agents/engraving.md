@@ -9406,10 +9406,19 @@ Code : nouveau `crates/scoretk-engrave/src/fret_diagram.rs`, géométrie
   embarquées : Edwin est utilisé (position et boîte du texte dérivent donc un
   peu de FreeSans) ; les faces grasse/italique et alignements des styles
   `fretDiagramFretNumber*`/`fretDiagramFingering*` ne sont pas lus. L'orientation
-  horizontale n'est pas tracée et reste seule dans `omitted` (« fret-diagram »)
-  quand elle est visible ; `fretPlacement` et `fretNumMag` (déprécié) sont
-  conservés dans le style mais `TLayout::layoutFretDiagram` pose toujours la
-  grille au-dessus. L'espacement horizontal ne reproduit pas la table de
+  horizontale est tracée par la rotation du C++ (`tdraw.cpp:1335-1339`) :
+  `rotate(-90)` puis `translate(-L, 0)`, avec `L = stringDist × (cordes − 1)`,
+  donc un point vertical `(x, y)` devient `(y, L − x)` — l'axe des frettes
+  horizontal vers la droite, la corde 0 en bas. La forme et le numéro de
+  case échangent largeur et hauteur (`tlayout.cpp:2434-2456` : hauteur
+  d'encre serrée du numéro au lieu de sa largeur, décalage de forme
+  seulement pour `numPos = 1`), le numéro et les doigtés restent droits
+  (`tdraw.cpp:1487-1517` : ligne de base du numéro à `L + 0,9 em` pour
+  `numPos = 0`, à `−0,2 em` pour `numPos = 1` — ascendante et descendante
+  `hhea` de FreeSans —, doigtés à droite de la grille) et `mainWidth` vaut
+  `fretDist × frettes` (`fret.cpp:263-272`) ; `fretPlacement` et `fretNumMag`
+  (déprécié) sont conservés dans le style mais `TLayout::layoutFretDiagram`
+  pose toujours la grille au-dessus. L'espacement horizontal ne reproduit pas la table de
   crénage complète (Harmony/Fret 0,3 sp, Fret/Fret 0,25 sp) : seul le bord droit
   et le chevauchement gauche à 0,1 sp sont réservés. Le rendu raster des bouts
   ronds approche les demi-cercles par un polygone ; le SVG est exact. `<visible>0`

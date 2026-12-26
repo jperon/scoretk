@@ -47,7 +47,6 @@ process).
   articulations, ornaments, octave lines (ledger lines included), arpeggios,
   tremolos, glissandos, pedals, fingerings, figured bass. All have engraver
   code; their rendering from a `.ly` source has not been reviewed as a whole.
-- [ ] **Horizontal fret diagrams** are not drawn, only reported as omitted.
 - [ ] **Text in the host's font.** A public display list whose text runs SILE
   sets in its own font; the layout must then take text widths from that font,
   not only from the Edwin advance table.

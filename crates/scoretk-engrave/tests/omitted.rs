@@ -121,9 +121,9 @@ fn one_loss_per_omitted_element() {
 }
 
 #[test]
-fn horizontal_fret_diagram_is_still_listed() {
-    // Only the vertical orientation is drawn for now; a visible horizontal
-    // diagram stays in the omitted report (docs/agents/engraving.md § 137).
+fn horizontal_fret_diagram_is_not_listed() {
+    // Both orientations are drawn now; a visible horizontal diagram no
+    // longer appears in the omitted report.
     let diagram = FretDiagram {
         orientation: FretOrientation::Horizontal,
         ..FretDiagram::default()
@@ -131,7 +131,7 @@ fn horizontal_fret_diagram_is_still_listed() {
     let mut chord_symbol = Harmony::new("C");
     chord_symbol.fret_diagram = Some(diagram);
     let score = score(|_, _| {}, vec![Annotation::Harmony(chord_symbol)]);
-    assert_eq!(items(&score, &EngraveOptions::default()), ["fret-diagram"]);
+    assert!(items(&score, &EngraveOptions::default()).is_empty());
 }
 
 #[test]
