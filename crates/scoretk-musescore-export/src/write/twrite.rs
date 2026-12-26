@@ -39,7 +39,8 @@ use scoretk_core::model::{
 
 use crate::names;
 use crate::text::{fraction, markup, number};
-use crate::write::context::WriteContext;
+use crate::write::connectorinfowriter::write_spanner_half;
+use crate::write::context::{Half, WriteContext};
 use crate::xmlwriter::XmlWriter;
 
 use scoretk_core::model::{NoteId, Tick, Track};
@@ -64,12 +65,19 @@ pub(crate) fn write_item(xml: &mut XmlWriter, item: &SegmentItem, track: Track) 
 /// Les accords d'agrément sont des enfants du même `<voice>` dans le `.mscx`
 /// (`MeasureRead::readVoice` les rattache à l'accord suivant) : ils sont donc
 /// écrits avant lui, sans avancer le tick.
+///
+/// `halves` sont les moitiés de liaisons d'expression ancrées à cet accord ou
+/// à ce silence : elles s'écrivent à l'intérieur de l'élément, après la
+/// durée et avant les notes, comme `TWrite::writeProperties(const ChordRest*)`
+/// (`write/twrite.cpp:1135-1155`) — MuseScore 4.7.4 perd une liaison écrite
+/// au niveau de la `<voice>`.
 pub(crate) fn write_chord_rest(
     xml: &mut XmlWriter,
     ctx: &WriteContext<'_>,
     chord_rest: &ChordRest,
     tick: Tick,
     track: Track,
+    halves: &[&Half<'_>],
 ) {
     if let Some(chord) = chord_rest.chord_ref() {
         for grace in &chord.grace_chords {
@@ -92,6 +100,9 @@ pub(crate) fn write_chord_rest(
         if chord.small {
             xml.tag("small", "1");
         }
+        for half in halves {
+            write_spanner_half(xml, half, ctx.score);
+        }
         write_chord_contents(xml, ctx, chord_rest, chord, tick, track);
         xml.end_element();
         return;
@@ -110,6 +121,12 @@ pub(crate) fn write_chord_rest(
         xml.tag("visible", "0");
     }
     write_lyrics(xml, &chord_rest.lyrics);
+    // `writeProperties(const ChordRest*)` écrit aussi les liaisons d'expression
+    // d'un silence (`write/twrite.cpp:2648`, `TWrite::write(const Rest*)`),
+    // après la durée et avant les `NoteDot`.
+    for half in halves {
+        write_spanner_half(xml, half, ctx.score);
+    }
     // `TWrite::write(const Rest*)` n'écrit que les `NoteDot` qui dévient du
     // défaut ; le modèle ne garde que ceux-là, avec leur visibilité.
     for visible in &rest.note_dots {

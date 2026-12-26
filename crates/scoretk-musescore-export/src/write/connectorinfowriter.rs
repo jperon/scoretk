@@ -38,6 +38,19 @@ use crate::write::twrite::{
 };
 use crate::xmlwriter::XmlWriter;
 
+/// Vrai si la moitié s'écrit à l'intérieur de l'accord ou du silence de son
+/// extrémité.
+///
+/// Port de `TWrite::writeProperties(const ChordRest*)`
+/// (`write/twrite.cpp:1135-1138`) : seules les liaisons d'expression
+/// (`s->isSlur()`, ancre CHORD) y sont écrites, car MuseScore attend un
+/// spanner ancré à un accord À L'INTÉRIEUR de cet accord ; tous les autres
+/// spanners restent au niveau de la voix (`TWrite::writeSegments`,
+/// condition `!s->isSlur()`, `write/twrite.cpp:3568` et `:3579`).
+pub(crate) fn half_in_chord_rest(half: &Half<'_>) -> bool {
+    matches!(half.spanner.kind, SpannerType::Slur)
+}
+
 /// Écrit une moitié de spanner.
 pub(crate) fn write_spanner_half(
     xml: &mut XmlWriter,
