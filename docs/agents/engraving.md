@@ -9528,6 +9528,99 @@ gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
 
   Sur `changevisibility`, les quatre hampes à crochet tombent exactement sur la référence après (3,332 sp pour les trois croches à crochet, 5,082 sp pour la hampe hors portée, contre 3,266 et 4,766 avant). Sur `voiceswitching`, la nouvelle ancre de la note intérieure dans `plan_beams` change la décision de dégagement de cinq hampes intérieures de la page 0 (x ≈ 5,86, 30,12, 34,09, 72,31 et 86,53 sp) : trois rejoignent exactement la référence, deux gardent un écart de 0,25 sp (hampes ligaturées, hors lot). L'empreinte de la page 0 de `v3/voices.mscx` (`EXPECTED_PAGE0_FNV1A`) passe de `b8f377812d4b6157` à `95baa360fad1daf1` (mise à jour dans `crates/scoretk-ffi/tests/abi.rs`, `docs/agents/ffi.md`, `scripts/test-ffi-android.sh`). — **Limites** : les hampes ligaturées (leur hauteur, 0,25 sp d'écart) restent hors de ce lot ; les écarts résiduels des témoins ci-dessus sont des hampes ligaturées ou d'autres règles, pas l'ancre de tête ni le crochet ; `grace_beams::default_length` lit l'ancre à magnitude 1 puisque `extraHeight` divise par `intrinsicMag()` (`stemlayout.cpp:67-69`), et les collisions de l'ossature synthétique de `slur_collisions` suivent la magnitude intrinsèque.
 
+## 141. Écart entre l'en-tête de système et le premier accord (`engrave-header-gap`, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/header_gap.rs`, câblage dans `atoms.rs`,
+`breaking.rs` et `start_repeat.rs`) : `HorizontalSpacing::minHorizontalDistance`
+(`rendering/score/horizontalspacing.cpp:1294-1362`) place le premier
+accord/rest après le dernier segment d'en-tête à
+`w = max(ww, f->minRight() + systemHeaderDistance)` (ou
+`systemHeaderTimeSigDistance` après une métrique), puis applique
+`diff = w - f->minRight() - ns->minLeft()` et, si `diff < 1,5 sp`, augmente
+`w` de `1,5 sp - diff` (`:1356-1362`). L'écart en-tête → **origine** du
+segment vaut donc au moins `minLeft + 1,5 sp`, et la table de crénage
+(`paddingtable.cpp:116-160`) ajoute `minLeft + padding` quand la forme déborde
+à gauche. `Segment::minLeft` (`dom/segment.cpp:2771-2782`) est le maximum sur
+toutes les portées de l'étendue gauche de la forme du premier segment : têtes
+centrées (`centreChords`, `chordlayout.cpp:1817-1881`), altérations et
+parenthèses, lignes supplémentaires, hampes, petites notes, arpèges et lignes
+d'accord. `header_gap::segment_left` réutilise les formes déjà calculées
+(`clef_spacing::following_left_parts`, `side_shapes`, `arpeggios::extent`,
+`chord_lines::left_rect`) ; `header_gap::header_to_origin_gap` est l'unique
+fonction d'écart, appelée par le premier système (`atoms.rs`, réserve
+`min_deficit`) et par l'en-tête régénéré (`generated_header` / `breaking.rs`).
+Pour un système ultérieur qui conserve une métrique source au début de la
+mesure, l'écart après cette métrique est recalculé de la même façon
+(`chord_extra`).
+
+**Coordonnées.** L'atome garde pour x le bord gauche de l'encre ; l'origine du
+segment (`segment_bases`) est `x - shape_left`. Une tête large (ronde) est
+centrée sur la largeur nominale (`centreChords`, `chordlayout.cpp:1817-1881`,
+branche montante et descendante) : son encre commence à
+`origine − (largeur ronde − largeur noire)/2`, soit −98 unités fixes ; le x
+d'encre est donc dérivé de l'origine, jamais l'inverse. `align_staves`
+n'applique plus le décalage de grille à la clef d'en-tête initiale (une
+largeur de clef F contre G décalait la clef de 99 unités).
+
+**Portées.** `header_gap::prepare_system_headers` combine, avant de poser le
+segment, la géométrie d'en-tête de toutes les portées : x commun de l'armure
+(le plus à droite), plus grande largeur d'armure, bord droit maximal de
+l'en-tête, et plus grand `minLeft` de la forme du premier accord/rest. Pour le
+premier système, `align_staves` conserve l'étendue de chaque portée depuis la
+base de l'en-tête alignée, ce qui revient au même maximum ; les deux portées
+reçoivent la même origine, chaque portée gardant son propre décalage d'encre.
+
+**Style.** `arpeggioNoteDistance` vaut 0,4 sp en 4.7.4 (`styledef.cpp:551`)
+mais les fichiers d'héritage 1.x–3.02 écrivent la faute d'avant 4.4
+`ArpeggioNoteDistance` à 0,5 sp (`legacy-style-defaults-v{1,2,3}.mss:315`,
+`v302.mss:342` ; `style/style.cpp:429-430`). Le champ
+`arpeggio_note_distance_sp` est lu (les deux graphies), écrit, testé en
+aller-retour et transmis à `arpeggios.rs` (via `PageSpec` et `ShapeStyle`).
+
+**Mesure** (Leland, comparaison `entete.py` avant/après, en sp ; une ligne par
+portée de système) :
+
+| témoin | avant | après |
+|---|---:|---:|
+| `barline01`, `timesig-09`, `repeat01`, `undoResequenceMeasure`, `testHarmony6`, `dynamics_niente` (ronde en tête de système) | +0,10 | 0,00 |
+| `moonlight` 1–4 (systèmes suivants, rondes, altérations, arpèges) | +0,10 / −0,10 | 0,00 (sauf portées 4/5 page 2 : −0,20, liaison pendante hors périmètre) |
+| `changevisibility`, `voices` portées 3/5, `signe-arpeges`, `testChordSymbols` (altération / arpège) | −0,10 / −0,20 | 0,00 |
+| `layout_elements` portées 2/3 (arpège + métrique source) | −0,60 | 0,00 |
+| première clef de `tenuto_accent`, `beamStemDir`, `grace`, `clef-1`, `moonlight`, `voices`, `signe-centrage`, `signe-portees-croisees` | +0,10 | 0,00 |
+
+Témoins déjà justes inchangés : `barline01` (clef/métrique), `keysig_78216`,
+`testMultiInstrumentPart3` (aux artefacts de classe « key/acc ABSENT » près).
+Restent hors de ce lot : `beamStemDir` systèmes suivants (−0,05),
+`copypastesymbollist-lyrics` (+0,10), `testLocalTimesig1` (−0,10), `voices`
+portées 0/2 (métrique +0,09, note +0,09) et portées 1/4 (−0,15 / −0,22, note
+loin dans la mesure), `layout_elements` portées 0/1 (inchangées). L'empreinte
+de page 0 de `v3/voices.mscx` dans `scoretk-ffi` passe de
+`0xb8f377812d4b6157` à `0xd5b4c4bf2d4095e2` (constante non modifiée).
+
+**Tests** (`crates/scoretk-engrave/tests/header_gap.rs`, 12) : noire simple
+après métrique (2,0 sp) et clef (2,5 sp) ; altération après métrique (bord
+gauche à 1,5 sp) et après armure (1,6 sp) ; arpège après métrique et après
+métrique source d'un en-tête régénéré (1,5 sp) ; ronde après métrique, clef et
+armure, montante et descendante (centrage −98) ; ronde d'un système généré ;
+système à deux portées partageant l'origine avec une ronde ou une altération,
+en premier système et en en-tête généré ; clefs initiales restant à
+`clefLeftMargin`. Les tests existants `empty_staff_headers`, `repeated_clef`,
+`clef_lines`, `clef_octave`, `start_repeat` et `style_round_trip` passent ;
+`an_empty_staff_advances_by_the_shared_segment_width` et
+`a_measure_rest_in_12_8_lasts_the_whole_measure` sont recalculés depuis
+`chordRestSegmentNaturalWidth` (`horizontalspacing.cpp:730-745`) : le centrage
+déplace l'encre dans le segment, pas l'origine partagée ni la largeur de
+mesure.
+
+**Limites** : `Segment::minLeft` est approché par les formes déjà portées, sans
+les articulations/points d'orgue (exclus par le C++) ni les lignes de glissando
+ou les portées d'arpège multiples (le modèle n'a pas `<span>`). Le partage du
+premier système s'appuie sur les écarts par portée conservés par
+`align_staves` (équivalent au maximum de `minLeft` tant que la fonction d'écart
+est monotone). La liaison pendante de début de système
+(`computeHangingLineWidth`, `:1826-1935`) reste à traiter. La barre de reprise
+initiale (`start_repeat.rs`) n'est pas modifiée.
+
 ## 142. Respirations calées à droite et arpège après un en-tête ou une barre (engrave-breath-spacing, 2026-12-25)
 
 **Règle** (`crates/scoretk-engrave/src/right_aligned.rs`, câblage dans

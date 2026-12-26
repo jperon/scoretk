@@ -725,6 +725,13 @@ pub struct StyleSettings {
     pub staff_line_width_sp: f64,
     pub ledger_line_width_sp: f64,
     pub ledger_line_length_sp: f64,
+    /// `Sid::arpeggioNoteDistance` (`styledef.cpp:551`): gap between an
+    /// arpeggio and the chord it belongs to (`ChordLayout::layoutPitched`,
+    /// `chordlayout.cpp:208-220`). Pre-4.4 files write the capitalised typo
+    /// `ArpeggioNoteDistance` (`style/style.cpp:429-430`); the legacy style
+    /// defaults carry 0.5 sp (`legacy-style-defaults-v{1,2,3,302}.mss:315,
+    /// 342`), against 0.4 sp in 4.7.4.
+    pub arpeggio_note_distance_sp: f64,
     pub beam_width_sp: f64,
     pub beam_min_len_sp: f64,
     /// `Sid::hairpinLineWidth` (`styledef.cpp:288`), read by
@@ -1078,6 +1085,7 @@ impl StyleSettings {
             staff_line_width_sp: if legacy { 0.08 } else { 0.11 },
             ledger_line_width_sp: 0.16,
             ledger_line_length_sp: if legacy { 0.38 } else { 0.33 },
+            arpeggio_note_distance_sp: if legacy { 0.5 } else { 0.4 },
             beam_width_sp: 0.5,
             beam_min_len_sp: if legacy { 1.32 } else { 1.1 },
             // `styledef.cpp:288,562-563` 4.7.4 defaults; legacy v1-v3
@@ -1618,6 +1626,10 @@ impl StyleSettings {
             "staffLineWidth" => Self::set_positive(&mut self.staff_line_width_sp, value),
             "ledgerLineWidth" => Self::set_positive(&mut self.ledger_line_width_sp, value),
             "ledgerLineLength" => Self::set_positive(&mut self.ledger_line_length_sp, value),
+            // Pre-4.4 files write `ArpeggioNoteDistance` (`style/style.cpp:429-430`).
+            "arpeggioNoteDistance" | "ArpeggioNoteDistance" => {
+                Self::set_positive(&mut self.arpeggio_note_distance_sp, value);
+            }
             "beamWidth" => Self::set_positive(&mut self.beam_width_sp, value),
             "beamMinLen" => Self::set_positive(&mut self.beam_min_len_sp, value),
             // `style/style.cpp:393-394` (`hairpinWidth`, pre-4.4 typo).

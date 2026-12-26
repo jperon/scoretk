@@ -412,6 +412,12 @@ mod tests {
         assert_eq!(style(301).ledger_line_length_sp, 0.38);
         assert_eq!(style(302).ledger_line_length_sp, 0.35);
         assert_eq!(style(400).ledger_line_length_sp, 0.33);
+        // `legacy-style-defaults-v{1,2,3,302}.mss` write the pre-4.4 typo
+        // `ArpeggioNoteDistance` 0.5 (`v3.mss:315`, `v302.mss:342`).
+        assert_eq!(style(114).arpeggio_note_distance_sp, 0.5);
+        assert_eq!(style(301).arpeggio_note_distance_sp, 0.5);
+        assert_eq!(style(302).arpeggio_note_distance_sp, 0.5);
+        assert_eq!(style(400).arpeggio_note_distance_sp, 0.4);
         assert_eq!(style(114).beam_width_sp, 0.48);
         assert_eq!(style(206).beam_width_sp, 0.5);
         assert_eq!(style(302).beam_width_sp, 0.5);

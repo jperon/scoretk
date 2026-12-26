@@ -462,6 +462,7 @@ pub(crate) fn following_left_parts(
     events: &[Atom],
     x: i32,
     bracket_padding: i32,
+    note_distance: i32,
     strokes: Strokes,
 ) -> Vec<LeftPart> {
     let mut out = Vec::new();
@@ -489,7 +490,9 @@ pub(crate) fn following_left_parts(
         };
         // The arpeggio is part of the chord shape (`chordlayout.cpp:3376-
         // 3410`): its left edge reaches `extent` left of the chord origin.
-        if let Some(extent) = crate::arpeggios::extent(event, bracket_padding, strokes) {
+        if let Some(extent) =
+            crate::arpeggios::extent(event, bracket_padding, note_distance, strokes)
+        {
             let ys = chord.notes.iter().map(|note| note.line);
             let top = ys.clone().min().map_or(0, |line| line * HALF_SP - HALF_SP);
             let bottom = ys.max().map_or(0, |line| line * HALF_SP + HALF_SP);

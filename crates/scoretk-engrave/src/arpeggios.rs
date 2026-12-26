@@ -28,7 +28,7 @@
 
 use alloc::vec::Vec;
 
-use scoretk_core::model::ArpeggioType;
+use scoretk_core::model::{ArpeggioType, StyleSettings};
 use scoretk_smufl::{glyph, glyph_index, units_to_fixed, GLYPHS};
 
 use crate::atoms::{Atom, ChordAtom};
@@ -37,8 +37,11 @@ use crate::layout::staff_len;
 use crate::strokes::Strokes;
 use crate::style::{ACCIDENTAL_DISTANCE, HALF_SP, SP};
 
-/// `arpeggioNoteDistance` 0.4 sp (`styledef.cpp:551`).
-const NOTE_DISTANCE: i32 = 410;
+/// `arpeggioNoteDistance` in fixed staff spaces (`styledef.cpp:551`, 0.4 sp
+/// in 4.7.4; 0.5 sp in the legacy v1-v302 styles).
+pub(crate) fn note_distance(style: &StyleSettings) -> i32 {
+    (style.arpeggio_note_distance_sp * SP as f64).round() as i32
+}
 /// `[ARPEGGIO][LEDGER_LINE]` 0.3 sp (`paddingtable.cpp:167`).
 const LEDGER_DISTANCE: i32 = 307;
 /// `arpeggioAccidentalDistance` 0.3 sp (`styledef.cpp:552`).
@@ -131,6 +134,7 @@ fn layout(
     kind: ArpeggioType,
     lines: i32,
     bracket_padding: i32,
+    note_distance: i32,
     strokes: Strokes,
 ) -> Option<Sign> {
     let top_note = chord.notes.first()?;
@@ -255,7 +259,7 @@ fn layout(
     let mut gap = if on_ledger {
         LEDGER_DISTANCE + strokes.ledger_extension
     } else {
-        NOTE_DISTANCE
+        note_distance
     };
     // `ArpeggioLayout::insetDistance`, from the furthest accidental.
     if let Some(&(left, accidental_top, accidental_bottom)) = accidentals.iter().min_by_key(|a| a.0)
@@ -280,7 +284,12 @@ fn layout(
 }
 
 /// How far left of the segment x the arpeggio of an event reaches.
-pub(crate) fn extent(event: &Atom, bracket_padding: i32, strokes: Strokes) -> Option<i32> {
+pub(crate) fn extent(
+    event: &Atom,
+    bracket_padding: i32,
+    note_distance: i32,
+    strokes: Strokes,
+) -> Option<i32> {
     let chord = event.chord.as_ref()?;
     layout(
         chord,
@@ -288,6 +297,7 @@ pub(crate) fn extent(event: &Atom, bracket_padding: i32, strokes: Strokes) -> Op
         event.arpeggio?,
         5,
         bracket_padding,
+        note_distance,
         strokes,
     )
     .map(|sign| sign.left)
@@ -304,6 +314,7 @@ pub(crate) fn place_system(
     mag: i32,
     part: usize,
     bracket_padding: i32,
+    note_distance: i32,
     strokes: Strokes,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
@@ -315,7 +326,15 @@ pub(crate) fn place_system(
             .copied()
             .flatten()
             .map_or(chord.stem_up, |(up, _)| up);
-        let Some(sign) = layout(chord, up, kind, lines, bracket_padding, strokes) else {
+        let Some(sign) = layout(
+            chord,
+            up,
+            kind,
+            lines,
+            bracket_padding,
+            note_distance,
+            strokes,
+        ) else {
             continue;
         };
         out.set_measure(event.measure, part);
