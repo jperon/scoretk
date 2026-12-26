@@ -44,9 +44,6 @@ process).
   identical system breaks, and wider than LilyPond's, hence more systems for
   the same music. Measure again with `scripts/oracle/engrave/` before choosing
   the next fix; earlier figures: `docs/agents/engraving.md`.
-- [ ] **Merging of matching rests: decide the default for LilyPond sources.**
-  The reader turns `merge_matching_rests` on, so two voices with the same rest
-  show one; LilyPond draws both unless `Merge_rests_engraver` is loaded.
 - [ ] **Check every sign against a reference**, one by one: hairpins,
   articulations, ornaments, octave lines (ledger lines included), arpeggios,
   tremolos, glissandos, pedals, fingerings, figured bass. All have engraver

@@ -724,6 +724,11 @@ not of reader regressions.
   is kept as a full-measure rest in that voice; when every voice of the
   staff has only `R` in that measure, a single rest is kept (the redundant
   secondary ones are dropped), since the writer fills gaps with `s`, not `R`.
+- **Merge of matching rests**: `Staff::merge_matching_rests` defaults to
+  `false`; it becomes `true` only when the source loads
+  `Merge_rests_engraver` (`\layout { \context { \Staff\|\Score \consists … } }`
+  or `\new Staff \with { \consists … }`), following the graveur's own
+  `has-at-least-two?` condition (`scm/scheme-engravers.scm:385-461`).
 - **Accidentals**: displayed accidentals are recomputed (key and
   last accidental of the measure, per step and octave); editorial accidentals
   and `force-accidental`s other than `?` are not distinguished.
