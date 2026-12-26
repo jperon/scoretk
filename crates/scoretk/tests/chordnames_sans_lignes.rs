@@ -83,7 +83,9 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 // A bar line's width is now part of its measure (`tlayout.cpp:979-1020`).
 // The header spacing moved everything after the clef right (x and widths only).
 // A frameless page's first system now clears staffUpperBorder, which descends the first staff.
-const WITNESS_SVG_FNV1A: u64 = 0xec60_af3c_3b19_82ac;
+// The first whole note is centred in its segment (`centreChords`,
+// `chordlayout.cpp:1817-1881`): its ink starts 98 units left, the measure widens by as much.
+const WITNESS_SVG_FNV1A: u64 = 0xaaac_6327_17e5_4a5d;
 
 #[test]
 fn carrier_staff_has_zero_lines() {
