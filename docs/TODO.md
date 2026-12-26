@@ -40,10 +40,11 @@ measurement from day one.
 Goal: a self-contained typesetting program (SILE plus scoretk, no external
 process).
 
-- [ ] **Spacing.** Below the 0.90 target on measure widths, stem lengths and
-  identical system breaks, and wider than LilyPond's, hence more systems for
-  the same music. Measure again with `scripts/oracle/engrave/` before choosing
-  the next fix; earlier figures: `docs/agents/engraving.md`.
+- [ ] **Spacing.** MuseScore's targets are met. Left: vertical distances
+  (85/106 adjacent-staff gaps within 0.5 sp; first case: the slur of
+  `moonlight` page 2, system 1, dug 0.7 sp too little; the same file takes
+  6 pages instead of 5), note abscissas, and the width gap with LilyPond, to
+  be measured again. Figures: `docs/agents/engraving.md`.
 - [ ] **Check every sign against a reference**, one by one: hairpins,
   articulations, ornaments, octave lines (ledger lines included), arpeggios,
   tremolos, glissandos, pedals, fingerings, figured bass. All have engraver

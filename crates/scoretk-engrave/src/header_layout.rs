@@ -226,40 +226,6 @@ pub(crate) fn header_exception_gap(previous_is_time_sig: bool, style: &HeaderSty
     distance.max(3 * SP / 2)
 }
 
-/// Header → chord/rest gap including the chord/rest shape's left extent
-/// (accidentals, ledger lines) and the matching padding
-/// (`paddingtable.cpp:116-160`, `horizontalspacing.cpp:1330-1362`).
-pub(crate) fn header_to_chord_gap(
-    previous_is_time: bool,
-    previous_is_key: bool,
-    shape_left: i32,
-    has_accidental: bool,
-    style: &HeaderStyle,
-) -> i32 {
-    let mut gap = header_exception_gap(previous_is_time, style);
-    if shape_left < 0 {
-        let padding = if has_accidental {
-            if previous_is_time {
-                4 * SP / 5 // TIMESIG → ACCIDENTAL (`paddingtable.cpp:153`)
-            } else if previous_is_key {
-                8 * SP / 5 // KEYSIG → ACCIDENTAL (`paddingtable.cpp:146`)
-            } else {
-                3 * SP / 5 // CLEF → ACCIDENTAL (`paddingtable.cpp:118`)
-            }
-        } else if previous_is_time {
-            27 * SP / 20 // TIMESIG → NOTE/REST (`paddingtable.cpp:150`)
-        } else if previous_is_key {
-            7 * SP / 4 // KEYSIG → NOTE/REST (`paddingtable.cpp:144`)
-        } else {
-            style.clef_key_right_margin // CLEF → NOTE/REST (`paddingtable.cpp:116`)
-        };
-        gap = gap.max(-shape_left + padding);
-        // `diff < absoluteMinHeaderDist` floor (`horizontalspacing.cpp:1359-1362`).
-        gap = gap.max(shape_left + 3 * SP / 2);
-    }
-    gap
-}
-
 /// Padding between a key signature and the next element, per
 /// `paddingtable.cpp:146-156`: note/rest 1.75 sp, accidental 1.6 sp,
 /// clef/keysig/timesig/barline 1.0 sp, arpeggio 1.35 sp.

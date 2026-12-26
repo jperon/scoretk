@@ -197,7 +197,9 @@ default settings, `v3/voices.mscx`, six pages: direct `open_ms=8`,
 render and the host test; `kill9_signaled=1 parent_alive=1`. The host test
 prints the same checksum and band checksums, and the two raw page images were
 also compared byte for byte while investigating an initially wrong host FNV
-seed. The expected checksum is now `95baa360fad1daf1`; it changed from
+seed. The expected checksum is now `b2099c11a44380c0` (beam anchors, header gap,
+minimum measure width and outside ties, `docs/agents/engraving.md` § 140–145;
+not re-run on the device). Before that, `95baa360fad1daf1` had changed from
 `b8f377812d4b6157` with the normal-note stem anchors and hook anchors
 (`docs/agents/engraving.md` § 139; page 0 checked on the image, not re-run on
 a device). Before that it was `b8f377812d4b6157`, changed from

@@ -46,6 +46,7 @@ use scoretk_smufl::{anchor, glyph, text_width, units_to_fixed};
 use crate::accidental_glyph::AccidentalBracket;
 use crate::curves::{Curve, CurveEnd, NotePlace};
 use crate::hairpins::HairpinAtom;
+use crate::header_gap;
 use crate::header_layout::{self, HeaderStyle, NextElement};
 use crate::identity::{NoteIdentity, NoteSourceRange};
 use crate::key_naturals::{KeyNaturals, Rule};
@@ -98,25 +99,25 @@ fn glyph_centre(name: &str) -> i32 {
 }
 
 /// Local left edge of a chord's shape in `ChordLayout::layoutChords3`
-/// (`chordlayout.cpp:2728-2758`): for an up stem the note is shifted so its
-/// right edge sits at the nominal head width (`chord->noteHeadWidth()`), for a
-/// down stem it stays at the chord origin. Used to convert between the chord
-/// origin and our normalized ink-left coordinate.
+/// (`chordlayout.cpp:2728-2758`) and `centreChords` (`:1817-1881`): a head
+/// wider than the nominal width is centred, moving its origin by half the
+/// excess; an up-stem narrower head is shifted by `noteX` (nominal minus its
+/// width), a down-stem one stays at the chord origin. Used to convert between
+/// the chord origin and our normalized ink-left coordinate.
 fn head_shape_left(name: &str, up: bool) -> i32 {
     let nominal = glyph_width("noteheadBlack");
     glyph(name).map_or(0, |g| {
         let left = units_to_fixed(g.bbox[0]);
         let right = units_to_fixed(g.bbox[2]);
+        let excess = nominal - right;
         if up {
-            // `centreChords` (`chordlayout.cpp:1839-1868`): a head wider
-            // than the nominal width is centred, moving its origin by half
-            // the excess; a narrower head is only shifted by `noteX`.
-            let excess = nominal - right;
             if excess < 0 {
                 excess / 2
             } else {
                 excess
             }
+        } else if excess < 0 {
+            left + excess / 2
         } else {
             left
         }
@@ -772,6 +773,7 @@ impl Default for MeasureAtom {
             segment_text_minima: Vec::new(),
             timing: crate::timetick::SegmentTiming::default(),
             header_width: 0,
+            min_measure: None,
             repeat_marks: Vec::new(),
             directions: Vec::new(),
             mid_bars: Vec::new(),
@@ -939,6 +941,9 @@ pub struct MeasureAtom {
     pub timing: crate::timetick::SegmentTiming,
     /// Width of the clef/key header generated at a system start.
     pub header_width: i32,
+    /// Inputs of `HorizontalSpacing::computeMinMeasureWidth`
+    /// (`horizontalspacing.cpp:1012-1046`); `None` on hand-built atoms.
+    pub min_measure: Option<crate::min_measure_width::MinMeasureInfo>,
     /// Key change at the measure start: a system header takes it over (see
     /// `system_header`) and the previous system announces it (`courtesy`).
     pub start_key: Option<StartKey>,
@@ -990,118 +995,20 @@ pub struct MeasureAtom {
 }
 
 impl MeasureAtom {
-    /// Layout of the clef/key header generated at a system start on this
-    /// staff: `(clef_x, key_x, header_right, shift_of_source_events)`.
-    ///
-    /// // Port of `MeasureLayout::addHeaderClef` / `addHeaderKeySig`
-    /// (`measurelayout.cpp:2530-2660`), `HorizontalSpacing::
-    /// getFirstSegmentXPos` (`horizontalspacing.cpp:1183-1213`), the padding
-    /// table (`paddingtable.cpp:116-160`) and `needsHeaderSpacingExceptions`
-    /// (`horizontalspacing.cpp:1346-1362, 1404-1417`).
-    fn generated_header(
-        &self,
-        style: &HeaderStyle,
-        begin_bar: bool,
-    ) -> (i32, Option<i32>, i32, i32) {
-        let clef_x = style.clef_left_margin + if begin_bar { style.bar_width } else { 0 };
-        let clef_right = clef_x + header_layout::glyph_width(self.clef_name);
-        let has_key = (self.key_fifths != 0 || self.header_naturals.is_some())
-            && !self.start_key.is_some_and(|key| key.hidden);
-        let key_x = clef_right + style.clef_key_distance;
-        let key_right = if has_key {
-            key_x
-                + style.key_width(
-                    self.key_fifths,
-                    self.header_naturals.unwrap_or(self.key_fifths),
-                    self.header_naturals_plan,
-                    self.clef,
-                )
-        } else {
-            clef_right
-        };
-        let header_right = key_right;
-        // A source time signature at the measure start stays after the
-        // generated clef/key (`addHeaderKeySig` keeps the tick-0 TimeSig).
-        let mut source_time = None;
-        for event in &self.events {
-            if matches!(
-                event.kind,
-                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-            ) {
-                break;
-            }
-            if matches!(event.kind, AtomKind::TimeSig { .. }) && event.segment != u16::MAX {
-                source_time = Some(event);
-            }
-        }
-        let first_chord = self.events.iter().find(|event| {
-            matches!(
-                event.kind,
-                AtomKind::Chord | AtomKind::Rest { .. } | AtomKind::MeasureRepeat
-            )
-        });
-        // Left extent of the first chord/rest shape (its accidentals),
-        // relative to the chord segment x (`horizontalSpacing.cpp:1330`,
-        // `paddingtable.cpp:118,146,153`).
-        let mut shape_left = 0;
-        let mut has_accidental = false;
-        if let Some(first_segment) = first_chord.map(|event| event.segment) {
-            for event in &self.events {
-                if event.segment != first_segment {
-                    continue;
-                }
-                let Some(chord) = event.chord.as_ref() else {
-                    continue;
-                };
-                for note in &chord.notes {
-                    if let Some(x) = note.accidental_x {
-                        shape_left = shape_left.min(x);
-                        has_accidental = true;
-                    }
-                }
-            }
-        }
-        let target_right = if source_time.is_some() {
-            let gap = if has_key {
-                style.key_timesig_distance
-            } else {
-                style.clef_timesig_distance
-            };
-            header_right + gap
-        } else {
-            header_right
-                + header_layout::header_to_chord_gap(
-                    false,
-                    has_key,
-                    shape_left,
-                    has_accidental,
-                    style,
-                )
-        };
-        let source_x = if let Some(time) = source_time {
-            time.x
-        } else {
-            first_chord.map_or(0, |event| event.x)
-        };
-        let shift = target_right - source_x;
-        (clef_x, has_key.then_some(key_x), header_right, shift)
-    }
-
-    /// Width the clef/key header generated at a system start adds before the
-    /// source content (the shift the source events receive).
-    pub(crate) fn system_header_width(&self, style: &HeaderStyle, begin_bar: bool) -> i32 {
-        self.generated_header(style, begin_bar).3
-    }
-
     /// Returns a copy preceded by the clef/key header MuseScore generates at
     /// the start of a system. // Port of `measurelayout.cpp:2530-2590` and
     /// `:2597-2660`: `genClef` and `genKeysig` are true by default, so a
     /// clef (and a non-C key) is generated on every system, not only the
     /// first one. The header has fixed width and does not take part in the
-    /// spring justification.
-    pub(crate) fn with_system_header(&self, style: &HeaderStyle, begin_bar: bool) -> Self {
+    /// spring justification. `prepared` carries the geometry shared by the
+    /// staves of the system (`crate::header_gap::prepare_system_headers`).
+    pub(crate) fn with_prepared_header(&self, prepared: &header_gap::PreparedHeader) -> Self {
         let mut atom = self.clone();
-        let (clef_x, key_x, _right, header_width) = self.generated_header(style, begin_bar);
+        let clef_x = prepared.geometry.clef_x;
+        let key_x = prepared.geometry.key_x;
+        let header_width = prepared.shift;
+        let chord_extra = prepared.chord_extra;
+        let first_segment = prepared.geometry.first_segment;
         let mut events = Vec::with_capacity(self.events.len() + 2);
         events.push(Atom::simple(
             clef_x,
@@ -1124,15 +1031,32 @@ impl MeasureAtom {
         }
         for event in &mut atom.events {
             event.x += header_width;
+            if chord_extra != 0
+                && event.segment != u16::MAX
+                && first_segment.is_some_and(|segment| event.segment >= segment)
+            {
+                event.x += chord_extra;
+            }
         }
-        for base in &mut atom.segment_bases {
+        for (index, base) in atom.segment_bases.iter_mut().enumerate() {
             *base += header_width;
+            if chord_extra != 0
+                && first_segment.is_some_and(|segment| index >= usize::from(segment))
+            {
+                *base += chord_extra;
+            }
         }
         for direction in &mut atom.directions {
             direction.x += header_width;
+            if chord_extra != 0
+                && direction.segment != u16::MAX
+                && first_segment.is_some_and(|segment| direction.segment >= segment)
+            {
+                direction.x += chord_extra;
+            }
         }
-        atom.width += header_width;
-        atom.header_width = header_width;
+        atom.width += header_width + chord_extra;
+        atom.header_width = header_width + chord_extra;
         // Header events keep their own absolute style x; they do not move
         // with the aligned chord segments (segment sentinel u16::MAX).
         for event in &mut events {
@@ -1972,6 +1896,34 @@ fn shared_unison(chords: &[CollisionChord]) -> bool {
     })
 }
 
+/// // Port of `StemLayout::minStaffOverlap` (`stemlayout.cpp:162-183`): the
+/// middle-line target in quarter spaces.
+pub(crate) fn min_staff_overlap(
+    up: bool,
+    staff_lines: i32,
+    beam_count: i32,
+    has_hook: bool,
+    beam_spacing: f64,
+    use_wide_beams: bool,
+    is_full_size: bool,
+) -> i32 {
+    let mut beam_overlap = 8i32;
+    if is_full_size {
+        if beam_count == 3 && !has_hook {
+            beam_overlap = 12;
+        } else if beam_count >= 4 && !has_hook {
+            beam_overlap = ((f64::from(beam_count - 4) * beam_spacing)
+                + if use_wide_beams { 16.0 } else { 14.0 }) as i32;
+        }
+    }
+    let staff_line_offset = if is_full_size { 1 } else { 4 };
+    let staff_overlap = beam_overlap.min((staff_lines - staff_line_offset) * 4);
+    if !up {
+        return staff_overlap;
+    }
+    (staff_lines - 1) * 4 - staff_overlap
+}
+
 /// // Port of `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`):
 /// all internal arithmetic is in quarter spaces; with line distance 1 and
 /// magnitude 1, `defaultStemLength = stemLength * 4 = 14`, `quarterSpacesPerLine
@@ -2078,6 +2030,8 @@ pub(crate) fn stem_length_at_least_mag(
     };
     let default_qs = 14 + beam_addition;
     let mut stem_qs = default_qs;
+    let full_size = !small;
+    let middle_line_qs = min_staff_overlap(up, 5, i32::from(beams), hook, 3.0, false, full_size);
     // // Port of `stemlayout.cpp:77-117`: with `shortStemStartLocation` 1 the
     // shortening starts at 3 (up) / 19 (down) quarter spaces outside the staff.
     let short_start = 3;
@@ -2135,6 +2089,32 @@ pub(crate) fn stem_length_at_least_mag(
             }
         }
         stem_qs = (stem_qs - reduction).max(shortest_qs);
+    } else {
+        // // Port of `stemlayout.cpp:92-98,108-114` and
+        // `StemLayout::stemOpticalAdjustment` (`:399-413`).
+        let stem_end_position = if up {
+            top * 2 - default_qs
+        } else {
+            bottom * 2 + default_qs
+        };
+        let skip_optical = if up {
+            stem_end_position > middle_line_qs
+        } else {
+            stem_end_position < middle_line_qs
+        };
+        if !skip_optical {
+            let beam_count = if beamed { i32::from(beams) } else { 0 };
+            let hook_without_beam = hook && !beamed;
+            let optical = if hook_without_beam || beam_count == 0 || beam_count > 2 {
+                0
+            } else if (stem_end_position + 4) % 4 == 2 {
+                1
+            } else {
+                0
+            };
+            stem_qs -= optical;
+            stem_qs = stem_qs.max(shortest_qs);
+        }
     }
     // // Port of `StemLayout::calcMinStemLength` (`stemlayout.cpp:415-471`):
     // an inner stem of a beamed group must leave room for the beam height.
@@ -2147,6 +2127,22 @@ pub(crate) fn stem_length_at_least_mag(
         min_qs = min_qs.max(minimum);
     }
     stem_qs = stem_qs.max(min_qs);
+    // // Port of `StemLayout::calc4BeamsException` (`stemlayout.cpp:473-491`).
+    if beams == 4 && !hook {
+        let staff_lines_half = (5 - 1) * 2;
+        let difference = if up && top > staff_lines_half {
+            top - staff_lines_half
+        } else if !up && bottom < 0 {
+            bottom.abs()
+        } else {
+            0
+        };
+        match difference {
+            2 => stem_qs = stem_qs.max(21),
+            3 | 4 => stem_qs = stem_qs.max(23),
+            _ => {}
+        }
+    }
     // `stemlayout.cpp:120`: the intrinsic magnitude multiplies only the stem
     // length, never the chord height.
     let chord_fixed = chord_height_qs * 256;
@@ -2166,21 +2162,6 @@ pub(crate) fn stem_length_at_least_mag(
         start_fixed - final_fixed
     } else {
         start_fixed + final_fixed
-    };
-    let full_size = !small;
-    let beam_overlap = if full_size && !hook && beams == 3 {
-        12
-    } else if full_size && !hook && beams >= 4 {
-        (i32::from(beams) - 4) * 3 + 14
-    } else {
-        8
-    };
-    let staff_line_offset = if full_size { 1 } else { 4 };
-    let staff_overlap = beam_overlap.min((5 - staff_line_offset) * 4);
-    let middle_line_qs = if up {
-        (5 - 1) * 4 - staff_overlap
-    } else {
-        staff_overlap
     };
     let target_fixed = middle_line_qs * 256;
     let extra_fixed = if up {
@@ -4227,14 +4208,15 @@ fn compute_staff(
         };
         // `Segment::shortestChordRest` (`dom/segment.cpp:2905-2922`, see
         // `crate::inactive_segments`): the shortest counted chord/rest of a
-        // segment; gap rests and invisible elements under a voice 2..4 are
-        // skipped. Copied one-bar repeat content is model-only and ignored.
-        let shortest_in = |segment: &scoretk_core::model::Segment| -> (i32, bool) {
-            crate::inactive_segments::shortest_chord_rest_with_counted(
+        // segment, as an exact fraction of a whole note; gap rests and
+        // invisible elements under a voice 2..4 are skipped. Copied one-bar
+        // repeat content is model-only and ignored.
+        let shortest_in = |segment: &scoretk_core::model::Segment| -> (Fraction, bool) {
+            crate::inactive_segments::shortest_chord_rest_fraction(
                 score,
                 measure,
                 segment,
-                measure_ticks_all,
+                measure.len,
                 |track| {
                     crate::measure_repeat::is_one_bar_repeat(
                         score,
@@ -4244,12 +4226,32 @@ fn compute_staff(
                 },
             )
         };
+        let first_cr_info =
+            crate::min_measure_width::first_cr(score, measure, staff_index, &ghost_flags, first);
+        // An empty first chord/rest shape (an invisible or gap rest) has no
+        // shape to fall `barNoteDistance` / `barAccidentalDistance` after the
+        // previous bar line: `minHorizontalDistance` with an empty shape is
+        // zero (`horizontalspacing.cpp:1216-1276`), so the segment stays at
+        // the previous end bar line's x, before this measure's origin.
+        if !first
+            && !repeat_one_bar
+            && first_cr_info.shape_empty
+            && !first_cr_info.active_header_before
+            && !measure.start_bar_line.is_repeat_start()
+        {
+            let previous_bar = if prev_end_bar.0 == 0 {
+                0
+            } else {
+                crate::barline_width::width(prev_end_bar, &bar_style)
+            };
+            x = -previous_bar;
+        }
         for (segment_number, segment) in measure.segments.iter().enumerate() {
             let seg = segment_number as u16;
             // Whether the previous boundary of this segment was a system
             // header (time or key signature) rather than a bar line:
             // `needsHeaderSpacingExceptions` (`horizontalspacing.cpp:1346-1362`).
-            let mut header_before: Option<bool> = None;
+            let mut header_before: Option<(bool, bool, i32)> = None;
             if !first
                 && !seen_chordrest
                 && measure.start_bar_line.is_repeat_start()
@@ -4333,7 +4335,7 @@ fn compute_staff(
                     && !measure.start_bar_line.is_repeat_start()
                 {
                     if let Some((right, is_time, is_key)) = header_state {
-                        header_before = Some(is_time);
+                        header_before = Some((is_time, is_key, right));
                         let gap = |next: NextElement| match (is_time, is_key) {
                             (true, _) => header_layout::after_time_gap(next, &header_style),
                             (_, true) => header_layout::after_key_gap(next, &header_style),
@@ -4342,7 +4344,13 @@ fn compute_staff(
                         let note_gap = gap(NextElement::NoteOrRest);
                         let arpeggio_gap = gap(NextElement::Arpeggio);
                         x = if first {
-                            right + header_layout::header_exception_gap(is_time, &header_style)
+                            // The gap places the segment origin; the atom x is
+                            // the ink left edge, derived from that origin
+                            // (`Segment::minLeft`, `dom/segment.cpp:2771-2782`;
+                            // wide centred heads start left of the origin).
+                            right
+                                + header_layout::header_exception_gap(is_time, &header_style)
+                                + segment_shape_left(segment, segment_number, bottom)
                         } else {
                             header_arpeggio_delta = Some(arpeggio_gap - note_gap);
                             right + note_gap
@@ -4370,6 +4378,7 @@ fn compute_staff(
                 segment_stretch.push(0);
                 segment_text_minima.push(0);
             }
+            let after_system_header = first && header_before.is_some();
             // // Port of `Segment::annotations()`: a text/dynamic annotation is
             // attached to a segment and a track, so its x is this segment's
             // shared x and it belongs to the staff of its track
@@ -4695,7 +4704,6 @@ fn compute_staff(
             }
             if repeat_one_bar && segment.kind == SegmentType::ChordRest && !repeat_skip {
                 repeat_placed = true;
-                let tick = (segment.tick - measure.start_tick).ticks(1920) as i32;
                 // `Segment::ticks()` (`measure.cpp:3423-3429`) and
                 // `computeSegmentDurationStretch` (`horizontalspacing.cpp:
                 // 748-781`): the repeated staff reserves its segment's own
@@ -4711,19 +4719,41 @@ fn compute_staff(
                         !ghost_flags.get(*index).copied().unwrap_or(false)
                             && crate::timetick::is_duration_boundary(segment, score)
                     })
-                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
-                    .filter(|&next| next > tick)
+                    .map(|(_, segment)| segment.tick)
+                    .filter(|&next| next > segment.tick)
                     .min()
-                    .unwrap_or(measure_ticks_all);
-                let seg_ticks = (next_tick - tick).max(1);
-                let (shortest, _) = shortest_in(segment);
-                let seg_stretch = if shortest == seg_ticks {
-                    crate::spacing::duration_stretch(style.measure_spacing, seg_ticks, 480)
+                    .unwrap_or(measure.start_tick + measure.len);
+                let seg_ticks = next_tick - segment.tick;
+                let seg_ticks = if seg_ticks.is_positive() {
+                    seg_ticks
                 } else {
-                    crate::spacing::duration_stretch(style.measure_spacing, shortest, 480)
-                        * seg_ticks
-                        / shortest
+                    Fraction::new(1, 1920)
                 };
+                let (shortest, _) = shortest_in(segment);
+                // // Port of `HorizontalSpacing::computeSegmentDurationStretch`
+                // (`horizontalspacing.cpp:748-781`): `prev(SegmentType::ChordRest)`
+                // is the previous chord/rest segment of the measure (disabled
+                // and ghost segments skipped), and the polyrhythm branch uses
+                // its shortest duration when it is shorter and not adjacent.
+                let prev_stretch = measure.segments[..segment_number]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && segment.kind == SegmentType::ChordRest
+                    })
+                    .map(|(_, prev_seg)| {
+                        let (prev_shortest, _) = shortest_in(prev_seg);
+                        let prev_ticks = segment.tick - prev_seg.tick;
+                        (prev_ticks, prev_shortest)
+                    });
+                let seg_stretch = crate::inactive_segments::segment_duration_stretch_fraction(
+                    style.measure_spacing,
+                    seg_ticks,
+                    shortest,
+                    prev_stretch,
+                );
                 if let Some(last) = segment_stretch.last_mut() {
                     *last = seg_stretch;
                 }
@@ -4838,11 +4868,16 @@ fn compute_staff(
                         !ghost_flags.get(*index).copied().unwrap_or(false)
                             && crate::timetick::is_duration_boundary(segment, score)
                     })
-                    .map(|(_, segment)| (segment.tick - measure.start_tick).ticks(1920) as i32)
-                    .filter(|&next| next > tick)
+                    .map(|(_, segment)| segment.tick)
+                    .filter(|&next| next > segment.tick)
                     .min()
-                    .unwrap_or(measure_ticks_all);
-                let seg_ticks = (next_tick - tick).max(1);
+                    .unwrap_or(measure.start_tick + measure.len);
+                let seg_ticks = next_tick - segment.tick;
+                let seg_ticks = if seg_ticks.is_positive() {
+                    seg_ticks
+                } else {
+                    Fraction::new(1, 1920)
+                };
                 // System-wide shortest across the shown staves, like
                 // `Segment::shortestChordRest()` used by
                 // `HorizontalSpacing::computeSegmentDurationStretch`
@@ -4857,45 +4892,34 @@ fn compute_staff(
                 // member counts for its sounding length; gap rests and
                 // invisible elements under a voice 2..4 are skipped; copied
                 // one-bar repeat content is replaced by the repeat sign.
-                let (shortest, counted) = shortest_in(segment);
+                let (shortest, _) = shortest_in(segment);
                 let slope = style.measure_spacing;
                 // // Port of `computeSegmentDurationStretch`
                 // (`horizontalspacing.cpp:748-781`, `inactive_segments.rs`):
-                // when the segment counts no chord/rest (annotation-only,
-                // gap-only or invisible-only), its shortest is the measure
-                // duration and the polyrhythm branch compares the previous
-                // chord/rest to borrow its shortest duration. A segment with a
-                // counted chord/rest keeps the existing ordinary rule: applying
-                // the polyrhythm branch there moved `voiceswitching`'s tuplet
-                // measures away from the 4.7.4 reference.
-                let seg_stretch = if counted {
-                    if shortest == seg_ticks {
-                        crate::spacing::duration_stretch(slope, seg_ticks, 480)
-                    } else {
-                        crate::spacing::duration_stretch(slope, shortest, 480) * seg_ticks
-                            / shortest
-                    }
-                } else {
-                    let prev_stretch = measure.segments[..segment_number]
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(index, segment)| {
-                            !ghost_flags.get(*index).copied().unwrap_or(false)
-                                && segment.kind == SegmentType::ChordRest
-                        })
-                        .map(|(_, prev_seg)| {
-                            let (prev_shortest, _) = shortest_in(prev_seg);
-                            let prev_ticks = (segment.tick - prev_seg.tick).ticks(1920) as i32;
-                            (prev_ticks, prev_shortest)
-                        });
-                    crate::inactive_segments::segment_duration_stretch(
-                        slope,
-                        seg_ticks,
-                        shortest,
-                        prev_stretch,
-                    )
-                };
+                // every chord/rest segment takes the polyrhythm branch when its
+                // shortest chord/rest differs from its ticks and the previous
+                // chord/rest segment has a shorter, non-adjacent shortest. A
+                // segment counting no chord/rest has the measure's duration as
+                // `shortest`, so it borrows the previous shortest as before.
+                let prev_stretch = measure.segments[..segment_number]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(index, segment)| {
+                        !ghost_flags.get(*index).copied().unwrap_or(false)
+                            && segment.kind == SegmentType::ChordRest
+                    })
+                    .map(|(_, prev_seg)| {
+                        let (prev_shortest, _) = shortest_in(prev_seg);
+                        let prev_ticks = segment.tick - prev_seg.tick;
+                        (prev_ticks, prev_shortest)
+                    });
+                let seg_stretch = crate::inactive_segments::segment_duration_stretch_fraction(
+                    slope,
+                    seg_ticks,
+                    shortest,
+                    prev_stretch,
+                );
                 // `segment->setStretch` (`horizontalspacing.cpp:730-738`);
                 // MMRest segments take their own stretch (`:750-752`).
                 if let Some(last) = segment_stretch.last_mut() {
@@ -5902,7 +5926,7 @@ fn compute_staff(
                     },
                 );
                 for grace in &graces {
-                    if follows_bar_line {
+                    if follows_bar_line && !after_system_header {
                         // Without grace notes the first note sits
                         // `bar_note_distance` after the barrier.
                         min_deficit = min_deficit.max(
@@ -5939,8 +5963,12 @@ fn compute_staff(
                 let arpeggios: Vec<(u32, i32, Vec<i32>)> = events[segment_start..]
                     .iter()
                     .filter_map(|event| {
-                        let extent =
-                            crate::arpeggios::extent(event, bracketed_accidental_padding, strokes)?;
+                        let extent = crate::arpeggios::extent(
+                            event,
+                            bracketed_accidental_padding,
+                            crate::arpeggios::note_distance(style),
+                            strokes,
+                        )?;
                         let chord = event.chord.as_ref()?;
                         let lines = chord.notes.iter().map(|note| note.line).collect();
                         Some((event.voice, extent, lines))
@@ -5952,7 +5980,7 @@ fn compute_staff(
                         // padding; the arpeggio left edge needs its own
                         // header -> ARPEGGIO padding plus its extent.
                         min_deficit = min_deficit.max(extent + delta);
-                    } else if follows_bar_line {
+                    } else if follows_bar_line && !after_system_header {
                         min_deficit = min_deficit
                             .max(crate::arpeggios::BAR_PADDING + extent - bar_note_distance);
                     }
@@ -5994,6 +6022,7 @@ fn compute_staff(
                     dot_note_distance,
                     dot_dot_distance,
                     spatium_mm: style.spatium_mm,
+                    arpeggio_note_distance: crate::arpeggios::note_distance(style),
                     strokes,
                 };
                 // Port of `minHorizontalDistance`
@@ -6168,11 +6197,7 @@ fn compute_staff(
                 // The first note of a measure sits `barAccidentalDistance`
                 // after its leftmost sign instead of `barNoteDistance` after
                 // its head (`horizontalspacing.cpp:1185-1215`).
-                if follows_bar_line && graces.is_empty() {
-                    // After a system header the header gap owns the first
-                    // chord's left distance; the barline formula below is
-                    // only the bar-line case (the existing accidental path is
-                    // kept as it was).
+                if follows_bar_line && graces.is_empty() && !after_system_header {
                     let min_acc = lefts
                         .iter()
                         .chain(if header_before.is_none() {
@@ -6198,7 +6223,7 @@ fn compute_staff(
                         // (`horizontalspacing.cpp:1346-1362`,
                         // `paddingtable.cpp:190-193`).
                         let reach = -left;
-                        let extra = if let Some(is_time) = header_before {
+                        let extra = if let Some((is_time, _, _)) = header_before {
                             let header_gap =
                                 header_layout::header_exception_gap(is_time, &header_style);
                             (reach + 3 * SP / 2 - header_gap).max(0)
@@ -6208,12 +6233,33 @@ fn compute_staff(
                         min_deficit = min_deficit.max(extra);
                     }
                 }
+                // `HorizontalSpacing::minHorizontalDistance` between the last
+                // header segment and the first chord/rest: header distance,
+                // `ns->minLeft() + 1.5 sp` floor and padding table
+                // (`horizontalspacing.cpp:1346-1362`,
+                // `dom/segment.cpp:2771-2782`). `crate::header_gap` is the
+                // single implementation shared with the generated header.
+                if let Some((is_time, is_key, right)) =
+                    header_before.filter(|_| after_system_header)
+                {
+                    let origin = x - current_segment_shape_left;
+                    let shape_style = header_gap::ShapeStyle::from_style(style);
+                    let left =
+                        header_gap::segment_left(&events[segment_start..], origin, &shape_style);
+                    let gap =
+                        header_gap::header_to_origin_gap(is_time, is_key, &left, &header_style);
+                    // `x` (the atom coordinate) is the ink left edge of the
+                    // first chord/rest; the gap places the segment origin.
+                    let ink_x = right + gap + current_segment_shape_left;
+                    min_deficit = min_deficit.max(ink_x - x);
+                }
                 let mut right_finish: Option<(PendingRightAligned, i32)> = None;
                 if let Some(pending) = pending_right.take() {
                     let lefts = crate::right_aligned::following_left_parts(
                         &events[segment_start..],
                         x,
                         bracketed_accidental_padding,
+                        crate::arpeggios::note_distance(style),
                         strokes,
                     );
                     let d = crate::right_aligned::to_following(
@@ -7346,6 +7392,15 @@ fn compute_staff(
                 start_bar_span = crate::barline_types::BarSpan::FULL;
             }
         }
+        let min_measure_info = Some(crate::min_measure_width::info_for(
+            measure,
+            &first_cr_info,
+            &events,
+            &segment_bases,
+            bracketed_accidental_padding,
+            crate::arpeggios::note_distance(style),
+            strokes,
+        ));
         let mut atom = MeasureAtom {
             number: measure.number,
             numbering: numbering[measure_index],
@@ -7391,6 +7446,7 @@ fn compute_staff(
             segment_text_minima,
             timing,
             header_width: 0,
+            min_measure: min_measure_info,
             repeat_marks: Vec::new(),
             directions,
             mid_bars,
@@ -7831,7 +7887,13 @@ fn align_staves(mut all: Vec<Vec<MeasureAtom>>) -> Vec<Vec<MeasureAtom>> {
                 *base = common;
                 if delta != 0 {
                     for event in &mut atoms[measure].events {
-                        if usize::from(event.segment) == segment {
+                        // The first measure's initial clef is a header element
+                        // at `clefLeftMargin` (`horizontalspacing.cpp:1199-
+                        // 1207`): a wider clef header on another staff aligns
+                        // the shared segment grid but must not move this clef
+                        // (`genClef`, `measurelayout.cpp:2530-2590`).
+                        let header_clef = matches!(event.kind, AtomKind::Clef { small: false, .. });
+                        if usize::from(event.segment) == segment && !header_clef {
                             event.x += delta;
                         }
                     }
@@ -9128,20 +9190,20 @@ mod tests {
             3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
             3328, 3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
             5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3072, 2816, 2560, 2560,
-            2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3584, 3584, 3584,
-            3584, 3584, 3072, 3072, 3072, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816,
-            5120, 4608, 4096, 3584, 3584, 3584, 3584, 3584, 3584, 3584, 3328, 3328, 3328, 3328,
+            2560, 2560, 2560, 2560, 2560, 2560, 2560, 5120, 4608, 4096, 3584, 3328, 3584, 3328,
+            3584, 3328, 3072, 3072, 3072, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816,
+            5120, 4608, 4096, 3584, 3328, 3584, 3328, 3584, 3328, 3584, 3328, 3328, 3328, 3328,
             3328, 3328, 3328, 3328, 3328, 3328, 3328, 6144, 5632, 5120, 4608, 4096, 4096, 4096,
             4096, 4096, 4096, 4096, 4096, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840,
-            6656, 6144, 5632, 5120, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
+            6656, 6144, 5888, 5888, 5376, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
             4608, 4608, 4608, 4608, 4608, 4608, 4608, 2560, 2560, 2560, 2560, 2560, 2560, 2560,
             2560, 2560, 2816, 3072, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
-            2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 3072, 3072, 3072, 3584, 3584,
-            3584, 3584, 3584, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
-            3328, 3328, 3328, 3328, 3584, 3584, 3584, 3584, 3584, 3584, 3584, 4096, 4608, 5120,
+            2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 2816, 3072, 3072, 3072, 3328, 3584,
+            3328, 3584, 3328, 3584, 4096, 4608, 5120, 3328, 3328, 3328, 3328, 3328, 3328, 3328,
+            3328, 3328, 3328, 3328, 3584, 3328, 3584, 3328, 3584, 3328, 3584, 4096, 4608, 5120,
             3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 3840, 4096, 4096, 4096, 4096, 4096,
             4096, 4096, 4096, 4608, 5120, 5632, 6144, 4608, 4608, 4608, 4608, 4608, 4608, 4608,
-            4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 5120, 5632, 6144, 6656,
+            4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 4608, 5376, 5888, 5888, 6144, 6656,
         ];
         let mut values = Vec::with_capacity(EXPECTED.len());
         for beamed in [false, true] {
@@ -9913,12 +9975,12 @@ mod tests {
         .segment_bases
         .clone();
         assert!(sparse_bases.len() > 1);
-        // The sparse staff's whole head is centred on the nominal width, so
-        // its chord origin starts half the excess to the right
-        // (`centreChords`, `chordlayout.cpp:1839-1868`); its later empty
-        // segments keep the same gaps as the running staff.
-        let centring = (glyph_width("noteheadWhole") - glyph_width("noteheadBlack")) / 2;
-        assert_eq!(sparse_bases[0], running_bases[0] + centring);
+        // The sparse staff's whole head is centred on the nominal width
+        // (`centreChords`, `chordlayout.cpp:1839-1868`): its ink starts half
+        // the excess left of the shared segment origin, while the origin of
+        // the segment stays the same as the running staff's. Its later empty
+        // segments keep the same gaps.
+        assert_eq!(sparse_bases[0], running_bases[0]);
         let sparse_gaps: Vec<i32> = sparse_bases
             .windows(2)
             .map(|pair| pair[1] - pair[0])
@@ -10066,14 +10128,13 @@ mod tests {
         let whole = build(false);
         let rest = compute_with_metrics(&rest, &EngraveOptions::default(), metrics(&rest));
         let whole = compute_with_metrics(&whole, &EngraveOptions::default(), metrics(&whole));
-        // The dotted whole note centres a one-width wider head on the
-        // nominal width, extending 24 units further right
-        // (`centreChords`, `chordlayout.cpp:1839-1868`): its segment is that
-        // much wider than a measure rest, but the duration stretch is the same.
-        let centring = (glyph_width("noteheadWhole") - glyph_width("noteheadBlack")) / 2;
+        // `chordRestSegmentNaturalWidth` (`horizontalspacing.cpp:730-745`)
+        // depends only on the duration stretch: centring the wider whole head
+        // inside its segment (`centreChords`, `chordlayout.cpp:1839-1868`)
+        // does not change the measure width, so the measure rest and the
+        // dotted whole note space identically.
         assert_eq!(
-            whole[0][0].width,
-            rest[0][0].width + centring,
+            whole[0][0].width, rest[0][0].width,
             "a 12/8 measure rest must space as a full measure"
         );
     }

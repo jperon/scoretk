@@ -243,6 +243,7 @@ pub(crate) fn opening_width(
     measure: usize,
     style: StartRepeatStyle,
     header_style: &HeaderStyle,
+    shape_style: &crate::header_gap::ShapeStyle,
     begin_bar: bool,
 ) -> Option<i32> {
     if !all
@@ -255,7 +256,7 @@ pub(crate) fn opening_width(
         .iter()
         .find_map(|atoms| atoms.get(measure).and_then(|atom| atom.start_key))
         .map(|key| key.segment);
-    let mut augmented: Vec<MeasureAtom> = Vec::new();
+    let mut sources: Vec<MeasureAtom> = Vec::new();
     for atoms in all {
         let Some(source) = atoms.get(measure) else {
             continue;
@@ -264,8 +265,16 @@ pub(crate) fn opening_width(
         if let Some(segment) = start_key {
             crate::system_header::drop_start_key(&mut source, segment);
         }
-        augmented.push(source.with_system_header(header_style, begin_bar));
+        sources.push(source);
     }
+    let refs: Vec<&MeasureAtom> = sources.iter().collect();
+    let prepared =
+        crate::header_gap::prepare_system_headers(&refs, header_style, shape_style, begin_bar);
+    let mut augmented: Vec<MeasureAtom> = sources
+        .iter()
+        .zip(&prepared)
+        .map(|(source, prepared)| source.with_prepared_header(prepared))
+        .collect();
     let common = augmented
         .iter()
         .map(|atom| atom.header_width)

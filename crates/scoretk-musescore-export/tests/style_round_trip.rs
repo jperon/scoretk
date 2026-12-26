@@ -24,7 +24,7 @@ use std::path::Path;
 
 use scoretk_core::model::{
     AlignH, KeySigNatural, MeasureNumberMode, MeasureNumberPlacement, Placement, Score,
-    StyleSettings,
+    StyleSettings, TieDotsPlacement, TiePlacement,
 };
 use scoretk_musescore_import::MsczContainer;
 
@@ -106,13 +106,18 @@ const NEW_KEYS: &[&str] = &[
     "staffLineWidth",
     "ledgerLineWidth",
     "ledgerLineLength",
+    "arpeggioNoteDistance",
     "beamWidth",
     "beamMinLen",
+    "useWideBeams",
     "hairpinLineWidth",
     "slurEndWidth",
     "slurMidWidth",
     "tieEndWidth",
     "tieMidWidth",
+    "tiePlacementSingleNote",
+    "tiePlacementChord",
+    "tieDotsPlacement",
     "lastSystemFillLimit",
     "trillAlwaysShowCueNote",
     "smallStaffMag",
@@ -368,6 +373,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.staff_line_width_sp = 0.09;
     style.ledger_line_width_sp = 0.18;
     style.ledger_line_length_sp = 0.4;
+    style.arpeggio_note_distance_sp = 0.45;
     style.beam_width_sp = 0.55;
     style.beam_min_len_sp = 1.2;
     style.hairpin_line_width_sp = 0.15;
@@ -375,6 +381,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.slur_mid_width_sp = 0.24;
     style.tie_end_width_sp = 0.07;
     style.tie_mid_width_sp = 0.27;
+    style.tie_placement_single_note = TiePlacement::Inside;
+    style.tie_placement_chord = TiePlacement::Inside;
+    style.tie_dots_placement = TieDotsPlacement::BeforeDots;
     style.last_system_fill_limit = 0.45;
     style.trill_always_show_cue_note = true;
     style.small_staff_mag = 0.85;
@@ -511,6 +520,7 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.stem_slash_angle_deg = 35.0;
     style.stem_slash_thickness_sp = 0.2;
     style.use_straight_note_flags = true;
+    style.use_wide_beams = true;
 }
 
 #[test]
@@ -604,6 +614,7 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         staff_line_width_sp,
         ledger_line_width_sp,
         ledger_line_length_sp,
+        arpeggio_note_distance_sp,
         beam_width_sp,
         beam_min_len_sp,
         hairpin_line_width_sp,
@@ -697,7 +708,11 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         volta_align_end_left_of_barline,
         keysig_naturals,
         keysig_show_naturals_changing_sharps_flats,
+        tie_placement_single_note,
+        tie_placement_chord,
+        tie_dots_placement,
         use_straight_note_flags,
+        use_wide_beams,
         show_measure_number,
         show_measure_number_one,
         measure_number_interval,

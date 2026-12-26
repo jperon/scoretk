@@ -236,7 +236,16 @@ fn a_breath_before_the_measure_barline_sits_one_space_from_it() {
     // A breath at the end of the measure is right-aligned against the bar
     // line with BREATH -> BAR_LINE = 1.0 sp (`paddingtable.cpp:176-180`,
     // `horizontalspacing.cpp:634-678`) and widens the measure if needed.
+    //
+    // Minimum measure width stretches only ChordRest springs
+    // (`HorizontalSpacing::stretchMeasureToTargetWidth`,
+    // `horizontalspacing.cpp:1075-1085`); the breath is then re-aligned
+    // 1.0 sp before the bar line (`moveRightAlignedSegments`, `:634-678`),
+    // so any stretch extra lands between the note and the breath, not
+    // between the breath and the bar line. Disable the minimum width here
+    // to isolate the breath-padding rule.
     let (mut score, track) = single_score();
+    score.engraving.style.min_measure_width_sp = 0.0;
     let mut measure = Measure::new(0, Fraction::ZERO, Fraction::new(1, 4));
     let note = note_item(&mut score, 67, 14);
     add_segment(

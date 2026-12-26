@@ -83,6 +83,8 @@ pub(crate) struct Params {
     pub dot_dot_distance: i32,
     /// Score spatium in millimetres, for the integer truncation of `setBbox`.
     pub spatium_mm: f64,
+    /// `arpeggioNoteDistance`, in fixed staff spaces.
+    pub arpeggio_note_distance: i32,
     /// Stroke geometry of the score style.
     pub strokes: Strokes,
 }
@@ -204,7 +206,12 @@ fn shape_boxes(
         params.bracket_padding,
     ));
     // The arpeggio is part of the chord shape (`chordlayout.cpp:3404-3408`).
-    if let Some(extent) = crate::arpeggios::extent(event, params.bracket_padding, params.strokes) {
+    if let Some(extent) = crate::arpeggios::extent(
+        event,
+        params.bracket_padding,
+        params.arpeggio_note_distance,
+        params.strokes,
+    ) {
         if let (Some(top), Some(bottom)) = (chord.notes.first(), chord.notes.last()) {
             boxes.push(Rect {
                 left: -extent,
@@ -375,6 +382,7 @@ pub(crate) fn place_system(
     dot_note_distance: i32,
     dot_dot_distance: i32,
     spatium_mm: f64,
+    arpeggio_note_distance: i32,
     strokes: Strokes,
 ) {
     for (index, &(x, event)) in events.iter().enumerate() {
@@ -395,6 +403,7 @@ pub(crate) fn place_system(
             dot_note_distance,
             dot_dot_distance,
             spatium_mm,
+            arpeggio_note_distance,
             strokes,
         };
         let Some(metrics) = layout(event, chord, &params) else {

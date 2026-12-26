@@ -7275,9 +7275,9 @@ accord aux notes invisibles compte donc. Pour un segment sans accord/silence
 compté, `computeSegmentDurationStretch` (`horizontalspacing.cpp:748-781`)
 prend la branche polyrythmique avec le plus court du segment précédent, ce qui
 donne à chaque noire d'un segment invisible la moitié de l'étirement d'une
-blanche ; un segment avec un accord/silence compté garde la règle ordinaire
-existante (l'appliquer aussi aux tuplets de `voiceswitching` déplaçait ses
-mesures de 1,3 sp par rapport à la référence). Vérifié avec `mscore` sur
+blanche ; un segment avec un accord/silence compté gardait alors la règle
+ordinaire existante (restriction levée au § 144 : la branche polyrythmique
+s'applique désormais à tous les segments). Vérifié avec `mscore` sur
 `testWedge4` à page doublée (non justifié) : silences invisibles en voix 2
 sous des blanches = [18,51 ; 11,66] sp, sans les soufflets = [18,51 ; 11,66]
 sp (les soufflets ne changent rien), silences visibles = [18,51 ; 15,25] sp.
@@ -9528,6 +9528,133 @@ gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
 
   Sur `changevisibility`, les quatre hampes à crochet tombent exactement sur la référence après (3,332 sp pour les trois croches à crochet, 5,082 sp pour la hampe hors portée, contre 3,266 et 4,766 avant). Sur `voiceswitching`, la nouvelle ancre de la note intérieure dans `plan_beams` change la décision de dégagement de cinq hampes intérieures de la page 0 (x ≈ 5,86, 30,12, 34,09, 72,31 et 86,53 sp) : trois rejoignent exactement la référence, deux gardent un écart de 0,25 sp (hampes ligaturées, hors lot). L'empreinte de la page 0 de `v3/voices.mscx` (`EXPECTED_PAGE0_FNV1A`) passe de `b8f377812d4b6157` à `95baa360fad1daf1` (mise à jour dans `crates/scoretk-ffi/tests/abi.rs`, `docs/agents/ffi.md`, `scripts/test-ffi-android.sh`). — **Limites** : les hampes ligaturées (leur hauteur, 0,25 sp d'écart) restent hors de ce lot ; les écarts résiduels des témoins ci-dessus sont des hampes ligaturées ou d'autres règles, pas l'ancre de tête ni le crochet ; `grace_beams::default_length` lit l'ancre à magnitude 1 puisque `extraHeight` divise par `intrinsicMag()` (`stemlayout.cpp:67-69`), et les collisions de l'ossature synthétique de `slur_collisions` suivent la magnitude intrinsèque.
 
+## 140. Ligatures : ancres et pentes portées depuis `BeamTremoloLayout::calculateAnchors` (`engrave-beam-anchors`, 2026-12-25)
+
+**Règle et sources** (`src/engraving/rendering/score/beamtremololayout.cpp:102-289, 331-544, 591-782, 1061-1282`, `rendering/score/stemlayout.cpp:42-206`, `dom/beam.cpp`, `rendering/score/beamlayout.cpp:1165-1345, 247-290` de MuseScore Studio 4.7.4). Code : nouveau `crates/scoretk-engrave/src/beam_anchors.rs` ; `layout.rs` n'a plus que l'appel (`calculate_anchors`) et le tracé ; `atoms.rs` expose `min_staff_overlap` et complète `calcDefaultStemLength` ; `strokes.rs`/`PageSpec` lisent `useWideBeams` (`styledef.cpp:257`, défaut 4.x faux, absent des défauts hérités v1-v3/v302), champ ajouté à `StyleSettings` (`set_value`, `stylewrite.rs`, `style_round_trip.rs`) ; `cross_staff.rs` et `tremolos.rs` adaptés au déplacement des constantes.
+
+- **Déplacement pur** : `is_valid_beam_position`, `get_outer_beam_pos_offset`, `find_valid_beam_offset`, `set_valid_beam_positions`, `max_beam_slope` (et `is_beam_inside_staff`, `is_64th_beam_exception`, `MAX_SLOPES`, `MIN_STEM_LENGTHS`) sont dans `beam_anchors.rs` sous leurs noms et dans l'ordre du C++. `max_beam_slope` compare désormais la largeur en unités fixes aux seuils du C++ (7,5 sp et non 7 sp) ; `set_valid_beam_positions` parcourt `ldata->elements` dans la branche plate au lieu des deux seuls compteurs extrêmes.
+- **Ancres** (`chordBeamAnchorX`/`Y`, `:1293-1366`) : l'ancre verticale est `note + defaultStemLength * upValue - beamWidth / 2 * upValue`, au milieu de la ligature, une demi-épaisseur en deçà du bout de hampe (l'ancien `inset` tremolo seul est remplacé pour toutes les ligatures). Les positions sont en quarts d'espace entiers (`dictator`/`pointer`), avec `round` demi vers l'extérieur ; la conversion en fixe se fait à la fin (`QS = SP / 4`). La note d'ancre est `downNote` pour une hampe montante et `upNote` pour une descendante ; la note de pente au contraire est `upNote` (montante) ou `downNote` (descendante).
+- **Pente** (`getTargetStaffLine`, `computeDesiredSlant`, `getSlopeConstraint`, `getMaxSlope`) : `targetLine` vient de `StemLayout::minStaffOverlap` (`atoms::min_staff_overlap`, réutilisé), avec `+1` en montant et `-1` en descendant ; les notes intérieures extrêmes forcent le plat ou `SMALL_SLOPE` (0,25 sp) ; la pente est bornée par l'intervalle (`_maxSlopes`) et par la largeur (`getMaxSlope`). `addMiddleLineSlant` et `add8thSpaceSlant` sont portées, cette dernière modifiant l'ancre du côté dictateur de ±0,125 sp et `beamDist` de 0,0625 sp ; le niveau des ligatures secondaires suit ce `beamDist` au lieu de la constante 0,75 sp.
+- **Raccourcissement et collisions** : `offsetBeamWithAnchorShortening` (`:213-289`), avec `fourBeamException`, les bornes `minStemLengths` et `targetLine`, remplace le décalage d'une épaisseur de ligature à plat ; `offsetBeamToRemoveCollisions` (`:102-211`) compare l'ancre `Middle` de chaque accord intérieur (et non la note), applique `sameLineException` aux extrémités (y compris le cas à trois accords), et pour un écart d'un quart d'espace ne fait avancer que le dictateur. `offsetBeamToRemoveCollisions` et les boucles de `setValidBeamPositions` gardent un garde-fou fini (4096 itérations) sur entrée malformée ; les ajustements restent sous la condition `endAnchor.x > startAnchor.x`.
+- **Pentes finales** : `setValidBeamPositions` puis `addMiddleLineSlant` ; `add8thSpaceSlant` s'applique aux triples croches plates réglées sur la ligne cible. `add8thSpaceSlant` et `addMiddleLineSlant` sont dans l'ordre du C++.
+- **`defaultStemLength` réutilisé** : `atoms::min_staff_overlap` (`stemlayout.cpp:162-183`) est extrait de `stem_length_at_least_mag` ; `stemOpticalAdjustment` (`:399-413`, réduction d'un quart d'espace pour un accord à une ou deux hampes dont le bout tombe sur une ligne paire) et `calc4BeamsException` (`:473-491`) sont ajoutés au portage existant. Les 18 entrées du balayage `atoms::tests` qui changent (12 par l'ajustement optique, 6 par l'exception des 4 hampes) sont recalculées depuis le C++ ; `tremolos.rs` ne refait plus l'ajustement optique en double.
+- **Tremolos et grâces** : les trémolos à deux accords passent par `calculate_anchors` ; `tremolos::anchor_x` garde ses abscisses historiques (test `tremolos` inchangé) et `pair_strokes` trace ses niveaux. `grace_beams.rs` (petites notes) reste son propre portage ; ses tests et ses résultats ne changent pas.
+
+**Mesure** : longueurs de hampes triées comparées aux références `oracle-leland/refs` (Leland des deux côtés), seuil 0,1 sp, `n/total` dans le seuil (écart nul indiqué par le maximum) :
+
+| témoin | page | avant | après | écart max après |
+| --- | ---: | ---: | ---: | ---: |
+| `beamStemDir` | 1 | 0/8 | 8/8 | 0,000 |
+| `barlinedelete` | 1 | 9/9 | 9/9 | 0,000 |
+| `signe-centrage` | 1 | 56/56 | 56/56 | 0,000 |
+| `testTuplets8` | 1 | 4/21 | 21/21 | 0,001 |
+| `moonlight` | 1 | 8/156 | 156/156 | 0,012 |
+| `moonlight` | 2 | 48/227 | 198/227 | 1,753 |
+| `moonlight` | 3 | 27/180 | 167/180 | 0,234 |
+| `moonlight` | 4 | 36/232 | 209/232 | 0,252 |
+| `moonlight` | 5 | 222/225 (pages) | 222/225 | — |
+| `voices` | 1 | 50/50 | 50/50 | 0,000 |
+| `voiceswitching` | 1 | 42/62 | 61/62 | 0,324 |
+| `Beam-CrossM1` | 1 | 4/9 | 9/9 | 0,001 |
+| `signe-arpeges` | 1 | 25/25 | 25/25 | 0,001 |
+
+`signe-tremolos` n'existe ni dans `tests/corpus`, ni dans `scripts/oracle/engrave/signes`, ni dans `oracle-leland/refs` : non mesuré. Les écarts résiduels de `moonlight` 2–4 sont des ligatures **modifiées à la main** (`<Fragment>` des mesures 11, 30 et 34, non conservées par le modèle), des ligatures entre portées (`calculateAnchorsCross`/`cross_staff.rs`, mesures 22 et 29, hors de ce lot), et pour `moonlight` 4–5 un décalage préexistant de rupture de page (6 pages chez nous contre 5 dans la référence, mesures 41–48 décalées) ; `voiceswitching` garde une hampe à tête `plus` hors ligature (ancre de tête) de 0,324 sp. Les tests `beam_*`, `beamlet`, `beamside`, `cross_staff`, `tremolos`, `grace_beams`, `tuplet*` et `satb_syllabic_beams` passent sans modification d'attendu. Nouveaux tests : `crates/scoretk-engrave/tests/beam_anchors.rs` (9 tests, valeurs calculées à la main depuis le C++ : ligatures plates montantes et descendantes, pente 1 quart et pente pleine de 4 quarts, note intérieure extrême, `SMALL_SLOPE`, notes très hors portée et `addMiddleLineSlant`, doubles et triples croches avec espacement des niveaux). Les 9 échouent sur l'état antérieur (§ 139, commit `9518642d`) : par exemple la ligature plate montante donne -1,0 sp avant au lieu de -0,75 sp, la pente 1 quart -0,5 sp au lieu de 0,25 sp, et les triples croches -9 quarts d'espace (-2,25 sp) au lieu de -7 quarts (-1,75 sp).
+
+**Limites** : la tablature n'est pas portée ; les ancres horizontales d'un silence restent `event.x` au lieu du bord de glyphe de `chordBeamAnchorX` ; `<Beam><noSlope>` et `<Beam><userModified>`/`<Fragment>` ne sont pas lus par le modèle, donc `noSlope()` reste faux et les ligatures modifiées à la main sont recalculées ; `useWideBeams` est lu dans `Strokes` et pilote `beam_spacing`/`beamDist` du calcul d'ancre et des segments de ligature, mais `tremolos::pair_strokes`, `grace_beams` et `cross_staff` gardent encore leur constante `BEAM_DIST` de 0,75 sp ; les ligatures entre portées restent dans `cross_staff.rs` (hors calcul d'ancre simple) ; les boucles de `calculate_anchors` sont bornées par `LOOP_GUARD` pour une entrée malformée.
+
+## 141. Écart entre l'en-tête de système et le premier accord (`engrave-header-gap`, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/header_gap.rs`, câblage dans `atoms.rs`,
+`breaking.rs` et `start_repeat.rs`) : `HorizontalSpacing::minHorizontalDistance`
+(`rendering/score/horizontalspacing.cpp:1294-1362`) place le premier
+accord/rest après le dernier segment d'en-tête à
+`w = max(ww, f->minRight() + systemHeaderDistance)` (ou
+`systemHeaderTimeSigDistance` après une métrique), puis applique
+`diff = w - f->minRight() - ns->minLeft()` et, si `diff < 1,5 sp`, augmente
+`w` de `1,5 sp - diff` (`:1356-1362`). L'écart en-tête → **origine** du
+segment vaut donc au moins `minLeft + 1,5 sp`, et la table de crénage
+(`paddingtable.cpp:116-160`) ajoute `minLeft + padding` quand la forme déborde
+à gauche. `Segment::minLeft` (`dom/segment.cpp:2771-2782`) est le maximum sur
+toutes les portées de l'étendue gauche de la forme du premier segment : têtes
+centrées (`centreChords`, `chordlayout.cpp:1817-1881`), altérations et
+parenthèses, lignes supplémentaires, hampes, petites notes, arpèges et lignes
+d'accord. `header_gap::segment_left` réutilise les formes déjà calculées
+(`clef_spacing::following_left_parts`, `side_shapes`, `arpeggios::extent`,
+`chord_lines::left_rect`) ; `header_gap::header_to_origin_gap` est l'unique
+fonction d'écart, appelée par le premier système (`atoms.rs`, réserve
+`min_deficit`) et par l'en-tête régénéré (`generated_header` / `breaking.rs`).
+Pour un système ultérieur qui conserve une métrique source au début de la
+mesure, l'écart après cette métrique est recalculé de la même façon
+(`chord_extra`).
+
+**Coordonnées.** L'atome garde pour x le bord gauche de l'encre ; l'origine du
+segment (`segment_bases`) est `x - shape_left`. Une tête large (ronde) est
+centrée sur la largeur nominale (`centreChords`, `chordlayout.cpp:1817-1881`,
+branche montante et descendante) : son encre commence à
+`origine − (largeur ronde − largeur noire)/2`, soit −98 unités fixes ; le x
+d'encre est donc dérivé de l'origine, jamais l'inverse. `align_staves`
+n'applique plus le décalage de grille à la clef d'en-tête initiale (une
+largeur de clef F contre G décalait la clef de 99 unités).
+
+**Portées.** `header_gap::prepare_system_headers` combine, avant de poser le
+segment, la géométrie d'en-tête de toutes les portées : x commun de l'armure
+(le plus à droite), plus grande largeur d'armure, bord droit maximal de
+l'en-tête, et plus grand `minLeft` de la forme du premier accord/rest. Pour le
+premier système, `align_staves` conserve l'étendue de chaque portée depuis la
+base de l'en-tête alignée, ce qui revient au même maximum ; les deux portées
+reçoivent la même origine, chaque portée gardant son propre décalage d'encre.
+
+**Style.** `arpeggioNoteDistance` vaut 0,4 sp en 4.7.4 (`styledef.cpp:551`)
+mais les fichiers d'héritage 1.x–3.02 écrivent la faute d'avant 4.4
+`ArpeggioNoteDistance` à 0,5 sp (`legacy-style-defaults-v{1,2,3}.mss:315`,
+`v302.mss:342` ; `style/style.cpp:429-430`). Le champ
+`arpeggio_note_distance_sp` est lu (les deux graphies), écrit, testé en
+aller-retour et transmis à `arpeggios.rs` (via `PageSpec` et `ShapeStyle`).
+
+**Mesure** (Leland, comparaison `entete.py` avant/après, en sp ; une ligne par
+portée de système) :
+
+| témoin | avant | après |
+|---|---:|---:|
+| `barline01`, `timesig-09`, `repeat01`, `undoResequenceMeasure`, `testHarmony6`, `dynamics_niente` (ronde en tête de système) | +0,10 | 0,00 |
+| `moonlight` 1–4 (systèmes suivants, rondes, altérations, arpèges) | +0,10 / −0,10 | 0,00 (sauf portées 4/5 page 2 : −0,20, liaison pendante hors périmètre) |
+| `changevisibility`, `voices` portées 3/5, `signe-arpeges`, `testChordSymbols` (altération / arpège) | −0,10 / −0,20 | 0,00 |
+| `layout_elements` portées 2/3 (arpège + métrique source) | −0,60 | 0,00 |
+| première clef de `tenuto_accent`, `beamStemDir`, `grace`, `clef-1`, `moonlight`, `voices`, `signe-centrage`, `signe-portees-croisees` | +0,10 | 0,00 |
+
+Témoins déjà justes inchangés : `barline01` (clef/métrique), `keysig_78216`,
+`testMultiInstrumentPart3` (aux artefacts de classe « key/acc ABSENT » près).
+Restent hors de ce lot : `beamStemDir` systèmes suivants (−0,05),
+`copypastesymbollist-lyrics` (+0,10), `testLocalTimesig1` (−0,10), `voices`
+portées 0/2 (métrique +0,09, note +0,09) et portées 1/4 (−0,15 / −0,22, note
+loin dans la mesure), `layout_elements` portées 0/1 (inchangées). L'empreinte
+de page 0 de `v3/voices.mscx` dans `scoretk-ffi` passe de
+`0xb8f377812d4b6157` à `0xd5b4c4bf2d4095e2` (constante non modifiée).
+
+**Tests** (`crates/scoretk-engrave/tests/header_gap.rs`, 12) : noire simple
+après métrique (2,0 sp) et clef (2,5 sp) ; altération après métrique (bord
+gauche à 1,5 sp) et après armure (1,6 sp) ; arpège après métrique et après
+métrique source d'un en-tête régénéré (1,5 sp) ; ronde après métrique, clef et
+armure, montante et descendante (centrage −98) ; ronde d'un système généré ;
+système à deux portées partageant l'origine avec une ronde ou une altération,
+en premier système et en en-tête généré ; clefs initiales restant à
+`clefLeftMargin`. Les tests existants `empty_staff_headers`, `repeated_clef`,
+`clef_lines`, `clef_octave`, `start_repeat` et `style_round_trip` passent ;
+`an_empty_staff_advances_by_the_shared_segment_width` et
+`a_measure_rest_in_12_8_lasts_the_whole_measure` sont recalculés depuis
+`chordRestSegmentNaturalWidth` (`horizontalspacing.cpp:730-745`) : le centrage
+déplace l'encre dans le segment, pas l'origine partagée ni la largeur de
+mesure.
+
+**Limites** : `Segment::minLeft` est approché par les formes déjà portées, sans
+les articulations/points d'orgue (exclus par le C++) ni les lignes de glissando
+ou les portées d'arpège multiples (le modèle n'a pas `<span>`). Le partage du
+premier système s'appuie sur les écarts par portée conservés par
+`align_staves` (équivalent au maximum de `minLeft` tant que la fonction d'écart
+est monotone). La liaison pendante de début de système
+(`computeHangingLineWidth`, `:1826-1935`) reste à traiter. La barre de reprise
+initiale (`start_repeat.rs`) n'est pas modifiée.
+
 ## 142. Respirations calées à droite et arpège après un en-tête ou une barre (engrave-breath-spacing, 2026-12-25)
 
 **Règle** (`crates/scoretk-engrave/src/right_aligned.rs`, câblage dans
@@ -9633,3 +9760,254 @@ par `side_shapes` ; `chantCaesura` et les respirations portées par un accord
 en-tête de système garde la formule existante ; la hauteur de la césure
 reste soumise à l'autoplace global des directions (`layout.rs`), non
 modifié ici.
+
+## 143. Hauteur des respirations (`engrave-breath-height`, 2026-12-26)
+
+**Règle** : position fixe (jamais autoplacée) ; la forme rejoint la skyline
+avant les autres directions, qui doivent l'éviter.
+
+**C++** : `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`) : césure centrée
+sur sa demi-hauteur (`posY = symHeight/2`), virgule à `±0,5 sp` (+ hauteur sous
+la portée), `posX = -bbox.right()`, offset utilisateur ajouté
+(`engravingitem.h:680`). `MeasureLayout::layoutMeasure`
+(`measurelayout.cpp:1085-1092`) : pas d'autoplace. `SystemLayout::createSkylines`
+(`systemlayout.cpp:1641-1694`) : forme fixe ajoutée à la skyline avant les
+directions. `Breath::mag` (`dom/breath.cpp:81-85`).
+
+**Implémentation** : `crates/scoretk-engrave/src/breath.rs` (calcul) ;
+`layout.rs` émet les `Breath` en priorité `-2`, saute l'autoplace, garde la
+forme dans la skyline.
+
+**Tests** : `breath_height.rs` (6) : césure centrée sur la ligne supérieure,
+insensible à une note haute, virgule ±0,5 sp, offset utilisateur, dynamique
+repoussée par la skyline. `directions_breath_fallback` ajusté (césure centrée
+sur le bord, non dégagée, cf. `tlayout.cpp:1485-1491/1475-1503`).
+
+**Limites** : `chantCaesura` non distingué (mappé `caesuraSingleStroke`) ;
+branche Emmentaler de `tlayout.cpp` non portée (Leland).
+
+## 144. Branche polyrythmique du ressort de durée ; largeur minimale de mesure
+(`engrave-polyrhythm`, 2026-12-25)
+
+**Polyrythmie** (`crates/scoretk-engrave/src/inactive_segments.rs`, câblage
+`atoms.rs`) — `HorizontalSpacing::computeSegmentDurationStretch`
+(`rendering/score/horizontalspacing.cpp:748-781`) : pour **tout** segment
+`ChordRest`, `segTicks = curSeg->ticks()`, `shortestCR = shortestChordRest()`,
+`prevShortestCR = prevSeg ? prevSeg->shortestChordRest() : 0` ; si
+`shortestCR == segTicks`, `durationStretchForTicks(slope, segTicks)` ; sinon
+`durationStretchForTicks(slope, prevShortestCR) * segTicks / prevShortestCR`
+quand le segment précédent (`prev(SegmentType::ChordRest)`, dans la mesure,
+segments sautés exclus) n'est pas adjacent (`prevShortestCR != prevSeg->ticks()`)
+et que `prevShortestCR < shortestCR`, sinon
+`durationStretchForTicks(slope, shortestCR) * segTicks / shortestCR`. La
+branche s'applique désormais aussi aux segments comptant un accord ou un
+silence (la restriction de § 112 est levée). Les entrées sont des `Fraction`
+exactes (`shortest_chord_rest_fraction`, `chord_rest_actual_ticks`) : les
+n-olets imbriqués de `voiceswitching` (3:2 sur 3:2) avaient des ticks
+tronqués différemment entre la borne de segment et `actualTicks()` (70 contre
+71 pour 1/27 de ronde), ce qui cassait à tort l'égalité
+`prevShortestCR == prevSeg->ticks()` en mesure 6 et déplaçait la justification
+de 1,7 sp.
+
+| `voiceswitching` (Leland), largeur en sp | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| référence 4.7.4 | 52,2 | 45,6 | 48,8 | 54,0 | 51,0 | 51,8 | 49,5 | 52,4 |
+| avant | 52,2 | 45,5 | 49,3 | 53,5 | 50,9 | 51,9 | 49,0 | 52,9 |
+| après | 52,2 | 45,5 | 48,8 | 54,0 | 51,0 | 51,8 | 49,5 | 52,3 |
+
+Contrôles inchangés avant/après : `moonlight` (page 1), `voices`,
+`copypaste_parts`, `timesig-05` (mêmes largeurs). Tests
+`crates/scoretk-engrave/tests/polyrhythm.rs` (2) : triolet de noires contre
+noires, étirements calculés à la main depuis la C++ (`measureSpacing` 1,5 :
+480 → 1024, 320 → 808 ; segment polyrythmique 160 ticks contre 480 avec
+précédent 320 non adjacent → 808 × 160/320 = 404, contre 341 pour l'ancienne
+règle) ; mêmes noires contre blanches sans polyrythmie, étirements
+[1024, 1024, 1024, 1024] inchangés. Tests unitaires
+`inactive_segments.rs` : `segment_duration_stretch_fraction` et égalité exacte
+de n-olet imbriqué.
+
+**Largeur minimale de mesure** (`crates/scoretk-engrave/src/min_measure_width.rs`,
+champs `min_measure_width`/`bar_accidental_distance` de `PageSpec` dérivés du
+style, câblage `atoms.rs`, `breaking.rs`) — port de
+`HorizontalSpacing::computeMinMeasureWidth`, `enforceMinimumMeasureWidths` et
+`stretchMeasureToTargetWidth`/`stretchSegmentsToWidth`
+(`rendering/score/horizontalspacing.cpp:1012-1115`). `minWidth =
+min(styleMM(minMeasureWidth), maxSysWidth)` ; si `ticks() < timesig()`,
+`minWidth *= ticks/timesig` (anacrouse) ; si le premier segment `ChordRest`
+au début de la mesure existe et n'est pas `firstEnabled()`, on ajoute
+`startPosition = firstCR.x - firstCR.minLeft() - (hasAccidentals ?
+barAccidentalDistance : barNoteDistance)` (arrondi à `1/1024 sp`), puis on
+plafonne à `maxSysWidth`. Le dépassement `minWidth - measure.width()` est
+réparti sur les ressorts des segments `ChordRest` visibles par
+`stretchSegmentsToWidth` (tri par prétension `width / stretch`, force
+cumulée, `stretch` inchangé), ce qui devient la largeur naturelle pour la
+justification ; `atom.width` exclut la barre de fin, la cible de contenu est
+donc `minWidth - endBarWidth`. Appliqué avant la justification et compté dans
+le choix des sauts de système ; les atomes construits à la main (sans
+`min_measure`) restent hors passe. `overrideMinMeasureWidth` de la C++
+(`computeSpacingForFullSystem(..., true)` dans la boucle de
+`squeezeSystemToFit`) n'est pas reproduit : notre compression par `scale`
+s'applique après l'application du minimum.
+
+**Mesure 17 de `testExcludeInvisibleElements`** : l'écart de 1,4 sp ne venait
+pas de la place gardée pour l'armure et la métrique invisibles — celles-ci
+sont déjà ignorées (`hidden_signature_segment`, équivalent de
+`Segment::allElementsInvisible`/`ignoreSegmentForSpacing`) — mais du
+`barNoteDistance` de 1,25 sp devant le silence invisible : dans la C++ sa
+forme est vide, `minHorizontalDistance` avec une forme vide renvoie 0
+(`horizontalspacing.cpp:1216-1276`) et le segment reste au x de la barre de
+fin précédente, soit `-barWidth` avant l'origine de la mesure. `atoms.rs`
+place maintenant ce premier segment à `-width(prev_end_bar)` quand aucune
+en-tête visible ne précède et que la forme est vide. La formule minimale
+(`firstEnabled` = armure cachée, donc `startPosition = -barWidth -
+barNoteDistance`) donne 6,57 sp < 7,695 sp naturels : pas d'étirement.
+
+| `testExcludeInvisibleElements`, largeur en sp | réf. | avant | après |
+|---|---:|---:|---:|
+| mesure 16 (en-tête visible + silence de mesure 3/4) | 19,78 | 19,13 | 19,13 |
+| mesure 17 (tout invisible, dernier système non justifié) | 7,9 | 9,3 | 7,9 |
+
+Les 15 premières mesures restent identiques ; la mesure 16 garde l'écart
+d'en-tête (~0,65 sp, dont ~0,3 sp traités par § 141 `header_to_chord_gap`, non
+touché ici). Contrôles inchangés avant/après : `moonlight` (page 1), `voices`,
+`copypaste_parts`, `timesig-05`, `voiceswitching`. Tests
+`crates/scoretk-engrave/tests/min_measure_width.rs` (3) : mesure 1/4 à une
+seule noire élargie à `8 sp - 1126` = 7066 (unité 1/1024 sp) ; anacrouse 1/4
+avec `minMeasureWidth` 32 sp → `32 × 1/4 = 8 sp`, même 7066 ; style 3.x
+(`StyleSettings::for_msc_version(301)`, `minMeasureWidth` 5 sp, barre finale
+0,5 + 0,73 + 0,16 sp = 1424) sur une mesure 1/8 d'un silence de croche →
+`5 sp - 1424` = 3696 (naturel 3414 avant la passe). Chaque nouveau test
+échoue avant le correctif. Limites : `computeMinMeasureWidth` suppose le
+partage multi-portées des segments `ChordRest` (fusion des infos par minimum
+de `inkOffset` et `hasAccidentals` OR, un seul plan d'étirement appliqué à
+toutes les portées) ; les décalages de largeur des segments alignés à droite
+(`widthOffset`, clefs en milieu de mesure) ne sont pas déduits du ressort,
+et les barres de reprise de début de mesure suivante ne modifient pas la
+largeur de fin prise en compte ; `isMMRest` est approximé par
+`mm_rest_one || mm_rest_count > 1`.
+
+## 145. Liaisons de prolongation : place extérieure, ancres optiques et ajustements (`engrave-outside-ties`, 2026-12-25)
+
+**Règle et sources.** La géométrie d'une liaison est portée par le nouveau
+module `crates/scoretk-engrave/src/tie_position.rs` ; `curves.rs` ne garde que
+la forme (contrôles, épaisseurs) et lui ajoute le décalage `shoulderOffset` de
+`SlurTieLayout::computeBezier` (`slurtielayout.cpp:2638-2720`). Le sens reste
+calculé par `tie_direction.rs`.
+
+- **Place intérieure/extérieure** : `SlurTieLayout::calculateIsInside`
+  (`slurtielayout.cpp:3126-3153`) lit d'abord la propriété `<tiePlacement>` de
+  la liaison (lue par le lecteur 4.x dans `<Tie><tiePlacement>`,
+  `rw/read410/tread.cpp:4247`, `rw/read460/tread.cpp:4312`, et conservée dans
+  `Note::tie_placement`), sinon `tiePlacementSingleNote` pour deux notes seules
+  et `tiePlacementChord` sinon (`styledef.cpp:580-581`). Les défauts 4.7.4 sont
+  `OUTSIDE` ; `MStyle::read` (`style/style.cpp:695-699`) force
+  `tiePlacementChord` à `INSIDE` pour les fichiers antérieurs à 4.2, y compris
+  les générations 3.x héritées (`style_legacy.rs`).
+- **Points par défaut** : `computeDefaultStartOrEndPoint`
+  (`slurtielayout.cpp:1683-1729`) et `noteOpticalCenterForTie` (`:1731-1748`)
+  placent les extrémités au milieu optique des ancres SMuFL `cutOut*` du
+  glyphe (0,728 sp vers le haut et 0,614 sp vers le bas pour Leland
+  `noteheadBlack`/`noteheadHalf`), décalées de `visualInset` (0,1 sp dehors,
+  0,45 sp si une autre tête de l'accord est du même côté, 0,2 sp dedans ou
+  tête barrée), de `±noteHeight/2` dehors et de `±0,2 sp` selon le côté. Les
+  liaisons coupées par un saut de système suivent `layoutTieFor` (`:1527-1598`)
+  et `layoutTieBack` (`:1600-1659`) : la moitié de début s'arrête à
+  `endingXForOpenEndedLines`, la moitié de fin repart de
+  `firstNoteRestSegmentX(true)`, à la même hauteur (`forceHorizontal`,
+  `:2152-2166`).
+- **`adjustX`** (`:2168-2276`, avec `adjustXforLedgerLines`, `:2278-2320`) :
+  une liaison extérieure d'accord ne bouge pas si la hampe n'est pas de son
+  côté ; sinon la forme de l'accord (têtes sauf la sienne, hampe, altérations,
+  points selon `tieDotsPlacement`, parenthèses) est balayée dans la bande
+  `±0,3/0,15 sp` autour du point, avec `padding` de 0,2 sp ; `clearAllDots`
+  (`:2203-2217`) pousse le départ d'une liaison non extérieure derrière les
+  points quand `tieDotsPlacement` vaut `after`. `Tie::isOuterTieOfChord` et
+  `hasTiedSecondInside` viennent de `dom/tie.cpp:466-501` ; une liaison dont
+  la fin n'est pas à droite du début (`computeBezier`, `:2642-2648`) n'a pas
+  de tracé.
+- **`adjustY`, lignes supplémentaires, collisions** :
+  `adjustYforLedgerLines` (`:2322-2351`) retient le point à 0,4 sp d'une
+  ligne supplémentaire ; `adjustY` (`:2353-2463`) corrige la protrusion d'une
+  extrémité sur une ligne (0,15 sp), puis l'arc sur une ligne de portée
+  (0,1 sp sous 3 sp de longueur, 0,15 sp au-delà ; petit arc sous 2 sp déplacé
+  ou fermé selon `hasEndPointAboveNote`, `:2465-2485`), avec un maximum de
+  0,75 de la hauteur de l'arc. Les formes de courbe sont celles de
+  `computeBezier` : le décalage de sommet est passé tel quel (`shoulderOffset`)
+  et non recalculé. `resolveVerticalTieCollisions` (`:2487-2560`) sépare les
+  liaisons de même sens d'un même accord (marge 0,15 sp, recentrage sur la
+  demi-ligne si le milieu tombe dans la portée), en partant des accords triés
+  du bas vers le haut comme `Chord::notes()`.
+- **Style** : `tiePlacementSingleNote`, `tiePlacementChord`,
+  `tieDotsPlacement` sont ajoutés à `StyleSettings`, lus par `set_value`,
+  écrits par `stylewrite.rs` (seulement s'ils diffèrent des défauts 4.7.4) et
+  testés par `style_round_trip.rs` ; les défauts hérités < 4.2 sont couverts
+  par `style_legacy.rs`.
+
+**Mesures (nous − référence, en sp, Leland des deux côtés).**
+
+| fichier | début x | y | fin x |
+|---|---:|---:|---:|
+| `dynamics_niente` (4 liaisons) | +0,01 à +0,09 | 0,00 | 0,00 à +0,08 |
+| `testExcludeInvisibleElements` | −0,02 | −0,01 | −0,02 |
+| `signe-articulations` | −0,02 | −0,01 / 0,00 | −0,02 / −0,03 |
+| `timesig-05` (4 liaisons) | 0,00 / −0,01 | 0,00 | 0,00 / −0,01 |
+| `linked-ties` (2 liaisons tracées) | 0,00 / −0,02 | 0,00 | −0,01 / −0,02 |
+| `moonlight` (accords) | −0,22 à +0,09 | −0,43 à +0,88 (absolu), ≤ 0,01 relativement au haut de la portée | −0,22 à 0,00 |
+
+Pour `moonlight`, les écarts `dy` absolus ne viennent pas de la liaison : ils
+suivent le décalage vertical de nos systèmes par rapport aux références
+(par exemple page 2, haut de portée 53,61 sp contre 54,04 sp ; page 5, +13,32
+sp sur un système bas) ; rapportés au haut de leur portée, tous les points de
+liaison sont à 0,01 sp près de la référence. Les écarts `dx` restent ceux de
+notre espacement horizontal des accords de ce fichier. `linked-ties` ne trace
+plus que 2 liaisons au lieu de 3 : la troisième va d'une note principale à un
+ornement après (`grace8after`) que notre mise en page place encore à gauche de
+la note (défaut antérieur hors périmètre) ; le garde `end.x > start.x` de
+`computeBezier` supprime donc ce tracé inversé. Les rendus de
+`testExcludeInvisibleElements` (mes. 12-13), `timesig-05` et `moonlight`
+page 3 ont été comparés visuellement aux références : les courbes ont la même
+place et la même allure.
+
+**Tests** : `crates/scoretk-engrave/tests/tie_position.rs` (11 tests, valeurs
+calculées depuis le C++) couvre note seule vers le haut et le bas, style
+`inside`, propriété `<tiePlacement>`, note pointée, points placés après,
+hampe du côté de la liaison, accords de deux et trois notes, `adjustY` sur
+ligne/interligne, lignes supplémentaires, collisions de liaisons d'un même
+accord et coupure de système. Le test existant `curves.rs` a été recalculé
+pour la nouvelle ancre extérieure (0,828 sp / 0,628 sp au lieu des bords de
+tête).
+
+**Limites** : la priorité de lecture des défauts hérités de `tiePlacementChord`
+est appliquée après les clés du `<Style>` 4.x comme dans `MStyle::read`, mais
+pour les lecteurs 3.x seuls les défauts de version sont couverts. La propriété
+`<tiePlacement>` d'une liaison n'est pas réécrite à l'export `.mscx` (le
+modèle la conserve, l'export reste inchangé). `LaissezVib`, `PartialTie`, les
+coudes de guitare, les liaisons d'expression et la longueur minimale des
+liaisons dans l'espacement restent hors périmètre.
+
+## Integrated measurement, 26 December 2026
+
+`ours.sh` then `compare.py` on the 56 files, Leland on both sides, after
+merging beam anchors, ties, header gap, breath height and polyrhythm:
+
+| Metric | Value |
+| --- | ---: |
+| Measure widths within 0.1 sp | 0.9061 (328/362) |
+| Stem-length agreement | 0.9737 (685 stems) |
+| Files with identical system breaks | 54/56 |
+| Files with the oracle page count | 55/56 (`moonlight`: 6 instead of 5) |
+| Note x within 0.1 sp | 0.3425 (751/2193) |
+| Staff system tops within 0.5 sp | 159/196 |
+| Adjacent-staff gaps within 0.5 sp | 85/106 |
+| Fingerings | 16/16 |
+
+Two stem lengths matter besides the drawn one:
+
+- Rests are cleared (`resolveVerticalRestConflicts`, `measurelayout.cpp:1071`)
+  before beams fit the stems, hence against the **default** length.
+- Afterwards the box of a beamed stem reaches the **outer edge of the beam**
+  (`beamCorrection`, `beamlayout.cpp:1282`, `tlayout.cpp:5210`), half a beam
+  past the drawn line. Fingerings and slurs collide with that box.
+
+Using default lengths in the slurs' shapes was tried and rejected: adjacent
+gaps within 0.5 sp fell from 85 to 67/106.

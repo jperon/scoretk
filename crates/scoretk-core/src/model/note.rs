@@ -335,6 +335,9 @@ pub struct Note {
     /// MuseScore n'exporte `orientation`/`placement` que si la direction est
     /// explicite (`slurTieLineStyle`).
     pub tie_up: Option<bool>,
+    /// Placement explicite de la liaison (`Pid::TIE_PLACEMENT` du `<Tie>`,
+    /// `<Tie><tiePlacement>`): `None` = AUTO, follows the style.
+    pub tie_placement: Option<super::style::TiePlacement>,
     /// Vrai si le départ de liaison est affiché (`Tie::visible()`, lu dans
     /// `<Tie><visible>`).
     ///
@@ -378,6 +381,7 @@ impl Note {
             tie_forward: None,
             tie_back: None,
             tie_up: None,
+            tie_placement: None,
             tie_forward_visible: true,
             tie_back_visible: true,
             accidental: None,

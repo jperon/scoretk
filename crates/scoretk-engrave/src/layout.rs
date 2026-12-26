@@ -92,6 +92,10 @@ pub struct PageSpec {
     /// `Sid::dotDotDistance` (`styledef.cpp:266`, 0.65 sp in 4.7.4; 0.5 sp
     /// in legacy v3 styles), in fixed staff spaces.
     pub dot_dot_distance: i32,
+    /// `Sid::arpeggioNoteDistance` (`styledef.cpp:551`, 0.4 sp in 4.7.4;
+    /// 0.5 sp in legacy v1-v302 styles, `style_legacy.rs`), in fixed staff
+    /// spaces.
+    pub arpeggio_note_distance: i32,
     /// `Sid::stemSlashPosition` (`styledef.cpp:240`, 2.0 sp) in fixed staff
     /// spaces; `TLayout::layoutStemSlash` (`tlayout.cpp:5245-5246`).
     pub stem_slash_position: i32,
@@ -106,6 +110,9 @@ pub struct PageSpec {
     /// ([`crate::strokes::Strokes`]: `stemWidth`, `staffLineWidth`,
     /// `ledgerLineWidth`, `ledgerLineLength`, `beamWidth`, `beamMinLen`).
     pub strokes: crate::strokes::Strokes,
+    /// Tie placement and dots style (`tiePlacementSingleNote`,
+    /// `tiePlacementChord`, `tieDotsPlacement`, `styledef.cpp:580-582`).
+    pub tie: crate::tie_position::TieStyle,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -373,8 +380,14 @@ pub struct PageSpec {
     pub volta_align_end_left_of_barline: bool,
     pub volta_min_distance: i32,
     /// `barNoteDistance` (`styledef.cpp:143`, 1.25 sp), used by
-    /// `Volta::linePos` at a system start.
+    /// `Volta::linePos` at a system start and by `computeMinMeasureWidth`.
     pub bar_note_distance: i32,
+    /// `barAccidentalDistance` (`styledef.cpp:144`, 0.65 sp): distance from
+    /// the bar line to a first accidental (`computeMinMeasureWidth`, `:1035`).
+    pub bar_accidental_distance: i32,
+    /// `minMeasureWidth` (`styledef.cpp:143`, 8 sp; legacy 1.x 4 sp, 2.x-3.x
+    /// 5 sp): minimum width of a measure (`computeMinMeasureWidth`, `:1015`).
+    pub min_measure_width: i32,
     /// Open-ended line margins (`styledef.cpp:576-578`): start after a
     /// system header (1 sp), end before a bar line (0.25 sp) and start after
     /// a preceding bar line (0.65 sp).
@@ -440,11 +453,13 @@ impl Default for PageSpec {
             bracketed_accidental_padding: 179, // styledef.cpp:245 (0.175 sp)
             dot_note_distance: 512,            // styledef.cpp:264 (0.5 sp)
             dot_dot_distance: 665,             // styledef.cpp:266 (0.65 sp)
+            arpeggio_note_distance: 410,       // styledef.cpp:551 (0.4 sp)
             stem_slash_position: 2 * SP,       // styledef.cpp:240 (2.0 sp)
             stem_slash_angle_deg: 40.0,        // styledef.cpp:241
             stem_slash_thickness: SP / 8,      // styledef.cpp:242 (0.125 sp)
             use_straight_note_flags: false,    // styledef.cpp:216
             strokes: crate::strokes::Strokes::default(),
+            tie: crate::tie_position::TieStyle::default(),
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -555,6 +570,8 @@ impl Default for PageSpec {
             volta_align_end_left_of_barline: false,
             volta_min_distance: SP,
             bar_note_distance: 5 * SP / 4,
+            bar_accidental_distance: 13 * SP / 20,
+            min_measure_width: 8 * SP,
             header_to_line_start_distance: SP,
             line_end_to_barline_distance: SP / 4,
             system_header_distance: 5 * SP / 2,
@@ -769,11 +786,13 @@ impl PageSpec {
                 as i32,
             dot_note_distance: (style.dot_note_distance_sp * SP as f64) as i32,
             dot_dot_distance: (style.dot_dot_distance_sp * SP as f64) as i32,
+            arpeggio_note_distance: (style.arpeggio_note_distance_sp * SP as f64).round() as i32,
             stem_slash_position: (style.stem_slash_position_sp * SP as f64).round() as i32,
             stem_slash_angle_deg: style.stem_slash_angle_deg,
             stem_slash_thickness: (style.stem_slash_thickness_sp * SP as f64).round() as i32,
             use_straight_note_flags: style.use_straight_note_flags,
             strokes: crate::strokes::Strokes::from_style(style),
+            tie: crate::tie_position::TieStyle::from_style(style),
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -913,6 +932,8 @@ impl PageSpec {
             volta_align_end_left_of_barline: style.volta_align_end_left_of_barline,
             volta_min_distance: (style.volta_min_distance_sp * SP as f64).round() as i32,
             bar_note_distance: (style.bar_note_distance_sp * SP as f64) as i32,
+            bar_accidental_distance: (style.bar_accidental_distance_sp * SP as f64) as i32,
+            min_measure_width: (style.min_measure_width_sp * SP as f64).round() as i32,
             header_to_line_start_distance: (style.header_to_line_start_distance_sp * SP as f64)
                 .round() as i32,
             line_end_to_barline_distance: (style.line_end_to_barline_distance_sp * SP as f64)
@@ -983,12 +1004,6 @@ pub(crate) type BeamAxis = ((i32, i32), (i32, i32));
 /// `beamlayout.cpp:328-331`: 3/4 sp). `beamWidth` and `beamMinLen` come from
 /// the style (`Strokes::beam_width`, `Strokes::beam_min_len`).
 pub(crate) const BEAM_DIST: i32 = 768;
-/// // Port of `beamtremololayout.cpp:48` (`_maxSlopes`): the maximum slant
-/// in quarter spaces for a given note interval (seconds, thirds, …).
-const MAX_SLOPES: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
-/// // Port of `BeamTremoloLayout::minStemLength` (`beamtremololayout.cpp:88-100`):
-/// minimum stem length in quarter spaces, indexed by beam count minus one.
-pub(crate) const MIN_STEM_LENGTHS: [i32; 8] = [11, 13, 15, 18, 21, 24, 27, 30];
 
 /// Beam geometry of one system: display items plus a stem override per
 /// event (system-local event index).
@@ -1009,259 +1024,6 @@ struct BeamPlan {
     /// Centre-line anchors of the beam each event belongs to, in final page
     /// coordinates; read by the stem slash (`tlayout.cpp:5261-5264`).
     beam_axes: Vec<Option<BeamAxis>>,
-}
-
-fn round_quarter(value: i32) -> i32 {
-    // Rust truncates toward zero; round half away from zero like C++'s
-    // `std::round` (`beamtremololayout.cpp:703-704`).
-    if value >= 0 {
-        (value + 128) / 256 * 256
-    } else {
-        (value - 128) / 256 * 256
-    }
-}
-
-// // Port of `BeamTremoloLayout::isBeamInsideStaff`
-// (`beamtremololayout.cpp:324-330`), in quarter spaces.
-fn is_beam_inside_staff(y_pos: i32, staff_lines: i32, allow_floater: bool) -> bool {
-    let above_staff = if allow_floater { -2 } else { -3 };
-    let below_staff = (staff_lines - 1) * 4 + if allow_floater { 2 } else { 3 };
-    y_pos > above_staff && y_pos < below_staff
-}
-
-// // Port of `BeamTremoloLayout::isValidBeamPosition`
-// (`beamtremololayout.cpp:385-415`), in quarter spaces.
-fn is_valid_beam_position(
-    is_up: bool,
-    y_pos: i32,
-    is_start: bool,
-    is_ascending: bool,
-    is_flat: bool,
-    staff_lines: i32,
-    is_outer: bool,
-) -> bool {
-    let slants_away = (is_up && is_ascending == is_start) || (!is_up && is_ascending != is_start);
-    if !is_beam_inside_staff(y_pos, staff_lines, is_outer && (slants_away || is_flat)) {
-        return true;
-    }
-    let y = y_pos + 8;
-    if y % 4 == 2 {
-        return false; // floater
-    }
-    if is_flat {
-        return true;
-    }
-    if y % 4 == 0 {
-        return true; // on line
-    }
-    if y % 4 == 3 {
-        // sitting
-        return is_ascending != is_start;
-    }
-    // hanging (y % 4 == 1)
-    is_ascending == is_start
-}
-
-fn get_outer_beam_pos_offset(
-    inner_beam: i32,
-    beam_count: i32,
-    staff_lines: i32,
-    is_up: bool,
-    beam_spacing: i32,
-) -> i32 {
-    let spacing = if is_up { -beam_spacing } else { beam_spacing };
-    let mut offset = (beam_count - 1) * spacing;
-    let mut is_inner = false;
-    while offset != 0 && !is_beam_inside_staff(inner_beam + offset, staff_lines, is_inner) {
-        offset -= spacing;
-        is_inner = true;
-    }
-    offset
-}
-
-fn is_64th_beam_exception(beam_spacing: i32, y_pos: i32, staff_lines: i32) -> bool {
-    if beam_spacing == 4 {
-        return false;
-    }
-    y_pos == 2 || y_pos == staff_lines * 4 - 2 || y_pos == staff_lines * 4 - 6 || y_pos == -2
-}
-
-#[allow(clippy::too_many_arguments)]
-fn find_valid_beam_offset(
-    is_up: bool,
-    outer: i32,
-    beam_count: i32,
-    staff_lines: i32,
-    is_start: bool,
-    is_ascending: bool,
-    is_flat: bool,
-    beam_spacing: i32,
-) -> i32 {
-    let mut is_beam_valid = false;
-    let mut offset = 0i32;
-    let inner_beam = outer + (beam_count - 1) * if is_up { beam_spacing } else { -beam_spacing };
-    let mut guard = 0;
-    while !is_beam_valid && guard < 64 {
-        guard += 1;
-        while !is_valid_beam_position(
-            is_up,
-            inner_beam + offset,
-            is_start,
-            is_ascending,
-            is_flat,
-            staff_lines,
-            beam_count < 2,
-        ) {
-            offset += if is_up { -1 } else { 1 };
-        }
-        let outer_most = inner_beam
-            + offset
-            + get_outer_beam_pos_offset(
-                inner_beam + offset,
-                beam_count,
-                staff_lines,
-                is_up,
-                beam_spacing,
-            );
-        if is_valid_beam_position(
-            is_up,
-            outer_most,
-            is_start,
-            is_ascending,
-            is_flat,
-            staff_lines,
-            true,
-        ) || (beam_count == 4 && is_64th_beam_exception(beam_spacing, outer_most, staff_lines))
-        {
-            is_beam_valid = true;
-        } else {
-            offset += if is_up { -1 } else { 1 };
-        }
-    }
-    offset
-}
-
-#[allow(clippy::too_many_arguments)]
-fn set_valid_beam_positions(
-    is_up: bool,
-    is_flat: bool,
-    is_ascending: bool,
-    is_start_dictator: bool,
-    dictator: &mut i32,
-    pointer: &mut i32,
-    beam_count_d: i32,
-    beam_count_p: i32,
-    staff_lines: i32,
-    beam_spacing: i32,
-) {
-    let mut are_beams_valid = false;
-    let has3 = beam_count_d >= 3 || beam_count_p >= 3;
-    let mut guard3 = 0;
-    while !are_beams_valid && has3 && beam_spacing != 4 && guard3 < 64 {
-        guard3 += 1;
-        let dictator_inner =
-            *dictator + (beam_count_d - 1) * if is_up { beam_spacing } else { -beam_spacing };
-        let outer_dictator_offset = get_outer_beam_pos_offset(
-            dictator_inner,
-            beam_count_d,
-            staff_lines,
-            is_up,
-            beam_spacing,
-        );
-        if outer_dictator_offset.abs() <= beam_spacing {
-            break;
-        }
-        let offset_d = find_valid_beam_offset(
-            is_up,
-            *dictator,
-            beam_count_d,
-            staff_lines,
-            is_start_dictator,
-            false,
-            true,
-            beam_spacing,
-        );
-        let offset_p = find_valid_beam_offset(
-            is_up,
-            *pointer,
-            beam_count_p,
-            staff_lines,
-            is_start_dictator,
-            false,
-            true,
-            beam_spacing,
-        );
-        let offset = if offset_d == 0 { offset_p } else { offset_d };
-        if *pointer == *dictator {
-            *dictator += offset;
-        }
-        *pointer = *dictator;
-        if offset == 0 {
-            are_beams_valid = true;
-        }
-    }
-    if is_flat {
-        are_beams_valid = false;
-    }
-    // Guard against infinite loops: cap iterations.
-    let mut guard = 0;
-    while !are_beams_valid && guard < 64 {
-        guard += 1;
-        let offset_d = find_valid_beam_offset(
-            is_up,
-            *dictator,
-            beam_count_d,
-            staff_lines,
-            is_start_dictator,
-            is_ascending,
-            is_flat,
-            beam_spacing,
-        );
-        *dictator += offset_d;
-        *pointer += offset_d;
-        if is_flat {
-            *pointer = *dictator;
-            let mut curr_offset = 0i32;
-            for &bc in &[beam_count_d, beam_count_p] {
-                curr_offset = find_valid_beam_offset(
-                    is_up,
-                    *dictator,
-                    bc,
-                    staff_lines,
-                    is_start_dictator,
-                    is_ascending,
-                    is_flat,
-                    beam_spacing,
-                );
-                if curr_offset != 0 {
-                    break;
-                }
-            }
-            if curr_offset == 0 {
-                are_beams_valid = true;
-            } else {
-                *dictator += curr_offset;
-                *pointer += curr_offset;
-            }
-        } else {
-            let offset_p = find_valid_beam_offset(
-                is_up,
-                *pointer,
-                beam_count_p,
-                staff_lines,
-                !is_start_dictator,
-                is_ascending,
-                is_flat,
-                beam_spacing,
-            );
-            *pointer += offset_p;
-            if (is_up && *pointer <= *dictator) || (!is_up && *pointer >= *dictator) {
-                *dictator = *pointer + if is_up { -1 } else { 1 };
-            } else {
-                are_beams_valid = true;
-            }
-        }
-    }
 }
 
 /// Port of `beam_groups` (`beamlayout.cpp:622-809`) reduced to one question:
@@ -1587,24 +1349,6 @@ pub(crate) struct DrawnBeam {
     pub(crate) tremolo: bool,
 }
 
-/// The beams of one staff and their directions. Shared by `plan_beams` and by
-/// the curve pass, which needs the final stem of a beamed chord before any
-/// system exists: `BeamLayout::createBeams` runs while the measure is laid out
-/// (`measurelayout.cpp:1041`), before ties and slurs take their direction.
-/// `getMaxSlope` (`beamtremololayout.cpp:1252-1271`), in quarter spaces, for
-/// a beam `width_sp` staff spaces long.
-pub(crate) fn max_beam_slope(width_sp: i32) -> i32 {
-    match width_sp {
-        ..3 => 1,
-        3..5 => 2,
-        5..7 => 3,
-        7..10 => 4,
-        10..15 => 5,
-        15..20 => 6,
-        _ => 7,
-    }
-}
-
 /// Left edge of the stem of a chord at `x`, or `x` for a rest.
 ///
 /// `TLayout::layoutStem` (`tlayout.cpp:5143-5215`) and
@@ -1804,6 +1548,7 @@ fn plan_beams(
     mag: i32,
     syllabic_beams: bool,
     strokes: Strokes,
+    staff_lines: i32,
 ) -> BeamPlan {
     let mut plan = BeamPlan {
         items: Vec::new(),
@@ -1868,31 +1613,43 @@ fn plan_beams(
             );
             continue;
         }
-        // Override every chord of the group with the beam direction
-        // (`beamlayout.cpp:169-199`, `layout1`). `ChordLayout::layoutStem`
-        // then recomputes each stem with that direction
-        // (`chordlayout.cpp:1608-1622`), which `plan.stems` carries.
-        for &index in &chords {
-            if let Some(chord) = &events[index].1.chord {
-                let lines: Vec<i32> = chord.notes.iter().map(|note| note.line).collect();
-                let heads: Vec<&str> = chord.notes.iter().map(|note| note.head).collect();
-                let length = crate::tremolos::stem_length(
-                    events[index].1.tremolo,
-                    &lines,
-                    &heads,
-                    up,
-                    chord.duration,
-                    events[index].1.beams,
-                    true,
-                );
-                plan.stems[index] = Some((up, length));
-            }
+        // // Port of `BeamTremoloLayout::calculateAnchors`
+        // (`beamtremololayout.cpp:591-782`): anchors, desired slant,
+        // shortening and collision passes in `beam_anchors`.
+        let Some(anchors) = crate::beam_anchors::calculate_anchors(
+            events,
+            &group,
+            up,
+            tremolo,
+            strokes,
+            staff_lines,
+            &mut plan.stems,
+        ) else {
+            continue;
+        };
+        let x1 = anchors.start_x;
+        let x2 = anchors.end_x;
+        if x2 <= x1 {
+            continue;
         }
-        // // Port of `beamtremololayout.cpp:1368-1375`: the anchor's note
-        // is `downNote()` for an up beam and `upNote()` for a down beam,
-        // i.e. precisely the line `place_chord` starts the stem from.
-        // The old `min`/`max` pairing shifted the far end of a multi-note
-        // chord by the height of the chord.
+        // The beam is drawn: its first and last elements are the outer
+        // limits a slur anchor must clear (`SlurTieLayout::slurPos`,
+        // `slurtielayout.cpp:459-462, 1400-1426`). The chords of a tremolo
+        // are not beamed.
+        for &index in group.iter().filter(|_| !tremolo) {
+            plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
+        }
+        let y1 = anchors.start_y;
+        let y2 = anchors.end_y;
+        let beam_dist = anchors.beam_dist;
+        let beam_y = |x: i32| {
+            if (x2 - x1).abs() < SP / 2 {
+                y1
+            } else {
+                y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32
+            }
+        };
+        let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up, strokes);
         let anchor_line = |index: usize| {
             let chord = events[index].1.chord.as_ref().unwrap();
             let lines = chord.notes.iter().map(|note| note.line);
@@ -1902,249 +1659,6 @@ fn plan_beams(
                 lines.min().unwrap_or(4)
             }
         };
-        let start_line = anchor_line(first);
-        let end_line = anchor_line(last);
-        // The anchor is the stem tip in the group's direction, before
-        // the beam is attached (quarter-space grid). Using the chord's
-        // own direction here made an explicit down beam anchor above
-        // its notes: `Beam::layout1` applies one direction to the whole
-        // group (`beamlayout.cpp:169-199`).
-        let anchor = |index: usize| {
-            let chord = events[index].1.chord.as_ref().unwrap();
-            let note_y = anchor_line(index) * HALF_SP;
-            let stem_len = plan.stems[index].map_or(chord.stem_len, |(_, length)| length);
-            let tip = if up {
-                note_y - stem_len
-            } else {
-                note_y + stem_len
-            };
-            // The anchor of a two-chord tremolo is the middle of its
-            // stroke, half a beam inside the stem tip
-            // (`chordBeamAnchorY`, `beamtremololayout.cpp:1343-1366`).
-            let inset = match (tremolo, up) {
-                (false, _) => 0,
-                (true, true) => strokes.beam_width / 2,
-                (true, false) => -strokes.beam_width / 2,
-            };
-            round_quarter(tip + inset)
-        };
-        let start_y = anchor(first);
-        let end_y = anchor(last);
-        // // Port of `chordBeamAnchorX` (`beamtremololayout.cpp:1293-1328`):
-        // a beam runs from the stem of its first chord to the stem of its
-        // last one, not from their notehead origins. The old notehead x
-        // left both ends one notehead width (~1.25 sp) short of the stems.
-        let stem_x = |index: usize| beam_stem_x(events[index].0, events[index].1, up, strokes);
-        let end_x = |index: usize, start: bool| {
-            if tremolo {
-                events[index].0 + crate::tremolos::anchor_x(events[index].1, up, start, strokes)
-            } else {
-                beam_anchor_x(events[index].0, events[index].1, up, strokes, !start)
-            }
-        };
-        let x1 = end_x(first, true);
-        let x2 = end_x(last, false);
-        if x2 <= x1 {
-            continue;
-        }
-        // The beam is drawn: its first and last elements are the outer
-        // limits a slur anchor must clear (`SlurTieLayout::slurPos`,
-        // `slurtielayout.cpp:459-462, 1400-1426`).
-        // The chords of a tremolo are not beamed.
-        for &index in group.iter().filter(|_| !tremolo) {
-            plan.beam_ends[index] = Some((index == group[0], index == group[group.len() - 1]));
-        }
-        let width_sp = (x2 - x1) / SP;
-        let max_slope = max_beam_slope(width_sp);
-        let interval = (start_line - end_line).abs().min(7) as usize;
-        // // Port of `getSlopeConstraint` (`beamtremololayout.cpp:1157-1178`):
-        // an inner note more extreme than both ends forces a flat beam.
-        // `Beam-CrossM1`'s second group (lines 5,3,4,6) is flat in 4.7.4;
-        // the old heuristic slanted it by 0.25 sp per stem.
-        let all_lines: alloc::vec::Vec<i32> = group
-            .iter()
-            .filter_map(|&index| events[index].1.chord.as_ref())
-            .flat_map(|chord| chord.notes.iter().map(|note| note.line))
-            .collect();
-        let flat = all_lines.iter().copied().min().is_some_and(|line| {
-            if up {
-                line < start_line.min(end_line)
-            } else {
-                line > start_line.max(end_line)
-            }
-        }) || all_lines.iter().copied().max().is_some_and(|line| {
-            if up {
-                line > start_line.max(end_line)
-            } else {
-                line < start_line.min(end_line)
-            }
-        });
-        let slant = if flat {
-            0
-        } else {
-            max_slope.min(MAX_SLOPES[interval]) * if up { 1 } else { -1 }
-        };
-        let start_dictator = if up {
-            start_line < end_line
-        } else {
-            start_line > end_line
-        };
-        let mut dictator = if start_dictator { start_y } else { end_y };
-        let mut pointer = if start_dictator { end_y } else { start_y };
-        let dictator_is_start = start_dictator;
-        let ascending = start_line > end_line;
-        let backwards = (dictator > pointer)
-            != if dictator_is_start {
-                ascending
-            } else {
-                !ascending
-            };
-        if backwards {
-            dictator = pointer - slant * 256;
-        } else {
-            pointer = dictator + slant * 256;
-        }
-        // // Port of `offsetBeamWithAnchorShortening`
-        // (`beamtremololayout.cpp:213-286`): the anchors of a flat beam
-        // are moved one beam width toward the beam when the shortening
-        // rule cannot be satisfied. Measured on `Beam-CrossM1`'s second
-        // group (lines 5,3,4,6): 4.7.4 puts the beam 1.25 sp above the
-        // staff and gives stems 3.5/2.5/3/4 sp; without this step both
-        // were half a beam width short. Applying it to the anchors
-        // themselves keeps the beam and the stems on the same line.
-        if flat {
-            let offset = if up {
-                -strokes.beam_width
-            } else {
-                strokes.beam_width
-            };
-            dictator += offset;
-            pointer += offset;
-        }
-        // // Port of `BeamTremoloLayout::offsetBeamToRemoveCollisions`
-        // (`beamtremololayout.cpp:102-212`): the beam is anchored on the
-        // first and last chords, so an inner note beyond both of them can
-        // end up *above* an up beam (or below a down beam). Walk the inner
-        // chords and move the beam away until it clears each stem anchor
-        // and that stem reaches `minStemLength`. A flat beam moves both
-        // ends together; a slanted one moves its shorter end first.
-        // Without this pass the stem of the extreme inner note is drawn
-        // backwards, which serialises as a `<rect height="-240">`.
-        let tolerance = if up {
-            -strokes.beam_width / 4
-        } else {
-            strokes.beam_width / 4
-        };
-        for (position, &index) in group.iter().enumerate() {
-            if position == 0 || position + 1 == group.len() {
-                continue;
-            }
-            let Some(chord) = events[index].1.chord.as_ref() else {
-                continue;
-            };
-            let head = if up {
-                chord.notes.first()
-            } else {
-                chord.notes.last()
-            }
-            .map_or("noteheadBlack", |note| note.head);
-            let anchor = anchor_line(index) * HALF_SP
-                + stem_anchor_offset(head, up, crate::grace::intrinsic_mag(chord));
-            let anchor_x = stem_x(index);
-            // `sameLineException` (`beamtremololayout.cpp:128-149`): an
-            // inner chord on the same line as its outer neighbour needs
-            // one quarter space less.
-            let pitch_extreme = |index: usize| {
-                let lines = events[group[index]]
-                    .1
-                    .chord
-                    .as_ref()
-                    .map(|chord| chord.notes.iter().map(|note| note.line))
-                    .into_iter()
-                    .flatten();
-                if up {
-                    lines.min().unwrap_or(4)
-                } else {
-                    lines.max().unwrap_or(4)
-                }
-            };
-            let same_line = (position == 1 || position + 2 == group.len())
-                && [0, group.len() - 1]
-                    .iter()
-                    .any(|&outer| pitch_extreme(position) == pitch_extreme(outer));
-            let min_len = MIN_STEM_LENGTHS[usize::from(events[index].1.beams)
-                .saturating_sub(1)
-                .min(MIN_STEM_LENGTHS.len() - 1)]
-                - i32::from(same_line);
-            loop {
-                let start = (if start_dictator { dictator } else { pointer }) + tolerance;
-                let end = (if start_dictator { pointer } else { dictator }) + tolerance;
-                let desired = start
-                    + ((i64::from(end - start) * i64::from(anchor_x - x1) / i64::from(x2 - x1))
-                        as i32);
-                let slope = (dictator - pointer).abs() / 256;
-                let reduction = if flat {
-                    0
-                } else if slope <= 3 {
-                    256
-                } else if slope <= 6 {
-                    512
-                } else {
-                    768
-                };
-                let clears = if up {
-                    desired <= anchor + reduction
-                } else {
-                    desired >= anchor - reduction
-                };
-                let min_stem = (desired - anchor).abs() / 256 + 1;
-                if clears && min_stem >= min_len {
-                    break;
-                }
-                let step = if up { -256 } else { 256 };
-                if flat || (dictator - pointer).abs() == 256 {
-                    dictator += step;
-                    pointer += step;
-                } else {
-                    pointer += step;
-                }
-            }
-        }
-        // // Port of `setValidBeamPositions` (`beamtremololayout.cpp:446-510`):
-        // snap each beam end to a valid position (line, sitting or hanging)
-        // inside the staff so no end leaves a narrow white wedge against a
-        // staff line. Quantisation operates in quarter spaces, hence the
-        // /256 scaling; the outer staff has 5 lines.
-        let beam_count_d = if start_dictator {
-            i32::from(stroke_count(first))
-        } else {
-            i32::from(stroke_count(last))
-        };
-        let beam_count_p = if start_dictator {
-            i32::from(stroke_count(last))
-        } else {
-            i32::from(stroke_count(first))
-        };
-        let mut d_q = dictator / 256;
-        let mut p_q = pointer / 256;
-        set_valid_beam_positions(
-            up,
-            slant == 0,
-            ascending,
-            start_dictator,
-            &mut d_q,
-            &mut p_q,
-            beam_count_d.max(1),
-            beam_count_p.max(1),
-            5,
-            3,
-        );
-        dictator = d_q * 256;
-        pointer = p_q * 256;
-        let y1 = if start_dictator { dictator } else { pointer };
-        let y2 = if start_dictator { pointer } else { dictator };
-        let beam_y =
-            |x: i32| y1 + (i64::from(y2 - y1) * i64::from(x - x1) / i64::from(x2 - x1)) as i32;
         if !tremolo {
             let ax1 = staff_x(events[first].0, x1, mag);
             let ax2 = staff_x(events[last].0, x2, mag);
@@ -2164,7 +1678,8 @@ fn plan_beams(
                 let note_y = anchor_line(index) * HALF_SP;
                 // `extendStem` takes the stem to the outer edge of the
                 // stroke.
-                let length = (beam_y(stem_x(index)) - note_y).abs() + strokes.beam_width / 2;
+                let middle_x = stem_x(index) + strokes.stem_width / 2;
+                let length = (beam_y(middle_x) - note_y).abs() + strokes.beam_width / 2;
                 plan.stems[index] = Some((up, length));
             }
             for stroke in
@@ -2195,9 +1710,9 @@ fn plan_beams(
             // from startY/endY; page y grows downward in both engines,
             // hence `+` for up stems and `-` for down stems.
             let offset = if up {
-                (level as i32) * BEAM_DIST
+                (level as i32) * beam_dist
             } else {
-                -(level as i32) * BEAM_DIST
+                -(level as i32) * beam_dist
             };
             let flush = |run: &mut Vec<(usize, usize)>, plan: &mut BeamPlan| {
                 if run.is_empty() {
@@ -2275,7 +1790,8 @@ fn plan_beams(
                             // (`tdraw.cpp:920-936` draws the thickness
                             // symmetrically around it).
                             let note_y = anchor_line(index) * HALF_SP;
-                            let far_end = beam_y(stem_x(index));
+                            let middle_x = stem_x(index) + strokes.stem_width / 2;
+                            let far_end = beam_y(middle_x);
                             let length = if up {
                                 (note_y - far_end).max(0)
                             } else {
@@ -5397,6 +4913,13 @@ fn place_directions(
             other.segment == direction.segment && matches!(other.kind, DirectionKind::Tempo { .. })
         });
         match &direction.kind {
+            // `SystemLayout::createSkylines` (`systemlayout.cpp:1641-1694`)
+            // adds every breath's fixed shape to the staff skyline before any
+            // direction is laid out; `MeasureLayout::layoutMeasure`
+            // (`measurelayout.cpp:1085-1092`) and `layoutBreath`
+            // (`tlayout.cpp:1475-1503`) never autoplace it. Emitting breaths
+            // first lets the later signs clear them, as they do in MuseScore.
+            DirectionKind::Breath { .. } => -2,
             // `SystemLayout::layoutSystemElements` (`systemlayout.cpp:1269-
             // 1276`): figured bass and the dynamics/expressions/hairpins pass
             // come before the text lines, measure numbers and ottavas.
@@ -5665,34 +5188,13 @@ fn place_directions(
                     ));
                 }
             }
-            DirectionKind::Breath { glyph: name } =>
-            // Port of `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`):
-            // a caesura is centred on its half symbol height, a comma
-            // sits half a staff space above (or below) the staff, and
-            // `posX = -bbox.right()` puts the symbol's right edge on the
-            // breath segment.
-            {
-                let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+            DirectionKind::Breath { glyph: name } => {
+                let Some(item) =
+                    crate::breath::place(name, below, direction.offset, x, y, staff_mag)
+                else {
                     continue;
                 };
-                let height = units_to_fixed(outline.bbox[3] - outline.bbox[1]);
-                let caesura = name.starts_with("caesura");
-                let offset = DirectionOffset::resolve(direction.offset, 0);
-                let origin_y = if caesura {
-                    offset.baseline(y, STAFF_HEIGHT, below) + height / 2
-                } else if below {
-                    offset.baseline(y, STAFF_HEIGHT, true) + SP / 2 + height
-                } else {
-                    offset.baseline(y, STAFF_HEIGHT, false) - SP / 2
-                };
-                out.push(DisplayItem::glyph_mag(
-                    ItemKind::Breath,
-                    index,
-                    staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag)
-                        + offset.dx(staff_mag),
-                    origin_y,
-                    1024,
-                ));
+                out.push(item);
             }
             DirectionKind::Fermata {
                 glyph: name,
@@ -6129,8 +5631,12 @@ fn place_directions(
             }
         }
         let is_dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
+        let is_breath = matches!(direction.kind, DirectionKind::Breath { .. });
         let mut moved = 0;
-        if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
+        // A breath is never autoplaced (`tlayout.cpp:1475-1503`,
+        // `measurelayout.cpp:1085-1092`): its shape still joins the skyline
+        // below so the signs drawn afterwards avoid it.
+        if !is_breath && !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
             // A LilyPond `ChordNames` line keeps one baseline for every
             // symbol: autoplacing each label against the previous one
             // stacked "Am" above "Am" above "Am" in Encantada.
@@ -6545,7 +6051,14 @@ pub fn build_page_with_skylines(
                 });
             }
             let staff_mag = staffs.get(staff_index).map_or(1024, |staff| staff.mag);
-            let plan = plan_beams(&events, y, staff_mag, spec.syllabic_beams, spec.strokes);
+            let plan = plan_beams(
+                &events,
+                y,
+                staff_mag,
+                spec.syllabic_beams,
+                spec.strokes,
+                i32::from(lines),
+            );
             // Only two staves adjacent on the page constrain each other.
             for floor in &plan.floors {
                 let index = |offset: i8| staff_index.checked_add_signed(offset.into());
@@ -6734,6 +6247,7 @@ pub fn build_page_with_skylines(
                     staff_index,
                     i32::from(lines),
                     spec.strokes,
+                    &spec.tie,
                 )
             };
             // The bars of a tremolo, part of the chord shape too.
@@ -6758,6 +6272,7 @@ pub fn build_page_with_skylines(
                 staff_mag,
                 part,
                 spec.bracketed_accidental_padding,
+                spec.arpeggio_note_distance,
                 spec.strokes,
             );
             // A chord line is a child of the chord and joins its shape
@@ -6773,6 +6288,7 @@ pub fn build_page_with_skylines(
                 spec.dot_note_distance,
                 spec.dot_dot_distance,
                 spec.spatium_mm,
+                spec.arpeggio_note_distance,
                 spec.strokes,
             );
             if signed || fingered {
@@ -10237,7 +9753,7 @@ mod tests {
             .iter()
             .flat_map(|measure| measure.events.iter().map(|event| (event.x, event)))
             .collect();
-        let plan = plan_beams(&events, 0, 1024, false, Strokes::default());
+        let plan = plan_beams(&events, 0, 1024, false, Strokes::default(), 5);
         assert_eq!(
             plan.beam_ends,
             vec![Some((true, false)), Some((false, true))]
@@ -10518,7 +10034,7 @@ mod tests {
             .enumerate()
             .map(|(index, event)| (index as i32 * 4 * SP, event))
             .collect();
-        let plan = plan_beams(&events, 0, 1024, false, Strokes::default());
+        let plan = plan_beams(&events, 0, 1024, false, Strokes::default(), 5);
         plan.stems.iter().map(|stem| stem.map(|s| s.0)).collect()
     }
 

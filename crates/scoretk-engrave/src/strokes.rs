@@ -69,6 +69,9 @@ pub struct Strokes {
     /// `Sid::beamMinLen` (`styledef.cpp:258`), the minimum beamlet length
     /// (`BeamLayout::createBeamletSegment`, `beamlayout.cpp:1323`).
     pub beam_min_len: i32,
+    /// `Sid::useWideBeams` (`styledef.cpp:257`): `beamSpacing` is 4 instead
+    /// of 3 (`beamtremololayout.cpp:80`).
+    pub use_wide_beams: bool,
     /// `Sid::hairpinLineWidth` (`styledef.cpp:288`), read by
     /// `TLayout::layoutHairpinSegment` (`tlayout.cpp:3017`).
     pub hairpin_line_width: i32,
@@ -124,6 +127,7 @@ impl Strokes {
             ledger_extension: fixed(style.ledger_line_length_sp),
             beam_width: fixed(style.beam_width_sp),
             beam_min_len: fixed(style.beam_min_len_sp),
+            use_wide_beams: style.use_wide_beams,
             hairpin_line_width: fixed(style.hairpin_line_width_sp),
             slur_end_width: fixed(style.slur_end_width_sp),
             slur_mid_width: fixed(style.slur_mid_width_sp),

@@ -264,7 +264,16 @@ fn collect_systems_leading(
                 bar -= crate::barline_width::width(previous, style)
                     - crate::barline_width::end_width(previous, atom.start_bar, style);
             }
-            let break_width = lead + atom.width + bar + header + atom.frame_after;
+            let end_bar_width = crate::barline_width::width(atom.end_bar, &atom.bar_style);
+            let (_, min_extra) = crate::min_measure_width::needed_width(
+                atom,
+                spec,
+                header.max(0),
+                header > 0,
+                printable,
+                end_bar_width,
+            );
+            let break_width = lead + atom.width + bar + header + min_extra + atom.frame_after;
             // Verovio's `breaks: "auto"` discards encoded `<print
             // new-system>`/`<print new-page>` and fills each system to the
             // printable width. The default keeps MuseScore's encoded breaks.
@@ -725,6 +734,10 @@ fn merged_measure(all: &[Vec<MeasureAtom>], measure: usize) -> MeasureAtom {
         merged.trailer = atom.trailer;
         merged.end_clef = merged.end_clef.or(atom.end_clef);
         merged.hidden_clef = merged.hidden_clef.or(atom.hidden_clef);
+        merged.min_measure = match (merged.min_measure, atom.min_measure) {
+            (Some(previous), Some(info)) => Some(previous.merge(info)),
+            (None, info) | (info, None) => info,
+        };
     }
     merged
 }
@@ -801,6 +814,7 @@ pub fn compute_with_atoms(
     // (`horizontalspacing.cpp:1348-1362`).
     let start_repeat_style = crate::start_repeat::StartRepeatStyle::from_page(spec);
     let header_style = HeaderStyle::from_page(spec);
+    let shape_style = crate::header_gap::ShapeStyle::from_page(spec);
     let all_visible: Vec<usize> = (0..all.len()).collect();
     let default_begin_bar = crate::decor::initial_barline_drawn(staffs, &all_visible);
     let headers: Vec<i32> = (0..all[0].len())
@@ -810,15 +824,22 @@ pub fn compute_with_atoms(
                 measure,
                 start_repeat_style,
                 &header_style,
+                &shape_style,
                 default_begin_bar,
             )
             .unwrap_or_else(|| {
-                all.iter()
-                    .map(|atoms| {
-                        atoms[measure].system_header_width(&header_style, default_begin_bar)
-                    })
-                    .max()
-                    .unwrap_or(0)
+                let sources: Vec<&crate::atoms::MeasureAtom> =
+                    all.iter().map(|atoms| &atoms[measure]).collect();
+                crate::header_gap::prepare_system_headers(
+                    &sources,
+                    &header_style,
+                    &shape_style,
+                    default_begin_bar,
+                )
+                .iter()
+                .map(|prepared| prepared.shift + prepared.chord_extra)
+                .max()
+                .unwrap_or(0)
             })
         })
         .collect();
@@ -854,10 +875,20 @@ pub fn compute_with_atoms(
             if leads[measure] == 0 || !all[0][measure].frame_header {
                 continue;
             }
+            let sources: Vec<&crate::atoms::MeasureAtom> =
+                all.iter().map(|atoms| &atoms[measure]).collect();
+            let prepared = crate::header_gap::prepare_system_headers(
+                &sources,
+                &header_style,
+                &shape_style,
+                begin_bar,
+            );
             for (staff, atoms) in augmented.iter_mut().enumerate() {
-                if let Some(source) = all.get(staff) {
-                    atoms[measure] = source[measure].with_system_header(&header_style, begin_bar);
-                    atoms[measure].frame_lead = leads[measure];
+                if let Some(prepared) = prepared.get(staff) {
+                    if all.get(staff).is_some() {
+                        atoms[measure] = all[staff][measure].with_prepared_header(prepared);
+                        atoms[measure].frame_lead = leads[measure];
+                    }
                 }
             }
             align_headers(&mut augmented, measure);
@@ -870,14 +901,29 @@ pub fn compute_with_atoms(
                 .iter()
                 .find_map(|atoms| atoms[system.first].start_key)
                 .map(|key| key.segment);
-            for (staff, atoms) in augmented.iter_mut().enumerate() {
-                if let Some(source) = all.get(staff) {
-                    let mut source = source[system.first].clone();
+            let sources: Vec<crate::atoms::MeasureAtom> = all
+                .iter()
+                .map(|atoms| {
+                    let mut source = atoms[system.first].clone();
                     if let Some(segment) = start_key {
                         crate::system_header::drop_start_key(&mut source, segment);
                     }
-                    atoms[system.first] = source.with_system_header(&header_style, begin_bar);
-                    atoms[system.first].frame_lead = leads[system.first];
+                    source
+                })
+                .collect();
+            let refs: Vec<&crate::atoms::MeasureAtom> = sources.iter().collect();
+            let prepared = crate::header_gap::prepare_system_headers(
+                &refs,
+                &header_style,
+                &shape_style,
+                begin_bar,
+            );
+            for (staff, atoms) in augmented.iter_mut().enumerate() {
+                if let Some(prepared) = prepared.get(staff) {
+                    if all.get(staff).is_some() {
+                        atoms[system.first] = sources[staff].with_prepared_header(prepared);
+                        atoms[system.first].frame_lead = leads[system.first];
+                    }
                 }
             }
             align_headers(&mut augmented, system.first);
@@ -921,6 +967,26 @@ pub fn compute_with_atoms(
             .collect();
         for atoms in augmented.iter_mut() {
             atoms[measure].segment_bases = bases.clone();
+        }
+    }
+    // `HorizontalSpacing::enforceMinimumMeasureWidths`
+    // (`horizontalspacing.cpp:1048-1064`): widen every measure below the
+    // style's minimum width (or the header-relative minimum), before
+    // justification and drawing. The breaking pass above already counted the
+    // same extra width.
+    for system in &systems {
+        let indent = crate::decor::system_left_indent_at(
+            spec,
+            staffs,
+            system.first_system,
+            augmented
+                .first()
+                .and_then(|atoms| atoms.get(system.first))
+                .map_or(0, |atom| atom.ordinal),
+        );
+        let max_sys_width = (spec.printable_width - indent).max(1);
+        for measure in system.first..system.first + system.count {
+            crate::min_measure_width::enforce_measure(&mut augmented, measure, spec, max_sys_width);
         }
     }
     // One visibility decision per system, before any height, skyline or
