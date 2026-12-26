@@ -43,10 +43,26 @@ process).
   `moonlight` page 2, system 1, dug 0.7 sp too little; the same file takes
   6 pages instead of 5), note abscissas, and the width gap with LilyPond, to
   be measured again. Figures: `docs/agents/engraving.md`.
-- [ ] **Check every sign against a reference**, one by one: hairpins,
-  articulations, ornaments, octave lines (ledger lines included), arpeggios,
-  tremolos, glissandos, pedals, fingerings, figured bass. All have engraver
-  code; their rendering from a `.ly` source has not been reviewed as a whole.
+- [ ] **Fix the signs that differ from LilyPond and MuseScore 4.7.4** when the
+  source is a `.ly`:
+  - [ ] chord fingerings: every note receives all of them; direction (`_1`),
+    `\set fingeringOrientations` and string numbers (`\3`) are lost; the
+    engraver stacks them in the reverse order of MuseScore;
+  - [ ] glissandos: not drawn, and the `.mscx` has an empty `<location/>`
+    outside the notes; the zigzag style is lost;
+  - [ ] `\ottava`: notes drawn one octave (or two) too far, the model expects
+    the written pitch;
+  - [ ] arpeggios: `\arpeggioArrowUp`, `Down` and `Bracket` ignored or wrong;
+  - [ ] two-note tremolos: wrong note values and bar count, no bars between the
+    notes; `c''8:32` draws three strokes instead of two;
+  - [ ] hairpins: a dynamic or a new hairpin does not close the open one;
+    `\cresc` must give a text line;
+  - [ ] articulations: names without `Above` in our `.mscx`, so MuseScore drops
+    them;
+  - [ ] ornaments lost: `\prallmordent`, `\upprall`, `\downprall`, `\lineprall`;
+  - [ ] figured bass (`\new FiguredBass \figuremode`) entirely missing;
+  - [ ] pedals: no star at `\sustainOff`, `bracket` style, `\sostenutoOn/Off`,
+    `\unaCorda` and `\treCorde` ignored.
 - [ ] **Text in the host's font.** A public display list whose text runs SILE
   sets in its own font; the layout must then take text widths from that font,
   not only from the Edwin advance table.
