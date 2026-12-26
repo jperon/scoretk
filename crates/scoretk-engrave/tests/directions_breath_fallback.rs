@@ -125,13 +125,31 @@ fn assert_glyph(placed: &Placed, expected: &str) {
 }
 
 /// Above a breath the origin is -0.5 sp; below it is +0.5 sp plus the glyph
-/// height (`tlayout.cpp:1495-1498`); a caesura starts centred on half its
-/// height (`:1485-1491`). The staff skyline then autoplaces the sign clear of
-/// the staff, so above it sits above the top line and below under the bottom.
-fn assert_side(placed: &Placed, above: bool) {
+/// height (`tlayout.cpp:1495-1498`). A caesura is centred on half its height
+/// (`:1485-1491`) and is never autoplaced (`:1475-1503`,
+/// `measurelayout.cpp:1085-1092`), so it straddles the reference line.
+fn assert_side(placed: &Placed, above: bool, caesura: bool) {
     let (_, top, _, bottom) = placed.bbox;
     assert!(bottom > top, "glyph must have ink: {:?}", placed.bbox);
-    if above {
+    if caesura {
+        // `tlayout.cpp:1485-1491`: `posY = symHeight() / 2` from the voice
+        // offset, so the box is centred on the staff edge (no autoplace).
+        if above {
+            assert!(
+                top < placed.staff_top && bottom > placed.staff_top,
+                "above caesura centred on staff top: {:?}, top={}",
+                placed.bbox,
+                placed.staff_top
+            );
+        } else {
+            assert!(
+                top < placed.staff_bottom && bottom > placed.staff_bottom,
+                "below caesura centred on staff bottom: {:?}, bottom={}",
+                placed.bbox,
+                placed.staff_bottom
+            );
+        }
+    } else if above {
         assert!(
             bottom < placed.staff_top,
             "an above breath clears the staff: {:?}, top={}",
@@ -153,7 +171,7 @@ fn tick_breath_uses_bravura_above_and_below() {
     for (placement, above) in [(Placement::Above, true), (Placement::Below, false)] {
         let placed = place(BreathType::Tick, placement);
         assert_glyph(&placed, "breathMarkTick");
-        assert_side(&placed, above);
+        assert_side(&placed, above, false);
     }
 }
 
@@ -162,7 +180,7 @@ fn salzedo_breath_uses_bravura_above_and_below() {
     for (placement, above) in [(Placement::Above, true), (Placement::Below, false)] {
         let placed = place(BreathType::Salzedo, placement);
         assert_glyph(&placed, "breathMarkSalzedo");
-        assert_side(&placed, above);
+        assert_side(&placed, above, false);
     }
 }
 
@@ -171,7 +189,7 @@ fn upbow_breath_uses_bravura_above_and_below() {
     for (placement, above) in [(Placement::Above, true), (Placement::Below, false)] {
         let placed = place(BreathType::Upbow, placement);
         assert_glyph(&placed, "breathMarkUpbow");
-        assert_side(&placed, above);
+        assert_side(&placed, above, false);
     }
 }
 
@@ -180,6 +198,6 @@ fn thick_caesura_uses_bravura_above_and_below() {
     for (placement, above) in [(Placement::Above, true), (Placement::Below, false)] {
         let placed = place(BreathType::CaesuraThick, placement);
         assert_glyph(&placed, "caesuraThick");
-        assert_side(&placed, above);
+        assert_side(&placed, above, true);
     }
 }
