@@ -9633,3 +9633,28 @@ par `side_shapes` ; `chantCaesura` et les respirations portées par un accord
 en-tête de système garde la formule existante ; la hauteur de la césure
 reste soumise à l'autoplace global des directions (`layout.rs`), non
 modifié ici.
+
+## 143. Hauteur des respirations (`engrave-breath-height`, 2026-12-26)
+
+**Règle** : position fixe (jamais autoplacée) ; la forme rejoint la skyline
+avant les autres directions, qui doivent l'éviter.
+
+**C++** : `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`) : césure centrée
+sur sa demi-hauteur (`posY = symHeight/2`), virgule à `±0,5 sp` (+ hauteur sous
+la portée), `posX = -bbox.right()`, offset utilisateur ajouté
+(`engravingitem.h:680`). `MeasureLayout::layoutMeasure`
+(`measurelayout.cpp:1085-1092`) : pas d'autoplace. `SystemLayout::createSkylines`
+(`systemlayout.cpp:1641-1694`) : forme fixe ajoutée à la skyline avant les
+directions. `Breath::mag` (`dom/breath.cpp:81-85`).
+
+**Implémentation** : `crates/scoretk-engrave/src/breath.rs` (calcul) ;
+`layout.rs` émet les `Breath` en priorité `-2`, saute l'autoplace, garde la
+forme dans la skyline.
+
+**Tests** : `breath_height.rs` (6) : césure centrée sur la ligne supérieure,
+insensible à une note haute, virgule ±0,5 sp, offset utilisateur, dynamique
+repoussée par la skyline. `directions_breath_fallback` ajusté (césure centrée
+sur le bord, non dégagée, cf. `tlayout.cpp:1485-1491/1475-1503`).
+
+**Limites** : `chantCaesura` non distingué (mappé `caesuraSingleStroke`) ;
+branche Emmentaler de `tlayout.cpp` non portée (Leland).

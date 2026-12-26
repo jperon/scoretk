@@ -5397,6 +5397,13 @@ fn place_directions(
             other.segment == direction.segment && matches!(other.kind, DirectionKind::Tempo { .. })
         });
         match &direction.kind {
+            // `SystemLayout::createSkylines` (`systemlayout.cpp:1641-1694`)
+            // adds every breath's fixed shape to the staff skyline before any
+            // direction is laid out; `MeasureLayout::layoutMeasure`
+            // (`measurelayout.cpp:1085-1092`) and `layoutBreath`
+            // (`tlayout.cpp:1475-1503`) never autoplace it. Emitting breaths
+            // first lets the later signs clear them, as they do in MuseScore.
+            DirectionKind::Breath { .. } => -2,
             // `SystemLayout::layoutSystemElements` (`systemlayout.cpp:1269-
             // 1276`): figured bass and the dynamics/expressions/hairpins pass
             // come before the text lines, measure numbers and ottavas.
@@ -5665,34 +5672,13 @@ fn place_directions(
                     ));
                 }
             }
-            DirectionKind::Breath { glyph: name } =>
-            // Port of `TLayout::layoutBreath` (`tlayout.cpp:1475-1503`):
-            // a caesura is centred on its half symbol height, a comma
-            // sits half a staff space above (or below) the staff, and
-            // `posX = -bbox.right()` puts the symbol's right edge on the
-            // breath segment.
-            {
-                let (Some(index), Some(outline)) = (glyph_index(name), glyph(name)) else {
+            DirectionKind::Breath { glyph: name } => {
+                let Some(item) =
+                    crate::breath::place(name, below, direction.offset, x, y, staff_mag)
+                else {
                     continue;
                 };
-                let height = units_to_fixed(outline.bbox[3] - outline.bbox[1]);
-                let caesura = name.starts_with("caesura");
-                let offset = DirectionOffset::resolve(direction.offset, 0);
-                let origin_y = if caesura {
-                    offset.baseline(y, STAFF_HEIGHT, below) + height / 2
-                } else if below {
-                    offset.baseline(y, STAFF_HEIGHT, true) + SP / 2 + height
-                } else {
-                    offset.baseline(y, STAFF_HEIGHT, false) - SP / 2
-                };
-                out.push(DisplayItem::glyph_mag(
-                    ItemKind::Breath,
-                    index,
-                    staff_x(x, x - units_to_fixed(outline.bbox[2]), staff_mag)
-                        + offset.dx(staff_mag),
-                    origin_y,
-                    1024,
-                ));
+                out.push(item);
             }
             DirectionKind::Fermata {
                 glyph: name,
@@ -6129,8 +6115,12 @@ fn place_directions(
             }
         }
         let is_dynamic = matches!(direction.kind, DirectionKind::Dynamic { .. });
+        let is_breath = matches!(direction.kind, DirectionKind::Breath { .. });
         let mut moved = 0;
-        if !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
+        // A breath is never autoplaced (`tlayout.cpp:1475-1503`,
+        // `measurelayout.cpp:1085-1092`): its shape still joins the skyline
+        // below so the signs drawn afterwards avoid it.
+        if !is_breath && !matches!(&direction.kind, DirectionKind::Harmony { grid: true, .. }) {
             // A LilyPond `ChordNames` line keeps one baseline for every
             // symbol: autoplacing each label against the previous one
             // stacked "Am" above "Am" above "Am" in Encantada.

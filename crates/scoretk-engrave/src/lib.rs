@@ -64,6 +64,7 @@ mod barline_types;
 mod barline_width;
 mod beam_up;
 pub mod breaking;
+mod breath;
 mod centering;
 mod chord_lines;
 mod clef;
