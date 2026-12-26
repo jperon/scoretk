@@ -34,7 +34,7 @@ use scoretk_core::model::{
 };
 
 use crate::text::fraction;
-use crate::write::connectorinfowriter::write_spanner_half;
+use crate::write::connectorinfowriter::{half_in_chord_rest, write_spanner_half};
 use crate::write::context::{Half, WriteContext};
 use crate::write::twrite::{
     placement_name, write_annotation, write_bar_line, write_chord_rest, write_item, write_tuplet,
@@ -311,8 +311,18 @@ fn write_voice(
 
     for (tick, group) in groups {
         write_position(xml, tick, &mut cursor);
+        // Les moitiés de liaisons d'expression s'écrivent dans l'accord ou le
+        // silence de leur extrémité (`TWrite::writeProperties(const ChordRest*)`,
+        // `write/twrite.cpp:1135-1155`), pas au niveau de la voix ; une
+        // extrémité sans accord ni silence à son tick y reste cependant, pour
+        // ne perdre aucun spanner. Les autres types ne changent pas de place.
+        let mut chord_halves: Vec<&Half<'_>> = Vec::new();
         for half in group.halves {
-            write_spanner_half(xml, half, ctx.score);
+            if half_in_chord_rest(half) && !group.chords.is_empty() {
+                chord_halves.push(half);
+            } else {
+                write_spanner_half(xml, half, ctx.score);
+            }
         }
         for (kind, item) in group.system {
             write_system_item(xml, kind, item, track);
@@ -320,14 +330,17 @@ fn write_voice(
         for annotation in group.annotations {
             write_annotation(xml, &annotation.annotation, track, ctx.score, tick);
         }
-        for chord_rest in group.chords {
+        for (index, chord_rest) in group.chords.iter().copied().enumerate() {
             sync_tuplets(xml, ctx, chord_rest.tuplet, &mut open);
             if let Some(direction) = chord_rest.engraving.beam_direction {
                 xml.start_element("Beam", &[]);
                 xml.tag("StemDirection", stem_name(direction));
                 xml.end_element();
             }
-            write_chord_rest(xml, ctx, chord_rest, tick, track);
+            // Une piste ne porte qu'un accord par tick ; par prudence, seules
+            // les moitiés du premier accord du groupe vont dans cet élément.
+            let halves: &[&Half<'_>] = if index == 0 { &chord_halves } else { &[] };
+            write_chord_rest(xml, ctx, chord_rest, tick, track, halves);
             cursor = tick + advance(ctx, measure_index, staff_index, chord_rest);
         }
     }
