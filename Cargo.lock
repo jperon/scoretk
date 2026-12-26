@@ -1010,6 +1010,7 @@ dependencies = [
  "scoretk-core",
  "scoretk-musescore-import",
  "scoretk-musicxml-export",
+ "scoretk-xml-common",
  "similar 3.2.1",
  "thiserror",
  "zip",
