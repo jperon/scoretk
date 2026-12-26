@@ -567,8 +567,19 @@ fn a_repeat_text_is_placed_above_the_tallest_staff_ink() {
     // stem starts near the staff and reaches above the default 2 sp repeat
     // position. Reading only the lowest bottom edge (as the lyric helper
     // does for the south skyline) left "Fine" on the stem.
+    //
+    // Minimum measure width stretches only ChordRest springs
+    // (`HorizontalSpacing::stretchMeasureToTargetWidth`,
+    // `horizontalspacing.cpp:1075-1085`), which pushes the end bar line and
+    // the right-aligned Fine text away from the note stem on this narrow
+    // 1/4 measure. Disable the minimum width so the stem and the text keep
+    // the horizontal overlap this skyline assertion exercises.
     let score = fine_over_high_stem_score();
-    let engraver = Engraver::new(&score, PageSpec::default()).expect("engrave");
+    let spec = PageSpec {
+        min_measure_width: 0,
+        ..PageSpec::default()
+    };
+    let engraver = Engraver::new(&score, spec).expect("engrave");
     let list = engraver.page(0);
     let marker_bottom = items_of_kind(&list, "Marker")
         .into_iter()
