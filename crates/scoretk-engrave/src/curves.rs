@@ -865,6 +865,7 @@ fn place_curve(
             &out.items,
             out,
             events,
+            placed_events,
             signs,
             staff_index,
             staff_y,

@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 
 use crate::articulations::EventSigns;
 use crate::atoms::{flag_name, Atom, AtomKind};
-use crate::curves::{curve_widths, mid_thickness, Curve, CurveEnd};
+use crate::curves::{curve_widths, mid_thickness, Curve, CurveEnd, PlacedEvent};
 use crate::display::{CurvePath, DisplayItem, DisplayList, ItemKind};
 use crate::identity::NoteIdentity;
 use crate::strokes::Strokes;
@@ -359,6 +359,7 @@ fn segment_shapes(
     items: &[DisplayItem],
     list: &DisplayList,
     events: &[(i32, &Atom)],
+    placed_events: &[PlacedEvent],
     signs: &[EventSigns],
     staff_index: usize,
     staff_top_fixed: i32,
@@ -560,9 +561,22 @@ fn segment_shapes(
             // (`slurtielayout.cpp:1244-1249`) is handled by skipping signs of
             // start/end above and by the sign ranges.
         }
-        let Some((left, top, right, bottom)) = item.bbox(list) else {
+        let Some((left, mut top, right, mut bottom)) = item.bbox(list) else {
             continue;
         };
+        if category == BoxCategory::Stem {
+            // The box of a beamed stem reaches the outer edge of its beam
+            // (`beamCorrection`, `tlayout.cpp:5210`), half a beam past the
+            // drawn line; `extendStem` files that box in the segment's shape.
+            let beamed = placed_events
+                .iter()
+                .find(|placed| placed.index == ev && placed.beam.is_some() && !placed.grace);
+            match beamed.and_then(|placed| placed.stem) {
+                Some((true, _)) => top -= strokes.beam_width / 2,
+                Some((false, _)) => bottom += strokes.beam_width / 2,
+                None => {}
+            }
+        }
         if let Some(rect) =
             filter_and_clear(category, ev, Rect::from_fixed(left, top, right, bottom))
         {
@@ -760,6 +774,7 @@ pub(crate) fn resolve(
     items: &[DisplayItem],
     list: &DisplayList,
     events: &[(i32, &Atom)],
+    placed_events: &[PlacedEvent],
     signs: &[EventSigns],
     staff_index: usize,
     staff_top_fixed: i32,
@@ -799,6 +814,7 @@ pub(crate) fn resolve(
         items,
         list,
         events,
+        placed_events,
         signs,
         staff_index,
         staff_top_fixed,

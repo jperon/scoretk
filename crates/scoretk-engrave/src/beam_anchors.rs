@@ -401,7 +401,12 @@ fn round_div(value: i32, divisor: i32) -> i32 {
 }
 
 fn default_stem_length(events: &[(i32, &Atom)], index: usize, up: bool) -> i32 {
-    let event = events[index].1;
+    beamed_default_stem_length(events[index].1, up)
+}
+
+/// Length of a beamed chord's stem before its beam fits it
+/// (`StemLayout::calcDefaultStemLength`).
+pub(crate) fn beamed_default_stem_length(event: &Atom, up: bool) -> i32 {
     let Some(chord) = event.chord.as_ref() else {
         return 0;
     };

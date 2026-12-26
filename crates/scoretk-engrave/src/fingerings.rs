@@ -252,6 +252,10 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
                 }
                 item_boxes(drawn, out, staff_y, span, &mut boxes);
             }
+            // The box of a beamed stem reaches the outer edge of its beam
+            // (`beamCorrection`, `tlayout.cpp:5210`), half a beam past the
+            // drawn line.
+            let beam_half = scaled(context.strokes.beam_width / 2, intrinsic_mag(atom));
             let mut yd = 0;
             if item.above {
                 // `tlayout.cpp:2313-2316`: the rectangle compared with the
@@ -269,7 +273,7 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
                         let up_head = chord.up_head();
                         (up_head.line * HALF_SP - up_head.height / 2).min(0)
                     },
-                    |stem| stem.tip,
+                    |stem| stem.tip - beam_half,
                 );
                 // `tlayout.cpp:2330`: `diff` uses `ldata->pos().y()`
                 // (still 0 before `moveY`), without the user offset.
@@ -293,7 +297,7 @@ fn place(out: &mut DisplayList, context: &StaffContext, item: &Pending, em: i32)
                         (down_head.line * HALF_SP + down_head.height / 2)
                             .max((chord.lines - 1) * SP)
                     },
-                    |stem| stem.tip,
+                    |stem| stem.tip + beam_half,
                 );
                 // `tlayout.cpp:2366`.
                 let diff = bottom + MIN_DISTANCE - (note_y - height / 2 + yd);

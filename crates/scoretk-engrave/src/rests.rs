@@ -35,6 +35,7 @@ use alloc::vec::Vec;
 use scoretk_smufl::{glyph, units_to_fixed};
 
 use crate::atoms::{has_stem, rest_name, Atom, AtomKind, NoteAtom};
+use crate::beam_anchors::beamed_default_stem_length;
 use crate::grace::{intrinsic_mag, scaled, stem_left};
 use crate::strokes::Strokes;
 use crate::style::{HALF_SP, SP};
@@ -659,7 +660,15 @@ fn resolve_rest_vs_chord(
                 chord,
                 events[chord_index].0,
                 staff_y,
-                stems.get(chord_index).copied().flatten(),
+                // `resolveVerticalRestConflicts` runs while the measure is
+                // laid out (`measurelayout.cpp:1071`), long before the beams
+                // of the finished system fit the stems: a beamed stem has
+                // the beam's direction but still its default length.
+                stems
+                    .get(chord_index)
+                    .copied()
+                    .flatten()
+                    .map(|(up, _)| (up, beamed_default_stem_length(chord, up))),
                 strokes,
             );
             if chord_ink.is_empty() {
@@ -1285,6 +1294,42 @@ mod tests {
             665,
         );
         assert_eq!(offsets[0], -9 * HALF_SP);
+    }
+
+    /// Rests are cleared before the beams of the finished system fit the
+    /// stems (`measurelayout.cpp:1071`): the fitted length does not count.
+    #[test]
+    fn a_rest_ignores_the_fitted_length_of_a_beamed_stem() {
+        let rest = Atom {
+            ticks: 480,
+            ..Atom::at_segment(
+                4 * SP,
+                AtomKind::Rest {
+                    duration: 4,
+                    dots: 0,
+                    measure: false,
+                },
+                0,
+            )
+        };
+        let mut low = chord(true, false);
+        low.voice = 1;
+        low.x = 4 * SP;
+        low.ticks = 480;
+        let events = [(4 * SP, &rest), (4 * SP, &low)];
+        let offset = |length| {
+            plan_rest_offsets(
+                &events,
+                &[true, false],
+                &[None, Some((true, length))],
+                &[],
+                Strokes::default(),
+                512,
+                665,
+            )[0]
+        };
+        assert_ne!(offset(3 * SP), 0);
+        assert_eq!(offset(3 * SP), offset(12 * SP));
     }
 
     /// Rests following each other in a voice share the outermost position

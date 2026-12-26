@@ -170,7 +170,7 @@ fn the_fingerings_of_a_chord_stack_from_the_bottom_note() {
 #[test]
 fn a_fingering_of_a_beamed_note_clears_the_stem() {
     // `top = stem->y() + stem->bbox().top()` for an up beam, then the half
-    // space; the beam, in the skyline, stays further than that.
+    // space; that box reaches the outer edge of the beam (`beamCorrection`).
     let page = fingered(r"\fixed c' { c8 c c c r2 }", "1", Some(Placement::Above));
     let digit = one(&page);
     let stem_top = bounds(&page, ItemKind::Stem)
@@ -184,7 +184,7 @@ fn a_fingering_of_a_beamed_note_clears_the_stem() {
         .min()
         .expect("beam");
     assert!(digit.3 <= stem_top - SP / 2 + EPS);
-    assert!(digit.3 <= beam_top - (digit.3 - digit.1) / 4 + EPS);
+    assert!(digit.3 <= beam_top - SP / 2 + EPS);
 }
 
 #[test]
