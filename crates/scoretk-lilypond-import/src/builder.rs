@@ -933,10 +933,21 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             };
             group_staff_part_ids.push(staff_part_id);
             let mut staff = Staff::new(staff_part_id);
-            // The LilyPond engraving consists a `Merge_rests_engraver`:
-            // matching rests of a segment merge into one glyph
-            // (`RestLayout::computeVoiceOffset`, `restlayout.cpp:724-753`).
-            staff.merge_matching_rests = true;
+            // `merge_matching_rests` ne vaut `true` que si la source charge
+            // `Merge_rests_engraver` : ce graveur n'est pas dans
+            // `ly/engraver-init.ly` (2.27) et MuseScore le laisse à `false`
+            // par défaut (`styledef.cpp:518`, `mergeMatchingRests`).
+            // - `\layout { \context { \Staff \consists Merge_rests_engraver } }`
+            //   (ou `\Score`) : toutes les portées concernées ;
+            // - `\new Staff \with { \consists Merge_rests_engraver }` : cette
+            //   portée seulement (le `\with` l'emporte sur le `\layout`).
+            // - `\consists` dans `\Voice` n'a aucun effet (`has-at-least-two?`
+            //   de `merge-rests`, `scm/scheme-engravers.scm:385-461`).
+            // Voir `is_merge_rests_name` pour les formes avec/sans guillemets
+            // et avec/sans `#`.
+            staff.merge_matching_rests = staff_block
+                .merge_matching_rests
+                .unwrap_or(document.merge_rests_layout_staff || document.merge_rests_layout_score);
             staff.muted = staff_block.muted;
             staff.visible = staff_block.visible;
             // Symboles du groupe de tête, puis des groupes imbriqués, dans
@@ -1701,7 +1712,8 @@ fn build_voices(
             "plus de quatre voix simultanées : voix reportée sur une portée sœur".to_owned(),
         );
         let mut extra = Staff::new(part);
-        extra.merge_matching_rests = true;
+        // Portée sœur : hérite du graveur de la portée d'origine.
+        extra.merge_matching_rests = score.staff(staff).merge_matching_rests;
         let extra_staff = score.add_staff_with(part, extra);
         let (voices, lyrics, reste) =
             assign_voice_slots(score, extra_staff, overflow, vec![None; VOICES]);
@@ -1727,7 +1739,8 @@ fn build_voices(
     // (`lily/staff-performer.cc:128-153`, `lily/performance.cc:69-110`).
     for pending in separate {
         let mut extra = Staff::new(part);
-        extra.merge_matching_rests = true;
+        // Portée sœur : hérite du graveur de la portée d'origine.
+        extra.merge_matching_rests = score.staff(staff).merge_matching_rests;
         let extra_staff = score.add_staff_with(part, extra);
         let (voices, lyrics, reste) =
             assign_voice_slots(score, extra_staff, vec![pending], vec![None; VOICES]);

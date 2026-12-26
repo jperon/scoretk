@@ -723,6 +723,12 @@ pub(crate) struct StaffBlock {
     /// qu'une attaque pour deux notes de même hauteur qui se chevauchent
     /// (`lily/midi-walker.cc:95-115`).
     pub merge_unisons: bool,
+    /// Surcharge portée par `\with { \consists/\remove Merge_rests_engraver }`
+    /// pour cette portée seule : `Some(true)` / `Some(false)` si le graveur est
+    /// nommé dans le `\with`, `None` sinon (héritage du `\layout`).
+    /// Portage de `Merge_rests_engraver` (`scm/scheme-engravers.scm:385-461`),
+    /// qui n'est pas dans `ly/engraver-init.ly` : inactif par défaut.
+    pub merge_matching_rests: Option<bool>,
     /// Faux pour une portée de type NullVoice : gravée dans le modèle mais
     /// masquée à l'export (`Staff::visible`, `<staff-details print-object="no">`).
     pub visible: bool,
@@ -770,6 +776,7 @@ impl StaffBlock {
             midi_pan: None,
             muted: false,
             merge_unisons: false,
+            merge_matching_rests: None,
             visible: true,
             sequence_start: false,
             sequence_continue: false,
@@ -897,6 +904,16 @@ pub(crate) struct Document {
     /// propres à chaque portée (polymétrie). Sans ce déplacement, tout
     /// `\time` vaut pour toutes les portées à partir de sa position.
     pub staff_local_timing: bool,
+    /// `\layout` charge `Merge_rests_engraver` dans le contexte `Staff` :
+    /// les portées de ce type fusionnent alors les silences identiques de
+    /// leurs voix (`scm/scheme-engravers.scm:385-461`, inactif par défaut).
+    pub merge_rests_layout_staff: bool,
+    /// Idem pour le contexte `Score` : le graveur y voit les silences de
+    /// toutes les portées et les fusionne (effet global, pas seulement par
+    /// portée). Un `\consists` dans `\Voice` n'a en revanche aucun effet
+    /// (un seul silence par voix à un instant donné, condition
+    /// `has-at-least-two?` de `merge-rests`).
+    pub merge_rests_layout_score: bool,
     /// `showFirstLength` (`scm/music-functions.scm:1526-1600`) : longueur du
     /// début conservée ; le MIDI ne joue que cette partie au début.
     pub show_first_length: Option<Fraction>,

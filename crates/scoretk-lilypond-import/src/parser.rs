@@ -169,6 +169,10 @@ pub(crate) struct Parser<'a> {
     /// `\layout` déplace explicitement `Timing_translator` de `Score` vers
     /// `Staff` : les indications `\time` deviennent propres à chaque portée.
     staff_local_timing: bool,
+    /// `\layout` charge `Merge_rests_engraver` dans `Staff` / `Score`.
+    merge_rests_layout_staff: bool,
+    merge_rests_layout_score: bool,
+    merge_rests_layout_touched: bool,
     /// Mode courant des noms de notes (`\drummode` ou `\chordmode`), qui
     /// remplace la notation diatonique par des événements à hauteur MIDI.
     note_mode: NoteMode,
@@ -298,6 +302,11 @@ struct Partition {
     column: u32,
     /// Line geometry of this score's `\layout`.
     lines: LineSettings,
+    /// Merge rests flags captured for this score (file-level + its own layout).
+    merge_rests_layout_staff: bool,
+    merge_rests_layout_score: bool,
+    /// Vrai si le `\score` a lui-même mentionné le graveur dans son `\layout`.
+    merge_rests_layout_touched: bool,
 }
 
 /// Puts `tempo` (a `\tempo` read from a `\midi` block), hidden, at the
@@ -539,6 +548,9 @@ pub(crate) fn parse_with_score(
         skip_typesetting: false,
         after_grace_fraction: Fraction::new(3, 4),
         staff_local_timing: false,
+        merge_rests_layout_staff: false,
+        merge_rests_layout_score: false,
+        merge_rests_layout_touched: false,
         note_mode: NoteMode::Notes,
         in_relative_function: false,
         tag_groups: default_tag_groups(),
@@ -678,6 +690,8 @@ impl<'a> Parser<'a> {
         document.auto_beaming = self.auto_beaming;
         document.staff_size = self.staff_size;
         document.staff_local_timing = self.staff_local_timing;
+        document.merge_rests_layout_staff = self.merge_rests_layout_staff;
+        document.merge_rests_layout_score = self.merge_rests_layout_score;
         document.playback_unfold_repeats = self.playback_unfold_repeats;
         // `showFirstLength`/`showLastLength` sont des variables musicales
         // (`showLastLength = R1*3`) : `skip-as-needed`
@@ -809,6 +823,12 @@ impl<'a> Parser<'a> {
             document.playback_unfold_repeats |= partition.unfold_repeats;
             document.playback_articulate = partition.articulate;
             document.score_lines = partition.lines;
+            if partition.merge_rests_layout_touched {
+                document.merge_rests_layout_staff = partition.merge_rests_layout_staff;
+                document.merge_rests_layout_score = partition.merge_rests_layout_score;
+            } else {
+                // État global (tous les `\layout` de fichier), déjà posé ci-dessus.
+            }
             document.score = Some(partition.score);
         }
         document
@@ -888,8 +908,18 @@ impl<'a> Parser<'a> {
             }
             Kind::Command if token.text == "score" => {
                 self.position += 1;
-                let (score, header, has_layout, has_midi, unfold_repeats, articulate, transpose) =
-                    self.parse_score();
+                let (
+                    score,
+                    header,
+                    has_layout,
+                    has_midi,
+                    unfold_repeats,
+                    articulate,
+                    transpose,
+                    merge_staff,
+                    merge_score,
+                    merge_touched,
+                ) = self.parse_score();
                 self.partitions.push(Partition {
                     score,
                     book: self.current_book,
@@ -904,6 +934,9 @@ impl<'a> Parser<'a> {
                     line: token.line,
                     column: token.column,
                     lines: std::mem::take(&mut self.score_lines),
+                    merge_rests_layout_staff: merge_staff,
+                    merge_rests_layout_score: merge_score,
+                    merge_rests_layout_touched: merge_touched,
                 });
             }
             Kind::Command if token.text == "book" || token.text == "bookpart" => {
@@ -968,6 +1001,9 @@ impl<'a> Parser<'a> {
                     }
                     if token.text == "layout" && self.timing_translator_deplacé(debut_arguments) {
                         self.staff_local_timing = true;
+                    }
+                    if token.text == "layout" {
+                        self.merge_rests_layout_update(debut_arguments);
                     }
                 }
             }
@@ -1110,6 +1146,9 @@ impl<'a> Parser<'a> {
             line: token.line,
             column: token.column,
             lines: LineSettings::default(),
+            merge_rests_layout_staff: self.merge_rests_layout_staff,
+            merge_rests_layout_score: self.merge_rests_layout_score,
+            merge_rests_layout_touched: false,
         });
     }
 
@@ -1195,7 +1234,20 @@ impl<'a> Parser<'a> {
 
     /// Bloc `\score { … }`, avec les blocs de sortie vus (`\layout`, `\midi`)
     /// et la présence d'un `\transpose` dans ses jetons.
-    fn parse_score(&mut self) -> (ScoreAst, HeaderAst, bool, bool, bool, bool, bool) {
+    fn parse_score(
+        &mut self,
+    ) -> (
+        ScoreAst,
+        HeaderAst,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+    ) {
         let start = self.position;
         let mut score = ScoreAst::default();
         let mut has_layout = false;
@@ -1211,6 +1263,12 @@ impl<'a> Parser<'a> {
         // retient le MIDI (`scm/midi.scm`, `base.midi`).
         self.playback_unfold_repeats = false;
         self.playback_articulate = false;
+        // Réserve des indicateurs de fusion des silences : un `\layout` de
+        // `\score` ne doit pas fuiter vers les partitions suivantes.
+        let saved_merge_rests_layout_staff = self.merge_rests_layout_staff;
+        let saved_merge_rests_layout_score = self.merge_rests_layout_score;
+        let saved_merge_rests_layout_touched = self.merge_rests_layout_touched;
+        self.merge_rests_layout_touched = false;
         if !self.eat_punct('{') {
             self.warn("\\score sans accolade");
             self.pending_score_header = None;
@@ -1221,6 +1279,9 @@ impl<'a> Parser<'a> {
                 has_midi,
                 false,
                 false,
+                false,
+                saved_merge_rests_layout_staff,
+                saved_merge_rests_layout_score,
                 false,
             );
         }
@@ -1272,6 +1333,14 @@ impl<'a> Parser<'a> {
             entries: self.pending_score_header.take().unwrap_or_default(),
             ..HeaderAst::default()
         };
+        // Capture puis restaure la réserve : le `\layout` du `\score` ne fuit
+        // pas vers les partitions suivantes.
+        let merge_staff = self.merge_rests_layout_staff;
+        let merge_score = self.merge_rests_layout_score;
+        let merge_touched = self.merge_rests_layout_touched;
+        self.merge_rests_layout_staff = saved_merge_rests_layout_staff;
+        self.merge_rests_layout_score = saved_merge_rests_layout_score;
+        self.merge_rests_layout_touched = saved_merge_rests_layout_touched;
         (
             score,
             header,
@@ -1280,6 +1349,9 @@ impl<'a> Parser<'a> {
             self.playback_unfold_repeats,
             self.playback_articulate,
             transpose,
+            merge_staff,
+            merge_score,
+            merge_touched,
         )
     }
 
@@ -1315,6 +1387,9 @@ impl<'a> Parser<'a> {
             }
             if layout && self.timing_translator_deplacé(start) {
                 self.staff_local_timing = true;
+            }
+            if layout {
+                self.merge_rests_layout_update(start);
             }
         } else if self.peek().is_some_and(|token| token.is_command("header")) {
             self.position += 1;
@@ -1693,8 +1768,15 @@ impl<'a> Parser<'a> {
                 let mut midi_instrument = None;
                 let mut midi_expression = None;
                 let mut midi_pan = None;
+                let mut merge_matching_rests_with: Option<bool> = None;
                 if self.eat_command("with") {
-                    for (property, value) in self.parse_with_block() {
+                    let debut_with = self.position;
+                    let properties = self.parse_with_block();
+                    // Surcharge locale pour `Merge_rests_engraver`.
+                    if let Some(value) = self.merge_rests_override(debut_with, self.position) {
+                        merge_matching_rests_with = Some(value);
+                    }
+                    for (property, value) in properties {
                         match property.as_str() {
                             "instrumentName" => instrument_name = Some(value),
                             "shortInstrumentName" => short_instrument_name = Some(value),
@@ -1731,6 +1813,7 @@ impl<'a> Parser<'a> {
                     midi_instrument.clone(),
                     false,
                     false,
+                    merge_matching_rests_with,
                     false,
                 );
                 for staff in &mut staves {
@@ -1914,6 +1997,7 @@ impl<'a> Parser<'a> {
         let mut verse = None;
         let mut midi_silent = false;
         let mut merge_unisons = false;
+        let mut merge_matching_rests_with: Option<bool> = None;
         let mut lyrics_placement = Placement::Below;
         if self.eat_command("with") {
             let debut_with = self.position;
@@ -1950,6 +2034,11 @@ impl<'a> Parser<'a> {
                             next.kind == Kind::Str && next.text.contains("Staff_performer")
                         })
                 });
+            // `\with { \consists/\remove Merge_rests_engraver }` : surcharge
+            // locale pour cette portée (l'emporte sur le `\layout`).
+            if let Some(value) = self.merge_rests_override(debut_with, self.position) {
+                merge_matching_rests_with = Some(value);
+            }
             for (property, value) in properties {
                 match property.as_str() {
                     "instrumentName" => instrument_name = Some(value),
@@ -2040,6 +2129,16 @@ impl<'a> Parser<'a> {
         let mut staff = StaffBlock::new();
         staff.muted = midi_silent;
         staff.merge_unisons = merge_unisons;
+        // `\with { \consists/\remove Merge_rests_engraver }` n'a d'effet que
+        // sur un contexte de portée (`Staff`) : sur `Voice`, `ChoirStaff`,
+        // `PianoStaff`… le graveur ne fusionne pas les silences (un seul
+        // silence par voix à un instant donné, condition `has-at-least-two?`
+        // de `merge-rests`, `scm/scheme-engravers.scm:385-461`).
+        if matches!(kind, GroupKind::Staff) {
+            staff.merge_matching_rests = merge_matching_rests_with;
+        } else {
+            staff.merge_matching_rests = None;
+        }
         staff.name = context_name.clone();
         staff.existing = existing;
         staff.instrument_name = instrument_name.clone();
@@ -2235,6 +2334,7 @@ impl<'a> Parser<'a> {
                     staff.midi_instrument.clone(),
                     staff.muted,
                     merge_unisons,
+                    merge_matching_rests_with,
                     kind == GroupKind::Other,
                 );
                 for built in &mut staves {
@@ -2271,6 +2371,7 @@ impl<'a> Parser<'a> {
         midi_instrument: Option<String>,
         muted: bool,
         merge_unisons: bool,
+        merge_matching_rests: Option<bool>,
         group_like: bool,
     ) -> Vec<StaffBlock> {
         // LilyPond's `\context Staff` *finds* the enclosing staff when it has
@@ -2302,6 +2403,9 @@ impl<'a> Parser<'a> {
                 premiere.midi_instrument = premiere.midi_instrument.clone().or(midi_instrument);
                 premiere.muted |= muted;
                 premiere.merge_unisons |= merge_unisons;
+                if let Some(value) = merge_matching_rests {
+                    premiere.merge_matching_rests = Some(value);
+                }
                 premiere.lyrics.splice(0..0, lyrics);
                 self.collect_addlyrics_target(premiere, addlyrics_target);
             }
@@ -2317,6 +2421,7 @@ impl<'a> Parser<'a> {
         staff.midi_instrument = midi_instrument;
         staff.muted = muted;
         staff.merge_unisons = merge_unisons;
+        staff.merge_matching_rests = merge_matching_rests;
         collect_lyrics_in_music(&content, &mut staff.lyrics);
         staff.voices.push(VoiceBlock {
             name: None,
@@ -3258,8 +3363,18 @@ impl<'a> Parser<'a> {
         if self.peek().is_some_and(|token| token.is_command("score")) {
             let token = self.peek().cloned().expect("score token");
             self.position += 1;
-            let (score, header, has_layout, has_midi, unfold_repeats, articulate, transpose) =
-                self.parse_score();
+            let (
+                score,
+                header,
+                has_layout,
+                has_midi,
+                unfold_repeats,
+                articulate,
+                transpose,
+                merge_staff,
+                merge_score,
+                merge_touched,
+            ) = self.parse_score();
             self.partitions.push(Partition {
                 score,
                 book: self.current_book,
@@ -3274,6 +3389,9 @@ impl<'a> Parser<'a> {
                 line: token.line,
                 column: token.column,
                 lines: std::mem::take(&mut self.score_lines),
+                merge_rests_layout_staff: merge_staff,
+                merge_rests_layout_score: merge_score,
+                merge_rests_layout_touched: merge_touched,
             });
             self.variables.insert(name, Music::Empty);
             return;
@@ -5152,6 +5270,9 @@ impl<'a> Parser<'a> {
                 self.skip_braced();
                 if name == "layout" && self.timing_translator_deplacé(start) {
                     self.staff_local_timing = true;
+                }
+                if name == "layout" {
+                    self.merge_rests_layout_update(start);
                 }
                 Music::Empty
             }
@@ -7999,6 +8120,114 @@ impl<'a> Parser<'a> {
         retiré && ajouté
     }
 
+    /// Reconnait le nom de graveur `Merge_rests_engraver` sous toutes les formes
+    /// acceptées par LilyPond : avec ou sans guillemets, avec ou sans `#`
+    /// (`\consists "Merge_rests_engraver"`, `\consists #Merge_rests_engraver`,
+    /// `\consists Merge_rests_engraver`).
+    fn is_merge_rests_name(token: Option<&crate::lexer::Token>) -> bool {
+        let Some(token) = token else {
+            return false;
+        };
+        let text = token.text.trim();
+        let text = text.trim_start_matches('#');
+        let text = text.trim_matches('"');
+        text == "Merge_rests_engraver"
+    }
+
+    /// Reconnait une surcharge locale `\consists`/`\remove Merge_rests_engraver`
+    /// dans un bloc `\with` (jetons `debut..fin`) et renvoie son état final
+    /// (dernière commande dans l'ordre d'écriture), ou `None` si le graveur
+    /// n'est pas mentionné.
+    fn merge_rests_override(&self, debut: usize, fin: usize) -> Option<bool> {
+        let mut mentioned = false;
+        let mut state = false;
+        for index in debut..fin {
+            if let Some(token) = self.tokens.get(index) {
+                if token.is_command("consists")
+                    && Self::is_merge_rests_name(self.tokens.get(index + 1))
+                {
+                    mentioned = true;
+                    state = true;
+                }
+                if token.is_command("remove")
+                    && Self::is_merge_rests_name(self.tokens.get(index + 1))
+                {
+                    mentioned = true;
+                    state = false;
+                }
+            }
+        }
+        if mentioned {
+            Some(state)
+        } else {
+            None
+        }
+    }
+
+    /// Met à jour l'état du `\layout` pour `Merge_rests_engraver` selon les
+    /// `\consists`/`\remove` rencontrés, dans l'ordre d'écriture, pour les
+    /// contextes `Staff` et `Score`. Un `\consists` dans `\Voice` n'a pas
+    /// d'effet (un seul silence par voix à un instant donné) et est ignoré.
+    /// Le nom de graveur est reconnu avec ou sans guillemets et avec ou sans
+    /// `#` (`\consists "Merge_rests_engraver"`, `\consists #Merge_rests_engraver`,
+    /// `\consists Merge_rests_engraver`), comme le fait LilyPond.
+    /// Portage de `Merge_rests_engraver` (`scm/scheme-engravers.scm:385-461`) :
+    /// il n'est pas dans `ly/engraver-init.ly`, donc inactif par défaut.
+    fn merge_rests_layout_update(&mut self, start: usize) {
+        let Some(tokens) = self.tokens.get(start..self.position).map(|s| s.to_vec()) else {
+            return;
+        };
+        let mut depth = 0usize;
+        let mut current_type: Option<String> = None;
+        for index in 0..tokens.len() {
+            let token = &tokens[index];
+            match token.kind {
+                crate::lexer::Kind::Punct(_) if token.text == "{" => {
+                    depth += 1;
+                }
+                crate::lexer::Kind::Punct(_) if token.text == "}" => {
+                    depth = depth.saturating_sub(1);
+                    // Oublie le type de contexte à la fermeture de chaque bloc
+                    // `\context { … }` (profondeur 1) comme à celle du `\layout`
+                    // (profondeur 0) : un `\consists` du contexte suivant ne doit
+                    // pas hériter du type précédent.
+                    if depth <= 1 {
+                        current_type = None;
+                    }
+                }
+                _ => {}
+            }
+            if let crate::lexer::Kind::Command = token.kind {
+                let text = token.text.as_str();
+                if depth >= 1 && matches!(text, "Staff" | "Score" | "Voice") {
+                    current_type = Some(text.to_owned());
+                } else if (text == "consists" || text == "remove")
+                    && Self::is_merge_rests_name(tokens.get(index + 1))
+                {
+                    // Un `\layout` a mentionné le graveur : la partition qui le
+                    // porte doit suivre son état plutôt que l'état global.
+                    self.merge_rests_layout_touched = true;
+                    let add = text == "consists";
+                    match current_type.as_deref() {
+                        Some("Staff") => {
+                            self.merge_rests_layout_staff = add;
+                        }
+                        Some("Score") => {
+                            self.merge_rests_layout_score = add;
+                        }
+                        Some("Voice") => {
+                            // Aucun effet : un graveur dans un contexte `Voice`
+                            // ne voit que les silences de cette voix, et
+                            // `merge-rests` exige au moins deux silences
+                            // (`has-at-least-two?`).
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
     /// Saute un bloc `{ … }` ou `<< … >>` équilibré.
     fn skip_braced(&mut self) {
         let mut depth = 0usize;
@@ -10291,6 +10520,9 @@ mod tests {
             skip_typesetting: false,
             after_grace_fraction: Fraction::new(3, 4),
             staff_local_timing: false,
+            merge_rests_layout_staff: false,
+            merge_rests_layout_score: false,
+            merge_rests_layout_touched: false,
             note_mode: NoteMode::Notes,
             in_relative_function: false,
             tag_groups: default_tag_groups(),
@@ -10362,6 +10594,9 @@ mod tests {
                 skip_typesetting: false,
                 after_grace_fraction: Fraction::new(3, 4),
                 staff_local_timing: false,
+                merge_rests_layout_staff: false,
+                merge_rests_layout_score: false,
+                merge_rests_layout_touched: false,
                 note_mode: NoteMode::Notes,
                 in_relative_function: false,
                 tag_groups: default_tag_groups(),
