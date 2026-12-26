@@ -1041,7 +1041,13 @@ fn write_harmony(xml: &mut XmlWriter, harmony: &Harmony, key: Key) {
 /// Écrit un point d'orgue.
 fn write_fermata(xml: &mut XmlWriter, fermata: &Fermata, track: Track) {
     xml.start_element("Fermata", &[]);
-    xml.tag("subtype", names::fermata_type(fermata.kind));
+    // Le nom porte le côté effectif (`Fermata::setProperty(Pid::PLACEMENT)`
+    // bascule le suffixe, `dom/fermata.cpp:158-172`) : MuseScore exige un nom
+    // de la table `s_symNames`, `fermata` nu y est pas.
+    xml.tag(
+        "subtype",
+        &names::fermata_type(fermata.kind, fermata.placement == Placement::Below),
+    );
     // `Fermata::propertyDefault(Pid::PLACEMENT)` (fermata.cpp:187-190) :
     // piste paire → ABOVE, piste impaire → BELOW. On n'écrit `<placement>`
     // que s'il diffère de ce défaut.
