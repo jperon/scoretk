@@ -9984,3 +9984,30 @@ pour les lecteurs 3.x seuls les défauts de version sont couverts. La propriét�
 modèle la conserve, l'export reste inchangé). `LaissezVib`, `PartialTie`, les
 coudes de guitare, les liaisons d'expression et la longueur minimale des
 liaisons dans l'espacement restent hors périmètre.
+
+## Integrated measurement, 26 December 2026
+
+`ours.sh` then `compare.py` on the 56 files, Leland on both sides, after
+merging beam anchors, ties, header gap, breath height and polyrhythm:
+
+| Metric | Value |
+| --- | ---: |
+| Measure widths within 0.1 sp | 0.9061 (328/362) |
+| Stem-length agreement | 0.9737 (685 stems) |
+| Files with identical system breaks | 54/56 |
+| Files with the oracle page count | 55/56 (`moonlight`: 6 instead of 5) |
+| Note x within 0.1 sp | 0.3425 (751/2193) |
+| Staff system tops within 0.5 sp | 159/196 |
+| Adjacent-staff gaps within 0.5 sp | 85/106 |
+| Fingerings | 16/16 |
+
+Two stem lengths matter besides the drawn one:
+
+- Rests are cleared (`resolveVerticalRestConflicts`, `measurelayout.cpp:1071`)
+  before beams fit the stems, hence against the **default** length.
+- Afterwards the box of a beamed stem reaches the **outer edge of the beam**
+  (`beamCorrection`, `beamlayout.cpp:1282`, `tlayout.cpp:5210`), half a beam
+  past the drawn line. Fingerings and slurs collide with that box.
+
+Using default lengths in the slurs' shapes was tried and rejected: adjacent
+gaps within 0.5 sp fell from 85 to 67/106.
