@@ -283,6 +283,11 @@ impl StyleSettings {
             style.map_header_footer_styles();
         }
         style.apply_legacy_page_number_rules(version);
+        // `MStyle::read` (`engraving/style/style.cpp:695-699`): this style did
+        // not exist before 4.2; older files default chord ties to INSIDE.
+        if version < 420 {
+            style.tie_placement_chord = crate::model::TiePlacement::Inside;
+        }
         style
     }
 }
@@ -506,6 +511,38 @@ mod tests {
             assert_eq!(
                 style.measure_number_placement_mode,
                 super::super::measure_number::MeasureNumberPlacement::AboveSystem
+            );
+        }
+    }
+    #[test]
+    fn tie_placement_defaults_before_and_after_4_2() {
+        // `styledef.cpp:580-582`: single-note ties and dots default to
+        // OUTSIDE/AUTO; `style.cpp:695-699` forces chord ties INSIDE before
+        // 4.2.
+        for version in [114, 206, 301, 302, 400, 410] {
+            let style = StyleSettings::for_msc_version(version);
+            assert_eq!(
+                style.tie_placement_single_note,
+                super::super::TiePlacement::Outside,
+                "{version}"
+            );
+            assert_eq!(
+                style.tie_placement_chord,
+                super::super::TiePlacement::Inside,
+                "{version}"
+            );
+            assert_eq!(
+                style.tie_dots_placement,
+                super::super::TieDotsPlacement::Auto,
+                "{version}"
+            );
+        }
+        for version in [420, 450, 470] {
+            let style = StyleSettings::for_msc_version(version);
+            assert_eq!(
+                style.tie_placement_chord,
+                super::super::TiePlacement::Outside,
+                "{version}"
             );
         }
     }

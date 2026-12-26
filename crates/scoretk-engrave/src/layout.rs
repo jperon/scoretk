@@ -106,6 +106,9 @@ pub struct PageSpec {
     /// ([`crate::strokes::Strokes`]: `stemWidth`, `staffLineWidth`,
     /// `ledgerLineWidth`, `ledgerLineLength`, `beamWidth`, `beamMinLen`).
     pub strokes: crate::strokes::Strokes,
+    /// Tie placement and dots style (`tiePlacementSingleNote`,
+    /// `tiePlacementChord`, `tieDotsPlacement`, `styledef.cpp:580-582`).
+    pub tie: crate::tie_position::TieStyle,
     /// LilyPond justification of the source
     /// ([`StyleSettings::ragged_lines`](scoretk_core::model::StyleSettings));
     /// `None` keeps `last_system_fill_limit`.
@@ -451,6 +454,7 @@ impl Default for PageSpec {
             stem_slash_thickness: SP / 8,      // styledef.cpp:242 (0.125 sp)
             use_straight_note_flags: false,    // styledef.cpp:216
             strokes: crate::strokes::Strokes::default(),
+            tie: crate::tie_position::TieStyle::default(),
             ragged_lines: None,
             first_system_indent: 0,
             hairpin_positions: Default::default(),
@@ -782,6 +786,7 @@ impl PageSpec {
             stem_slash_thickness: (style.stem_slash_thickness_sp * SP as f64).round() as i32,
             use_straight_note_flags: style.use_straight_note_flags,
             strokes: crate::strokes::Strokes::from_style(style),
+            tie: crate::tie_position::TieStyle::from_style(style),
             ragged_lines: style.ragged_lines,
             // `enableIndentationOnFirstSystem` is true by default in 4.x
             // (legacy 3.x style files disable it).
@@ -6246,6 +6251,7 @@ pub fn build_page_with_skylines(
                     staff_index,
                     i32::from(lines),
                     spec.strokes,
+                    &spec.tie,
                 )
             };
             // The bars of a tremolo, part of the chord shape too.

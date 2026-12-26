@@ -59,11 +59,20 @@ fn a_tie_is_drawn_between_the_two_heads_opposite_the_stem() {
     assert!(heads.len() >= 2, "both tied notes are drawn");
     let first = heads[0];
     let second = heads[1];
+    // `computeDefaultStartOrEndPoint` (`slurtielayout.cpp:1683-1729`), outside
+    // placement (`tiePlacementSingleNote` = OUTSIDE): the optical centre of a
+    // Leland black head is 0.5 * (0.272 + 1.184) = 0.728 sp, inset by 0.1 sp
+    // at the start and at the end (both +sp / -sp), so +0.828 sp and +0.628 sp
+    // from the glyph origin (whose bbox left bearing is 0).
+    let optical_up = ((0.272f64 + 1.184) / 2.0 * 1024.0).round() as i32;
+    let inset = 102;
     assert!(
-        tie_x0 >= first.2 - 4 && tie_x1 <= second.0 + 4,
-        "tie [{tie_x0}, {tie_x1}] must run from the first head's right edge \
-         ({}) to the second's left edge ({})",
-        first.2,
+        (tie_x0 - (first.0 + optical_up + inset)).abs() <= 3
+            && (tie_x1 - (second.0 + optical_up - inset)).abs() <= 3,
+        "tie [{tie_x0}, {tie_x1}] must run from the optical centre of the \
+         first head +0.1 sp to the second's optical centre -0.1 sp \
+         (head lefts {} and {})",
+        first.0,
         second.0
     );
     let head_centre = heads

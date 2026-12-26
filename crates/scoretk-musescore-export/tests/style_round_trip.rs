@@ -24,7 +24,7 @@ use std::path::Path;
 
 use scoretk_core::model::{
     AlignH, KeySigNatural, MeasureNumberMode, MeasureNumberPlacement, Placement, Score,
-    StyleSettings,
+    StyleSettings, TieDotsPlacement, TiePlacement,
 };
 use scoretk_musescore_import::MsczContainer;
 
@@ -114,6 +114,9 @@ const NEW_KEYS: &[&str] = &[
     "slurMidWidth",
     "tieEndWidth",
     "tieMidWidth",
+    "tiePlacementSingleNote",
+    "tiePlacementChord",
+    "tieDotsPlacement",
     "lastSystemFillLimit",
     "trillAlwaysShowCueNote",
     "smallStaffMag",
@@ -376,6 +379,9 @@ fn set_non_standard(style: &mut StyleSettings) {
     style.slur_mid_width_sp = 0.24;
     style.tie_end_width_sp = 0.07;
     style.tie_mid_width_sp = 0.27;
+    style.tie_placement_single_note = TiePlacement::Inside;
+    style.tie_placement_chord = TiePlacement::Inside;
+    style.tie_dots_placement = TieDotsPlacement::BeforeDots;
     style.last_system_fill_limit = 0.45;
     style.trill_always_show_cue_note = true;
     style.small_staff_mag = 0.85;
@@ -699,6 +705,9 @@ fn les_champs_de_style_non_standard_survivent_a_l_aller_retour() {
         volta_align_end_left_of_barline,
         keysig_naturals,
         keysig_show_naturals_changing_sharps_flats,
+        tie_placement_single_note,
+        tie_placement_chord,
+        tie_dots_placement,
         use_straight_note_flags,
         use_wide_beams,
         show_measure_number,

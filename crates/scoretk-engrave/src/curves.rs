@@ -94,6 +94,9 @@ pub struct Curve {
     pub end: CurveEnd,
     /// Drawn above the notes (`true`) or below (`false`).
     pub up: bool,
+    /// `Tie::isInside()` (`SlurTieLayout::calculateIsInside`,
+    /// `slurtielayout.cpp:3126-3153`); slurs leave it false.
+    pub inside: bool,
 }
 
 /// A drawn note of the model, with the atom coordinates of its chord.
@@ -126,6 +129,7 @@ pub fn attach(
     };
     let mut curves: Vec<Curve> = Vec::new();
     let chords = chords_by_note(score);
+    let tie_style = crate::tie_position::TieStyle::from_style(&score.engraving.style);
     for place in places {
         let Some(note) = score.notes.get(place.note.index()) else {
             continue;
@@ -146,6 +150,20 @@ pub fn attach(
         {
             continue;
         }
+        let start_count = chords
+            .get(place.note.index())
+            .and_then(|entry| *entry)
+            .map(|(chord, _)| chord.notes.len());
+        let end_count = chords
+            .get(target_id.index())
+            .and_then(|entry| *entry)
+            .map(|(chord, _)| chord.notes.len());
+        let inside = crate::tie_position::calculate_is_inside(
+            note.tie_placement,
+            &tie_style,
+            start_count,
+            end_count,
+        );
         curves.push(Curve {
             id: curves.len() as u32,
             kind: CurveKind::Tie,
@@ -166,6 +184,7 @@ pub fn attach(
                     crate::tie_direction::tie_up(&notes, primary, start_up, end_up)
                 }
             }),
+            inside,
         });
     }
     // A slur is a spanner between two ticks of one track
@@ -217,6 +236,7 @@ pub fn attach(
             start,
             end,
             up,
+            inside: false,
         });
     }
     distribute(atoms, &curves);
@@ -452,31 +472,45 @@ fn distribute(atoms: &mut [MeasureAtom], curves: &[Curve]) {
 
 /// One note of a system, in page-local fixed coordinates.
 #[derive(Clone, Copy, Debug)]
-struct PlacedNote {
-    x: i32,
-    line: i32,
-    head: &'static str,
+pub(crate) struct PlacedNote {
+    pub x: i32,
+    pub line: i32,
+    pub head: &'static str,
     /// Offset of the staff the chord is drawn on (`Atom::dy`).
-    dy: i32,
+    pub dy: i32,
+}
+
+/// One note of a placed chord event, for the tie geometry.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PlacedEventNote {
+    pub id: NoteIdentity,
+    pub line: i32,
+    pub head: &'static str,
+    /// Near the chord origin (event x plus second shift).
+    pub x: i32,
 }
 
 /// One chord/rest event of a system, indexed like a slur end.
 #[derive(Clone, Debug)]
-struct PlacedEvent {
-    measure: usize,
-    segment: u16,
-    voice: u32,
-    x: i32,
-    dy: i32,
-    /// `(model note index, line, head)` of every drawn note.
-    notes: Vec<(u32, i32, &'static str)>,
+pub(crate) struct PlacedEvent {
+    pub measure: usize,
+    pub segment: u16,
+    pub voice: u32,
+    pub x: i32,
+    pub dy: i32,
+    /// Every drawn note of the chord.
+    pub notes: Vec<PlacedEventNote>,
+    /// Dots written on the chord (`Chord::dots`).
+    pub dots: u8,
+    /// Whether the chord is a grace note.
+    pub grace: bool,
     /// Stem as drawn: direction and length, beam included.
-    stem: Option<(bool, i32)>,
+    pub stem: Option<(bool, i32)>,
     /// For an event of a drawn beam group, whether it is the group's first
     /// and last element in time (`Beam::elements()`).
-    beam: Option<(bool, bool)>,
+    pub beam: Option<(bool, bool)>,
     /// Flat index in the system's event list, shared with the beam plan.
-    index: usize,
+    pub index: usize,
 }
 
 /// One curve end resolved to page coordinates.
@@ -527,6 +561,7 @@ pub(crate) fn place_system(
     staff_index: usize,
     lines: i32,
     strokes: Strokes,
+    tie_style: &crate::tie_position::TieStyle,
 ) -> Vec<PlacedSlur> {
     let mut slurs = Vec::new();
     let Some(first_atom) = atoms.first() else {
@@ -578,7 +613,12 @@ pub(crate) fn place_system(
                             dy: event.dy,
                         },
                     ));
-                    notes.push((note.id.note, note.line, note.head));
+                    notes.push(PlacedEventNote {
+                        id: note.id,
+                        line: note.line,
+                        head: note.head,
+                        x: x + shift,
+                    });
                 }
                 placed_events.push(PlacedEvent {
                     measure: atom.ordinal,
@@ -587,6 +627,8 @@ pub(crate) fn place_system(
                     x,
                     dy: event.dy,
                     notes,
+                    dots: chord.dots,
+                    grace: chord.grace,
                     stem: if crate::atoms::has_stem(chord.duration) {
                         stems
                             .get(event_index)
@@ -603,30 +645,68 @@ pub(crate) fn place_system(
             event_index += 1;
         }
     }
-    for curve in curves
-        .iter()
-        .filter(|curve| only.is_none_or(|kind| curve.kind == kind))
-    {
-        let over_beams = curve.kind == CurveKind::Slur
-            && slur_over_beams(atoms, beam_ends, &placed_events, curve, curve.up);
-        slurs.extend(place_curve(
-            out,
-            curve,
-            first_measure,
-            last_measure,
-            open_start,
-            open_end,
-            staff_y,
-            part,
-            over_beams,
-            &placed_notes,
-            &placed_events,
-            events,
-            signs,
-            staff_index,
-            lines,
-            strokes,
-        ));
+    if only.is_none_or(|kind| kind == CurveKind::Tie) {
+        let tie_curves: Vec<Curve> = curves
+            .iter()
+            .copied()
+            .filter(|curve| curve.kind == CurveKind::Tie)
+            .collect();
+        let mut works = Vec::new();
+        let mut measures = Vec::new();
+        for curve in &tie_curves {
+            let start_inside =
+                curve.start.measure >= first_measure && curve.start.measure <= last_measure;
+            let end_inside =
+                curve.end.measure >= first_measure && curve.end.measure <= last_measure;
+            if let Some(work) = crate::tie_position::place_tie(
+                curve,
+                start_inside,
+                end_inside,
+                open_start,
+                open_end,
+                staff_y,
+                lines,
+                tie_style,
+                strokes,
+                &placed_notes,
+                &placed_events,
+                &out.items,
+                out,
+                &curves,
+            ) {
+                measures.push(curve.start.measure.clamp(first_measure, last_measure));
+                works.push(work);
+            }
+        }
+        crate::tie_position::resolve_vertical_collisions(&mut works, lines);
+        for (measure, work) in measures.into_iter().zip(works) {
+            out.set_measure(measure, part);
+            out.set_note(None);
+            out.push(DisplayItem::curve(ItemKind::Tie, work.path));
+        }
+    }
+    if only.is_none_or(|kind| kind == CurveKind::Slur) {
+        for curve in curves.iter().filter(|curve| curve.kind == CurveKind::Slur) {
+            let over_beams = slur_over_beams(atoms, beam_ends, &placed_events, curve, curve.up);
+            slurs.extend(place_curve(
+                out,
+                curve,
+                first_measure,
+                last_measure,
+                open_start,
+                open_end,
+                staff_y,
+                part,
+                over_beams,
+                &placed_notes,
+                &placed_events,
+                events,
+                signs,
+                staff_index,
+                lines,
+                strokes,
+            ));
+        }
     }
     slurs
 }
@@ -769,6 +849,7 @@ fn place_curve(
         (end_x, end_y),
         curve.up,
         0,
+        0,
         over_beams,
         strokes,
     );
@@ -869,7 +950,10 @@ fn drawn_up(placed_events: &[PlacedEvent], index: usize) -> Option<bool> {
 /// Horizontal centre of a chord's stem, as `place_chord` draws it
 /// (`tlayout.cpp:5180-5187`, `StemLayout::stemPos`).
 fn stem_x(event: &PlacedEvent, stem_up: bool, strokes: Strokes) -> i32 {
-    let head = event.notes.first().map_or("noteheadBlack", |note| note.2);
+    let head = event
+        .notes
+        .first()
+        .map_or("noteheadBlack", |note| note.head);
     let left =
         scoretk_smufl::glyph(head).map_or(0, |glyph| scoretk_smufl::units_to_fixed(glyph.bbox[0]));
     event.x - left + strokes.stem_center(crate::layout::stem_anchor_x(head, stem_up), stem_up)
@@ -939,8 +1023,9 @@ fn resolve(
             let note = event
                 .notes
                 .iter()
-                .min_by_key(|(_, line, _)| if up { *line } else { -*line });
-            if let Some(&(_, line, head)) = note {
+                .min_by_key(|note| if up { note.line } else { -note.line });
+            if let Some(note) = note {
+                let (line, head) = (note.line, note.head);
                 // `SlurTieLayout::slurPos` (`slurtielayout.cpp:446-530`): when
                 // the slur is on the stem side, it starts at the stem (or
                 // beam) tip, `stemOffsetX` away from the stem, not at the
@@ -956,9 +1041,19 @@ fn resolve(
                             return None;
                         }
                         let anchor_line = if stem_up {
-                            event.notes.iter().map(|note| note.1).max().unwrap_or(line)
+                            event
+                                .notes
+                                .iter()
+                                .map(|note| note.line)
+                                .max()
+                                .unwrap_or(line)
                         } else {
-                            event.notes.iter().map(|note| note.1).min().unwrap_or(line)
+                            event
+                                .notes
+                                .iter()
+                                .map(|note| note.line)
+                                .min()
+                                .unwrap_or(line)
                         };
                         let tip = staff_y
                             + event.dy
@@ -1040,12 +1135,14 @@ fn head_width(head: &str) -> i32 {
 /// and 80 % of the chord, and the thickness is applied on both sides in the
 /// rotated frame. The rotation is done with integer unit vectors so the crate
 /// stays `no_std` without `libm`.
-fn shape(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape(
     kind: CurveKind,
     start: (i32, i32),
     end: (i32, i32),
     up: bool,
     extra: i32,
+    shoulder_offset: i32,
     over_beams: bool,
     strokes: Strokes,
 ) -> CurvePath {
@@ -1066,6 +1163,13 @@ fn shape(
     shoulder += extra;
     if up {
         shoulder = -shoulder;
+    }
+    // `computeBezier` (`slurtielayout.cpp:2653-2673`): the local vertical
+    // shoulder offset is rotated with the chord and subtracted from the
+    // signed shoulder height.
+    if kind == CurveKind::Tie {
+        let up_sign = if up { -1 } else { 1 };
+        shoulder += -up_sign * shoulder_offset;
     }
     let width = shoulder_width(kind, length);
     let first = (1024 - width) / 2;
@@ -1258,6 +1362,7 @@ mod tests {
                 note: None,
             },
             up,
+            inside: false,
         }
     }
 
@@ -1287,6 +1392,7 @@ mod tests {
             0,
             5,
             Strokes::default(),
+            &crate::tie_position::TieStyle::default(),
         );
         out.items
             .iter()
@@ -1577,6 +1683,8 @@ mod tests {
                 voice: 0,
                 x: index as i32 * SP,
                 notes: Vec::new(),
+                dots: 0,
+                grace: false,
                 stem: Some((true, SP)),
                 beam: Some((index == 0, index == 1)),
                 index,
@@ -1591,6 +1699,7 @@ mod tests {
                 ..end(0, 0)
             },
             up: true,
+            inside: false,
         };
         let beam_ends = [Some((true, false)), Some((false, true))];
         assert!(slur_over_beams(&atoms, &beam_ends, &placed, &curve, true));

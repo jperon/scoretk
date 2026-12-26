@@ -236,6 +236,9 @@ struct TieRecord {
     other: TieLocation,
     /// Direction explicite lue dans `<Tie><up>` (`Pid::SLUR_DIRECTION`).
     up: Option<bool>,
+    /// Placement explicite lu dans `<Tie><tiePlacement>` (`Pid::TIE_PLACEMENT`,
+    /// `rw/read410/tread.cpp:4247`, `rw/read460/tread.cpp:4312`).
+    placement: Option<scoretk_core::model::TiePlacement>,
     /// Vrai si la liaison est affichée (`<Tie><visible>`).
     visible: bool,
 }
@@ -2032,6 +2035,10 @@ impl Reader {
         // donc la taille actuelle de l'arène.
         let note_id = NoteId::from_index(self.score.notes.len());
         let up = tie_direction(element);
+        let placement = element
+            .child("Tie")
+            .and_then(|tie| tie.child("tiePlacement"))
+            .map(|node| scoretk_core::model::TiePlacement::from_xml(node.text()));
         // La visibilité appartient au `Tie` : elle n'est écrite que sur la
         // moitié de départ.
         let visible = element
@@ -2062,6 +2069,7 @@ impl Reader {
                 is_start,
                 other,
                 up,
+                placement,
                 visible,
             });
         }
@@ -2101,6 +2109,7 @@ impl Reader {
                 start_note.tie_forward = Some(end.note);
                 start_note.tie_forward_visible = visible;
                 start_note.tie_up = start.up;
+                start_note.tie_placement = start.placement;
                 let end_note = &mut self.score.notes[end.note.index()];
                 end_note.tie_back = Some(start.note);
                 end_note.tie_back_visible = visible;

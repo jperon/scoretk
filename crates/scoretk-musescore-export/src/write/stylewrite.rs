@@ -576,6 +576,25 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
         style.tie_mid_width_sp,
         defaults.tie_mid_width_sp,
     );
+    // `styledef.cpp:580-582` (`MStyle::save`, `style/style.cpp:744-747`).
+    text_if_changed(
+        xml,
+        "tiePlacementSingleNote",
+        style.tie_placement_single_note.as_xml(),
+        defaults.tie_placement_single_note.as_xml(),
+    );
+    text_if_changed(
+        xml,
+        "tiePlacementChord",
+        style.tie_placement_chord.as_xml(),
+        defaults.tie_placement_chord.as_xml(),
+    );
+    text_if_changed(
+        xml,
+        "tieDotsPlacement",
+        style.tie_dots_placement.as_xml(),
+        defaults.tie_dots_placement.as_xml(),
+    );
     // `styledef.cpp:279,477`.
     number_if_changed(
         xml,
@@ -1096,6 +1115,13 @@ pub(crate) fn write_style_properties(xml: &mut XmlWriter, style: &StyleSettings)
 fn number_if_changed(xml: &mut XmlWriter, name: &str, value: f64, default: f64) {
     if value != default {
         xml.tag(name, &number(value));
+    }
+}
+
+/// Writes a string property only when it differs from the default.
+fn text_if_changed(xml: &mut XmlWriter, name: &str, value: &str, default: &str) {
+    if value != default {
+        xml.tag(name, value);
     }
 }
 

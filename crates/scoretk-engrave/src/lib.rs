@@ -143,6 +143,7 @@ mod system_header;
 mod text_lines;
 pub mod text_shape;
 mod tie_direction;
+mod tie_position;
 mod timesig;
 mod timetick;
 mod tremolos;

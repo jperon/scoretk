@@ -100,6 +100,66 @@ impl KeySigNatural {
     }
 }
 
+/// `TiePlacement` (`engraving/types/types.h:1213-1217`): placement of a tie
+/// relative to the notehead. `Auto` follows the style keys
+/// `tiePlacementSingleNote` / `tiePlacementChord` (`style/styledef.cpp:580-581`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TiePlacement {
+    #[default]
+    Auto,
+    Inside,
+    Outside,
+}
+
+impl TiePlacement {
+    /// Reads the XML spelling (`types/typesconv.cpp:769-783`).
+    pub fn from_xml(value: &str) -> Self {
+        match value.trim() {
+            "inside" => Self::Inside,
+            "outside" => Self::Outside,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Writes the XML spelling (`types/typesconv.cpp:775-778`).
+    pub const fn as_xml(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Inside => "inside",
+            Self::Outside => "outside",
+        }
+    }
+}
+
+/// `TieDotsPlacement` (`engraving/types/types.h:1219-1223`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TieDotsPlacement {
+    #[default]
+    Auto,
+    BeforeDots,
+    AfterDots,
+}
+
+impl TieDotsPlacement {
+    /// Reads the XML spelling (`types/typesconv.cpp:785-799`).
+    pub fn from_xml(value: &str) -> Self {
+        match value.trim() {
+            "before" => Self::BeforeDots,
+            "after" => Self::AfterDots,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Writes the XML spelling (`types/typesconv.cpp:791-794`).
+    pub const fn as_xml(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::BeforeDots => "before",
+            Self::AfterDots => "after",
+        }
+    }
+}
+
 /// Réglages globaux d'une partition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleSettings {
@@ -683,6 +743,17 @@ pub struct StyleSettings {
     /// `Sid::tieMidWidth` (`styledef.cpp:567`): tie mid thickness
     /// (`dom/tie.cpp:214-217`, `slurtielayout.cpp:3178-3185`).
     pub tie_mid_width_sp: f64,
+    /// `Sid::tiePlacementSingleNote` (`styledef.cpp:580`): tie placement when
+    /// both ends are single notes (`SlurTieLayout::calculateIsInside`,
+    /// `slurtielayout.cpp:3126-3153`). 4.7.4 default `OUTSIDE`.
+    pub tie_placement_single_note: TiePlacement,
+    /// `Sid::tiePlacementChord` (`styledef.cpp:581`): tie placement for
+    /// chords. 4.7.4 default `OUTSIDE`; files before 4.2 are forced to
+    /// `INSIDE` by `MStyle::read` (`style/style.cpp:695-699`).
+    pub tie_placement_chord: TiePlacement,
+    /// `Sid::tieDotsPlacement` (`styledef.cpp:582`): whether an outgoing tie
+    /// clears the dots (`slurtielayout.cpp:2203-2210`).
+    pub tie_dots_placement: TieDotsPlacement,
 }
 
 impl StyleSettings {
@@ -1019,6 +1090,15 @@ impl StyleSettings {
             // both mid widths (`style_legacy.rs`).
             tie_end_width_sp: if legacy { 0.07 } else { 0.05 },
             tie_mid_width_sp: if legacy { 0.15 } else { 0.21 },
+            // `styledef.cpp:580-582`: single-note ties stay OUTSIDE; chord
+            // ties were forced INSIDE for files before 4.2 (`style.cpp:695-699`).
+            tie_placement_single_note: TiePlacement::Outside,
+            tie_placement_chord: if legacy {
+                TiePlacement::Inside
+            } else {
+                TiePlacement::Outside
+            },
+            tie_dots_placement: TieDotsPlacement::Auto,
         }
     }
 
@@ -1548,6 +1628,15 @@ impl StyleSettings {
             "slurMidWidth" => Self::set_positive(&mut self.slur_mid_width_sp, value),
             "tieEndWidth" => Self::set_positive(&mut self.tie_end_width_sp, value),
             "tieMidWidth" => Self::set_positive(&mut self.tie_mid_width_sp, value),
+            "tiePlacementSingleNote" => {
+                self.tie_placement_single_note = TiePlacement::from_xml(value);
+            }
+            "tiePlacementChord" => {
+                self.tie_placement_chord = TiePlacement::from_xml(value);
+            }
+            "tieDotsPlacement" => {
+                self.tie_dots_placement = TieDotsPlacement::from_xml(value);
+            }
             _ => {}
         }
     }
