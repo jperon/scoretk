@@ -171,6 +171,7 @@ pub(crate) fn info_for(
     events: &[Atom],
     segment_bases: &[i32],
     bracket_padding: i32,
+    arpeggio_note_distance: i32,
     strokes: Strokes,
 ) -> MinMeasureInfo {
     let mut ink_offset = 0;
@@ -202,6 +203,7 @@ pub(crate) fn info_for(
                 &seg_events,
                 0,
                 bracket_padding,
+                arpeggio_note_distance,
                 strokes,
             );
             if let Some(min_left) = parts.iter().map(|part| part.left).min() {

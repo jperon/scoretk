@@ -7398,6 +7398,7 @@ fn compute_staff(
             &events,
             &segment_bases,
             bracketed_accidental_padding,
+            crate::arpeggios::note_distance(style),
             strokes,
         ));
         let mut atom = MeasureAtom {
