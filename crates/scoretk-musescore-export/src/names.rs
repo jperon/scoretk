@@ -312,17 +312,35 @@ pub fn articulation_anchor(value: ArticulationAnchor) -> i32 {
     }
 }
 
-/// Nom SMuFL d'un point d'orgue (`Fermata/subtype`).
-pub fn fermata_type(value: FermataType) -> &'static str {
-    match value {
-        FermataType::Normal => "fermata",
-        FermataType::Short => "fermataShort",
-        FermataType::Long => "fermataLong",
-        FermataType::VeryShort => "fermataVeryShort",
-        FermataType::VeryLong => "fermataVeryLong",
-        FermataType::LongHenze => "fermataLongHenze",
-        FermataType::ShortHenze => "fermataShortHenze",
-        FermataType::Curlew => "curlewSign",
+/// Nom SMuFL d'un point d'orgue (`Fermata/subtype`), avec son côté effectif.
+///
+/// `TWrite::write(const Fermata*)` (`rw/write/twrite.cpp:1353-1357`) écrit
+/// `SymNames::nameForSymId(item->symId())`, que MuseScore relit par
+/// `SymNames::symIdByName` : un nom absent de la table `s_symNames` est
+/// perdu. `Fermata::setProperty(Pid::PLACEMENT)` (`dom/fermata.cpp:158-172`)
+/// bascule le suffixe `Above`/`Below` du nom à chaque changement de
+/// placement : le nom porte donc toujours le côté effectif
+/// (`fermataAbove`:1069, `fermataBelow`:1070, `fermataLong`:1071-1072,
+/// `fermataLongHenze`:1073-1074, `fermataShort`:1075-1076,
+/// `fermataShortHenze`:1077-1078, `fermataVeryLong`:1079-1080,
+/// `fermataVeryShort`:1081-1082). `curlewSign` (:928) n'a pas de forme
+/// suffixée dans la table : il s'écrit sans suffixe pour les deux côtés,
+/// comme dans `Fermata::fermataType` (`dom/fermata.cpp:264-285`).
+pub fn fermata_type(value: FermataType, below: bool) -> String {
+    let (base, paired) = match value {
+        FermataType::Normal => ("fermata", true),
+        FermataType::Short => ("fermataShort", true),
+        FermataType::Long => ("fermataLong", true),
+        FermataType::VeryShort => ("fermataVeryShort", true),
+        FermataType::VeryLong => ("fermataVeryLong", true),
+        FermataType::LongHenze => ("fermataLongHenze", true),
+        FermataType::ShortHenze => ("fermataShortHenze", true),
+        FermataType::Curlew => ("curlewSign", false),
+    };
+    if paired {
+        format!("{base}{}", if below { "Below" } else { "Above" })
+    } else {
+        base.to_owned()
     }
 }
 
