@@ -47,18 +47,25 @@ process).
   source is a `.ly`:
   - [ ] chord fingerings: every note receives all of them; direction (`_1`),
     `\set fingeringOrientations` and string numbers (`\3`) are lost; the
-    engraver stacks them in the reverse order of MuseScore;
+    engraver stacks them in the reverse order of MuseScore. Cause of the first:
+    `build_note(note, &event.fingerings)` in the reader's `builder.rs`;
   - [ ] glissandos: not drawn, and the `.mscx` has an empty `<location/>`
-    outside the notes; the zigzag style is lost;
+    outside the notes (it must sit in the start and end `<Note>`, as in
+    `tests/corpus/v4/copypaste_parts.mscx`); the zigzag style is lost;
   - [ ] `\ottava`: notes drawn one octave (or two) too far, the model expects
-    the written pitch;
+    the written pitch but the reader stores the sounding one with
+    `play = false`. Fix the reader, the `.ly` writer (inverse shift) and the
+    oracle `ly_notes.py::read_xml`, which compensates for the error; the
+    MusicXML pitches are wrong too;
   - [ ] arpeggios: `\arpeggioArrowUp`, `Down` and `Bracket` ignored or wrong;
   - [ ] two-note tremolos: wrong note values and bar count, no bars between the
     notes; `c''8:32` draws three strokes instead of two;
-  - [ ] hairpins: a dynamic or a new hairpin does not close the open one;
+  - [ ] hairpins: a dynamic or a new hairpin does not close the open one
+    (`hairpin.get_or_insert` in `builder.rs`);
     `\cresc` must give a text line;
   - [ ] articulations: names without `Above` in our `.mscx`, so MuseScore drops
-    them;
+    them (`articulation()` in the exporter's `names.rs`; check each name
+    against MuseScore's `symnames`, some have no `Above`/`Below` form);
   - [ ] ornaments lost: `\prallmordent`, `\upprall`, `\downprall`, `\lineprall`;
   - [ ] figured bass (`\new FiguredBass \figuremode`) entirely missing;
   - [ ] pedals: no star at `\sustainOff`, `bracket` style, `\sostenutoOn/Off`,
