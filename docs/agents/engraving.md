@@ -7469,7 +7469,7 @@ Limites :
 - le modèle ne porte pas `userStretch` ;
 - dans notre largeur naturelle, la clef s'ajoute à l'accord précédent, alors
   que MuseScore la loge dans sa largeur quand il y a la place (`:262-430`) ;
-- les segments de respiration, eux aussi alignés à droite, ne sont pas traités ;
+- les segments de respiration, eux aussi alignés à droite, suivent désormais le même calage (§ 142) ;
 - la seconde boucle de compression (`min_scale < 1024`) est inchangée ;
 - `extraLeadingSpace` et `applyCrossBeamSpacingCorrection` sont hors périmètre.
 
@@ -9263,7 +9263,7 @@ clef redondante à l'écran, en écart volontaire avec MuseScore 4.7.4.
 
 ## 136. Barre des acciaccatures (`engrave-stem-slash`, 2026-12-25)
 
-**Règle et sources** (`src/engraving/rendering/score/chordlayout.cpp:1262-1275, 2712, 3366-3397`, `rendering/score/tlayout.cpp:5214-5285`, `rendering/score/tdraw.cpp:2866-2872`, `rendering/score/horizontalspacing.cpp:1767-1790`, `rendering/paddingtable.cpp:40-53`, `dom/chord.cpp:294`, `style/styledef.cpp:216,240-242,474` de MuseScore Studio 4.7.4). Code : nouveau `crates/scoretk-engrave/src/stem_slash.rs` ; câblage `atoms.rs`, `layout.rs`, `grace.rs`, `grace_beams.rs`, `display.rs`, `omitted.rs` ; `ItemKind::StemSlash` (classe SVG `StemSlash`, comme la référence) ; tests `crates/scoretk-engrave/tests/stem_slash.rs` (5). — Existence : `showStemSlash()` vaut vrai par défaut pour une acciaccatura (`Chord::Chord`, `chord.cpp:294`) et le champ `grace_slash` du modèle est vrai aussi ; la barre est tracée si la condition tient et que l'accord n'est pas un accord ultérieur d'une ligature (`chordlayout.cpp:1266`). L'atome porte désormais `ChordAtom::slash` (câblé aux deux créations d'accords d'agrément et d'accords principaux) ; `omitted.rs` ne signale plus « grace-slash ». — Géométrie : `TLayout::layoutStemSlash` est porté tel quel dans `stem_slash::line` avec les trois branches : crochet (fin à droite de la boîte du crochet), ligature (longueur 2 spatium, angle `stemSlashAngle` ± moitié de l'angle de la ligature, allongement 1,1 si angle obtus, ancres de la ligature en coordonnées page finales), sinon (fin par `rightHang = noteHeadWidth·mag/2 − stem->width()`) ; `startY = pointe de hampe − signe · graceMag · stemSlashPosition · (useStraightNoteFlags || !crochet ? 0,66 : 1)`, `stemWidth = stemSlashThickness · graceMag`. L'hack d'angle `angleIncrease` pour Bravura/Finale Maestro/Gonville (`tlayout.cpp:5254-5257`) ne s'applique pas : seuls les glyphes Leland sont embarqués. — Tracé : `Geometry::Stroke` est la ligne oblique retenue plutôt que `Geometry::Beam` : `Beam` a des bouts verticaux (constante d'épaisseur en y), alors que `Stroke` est un polygone dont les normales aux extrémités donnent un bout plat perpendiculaire au trait ; en SVG, `StemSlash` reçoit `stroke-linecap="butt"` (`PenCapStyle::FlatCap`, `tdraw.cpp:2869-2871`) tandis que `ChordLine` garde `square`. La barre est ajoutée à la liste d'affichage avec `ItemKind::StemSlash` et entre donc dans la skyline par son `bbox` (`tlayout.cpp:5281-5283`, `adjusted(-w/2, -w/2, w, w)`). — Forme et crénage : `grace.rs` ajoute la forme `StemSlash` aux formes de l'accord (branche crochet/ni l'un ni l'autre exacte, branche ligaturée à ligature horizontale au stade des atomes), le padding par défaut de `paddingtable.cpp` (0,1 sp, mis à l'échelle par la moyenne des mags) et le crénage `computeStemSlashKerningType` : collision permise avec les formes du même groupe de ligature de grâces. — Styles : `stemSlashPosition` 2,0 sp, `stemSlashAngle` 40°, `stemSlashThickness` 0,125 sp et `useStraightNoteFlags` faux ajoutés à `StyleSettings` (`set_value`), lus par `PageSpec::from_score_plain` et écrits par `stylewrite.rs` quand ils diffèrent du défaut 4.x ; vérifiés dans `legacy-style-defaults-v{1,2,3,302}.mss` et `migration-*.mss` : aucune de ces clés n'y diffère (v450 les écrit aux mêmes valeurs), donc `style_legacy.rs` reste inchangé ; test `les_champs_de_style_non_standard_survivent_a_l_aller_retour` étendu. — Hampe des grâces : `stem_length_at_least_mag` (`atoms.rs`) prend désormais `intrinsicMag()` en 1/1024 et porte les règles de `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`) pour `intrinsicMag() < 1` : `stemEndPositionMag = ligne × 2 ∓ defaultStemLength × mag`, extension par `floor`/`ceil` de cette valeur (`:81-83, :99-101`) ; dans `maxReduction` (`:345-397`), la branche `< 1` ne garde que l'exception du crochet traditionnel plafonnée à un quart d'espace et ignore les exceptions des notes normales ; `shortestStem` divise `extraHeight` par `intrinsicMag()` (`:60-63`) ; le facteur ne multiplie que la longueur de hampe, jamais la hauteur de l'accord (`:120`) ; le prolongement vers la ligne médiane (`:122-159`) part de la longueur à l'échelle et `minStaffOverlap(…, isFullSize = false)` (`:162-182`) donne un décalage de lignes de 4 et le recouvrement par défaut 8 (ligne médiane 12 qs en haut, 4 en bas), sans remultiplier le résultat. Les notes normales (`mag = 1024`) gardent leur résultat d'avant, figé par le balayage `lignes −6..=14 × haut/bas × 0..=4 faisceaux × ligaturé/crochet` (420 valeurs) de `atoms::tests`. `tremolos.rs` et `cross_staff.rs` n'appellent `stem_length` que pour les accords normaux ; `grace_beams.rs` garde son `default_length` déjà à l'échelle. — Crochet et ancre des petites notes (second commit) : `TLayout::layoutStem` (`tlayout.cpp:5193-5196`) ajoute `hook->smuflAnchor().y()` (`stemUpNW` en haut, `stemDownSW` en bas, à l'échelle de l'accord) à l'extrémité de la hampe à crochet sans ligature ; `place_chord` le fait pour `own < 1024` (petites notes) seulement, en gardant l'origine du crochet à la longueur non ajustée (`Stem::flagPosition`, `dom/stem.cpp:75-78`). Pour ces mêmes petites notes, l'ancre de tête est la valeur SMuFL brute `stemUpSE`/`stemDownNW` multipliée par `intrinsicMag()` (`Note::stemUpSE`/`stemDownNW`, `dom/note.cpp:1158-1177`, `EngravingItem::symSmuflAnchor`, `dom/engravingitem.cpp:1830-1833`) : notre constante calibrée 240/1024 sp pour les notes normales donnait 0,052 sp de trop. Les formes de hampe d'`accidentals.rs` et `parenthesis.rs` suivent la même ancre pour `mag < 1024`. Mesure des hampes visibles (sp ; référence produite par `mscore 4.7.4`, avant = tête `8cfc235e` de la branche fusionnée) :
+**Règle et sources** (`src/engraving/rendering/score/chordlayout.cpp:1262-1275, 2712, 3366-3397`, `rendering/score/tlayout.cpp:5214-5285`, `rendering/score/tdraw.cpp:2866-2872`, `rendering/score/horizontalspacing.cpp:1767-1790`, `rendering/paddingtable.cpp:40-53`, `dom/chord.cpp:294`, `style/styledef.cpp:216,240-242,474` de MuseScore Studio 4.7.4). Code : nouveau `crates/scoretk-engrave/src/stem_slash.rs` ; câblage `atoms.rs`, `layout.rs`, `grace.rs`, `grace_beams.rs`, `display.rs`, `omitted.rs` ; `ItemKind::StemSlash` (classe SVG `StemSlash`, comme la référence) ; tests `crates/scoretk-engrave/tests/stem_slash.rs` (5). — Existence : `showStemSlash()` vaut vrai par défaut pour une acciaccatura (`Chord::Chord`, `chord.cpp:294`) et le champ `grace_slash` du modèle est vrai aussi ; la barre est tracée si la condition tient et que l'accord n'est pas un accord ultérieur d'une ligature (`chordlayout.cpp:1266`). L'atome porte désormais `ChordAtom::slash` (câblé aux deux créations d'accords d'agrément et d'accords principaux) ; `omitted.rs` ne signale plus « grace-slash ». — Géométrie : `TLayout::layoutStemSlash` est porté tel quel dans `stem_slash::line` avec les trois branches : crochet (fin à droite de la boîte du crochet), ligature (longueur 2 spatium, angle `stemSlashAngle` ± moitié de l'angle de la ligature, allongement 1,1 si angle obtus, ancres de la ligature en coordonnées page finales), sinon (fin par `rightHang = noteHeadWidth·mag/2 − stem->width()`) ; `startY = pointe de hampe − signe · graceMag · stemSlashPosition · (useStraightNoteFlags || !crochet ? 0,66 : 1)`, `stemWidth = stemSlashThickness · graceMag`. L'hack d'angle `angleIncrease` pour Bravura/Finale Maestro/Gonville (`tlayout.cpp:5254-5257`) ne s'applique pas : seuls les glyphes Leland sont embarqués. — Tracé : `Geometry::Stroke` est la ligne oblique retenue plutôt que `Geometry::Beam` : `Beam` a des bouts verticaux (constante d'épaisseur en y), alors que `Stroke` est un polygone dont les normales aux extrémités donnent un bout plat perpendiculaire au trait ; en SVG, `StemSlash` reçoit `stroke-linecap="butt"` (`PenCapStyle::FlatCap`, `tdraw.cpp:2869-2871`) tandis que `ChordLine` garde `square`. La barre est ajoutée à la liste d'affichage avec `ItemKind::StemSlash` et entre donc dans la skyline par son `bbox` (`tlayout.cpp:5281-5283`, `adjusted(-w/2, -w/2, w, w)`). — Forme et crénage : `grace.rs` ajoute la forme `StemSlash` aux formes de l'accord (branche crochet/ni l'un ni l'autre exacte, branche ligaturée à ligature horizontale au stade des atomes), le padding par défaut de `paddingtable.cpp` (0,1 sp, mis à l'échelle par la moyenne des mags) et le crénage `computeStemSlashKerningType` : collision permise avec les formes du même groupe de ligature de grâces. — Styles : `stemSlashPosition` 2,0 sp, `stemSlashAngle` 40°, `stemSlashThickness` 0,125 sp et `useStraightNoteFlags` faux ajoutés à `StyleSettings` (`set_value`), lus par `PageSpec::from_score_plain` et écrits par `stylewrite.rs` quand ils diffèrent du défaut 4.x ; vérifiés dans `legacy-style-defaults-v{1,2,3,302}.mss` et `migration-*.mss` : aucune de ces clés n'y diffère (v450 les écrit aux mêmes valeurs), donc `style_legacy.rs` reste inchangé ; test `les_champs_de_style_non_standard_survivent_a_l_aller_retour` étendu. — Hampe des grâces : `stem_length_at_least_mag` (`atoms.rs`) prend désormais `intrinsicMag()` en 1/1024 et porte les règles de `StemLayout::calcDefaultStemLength` (`stemlayout.cpp:42-160`) pour `intrinsicMag() < 1` : `stemEndPositionMag = ligne × 2 ∓ defaultStemLength × mag`, extension par `floor`/`ceil` de cette valeur (`:81-83, :99-101`) ; dans `maxReduction` (`:345-397`), la branche `< 1` ne garde que l'exception du crochet traditionnel plafonnée à un quart d'espace et ignore les exceptions des notes normales ; `shortestStem` divise `extraHeight` par `intrinsicMag()` (`:60-63`) ; le facteur ne multiplie que la longueur de hampe, jamais la hauteur de l'accord (`:120`) ; le prolongement vers la ligne médiane (`:122-159`) part de la longueur à l'échelle et `minStaffOverlap(…, isFullSize = false)` (`:162-182`) donne un décalage de lignes de 4 et le recouvrement par défaut 8 (ligne médiane 12 qs en haut, 4 en bas), sans remultiplier le résultat. Les notes normales (`mag = 1024`) gardaient alors leur résultat d'avant, figé par le balayage `lignes −6..=14 × haut/bas × 0..=4 faisceaux × ligaturé/crochet` (420 valeurs) de `atoms::tests` ; le § 139 les aligne sur ces règles et recalcule ce balayage. `tremolos.rs` et `cross_staff.rs` n'appellent `stem_length` que pour les accords normaux ; `grace_beams.rs` garde son `default_length` déjà à l'échelle. — Crochet et ancre des petites notes (second commit) : `TLayout::layoutStem` (`tlayout.cpp:5193-5196`) ajoute `hook->smuflAnchor().y()` (`stemUpNW` en haut, `stemDownSW` en bas, à l'échelle de l'accord) à l'extrémité de la hampe à crochet sans ligature ; `place_chord` ne le faisait alors que pour `own < 1024` (petites notes), en gardant l'origine du crochet à la longueur non ajustée (`Stem::flagPosition`, `dom/stem.cpp:75-78`) ; le § 139 l'étend à toutes les tailles. Pour ces mêmes petites notes, l'ancre de tête est la valeur SMuFL brute `stemUpSE`/`stemDownNW` multipliée par `intrinsicMag()` (`Note::stemUpSE`/`stemDownNW`, `dom/note.cpp:1158-1177`, `EngravingItem::symSmuflAnchor`, `dom/engravingitem.cpp:1830-1833`) : notre constante calibrée 240/1024 sp pour les notes normales donnait 0,052 sp de trop. Les formes de hampe d'`accidentals.rs` et `parenthesis.rs` suivaient la même ancre pour `mag < 1024` ; le § 139 l'étend aussi aux notes normales. Mesure des hampes visibles (sp ; référence produite par `mscore 4.7.4`, avant = tête `8cfc235e` de la branche fusionnée) :
 
   | témoin (petite note) | référence | avant | après | écart après |
   |---|---:|---:|---:|---:|
@@ -9287,7 +9287,7 @@ clef redondante à l'écran, en écart volontaire avec MuseScore 4.7.4.
 
   Le début de la barre est à 0,025 sp de la référence (cible 0,1 sp tenue) ; son extrémité est à 0,126 sp en x et 0,087 sp en y. La cause est le crochet de la référence : `layout_elements.mscx` est un fichier 3.01 qui charge `legacy-style-defaults-v3.mss:325` (`<musicalSymbolFont>Emmentaler`), dont le `flag8thUp` référence mesure 0,672 sp à l'échelle de grâce (0,96 sp à taille pleine ; 49,7 px pour 73,89 px par sp), alors que notre `flag8thUp` Leland embarqué mesure 0,809 sp à l'échelle de grâce (`bbox[2] = 1,157 sp` à taille pleine, 0,137 sp de plus). La barre obéit dans les deux moteurs à la règle « fin = bord droit du crochet » (`tlayout.cpp:5258`) : relativement au crochet dessiné, l'écart d'extrémité est nul ; l'écart absolu vient du glyphe de crochet et la largeur de hampe du style 3.x. Les autres glyphes de la mesure restent eux aussi Leland.
 
-- **Limites** : les notes normales gardent l'ancre de tête calibrée à 240/1024 sp, le plafond de réduction du crochet à 2 quarts et ne reçoivent pas l'allongement par l'ancre du crochet (`tlayout.cpp:5193-5196`) ; seules les petites notes (`intrinsicMag() < 1`) suivent les règles complètes ; l'extrémité de la branche crochet reste à 0,126 sp en x (0,087 sp en y) de la référence SVG de `layout_elements` à cause du crochet Emmentaler de la référence contre Leland chez nous (0,137 sp de largeur de crochet de plus à l'échelle de grâce ; la barre se termine exactement sur le bord droit de notre crochet) ; `useStraightNoteFlags` est lu/écrit et applique bien le facteur 0,66, mais les glyphes `flag*Straight` ne sont pas dans le sous-ensemble SMuFL et le crochet tracé reste le crochet normal ; la propriété 4.x `<showStemSlash>` n'est pas lue par `read4xx` (le défaut acciaccatura et le champ `grace_slash` couvrent les cas lus) ; pour une grâce ligaturée, la forme d'espacement des atomes utilise une ligature horizontale (l'angle réel n'est connu qu'à la pose de la page) : l'écart d'extension est borné par `2 sp · sin(40°) · |sin(b/2)| ≤ 0,643 sp · |b|` pour un angle de ligature `b` en radians (≈0,11 sp pour 10°, ≈0,22 sp pour 20°) ; la branche ligature de la barre elle-même utilise l'angle réel des ancres de la ligature ; les autres `Geometry::Stroke` (lignes d'accord) gardent leur capuchon `square` ; le crénage `ALLOW_COLLISION` de `computeStemSlashKerningType` est approximé au seul groupe de ligature (il ne distingue pas les notes d'un même groupe de ligature).
+- **Limites** : dans ce lot, les notes normales suivaient encore l'ancienne calibration (ancre 240/1024 sp, plafond 2 quarts, pas d'ancre de crochet) ; le § 139 lève cette limite ; l'extrémité de la branche crochet reste à 0,126 sp en x (0,087 sp en y) de la référence SVG de `layout_elements` à cause du crochet Emmentaler de la référence contre Leland chez nous (0,137 sp de largeur de crochet de plus à l'échelle de grâce ; la barre se termine exactement sur le bord droit de notre crochet) ; `useStraightNoteFlags` est lu/écrit et applique bien le facteur 0,66, mais les glyphes `flag*Straight` ne sont pas dans le sous-ensemble SMuFL et le crochet tracé reste le crochet normal ; la propriété 4.x `<showStemSlash>` n'est pas lue par `read4xx` (le défaut acciaccatura et le champ `grace_slash` couvrent les cas lus) ; pour une grâce ligaturée, la forme d'espacement des atomes utilise une ligature horizontale (l'angle réel n'est connu qu'à la pose de la page) : l'écart d'extension est borné par `2 sp · sin(40°) · |sin(b/2)| ≤ 0,643 sp · |b|` pour un angle de ligature `b` en radians (≈0,11 sp pour 10°, ≈0,22 sp pour 20°) ; la branche ligature de la barre elle-même utilise l'angle réel des ancres de la ligature ; les autres `Geometry::Stroke` (lignes d'accord) gardent leur capuchon `square` ; le crénage `ALLOW_COLLISION` de `computeStemSlashKerningType` est approximé au seul groupe de ligature (il ne distingue pas les notes d'un même groupe de ligature).
 
 ## 137. Diagrammes d'accords de guitare (`FretDiagram`)
 
@@ -9499,7 +9499,7 @@ Les tests `mid_clef_kerning`, `repeated_clef`, `empty_staff_headers`,
 `clef_lines`, `clef_octave`, `style_legacy` et `style_round_trip` passent.
 
 **Limites** : les respirations (`SegmentType::Breath`) relèvent de la même
-règle C++ (`isRightAligned`) mais ne sont pas traitées ici. Les segments
+règle C++ (`isRightAligned`) et sont traitées au § 142. Les segments
 `KeySigAnnounce`/`TimeSigAnnounce` présents tels quels dans le modèle source ne
 sont pas positionnés par cette passe (l'armure/le chiffrage de fin de notre
 pipeline sont le `Trailer` de `courtesy.rs`, dessiné après la barre, où la
@@ -9511,6 +9511,22 @@ par défaut). Les multi-silences gardent leur placement séquentiel actuel
 (`mm_end_clef`), et les fins d'armure/chiffrage explicites avant la clef
 gardent la borne de `from_previous` sans refaire le `NON_KERNING` vertical
 (les deux formes sont supposées se rencontrer verticalement).
+
+## 139. Ancres SMuFL des hampes normales, crochet et appariement de l'oracle (`engrave-stem-anchor`, 2026-12-25)
+
+**Règle et sources** (`src/engraving/rendering/score/tlayout.cpp:5180-5196`, `dom/note.cpp:1163-1175`, `dom/engravingitem.cpp:298-301, 1830-1833`, `dom/hook.cpp:52-55`, `dom/stem.cpp:75-78`, `rendering/score/stemlayout.cpp:345-397` de MuseScore Studio 4.7.4). Code : `crates/scoretk-engrave/src/layout.rs` (`stem_anchor_offset` unique, `glyph_anchor_page_y`, `hook_anchor_offset`, `place_chord`, `plan_beams`), `style.rs` (suppression de `STEM_ANCHOR_OFFSET`), `atoms.rs` (plafond du crochet traditionnel), appelants `accidentals.rs`, `parenthesis.rs`, `grace_beams.rs`, `slur_collisions.rs` ; nouveau test `crates/scoretk-engrave/tests/stem_anchors.rs` (4 tests). — Ancre de tête : `TLayout::layoutStem` place le début de la hampe sur `note->stemUpSE().y()` (hampe montante) ou `note->stemDownNW().y()` (hampe descendante) ; `Note::stemUpSE` / `stemDownNW` passent par `EngravingItem::symSmuflAnchor`, qui multiplie l'ancre de la police par `magS()` (magnitude intrinsèque et spatium). Une seule fonction `stem_anchor_offset(head, up, own)` lit l'ancre SMuFL réelle du glyphe de tête (y SMuFL vers le haut changé de signe, multiplié par `own/1024`) pour toutes les tailles ; l'ancienne constante calibrée `STEM_ANCHOR_OFFSET` 240/1024 sp et `small_stem_anchor_offset` sont supprimées, et tous les appelants sont alignés (formes d'accidentals et de parenthèses, collisions de liaisons, ligatures de grâces et `plan_beams`). Leland `noteheadBlack` : `stemUpSE` = 40 unités = 0,16 sp (3,5 − 0,16 = 3,34 sp) et `stemDownNW` = −42 unités = 0,168 sp (3,5 − 0,168 = 3,332 sp) ; `noteheadXBlack` (tête en croix) = ±106 unités = ±0,424 sp. — Crochet : `y2 += hook->smuflAnchor().y()` si crochet et pas de ligature (`tlayout.cpp:5192-5196`) pour toutes les tailles ; `Hook::smuflAnchor` lit `stemUpNW` (montante) / `stemDownSW` (descendante) et le résultat est multiplié par la magnitude intrinsèque ; Leland `flag8thUp` `stemUpNW` = −2 unités → +2/250 = +0,008 sp en y page, `flag8thDown` `stemDownSW` = 1 unité → −0,004 sp. L'origine du crochet reste à la longueur non ajustée (`Stem::flagPosition`, `dom/stem.cpp:75-78`). — Plafond de réduction : `StemLayout::maxReduction` (`stemlayout.cpp:390-391`) plafonne la réduction à 1 quart d'espace avec un crochet traditionnel aussi pour les notes normales (l'ancienne valeur 2 compensait l'ancre et le crochet faux) ; la branche `< 1` garde le même plafond. Le balayage normal de `atoms::tests` est recalculé depuis le C++ : 88 entrées à crochet hors portée passent de 3072 à 3328 (13 quarts = 3,25 sp au lieu de 3,0 sp), les autres sont inchangées ; aucun autre test de `scoretk-engrave` ne change de valeur attendue. Les nouveaux tests calculés à la main depuis le C++ (noire montante/descendante 3420/3412 unités = 3,34/3,332 sp, tête en croix 3150 = 3,076 sp, croches à crochet au milieu 3156/3152 et hors portée 3924/3408, origine du crochet à la longueur non ajustée) échouaient avant : l'ancienne ancre donnait 3344 pour la noire, le crochet n'était pas allongé pour les notes normales et le plafond était à 2 quarts. — Oracle : `scripts/oracle/engrave/compare.py` apparie désormais les hampes de `stem_length` par les deux axes (`(dx² + dy²)` via `pair_by_nearest`, comme la boucle `Note`/`Stem`/`BarLine`) et non plus par `|dy|` seul, qui échangeait deux hampes de même hauteur et de longueurs différentes ; test `StemPairingTest.test_same_height_stems_are_paired_by_both_axes` dans `scripts/oracle/engrave/test_compare.py` (deux hampes de même ordonnée et de longueurs 4 et 2 sp, listées en ordre inverse : 0/2 avant, 2/2 après) ; aucune autre mesure de l'oracle n'est modifiée. — Mesure : références SVG Leland déjà rendues (`oracle-leland/refs`, MuseScore 4.7.4) ; longueurs de hampe appariées par les deux axes, `exact` = |Δ| ≤ 0,002 sp, `tol` = |Δ| ≤ 0,1 sp, `|Δ|moy` en sp :
+
+  | témoin | hampes | exact avant → après | tol avant → après | |Δ|moy avant → après |
+  |---|---:|---:|---:|---:|
+  | `dynamics` | 20 | 0 → 20 | 20 → 20 | 0,0663 → 0,0001 |
+  | `change` | 32 | 0 → 32 | 32 → 32 | 0,0665 → 0,0001 |
+  | `signe-articulations` | 54 | 0 → 46 | 46 → 47 | 0,1210 → 0,0647 |
+  | `voices` | 50 | 0 → 50 | 50 → 50 | 0,0683 → 0,0001 |
+  | `voiceswitching` | 62 | 0 → 42 | 40 → 43 | 0,1328 → 0,0819 |
+  | `changevisibility` | 13 | 3 → 9 | 8 → 9 | 0,1424 → 0,1155 |
+  | `layout_elements` | 34 | 1 → 20 | 26 → 26 | 0,1857 → 0,1416 |
+
+  Sur `changevisibility`, les quatre hampes à crochet tombent exactement sur la référence après (3,332 sp pour les trois croches à crochet, 5,082 sp pour la hampe hors portée, contre 3,266 et 4,766 avant). Sur `voiceswitching`, la nouvelle ancre de la note intérieure dans `plan_beams` change la décision de dégagement de cinq hampes intérieures de la page 0 (x ≈ 5,86, 30,12, 34,09, 72,31 et 86,53 sp) : trois rejoignent exactement la référence, deux gardent un écart de 0,25 sp (hampes ligaturées, hors lot). L'empreinte de la page 0 de `v3/voices.mscx` (`EXPECTED_PAGE0_FNV1A`) passe de `b8f377812d4b6157` à `95baa360fad1daf1` (mise à jour dans `crates/scoretk-ffi/tests/abi.rs`, `docs/agents/ffi.md`, `scripts/test-ffi-android.sh`). — **Limites** : les hampes ligaturées (leur hauteur, 0,25 sp d'écart) restent hors de ce lot ; les écarts résiduels des témoins ci-dessus sont des hampes ligaturées ou d'autres règles, pas l'ancre de tête ni le crochet ; `grace_beams::default_length` lit l'ancre à magnitude 1 puisque `extraHeight` divise par `intrinsicMag()` (`stemlayout.cpp:67-69`), et les collisions de l'ossature synthétique de `slur_collisions` suivent la magnitude intrinsèque.
 
 ## 141. Écart entre l'en-tête de système et le premier accord (`engrave-header-gap`, 2026-12-25)
 
@@ -9604,3 +9620,109 @@ premier système s'appuie sur les écarts par portée conservés par
 est monotone). La liaison pendante de début de système
 (`computeHangingLineWidth`, `:1826-1935`) reste à traiter. La barre de reprise
 initiale (`start_repeat.rs`) n'est pas modifiée.
+
+## 142. Respirations calées à droite et arpège après un en-tête ou une barre (engrave-breath-spacing, 2026-12-25)
+
+**Règle** (`crates/scoretk-engrave/src/right_aligned.rs`, câblage dans
+`atoms.rs`, `layout.rs` inchangé en hauteur) :
+
+- **Boîte alignée à droite générique** : `ClefBox` (petite clef) et
+  `RightAlignedBox::breath` partagent la même mécanique de
+  `Segment::isRightAligned` (`dom/segment.h:325`, clef **et** respiration).
+  La forme d'une respiration est celle de `TLayout::layoutBreath`
+  (`tlayout.cpp:1475-1503`) : `symBbox` du glyphe, `posX = -bbox.right()`
+  (bord droit sur le x du segment), `posY` à `-0,5 sp` au-dessus, `+0,5 sp +
+  hauteur` au-dessous, ou `hauteur / 2` pour une césure (`Breath::isCaesura`,
+  `dom/breath.cpp:39-50`). Elle est mise dans `following_left_parts` et
+  `to_following` comme toute boîte alignée à droite.
+- **Espacement** (`minHorizontalDistance`, `horizontalspacing.cpp:1216-1283`) :
+  la table `paddingtable.cpp:176-180` met **1,0 sp** entre BREATH et tout
+  élément, dans les deux sens ; les lignes suivantes la réécrivent pour
+  CHORDLINE (0,35 sp, `:190-195`), LYRICS, STEM (= NOTE), ARTICULATION et
+  FERMATA (0,35 sp, `:255-265`). `computePadding` (`:1438-1460`) multiplie
+  par la moyenne des magnitudes (`(mag1 + mag2) / 2`, plancher
+  `absoluteMinPadding` 0,1 sp, `:1218`) ; une parenthèse passe par
+  `ParenthesisLayout::computeParenthesisPadding`. `computeKerning`
+  (`:1614-1634`) : même voix et deux éléments de
+  `isSameVoiceKerningLimited` (NOTE, NOTEDOT, REST, STEM, CHORDLINE, BREATH,
+  `:1648-1663`) → `NON_KERNING`, donc le padding de 1,0 sp s'applique même
+  sans recouvrement vertical ; BAR_LINE, KEYSIG et TIMESIG (non au-dessus)
+  sont `NON_KERNING` (`isNeverKernable`, `:1665-1683`) ; les autres couples
+  sont `KERNING` par défaut (`doComputeKerningType`, `:1700-1726`) et ne
+  prennent le padding que si les boîtes se recouvrent verticalement (ou une
+  largeur nulle). Une respiration est calée par `spaceAgainstPreviousSegments`
+  (`:327-412`) puis `moveRightAlignedSegments` (`:634-678`) : bord droit au
+  moins à `max(prev.right)`, puis bord droit à `suivant.x −
+  minHorizontalDistance(respiration, suivant)` (note, silence, clef de fin,
+  barre de mesure), la barre reculant si la borne précédente dépasse sa place
+  naturelle.
+- **Placement différé** : comme `PendingClef`, un `PendingRightAligned`
+  générique porte la cible (`Clef` = origine d'un `Atom`, `Breath` = x du
+  `DirectionAtom`, bord droit du glyphe) et résout au `ChordRest` suivant par
+  `to_following` ; au bord de mesure `PendingEndRightAligned` cale la clef de
+  fin (0,45 sp = `clefBarlineDistance` × 0,9 avant la barre) ou la respiration
+  (1,0 sp = `BREATH -> BAR_LINE`) contre la barre, en élargissant la mesure si
+  la borne précédente l'exige. Une respiration stockée par les lecteurs au
+  tick de début de la mesure suivante est traitée à la fin de la mesure
+  précédente, comme le fait le lecteur C++ (`rw/read400/read400.cpp:705-713`).
+- **Arpège après un en-tête ou une barre en cours de système** :
+  `chordlayout.cpp:3376-3410` met l'arpège dans la forme de l'accord ; son
+  bord gauche est à `extent(event)` (`arpeggios.rs`) à gauche de l'origine de
+  l'accord. `next_element_after` distingue désormais `NextElement::Arpeggio`
+  quand le prochain `ChordRest` porte un arpège visible : après un temps ou
+  une armure le padding est `TIMESIG/KEYSIG -> ARPEGGIO = 1,35 sp`
+  (`paddingtable.cpp:146,150`), après une clef ou une barre
+  `CLEF/BAR_LINE -> ARPEGGIO = 0,65 sp` (`:120,131`), et la distance à
+  l'origine de l'accord ajoute `extent`. Pour un en-tête déjà placé par
+  `header_state` (padding note/rest), `header_arpeggio_delta` corrige
+  l'écart de padding ; pour une barre, la formule existante
+  `BAR_PADDING + extent - barNoteDistance` s'applique ; pour une clef
+  alignée à droite, l'arpège est dans `following_left_parts` et le padding
+  CLEF→ARPEGGIO est mis à l'échelle par les magnitudes (0,65 sp × 0,9 =
+  0,585 sp pour la petite clef). L'arpège → note garde
+  `arpeggioNoteDistance` (0,4 sp) de `arpeggios.rs`.
+
+**Mesures** (`copypaste_parts.mscx`, Leland, largeur naturelle, page 1,
+référence 4.7.4 / après correction) : en positions absolues depuis le début
+du système (staff à l'origine), la fin de la métrique 3/4, l'accord arpégé
+(bord gauche des têtes) et la note après la césure passent de
+`(8,12 ; 9,92 ; 13,42)` à `(33,590 ; 35,992 ; 40,764)` contre
+`(33,596 ; 36,001 ; 40,773)` en référence (soit `8,119 ; 10,521 ; 15,293`
+depuis le début de la mesure 2, contre `8,118 ; 10,523 ; 15,295`). Écarts :
+`métrique → arpège = 1,344 / 1,348 sp`, `arpège → tête = 1,058 / 1,057 sp`,
+`tête précédente → césure = 1,005 / 0,999 sp`, `césure → note = 0,994 /
+0,999 sp`. Les largeurs des six mesures sont `25,472 / 24,294 / 25,705 /
+11,148 / 11,148 / 13,774` contre `25,478 / 24,300 / 25,715 / 11,152 /
+11,152 / 13,775` (écart ≤ 0,011 sp) et la coupure est à nouveau `5 + 1`
+mesures comme en référence (la mesure trop étroite de 1,88 sp décalait la
+coupure à `6`). `layout_elements.mscx` (`breathMarkTick` avant un silence) :
+`note → respiration = 1,001 / 0,999 sp`, `respiration → silence =
+1,014 / 0,999 sp` (la hauteur du `breathMarkTick` était déjà conforme ;
+pour `caesuraCurved`, l'autoplace des directions existant la remonte
+au-dessus de la portée, hors de ce lot).
+
+**Tests** : `crates/scoretk-engrave/tests/breath_spacing.rs` (5) : césure
+entre deux noires à la même hauteur (1,0 + largeur + 1,0 = 3,472 sp), virgule
+au-dessus de la portée sans recouvrement vertical, respiration avant un
+silence, respiration avant la barre de mesure (mesure élargie), portée
+voisine sans respiration alignée sur la note suivante. Chaque test échoue
+avant la correction (la respiration ne réservait aucune place et n'était
+pas calée à droite). `crates/scoretk-engrave/tests/arpeggio_header_gap.rs`
+(6) : arpège après métrique (1,35 sp), armure (1,35 sp), clef (0,65 sp),
+barre (0,65 sp), plus clef de milieu de mesure (0,585 sp mis à l'échelle) et
+métrique en milieu de mesure (1,35 sp). Les tests existants
+`directions_breath`, `directions_breath_fallback`, `end_clef`,
+`mid_clef_kerning` et `arpeggios` passent.
+
+**Limites** : `from_previous` d'une respiration ne consulte que les formes
+droites des accords/silences précédents de sa portée (`last_parts`), pas les
+armures, clefs ou barres précédentes ; une respiration suivie d'une clef de
+fin alignée à droite est calée contre la barre comme la clef (les deux
+segments alignés à droite ne se bornent pas l'un l'autre) ; les
+articulations/fermata dans la forme de la respiration ne sont pas portées
+par `side_shapes` ; `chantCaesura` et les respirations portées par un accord
+(articulation du modèle) restent hors périmètre ; l'en-tête de système
+(`header_to_chord_gap`, § 141) n'est pas modifié et l'arpège après un
+en-tête de système garde la formule existante ; la hauteur de la césure
+reste soumise à l'autoplace global des directions (`layout.rs`), non
+modifié ici.

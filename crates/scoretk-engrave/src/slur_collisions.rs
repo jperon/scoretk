@@ -621,7 +621,11 @@ fn segment_shapes(
                     let anchor_line = if up_stem { bottom_line } else { top_line };
                     let ny = staff_top_fixed + anchor_line * HALF_SP;
                     let stem_x = event_x - head_left + strokes.stem_left(anchor_x, up_stem);
-                    let anchor_y = crate::layout::stem_anchor_offset(head, up_stem);
+                    let anchor_y = crate::layout::stem_anchor_offset(
+                        head,
+                        up_stem,
+                        crate::grace::intrinsic_mag(chord),
+                    );
                     let (sy, ey) = if up_stem {
                         (ny - stem_len, ny + anchor_y)
                     } else {

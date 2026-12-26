@@ -96,6 +96,7 @@ pub(crate) fn extend_left_parts(
                 top: shape.top,
                 bottom: shape.bottom,
                 mag: shape.mag(),
+                voice: event.voice as u8,
             });
         }
     }

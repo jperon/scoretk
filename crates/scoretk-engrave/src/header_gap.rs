@@ -99,7 +99,13 @@ pub(crate) struct SegmentLeft {
 pub(crate) fn segment_left(events: &[Atom], origin: i32, shape_style: &ShapeStyle) -> SegmentLeft {
     let strokes = shape_style.strokes;
     let bracket_padding = shape_style.bracket_padding;
-    let parts = crate::clef_spacing::following_left_parts(events, origin, bracket_padding, strokes);
+    let parts = crate::right_aligned::following_left_parts(
+        events,
+        origin,
+        bracket_padding,
+        shape_style.arpeggio_note_distance,
+        strokes,
+    );
     let mut min_left = 0i32;
     let mut has_accidental = false;
     for part in &parts {

@@ -124,6 +124,7 @@ mod rehearsal_mark;
 mod repeated_clef;
 mod rests;
 mod rich_text;
+mod right_aligned;
 pub mod screen;
 mod seconds;
 mod side_shapes;

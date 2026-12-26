@@ -2054,7 +2054,8 @@ fn plan_beams(
                 chord.notes.last()
             }
             .map_or("noteheadBlack", |note| note.head);
-            let anchor = anchor_line(index) * HALF_SP + stem_anchor_offset(head, up);
+            let anchor = anchor_line(index) * HALF_SP
+                + stem_anchor_offset(head, up, crate::grace::intrinsic_mag(chord));
             let anchor_x = stem_x(index);
             // `sameLineException` (`beamtremololayout.cpp:128-149`): an
             // inner chord on the same line as its outer neighbour needs
@@ -4047,46 +4048,15 @@ fn place_ledger_lines(
     }
 }
 
-/// // Port of `tlayout.cpp:5180-5201` and `stemlayout.cpp:220-228`: the
-/// near end of a stem is the head's SMuFL stem anchor, not the note line.
-/// The constant is calibrated against the 4.7.4 SVG for a normal head
-/// (`stemUpSE` 40 / `stemDownNW` -42 font units); other heads shift by the
-/// difference of their own anchors.
-pub(crate) fn stem_anchor_offset(head: &str, up: bool) -> i32 {
-    let (name, baseline) = if up {
-        ("stemUpSE", 40)
-    } else {
-        ("stemDownNW", -42)
-    };
-    let units = glyph(head)
-        .and_then(|g| anchor(g, name))
-        .map(|a| i32::from(a.1))
-        .unwrap_or(baseline);
-    let offset = STEM_ANCHOR_OFFSET + (units - baseline) * 1024 / 250;
-    if up {
-        -offset
-    } else {
-        offset
-    }
-}
-
-/// Page-y offset of a SMuFL anchor of a glyph, scaled by a chord's intrinsic
-/// magnitude in 1/1024: `EngravingItem::symSmuflAnchor` (`dom/engravingitem.
-/// cpp:1830-1833`) returns the font anchor in page orientation (SMuFL y
-/// up-positive, our page y down-positive) times `magS()` (`:298-301`). Small
-/// notes use the raw anchor; normal notes keep the calibrated
-/// [`stem_anchor_offset`].
-pub(crate) fn glyph_anchor_page_y(glyph_name: &str, anchor_name: &str, own: i32) -> Option<i32> {
-    let value = glyph(glyph_name)
-        .and_then(|g| anchor(g, anchor_name))
-        .map(|a| a.1)?;
-    Some((f64::from(-value) * f64::from(SP) / 250.0 * f64::from(own) / 1024.0).round() as i32)
-}
-
-/// Stem anchor of a small chord (`Chord::intrinsicMag() < 1`), from the
-/// notehead's `stemUpSE` / `stemDownNW` SMuFL anchor
-/// (`dom/note.cpp:1158-1177`, `dom/engravingitem.cpp:1830-1833`).
-pub(crate) fn small_stem_anchor_offset(head: &str, up: bool, own: i32) -> i32 {
+/// // Port of `TLayout::layoutStem` (`rendering/score/tlayout.cpp:5182-5187`)
+/// and `Note::stemUpSE` / `Note::stemDownNW` (`dom/note.cpp:1163-1175`): the
+/// near end of a stem is the head's SMuFL stem anchor in page orientation
+/// (`EngravingItem::symSmuflAnchor`, `dom/engravingitem.cpp:1830-1833`) times
+/// `magS()` (`dom/engravingitem.cpp:298-301`). `own` is the chord's intrinsic
+/// magnitude in 1/1024 (1024 for a normal chord, 717 for a grace chord), so
+/// one rule serves every size; the head's own anchor shifts a different head
+/// (e.g. `noteheadCircleX`, whose anchors are both 0).
+pub(crate) fn stem_anchor_offset(head: &str, up: bool, own: i32) -> i32 {
     let (anchor_name, fallback) = if up {
         ("stemUpSE", 40)
     } else {
@@ -4095,6 +4065,17 @@ pub(crate) fn small_stem_anchor_offset(head: &str, up: bool, own: i32) -> i32 {
     glyph_anchor_page_y(head, anchor_name, own).unwrap_or_else(|| {
         (f64::from(-fallback) * f64::from(SP) / 250.0 * f64::from(own) / 1024.0).round() as i32
     })
+}
+
+/// Page-y offset of a SMuFL anchor of a glyph, scaled by a chord's intrinsic
+/// magnitude in 1/1024: `EngravingItem::symSmuflAnchor` (`dom/engravingitem.
+/// cpp:1830-1833`) returns the font anchor in page orientation (SMuFL y
+/// up-positive, our page y down-positive) times `magS()` (`:298-301`).
+pub(crate) fn glyph_anchor_page_y(glyph_name: &str, anchor_name: &str, own: i32) -> Option<i32> {
+    let value = glyph(glyph_name)
+        .and_then(|g| anchor(g, anchor_name))
+        .map(|a| a.1)?;
+    Some((f64::from(-value) * f64::from(SP) / 250.0 * f64::from(own) / 1024.0).round() as i32)
 }
 
 /// `hook->smuflAnchor().y()` of `TLayout::layoutStem` (`tlayout.cpp:5193-
@@ -4299,16 +4280,11 @@ fn place_chord(
     // down-positive, hence the sign flip. `stemlayout.cpp:227-242`
     // (`StemLayout::stemPos`) supplies the horizontal side of the stem.
     let anchor_head_name = anchor_head.map_or("noteheadBlack", |note| note.head);
-    // A small chord (grace) reads the notehead's SMuFL stem anchor directly,
-    // scaled by `intrinsicMag()` (`Note::stemUpSE` / `stemDownNW`,
-    // `dom/note.cpp:1158-1177`, `EngravingItem::symSmuflAnchor`,
-    // `dom/engravingitem.cpp:1830-1833`); normal notes keep the calibrated
-    // offset.
-    let anchor_y = if own < 1024 {
-        small_stem_anchor_offset(anchor_head_name, up, own)
-    } else {
-        scaled(stem_anchor_offset(anchor_head_name, up), own)
-    };
+    // `TLayout::layoutStem` (`tlayout.cpp:5182-5187`): the near end is the
+    // notehead's SMuFL stem anchor (`Note::stemUpSE` / `stemDownNW`,
+    // `dom/note.cpp:1163-1175`), scaled by the chord's `intrinsicMag()`
+    // (`EngravingItem::symSmuflAnchor`, `dom/engravingitem.cpp:1830-1833`).
+    let anchor_y = stem_anchor_offset(anchor_head_name, up, own);
     // The far end stays at `note ± stemLength`; only the notehead end moves
     // to the anchor (`tlayout.cpp:5198-5201` computes y2 independently).
     let (base_sy, base_ey) = if up {
@@ -4321,21 +4297,16 @@ fn place_chord(
     } else {
         None
     };
-    // `TLayout::layoutStem` (`tlayout.cpp:5193-5196`): a hooked stem without
-    // a beam is extended by the hook's SMuFL anchor (`stemUpNW` for an up
-    // stem, `stemDownSW` for a down stem), scaled by the chord magnitude.
-    // Only small notes get it here; normal-note stems keep their previous
-    // calibrated result.
-    let (sy, ey) = if own < 1024 {
-        if let Some(name) = flag_name_value {
-            let hook_anchor = hook_anchor_offset(name, up, own);
-            if up {
-                (base_sy + hook_anchor, base_ey)
-            } else {
-                (base_sy, base_ey + hook_anchor)
-            }
+    // `TLayout::layoutStem` (`tlayout.cpp:5192-5196`): a hooked stem without
+    // a beam is extended by the hook's SMuFL anchor (`Hook::smuflAnchor`,
+    // `dom/hook.cpp:52-55`: `stemUpNW` for an up stem, `stemDownSW` for a
+    // down stem), scaled by the chord's intrinsic magnitude, for all sizes.
+    let (sy, ey) = if let Some(name) = flag_name_value {
+        let hook_anchor = hook_anchor_offset(name, up, own);
+        if up {
+            (base_sy + hook_anchor, base_ey)
         } else {
-            (base_sy, base_ey)
+            (base_sy, base_ey + hook_anchor)
         }
     } else {
         (base_sy, base_ey)
