@@ -19,12 +19,6 @@ notation depends on Scheme/esoteric features; each exception is documented
 individually. Method (oracle, graduated measurement, no tolerated per-file
 loss): `docs/agents/plan-fiabilite.md`.
 
-MusicXML writer:
-
-- [ ] Characters forbidden by XML 1.0 are written as is, so the file is not
-  well-formed: a `.ly` whose header holds a UTF-16 string yields a
-  `<creator>` full of NUL characters.
-
 ## New formats
 
 Each one gets the same architecture — `scoretk-<fmt>-common` /

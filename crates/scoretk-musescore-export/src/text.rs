@@ -29,6 +29,7 @@
 use scoretk_core::model::{Fraction, RichText, MUSICAL_TEXT_FONT};
 
 use crate::xmlwriter::escape_text;
+use scoretk_xml_common::is_xml_10_forbidden;
 
 /// Formate un nombre comme MuseScore : représentation la plus courte qui
 /// relit exactement la même valeur.
@@ -135,6 +136,10 @@ pub fn markup(text: &RichText) -> String {
         let mut index = 0;
         while index < characters.len() {
             let character = characters[index];
+            if is_xml_10_forbidden(character) {
+                index += 1;
+                continue;
+            }
             if musical {
                 if let Some(name) = symbol_name(character) {
                     out.push_str("<sym>");

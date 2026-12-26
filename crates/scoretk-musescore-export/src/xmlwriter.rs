@@ -179,9 +179,14 @@ impl XmlWriter {
     }
 }
 
+use scoretk_xml_common::is_xml_10_forbidden;
+
 /// Échappe `&`, `<`, `>` et `"` pour un contenu ou un attribut XML.
 pub fn escape_into(buffer: &mut String, text: &str) {
     for character in text.chars() {
+        if is_xml_10_forbidden(character) {
+            continue;
+        }
         match character {
             '&' => buffer.push_str("&amp;"),
             '<' => buffer.push_str("&lt;"),
@@ -196,6 +201,9 @@ pub fn escape_into(buffer: &mut String, text: &str) {
 pub fn escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
+        if is_xml_10_forbidden(character) {
+            continue;
+        }
         match character {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -204,4 +212,21 @@ pub fn escape_text(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_into_drops_forbidden() {
+        let mut buffer = String::new();
+        escape_into(&mut buffer, "a\x00b\"c\u{FFFE}d\u{FFFF}e");
+        assert_eq!(buffer, "ab&quot;cde");
+    }
+
+    #[test]
+    fn escape_text_drops_forbidden() {
+        assert_eq!(escape_text("a\x00b<c\u{FFFE}d\u{FFFF}e"), "ab&lt;cde");
+    }
 }

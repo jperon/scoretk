@@ -30,7 +30,7 @@ pub mod tree;
 pub mod writer;
 
 pub use tree::{parse, Element};
-pub use writer::XmlWriter;
+pub use writer::{is_xml_10_forbidden, XmlWriter};
 
 /// Erreur commune aux utilitaires XML.
 #[derive(Debug, thiserror::Error)]

@@ -39,6 +39,30 @@ fn lecture_lilypond_et_export_musicxml() {
 }
 
 #[test]
+fn header_nul_dropped_in_musicxml() {
+    const SOURCE: &str = "\\version \"2.24.0\"\n\\header { composer = \"A\u{0}B\" }\n{ c'1 }\n";
+    let score = read(SOURCE.as_bytes(), Format::Ly).expect("lecture LilyPond");
+    let xml = String::from_utf8(write(&score, Format::MusicXml, &Options::default()).expect("xml"))
+        .expect("UTF-8");
+    assert!(!xml.contains('\u{0}'), "{xml}");
+    assert!(
+        xml.contains("<creator type=\"composer\">AB</creator>"),
+        "{xml}"
+    );
+    // Le document doit être bien formé.
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    let mut buffer = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buffer) {
+            Ok(quick_xml::events::Event::Eof) => break,
+            Ok(_) => {}
+            Err(error) => panic!("XML mal formé : {error}"),
+        }
+        buffer.clear();
+    }
+}
+
+#[test]
 fn source_illisible_est_une_erreur() {
     let error = read(b"\\version \"2.24.0\"\n", Format::Ly).expect_err("erreur attendue");
     assert!(matches!(error, scoretk::Error::LilyPond(_)));
