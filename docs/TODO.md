@@ -26,10 +26,8 @@ Each one gets the same architecture — `scoretk-<fmt>-common` /
 wasm — with the specification read first and an oracle plus a controlled
 measurement from day one.
 
-1. **Guitar Pro** — import only. Port MuseScore 4.7.4's Guitar Pro import.
-   `ref-musescore/` holds only `src/importexport/midi` and
-   `src/importexport/musicxml`: sparse-fetch the module at the 4.7.4 tag first,
-   following `docs/agents/upstream.md`.
+1. **Guitar Pro** — import only. Port MuseScore 4.7.4's Guitar Pro import, whose
+   sources and test files are in `ref-musescore/.474/src/importexport/guitarpro`.
 2. **Humdrum** (`**kern`) — last. Candidate sources: humlib (Craig Sapp, BSD-2)
    for parsing and Verovio's `iohumdrum.cpp` (LGPL-3) for the notation
    mapping, possibly through the MEI work; a better GPL-3-compatible source
