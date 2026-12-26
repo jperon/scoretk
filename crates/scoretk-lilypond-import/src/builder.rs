@@ -933,10 +933,21 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             };
             group_staff_part_ids.push(staff_part_id);
             let mut staff = Staff::new(staff_part_id);
-            // The LilyPond engraving consists a `Merge_rests_engraver`:
-            // matching rests of a segment merge into one glyph
-            // (`RestLayout::computeVoiceOffset`, `restlayout.cpp:724-753`).
-            staff.merge_matching_rests = true;
+            // `merge_matching_rests` ne vaut `true` que si la source charge
+            // `Merge_rests_engraver` : ce graveur n'est pas dans
+            // `ly/engraver-init.ly` (2.27) et MuseScore le laisse à `false`
+            // par défaut (`styledef.cpp:518`, `mergeMatchingRests`).
+            // - `\layout { \context { \Staff \consists Merge_rests_engraver } }`
+            //   (ou `\Score`) : toutes les portées concernées ;
+            // - `\new Staff \with { \consists Merge_rests_engraver }` : cette
+            //   portée seulement (le `\with` l'emporte sur le `\layout`).
+            // - `\consists` dans `\Voice` n'a aucun effet (`has-at-least-two?`
+            //   de `merge-rests`, `scm/scheme-engravers.scm:385-461`).
+            // Voir `is_merge_rests_name` pour les formes avec/sans guillemets
+            // et avec/sans `#`.
+            staff.merge_matching_rests = staff_block
+                .merge_matching_rests
+                .unwrap_or(document.merge_rests_layout_staff || document.merge_rests_layout_score);
             staff.muted = staff_block.muted;
             staff.visible = staff_block.visible;
             // Symboles du groupe de tête, puis des groupes imbriqués, dans
@@ -1189,7 +1200,13 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
             score.measures[index].section_break_before = true;
         }
     }
-    place_measures(&mut score, &staves, &slots, warnings);
+    place_measures(
+        &mut score,
+        &staves,
+        &slots,
+        document.staff_local_timing,
+        warnings,
+    );
     // Les grilles `ChordNames` n'ont pas de portée : poser leurs symboles sur
     // la première portée gravée, à leur tick propre.
     if let Some(first) = staves.first() {
@@ -1695,7 +1712,8 @@ fn build_voices(
             "plus de quatre voix simultanées : voix reportée sur une portée sœur".to_owned(),
         );
         let mut extra = Staff::new(part);
-        extra.merge_matching_rests = true;
+        // Portée sœur : hérite du graveur de la portée d'origine.
+        extra.merge_matching_rests = score.staff(staff).merge_matching_rests;
         let extra_staff = score.add_staff_with(part, extra);
         let (voices, lyrics, reste) =
             assign_voice_slots(score, extra_staff, overflow, vec![None; VOICES]);
@@ -1721,7 +1739,8 @@ fn build_voices(
     // (`lily/staff-performer.cc:128-153`, `lily/performance.cc:69-110`).
     for pending in separate {
         let mut extra = Staff::new(part);
-        extra.merge_matching_rests = true;
+        // Portée sœur : hérite du graveur de la portée d'origine.
+        extra.merge_matching_rests = score.staff(staff).merge_matching_rests;
         let extra_staff = score.add_staff_with(part, extra);
         let (voices, lyrics, reste) =
             assign_voice_slots(score, extra_staff, vec![pending], vec![None; VOICES]);
@@ -2849,6 +2868,7 @@ fn place_measures(
     score: &mut Score,
     staves: &[StaffBuild],
     slots: &[MeasureSlot],
+    staff_local_timing: bool,
     warnings: &mut Warnings,
 ) {
     // `Devnull` (et `NullVoice`) jette la musique qu'on lui donne
@@ -2938,6 +2958,8 @@ fn place_measures(
                         place_meta(
                             score,
                             slots,
+                            staves,
+                            staff_local_timing,
                             staff.voices[voice_index].track,
                             event.tick,
                             meta,
@@ -2947,8 +2969,51 @@ fn place_measures(
                 }
             }
         }
+        remove_redundant_secondary_measure_rests(score, staff);
     }
     time_styles.apply(score);
+}
+
+/// Supprime les silences de mesure entière redondants des voix secondaires.
+///
+/// Un `R` écrit dans une voix secondaire est conservé (c'est une vraie
+/// indication), sauf quand toutes les voix de la portée n'ont que des `R`
+/// dans la mesure : dans ce cas un seul silence suffit, comme avant.
+fn remove_redundant_secondary_measure_rests(score: &mut Score, staff: &StaffBuild) {
+    if staff.voices.len() <= 1 {
+        return;
+    }
+    let tracks: Vec<Track> = staff.voices.iter().map(|voice| voice.track).collect();
+    for measure in &mut score.measures {
+        // Conserver un seul silence quand toutes les voix de la portée n'ont
+        // que des `R` de mesure entière dans cette mesure.
+        let all_full_rests = tracks.iter().all(|&track| {
+            let mut saw = false;
+            for segment in &measure.segments {
+                if let Some(SegmentItem::ChordRest(chord_rest)) = segment.element(track) {
+                    match &chord_rest.kind {
+                        ChordRestKind::Rest(rest) if rest.full_measure => saw = true,
+                        _ => return false,
+                    }
+                }
+            }
+            saw
+        });
+        if !all_full_rests {
+            continue;
+        }
+        for &track in tracks.iter().skip(1) {
+            for segment in &mut measure.segments {
+                if matches!(
+                    segment.element(track),
+                    Some(SegmentItem::ChordRest(chord_rest))
+                        if matches!(&chord_rest.kind, ChordRestKind::Rest(rest) if rest.full_measure)
+                ) {
+                    segment.take_element(track);
+                }
+            }
+        }
+    }
 }
 
 /// Portée cible d'un `\change`, ou `None` si le nom est inconnu (les notes
@@ -3027,13 +3092,11 @@ fn place_chord(
 ) {
     let voice_track = staff.voices[voice_index].track;
     let tuplets = &staff.voices[voice_index].tuplets;
-    // L'écrivain comble les trous d'une voix secondaire par des silences de
-    // mesure entière : ces silences ne sont pas dans le modèle d'origine.
-    // Les relire créerait des `<rest measure="yes"/>` que la référence
-    // n'a pas. On les ignore pour les voix autres que la première.
-    if matches!(event.content, ChordContent::MultiRest { .. }) && voice_index > 0 {
-        return;
-    }
+    // L'écrivain comble les trous d'une voix secondaire par des espaces
+    // (`s`), pas par des `R` de mesure entière : un `R` écrit dans une voix
+    // secondaire est une vraie indication et doit être conservé. On ne garde
+    // toutefois qu'un seul silence quand toutes les voix de la portée n'ont
+    // que des `R` dans cette mesure (nettoyage après placement).
     // `Timing` est un alias de `Score` (`ly/engraver-init.ly`) : toutes les
     // portées partagent la grille. Un `R` dont la durée écrite franchit une
     // barre ne crée pas une mesure propre : sa musique continue après la
@@ -3561,6 +3624,8 @@ fn place_breath(
 fn place_meta(
     score: &mut Score,
     slots: &[MeasureSlot],
+    staves: &[StaffBuild],
+    staff_local_timing: bool,
     track: Track,
     tick: Fraction,
     meta: &MetaEvent,
@@ -3623,18 +3688,51 @@ fn place_meta(
             numerator,
             denominator,
         } => {
+            let time_sig = scoretk_core::model::TimeSig::new(*numerator, *denominator);
             let segment_index = ensure_segment(score, measure_index, SegmentType::TimeSig, tick);
             if let Some(segment) = score.measures[measure_index]
                 .segments
                 .get_mut(segment_index)
             {
-                segment.set_element(
-                    track,
-                    SegmentItem::TimeSig(scoretk_core::model::TimeSig::new(
-                        *numerator,
-                        *denominator,
-                    )),
-                );
+                segment.set_element(track, SegmentItem::TimeSig(time_sig.clone()));
+            }
+            // `Timing` vit dans `Score` : un \time posé dans une portée est vu
+            // par tous les `Time_signature_engraver` de la partition. En mode
+            // polymétrique (`Timing_translator` déplacé dans `Staff`), chaque
+            // portée garde sa propre métrique.
+            if !staff_local_timing {
+                for other in staves {
+                    let Some(other_staff) = score.staves.get(other.staff.index()) else {
+                        continue;
+                    };
+                    if other_staff.lines == 0 {
+                        continue;
+                    }
+                    let Some(first_voice) = other.voices.first() else {
+                        continue;
+                    };
+                    let other_track = first_voice.track;
+                    if other_track == track {
+                        continue;
+                    }
+                    let already = score.measures[measure_index]
+                        .segments
+                        .iter()
+                        .any(|segment| {
+                            segment.tick == tick
+                                && segment.kind == SegmentType::TimeSig
+                                && segment.element(other_track).is_some()
+                        });
+                    if already {
+                        continue;
+                    }
+                    let seg_index =
+                        ensure_segment(score, measure_index, SegmentType::TimeSig, tick);
+                    if let Some(segment) = score.measures[measure_index].segments.get_mut(seg_index)
+                    {
+                        segment.set_element(other_track, SegmentItem::TimeSig(time_sig.clone()));
+                    }
+                }
             }
         }
         MetaEvent::Bar(BarLineType::Normal) => {

@@ -137,7 +137,8 @@ impl XmlWriter {
         self.buffer.push_str(name);
         self.write_attributes(attributes);
         self.buffer.push('>');
-        self.buffer.push_str(body);
+        self.buffer
+            .extend(body.chars().filter(|c| !is_xml_10_forbidden(*c)));
         self.buffer.push_str("</");
         self.buffer.push_str(name);
         self.buffer.push('>');
@@ -174,9 +175,25 @@ impl Default for XmlWriter {
     }
 }
 
+/// Caractère interdit par la production `Char` de XML 1.0.
+///
+/// Portage du prédicat de `XmlStreamWriter::escapeCodePoint`
+/// (`src/framework/global/serialization/xmlstreamwriter.cpp:90-108` de
+/// MuseScore Studio) : les caractères de contrôle C0 (hors tabulation, saut de
+/// ligne et retour chariot) sont ignorés ; on y ajoute `U+FFFE` et `U+FFFF`,
+/// également interdits.
+pub fn is_xml_10_forbidden(character: char) -> bool {
+    (character < '\x20' && character != '\t' && character != '\n' && character != '\r')
+        || character == '\u{FFFE}'
+        || character == '\u{FFFF}'
+}
+
 /// Échappe le contenu textuel d'un élément.
 fn escape_text_into(buffer: &mut String, text: &str) {
     for character in text.chars() {
+        if is_xml_10_forbidden(character) {
+            continue;
+        }
         match character {
             '&' => buffer.push_str("&amp;"),
             '<' => buffer.push_str("&lt;"),
@@ -190,6 +207,9 @@ fn escape_text_into(buffer: &mut String, text: &str) {
 /// Échappe la valeur d'un attribut (guillemets doubles compris).
 fn escape_attribute_into(buffer: &mut String, text: &str) {
     for character in text.chars() {
+        if is_xml_10_forbidden(character) {
+            continue;
+        }
         match character {
             '&' => buffer.push_str("&amp;"),
             '<' => buffer.push_str("&lt;"),
@@ -233,5 +253,26 @@ mod tests {
              <words>dit &quot;bonjour&quot;</words>\n\
              <x v=\"&quot;quoted&quot;\"/>\n"
         );
+    }
+
+    #[test]
+    fn tag_raw_drops_forbidden() {
+        let mut xml = XmlWriter::new();
+        xml.tag_raw("words", &[], "a\x00&amp;\u{FFFE}b");
+        assert!(xml.finish().contains("<words>a&amp;b</words>"));
+    }
+
+    #[test]
+    fn escape_text_into_drops_forbidden() {
+        let mut buffer = String::new();
+        escape_text_into(&mut buffer, "a\x00b\tc\u{FFFE}d\u{FFFF}e");
+        assert_eq!(buffer, "ab\tcde");
+    }
+
+    #[test]
+    fn escape_attribute_into_drops_forbidden() {
+        let mut buffer = String::new();
+        escape_attribute_into(&mut buffer, "a\x00b\"c\u{FFFE}d\u{FFFF}e");
+        assert_eq!(buffer, "ab&quot;cde");
     }
 }

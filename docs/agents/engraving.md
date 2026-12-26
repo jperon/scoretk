@@ -4463,7 +4463,7 @@ rest's **own** measure, with tuplet-aware durations and measure identity
 rather than raw ticks (`computeVoiceOffset`, `measure.cpp:2360-2419`);
 matching rests merge only under the staff's `mergeMatchingRests` property,
 and only when every other voice of the segment matches (the LilyPond
-importer sets it on its real staves, standing for `Merge_rests_engraver`);
+importer sets it only on staves whose source loads `Merge_rests_engraver`);
 collisions follow `resolveRestVSChord`/`resolveRestVSRest`, including chords
 of earlier segments that still overlap, the `verticalClearance` limits and
 whole-line-only moves for whole and half rests. Glyph boxes invert the SMuFL

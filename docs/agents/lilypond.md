@@ -697,6 +697,10 @@ not of reader regressions.
   both for an explicit major and for a keyless key signature; `\minor` remains minor.
 - **Time signatures**: `C`/`C cut` subtypes are not distinguished from
   `4/4`; `\set Timing.measureLength` is followed for the measure framework.
+  `Timing` is an alias of `Score`, so a `\time` written in one staff is
+  shared by every staff of the score (each `Time_signature_engraver` sees
+  it) and is not duplicated when repeated in each staff; polymetry keeps
+  each staff's own metre when `Timing_translator` is moved into `Staff`.
 - **Cadenzas**: `\cadenzaOn`/`\cadenzaOff` and `\set Timing.timing = ##f`/`##t`
   suspend automatic barlines. The current measure lengthens until
   `\cadenzaOff` or the first explicit barline `\bar "…"`; its nominal
@@ -716,8 +720,15 @@ not of reader regressions.
   when it spans several measures); `s` (spacer) creates no element,
   reproducing MuseScore model gaps; a rest rendered invisible is written
   `\once \override Rest.transparent = ##t r…` and read back as
-  `Rest::visible = false`. Whole-measure rests in voices other than
-  the first are ignored: the writer used them to fill gaps.
+  `Rest::visible = false`. An `R` written in a voice other than the first
+  is kept as a full-measure rest in that voice; when every voice of the
+  staff has only `R` in that measure, a single rest is kept (the redundant
+  secondary ones are dropped), since the writer fills gaps with `s`, not `R`.
+- **Merge of matching rests**: `Staff::merge_matching_rests` defaults to
+  `false`; it becomes `true` only when the source loads
+  `Merge_rests_engraver` (`\layout { \context { \Staff\|\Score \consists … } }`
+  or `\new Staff \with { \consists … }`), following the graveur's own
+  `has-at-least-two?` condition (`scm/scheme-engravers.scm:385-461`).
 - **Accidentals**: displayed accidentals are recomputed (key and
   last accidental of the measure, per step and octave); editorial accidentals
   and `force-accidental`s other than `?` are not distinguished.

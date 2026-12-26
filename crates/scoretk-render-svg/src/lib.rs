@@ -93,7 +93,7 @@ fn write_xml_char(out: &mut String, character: char) {
         '>' => out.push_str("&gt;"),
         '"' => out.push_str("&quot;"),
         '\'' => out.push_str("&apos;"),
-        '\u{0}'..='\u{1f}' | '\u{7f}' => out.push('\u{fffd}'),
+        '\u{0}'..='\u{1f}' | '\u{7f}' | '\u{FFFE}' | '\u{FFFF}' => out.push('\u{fffd}'),
         _ => out.push(character),
     }
 }
