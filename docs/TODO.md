@@ -52,7 +52,6 @@ process).
   - [ ] slurs: MuseScore drops every one of our `.mscx`, whose
     `<Spanner type="Slur">` must sit in the start and end `<Chord>`, not beside
     them;
-  - [ ] fermatas: `<Fermata>` needs `fermataAbove`/`fermataBelow` names;
   - [ ] glissandos: not drawn, and the `.mscx` has an empty `<location/>`
     outside the notes (it must sit in the start and end `<Note>`, as in
     `tests/corpus/v4/copypaste_parts.mscx`); the zigzag style is lost;
@@ -67,9 +66,6 @@ process).
   - [ ] hairpins: a dynamic or a new hairpin does not close the open one
     (`hairpin.get_or_insert` in `builder.rs`);
     `\cresc` must give a text line;
-  - [ ] articulations: names without `Above` in our `.mscx`, so MuseScore drops
-    them (`articulation()` in the exporter's `names.rs`; check each name
-    against MuseScore's `symnames`, some have no `Above`/`Below` form);
   - [ ] ornaments lost: `\prallmordent`, `\upprall`, `\downprall`, `\lineprall`;
   - [ ] figured bass (`\new FiguredBass \figuremode`) entirely missing;
   - [ ] pedals: no star at `\sustainOff`, `bracket` style, `\sostenutoOn/Off`,
