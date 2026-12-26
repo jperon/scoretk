@@ -49,9 +49,7 @@ process).
     numbers (`\3`) are lost; the engraver stacks them in the reverse order of
     MuseScore; the `.ly` writer puts every fingering after the chord instead of
     after its own note (`scoretk-lilypond-export/src/chord.rs`);
-  - [ ] slurs: MuseScore drops every one of our `.mscx`, whose
-    `<Spanner type="Slur">` must sit in the start and end `<Chord>`, not beside
-    them;
+  - [ ] phrasing slurs `\( … \)`: lost by the reader;
   - [ ] glissandos: not drawn, and the `.mscx` has an empty `<location/>`
     outside the notes (it must sit in the start and end `<Note>`, as in
     `tests/corpus/v4/copypaste_parts.mscx`); the zigzag style is lost;
