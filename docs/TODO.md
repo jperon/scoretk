@@ -45,10 +45,10 @@ process).
   be measured again. Figures: `docs/agents/engraving.md`.
 - [ ] **Fix the signs that differ from LilyPond and MuseScore 4.7.4** when the
   source is a `.ly`:
-  - [ ] chord fingerings: every note receives all of them; direction (`_1`),
-    `\set fingeringOrientations` and string numbers (`\3`) are lost; the
-    engraver stacks them in the reverse order of MuseScore. Cause of the first:
-    `build_note(note, &event.fingerings)` in the reader's `builder.rs`;
+  - [ ] fingerings: direction (`_1`), `\set fingeringOrientations` and string
+    numbers (`\3`) are lost; the engraver stacks them in the reverse order of
+    MuseScore; the `.ly` writer puts every fingering after the chord instead of
+    after its own note (`scoretk-lilypond-export/src/chord.rs`);
   - [ ] slurs: MuseScore drops every one of our `.mscx`, whose
     `<Spanner type="Slur">` must sit in the start and end `<Chord>`, not beside
     them;
