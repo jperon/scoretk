@@ -1224,6 +1224,11 @@ pub(crate) fn build(document: &Document, warnings: &mut Warnings) -> Score {
     }
     scoretk_core::model::apply_accidentals(&mut score);
     place_spanners(&mut score, &staves);
+    // Les hauteurs lues sous `\ottava` sont celles qui sonnent ; le modèle
+    // stocke la hauteur écrite (convention de `Note::pitch`). Un décalage
+    // d'octave ne change pas la classe tonale : les altérations calculées
+    // juste au-dessus restent valables.
+    crate::ottava::shift_written_pitches(&mut score);
     // Annotations (tempos included) are placed by `place_spanners`: the
     // `\midi` tempo is only a default tempo, which a visible tempo at instant
     // 0, in any voice, replaces when it carries a metronome value; a text-only
@@ -3915,28 +3920,22 @@ fn place_spanners(score: &mut Score, staves: &[StaffBuild]) {
                         }
                     }
                     EventKind::Ottava(shift, visible) => {
+                        // `\ottava` n'écrit que le décalage d'affichage : la
+                        // hauteur du source est celle qui sonne (Notation
+                        // Reference §1.3.3). Le spanner garde `play` et le
+                        // décalage est retiré des notes couvertes après le
+                        // placement (`crate::ottava::shift_written_pitches`).
                         if *shift == 0 {
                             if let Some((start, shift, visible)) = ottava.take() {
-                                if start < tick {
-                                    if let Some(kind) = ottava_type(shift) {
-                                        add_spanner(
-                                            score,
-                                            SpannerType::Ottava(kind),
-                                            start,
-                                            tick,
-                                            voice.track,
-                                            // `\ottava` ne transpose pas le MIDI
-                                            // LilyPond (Notation Reference §1.3.3)
-                                            // : la portée ne joue pas ce spanner.
-                                            |spanner| {
-                                                spanner.play = false;
-                                                spanner.visible = visible;
-                                            },
-                                        );
-                                    }
-                                }
+                                close_ottava(score, start, tick, shift, visible, voice.track);
                             }
                         } else {
+                            // `\ottava 1` puis `\ottava 2` sans `\ottava 0` :
+                            // le premier spanner se ferme là où le second
+                            // commence.
+                            if let Some((start, shift, visible)) = ottava.take() {
+                                close_ottava(score, start, tick, shift, visible, voice.track);
+                            }
                             ottava = Some((tick, *shift, *visible));
                         }
                     }
@@ -3992,6 +3991,40 @@ fn add_spanner(
     );
     configure(&mut spanner);
     score.add_spanner(spanner);
+}
+
+/// Ferme l'ottava en cours : le spanner n'existe que si son type est connu
+/// et sa durée non nulle (`ottava_type`, `place_spanners`).
+///
+/// `Spanner::play` reste vrai : le modèle stocke la hauteur **écrite**
+/// (convention de `Note::pitch`, `Note::ppitch` dans MuseScore) et le
+/// décalage est retiré des notes couvertes par
+/// [`crate::ottava::shift_written_pitches`], qui suit la même règle que
+/// `Staff::updateOttava` (`engraving/dom/staff.cpp`).
+fn close_ottava(
+    score: &mut Score,
+    start: Fraction,
+    end: Fraction,
+    shift: i8,
+    visible: bool,
+    track: Track,
+) {
+    if start >= end {
+        return;
+    }
+    let Some(kind) = ottava_type(shift) else {
+        return;
+    };
+    add_spanner(
+        score,
+        SpannerType::Ottava(kind),
+        start,
+        end,
+        track,
+        |spanner| {
+            spanner.visible = visible;
+        },
+    );
 }
 
 /// Voix porteuse d'une grille sans portée : les noms d'accords deviennent des

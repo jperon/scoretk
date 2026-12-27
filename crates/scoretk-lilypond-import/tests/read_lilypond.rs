@@ -634,10 +634,11 @@ fn une_redefinition_scheme_ne_masque_pas_une_commande_integree() {
     let src = "\\version \"2.24.0\"\n#(define ottava #{ { d''4 } #})\n\\relative c' { c4 \\ottava #1 e4 f \\ottava #0 g4 }\n";
     let score = read_lilypond(src).expect("lecture");
     // Le corps Scheme stocké (`d''4`) ne doit pas devenir une note ; `\ottava`
-    // reste la convention d'écriture de LilyPond (pas de transposition du son).
+    // reste la commande intégrée : le modèle garde la hauteur écrite (mi 3 et
+    // fa 3 sous l'`8va`, le son reste mi 4 et fa 4).
     assert_eq!(
         score.notes.iter().map(|n| n.pitch).collect::<Vec<_>>(),
-        vec![60, 64, 65, 67]
+        vec![60, 52, 53, 67]
     );
     assert!(score
         .spanners
@@ -6130,10 +6131,12 @@ fn chordmode_dans_une_portee_joue_les_accords() {
 }
 
 /// `\ottava` ne transpose pas le MIDI de LilyPond (Notation Reference §1.3.3 :
-/// « leaving the sounding pitch unchanged »). Le modèle garde la portée pour
-/// l'écriture, mais `play` est faux : l'export MIDI ne doit pas décaler ces
-/// notes. Le spanner couvre exactement les notes entre `\ottava #1` et
-/// `\ottava #0` (la mesure de 4/4 commence au tick 0, chaque noire vaut 480).
+/// « leaving the sounding pitch unchanged »). Le modèle garde la hauteur
+/// **écrite** (convention de `Note::pitch`) : le lecteur retire le décalage
+/// des notes couvertes et `play` reste vrai, si bien que l'export MIDI
+/// réajoute le décalage et ne transpose rien. Le spanner couvre exactement
+/// les notes entre `\ottava #1` et `\ottava #0` (la mesure de 4/4 commence
+/// au tick 0, chaque noire vaut 480).
 #[test]
 fn ottava_de_lilypond_est_une_convention_d_ecriture() {
     use scoretk_core::model::SpannerType;
@@ -6151,11 +6154,22 @@ fn ottava_de_lilypond_est_une_convention_d_ecriture() {
     assert_eq!(ottavas.len(), 1, "une seule portée d'ottava");
     let ottava = ottavas[0];
     assert!(
-        !ottava.play,
-        "le MIDI LilyPond ne transpose pas sous \\ottava"
+        ottava.play,
+        "le décalage retiré de la hauteur écrite doit être réajouté au rendu"
     );
     assert_eq!(ottava.start.tick.ticks(1920), 480, "début sur d4");
     assert_eq!(ottava.end.tick.ticks(1920), 1440, "fin après e4");
+    // Hauteurs écrites : ré 3 (50) et mi 3 (52) sous l'`8va`, do 4 et fa 4
+    // autour.
+    assert_eq!(
+        score
+            .notes
+            .iter()
+            .map(|note| note.pitch)
+            .collect::<Vec<_>>(),
+        vec![60, 50, 52, 65],
+        "la hauteur stockée est la hauteur écrite"
+    );
 }
 
 /// Notation Reference §22.2.2 : `\tag` marque une expression, `\keepWithTag`
@@ -7545,13 +7559,30 @@ fn transposition_sur_une_seule_portee_dun_groupe() {
 
 /// `\ottava #1` ne transpose pas les hauteurs MIDI : LilyPond 2.26 joue
 /// do4/ré4/mi4/fa4/sol4, l'ottava ne change que la notation (`make-ottava-set`,
-/// `scm/music-functions.scm`, `lily/ottava-bracket.cc`).
+/// `scm/music-functions.scm`, `lily/ottava-bracket.cc`). Le modèle garde la
+/// hauteur **écrite** (`Note::pitch`) et `play` reste vrai : l'export MIDI
+/// réajoute le décalage (`pitch_offsets`), si bien que le MIDI reste
+/// do4/ré4/mi4/fa4/sol4.
 #[test]
 fn ottava_ne_change_pas_les_hauteurs_midi() {
     let score =
         read_lilypond("\\score { \\new Staff { c'4 \\ottava #1 d'4 e'4 f'4 \\ottava #0 g'4 } }")
             .expect("lecture");
-    assert_eq!(hauteurs(&score), vec![60, 62, 64, 65, 67]);
+    let octets = scoretk_midi_export::write_midi(&score).expect("écriture MIDI");
+    let smf = midly::Smf::parse(&octets).expect("SMF valide");
+    let jouees: Vec<u8> = smf
+        .tracks
+        .iter()
+        .flat_map(|piste| piste.iter())
+        .filter_map(|evenement| match evenement.kind {
+            midly::TrackEventKind::Midi {
+                message: midly::MidiMessage::NoteOn { key, vel },
+                ..
+            } if vel > 0 => Some(u8::from(key)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(jouees, vec![60, 62, 64, 65, 67]);
 }
 /// La musique qui suit `<< … \\ … >>` continue avec la durée par défaut
 /// posée par la **dernière** branche (`lily/music-sequence.cc`,
