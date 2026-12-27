@@ -1195,7 +1195,10 @@ output about a third smaller.
   the *written* pitch. LilyPond's `\ottava` is display-only, so those notes
   are played an octave low. Fixing it would require changing the model↔`.ly`
   octave convention for every ottava and risks round-trip regressions; left
-  as a documented one-file difference.
+  as a documented one-file difference. *(Since fixed: the model↔`.ly`
+  convention now follows MuseScore — the reader stores the written pitch
+  under a playing spanner, the writer adds the shift to the `.ly` spelling —
+  and the corpus `.ly` fixtures must be regenerated.)*
 - **Glissando** — MuseScore's reference MIDI renders glissandi as chromatic
   runs, LilyPond's MIDI does not. Both converters lose those notes against
   the reference: an oracle artefact, not a scoretk defect.
@@ -2328,7 +2331,7 @@ matches (96.21 %, same as musicxml2ly), with no change on the other sampled
 
 | Cause | Notes (lot) | Verdict |
 | --- | ---: | --- |
-| Ottava playback | 19 (corpus, 4 files) | **Not fixable with `\ottava`.** Notation Reference §1.3.3 states it leaves the sounding pitch unchanged; a minimal `.ly` compiled with LilyPond 2.26 confirms `f4` under `\ottava 1` still plays MIDI 65. Reproducing MuseScore's shift would require writing sounding pitches or composing `\transposition`, breaking the `.ly` ↔ model octave convention (§13). A placement fix was tried and retracted: it changed four snapshots for zero N2 gain. |
+| Ottava playback | 19 (corpus, 4 files) | **Fixed since.** The model now stores the written pitch under a playing spanner and the writer spells the sounding pitch under `\ottava`, so the notes sound at MuseScore's pitch. Original verdict: not fixable without breaking the `.ly` ↔ model octave convention (§13); the convention has since been aligned with MuseScore. A placement fix was tried and retracted: it changed four snapshots for zero N2 gain. |
 | `03_05_Enfants`, `Lassus_In_pace`, two snippets | 103 (`.ly`) | 0.64 point of that lot; model dumps show the first diverging attack is already wrong in the MusicXML export for `Lassus` (pitch 64 absent at tick 30), i.e. a reader-side model, and the other case is a single wrong written pitch under a multi-score `\transpose`. Both below the actionable threshold for this crate. |
 | `La_foule`, accordion octave coupling | 821 (`.mscz`) | 0.30 point on that lot; MuseScore reference artefacts (playback coupling, §13) plus one wrong written pitch under invisible elements. |
 
@@ -2404,8 +2407,9 @@ musicxml` against the same reference MIDI, using the oracle's Q16 grid.
   per `Minuit chrétien` part and ~130 in `JMHaydn`. Not a writer defect.
 - **`\ottava` playback**: `\ottava 1` leaves MIDI unchanged (verified: `f4`
   still plays 65), Notation Reference §1.3.3 « leaving the sounding pitch
-  unchanged ». MuseScore's reference does shift; unfixable in the writer
-  without changing the model↔`.ly` octave convention.
+  unchanged ». MuseScore's reference does shift; the writer now spells the
+  sounding pitch under `\ottava` (the model keeps the written pitch), which
+  reproduces the shift.
 - **Repeat unfolding of `.ly` references**: the writing oracle injects
   `\unfoldRepeats` into both candidates but the reference MIDI of a `.ly`
   source is LilyPond's plain `\midi`. Minimal compile: `\repeat volta 2 {
@@ -3254,7 +3258,12 @@ MuseScore, `ExportMusicXml::ottava`). L'oracle comparait cette hauteur écrite
 telle quelle au MIDI : tous les fichiers avec ottava perdaient leurs notes.
 `ly_notes.py::read_xml` applique désormais `<octave-shift>` (`up`/`down`/
 `stop`, tailles 8 et 15) à la hauteur jouée, comme le fait un lecteur
-MusicXML ; l'autotest de l'oracle couvre le cas.
+MusicXML ; l'autotest de l'oracle couvre le cas. *(Compensation retirée
+depuis : le modèle stocke la hauteur écrite sous ottava et l'export
+MusicXML écrit la hauteur jouée dans `<pitch>` — plus aucune correction n'est
+nécessaire à la lecture, `ly_notes.py::read_xml` lit le `<pitch>` tel quel et
+son autotest couvre le cas ; le sonde `test_octave_shift.py`, qui testait
+l'ancienne compensation, reste à adapter.)*
 
 Mesure complète du lot `mut` avec l'ancien binaire (pour isoler l'effet de
 l'oracle) : 55 fichiers gagnent (jusqu'à +250 N2 sur `biga.ly`, +137 sur
@@ -4302,11 +4311,11 @@ file, but its playback places the notes at 1.635/1.693 where the following
 note starts at 2.0; MusicXML has no after-grace event, and the oracle's
 `<grace>` pairing attaches them to the following note, so this cannot be
 fixed in the reader without turning the graces into ordinary notes. `\ottava`
-is not a cause: the reader writes the written pitch plus `<octave-shift>`, and
-the oracle applies that shift to obtain the played pitch (probe: LilyPond MIDI
-keeps C4 under `\ottava 1`). `\partcombine` is 77 files in total but 70 are
-exact; only 7 are non-exact, far below the two causes, so its MIDI behaviour
-was not ported.
+is not a cause: the export writes the played pitch in `<pitch>` (plus the
+`<octave-shift>` direction) and the oracle reads `<pitch>` as such (probe:
+LilyPond MIDI keeps C4 under `\ottava 1`). `\partcombine` is 77 files in
+total but 70 are exact; only 7 are non-exact, far below the two causes, so
+its MIDI behaviour was not ported.
 
 ### Review fixes (2026-11-22): `attack`, fractions, `\octaveCheck`, alternatives
 
