@@ -281,13 +281,13 @@ fn liaison_dans_laccord_meme_mesure() {
 
     // Cas non concerné : les autres spanners restent au niveau de la voix
     // (`!s->isSlur()`), sans changer d'un octet de place. Les liaisons de
-    // prolongation (`Tie`) restent, elles, dans les notes.
+    // prolongation (`Tie`) et les glissandos restent, eux, dans les notes.
     let arbre = dom(&ecrit);
     let mut toutes = Vec::new();
     collecter_moities(&arbre, &mut toutes);
     for moitie in toutes {
         match moitie.kind.as_str() {
-            "Slur" | "Tie" => {}
+            "Slur" | "Tie" | "Glissando" => {}
             _ => assert_eq!(
                 moitie.conteneur, "voice",
                 "seules les liaisons d'expression entrent dans les accords"

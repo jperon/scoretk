@@ -39,7 +39,7 @@ use scoretk_core::model::{
 
 use crate::names;
 use crate::text::{fraction, markup, number};
-use crate::write::connectorinfowriter::write_spanner_half;
+use crate::write::connectorinfowriter::{half_in_note, write_spanner_half};
 use crate::write::context::{Half, WriteContext};
 use crate::xmlwriter::XmlWriter;
 
@@ -66,11 +66,12 @@ pub(crate) fn write_item(xml: &mut XmlWriter, item: &SegmentItem, track: Track) 
 /// (`MeasureRead::readVoice` les rattache à l'accord suivant) : ils sont donc
 /// écrits avant lui, sans avancer le tick.
 ///
-/// `halves` sont les moitiés de liaisons d'expression ancrées à cet accord ou
-/// à ce silence : elles s'écrivent à l'intérieur de l'élément, après la
-/// durée et avant les notes, comme `TWrite::writeProperties(const ChordRest*)`
+/// `halves` sont les moitiés de spanners ancrées à cet accord ou à ce
+/// silence : les liaisons d'expression s'écrivent à l'intérieur de
+/// l'élément, après la durée et avant les notes, comme
+/// `TWrite::writeProperties(const ChordRest*)`
 /// (`write/twrite.cpp:1135-1155`) — MuseScore 4.7.4 perd une liaison écrite
-/// au niveau de la `<voice>`.
+/// au niveau de la `<voice>` — et les glissandos dans la note d'ancrage.
 pub(crate) fn write_chord_rest(
     xml: &mut XmlWriter,
     ctx: &WriteContext<'_>,
@@ -100,10 +101,19 @@ pub(crate) fn write_chord_rest(
         if chord.small {
             xml.tag("small", "1");
         }
-        for half in halves {
-            write_spanner_half(xml, half, ctx.score);
+        // Les liaisons d'expression restent dans l'accord ; les glissandos
+        // vont dans la note d'ancrage (`writeProperties(const Note*)`,
+        // `write/twrite.cpp:2384-2390`). Un accord sans note ne peut pas
+        // ancrer un glissando : sa moitié reste dans l'accord, sans perte.
+        let mut note_halves: Vec<&Half<'_>> = Vec::new();
+        for half in halves.iter().copied() {
+            if half_in_note(half) && !chord.notes.is_empty() {
+                note_halves.push(half);
+            } else {
+                write_spanner_half(xml, half, ctx.score);
+            }
         }
-        write_chord_contents(xml, ctx, chord_rest, chord, tick, track);
+        write_chord_contents(xml, ctx, chord_rest, chord, tick, track, &note_halves);
         xml.end_element();
         return;
     }
@@ -123,7 +133,8 @@ pub(crate) fn write_chord_rest(
     write_lyrics(xml, &chord_rest.lyrics);
     // `writeProperties(const ChordRest*)` écrit aussi les liaisons d'expression
     // d'un silence (`write/twrite.cpp:2648`, `TWrite::write(const Rest*)`),
-    // après la durée et avant les `NoteDot`.
+    // après la durée et avant les `NoteDot`. Un silence ne reçoit jamais de
+    // glissando : l'appelant ne l'ancre qu'à un accord pourvu de notes.
     for half in halves {
         write_spanner_half(xml, half, ctx.score);
     }
@@ -162,7 +173,7 @@ fn write_grace_chord(
     if grace.chord.engraving.stem != StemDirection::Auto {
         xml.tag("StemDirection", stem_name(grace.chord.engraving.stem));
     }
-    write_chord_contents(xml, ctx, parent, &grace.chord, tick, track);
+    write_chord_contents(xml, ctx, parent, &grace.chord, tick, track, &[]);
     xml.end_element();
 }
 
@@ -184,6 +195,9 @@ fn write_duration(xml: &mut XmlWriter, duration: &Duration) {
 }
 
 /// Écrit le contenu d'un accord : notes, notations et paroles.
+///
+/// `note_halves` sont les moitiés de glissando ancrées à cet accord : elles
+/// s'écrivent dans la note d'ancrage.
 fn write_chord_contents(
     xml: &mut XmlWriter,
     ctx: &WriteContext<'_>,
@@ -191,9 +205,24 @@ fn write_chord_contents(
     chord: &Chord,
     tick: Tick,
     track: Track,
+    note_halves: &[&Half<'_>],
 ) {
+    // La note d'ancrage d'un glissando est celle que désigne le modèle quand
+    // l'accord n'en porte qu'une, sinon la plus haute de l'accord
+    // (`Glissando::guessInitialNote`, `dom/glissando.cpp:263-275` : la note
+    // supérieure de l'accord de l'instrument).
+    let host = chord
+        .notes
+        .iter()
+        .copied()
+        .max_by_key(|note| ctx.score.note(*note).pitch);
     for note in &chord.notes {
-        write_note(xml, ctx, ctx.score.note(*note), tick, track);
+        let halves: &[&Half<'_>] = if Some(*note) == host {
+            note_halves
+        } else {
+            &[]
+        };
+        write_note(xml, ctx, ctx.score.note(*note), tick, track, halves);
     }
     if let Some(tremolo) = chord.tremolo {
         write_tremolo(xml, tremolo);
@@ -216,7 +245,20 @@ fn write_chord_contents(
 }
 
 /// Écrit une note et ses notations.
-fn write_note(xml: &mut XmlWriter, ctx: &WriteContext<'_>, note: &Note, tick: Tick, track: Track) {
+///
+/// `halves` sont les moitiés de glissando ancrées à cette note : elles
+/// s'écrivent à l'intérieur, après les liaisons de prolongation et les
+/// hauteurs, comme `TWrite::writeProperties(const Note*)`
+/// (`write/twrite.cpp:2384-2390`) : d'abord celles qui partent de la note
+/// (`spannerFor`), puis celles qui y arrivent (`spannerBack`).
+fn write_note(
+    xml: &mut XmlWriter,
+    ctx: &WriteContext<'_>,
+    note: &Note,
+    tick: Tick,
+    track: Track,
+    halves: &[&Half<'_>],
+) {
     xml.start_element("Note", &[]);
     if let Some(accidental) = &note.accidental {
         xml.start_element("Accidental", &[]);
@@ -307,6 +349,16 @@ fn write_note(xml: &mut XmlWriter, ctx: &WriteContext<'_>, note: &Note, tick: Ti
             (true, ctx.note_grace_index(end)),
             (note.tie_up, note.tie_forward_visible),
         );
+    }
+    // `TWrite::writeProperties(const Note*)` (`write/twrite.cpp:2384-2390`) :
+    // les glissandos qui partent de cette note (`spannerFor`), puis ceux qui
+    // y arrivent (`spannerBack`). MuseScore 4.7.4 perd un glissando écrit au
+    // niveau de la `<voice>`.
+    for half in halves.iter().filter(|half| half.start) {
+        write_spanner_half(xml, half, ctx.score);
+    }
+    for half in halves.iter().filter(|half| !half.start) {
+        write_spanner_half(xml, half, ctx.score);
     }
     xml.end_element();
 }

@@ -34,7 +34,7 @@ use scoretk_core::model::{
 };
 
 use crate::text::fraction;
-use crate::write::connectorinfowriter::{half_in_chord_rest, write_spanner_half};
+use crate::write::connectorinfowriter::{half_in_chord_rest, half_in_note, write_spanner_half};
 use crate::write::context::{Half, WriteContext};
 use crate::write::twrite::{
     placement_name, write_annotation, write_bar_line, write_chord_rest, write_item, write_tuplet,
@@ -313,12 +313,25 @@ fn write_voice(
         write_position(xml, tick, &mut cursor);
         // Les moitiés de liaisons d'expression s'écrivent dans l'accord ou le
         // silence de leur extrémité (`TWrite::writeProperties(const ChordRest*)`,
-        // `write/twrite.cpp:1135-1155`), pas au niveau de la voix ; une
-        // extrémité sans accord ni silence à son tick y reste cependant, pour
-        // ne perdre aucun spanner. Les autres types ne changent pas de place.
+        // `write/twrite.cpp:1135-1155`), celles de glissando dans la note
+        // d'ancrage (`TWrite::writeProperties(const Note*)`,
+        // `write/twrite.cpp:2384-2390`), pas au niveau de la voix. Une
+        // extrémité sans accord, silence ou note à son tick y reste
+        // cependant, pour ne perdre aucun spanner ; les autres types ne
+        // changent pas de place.
         let mut chord_halves: Vec<&Half<'_>> = Vec::new();
+        let host = group
+            .chords
+            .first()
+            .and_then(|chord_rest| chord_rest.chord_ref())
+            .filter(|chord| !chord.notes.is_empty());
         for half in group.halves {
-            if half_in_chord_rest(half) && !group.chords.is_empty() {
+            let inline = if half_in_chord_rest(half) {
+                !group.chords.is_empty()
+            } else {
+                half_in_note(half) && host.is_some()
+            };
+            if inline {
                 chord_halves.push(half);
             } else {
                 write_spanner_half(xml, half, ctx.score);

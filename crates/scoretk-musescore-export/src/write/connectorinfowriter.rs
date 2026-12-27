@@ -51,6 +51,17 @@ pub(crate) fn half_in_chord_rest(half: &Half<'_>) -> bool {
     matches!(half.spanner.kind, SpannerType::Slur)
 }
 
+/// Vrai si la moitié s'écrit à l'intérieur de la note d'ancrage de son
+/// extrémité.
+///
+/// Port de `TWrite::writeProperties(const Note*)`
+/// (`write/twrite.cpp:2384-2390`) : les glissandos (`spannerFor()` puis
+/// `spannerBack()`, ancre NOTE) s'écrivent dans la note de départ puis dans
+/// celle d'arrivée, comme dans `tests/corpus/v4/copypaste_parts.mscx:402-428`.
+pub(crate) fn half_in_note(half: &Half<'_>) -> bool {
+    matches!(half.spanner.kind, SpannerType::Glissando)
+}
+
 /// Écrit une moitié de spanner.
 pub(crate) fn write_spanner_half(
     xml: &mut XmlWriter,
