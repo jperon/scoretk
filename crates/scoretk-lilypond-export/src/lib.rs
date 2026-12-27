@@ -81,6 +81,7 @@ mod chord;
 mod duration;
 mod event;
 mod gregorian;
+mod ottava;
 mod pitch;
 mod spanners;
 mod structure;

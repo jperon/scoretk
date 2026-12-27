@@ -31,9 +31,9 @@ staffOneVoiceOne = \fixed c' {
   e4 \< e4 e4 e4 \! |
   c4 \sustainOn \=5( d4 e4 f4 \=5) |
   c4 \sustainOff \sustainOn \=6( d4 e4 f4 \=6) |
-  \ottava 1 f4 \sustainOff f4 f4 f4 |
-  \ottava 0 \once \override OttavaBracket.transparent = ##t \ottava 1 f4 f4 f4
-  f4 |
+  \ottava 1 f'4 \sustainOff f'4 f'4 f'4 |
+  \ottava 0 \once \override OttavaBracket.transparent = ##t \ottava 1 f'4 f'4
+  f'4 f'4 |
   \break
   \ottava 0 c4 \glissando a4 c4 \glissando a4 |
   <c e g>4\arpeggio <c e g>4\arpeggio r4 a4~-4 |

@@ -72,6 +72,7 @@ mod include;
 mod lexer;
 mod line_geometry;
 mod modes;
+mod ottava;
 mod parallel;
 mod parser;
 mod partcombine;

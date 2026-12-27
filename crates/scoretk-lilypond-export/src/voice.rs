@@ -632,23 +632,27 @@ pub(crate) fn render_body(
                 let entry = &items[index];
                 let bare_measure_rest =
                     measure_plan[measure_index].set && entry.chord_rest.is_full_measure_rest();
+                // Le `.ly` épelle la hauteur **sonnante** sous `\ottava`
+                // (Notation Reference §1.3.3) : son décalage est ajouté à la
+                // hauteur écrite du modèle. `pitch_name` calcule
+                // `écrit = pitch − transposition`, le retrancher du paramètre
+                // l'ajoute donc à l'orthographe (`chord::render`).
+                let ottava = crate::ottava::shift_at(score, StaffId::from_index(staff), entry.tick);
+                let transposition =
+                    crate::pitch::written_transposition(transpose_at(score, staff, entry.tick))
+                        - ottava;
                 let mut token = if suppress_tremolo || body.is_some() || bare_measure_rest {
                     chord::render_inner(
                         score,
                         entry.chord_rest,
                         measure.len,
-                        crate::pitch::written_transposition(transpose_at(score, staff, entry.tick)),
+                        transposition,
                         suppress_tremolo,
                         body,
                         bare_measure_rest,
                     )
                 } else {
-                    chord::render(
-                        score,
-                        entry.chord_rest,
-                        measure.len,
-                        crate::pitch::written_transposition(transpose_at(score, staff, entry.tick)),
-                    )
+                    chord::render(score, entry.chord_rest, measure.len, transposition)
                 };
                 for event in &post_by_item[index] {
                     if !token.is_empty() {
