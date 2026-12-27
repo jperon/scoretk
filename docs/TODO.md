@@ -50,6 +50,10 @@ process).
     MuseScore; the `.ly` writer puts every fingering after the chord instead of
     after its own note (`scoretk-lilypond-export/src/chord.rs`);
   - [ ] phrasing slurs `\( … \)`: lost by the reader;
+  - [ ] review, test and merge the agent branches `gliss2` (glissando reader)
+    and `soufflets` (hairpins), then remove their worktrees;
+  - [ ] ship the sign fixes (articulations, fermatas, fingerings, slurs,
+    ottavas) to cantus, score.koplugin and sile-lilypond;
   - [ ] glissandos: not drawn from a `.ly`: `apply_post` (`events.rs`) emits
     the `Glissando` before its chord, so `place_spanners` (`builder.rs`) closes
     it on the chord it starts from; the zigzag style is lost;
