@@ -50,9 +50,9 @@ process).
     MuseScore; the `.ly` writer puts every fingering after the chord instead of
     after its own note (`scoretk-lilypond-export/src/chord.rs`);
   - [ ] phrasing slurs `\( … \)`: lost by the reader;
-  - [ ] glissandos: not drawn, and the `.mscx` has an empty `<location/>`
-    outside the notes (it must sit in the start and end `<Note>`, as in
-    `tests/corpus/v4/copypaste_parts.mscx`); the zigzag style is lost;
+  - [ ] glissandos: not drawn from a `.ly`: `apply_post` (`events.rs`) emits
+    the `Glissando` before its chord, so `place_spanners` (`builder.rs`) closes
+    it on the chord it starts from; the zigzag style is lost;
   - [ ] `\ottava`: notes drawn one octave (or two) too far, the model expects
     the written pitch but the reader stores the sounding one with
     `play = false`. Fix the reader, the `.ly` writer (inverse shift) and the
