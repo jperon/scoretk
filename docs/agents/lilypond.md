@@ -3261,9 +3261,8 @@ telle quelle au MIDI : tous les fichiers avec ottava perdaient leurs notes.
 MusicXML ; l'autotest de l'oracle couvre le cas. *(Compensation retirée
 depuis : le modèle stocke la hauteur écrite sous ottava et l'export
 MusicXML écrit la hauteur jouée dans `<pitch>` — plus aucune correction n'est
-nécessaire à la lecture, `ly_notes.py::read_xml` lit le `<pitch>` tel quel et
-son autotest couvre le cas ; le sonde `test_octave_shift.py`, qui testait
-l'ancienne compensation, reste à adapter.)*
+nécessaire à la lecture, `ly_notes.py::read_xml` lit le `<pitch>` tel quel ;
+son autotest et `test_octave_shift.py` couvrent le cas.)*
 
 Mesure complète du lot `mut` avec l'ancien binaire (pour isoler l'effet de
 l'oracle) : 55 fichiers gagnent (jusqu'à +250 N2 sur `biga.ly`, +137 sur

@@ -15,9 +15,8 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-# `size` de `<octave-shift>` est un attribut (`musicxml-4.0.xsd:3925-3931`,
-# défaut 8) : une 15ma doit décaler la hauteur jouée de deux octaves, pas
-# d'une. `ottava.ly` et `ottavation-markups.ly` en dépendent.
+# Le `<pitch>` de MusicXML est déjà la hauteur jouée : `<octave-shift>`, quelle
+# que soit sa taille, ne doit pas la décaler (`exportmusicxml.cpp:1675-1691`).
 
 import os
 import tempfile
@@ -45,9 +44,8 @@ def test_octave_shift_size_15():
     try:
         with open(path, "w", encoding="utf-8") as fichier:
             fichier.write(DOCUMENT)
-        # A7 = 105 ; la 15ma écrite au-dessus se lit `down` (le `<pitch>` est
-        # la hauteur écrite, la hauteur jouée est deux octaves plus bas).
-        assert read_xml(path) == [(81, 0.0, 1.0, 0)], read_xml(path)
+        # A7 = 105, hauteur jouée, sans compensation de la 15ma.
+        assert read_xml(path) == [(105, 0.0, 1.0, 0)], read_xml(path)
     finally:
         os.unlink(path)
 
