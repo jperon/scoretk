@@ -201,9 +201,13 @@ def read_xml(
     (``<tie type="stop"/>``) ne sont pas des attaques et sont écartées, mais
     elles occupent leur durée sur le curseur. La transposition
     ``<chromatic>``/``<octave-change>`` est appliquée aux hauteurs, comme dans
-    l'oracle historique. Enfin, les notes non accordées (``<unpitched>``) des
-    batteries sont lues comme des hauteurs MIDI : voir le chapitre dédié du
-    ``README.md`` pour la convention de comparaison des percussions.
+    l'oracle historique. Le ``<octave-shift>`` d'une ottava, lui, n'est **pas**
+    compensé : le ``<pitch>`` de l'export comparé (celui de scoretk, portage
+    de MuseScore) est déjà la hauteur *jouée* — ``pitch2xml`` écrit
+    ``ppitch - pitch`` en octaves (``exportmusicxml.cpp:1675-1691``). Enfin,
+    les notes non accordées (``<unpitched>``) des batteries sont lues comme des
+    hauteurs MIDI : voir le chapitre dédié du ``README.md`` pour la convention
+    de comparaison des percussions.
     """
     racine = ET.parse(path).getroot()
     notes: list[tuple[int, float, float, int]] = []
@@ -222,17 +226,6 @@ def read_xml(
     for numero_part, part in enumerate(racine.findall("part")):
         divisions = 1
         transposition = 0
-        octave_shifts: dict[str, int] = {}
-        # `<octave-shift>` est un événement de direction : il vaut à partir de
-        # sa position dans la mesure, pas à partir de sa position dans l'ordre
-        # du document. L'écrivain émet la direction dans le flux de la voix qui
-        # la porte ; une voix écrite plus loin (après un `<backup>`) peut avoir
-        # des notes antérieures à la direction (Sa_Taille : la fin de
-        # l'ottava, écrite après la voix 1, ne doit pas annuler le décalage des
-        # notes de la voix 3 du même tick). On collecte (tick, portée, valeur)
-        # et on applique après lecture, par tick.
-        octave_events: list[tuple[float, str, int]] = []
-        debut_notes_part = len(notes)
         curseur = 0.0             # position courante de la partie, en noires
         debut_mesure = 0.0        # attache de la mesure en cours
         extension = 0.0           # extension maximale de la mesure en cours
@@ -252,31 +245,6 @@ def read_xml(
                         chromatique = t.findtext("chromatic", "0")
                         octave = t.findtext("octave-change", "0")
                         transposition = int(float(chromatique)) + 12 * int(float(octave))
-                    continue
-                if elem.tag == "direction":
-                    # `<octave-shift>` porte sur la hauteur *jouée* de la
-                    # portée indiquée par `<staff>` : un changement sur la
-                    # portée 1 ne doit pas décaler la portée 2 du même part.
-                    staff = elem.findtext("staff", "1")
-                    for type_element in elem.findall("direction-type"):
-                        shift = type_element.find("octave-shift")
-                        if shift is None:
-                            continue
-                        # `size` est un attribut de `<octave-shift>`
-                        # (`musicxml-4.0.xsd:3925-3931`, défaut 8) : le lire
-                        # comme un élément enfant ramenait 15ma à 12.
-                        size = shift.get("size", "8")
-                        amount = 24 if size == "15" else 12
-                        kind = shift.get("type")
-                        courant = octave_shifts.get(staff, 0)
-                        if kind == "down":
-                            courant -= amount
-                        elif kind == "up":
-                            courant += amount
-                        elif kind == "stop":
-                            courant = 0
-                        octave_shifts[staff] = courant
-                        octave_events.append((curseur, staff, courant))
                     continue
                 if elem.tag in ("backup", "forward"):
                     valeur = elem.findtext("duration")
@@ -381,10 +349,6 @@ def read_xml(
                 rangs.append(0)
                 if est_grace:
                     attente.setdefault(cle_voix, []).append(len(notes) - 1)
-        # Chaque partie a ses propres directions : les appliquer à ses notes
-        # avant de passer à la suivante (les variables du début de boucle sont
-        # réinitialisées à chaque partie).
-        _appliquer_octave(notes, meta, debut_notes_part, octave_events)
     for file in attente.values():
         total = len(file)
         for position, indice in enumerate(file):
@@ -392,42 +356,6 @@ def read_xml(
     if merge_unisons:
         return _fusionner_unissons(notes, meta, rangs)
     return notes
-
-
-def _appliquer_octave(
-    notes: list[tuple], meta: list[tuple], debut: int,
-    evenements: list[tuple[float, str, int]],
-) -> None:
-    """Applique les `<octave-shift>` par tick, pas dans l'ordre du document.
-
-    Une direction vaut à partir de sa position dans la mesure
-    (MusicXML, `<direction>`) ; l'écrivain l'émet dans le flux de la voix qui
-    la porte, si bien que les notes d'une autre voix écrites après un
-    `<backup>` peuvent la précéder dans le document tout en étant avant elle
-    dans le temps. On prend donc, pour chaque note, le dernier événement de sa
-    portée dont le tick est antérieur ou égal à son attaque.
-    """
-    if not evenements:
-        return
-    par_portee: dict[str, list[tuple[float, int]]] = {}
-    for tick, staff, valeur in evenements:
-        par_portee.setdefault(staff, []).append((tick, valeur))
-    for liste in par_portee.values():
-        liste.sort(key=lambda evenement: evenement[0])
-    for index in range(debut, len(notes)):
-        note = notes[index]
-        if index >= len(meta):
-            continue
-        portee = meta[index][1]
-        attaque = note[1]
-        valeur = 0
-        for tick, candidate in par_portee.get(portee, ()):
-            if tick <= attaque + 1e-9:
-                valeur = candidate
-            else:
-                break
-        if valeur:
-            notes[index] = (note[0] + valeur, *note[1:])
 
 
 def _fusionner_unissons(
@@ -940,8 +868,10 @@ def selftest() -> None:
         # `<type>`, sa durée écrite vaut donc 0.
         assert lire_graces(lu_graces) == [(61, 2.0, False, 0.0, 0)]
 
-        # `<octave-shift>` : l'écriture est décalée d'une octave, la hauteur
-        # jouée (comparée au MIDI) ne l'est pas.
+        # `<octave-shift>` : le `<pitch>` de l'export comparé (portage de
+        # MuseScore, `pitch2xml` écrit `ppitch - pitch` en octaves,
+        # `exportmusicxml.cpp:1675-1691`) est déjà la hauteur jouée. La
+        # direction ne doit être ni compensée ni perturbatrice : D5 reste 74.
         ottava = """<score-partwise version="4.0"><part id="P1"><measure number="1">
           <attributes><divisions>1</divisions></attributes>
           <direction><direction-type><octave-shift type="down" size="8"/>
@@ -956,7 +886,7 @@ def selftest() -> None:
         p2 = os.path.join(tmp, "ottava.musicxml")
         with open(p2, "w", encoding="utf-8") as f:
             f.write(ottava)
-        assert read_xml(p2) == [(62, 0.0, 1.0, 0), (67, 1.0, 1.0, 0)]
+        assert read_xml(p2) == [(74, 0.0, 1.0, 0), (67, 1.0, 1.0, 0)]
 
         # Quantification : une attaque à un demi-pas de la grille doit être
         # insensible au bruit flottant des sommes de durées MusicXML. Le
@@ -971,8 +901,9 @@ def selftest() -> None:
         relevant = compare(att, lu)
         assert relevant["exact"] and relevant["n1"] == 5 and relevant["n2"] == 5
 
-        # `<octave-shift>` par portée : un décalage sur la portée 1 ne doit
-        # pas atteindre la portée 2 du même part (piano, Czerny).
+        # Une direction `<octave-shift>` (portée 1) est simplement écartée :
+        # les `<pitch>` sont déjà les hauteurs jouées, et les deux portées du
+        # part gardent leurs hauteurs (C6 puis C5, piano).
         deux_portees = """<score-partwise version="4.0"><part id="P1"><measure number="1">
           <attributes><divisions>1</divisions></attributes>
           <direction><direction-type><octave-shift type="down" size="8"/>
@@ -985,13 +916,11 @@ def selftest() -> None:
         </measure></part></score-partwise>"""
         with open(p, "w", encoding="utf-8") as f:
             f.write(deux_portees)
-        assert read_xml(p) == [(72, 0.0, 1.0, 0), (72, 0.0, 1.0, 0)], read_xml(p)
+        assert read_xml(p) == [(84, 0.0, 1.0, 0), (72, 0.0, 1.0, 0)], read_xml(p)
 
-        # `<octave-shift>` est une direction datée : l'écrivain l'émet dans le
-        # flux de la voix qui la porte, si bien que les notes d'une voix écrite
-        # après un `<backup>` peuvent la précéder dans le document tout en
-        # étant avant elle dans le temps (Sa_Taille). Elles gardent le
-        # décalage de leur tick.
+        # Une direction au milieu du flux ne déplace pas le curseur : les
+        # notes d'une voix écrite après un `<backup>` (Sa_Taille) gardent
+        # l'attaque de leur tick, les hauteurs restent celles écrites.
         ordre = """<score-partwise version="4.0"><part id="P1"><measure number="1">
           <attributes><divisions>1</divisions></attributes>
           <direction><direction-type><octave-shift type="down" size="8"/>
@@ -1006,7 +935,7 @@ def selftest() -> None:
         </measure></part></score-partwise>"""
         with open(p, "w", encoding="utf-8") as f:
             f.write(ordre)
-        assert read_xml(p) == [(72, 0.0, 1.0, 0), (74, 0.0, 1.0, 0)], read_xml(p)
+        assert read_xml(p) == [(84, 0.0, 1.0, 0), (86, 0.0, 1.0, 0)], read_xml(p)
 
         # Correction 1 — grâce absente du candidat : LilyPond la joue dans son
         # MIDI, N1 et N2 doivent chuter. Le relevé précédent l'écartait à tort.
