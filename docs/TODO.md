@@ -53,11 +53,9 @@ process).
   - [ ] glissandos: not drawn from a `.ly`: `apply_post` (`events.rs`) emits
     the `Glissando` before its chord, so `place_spanners` (`builder.rs`) closes
     it on the chord it starts from; the zigzag style is lost;
-  - [ ] `\ottava`: notes drawn one octave (or two) too far, the model expects
-    the written pitch but the reader stores the sounding one with
-    `play = false`. Fix the reader, the `.ly` writer (inverse shift) and the
-    oracle `ly_notes.py::read_xml`, which compensates for the error; the
-    MusicXML pitches are wrong too;
+  - [ ] `.ly` writer: an `\ottava` that lasts to the end of the piece writes
+    `\ottava 0` before the last note instead of after it
+    (`tests/corpus/ly/v4_partExclusion.ly`);
   - [ ] arpeggios: `\arpeggioArrowUp`, `Down` and `Bracket` ignored or wrong;
   - [ ] two-note tremolos: wrong note values and bar count, no bars between the
     notes; `c''8:32` draws three strokes instead of two;
