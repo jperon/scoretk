@@ -27,7 +27,8 @@ staffOneVoiceOne = \fixed c' {
 }
 
 staffTwoVoiceOne = \fixed c' {
-  \clef treble \key c \major \time 3/4 \set Timing.measureLength = #9/8
+  \clef treble \key c \major
+  \time 3/4 \set Timing.measureLength = #(if (ly:version? >= '(2 25 23)) 9/8 (ly:make-moment 9/8))
   R1*9/8 \bar "|."
 }
 

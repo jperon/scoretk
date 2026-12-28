@@ -198,7 +198,7 @@ fn gregorian_lilypond_option_is_additive_and_round_trips() {
     let ly = write(&score, Format::Ly, &options).expect("Gregorian .ly");
     let ly = String::from_utf8(ly).expect("UTF-8");
     assert!(ly.contains("\\new VaticanaVoice"), "{ly}");
-    assert!(ly.contains("\\clef \"vaticana-do3\""), "{ly}");
+    assert!(ly.contains("\\clef \"vaticana-do2\""), "{ly}");
     assert!(ly.contains("\\divisioMinima"), "{ly}");
     assert!(ly.contains("Custos_engraver"), "{ly}");
     assert!(ly.contains("\\lyricsto"), "{ly}");
@@ -211,4 +211,23 @@ fn gregorian_lilypond_option_is_additive_and_round_trips() {
     let gabc = write(&again, Format::Gabc, &Options::default()).expect("GABC export");
     let text = String::from_utf8(gabc).expect("UTF-8");
     assert!(text.contains("(c3)"), "clef lost: {text}");
+}
+
+#[test]
+fn gregorian_lilypond_keeps_every_clef_and_staff_position() {
+    let options = Options {
+        ly_gregorian: true,
+        ..Options::default()
+    };
+    for clef in ["c1", "c2", "c3", "c4", "f1", "f2", "f3", "f4"] {
+        let source = format!("name: Test;\n%%\n({clef}) do(a) la(d) sol(h) fa(m) (::)\n");
+        let score = read(source.as_bytes(), Format::Gabc).expect("GABC import");
+        let ly = write(&score, Format::Ly, &options).expect("Gregorian .ly");
+        let again = scoretk::read_lilypond_with_dialect(&ly, true).expect("Gregorian .ly import");
+        let gabc = write(&again, Format::Gabc, &Options::default()).expect("GABC export");
+        let text = String::from_utf8(gabc).expect("UTF-8");
+        for group in [&format!("({clef})"), "do(a)", "la(d)", "sol(h)", "fa(m"] {
+            assert!(text.contains(group), "{clef}: {group} lost: {text}");
+        }
+    }
 }

@@ -302,8 +302,8 @@ bar lines.
 | `ScoreMetadata` (and credits as fallback) | `\header { title, workTitle, subtitle, movementTitle, movementNumber, workNumber, composer, poet, arranger, copyright, source }`; `workTitle` is written only if the model carries a work title |
 | `Measure.len < nominal_len` (first measure) | `\partial <duration>` |
 | `TimeSig` | `\time n/d` |
-| local `TimeSig` (actual length ≠ displayed measure) | `\time n/d \set Timing.measureLength = #num/den` |
-| irregular `Measure.len` (outside pickup) | `\set Timing.measureLength = #num/den` before the measure, then restoration to the metre in force |
+| local `TimeSig` (actual length ≠ displayed measure) | `\time n/d \set Timing.measureLength = …` (next row) |
+| irregular `Measure.len` (outside pickup) | `\set Timing.measureLength = #(if (ly:version? >= '(2 25 23)) num/den (ly:make-moment num/den))` before the measure (a moment up to 2.25.22, a rational since), then restoration to the metre in force |
 | `KeySig` | `\key <tonic> \major` or `\minor` |
 | `Clef` | `\clef treble`, `bass`, `alto`, `tenor`, `"treble_8"`, `varbaritone`, `percussion`… |
 | `Staff.default_clef` without a `Clef` at the head of the first measure | `\clef …` at the start of voice 0; `read4xx` does not materialise a `HeaderClef` segment, unlike `read302` |
@@ -565,7 +565,9 @@ not of reader regressions.
   imposes the measure's actual length; a staff in 3/4 within a
   measure of 9/8 is therefore not re-engraved as three 3/4 measures. Irregular
   measures without a local `<TimeSig>` (3/4 under an inherited 4/4) likewise receive a
-  temporary `measureLength`, restored at the next regular measure.
+  temporary `measureLength`, restored at the next regular measure. The output
+  compiles as is; `convert-ly` renames the property to
+  `measureLengthAsMoment` without adapting its value.
 - **Cross-staff chords** (`Chord.staff_move`): not rendered, the note stays on its
   staff.
 - **Untuned percussion and micro-intervals**: the model does not yet carry
@@ -11357,6 +11359,16 @@ Reference §17.4 (`VaticanaVoice`, `\clef "vaticana-doN"`, `\[ … \]`,
 `\new VaticanaLyrics \lyricsto "cantus" { "syllable" _ -- … }` (§2.1.2): one
 quoted token per syllable, including `""` for a silent group, and `--` for
 word continuation. The only `\header` field is the native `title`.
+
+LilyPond numbers the Vatican clefs from the second line up
+(`scm/parser-clef.scm`): GABC `c4` is `vaticana-do3` and `f3` is
+`vaticana-fa2`. `c1`, `f1` and `f4` have no LilyPond name, so the writer
+defines `vaticana-do0`, `vaticana-fa0` and `vaticana-fa3` with
+`add-new-clef`. The clef line carries `c'` under a do clef and `f` under a fa
+clef. `gregorian.ly` is included only before 2.25.5, where the chant commands
+became predefined.
+
+The flat of a `cb3`-style clef is not written: such a clef comes back as `c3`.
 
 Source spacing characters, bracketed attributes, custos spelling and `alt:`
 text have no Vatican command. They are **not carried**: writing them as

@@ -46,7 +46,7 @@ use scoretk_core::model::{
 };
 
 use crate::chord;
-use crate::duration::{length_token, measure_rest_token};
+use crate::duration::{length_token, measure_length_command, measure_rest_token};
 use crate::event::{before, Event};
 use crate::structure::{self, StructToken, Structure};
 use crate::text;
@@ -159,11 +159,8 @@ pub(crate) fn render_body(
                             && time.measure_len() != measure.len
                             && measure.len.is_positive()
                         {
-                            command.push_str(&format!(
-                                " \\set Timing.measureLength = #{}/{}",
-                                measure.len.numerator(),
-                                measure.len.denominator()
-                            ));
+                            command.push(' ');
+                            command.push_str(&measure_length_command(measure.len));
                         }
                         if let Some(style) = time_style_command(time, &mut numeric_time) {
                             command.insert_str(0, style);
@@ -254,11 +251,7 @@ pub(crate) fn render_body(
                 pre_by_measure[measure_index].push(Event::new(
                     measure.start_tick,
                     before::MEASURE_LENGTH,
-                    format!(
-                        "\\set Timing.measureLength = #{}/{}",
-                        measure.len.numerator(),
-                        measure.len.denominator()
-                    ),
+                    measure_length_command(measure.len),
                 ));
             }
         }

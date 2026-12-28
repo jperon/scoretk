@@ -46,11 +46,21 @@ pub(crate) fn render(score: &Score, gregorian: &Gregorian, version: &str) -> Str
     let mut out = String::new();
     let _ = writeln!(out, "\\version \"{version}\"");
     out.push_str("\\language \"english\"\n\n");
+    let clef = gregorian.clefs.first().map(String::as_str).unwrap_or("c4");
+    let (family, line) = clef_parts(clef);
+    // `gregorian.ly` defines the chant commands up to LilyPond 2.25.4; they
+    // are predefined since and the file is deprecated
+    // (`python/convertrules.py`, rule 2.25.5).
+    out.push_str(
+        "#(if (ly:version? < '(2 25 5)) \
+         (ly:parser-include-string \"\\\\include \\\"gregorian.ly\\\"\"))\n",
+    );
+    out.push_str(&clef_definition(family, line));
+    out.push('\n');
     write_header(&mut out, gregorian);
     out.push_str("\\score {\n  <<\n");
     out.push_str("    \\new VaticanaVoice = \"cantus\" {\n");
-    let clef = gregorian.clefs.first().map(String::as_str).unwrap_or("c4");
-    let _ = writeln!(out, "      \\clef \"{}\"", lily_clef(clef));
+    let _ = writeln!(out, "      \\clef \"{}\"", lily_clef(family, line));
     for syllable in &gregorian.syllables {
         write_syllable(&mut out, syllable, clef);
     }
@@ -141,7 +151,11 @@ fn write_syllable(out: &mut String, syllable: &Syllable, clef: &str) {
                     && token.notes_before == note_index
             });
         write_prefixes(out, note, initio_debilis);
-        let _ = write!(out, "{}", pitch_name(diatonic_step(note.letter, clef)));
+        let _ = write!(
+            out,
+            "{}",
+            pitch_name(diatonic_step(note.letter, clef), clef)
+        );
         write_postfixes(out, note);
     }
     if ligature {
@@ -231,40 +245,55 @@ fn write_lyrics(out: &mut String, syllables: &[Syllable]) {
     out.push_str("\n    }\n");
 }
 
-/// Clé GABC `c3`/`cb3`/`f3` → nom de clé LilyPond (§17.4.2). Les clefs
-/// au-delà de la gamme vaticane utilisent le nom de clé ordinaire, lui aussi
-/// standard (§"Clef").
-fn lily_clef(token: &str) -> String {
+/// Family (`c` or `f`) and line of a GABC clef, counted from 1 at the bottom.
+/// Of two simultaneous clefs (`c1@c4`) the first governs the pitches, as in
+/// `scoretk_gabc_common::syntax::clef_key`.
+fn clef_parts(token: &str) -> (char, i32) {
     let first = token.split('@').next().unwrap_or(token);
-    let flat = first.contains('b');
     let line = first
         .chars()
         .last()
         .and_then(|c| c.to_digit(10))
         .unwrap_or(4);
-    let family = first.chars().next().unwrap_or('c');
-    if flat {
-        return format!("{family}{line}");
-    }
-    match (family, line) {
-        ('c', 1..=3) => format!("vaticana-do{line}"),
-        ('f', 1..=2) => format!("vaticana-fa{line}"),
-        _ => format!("{family}{line}"),
-    }
+    (first.chars().next().unwrap_or('c'), line as i32)
 }
 
-/// Inverse de `scoretk_gabc_common::syntax::diatonic_step` : hauteur
-/// diatonique (C4 = 0) → hauteur écrite LilyPond.
-fn pitch_name(step: i32) -> String {
-    let name = STEPS[step.rem_euclid(7) as usize] as char;
-    let octave = 4 + step.div_euclid(7);
-    let mut result = name.to_string();
-    if octave > 4 {
-        result.push_str(&"'".repeat((octave - 4) as usize));
-    } else if octave < 4 {
-        result.push_str(&",".repeat((4 - octave) as usize));
+/// GABC clef → LilyPond clef name (§17.4.2). LilyPond numbers the Vatican
+/// clefs from the second line up: `vaticana-do3` sits on the top line
+/// (`scm/parser-clef.scm`), hence `c4`.
+fn lily_clef(family: char, line: i32) -> String {
+    let name = if family == 'f' { "fa" } else { "do" };
+    format!("vaticana-{name}{}", line - 1)
+}
+
+/// Defines the clef when LilyPond lacks it: it only knows `vaticana-do1` to
+/// `do3` and `vaticana-fa1` to `fa2`. `add-new-clef` (`scm/parser-clef.scm`)
+/// takes the glyph, its staff position, the transposition and the distance to
+/// middle C.
+fn clef_definition(family: char, line: i32) -> String {
+    let (glyph, known, middle_c) = if family == 'f' {
+        ("fa", 2..=3, 4)
+    } else {
+        ("do", 2..=4, 0)
+    };
+    if known.contains(&line) {
+        return String::new();
     }
-    result
+    format!(
+        "#(add-new-clef \"{}\" \"clefs.vaticana.{glyph}\" {} 0 {middle_c})\n",
+        lily_clef(family, line),
+        2 * line - 5
+    )
+}
+
+/// Diatonic step (`scoretk_gabc_common::syntax::diatonic_step`) → written
+/// LilyPond pitch. The clef line is step 0 under a do clef and 3 under a fa
+/// clef; LilyPond puts `c'` and `f` there.
+fn pitch_name(step: i32, clef: &str) -> String {
+    let name = STEPS[step.rem_euclid(7) as usize] as char;
+    let octave = step.div_euclid(7) + i32::from(clef_parts(clef).0 != 'f');
+    let mark = if octave > 0 { "'" } else { "," };
+    format!("{name}{}", mark.repeat(octave.unsigned_abs() as usize))
 }
 
 fn lily_bar(bar: BarKind) -> &'static str {
@@ -352,13 +381,54 @@ mod tests {
             ..Gregorian::default()
         };
         let ly = render(&Score::default(), &gregorian, "2.24.0");
-        let first = pitch_name(diatonic_step('g', "c4"));
-        let second = pitch_name(diatonic_step('h', "c4"));
+        let first = pitch_name(diatonic_step('g', "c4"), "c4");
+        let second = pitch_name(diatonic_step('h', "c4"), "c4");
         assert!(
             ly.contains(&format!("\\[ \\deminutum {first} \\pes {second} \\]")),
             "{ly}"
         );
         assert!(!ly.contains("glyph:"), "no dump: {ly}");
+    }
+
+    #[test]
+    fn clef_and_pitches_follow_the_gabc_staff_lines() {
+        // One note on the clef line: `scm/parser-clef.scm` puts `c'` on a do
+        // clef and `f` on a fa clef.
+        for (clef, letter, name, pitch) in [
+            ("c1", 'd', "vaticana-do0", "c'"),
+            ("c2", 'f', "vaticana-do1", "c'"),
+            ("c3", 'h', "vaticana-do2", "c'"),
+            ("c4", 'j', "vaticana-do3", "c'"),
+            ("cb3", 'h', "vaticana-do2", "c'"),
+            ("c4@c2", 'j', "vaticana-do3", "c'"),
+            ("f1", 'd', "vaticana-fa0", "f"),
+            ("f2", 'f', "vaticana-fa1", "f"),
+            ("f3", 'h', "vaticana-fa2", "f"),
+            ("f4", 'j', "vaticana-fa3", "f"),
+        ] {
+            let gregorian = Gregorian {
+                clefs: vec![clef.to_owned()],
+                syllables: vec![Syllable {
+                    notes: vec![GregorianNote {
+                        letter,
+                        ..GregorianNote::default()
+                    }],
+                    ..Syllable::default()
+                }],
+                ..Gregorian::default()
+            };
+            let ly = render(&Score::default(), &gregorian, "2.24.0");
+            assert!(
+                ly.contains(&format!("\\clef \"{name}\"\n{pitch}\n")),
+                "{clef}: {ly}"
+            );
+            // Only the clefs LilyPond lacks are defined.
+            assert_eq!(
+                ly.contains(&format!("#(add-new-clef \"{name}\"")),
+                matches!(clef, "c1" | "f1" | "f4"),
+                "{clef}: {ly}"
+            );
+        }
     }
 
     #[test]
@@ -381,7 +451,7 @@ mod tests {
         let score = Score::default();
         let ly = render(&score, &gregorian, "2.24.0");
         assert!(ly.contains("\\new VaticanaVoice"));
-        assert!(ly.contains("\\clef \"vaticana-do3\""));
+        assert!(ly.contains("\\clef \"vaticana-do2\""));
         assert!(ly.contains("\\quilisma"));
         assert!(ly.contains("\\divisioMinima"));
         assert!(ly.contains("Custos_engraver"));
