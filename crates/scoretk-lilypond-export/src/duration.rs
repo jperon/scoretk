@@ -28,6 +28,19 @@
 
 use scoretk_core::model::{Duration, DurationType, Fraction};
 
+/// `\set Timing.measureLength` command of an irregular measure.
+///
+/// The property holds a moment up to LilyPond 2.25.22 and a rational since
+/// (`python/convertrules.py`, rule 2.25.23); each side ignores the other type
+/// with a warning, so the value follows the compiling version.
+pub(crate) fn measure_length_command(len: Fraction) -> String {
+    let (n, d) = (len.numerator(), len.denominator());
+    format!(
+        "\\set Timing.measureLength = \
+         #(if (ly:version? >= '(2 25 23)) {n}/{d} (ly:make-moment {n}/{d}))"
+    )
+}
+
 /// Commandes LilyPond des figures sans chiffre.
 fn base_token(kind: DurationType) -> Option<&'static str> {
     match kind {
@@ -136,6 +149,15 @@ mod tests {
             "\\breve"
         );
         assert_eq!(duration_token(Duration::measure()), "1");
+    }
+
+    #[test]
+    fn measure_length_suits_both_sides_of_2_25_23() {
+        assert_eq!(
+            measure_length_command(Fraction::new(9, 8)),
+            "\\set Timing.measureLength = \
+             #(if (ly:version? >= '(2 25 23)) 9/8 (ly:make-moment 9/8))"
+        );
     }
 
     #[test]

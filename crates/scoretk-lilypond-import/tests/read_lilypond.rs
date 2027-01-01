@@ -6444,6 +6444,22 @@ fn measurelength_moment_scheme_a_deux_entiers() {
     assert_eq!(hauteurs(&score), vec![60, 62]);
 }
 
+/// The writer's form, valid on both sides of LilyPond 2.25.23: both branches
+/// hold the same fraction. A computed moment is still not evaluated.
+#[test]
+fn measurelength_chosen_by_version() {
+    let score = lire(
+        "\\set Timing.measureLength = \
+         #(if (ly:version? >= '(2 25 23)) 3/4 (ly:make-moment 3/4)) c4 d e",
+    );
+    assert_eq!(score.measures.len(), 1);
+    assert_eq!(score.measures[0].len, Fraction::new(3, 4));
+    assert_eq!(hauteurs(&score), vec![60, 62, 64]);
+
+    let score = lire("\\set Timing.measureLength = #(* 3 (ly:make-moment 1/4)) c4 d e f");
+    assert_eq!(score.measures.len(), 1);
+}
+
 /// `lily/parser.yy` `post_event_nofinger: direction_less_event` : `\fermata` ou
 /// `\p` est un post-événement isolé, sans argument. Seule la règle
 /// `script_dir music_function_call` consomme la commande qui suit, après

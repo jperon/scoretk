@@ -155,7 +155,13 @@ impl Token {
             {
                 return Some((words[1].parse().ok()?, words[2].parse().ok()?));
             }
-            *words.last()?
+            // The writer's `(if (ly:version? …) n/d (ly:make-moment n/d))`:
+            // both branches hold the same fraction, the first one is bare.
+            if words.starts_with(&["if", "(ly:version?"]) {
+                words.iter().find(|word| word.contains('/'))?
+            } else {
+                *words.last()?
+            }
         } else {
             text
         };

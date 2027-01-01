@@ -342,7 +342,9 @@ impl Voice {
                 "\\finalis" => self.push_bar(BarKind::DivisioFinalis),
                 token if is_pitch(token) => {
                     let clef = self.clef.clone().unwrap_or_else(|| "c4".to_owned());
-                    let step = pitch_step(token);
+                    // Inverse of the writer: the clef line carries `c'` (do)
+                    // or `f` (fa).
+                    let step = pitch_step(token) - if clef.starts_with('f') { 0 } else { 7 };
                     let height = step + clef_key(&clef) + 5;
                     let mut letter = letter_for_height(height).unwrap_or('g');
                     if inclinatum {
@@ -387,10 +389,11 @@ fn pitch_step(token: &str) -> i32 {
     (octave - 4) * 7 + index
 }
 
-/// Nom de clé vaticane (§17.4.2) → jeton GABC.
+/// Vatican clef name (§17.4.2) → GABC token. LilyPond numbers these clefs
+/// from the second line up: `vaticana-do3` is `c4`.
 fn gabc_clef(name: &str) -> String {
     let digits: String = name.chars().filter(|c| c.is_ascii_digit()).collect();
-    let line = if digits.is_empty() { "4" } else { &digits };
+    let line = digits.parse::<u32>().map_or(4, |number| number + 1);
     if name.starts_with("vaticana-do") {
         format!("c{line}")
     } else if name.starts_with("vaticana-fa") {
@@ -419,8 +422,8 @@ mod tests {
 
     #[test]
     fn vaticana_clef_names_map_to_gabc() {
-        assert_eq!(gabc_clef("vaticana-do3"), "c3");
-        assert_eq!(gabc_clef("vaticana-fa2"), "f2");
+        assert_eq!(gabc_clef("vaticana-do3"), "c4");
+        assert_eq!(gabc_clef("vaticana-fa2"), "f3");
     }
 
     #[test]
